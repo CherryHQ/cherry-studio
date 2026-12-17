@@ -1,6 +1,11 @@
 import path from 'node:path'
 
-import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
+import {
+  type CallContext,
+  defineServerPlugin,
+  implement,
+  type ServerPluginContext
+} from '@cherrystudio/plugin-sdk/server'
 import {
   agentContextProviderHook,
   agentWorkspaceProvisionerToken,
@@ -11,6 +16,7 @@ import {
 import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
+import { cloneGitRepository } from './clone'
 import { createGit } from './git'
 import { createGitRefReader } from './gitRefReader'
 import { switchBranch } from './refs'
@@ -22,169 +28,194 @@ import { createWorktreeProvisioner } from './worktreeProvisioner'
 
 export const VCS_PLUGIN_ID = gitProviderId
 
-export const vcsServerPlugin = defineServerPlugin({
-  id: VCS_PLUGIN_ID,
-  hooks: [agentContextProviderHook, agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
-  setup(ctx) {
-    const getSettings = () => readVcsSettings(ctx.storage)
-    const git = createGit(ctx.system, process.platform, {
-      getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
-    })
-    const lifetime = new AbortController()
-    ctx.onDispose(() => lifetime.abort())
-    const refs = createGitRefReader(git, ctx.memoryCache, lifetime.signal)
-    const provider = createGitVcsProvider(git, {
-      tempDir: path.join(ctx.paths.data, 'tmp'),
-      storage: ctx.storage,
-      onCheckout: refs.invalidate
-    })
-    ctx.registerProvider(vcsProviderToken, provider)
-    const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
-    const defaultWorktreesRoot = ctx.paths.userAssets
-    ctx.registerProvider(
-      agentWorkspaceProvisionerToken,
-      createWorktreeProvisioner({
-        git,
-        worktreesRoot: defaultWorktreesRoot,
-        legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
-        logger: ctx.logger,
-        getSettings
+export interface CreateVcsServerPluginOptions {
+  readonly getReposDir?: (ctx: ServerPluginContext) => string
+}
+
+export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
+  return defineServerPlugin({
+    id: VCS_PLUGIN_ID,
+    hooks: [agentContextProviderHook, agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({
+      id,
+      onError: 'pass'
+    })),
+    setup(ctx) {
+      const getSettings = () => readVcsSettings(ctx.storage)
+      const git = createGit(ctx.system, process.platform, {
+        getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
       })
-    )
-    ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
+      const lifetime = new AbortController()
+      ctx.onDispose(() => lifetime.abort())
+      const refs = createGitRefReader(git, ctx.memoryCache, lifetime.signal)
+      const provider = createGitVcsProvider(git, {
+        tempDir: path.join(ctx.paths.data, 'tmp'),
+        storage: ctx.storage,
+        onCheckout: refs.invalidate
+      })
+      ctx.registerProvider(vcsProviderToken, provider)
+      const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
+      const defaultWorktreesRoot = ctx.paths.userAssets
+      const reposRoot = options?.getReposDir?.(ctx) ?? path.join(ctx.paths.data, 'repos')
+      ctx.registerProvider(
+        agentWorkspaceProvisionerToken,
+        createWorktreeProvisioner({
+          git,
+          worktreesRoot: defaultWorktreesRoot,
+          legacyWorktreesRoot: defaultWorktreesRoot !== legacyWorktreesRoot ? legacyWorktreesRoot : undefined,
+          logger: ctx.logger,
+          getSettings
+        })
+      )
+      ctx.hooks.tap(agentContextProviderHook, createGitContextProvider(git, { getSettings }))
 
-    const turnSnapshots = createTurnSnapshotManager({
-      provider,
-      cache: ctx.persistCache,
-      logger: ctx.logger,
-      onSnapshotSaved: (payload) => {
-        ctx.events.emit(VCS_TURN_SNAPSHOTS_UPDATED_EVENT, payload, { sessionId: payload.sessionId })
-      }
-    })
-    ctx.hooks.tap(agentTurnBeforeHook, (input, call) => turnSnapshots.onTurnBefore(input, { signal: call.signal }))
-    ctx.hooks.tap(agentTurnAfterHook, (input, call) => turnSnapshots.onTurnAfter(input, { signal: call.signal }))
-
-    const osContract = implement(vcsRpcContract).$context<CallContext>()
-    ctx.registerRpcRouter(
-      osContract.router({
-        env: {
-          status: osContract.env.status.handler(async ({ context }) => {
-            const [envStatus, settings] = await Promise.all([git.getEnvironmentStatus(context.signal), getSettings()])
-            return {
-              ...envStatus,
-              worktreesRoot: resolveWorktreesRoot(defaultWorktreesRoot, settings.worktreeRootDir)
-            }
-          })
-        },
-        worktree: {
-          getCachedRefs: osContract.worktree.getCachedRefs.handler(({ input }) => refs.getCachedRefs(input)),
-          listRefs: osContract.worktree.listRefs.handler(({ input, context }) => refs.listRefs(input, context.signal)),
-          getCurrentBranch: osContract.worktree.getCurrentBranch.handler(({ input, context }) =>
-            refs.getCurrentBranch(input, context.signal)
-          )
-        },
-        branch: {
-          inspectSwitch: osContract.branch.inspectSwitch.handler(({ input, context }) =>
-            refs.inspectSwitch(input, context.signal)
-          ),
-          switch: osContract.branch.switch.handler(async ({ input, context }) => {
-            try {
-              return await switchBranch(
-                git,
-                input.workspacePath,
-                input.targetRef,
-                input.targetKind,
-                input.strategy,
-                context.signal
-              )
-            } finally {
-              refs.invalidate()
-            }
-          })
-        },
-        changes: {
-          status: osContract.changes.status.handler(({ input, context }) =>
-            provider.getStatus(input.workspacePath, { signal: context.signal })
-          ),
-          resolveTargetBranch: osContract.changes.resolveTargetBranch.handler(async ({ input, context }) => {
-            const target = await provider.resolveTargetBranch(input.workspacePath, {
-              signal: context.signal,
-              sessionId: input.sessionId
-            })
-            return {
-              branch: target?.ref ?? null
-            }
-          }),
-          setTargetBranch: osContract.changes.setTargetBranch.handler(async ({ input, context }) => {
-            const target = await provider.setSessionTargetBranch(
-              input.workspacePath,
-              input.sessionId,
-              input.targetBranch,
-              {
-                signal: context.signal
-              }
-            )
-            ctx.events.emit(
-              vcsTargetBranchChangedEvent,
-              {
-                workspacePath: input.workspacePath,
-                sessionId: input.sessionId,
-                target
-              },
-              { sessionId: input.sessionId, workspacePath: input.workspacePath }
-            )
-            return {
-              branch: target.ref
-            }
-          }),
-          commits: osContract.changes.commits.handler(async ({ input, context }) => [
-            ...(await provider.listCommits(
-              input.workspacePath,
-              { baseRef: input.baseRef, limit: input.limit },
-              { signal: context.signal }
-            ))
-          ]),
-          turns: osContract.changes.turns.handler(({ input }) =>
-            turnSnapshots.listTurns(input.workspacePath, { sessionId: input.sessionId, limit: input.limit })
-          ),
-          summary: osContract.changes.summary.handler(async ({ input, context }) => [
-            ...(await provider.getDiffSummary(input.workspacePath, input.scope, { signal: context.signal }))
-          ]),
-          fileDiff: osContract.changes.fileDiff.handler(({ input, context }) =>
-            provider.getFileDiff(input.workspacePath, input.scope, input.filePath, {
-              signal: context.signal,
-              full: input.full
-            })
-          ),
-          stage: osContract.changes.stage.handler(async ({ input, context }) => {
-            await provider.stage(input.workspacePath, input.paths, { signal: context.signal })
-            return { ok: true as const }
-          }),
-          unstage: osContract.changes.unstage.handler(async ({ input, context }) => {
-            await provider.unstage(input.workspacePath, input.paths, { signal: context.signal })
-            return { ok: true as const }
-          }),
-          discard: osContract.changes.discard.handler(async ({ input, context }) => {
-            await provider.discard(input.workspacePath, input.paths, { signal: context.signal })
-            return { ok: true as const }
-          }),
-          commit: osContract.changes.commit.handler(({ input, context }) =>
-            provider.commit(
-              input.workspacePath,
-              { message: input.message, amend: input.amend, paths: input.paths },
-              { signal: context.signal }
-            )
-          ),
-          push: osContract.changes.push.handler(async ({ input, context }) => {
-            await provider.push(
-              input.workspacePath,
-              { remote: input.remote, branch: input.branch, setUpstream: input.setUpstream },
-              { signal: context.signal }
-            )
-            return { ok: true as const }
-          })
+      const turnSnapshots = createTurnSnapshotManager({
+        provider,
+        cache: ctx.persistCache,
+        logger: ctx.logger,
+        onSnapshotSaved: (payload) => {
+          ctx.events.emit(VCS_TURN_SNAPSHOTS_UPDATED_EVENT, payload, { sessionId: payload.sessionId })
         }
       })
-    )
-  }
-})
+      ctx.hooks.tap(agentTurnBeforeHook, (input, call) => turnSnapshots.onTurnBefore(input, { signal: call.signal }))
+      ctx.hooks.tap(agentTurnAfterHook, (input, call) => turnSnapshots.onTurnAfter(input, { signal: call.signal }))
+
+      const osContract = implement(vcsRpcContract).$context<CallContext>()
+      ctx.registerRpcRouter(
+        osContract.router({
+          env: {
+            status: osContract.env.status.handler(async ({ context }) => {
+              const [envStatus, settings] = await Promise.all([git.getEnvironmentStatus(context.signal), getSettings()])
+              return {
+                ...envStatus,
+                worktreesRoot: resolveWorktreesRoot(defaultWorktreesRoot, settings.worktreeRootDir)
+              }
+            })
+          },
+          repo: {
+            getReposRoot: osContract.repo.getReposRoot.handler(() => ({ reposRoot })),
+            clone: osContract.repo.clone.handler(({ input, context }) =>
+              cloneGitRepository(git, {
+                url: input.url,
+                branch: input.branch,
+                reposRoot,
+                signal: context.signal
+              })
+            )
+          },
+          worktree: {
+            getCachedRefs: osContract.worktree.getCachedRefs.handler(({ input }) => refs.getCachedRefs(input)),
+            listRefs: osContract.worktree.listRefs.handler(({ input, context }) =>
+              refs.listRefs(input, context.signal)
+            ),
+            getCurrentBranch: osContract.worktree.getCurrentBranch.handler(({ input, context }) =>
+              refs.getCurrentBranch(input, context.signal)
+            )
+          },
+          branch: {
+            inspectSwitch: osContract.branch.inspectSwitch.handler(({ input, context }) =>
+              refs.inspectSwitch(input, context.signal)
+            ),
+            switch: osContract.branch.switch.handler(async ({ input, context }) => {
+              try {
+                return await switchBranch(
+                  git,
+                  input.workspacePath,
+                  input.targetRef,
+                  input.targetKind,
+                  input.strategy,
+                  context.signal
+                )
+              } finally {
+                refs.invalidate()
+              }
+            })
+          },
+          changes: {
+            status: osContract.changes.status.handler(({ input, context }) =>
+              provider.getStatus(input.workspacePath, { signal: context.signal })
+            ),
+            resolveTargetBranch: osContract.changes.resolveTargetBranch.handler(async ({ input, context }) => {
+              const target = await provider.resolveTargetBranch(input.workspacePath, {
+                signal: context.signal,
+                sessionId: input.sessionId
+              })
+              return {
+                branch: target?.ref ?? null
+              }
+            }),
+            setTargetBranch: osContract.changes.setTargetBranch.handler(async ({ input, context }) => {
+              const target = await provider.setSessionTargetBranch(
+                input.workspacePath,
+                input.sessionId,
+                input.targetBranch,
+                {
+                  signal: context.signal
+                }
+              )
+              ctx.events.emit(
+                vcsTargetBranchChangedEvent,
+                {
+                  workspacePath: input.workspacePath,
+                  sessionId: input.sessionId,
+                  target
+                },
+                { sessionId: input.sessionId, workspacePath: input.workspacePath }
+              )
+              return {
+                branch: target.ref
+              }
+            }),
+            commits: osContract.changes.commits.handler(async ({ input, context }) => [
+              ...(await provider.listCommits(
+                input.workspacePath,
+                { baseRef: input.baseRef, limit: input.limit },
+                { signal: context.signal }
+              ))
+            ]),
+            turns: osContract.changes.turns.handler(({ input }) =>
+              turnSnapshots.listTurns(input.workspacePath, { sessionId: input.sessionId, limit: input.limit })
+            ),
+            summary: osContract.changes.summary.handler(async ({ input, context }) => [
+              ...(await provider.getDiffSummary(input.workspacePath, input.scope, { signal: context.signal }))
+            ]),
+            fileDiff: osContract.changes.fileDiff.handler(({ input, context }) =>
+              provider.getFileDiff(input.workspacePath, input.scope, input.filePath, {
+                signal: context.signal,
+                full: input.full
+              })
+            ),
+            stage: osContract.changes.stage.handler(async ({ input, context }) => {
+              await provider.stage(input.workspacePath, input.paths, { signal: context.signal })
+              return { ok: true as const }
+            }),
+            unstage: osContract.changes.unstage.handler(async ({ input, context }) => {
+              await provider.unstage(input.workspacePath, input.paths, { signal: context.signal })
+              return { ok: true as const }
+            }),
+            discard: osContract.changes.discard.handler(async ({ input, context }) => {
+              await provider.discard(input.workspacePath, input.paths, { signal: context.signal })
+              return { ok: true as const }
+            }),
+            commit: osContract.changes.commit.handler(({ input, context }) =>
+              provider.commit(
+                input.workspacePath,
+                { message: input.message, amend: input.amend, paths: input.paths },
+                { signal: context.signal }
+              )
+            ),
+            push: osContract.changes.push.handler(async ({ input, context }) => {
+              await provider.push(
+                input.workspacePath,
+                { remote: input.remote, branch: input.branch, setUpstream: input.setUpstream },
+                { signal: context.signal }
+              )
+              return { ok: true as const }
+            })
+          }
+        })
+      )
+    }
+  })
+}
+
+export const vcsServerPlugin = createVcsServerPlugin()

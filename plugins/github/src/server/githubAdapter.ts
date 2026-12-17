@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -25,6 +26,8 @@ import type {
   AccountPullRequestDetail,
   AccountPullRequestInbox,
   AccountPullRequestItem,
+  AccountRepoItem,
+  AccountRepoList,
   ExpectedGitHubRepo,
   GhAuthStatus,
   IssueAssignee,
@@ -315,6 +318,10 @@ export interface GitHubAdapter {
     repo: string,
     signal?: AbortSignal
   ): Promise<{ readonly path: string; readonly reused: boolean }>
+  listAccountRepos(
+    input: { readonly query?: string; readonly limit?: number; readonly force?: boolean },
+    signal?: AbortSignal
+  ): Promise<AccountRepoList>
   getCheckLog(
     workspacePath: string | undefined,
     runId: string,
@@ -1151,20 +1158,55 @@ const REACTION_GROUP_FIELDS = `
 const MAX_INBOX_DIFF_BYTES = 512 * 1024
 const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
 
+function isValidRepoSegment(segment: string): boolean {
+  return REPO_SEGMENT_RE.test(segment) && segment !== '.' && segment !== '..'
+}
+
 function assertValidOwnerRepo(owner: string, repo: string): void {
-  if (
-    !REPO_SEGMENT_RE.test(owner) ||
-    owner === '.' ||
-    owner === '..' ||
-    !REPO_SEGMENT_RE.test(repo) ||
-    repo === '.' ||
-    repo === '..'
-  ) {
+  if (!isValidRepoSegment(owner) || !isValidRepoSegment(repo)) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${owner}/${repo}"`, {
       outcome: 'response-received'
     })
   }
 }
+
+function resolveNormalizedGitHubHost(rawHost: string): string {
+  const targetHost = normalizeGitHubHost(rawHost)
+  if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${rawHost}"`, {
+      outcome: 'not-dispatched'
+    })
+  }
+  return targetHost
+}
+
+function resolveRepoTargetDir(reposRoot: string, targetHost: string, owner: string, repo: string): string {
+  const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+  return isDefaultHost
+    ? path.join(reposRoot, owner, repo)
+    : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
+}
+
+const ACCOUNT_REPOS_QUERY = `
+query($limit: Int!) {
+  viewer {
+    login
+    repositories(first: $limit, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
+      nodes {
+        name
+        nameWithOwner
+        description
+        isPrivate
+        isArchived
+        pushedAt
+        url
+        owner { login avatarUrl(size: 64) }
+        defaultBranchRef { name }
+      }
+    }
+  }
+}
+`
 
 const ACCOUNT_PR_CARD_FIELDS = `
   ... on PullRequest {
@@ -2443,7 +2485,27 @@ export function createGhCliGitHubAdapter(
     readonly commitOid?: string
   }>('prDiff', 30)
   const issueListCache = createManagedCacheNamespace<AccountIssueList>('issueList', 20)
+  const repoListCache = createManagedCacheNamespace<{
+    readonly viewerLogin: string | null
+    readonly host: string
+    readonly reposRoot: string
+    readonly items: readonly Omit<AccountRepoItem, 'isCloned'>[]
+  }>('repoList', 10)
   const issueDetailCache = createManagedCacheNamespace<AccountIssueDetail | null>('issueDetail', 50)
+
+  const resolveReposTargetRoot = (): string => {
+    const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
+    if (!reposRoot) {
+      throw new PluginError(
+        'GITHUB_DATA_DIR_UNAVAILABLE',
+        'Plugin data directory is unavailable for repository clone',
+        {
+          outcome: 'not-dispatched'
+        }
+      )
+    }
+    return reposRoot
+  }
   const prNodeCache = createManagedCacheNamespace<{ readonly id: string; readonly headRefOid: string }>('prNode', 100)
   const reviewerCandidateCache = createManagedCacheNamespace<PrUserCandidate[]>('reviewerCandidates', 40)
   const labelCandidateCache = createManagedCacheNamespace<PrLabelCandidate[]>('labelCandidates', 40)
@@ -5119,32 +5181,16 @@ export function createGhCliGitHubAdapter(
 
     async cloneRepo(owner, repo, signal) {
       assertValidOwnerRepo(owner, repo)
-      const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
-      if (!reposRoot) {
-        throw new PluginError(
-          'GITHUB_DATA_DIR_UNAVAILABLE',
-          'Plugin data directory is unavailable for repository clone',
-          {
-            outcome: 'not-dispatched'
-          }
-        )
-      }
+      const reposRoot = resolveReposTargetRoot()
       const settings = await getSettings()
-      const targetHost = normalizeGitHubHost(settings.githubHost)
-      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
-        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${settings.githubHost}"`, {
-          outcome: 'not-dispatched'
-        })
-      }
-      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
-      const targetDir = isDefaultHost
-        ? path.join(reposRoot, owner, repo)
-        : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
+      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const targetDir = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
       const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
       if (existing.length > 0) {
         return { path: targetDir, reused: true }
       }
       await mkdir(path.dirname(targetDir), { recursive: true })
+      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
       const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
       try {
         await cli.runGh(['repo', 'clone', repoSpec, targetDir], {
@@ -5156,6 +5202,103 @@ export function createGhCliGitHubAdapter(
         mapAdapterError(err, `Failed to clone ${repoSpec}`)
       }
       return { path: targetDir, reused: false }
+    },
+
+    async listAccountRepos(input, signal): Promise<AccountRepoList> {
+      const reposRoot = resolveReposTargetRoot()
+      const settings = await getSettings()
+      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const limit = Math.min(Math.max(input.limit ?? 100, 1), 100)
+      const cacheKey = JSON.stringify([targetHost, reposRoot, limit])
+
+      const cached = await repoListCache.read(cacheKey, 30_000, input.force, signal, async (loadSignal) => {
+        try {
+          const res = await runGhWithRetry(
+            ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`],
+            {
+              host: targetHost,
+              signal: loadSignal,
+              timeoutMs: 30_000
+            }
+          )
+          const payload = JSON.parse(res.stdout) as {
+            data?: {
+              viewer?: {
+                login?: string
+                repositories?: {
+                  nodes?: Array<{
+                    name?: string
+                    nameWithOwner?: string
+                    description?: string | null
+                    isPrivate?: boolean
+                    isArchived?: boolean
+                    pushedAt?: string | null
+                    url?: string
+                    owner?: { login?: string; avatarUrl?: string | null } | null
+                    defaultBranchRef?: { name?: string } | null
+                  }>
+                }
+              } | null
+            }
+          }
+          const viewer = payload.data?.viewer
+          const viewerLogin = viewer?.login?.trim() || null
+          if (viewerLogin) {
+            syncAuthIdentity(targetHost, viewerLogin, true)
+          }
+
+          const items: Array<Omit<AccountRepoItem, 'isCloned'>> = []
+          for (const node of viewer?.repositories?.nodes ?? []) {
+            if (!node) continue
+            const owner = node.owner?.login?.trim()
+            const repo = node.name?.trim()
+            if (!owner || !repo || !isValidRepoSegment(owner) || !isValidRepoSegment(repo)) continue
+            const localPath = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
+            items.push({
+              owner,
+              repo,
+              nameWithOwner: node.nameWithOwner?.trim() || `${owner}/${repo}`,
+              ownerAvatarUrl: node.owner?.avatarUrl?.trim() || null,
+              description: node.description ?? null,
+              isPrivate: Boolean(node.isPrivate),
+              isArchived: Boolean(node.isArchived),
+              defaultBranch: node.defaultBranchRef?.name ?? null,
+              pushedAt: node.pushedAt ?? null,
+              url: node.url ?? '',
+              localPath
+            })
+          }
+
+          return {
+            viewerLogin,
+            host: targetHost,
+            reposRoot,
+            items
+          }
+        } catch (err) {
+          mapAdapterError(err, 'Failed to load GitHub repositories')
+        }
+      })
+
+      const q = input.query?.trim().toLowerCase() ?? ''
+      const filteredItems = (
+        q
+          ? cached.items.filter(
+              (item) =>
+                item.nameWithOwner.toLowerCase().includes(q) || (item.description?.toLowerCase().includes(q) ?? false)
+            )
+          : cached.items
+      ).map((item) => ({
+        ...item,
+        isCloned: existsSync(path.join(item.localPath, '.git'))
+      }))
+
+      return {
+        viewerLogin: cached.viewerLogin,
+        host: cached.host,
+        reposRoot: cached.reposRoot,
+        items: filteredItems
+      }
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {

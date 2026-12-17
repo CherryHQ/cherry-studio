@@ -433,5 +433,14 @@
   "toast.pr_reopened": "PR #{{number}} を再開しました",
   "toast.pull_success": "ブランチを更新しました",
   "toast.review_submitted": "レビューを送信しました",
-  "toast.sent_to_agent": "タスクを Agent に送信しました"
+  "toast.sent_to_agent": "タスクを Agent に送信しました",
+  "workspace.source.github_repo.added": "追加済み",
+  "workspace.source.github_repo.archived": "アーカイブ済み",
+  "workspace.source.github_repo.cloned": "クローン済み",
+  "workspace.source.github_repo.empty": "このアカウントの GitHub リポジトリが見つかりません。",
+  "workspace.source.github_repo.empty_search": "一致するリポジトリが見つかりません。",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.private": "プライベート",
+  "workspace.source.github_repo.search_placeholder": "アカウントの GitHub リポジトリを検索",
+  "workspace.source.github_repo.select_required": "先に GitHub リポジトリを選択してください。"
 }

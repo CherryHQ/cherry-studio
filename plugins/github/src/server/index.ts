@@ -263,6 +263,12 @@ export const githubServerPlugin = defineServerPlugin({
           adapter.cloneRepo(input.owner, input.repo, context.signal)
         )
       },
+      repos: {
+        list: os.repos.list.handler(({ input, context }) => adapter.listAccountRepos(input, context.signal)),
+        clone: os.repos.clone.handler(({ input, context }) =>
+          adapter.cloneRepo(input.owner, input.repo, context.signal)
+        )
+      },
       issues: {
         list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),
         detail: os.issues.detail.handler(({ input, context }) =>

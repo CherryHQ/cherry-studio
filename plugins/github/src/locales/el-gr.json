@@ -433,5 +433,14 @@
   "toast.pr_reopened": "Το PR #{{number}} άνοιξε ξανά",
   "toast.pull_success": "Ο κλάδος ενημερώθηκε",
   "toast.review_submitted": "Η αξιολόγηση υποβλήθηκε",
-  "toast.sent_to_agent": "Η εργασία στάλθηκε στον Agent"
+  "toast.sent_to_agent": "Η εργασία στάλθηκε στον Agent",
+  "workspace.source.github_repo.added": "Προστέθηκε",
+  "workspace.source.github_repo.archived": "Αρχειοθετημένο",
+  "workspace.source.github_repo.cloned": "Κλωνοποιημένο",
+  "workspace.source.github_repo.empty": "Δεν βρέθηκαν αποθετήρια GitHub για αυτόν τον λογαριασμό.",
+  "workspace.source.github_repo.empty_search": "Δεν βρέθηκαν αντίστοιχα αποθετήρια.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.private": "Ιδιωτικό",
+  "workspace.source.github_repo.search_placeholder": "Αναζήτηση στα αποθετήρια GitHub σας",
+  "workspace.source.github_repo.select_required": "Επιλέξτε πρώτα ένα αποθετήριο GitHub."
 }

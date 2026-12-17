@@ -433,5 +433,14 @@
   "toast.pr_reopened": "PR #{{number}} znovu otevřen",
   "toast.pull_success": "Větev aktualizována",
   "toast.review_submitted": "Revize odeslána",
-  "toast.sent_to_agent": "Úkol odeslán Agentovi"
+  "toast.sent_to_agent": "Úkol odeslán Agentovi",
+  "workspace.source.github_repo.added": "Přidáno",
+  "workspace.source.github_repo.archived": "Archivováno",
+  "workspace.source.github_repo.cloned": "Klonováno",
+  "workspace.source.github_repo.empty": "Pro tento účet nebyly nalezeny žádné repozitáře GitHub.",
+  "workspace.source.github_repo.empty_search": "Nebyly nalezeny žádné odpovídající repozitáře.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.private": "Soukromý",
+  "workspace.source.github_repo.search_placeholder": "Hledat vaše repozitáře GitHub",
+  "workspace.source.github_repo.select_required": "Nejprve vyberte repozitář GitHub."
 }

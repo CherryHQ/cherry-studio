@@ -34,6 +34,7 @@ export interface WorkspaceSummary {
   readonly id: string
   readonly name: string
   readonly path: string
+  readonly icon?: string | null
 }
 
 export interface AgentSessionSummary {

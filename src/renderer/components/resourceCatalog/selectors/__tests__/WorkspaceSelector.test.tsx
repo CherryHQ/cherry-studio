@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event'
 import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 
 const {
@@ -17,6 +19,7 @@ const {
   selectFolderMock,
   toastErrorMock,
   toastSuccessMock,
+  updateWorkspaceMock,
   useMutationMock,
   useQueryMock
 } = vi.hoisted(() => ({
@@ -30,6 +33,7 @@ const {
   selectFolderMock: vi.fn(),
   toastErrorMock: vi.fn(),
   toastSuccessMock: vi.fn(),
+  updateWorkspaceMock: vi.fn(),
   useMutationMock: vi.fn(),
   useQueryMock: vi.fn()
 }))
@@ -66,7 +70,7 @@ vi.mock('react-i18next', async (importOriginal) => {
   return {
     ...actual,
     useTranslation: () => ({
-      t: (key: string, options?: { count?: number; name?: string }) => {
+      t: (key: string, options?: { count?: number; name?: string; defaultValue?: string }) => {
         const translations: Record<string, string> = {
           'agent.session.new': 'New task',
           'agent.session.workdir.delete.channels_count': `${options?.count} channels`,
@@ -91,17 +95,30 @@ vi.mock('react-i18next', async (importOriginal) => {
           'agent.session.workspace_selector.no_project': 'No work directory',
           'agent.session.workspace_selector.search_placeholder': 'Search work directories',
           'agent.session.workspace_selector.select_failed': 'Failed to select folder',
+          'agent.workspace.create.icon_aria': 'Choose project icon',
+          'agent.workspace.create.icon_reset': 'Reset to default folder icon',
+          'agent.workspace.create.icon_tab_emoji': 'Emoji',
+          'agent.workspace.create.icon_tab_icons': 'Icons',
+          'agent.workspace.create.local_folder_placeholder': 'Select a folder on this computer',
+          'agent.workspace.create.name_label': 'Project name',
+          'agent.workspace.create.name_placeholder': 'Enter project name',
+          'agent.workspace.create.source.local_folder': 'Local folder',
+          'agent.workspace.create.submit': 'Create project',
+          'agent.workspace.create.title': 'Create project',
+          'code.select_folder': 'Select folder',
           'common.cancel': 'Cancel',
           'common.delete': 'Delete',
           'common.delete_success': 'Deleted',
           'common.retry': 'Retry',
           'common.unnamed': 'Unnamed'
         }
-        return translations[key] ?? key
+        return translations[key] ?? options?.defaultValue ?? key
       }
     })
   }
 })
+
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { WorkspaceSelector } from '../../WorkspaceSelector'
 
@@ -242,6 +259,13 @@ beforeEach(() => {
         error: undefined
       }
     }
+    if (method === 'PATCH' && path === '/agent-workspaces/:workspaceId') {
+      return {
+        trigger: updateWorkspaceMock,
+        isLoading: false,
+        error: undefined
+      }
+    }
 
     return {
       trigger: createWorkspaceMock,
@@ -249,7 +273,12 @@ beforeEach(() => {
       error: undefined
     }
   })
-  createWorkspaceMock.mockResolvedValue(CREATED_WORKSPACE)
+  createWorkspaceMock.mockImplementation(async (input?: { name?: string; icon?: string | null }) => ({
+    ...CREATED_WORKSPACE,
+    name: input?.name ?? CREATED_WORKSPACE.name,
+    icon: input?.icon ?? null
+  }))
+  updateWorkspaceMock.mockResolvedValue({ ...CREATED_WORKSPACE })
   deleteWorkspaceMock.mockResolvedValue({ deletedIds: ['session-alpha-recent', 'session-alpha-older'] })
   ipcRequestMock.mockImplementation((route, input) =>
     route === 'file.select_folder'
@@ -355,18 +384,26 @@ describe('WorkspaceSelector', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-beta'))
   })
 
-  it('does nothing when the footer folder picker is canceled', async () => {
+  it('does nothing when the create project dialog is canceled', async () => {
+    const user = userEvent.setup()
     const { onChange } = renderSelector()
     openPopover()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
 
+    await user.click(screen.getByRole('button', { name: 'Select folder' }))
     await waitFor(() => expect(selectFolderMock).toHaveBeenCalledWith({ canCreateDirectory: true }))
+    expect(screen.getByRole('button', { name: 'Create project' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(createWorkspaceMock).not.toHaveBeenCalled()
     expect(onChange).not.toHaveBeenCalled()
   })
 
   it('creates and selects a workspace without an extra list refetch', async () => {
+    const user = userEvent.setup()
     selectFolderMock.mockResolvedValue('/Users/jd/new-project')
     const { onChange } = renderSelector()
     openPopover()
@@ -374,28 +411,324 @@ describe('WorkspaceSelector', () => {
     await waitFor(() => expect(refetchWorkspacesMock).toHaveBeenCalledOnce())
     refetchWorkspacesMock.mockClear()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await screen.findByRole('dialog')
+
+    await user.click(screen.getByRole('button', { name: 'Select folder' }))
+    await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('new-project'))
+
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
 
     await waitFor(() =>
-      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', { path: '/Users/jd/new-project' })
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+        path: '/Users/jd/new-project',
+        name: 'new-project',
+        icon: null
+      })
     )
+    expect(updateWorkspaceMock).not.toHaveBeenCalled()
     expect(refetchWorkspacesMock).not.toHaveBeenCalled()
     expect(invalidateCacheMock).toHaveBeenCalledWith('/agent-workspaces')
+    expect(invalidateCacheMock).toHaveBeenCalledWith('/agent-sessions')
     expect(onChange).toHaveBeenCalledWith('workspace-created')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 
   it('preserves the selection and allows retry after registration is rejected', async () => {
+    const user = userEvent.setup()
     selectFolderMock.mockResolvedValue('/Users/jd/new-project')
     createWorkspaceMock.mockRejectedValueOnce(new Error('Workspace storage is in use'))
     const { onChange } = renderSelector()
     openPopover()
-    fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith('Failed to add work directory'))
+
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: 'Select folder' }))
+    await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('new-project'))
+
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Failed to add work directory'))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(onChange).not.toHaveBeenCalled()
     expect(invalidateCacheMock).not.toHaveBeenCalled()
-    openPopover()
-    fireEvent.click(screen.getByRole('button', { name: 'Add new work directory' }))
+
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
+  })
+
+  it('supports custom project name and icon selection including PATCH updates for existing paths', async () => {
+    const user = userEvent.setup()
+    selectFolderMock.mockResolvedValue('/Users/jd/new-project')
+    createWorkspaceMock.mockResolvedValueOnce({
+      ...CREATED_WORKSPACE,
+      name: 'existing-name',
+      icon: null
+    })
+    updateWorkspaceMock.mockResolvedValueOnce({
+      ...CREATED_WORKSPACE,
+      name: 'My Rocket Project',
+      icon: 'lucide:rocket'
+    })
+
+    const { onChange } = renderSelector()
+    openPopover()
+
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await screen.findByRole('dialog')
+
+    await user.click(screen.getByRole('button', { name: 'Select folder' }))
+    const nameInput = screen.getByLabelText('Project name')
+    await waitFor(() => expect(nameInput).toHaveValue('new-project'))
+    await user.clear(nameInput)
+    await user.type(nameInput, 'My Rocket Project')
+
+    await user.click(screen.getByRole('button', { name: 'Choose project icon' }))
+    await user.click(await screen.findByRole('radio', { name: 'rocket' }))
+
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+        path: '/Users/jd/new-project',
+        name: 'My Rocket Project',
+        icon: 'lucide:rocket'
+      })
+    )
+    expect(updateWorkspaceMock).toHaveBeenCalledWith({
+      params: { workspaceId: 'workspace-created' },
+      body: { name: 'My Rocket Project', icon: 'lucide:rocket' }
+    })
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
+  })
+
+  it('renders custom emoji workspace icons on selector rows', () => {
+    useQueryMock.mockImplementation((path: string) => {
+      if (path === '/agent-workspaces/:workspaceId/references') return referencesQueryResult
+      return {
+        data: [{ ...WORKSPACES[0], icon: 'emoji:🚀' }, WORKSPACES[1]],
+        isLoading: false,
+        isRefreshing: false,
+        error: undefined,
+        refetch: refetchWorkspacesMock,
+        mutate: vi.fn()
+      }
+    })
+
+    renderSelector()
+    openPopover()
+
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('🚀')
+  })
+
+  it('renders plugin agentWorkspaceSourceSlot tabs, syncs suggestedName, and aborts prepare on Cancel', async () => {
+    const user = userEvent.setup()
+    let activeAbortSignal: AbortSignal | undefined
+    let resolvePendingPrepare: ((value: { path: string; suggestedName?: string }) => void) | undefined
+
+    const MockSource = ({
+      onDraftChange
+    }: {
+      readonly disabled?: boolean
+      readonly onDraftChange: (draft: {
+        canSubmit: boolean
+        suggestedName?: string
+        prepare: (signal: AbortSignal) => Promise<{ path: string; suggestedName?: string }>
+      }) => void
+    }) => (
+      <button
+        type="button"
+        onClick={() =>
+          onDraftChange({
+            canSubmit: true,
+            suggestedName: 'cloned-from-plugin',
+            prepare: (signal) => {
+              activeAbortSignal = signal
+              return new Promise((resolve) => {
+                resolvePendingPrepare = resolve
+              })
+            }
+          })
+        }>
+        Ready source
+      </button>
+    )
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'test.source-plugin',
+        setup(api) {
+          api.contribute(agentWorkspaceSourceSlot, {
+            id: 'mock-source',
+            labelKey: 'mock.source.label',
+            order: 5,
+            component: MockSource
+          })
+        }
+      })
+    )
+
+    try {
+      const { onChange } = renderSelector()
+      openPopover()
+
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await screen.findByRole('dialog')
+
+      await user.click(screen.getByRole('tab', { name: /mock-source/ }))
+      await user.click(screen.getByRole('button', { name: 'Ready source' }))
+      await waitFor(() => expect(screen.getByLabelText('Project name')).toHaveValue('cloned-from-plugin'))
+
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() => expect(activeAbortSignal).toBeDefined())
+      expect(activeAbortSignal?.aborted).toBe(false)
+
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(activeAbortSignal?.aborted).toBe(true)
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.agent.workspace.register', expect.anything())
+      expect(onChange).not.toHaveBeenCalled()
+
+      // Second attempt finishes prepare and creates workspace.
+      resolvePendingPrepare = undefined
+      activeAbortSignal = undefined
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /mock-source/ }))
+      await user.click(screen.getByRole('button', { name: 'Ready source' }))
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() => expect(resolvePendingPrepare).toBeDefined())
+      resolvePendingPrepare!({
+        path: '/Users/jd/.cherrystudio/repos/org/cloned-from-plugin',
+        suggestedName: 'cloned-from-plugin'
+      })
+
+      await waitFor(() =>
+        expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+          path: '/Users/jd/.cherrystudio/repos/org/cloned-from-plugin',
+          name: 'cloned-from-plugin',
+          icon: null
+        })
+      )
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
+    } finally {
+      disposable.dispose()
+    }
+  })
+
+  it('auto-applies valid plugin suggestedIcon and respects subsequent manual icon choices', async () => {
+    const user = userEvent.setup()
+
+    const AvatarSource = ({
+      onDraftChange
+    }: {
+      readonly disabled?: boolean
+      readonly onDraftChange: (draft: {
+        canSubmit: boolean
+        suggestedName?: string
+        suggestedIcon?: string
+        prepare: () => Promise<{ path: string; suggestedName?: string; suggestedIcon?: string }>
+      }) => void
+    }) => (
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            onDraftChange({
+              canSubmit: true,
+              suggestedName: 'lobehub',
+              suggestedIcon: 'url:https://github.com/lobehub.png?size=64',
+              prepare: async () => ({
+                path: '/Users/jd/.cherrystudio/repos/lobehub/lobehub',
+                suggestedName: 'lobehub',
+                suggestedIcon: 'url:https://github.com/lobehub.png?size=64'
+              })
+            })
+          }>
+          Load first avatar
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onDraftChange({
+              canSubmit: true,
+              suggestedName: 'cherry-studio',
+              suggestedIcon: 'url:https://github.com/CherryHQ.png?size=64',
+              prepare: async () => ({
+                path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+                suggestedName: 'cherry-studio',
+                suggestedIcon: 'url:https://github.com/CherryHQ.png?size=64'
+              })
+            })
+          }>
+          Load second avatar
+        </button>
+      </div>
+    )
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'test.avatar-source-plugin',
+        setup(api) {
+          api.contribute(agentWorkspaceSourceSlot, {
+            id: 'avatar-source',
+            labelKey: 'avatar.source.label',
+            order: 5,
+            component: AvatarSource
+          })
+        }
+      })
+    )
+
+    try {
+      const { onChange } = renderSelector()
+      openPopover()
+
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /avatar-source/ }))
+      await user.click(screen.getByRole('button', { name: 'Load first avatar' }))
+
+      const iconTrigger = screen.getByRole('button', { name: 'Choose project icon' })
+      await waitFor(() => {
+        const img = iconTrigger.querySelector('img')
+        expect(img).toHaveAttribute('src', 'https://github.com/lobehub.png?size=64')
+      })
+
+      // Manually pick a lucide icon; a subsequent suggestedIcon must not overwrite it.
+      await user.click(iconTrigger)
+      await user.click(await screen.findByRole('radio', { name: 'rocket' }))
+      await user.click(screen.getByRole('button', { name: 'Load second avatar' }))
+      expect(iconTrigger.querySelector('img')).toBeNull()
+
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() =>
+        expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+          path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+          name: 'cherry-studio',
+          icon: 'lucide:rocket'
+        })
+      )
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
+
+      // Second open without manual override keeps and submits suggestedIcon automatically.
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /avatar-source/ }))
+      await user.click(screen.getByRole('button', { name: 'Load first avatar' }))
+      await waitFor(() => {
+        const reopenedTrigger = screen.getByRole('button', { name: 'Choose project icon' })
+        expect(reopenedTrigger.querySelector('img')).toHaveAttribute('src', 'https://github.com/lobehub.png?size=64')
+      })
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() =>
+        expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+          path: '/Users/jd/.cherrystudio/repos/lobehub/lobehub',
+          name: 'lobehub',
+          icon: 'url:https://github.com/lobehub.png?size=64'
+        })
+      )
+    } finally {
+      disposable.dispose()
+    }
   })
 
   it('previews capped affected resource summaries before deleting a workspace', async () => {

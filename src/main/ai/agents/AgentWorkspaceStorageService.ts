@@ -201,7 +201,7 @@ export class AgentWorkspaceStorageService extends BaseService {
     }
   }
 
-  registerWorkspace(workspacePath: string, options: { name?: string } = {}) {
+  registerWorkspace(workspacePath: string, options: { name?: string; icon?: string | null } = {}) {
     this.assertWorkspacePathRegistrable(workspacePath)
     return agentWorkspaceService.findOrCreateByPathResult(workspacePath, options).workspace
   }

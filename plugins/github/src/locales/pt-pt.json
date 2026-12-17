@@ -433,5 +433,14 @@
   "toast.pr_reopened": "PR #{{number}} reaberto",
   "toast.pull_success": "Ramo atualizado",
   "toast.review_submitted": "Revisão submetida",
-  "toast.sent_to_agent": "Tarefa enviada ao Agente"
+  "toast.sent_to_agent": "Tarefa enviada ao Agente",
+  "workspace.source.github_repo.added": "Adicionado",
+  "workspace.source.github_repo.archived": "Arquivado",
+  "workspace.source.github_repo.cloned": "Clonado",
+  "workspace.source.github_repo.empty": "Nenhum repositório GitHub encontrado nesta conta.",
+  "workspace.source.github_repo.empty_search": "Nenhum repositório correspondente encontrado.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.private": "Privado",
+  "workspace.source.github_repo.search_placeholder": "Pesquisar os seus repositórios GitHub",
+  "workspace.source.github_repo.select_required": "Selecione primeiro um repositório GitHub."
 }

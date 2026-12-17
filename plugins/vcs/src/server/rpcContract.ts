@@ -178,6 +178,12 @@ export const vcsRpcContract = {
   env: {
     status: oc.input(z.object({})).output(VcsEnvStatusSchema)
   },
+  repo: {
+    getReposRoot: oc.input(z.void()).output(z.object({ reposRoot: z.string() })),
+    clone: oc
+      .input(z.object({ url: z.string().min(1), branch: z.string().optional() }))
+      .output(z.object({ path: z.string(), reused: z.boolean(), defaultName: z.string() }))
+  },
   worktree: {
     getCachedRefs: oc.input(CachedRefsInput).output(CachedRefsResult),
     listRefs: oc.input(ListRefsInput).output(BranchPage),

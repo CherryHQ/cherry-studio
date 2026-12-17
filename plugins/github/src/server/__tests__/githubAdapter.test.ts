@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -20,6 +20,7 @@ import {
   parseGitHubRemoteUrl
 } from '../githubAdapter'
 import { AccountPullRequestDetailSchema } from '../rpcContract'
+import { DEFAULT_GITHUB_SETTINGS } from '../settings'
 
 function getArgValue(args: readonly string[], flag: string): string | undefined {
   const idx = args.indexOf(flag)
@@ -4036,5 +4037,161 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     // Partial failure response must not be cached
     await adapter.listAccountPullRequests({ filter: 'all', sort: 'comments' })
     expect(listAttempts).toBe(2)
+  })
+
+  it('lists account repos under reposDir, checks live .git state, filters queries, and reuses cache across queries', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-list-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      let graphqlCalls = 0
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          graphqlCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'octocat',
+                  repositories: {
+                    nodes: [
+                      {
+                        name: 'cherry-studio',
+                        nameWithOwner: 'CherryHQ/cherry-studio',
+                        description: 'Desktop AI client',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: 'https://github.com/CherryHQ/cherry-studio',
+                        owner: {
+                          login: 'CherryHQ',
+                          avatarUrl: 'https://avatars.githubusercontent.com/u/1?s=64'
+                        },
+                        defaultBranchRef: { name: 'main' }
+                      },
+                      {
+                        name: 'notes',
+                        nameWithOwner: 'octocat/notes',
+                        description: 'Private scratchpad',
+                        isPrivate: true,
+                        isArchived: false,
+                        pushedAt: '2026-12-09T00:00:00Z',
+                        url: 'https://github.com/octocat/notes',
+                        owner: { login: 'octocat' },
+                        defaultBranchRef: { name: 'main' }
+                      },
+                      {
+                        name: '..',
+                        nameWithOwner: 'octocat/..',
+                        description: 'Unsafe segment',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: null,
+                        url: 'https://github.com/octocat/..',
+                        owner: { login: 'octocat' },
+                        defaultBranchRef: null
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+
+      const { provider } = createMockVcs()
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, reposDir })
+      const cherryGitDir = path.join(reposDir, 'CherryHQ', 'cherry-studio', '.git')
+      await mkdir(cherryGitDir, { recursive: true })
+
+      const full = await adapter.listAccountRepos({ limit: 50 })
+      expect(graphqlCalls).toBe(1)
+      expect(full.viewerLogin).toBe('octocat')
+      expect(full.host).toBe('github.com')
+      expect(full.reposRoot).toBe(reposDir)
+      expect(full.items).toHaveLength(2)
+      expect(full.items[0]).toMatchObject({
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        ownerAvatarUrl: 'https://avatars.githubusercontent.com/u/1?s=64',
+        localPath: path.join(reposDir, 'CherryHQ', 'cherry-studio'),
+        isCloned: true
+      })
+      expect(full.items[1]).toMatchObject({
+        owner: 'octocat',
+        repo: 'notes',
+        ownerAvatarUrl: null,
+        localPath: path.join(reposDir, 'octocat', 'notes'),
+        isCloned: false
+      })
+
+      // Newly cloned directory is reflected immediately even while the GraphQL response stays cached.
+      await mkdir(path.join(reposDir, 'octocat', 'notes', '.git'), { recursive: true })
+      const filtered = await adapter.listAccountRepos({ limit: 50, query: 'scratchpad' })
+      expect(graphqlCalls).toBe(1)
+      expect(filtered.items).toHaveLength(1)
+      expect(filtered.items[0]).toMatchObject({
+        nameWithOwner: 'octocat/notes',
+        isCloned: true
+      })
+
+      // Force reload bypasses the cache.
+      await adapter.listAccountRepos({ limit: 50, force: true })
+      expect(graphqlCalls).toBe(2)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('scopes cloned repo paths by custom GitHub Enterprise host', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-ghe-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'alice',
+                  repositories: {
+                    nodes: [
+                      {
+                        name: 'platform',
+                        nameWithOwner: 'corp/platform',
+                        description: null,
+                        isPrivate: true,
+                        isArchived: false,
+                        pushedAt: null,
+                        url: 'https://git.corp.example/corp/platform',
+                        owner: { login: 'corp' },
+                        defaultBranchRef: { name: 'main' }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+
+      const { provider } = createMockVcs()
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        getSettings: async () => ({
+          ...DEFAULT_GITHUB_SETTINGS,
+          githubHost: 'https://git.corp.example/'
+        })
+      })
+      const list = await adapter.listAccountRepos({})
+      expect(list.host).toBe('git.corp.example')
+      expect(list.items[0]?.localPath).toBe(path.join(reposDir, 'git.corp.example', 'corp', 'platform'))
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
   })
 })

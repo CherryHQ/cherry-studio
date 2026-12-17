@@ -433,5 +433,14 @@
   "toast.pr_reopened": "PR #{{number}} переоткрыт",
   "toast.pull_success": "Ветка обновлена",
   "toast.review_submitted": "Ревью отправлено",
-  "toast.sent_to_agent": "Задача отправлена агенту"
+  "toast.sent_to_agent": "Задача отправлена агенту",
+  "workspace.source.github_repo.added": "Добавлен",
+  "workspace.source.github_repo.archived": "В архиве",
+  "workspace.source.github_repo.cloned": "Клонирован",
+  "workspace.source.github_repo.empty": "Для этого аккаунта репозитории GitHub не найдены.",
+  "workspace.source.github_repo.empty_search": "Подходящие репозитории не найдены.",
+  "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.private": "Приватный",
+  "workspace.source.github_repo.search_placeholder": "Поиск по вашим репозиториям GitHub",
+  "workspace.source.github_repo.select_required": "Сначала выберите репозиторий GitHub."
 }

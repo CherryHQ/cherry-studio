@@ -1,26 +1,27 @@
-import { CircleSlash, Folder, FolderPlus, Trash2 } from 'lucide-react'
+import { CircleSlash, FolderPlus, Trash2 } from 'lucide-react'
 import { lazy, type ReactElement, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ScrollArea } from '@cherrystudio/ui'
-import { EmptyState } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
+import { EmptyState, ScrollArea } from '@cherrystudio/ui'
 import { ModelSelectorRow, ModelSelectorRowActionButton } from '@renderer/components/ModelSelector'
+import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import {
   DEFAULT_SELECTOR_CONTENT_HEIGHT,
   SelectorShell,
   type SelectorShellMountStrategy,
   type SelectorShellProps
 } from '@renderer/components/SelectorShell'
-import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
-import { ipcApi } from '@renderer/ipc'
-import { toast } from '@renderer/services/toast'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
-import { AbsoluteFilePathSchema } from '@shared/types/file'
 
-const logger = loggerService.withContext('WorkspaceSelector')
 const DEFAULT_MIN_LIST_HEIGHT = 144
+const loadWorkspaceCreateDialog = () =>
+  import('@renderer/components/resourceCatalog/dialogs/workspace').then((module) => ({
+    default: module.WorkspaceCreateDialog
+  }))
+const WorkspaceCreateDialog = lazy(() => loadWorkspaceCreateDialog())
+const preloadWorkspaceCreateDialog = () => void loadWorkspaceCreateDialog()
 const loadWorkspaceDeleteConfirmDialog = () =>
   import('@renderer/components/resourceCatalog/dialogs/workspace').then((module) => ({
     default: module.WorkspaceDeleteConfirmDialog
@@ -71,14 +72,14 @@ export function WorkspaceSelector({
   const [searchValue, setSearchValue] = useState('')
   const [deletingWorkspace, setDeletingWorkspace] = useState<AgentWorkspaceEntity | null>(null)
   const { value: retainedDeletingWorkspace } = useExitPresence(deletingWorkspace)
-  const [isCreatingWorkspace, setIsCreatingWorkspace] = useState(false)
+  const [createDialogOpen, setCreateDialogOpen] = useState(false)
+  const { isPresent: isCreateDialogPresent } = useExitPresence(createDialogOpen ? true : null)
   const open = openProp ?? internalOpen
   const listboxId = useId()
   const listRef = useRef<HTMLDivElement>(null)
 
   const { data: workspaces, isLoading, refetch } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetch())
-  const invalidate = useInvalidateCache()
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -93,6 +94,7 @@ export function WorkspaceSelector({
   useEffect(() => {
     if (open) {
       void refetch()
+      preloadWorkspaceCreateDialog()
       return
     }
 
@@ -128,34 +130,17 @@ export function WorkspaceSelector({
     [handleOpenChange, onChange, selectedId]
   )
 
-  const handleCreateWorkspace = useCallback(async () => {
+  const handleOpenCreateDialog = useCallback(() => {
     handleOpenChange(false)
+    setCreateDialogOpen(true)
+  }, [handleOpenChange])
 
-    let folderPath: string | null
-    try {
-      folderPath = await ipcApi.request('file.select_folder', { canCreateDirectory: true })
-    } catch (error) {
-      logger.error('Failed to select workspace folder', error as Error)
-      toast.error(t('agent.session.workspace_selector.select_failed'))
-      return
-    }
-
-    if (!folderPath) return
-
-    setIsCreatingWorkspace(true)
-    try {
-      const workspace = await ipcApi.request('ai.agent.workspace.register', {
-        path: AbsoluteFilePathSchema.parse(folderPath)
-      })
-      await invalidate('/agent-workspaces')
+  const handleWorkspaceCreated = useCallback(
+    async (workspace: AgentWorkspaceEntity) => {
       await onChange(workspace.id)
-    } catch (error) {
-      logger.error('Failed to create workspace from folder', error as Error, { folderPath })
-      toast.error(t('agent.session.workspace_selector.create_failed'))
-    } finally {
-      setIsCreatingWorkspace(false)
-    }
-  }, [handleOpenChange, invalidate, onChange, t])
+    },
+    [onChange]
+  )
 
   const handleRequestDeleteWorkspace = useCallback(
     (workspace: AgentWorkspaceEntity) => {
@@ -182,7 +167,7 @@ export function WorkspaceSelector({
         <ModelSelectorRow
           selected={selected}
           showSelectedIndicator={selected}
-          leading={<Folder className="size-4 text-muted-foreground" />}
+          leading={<WorkspaceIcon icon={workspace.icon} size={16} className="text-muted-foreground" />}
           actions={
             <ModelSelectorRowActionButton
               disabled={disabled}
@@ -238,8 +223,8 @@ export function WorkspaceSelector({
           {
             icon: <FolderPlus size={14} className="shrink-0" />,
             label: t('agent.session.workspace_selector.create_new'),
-            disabled: disabled || isCreatingWorkspace,
-            onClick: () => void handleCreateWorkspace()
+            disabled,
+            onClick: handleOpenCreateDialog
           },
           {
             type: 'selectable',
@@ -269,6 +254,16 @@ export function WorkspaceSelector({
           )
         }}
       </SelectorShell>
+
+      {isCreateDialogPresent ? (
+        <Suspense fallback={null}>
+          <WorkspaceCreateDialog
+            open={createDialogOpen}
+            onOpenChange={setCreateDialogOpen}
+            onCreated={handleWorkspaceCreated}
+          />
+        </Suspense>
+      ) : null}
 
       {retainedDeletingWorkspace ? (
         <Suspense fallback={null}>

@@ -38,7 +38,7 @@ describe('AgentWorkspaceService', () => {
     return path.join('/tmp', 'cherry-workspace-service', ...segments)
   }
 
-  async function findOrCreateWorkspace(rawPath: string, options: { name?: string } = {}) {
+  async function findOrCreateWorkspace(rawPath: string, options: { name?: string; icon?: string | null } = {}) {
     return dbh.db.transaction((tx) => agentWorkspaceService.findOrCreateByPathTx(tx, rawPath, options))
   }
 
@@ -285,5 +285,43 @@ describe('AgentWorkspaceService', () => {
 
     const workspaces = agentWorkspaceService.list()
     expect(workspaces.map((workspace) => workspace.id)).toEqual([second.id, first.id])
+  })
+
+  it('persists optional icons on create and preserves them on idempotent lookups', async () => {
+    const withIcon = await findOrCreateWorkspace(workspacePath('with-icon'), {
+      name: 'Rocket Repo',
+      icon: 'lucide:rocket'
+    })
+    expect(withIcon.icon).toBe('lucide:rocket')
+
+    const duplicate = await findOrCreateWorkspace(workspacePath('with-icon'), {
+      name: 'Ignored',
+      icon: 'emoji:📦'
+    })
+    expect(duplicate.id).toBe(withIcon.id)
+    expect(duplicate.name).toBe('Rocket Repo')
+    expect(duplicate.icon).toBe('lucide:rocket')
+
+    const withoutIcon = await findOrCreateWorkspace(workspacePath('without-icon'))
+    expect(withoutIcon.icon).toBeNull()
+  })
+
+  it('updates workspace name and icon independently including clearing the icon', async () => {
+    const created = await findOrCreateWorkspace(workspacePath('update-icon'), {
+      name: 'Initial',
+      icon: 'lucide:folder'
+    })
+
+    const iconUpdated = agentWorkspaceService.update(created.id, { icon: 'emoji:🧪' })
+    expect(iconUpdated.name).toBe('Initial')
+    expect(iconUpdated.icon).toBe('emoji:🧪')
+
+    const renamedOnly = agentWorkspaceService.update(created.id, { name: 'Renamed' })
+    expect(renamedOnly.name).toBe('Renamed')
+    expect(renamedOnly.icon).toBe('emoji:🧪')
+
+    const clearedIcon = agentWorkspaceService.update(created.id, { icon: null })
+    expect(clearedIcon.name).toBe('Renamed')
+    expect(clearedIcon.icon).toBeNull()
   })
 })

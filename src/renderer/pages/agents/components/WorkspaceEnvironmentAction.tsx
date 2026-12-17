@@ -266,7 +266,7 @@ export function WorkspaceEnvironmentComposerBar({
                   'inline-flex h-6.5 items-center gap-1.5 rounded-md px-1.5 text-xs transition-colors select-none',
                   isBusy ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
                   isSingleProvisionerChecked
-                    ? 'bg-background/80 font-medium text-foreground shadow-2xs'
+                    ? 'bg-background/80 text-foreground shadow-2xs'
                     : 'text-muted-foreground hover:bg-background/70 hover:text-foreground'
                 )}>
                 <Checkbox
