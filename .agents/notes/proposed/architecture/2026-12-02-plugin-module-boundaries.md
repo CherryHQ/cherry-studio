@@ -55,7 +55,7 @@ Choose an entry point by identifying who defines the behavior and who initiates 
 | Capability | Who defines behavior | How developers use it |
 |---|---|---|
 | Platform primitives | The platform manages registration, permissions, communication and disposal | SDK registration primitives, RPC, events, storage and caches |
-| Host business APIs | Domains such as Agent and Workspace handle requests | The proposed `api/agent`, `api/workspace` and `api/ui` cover sessions, environments and interaction commands respectively |
+| Host business APIs | Domains such as Agent and Workspace handle requests | The `api/agent`, `api/workspace` and `api/ui` cover sessions, environments and interaction commands respectively |
 | Host UI | The host controls rendering and interaction | A page mounts `AgentChatSlot`, `AgentConversation` or `PluginDiffView` |
 | Host extension points | The host decides when and where to call plugins | Plugins register slots, hooks, environment provisioners or diff sources |
 | Plugin domain APIs | The providing plugin maintains compatibility | Peers depend on public entries such as `@cherrystudio/plugin-vcs/contract` |
@@ -323,7 +323,7 @@ The host supplies clients. Every third-party call still requires authorization. 
 | `@cherrystudio/plugin-sdk/server` | Bucket 0, Bucket 1 `Worker`, Bucket 2..k sandbox | `defineServerPlugin`, `ServerPluginContext`, `CallContext`, typed Hook Token factories (`define*Hook`), oRPC router registration, host capability clients |
 | `@cherrystudio/plugin-sdk/server/session` | Same as `/server` | Session lifecycle Hook Tokens (`sessionBeforeCreateHook`, `sessionCreatedHook`) |
 | `@cherrystudio/plugin-sdk/server/provider` | Same as `/server` | `llm`, `memory`, `ocr`, `web-search`, `local-agent` SPIs, `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/api` | Proposed public entry with client types independent of React bindings | Agent, Workspace and UI commands in the [client design](2026-12-17-agent-plugin-client.md) |
+| `@cherrystudio/plugin-sdk/api` | Type-only entry independent of React bindings | Agent, Workspace and UI commands in the [client design](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | Same as `/server` | `AgentToolDefinition`, domain Hook Tokens (`agentTurnBeforeHook`, `agentTurnAfterHook`, `agentContextProviderHook`, policy hooks), `PolicyHookDecision`, slash commands |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | Same as `/server` | Official ACP protocol adapter helper |
 | `@cherrystudio/plugin-sdk/server/usage` | Same as `/server` | `UsageSourceDefinition` for account quota and billing windows |

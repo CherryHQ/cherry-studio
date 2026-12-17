@@ -1,5 +1,4 @@
-import type { AgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
-import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentApi, AgentPageContext } from '@cherrystudio/plugin-sdk/api'
 import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
@@ -20,7 +19,7 @@ function streamTopic(sessionId: string) {
   return cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
 }
 
-export const agentTurns: AgentClient['turns'] = {
+export const agentTurns: AgentApi['turns'] = {
   async submit(sessionId, text, context) {
     const result = await ipcApi.request('ai.stream.open', {
       trigger: 'submit-message',

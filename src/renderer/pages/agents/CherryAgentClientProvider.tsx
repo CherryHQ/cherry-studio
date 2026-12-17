@@ -3,14 +3,14 @@ import type { ReactNode } from 'react'
 import { lazy, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  type AgentClient,
-  AgentClientProvider,
-  type CreateAgentSessionInput,
-  type AgentSessionSummary,
-  type AgentSummary,
-  type WorkspaceSummary
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import type {
+  AgentClient,
+  CreateAgentSessionInput,
+  AgentSessionSummary,
+  AgentSummary,
+  WorkspaceSummary
+} from '@cherrystudio/plugin-sdk/api'
+import { AgentClientProvider } from '@cherrystudio/plugin-sdk/ui/agent'
 import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'

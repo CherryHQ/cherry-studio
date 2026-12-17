@@ -198,6 +198,7 @@ export const mainResolveAlias = {
   '@cherrystudio/plugin-vcs/contract': resolve('plugins/vcs/src/contract/index.ts'),
   '@cherrystudio/plugin-vcs/server': resolve('plugins/vcs/src/server/index.ts'),
   '@cherrystudio/plugin-sdk/server': resolve('packages/plugin-sdk/src/server/index.ts'),
+  '@cherrystudio/plugin-sdk/api': resolve('packages/plugin-sdk/src/api/index.ts'),
   '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
   '@test-mocks': resolve('tests/__mocks__'),
   '@test-helpers': resolve('tests/helpers')
@@ -502,6 +503,7 @@ const allConfigs: UserConfig = {
         '@cherrystudio/plugin-github/ui': resolve('plugins/github/src/ui/index.ts'),
         '@cherrystudio/plugin-vcs/ui': resolve('plugins/vcs/src/ui/index.ts'),
         '@cherrystudio/plugin-sdk/ui': resolve('packages/plugin-sdk/src/ui/index.ts'),
+        '@cherrystudio/plugin-sdk/api': resolve('packages/plugin-sdk/src/api/index.ts'),
         '@cherrystudio/plugin-sdk': resolve('packages/plugin-sdk/src/shared/index.ts'),
         '@cherrystudio/ui/icons/providers': resolve('packages/ui/src/components/icons/providers'),
         '@cherrystudio/ui/icons': resolve('packages/ui/src/components/icons'),

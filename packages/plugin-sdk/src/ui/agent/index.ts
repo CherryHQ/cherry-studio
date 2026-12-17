@@ -1,14 +1,6 @@
 import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type {
-  AgentSessionScope,
-  AgentSummary,
-  WorkspaceSummary,
-  AgentSessionSummary,
-  CreateAgentSessionInput,
-  WorkspaceEnvironmentProgress,
-  AgentPageContext
-} from '@cherrystudio/protocol/domain/agent-session'
+import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -38,6 +30,7 @@ import {
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
+import type { AgentClient, AgentPageContext, AgentSessionSummary } from '../../api'
 
 export type {
   AgentSessionScope,
@@ -244,37 +237,14 @@ export function useAgentSessionActions(): AgentSessionActions {
 }
 
 export type {
+  AgentClient,
   AgentSummary,
   WorkspaceSummary,
   AgentSessionSummary,
   CreateAgentSessionInput,
   WorkspaceEnvironmentProgress,
   AgentPageContext
-}
-
-export interface AgentClient {
-  readonly agents: { list(): Promise<readonly AgentSummary[]> }
-  readonly sessions: {
-    get(sessionId: string): Promise<AgentSessionSummary | null>
-    create(
-      input: CreateAgentSessionInput,
-      options?: { onProgress?: (progress: WorkspaceEnvironmentProgress) => void; signal?: AbortSignal }
-    ): Promise<AgentSessionSummary>
-  }
-  readonly turns: {
-    submit(sessionId: string, text: string, context?: readonly AgentPageContext[]): Promise<boolean>
-    cancel(sessionId: string): Promise<void>
-  }
-  readonly workspaces: {
-    list(): Promise<readonly WorkspaceSummary[]>
-    register(path: string, name?: string): Promise<WorkspaceSummary>
-  }
-  readonly ui: {
-    pickDirectory(): Promise<string | null>
-    openSession(sessionId: string): void
-    confirmSessionDeletion(sessionId: string): Promise<boolean>
-  }
-}
+} from '../../api'
 
 export interface AgentConversationProps {
   readonly sessionId: string

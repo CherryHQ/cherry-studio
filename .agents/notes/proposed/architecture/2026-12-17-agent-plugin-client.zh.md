@@ -24,7 +24,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ### 拆分客户端契约和 React 接入
 
-当前实现栈把 `AgentClient` 和 `useAgentClient` 一起放在 `@cherrystudio/plugin-sdk/ui/agent`。可信页面需要宿主提供的 React 上下文。没有提供者时，钩子返回 `null`，页面应隐藏或禁用相关操作。无需挂载聊天组件，并不意味着后台进程已经能使用这个钩子。
+`@cherrystudio/plugin-sdk/api` 公开 `AgentClient` 等类型。`useAgentClient` 留在 `@cherrystudio/plugin-sdk/ui/agent`。可信页面需要宿主提供的 React 上下文。没有提供者时，钩子返回 `null`，页面应隐藏或禁用相关操作。无需挂载聊天组件，并不意味着后台进程已经能使用这个钩子。
 
 目标是在 `packages/plugin-sdk/src/api/` 中按所有者定义客户端。以下路径表示源码归属。对外导入路径以包导出表为准。
 
@@ -51,16 +51,16 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 以下示例使用实现栈已有的类型入口。由调用者先检查客户端是否可用，并在用户提交时读取选区。返回值表示提交是否成功，不能用来判断模型是否已经完成回答。
 
 ```ts
-import type { AgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentApi } from '@cherrystudio/plugin-sdk/api'
 
-function reviewSelection(client: AgentClient, sessionId: string, id: string, content: string) {
+function reviewSelection(client: AgentApi, sessionId: string, id: string, content: string) {
   return client.turns.submit(sessionId, 'Review this selection', [{ id, content }])
 }
 ```
 
 ### 检查边界
 
-依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。新增目录后还需禁止 `api/` 反向依赖 React 和 `ui/`，并用正反例验证。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。
+依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。
 
 ## Alternatives considered
 
