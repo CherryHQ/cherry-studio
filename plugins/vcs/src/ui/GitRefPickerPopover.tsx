@@ -5,9 +5,9 @@ import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-s
 import { Button, Input, Popover, PopoverContent, PopoverTrigger, ScrollArea } from '@cherrystudio/ui'
 
 import type { GitRefItem, VcsRpcContract } from '../server/rpcContract'
-import { groupGitRefs, isActiveGitRef } from './groupGitRefs'
-
-const REF_LIST_LIMIT = 5000
+import { REF_LIST_LIMIT } from '../shared/refList'
+import { groupGitRefs, isActiveGitRef, isCurrentGitRef } from './groupGitRefs'
+import { type PickerReadMode, readPickerSnapshot } from './useWorkspaceBranch'
 
 interface RefListState {
   readonly items: readonly GitRefItem[]
@@ -26,16 +26,32 @@ interface SearchRefState extends RefListState {
 
 const EMPTY_REF_LIST: RefListState = { items: [], totalCount: 0 }
 
+function sameRows(previous: RefListState, next: RefListState): boolean {
+  return (
+    previous.totalCount === next.totalCount &&
+    previous.items.length === next.items.length &&
+    previous.items.every((item, i) => {
+      const row = next.items[i]
+      return (
+        item.ref === row.ref &&
+        item.isCurrent === row.isCurrent &&
+        item.isDefault === row.isDefault &&
+        item.isWorktree === row.isWorktree
+      )
+    })
+  )
+}
+
 export interface GitRefPickerPopoverProps {
   readonly parentPath: string
   readonly activeRef?: string
+  readonly currentBranch?: string | null
   readonly triggerText: string
   readonly triggerTestId: string
   readonly triggerClassName?: string
   readonly disabled?: boolean
-  readonly loadInitialBranch?: boolean
   readonly onSelect: (item: GitRefItem) => void
-  readonly onCurrentBranchChange?: (branch: string | null) => void
+  readonly onCurrentBranchChange?: (branch: string | null, mode: PickerReadMode) => void
 }
 
 /**
@@ -45,11 +61,11 @@ export interface GitRefPickerPopoverProps {
 export function GitRefPickerPopover({
   parentPath,
   activeRef,
+  currentBranch,
   triggerText,
   triggerTestId,
   triggerClassName = 'h-7 max-w-64 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground',
   disabled,
-  loadInitialBranch = true,
   onSelect,
   onCurrentBranchChange
 }: GitRefPickerPopoverProps) {
@@ -65,48 +81,40 @@ export function GitRefPickerPopover({
   })
   const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set())
 
-  useEffect(() => {
-    setUnfilteredState(null)
-    setSearchState(null)
-    setExpandedSections({ local: true, remote: false })
-    setExpandedGroups(new Set())
-    if (!loadInitialBranch) return
-    const controller = new AbortController()
-    rpc.worktree
-      .getCurrentBranch({ workspacePath: parentPath }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) onCurrentBranchChange?.(res.branch)
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) onCurrentBranchChange?.(null)
-      })
-    return () => controller.abort()
-  }, [loadInitialBranch, onCurrentBranchChange, parentPath, rpc])
-
-  useEffect(() => {
-    if (!open) return
-    const controller = new AbortController()
-    rpc.worktree
-      .listRefs({ parentPath, limit: REF_LIST_LIMIT }, { signal: controller.signal })
-      .then((res) => {
-        if (!controller.signal.aborted) {
-          onCurrentBranchChange?.(res.currentBranch)
-          setUnfilteredState({ workspacePath: parentPath, items: res.items, totalCount: res.totalCount })
-        }
-      })
-      .catch(() => {
-        // Unscoped failures preserve already-matching workspace state if any.
-      })
-    return () => controller.abort()
-  }, [onCurrentBranchChange, open, parentPath, rpc])
-
   const trimmedQuery = query.trim()
   const unfilteredResult = unfilteredState?.workspacePath === parentPath ? unfilteredState : EMPTY_REF_LIST
   const allLoaded =
     unfilteredState?.workspacePath === parentPath && unfilteredState.totalCount <= unfilteredState.items.length
 
+  const isServerSearch = Boolean(trimmedQuery) && !allLoaded
+
   useEffect(() => {
-    if (!open || !trimmedQuery || allLoaded) return
+    if (!open || isServerSearch) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const input = { parentPath, limit: REF_LIST_LIMIT }
+    void readPickerSnapshot(
+      signal,
+      (mode) =>
+        mode === 'prefer-cache'
+          ? rpc.worktree.getCachedRefs(input, { signal }).catch(() => null)
+          : rpc.worktree.listRefs(input, { signal }),
+      (res, mode) => {
+        if (!res.shouldRevalidate) onCurrentBranchChange?.(res.currentBranch, mode)
+        setUnfilteredState((prev) =>
+          prev?.workspacePath === parentPath && sameRows(prev, res)
+            ? prev
+            : { workspacePath: parentPath, items: res.items, totalCount: res.totalCount }
+        )
+      }
+    ).catch(() => {
+      // A failed refresh must not clear rows already displayed.
+    })
+    return () => controller.abort()
+  }, [isServerSearch, onCurrentBranchChange, open, parentPath, rpc])
+
+  useEffect(() => {
+    if (!open || !isServerSearch) return
     const controller = new AbortController()
     setSearchState({ workspacePath: parentPath, query: trimmedQuery, status: 'loading', items: [], totalCount: 0 })
     const timer = window.setTimeout(() => {
@@ -114,6 +122,7 @@ export function GitRefPickerPopover({
         .listRefs({ parentPath, query: trimmedQuery, limit: REF_LIST_LIMIT }, { signal: controller.signal })
         .then((res) => {
           if (!controller.signal.aborted) {
+            onCurrentBranchChange?.(res.currentBranch, 'refresh')
             setSearchState({
               workspacePath: parentPath,
               query: trimmedQuery,
@@ -139,7 +148,7 @@ export function GitRefPickerPopover({
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [allLoaded, open, parentPath, rpc, trimmedQuery])
+  }, [isServerSearch, onCurrentBranchChange, open, parentPath, rpc, trimmedQuery])
 
   const localSearchResult = useMemo<RefListState>(() => {
     if (!trimmedQuery || !allLoaded) return EMPTY_REF_LIST
@@ -149,8 +158,8 @@ export function GitRefPickerPopover({
   }, [allLoaded, trimmedQuery, unfilteredResult.items])
 
   const grouped = useMemo(
-    () => (trimmedQuery ? null : groupGitRefs(unfilteredResult.items, activeRef)),
-    [activeRef, trimmedQuery, unfilteredResult.items]
+    () => (trimmedQuery ? null : groupGitRefs(unfilteredResult.items, activeRef, currentBranch)),
+    [activeRef, currentBranch, trimmedQuery, unfilteredResult.items]
   )
 
   const matchedSearch =
@@ -171,7 +180,7 @@ export function GitRefPickerPopover({
   }, [displayResult.items, trimmedQuery])
 
   const getTag = (item: GitRefItem, includeRemote: boolean): string | null => {
-    if (item.isCurrent) return t('worktree.ref.current')
+    if (isCurrentGitRef(item, currentBranch)) return t('worktree.ref.current')
     if (item.isDefault) return t('worktree.ref.default')
     if (item.isWorktree) return t('worktree.ref.worktree')
     if (includeRemote && item.kind === 'remote') return t('worktree.ref.remote')
@@ -220,6 +229,7 @@ export function GitRefPickerPopover({
         if (!nextOpen) {
           setQuery('')
           setSearchState(null)
+          setUnfilteredState(null)
           setExpandedSections({ local: true, remote: false })
           setExpandedGroups(new Set())
         }

@@ -2,6 +2,8 @@ import * as z from 'zod'
 
 import { oc } from '@cherrystudio/plugin-sdk/server'
 
+import { REF_LIST_LIMIT } from '../shared/refList'
+
 export const GitRefItemSchema = z.object({
   ref: z.string(),
   name: z.string(),
@@ -76,15 +78,21 @@ export const VcsFileDiffSchema = z.object({
 export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
 
 const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
-const ListRefsInput = z.object({
-  parentPath: z.string().min(1),
+const RefLimit = z.number().int().min(1).max(REF_LIST_LIMIT)
+const CachedRefsInput = z.object({ parentPath: z.string().min(1), limit: RefLimit })
+const ListRefsInput = CachedRefsInput.extend({
   query: z.string().optional(),
-  limit: z.number().int().min(1).max(5000).optional()
+  limit: RefLimit.optional()
 })
 const RefListResult = z.object({
   items: z.array(GitRefItemSchema),
   totalCount: z.number().int().nonnegative(),
   currentBranch: z.string().nullable()
+})
+const CachedRefsResult = RefListResult.extend({ shouldRevalidate: z.literal(true).optional() }).nullable()
+const CurrentBranchInput = WorkspacePathInput.extend({
+  readMode: z.enum(['prefer-cache', 'refresh']).optional(),
+  preloadLimit: RefLimit.optional()
 })
 const InspectSwitchInput = WorkspacePathInput.extend({
   targetRef: z.string().min(1),
@@ -98,14 +106,20 @@ const InspectSwitchResult = z.object({
 })
 export type InspectSwitchInput = z.infer<typeof InspectSwitchInput>
 export type InspectSwitchResult = Readonly<z.infer<typeof InspectSwitchResult>>
+export type CachedRefsInput = z.infer<typeof CachedRefsInput>
+export type CachedRefsResult = z.infer<typeof CachedRefsResult>
 export type ListRefsInput = z.infer<typeof ListRefsInput>
 export type RefListResult = Readonly<z.infer<typeof RefListResult>>
+export type CurrentBranchInput = z.infer<typeof CurrentBranchInput>
 const OkOutput = z.object({ ok: z.literal(true) })
 
 export const vcsRpcContract = {
   worktree: {
+    getCachedRefs: oc.input(CachedRefsInput).output(CachedRefsResult),
     listRefs: oc.input(ListRefsInput).output(RefListResult),
-    getCurrentBranch: oc.input(WorkspacePathInput).output(z.object({ branch: z.string().nullable() }))
+    getCurrentBranch: oc
+      .input(CurrentBranchInput)
+      .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() }))
   },
   branch: {
     inspectSwitch: oc.input(InspectSwitchInput).output(InspectSwitchResult),

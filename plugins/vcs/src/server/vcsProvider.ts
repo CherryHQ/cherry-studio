@@ -25,6 +25,7 @@ const WRITE_TIMEOUT_MS = 60_000
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
+  readonly onCheckout?: () => void
 }
 
 /** `CallOptions.signal` is the cross-process signal shape; main-process callers pass a real `AbortSignal`. */
@@ -274,7 +275,11 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       if (input.baseRef) assertSafeRef(input.baseRef, 'base ref')
       const args = input.create ? ['checkout', '-b', input.branch] : ['checkout', input.branch]
       if (input.create && input.baseRef) args.push(input.baseRef)
-      await git.run(args, { cwd: root, signal })
+      try {
+        await git.run(args, { cwd: root, signal })
+      } finally {
+        opts.onCheckout?.()
+      }
     },
 
     async listCommits(cwd, input, callOpts) {
