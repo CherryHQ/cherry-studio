@@ -3,7 +3,7 @@ import type { FileHandle } from 'node:fs/promises'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
-import { Document, isMap, isScalar, isSeq, parseDocument, type YAMLError } from 'yaml'
+import { Document, isAlias, isMap, isScalar, isSeq, parseDocument, type YAMLError } from 'yaml'
 
 import { atomicWriteFile } from '@main/utils/file'
 import { CLI_CONFIG_FILE_SPECS } from '@shared/cliConfig'
@@ -467,30 +467,83 @@ function renderHeadlessProfile(snapshot: FileSnapshot): string {
   return document.toString()
 }
 
+/** Collects YAML anchors and alias sources so healing never breaks a referenced anchor. */
+function collectYamlAnchors(
+  node: unknown,
+  anchors: Map<string, unknown>,
+  aliasSources: Set<string>,
+  seen = new Set<unknown>()
+): void {
+  if (!node || typeof node !== 'object' || seen.has(node)) return
+  seen.add(node)
+  if (isAlias(node)) {
+    aliasSources.add(node.source)
+    return
+  }
+  const anchor = yamlNodeAnchor(node)
+  if (anchor && !anchors.has(anchor)) anchors.set(anchor, node)
+  if (isMap(node)) {
+    for (const pair of node.items) {
+      collectYamlAnchors(pair.key, anchors, aliasSources, seen)
+      collectYamlAnchors(pair.value, anchors, aliasSources, seen)
+    }
+  } else if (isSeq(node)) {
+    for (const item of node.items) collectYamlAnchors(item, anchors, aliasSources, seen)
+  }
+}
+
+function yamlNodeAnchor(node: unknown): string | undefined {
+  const anchor = (node as { anchor?: unknown } | null | undefined)?.anchor
+  return typeof anchor === 'string' && anchor.length > 0 ? anchor : undefined
+}
+
+/** Deleting an anchored node breaks every alias referencing it, so it must stay. */
+function isReferencedYamlAnchor(node: unknown, aliasSources: Set<string>): boolean {
+  const anchor = yamlNodeAnchor(node)
+  return anchor !== undefined && aliasSources.has(anchor)
+}
+
+/** Resolves a YAML node (following aliases) to its scalar value or the node itself. */
+function resolveYamlNodeValue(node: unknown, anchors: Map<string, unknown>): unknown {
+  let current = node
+  const seen = new Set<string>()
+  while (isAlias(current)) {
+    if (seen.has(current.source)) return current
+    seen.add(current.source)
+    const target = anchors.get(current.source)
+    if (target === undefined) return current
+    current = target
+  }
+  return isScalar(current) ? current.value : current
+}
+
 /**
  * Repairs a `version: 1` credentials document in place so DSH 0.1.1 accepts it:
  * resets a scalar `refs` but never discards a sequence/collection, drops stale
  * managed top-level keys Cherry used to write there, and nests any other valid
- * top-level string entry under `refs:` only when no nested value exists
- * (mirroring DSH's own flat-layout migration). Returns whether the document
- * was mutated.
+ * top-level string entry under `refs:`. A usable nested string wins on conflict,
+ * a null/empty nested entry is replaced by the top-level value, and any other
+ * nested value (or an anchored top-level entry still referenced by an alias)
+ * is left untouched. Returns whether the document was mutated.
  */
 function healVersionedCredentialsDocument(document: Document): boolean {
   let mutated = false
+  const anchors = new Map<string, unknown>()
+  const aliasSources = new Set<string>()
+  collectYamlAnchors(document.contents, anchors, aliasSources)
   const refsNode = document.getIn(['refs'], true)
-  let refsReady = isMap(refsNode)
   let refsUnrepairable = false
-  if (!refsReady) {
+  if (!isMap(refsNode)) {
     if (refsNode == null || (isScalar(refsNode) && refsNode.value == null)) {
-      // Absent or null `refs` is valid to DSH; create it lazily only when nesting.
-      refsReady = false
-    } else if (isScalar(refsNode)) {
+      // Absent or null `refs` is valid to DSH; create it lazily only when nesting,
+      // unless the null node is an anchor other entries still reference.
+      refsUnrepairable = isReferencedYamlAnchor(refsNode, aliasSources)
+    } else if (isScalar(refsNode) && !isReferencedYamlAnchor(refsNode, aliasSources)) {
       // A scalar holds no structured user data, so resetting it cannot discard any.
       document.setIn(['refs'], document.createNode({}))
       mutated = true
-      refsReady = true
     } else {
-      // A sequence or other collection could hold user data; never discard it.
+      // A sequence, collection, or referenced anchor could hold user data.
       refsUnrepairable = true
     }
   }
@@ -499,23 +552,31 @@ function healVersionedCredentialsDocument(document: Document): boolean {
     const rawKey = (pair.key as { value?: unknown })?.value
     const key = typeof rawKey === 'string' ? rawKey : String(pair.key)
     if (key === 'version' || key === 'refs' || key === 'records') continue
+    const anchoredAndReferenced = isReferencedYamlAnchor(pair.value, aliasSources)
     if (MANAGED_CREDENTIAL_REF_RE.test(key)) {
-      document.delete(key)
-      mutated = true
+      if (!anchoredAndReferenced) {
+        document.delete(key)
+        mutated = true
+      }
       continue
     }
     if (refsUnrepairable) continue
     const value = document.get(key)
-    if (typeof value === 'string' && value.length > 0 && CREDENTIAL_REF_RE.test(key)) {
-      if (!refsReady) {
-        document.setIn(['refs'], document.createNode({}))
-        refsReady = true
-      }
-      // Preserve the nested value on conflict; drop the stale top-level duplicate.
-      if (!document.hasIn(['refs', key])) document.setIn(['refs', key], value)
-      document.delete(key)
-      mutated = true
-    }
+    if (typeof value !== 'string' || value.length === 0 || !CREDENTIAL_REF_RE.test(key)) continue
+    const refsNow = document.getIn(['refs'], true)
+    const nestedRaw = isMap(refsNow) ? refsNow.get(key, true) : undefined
+    const hasNested = nestedRaw !== undefined
+    const nestedValue = hasNested ? resolveYamlNodeValue(nestedRaw, anchors) : undefined
+    const nestedUsable = typeof nestedValue === 'string' && nestedValue.length > 0
+    const nestedEmpty = hasNested && (nestedValue == null || nestedValue === '')
+    // A non-string, non-empty nested entry is user data; preserve both entries.
+    if (hasNested && !nestedUsable && !nestedEmpty) continue
+    // The nested entry may alias this very anchor; deleting it would break the alias.
+    if (nestedUsable && anchoredAndReferenced) continue
+    if (!isMap(document.getIn(['refs'], true))) document.setIn(['refs'], document.createNode({}))
+    if (!nestedUsable) document.setIn(['refs', key], value)
+    if (!anchoredAndReferenced) document.delete(key)
+    mutated = true
     // Anything else (non-strings, empty values, invalid names) cannot live in
     // `refs:` either; leave it for DSH to report rather than destroying data.
   }
@@ -540,7 +601,10 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
     healVersionedCredentialsDocument(document)
     const refsAfter = document.getIn(['refs'], true)
     if (refsAfter == null || (isScalar(refsAfter) && refsAfter.value == null)) {
-      document.set('refs', document.createNode({}))
+      // Replacing a referenced anchored null would leave its aliases unresolved.
+      const aliasSources = new Set<string>()
+      collectYamlAnchors(document.contents, new Map(), aliasSources)
+      if (!isReferencedYamlAnchor(refsAfter, aliasSources)) document.set('refs', document.createNode({}))
     }
     if (!isMap(document.getIn(['refs'], true))) {
       throw new Error(`DeepSeek Harness ${path.basename(snapshot.path)} refs must contain a YAML mapping`)
@@ -560,7 +624,9 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
  */
 export async function healDeepSeekHarnessCredentials(configDir: AbsoluteFilePath): Promise<boolean> {
   const { credentials: credentialsPath } = configFiles(configDir)
-  return withDeepSeekHarnessConfigLock(configDir, async () => {
+  // Credential-only healing needs just the credentials lock; taking every
+  // profile lock would let an unrelated lock block gateway launches.
+  return withDeepSeekHarnessConfigFilesLock(configDir, [CREDENTIALS_FILE], async () => {
     const snapshot = await readSnapshot(credentialsPath)
     if (snapshot.content === undefined) return false
     const document = parseMappingDocument(snapshot)
@@ -631,14 +697,12 @@ export function createDeepSeekHarnessDirectIdentity(
   }
 }
 
-export async function withDeepSeekHarnessConfigLock<T>(configDir: string, write: () => Promise<T>): Promise<T> {
-  const paths = [
-    CREDENTIALS_FILE,
-    SETTINGS_FILE,
-    PROFILE_FILE,
-    'profiles/headless/package.json',
-    'profiles/acp/package.json'
-  ].map((file) => path.join(configDir, file))
+async function withDeepSeekHarnessConfigFilesLock<T>(
+  configDir: string,
+  files: readonly string[],
+  write: () => Promise<T>
+): Promise<T> {
+  const paths = files.map((file) => path.join(configDir, file))
   for (const file of paths) await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
   const locks = await acquireConfigLocks(...paths)
   try {
@@ -646,6 +710,14 @@ export async function withDeepSeekHarnessConfigLock<T>(configDir: string, write:
   } finally {
     await releaseLocks(locks)
   }
+}
+
+export async function withDeepSeekHarnessConfigLock<T>(configDir: string, write: () => Promise<T>): Promise<T> {
+  return withDeepSeekHarnessConfigFilesLock(
+    configDir,
+    [CREDENTIALS_FILE, SETTINGS_FILE, PROFILE_FILE, 'profiles/headless/package.json', 'profiles/acp/package.json'],
+    write
+  )
 }
 
 function configFiles(configDir: AbsoluteFilePath) {
