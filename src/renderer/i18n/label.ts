@@ -50,6 +50,7 @@ const providerKeyMap = {
   hunyuan: 'provider.hunyuan',
   hyperbolic: 'provider.hyperbolic',
   infini: 'provider.infini',
+  iteracompute: 'provider.iteracompute',
   jina: 'provider.jina',
   lanyun: 'provider.lanyun',
   litellm: 'provider.litellm',

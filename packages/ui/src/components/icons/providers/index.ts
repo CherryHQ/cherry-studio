@@ -7,6 +7,7 @@
  * Total icons: 178
  */
 export { Ai302Icon as Ai302 } from './302ai'
+export { IteracomputeIcon as Iteracompute } from './iteracompute/iteracompute'
 export { MinTop3Icon as MinTop3 } from './3min-top'
 export { AbacusIcon as Abacus } from './abacus'
 export { AiOnlyIcon as AiOnly } from './ai-only'

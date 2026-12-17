@@ -8,6 +8,7 @@
  * Total icons: 178
  */
 import { type CompoundIcon } from '../types'
+import { IteracomputeIcon } from './iteracompute/iteracompute'
 import { MinTop3Icon } from './3min-top'
 import { Ai302Icon } from './302ai'
 import { AbacusIcon } from './abacus'
@@ -269,6 +270,7 @@ export const PROVIDER_ICON_CATALOG = {
   inflection: InflectionIcon,
   intel: IntelIcon,
   internlm: InternlmIcon,
+  iteracompute: IteracomputeIcon,
   jimeng: JimengIcon,
   jina: JinaIcon,
   kling: KlingIcon,

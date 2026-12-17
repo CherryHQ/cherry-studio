@@ -6,6 +6,7 @@
  * Total icons: 178
  */
 import { type IconMeta } from '../types'
+import { meta as iteracomputeMeta } from './iteracompute/meta'
 import { meta as minTop3Meta } from './3min-top/meta'
 import { meta as ai302Meta } from './302ai/meta'
 import { meta as abacusMeta } from './abacus/meta'
@@ -266,6 +267,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   inflection: inflectionMeta,
   intel: intelMeta,
   internlm: internlmMeta,
+  iteracompute: iteracomputeMeta,
   jimeng: jimengMeta,
   jina: jinaMeta,
   kling: klingMeta,
