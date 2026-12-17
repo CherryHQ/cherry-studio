@@ -1,18 +1,13 @@
 import { MoreHorizontal } from 'lucide-react'
-import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
+import { useActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { CommandPopupMenu } from '@renderer/components/command'
 import { useSidebarAvailable } from '@renderer/hooks/useSidebarAvailable'
 import type { AssistantIconType } from '@shared/data/preference/preferenceTypes'
 
-import {
-  type AssistantGroupActionContext,
-  executeAssistantGroupAction,
-  resolveAssistantGroupActions
-} from './assistantGroupActions'
+import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
 
 export function AssistantGroupMoreMenu({
   assistantId,
@@ -53,55 +48,30 @@ export function AssistantGroupMoreMenu({
 }) {
   const sidebarAvailable = useSidebarAvailable()
   const { t } = useTranslation()
-  const getExtraItems = useCallback(() => {
-    const actionContext: AssistantGroupActionContext = {
-      assistantId,
-      assistantIconType,
-      deleteAssistantDisabled,
-      deleteTopicsDisabled,
-      disabled,
-      isGroupGrouping,
-      onDeleteAssistant,
-      onDeleteAllTopics,
-      onPermanentDeleteAssistant,
-      permanentDeleteShortcut,
-      onEdit,
-      onSetAssistantIconType,
-      onToggleGrouping,
-      onTogglePin,
-      onToggleSidebar: sidebarAvailable ? onToggleSidebar : undefined,
-      pinned,
-      sidebarPinned,
-      t
-    }
-    const actions = resolveAssistantGroupActions(actionContext)
-    return actionsToCommandMenuExtraItems(actions, (action) => {
-      void executeAssistantGroupAction(action, actionContext)
-    })
-  }, [
-    assistantIconType,
+  const actionContext: AssistantGroupActionContext = {
     assistantId,
+    assistantIconType,
     deleteAssistantDisabled,
     deleteTopicsDisabled,
     disabled,
     isGroupGrouping,
-    onDeleteAllTopics,
     onDeleteAssistant,
-    onEdit,
+    onDeleteAllTopics,
     onPermanentDeleteAssistant,
+    permanentDeleteShortcut,
+    onEdit,
     onSetAssistantIconType,
     onToggleGrouping,
     onTogglePin,
-    onToggleSidebar,
-    permanentDeleteShortcut,
-    sidebarAvailable,
+    onToggleSidebar: sidebarAvailable ? onToggleSidebar : undefined,
     pinned,
     sidebarPinned,
     t
-  ])
+  }
+  const binding = useActionMenu(assistantGroupMenu(actionContext))
 
   return (
-    <CommandPopupMenu location="webcontents.context" getExtraItems={getExtraItems} align="end" side="bottom">
+    <CommandPopupMenu {...binding} align="end" side="bottom">
       <ResourceList.GroupHeaderActionButton
         type="button"
         aria-label={t('common.more')}

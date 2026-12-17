@@ -52,6 +52,7 @@ export function AgentProfilePane({
               ariaLabel={t('library.config.dialogs.create.avatar_aria')}
               portalContainer={null}
               size="lg"
+              eyeTrackMouse
             />
           )
         }

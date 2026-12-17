@@ -221,34 +221,35 @@ export function MinimalAgentList({
         {(agent, guardClick) => (
           <CommandContextMenu
             key={agent.id}
-            location="webcontents.context"
-            extraItems={[
+            location="resource.context"
+            target={{ agentId: agent.id }}
+            contributions={[
               {
-                type: 'item',
+                type: 'command',
                 id: 'new-task',
                 label: t('agent.session.new'),
                 icon: <NewConversationIcon />,
                 enabled: !opening,
-                onSelect: () => void activateOwnerResource({ agentId: agent.id, createOnly: true })
+                run: () => void activateOwnerResource({ agentId: agent.id, createOnly: true })
               },
               {
-                type: 'item',
+                type: 'command',
                 id: 'edit-agent',
                 label: t('agent.edit.title'),
                 icon: <SquarePen />,
-                onSelect: () => openResourceEditDialog({ kind: 'agent', id: agent.id })
+                run: () => openResourceEditDialog({ kind: 'agent', id: agent.id })
               },
               ...(isProtectedBuiltinAgentRole(agent.configuration?.builtin_role)
                 ? []
                 : [
                     { type: 'separator' as const },
                     {
-                      type: 'item' as const,
+                      type: 'command' as const,
                       id: 'archive-agent',
                       label: t('common.archive'),
                       icon: <Archive />,
                       enabled: !opening && deletingAgentId === null,
-                      onSelect: () => void handleDeleteAgent(agent.id)
+                      run: () => void handleDeleteAgent(agent.id)
                     }
                   ])
             ]}>

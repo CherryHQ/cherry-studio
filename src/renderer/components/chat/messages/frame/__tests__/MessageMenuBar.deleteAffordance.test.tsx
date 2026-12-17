@@ -5,6 +5,7 @@ import type { RefObject } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { PopupHost } from '@renderer/components/PopupHost'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
 import { CommandSharedPreferencesContext } from '@renderer/hooks/command'
 import en from '@renderer/i18n/locales/en-us.json'
@@ -20,6 +21,7 @@ import {
 } from '../../types'
 import MessageMenuBar from '../MessageMenuBar'
 
+vi.mock('@renderer/services/popup', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
 
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
@@ -106,6 +108,7 @@ function renderToolbar(
   )
   render(
     <I18nextProvider i18n={i18n}>
+      <PopupHost />
       <MessageListProvider value={value}>
         {variant === 'context' ? (
           <CommandSharedPreferencesContext value={{ menuPresentationMode: 'cherry', shortcutPreferences: {} }}>

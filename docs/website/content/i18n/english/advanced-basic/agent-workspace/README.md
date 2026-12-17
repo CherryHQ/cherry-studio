@@ -32,7 +32,7 @@ The most efficient setup is to first tell the Agent what you want to achieve, th
 
 If you already have a suitable Agent, select it directly. If not, click **Add Agent**, select the execution mode in **Basic Information**, and then complete the four-step creation process: system prompt, skills, and knowledge base. The execution mode cannot be changed after creation.
 
-To use Codex, Claude Code, or a similar tool in **Work**, first [connect a local agent](local-agents.md) in **Settings** → **Agent services**.
+To use Codex, Claude Code, or a similar tool in **Work**, first [connect a local agent](local-agents.md) in **Settings** → **Agents**.
 {% endstep %}
 
 {% step %}
@@ -60,7 +60,7 @@ Read the meeting minutes in the current directory, extract decisions, owners, an
 
 ### Unified Gateway Notice
 
-If your model connection requires the Unified Gateway, open **Settings** → **Unified Gateway** to start the service and check its port and status.
+If your model connection requires the Unified Gateway, open **Launchpad** → **Unified Gateway** to start the service and check its port and status.
 
 {% hint style="warning" %}
 When enabling the Unified Gateway for an agent, keep the default local access settings. Copy the URL and API key when another program needs to connect.

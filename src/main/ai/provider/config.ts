@@ -50,6 +50,7 @@ import {
   routeToEndpoint
 } from '../utils/provider'
 import { withReasoningParamFallback } from '../utils/reasoningParamFallback'
+import { withSseKeepaliveFilter } from '../utils/sseKeepaliveFilter'
 import { normalizeArkResponsesResponse, stripArkUnsupportedIncludes } from './ark'
 import { generateSignature } from './cherryai'
 import { buildCherryCloudProviderConfig, ModelUnavailableError } from './cherryCloud'
@@ -58,11 +59,12 @@ import { getCodexClientVersion } from './codexClientVersion'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import type { ServingAuthMethod, ServingCredentialReceipt } from './credential'
 import { normalizeComfyuiBaseUrl } from './custom/comfyui/comfyuiHttp'
+import { normalizeDashScopeResponsesCallIds } from './custom/dashscope/dashscopeResponsesCallIds'
 import { appendDashScopeWebExtractor } from './custom/dashscope/dashscopeWebExtractor'
 import { dmxapiUsesCustomTransport } from './custom/dmxapi/dmxapiImageRouting'
 import { resolveAiSdkProviderId, type ResolvedEndpoint, resolveEffectiveEndpoint } from './endpoint'
 import { buildGrokCliRequestHeaders, rewriteGrokCliResponsesBody } from './grokCli'
-import { transformLmStudioRequestBody } from './lmstudio'
+import { createLmStudioAnthropicFetch, transformLmStudioRequestBody } from './lmstudio'
 import { isVertexMaasModelId, normalizeVertexCredentials } from './vertex'
 import { transformZhipuRequestBody } from './zhipuWebSearch'
 
@@ -294,9 +296,13 @@ export async function resolveProviderAiSdkConfig(
     },
     // Zhipu chat is OpenAI-compatible, but BigModel's built-in web search rides the
     // tools array, which providerOptions cannot reach — the body transform moves the
-    // web_search marker into `tools` (see zhipuWebSearch.ts).
+    // web_search marker into `tools` (see zhipuWebSearch.ts). Z.AI global (zai)
+    // shares the same tool shape with its own `search_pro_jina` engine
+    // (see getWebSearchParams), so it rides the same transform via its
+    // `presetProviderId: zhipu` link — the explicit zai match keeps delivery
+    // if that grouping ever changes.
     {
-      match: (p, id) => id === 'openai-compatible' && matchesPreset(p, 'zhipu'),
+      match: (p, id) => id === 'openai-compatible' && (matchesPreset(p, 'zhipu') || matchesPreset(p, 'zai')),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = transformZhipuRequestBody
@@ -305,12 +311,30 @@ export async function resolveProviderAiSdkConfig(
     },
     // LM Studio's OpenAI-compatible endpoint expects bare base64 for images when
     // a message contains multiple image blocks. Keep single-image requests on
-    // the unchanged OpenAI data-URI format (lmstudio.ts).
+    // the unchanged OpenAI data-URI format (lmstudio/).
     {
       match: (p, id) => id === 'openai-compatible' && matchesPreset(p, SystemProviderIds.lmstudio),
       build: withSelectedApiKey((ctx) => {
         const config = buildOpenAICompatibleConfig(ctx)
         config.providerSettings.transformRequestBody = transformLmStudioRequestBody
+        return config
+      })
+    },
+    // LM Studio's Anthropic-compatible `/v1/messages` rejects requests without `max_tokens`.
+    // When a request omits `max_tokens`, resolve the active context window from `/api/v1/models`
+    // and inject an 80% output budget inside the LM Studio transport (lmstudio/).
+    {
+      match: (p, id) => id === 'anthropic' && matchesPreset(p, SystemProviderIds.lmstudio),
+      build: withSelectedApiKey((ctx) => {
+        const config = buildGenericProviderConfig(ctx)
+        if (!ctx.routeOnly) {
+          config.providerSettings.fetch = createLmStudioAnthropicFetch({
+            baseUrl: ctx.resolvedBaseUrl,
+            apiKey: ctx.baseConfig.apiKey,
+            extraHeaders: getExtraHeaders(ctx.actualProvider),
+            fallbackContextWindow: ctx.model.contextWindow
+          })
+        }
         return config
       })
     },
@@ -364,8 +388,13 @@ export async function resolveProviderAiSdkConfig(
             imageBaseURL: deriveImageBaseURL(ctx.actualProvider)
           }
         }
-        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) =>
-          customFetch(input, { ...init, body: appendDashScopeWebExtractor(init?.body) })
+        config.providerSettings.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+          const body = appendDashScopeWebExtractor(init?.body)
+          return customFetch(input, {
+            ...init,
+            body: ctx.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES ? normalizeDashScopeResponsesCallIds(body) : body
+          })
+        }
         return config
       })
     },
@@ -437,14 +466,13 @@ export async function resolveProviderAiSdkConfig(
   }
 
   const { config } = resolved
-  // Default every provider to the proxy-aware net.fetch base so the app proxy
-  // (ProxyService → session.setProxy) applies to provider HTTP traffic. Builders
-  // that install their own fetch wrapper (e.g. CherryAI request signing) compose
-  // on top of customFetch; `??=` preserves them rather than clobbering them.
-  // The outer wrap retries once without reasoning parameters when an
-  // OpenAI-compatible endpoint 400s on them (#24593); it is a pass-through for
-  // every other request and response.
-  config.providerSettings.fetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
+  // Preserve provider-specific wrappers and the one-shot reasoning fallback (#24593).
+  const baseFetch = withReasoningParamFallback(config.providerSettings.fetch ?? customFetch)
+  // Other adapters can silently finish empty streams after removing heartbeats.
+  const isOpenAICompatibleChat =
+    config.providerId === 'openai-compatible' &&
+    (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS || endpointType === undefined)
+  config.providerSettings.fetch = isOpenAICompatibleChat ? withSseKeepaliveFilter(baseFetch) : baseFetch
 
   return {
     config,
@@ -613,7 +641,13 @@ async function buildCherryAIConfig(ctx: BuilderContext): Promise<ProviderConfig<
         // The built-in free model needs a Cherry AI sign-in for conversations; utility tasks run signed out.
         if (!ctx.utilityTask) {
           const { phase } = await application.get('CherryCloudService').getStatus()
-          if (phase !== 'signed-in') throw new ModelUnavailableError(t('chat.cherryai.sign_in_required'))
+          if (phase !== 'signed-in') {
+            // Same identity as OAuthAuthenticationRequiredError; the renderer routes managed Cherry providers to Account settings.
+            throw Object.assign(new ModelUnavailableError(t('chat.cherryai.sign_in_required')), {
+              i18nKey: 'chat.provider_sign_in_required',
+              providerId: CHERRYAI_PROVIDER_ID
+            })
+          }
         }
         const signature = generateSignature({
           method: 'POST',

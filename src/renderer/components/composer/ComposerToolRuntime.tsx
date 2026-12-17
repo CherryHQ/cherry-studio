@@ -439,12 +439,12 @@ export const ComposerToolMenu = ({ unifiedPanelControl }: ComposerToolMenuProps)
     <button
       type="button"
       className={cn(
-        'flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground',
-        minimalHome && 'bg-muted focus-visible:bg-accent'
+        'flex size-[30px] shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground dark:text-foreground focus-visible:bg-accent focus-visible:text-foreground',
+        minimalHome && 'bg-muted'
       )}
       aria-label={t('settings.quickPanel.title')}
       onClick={() => unifiedPanelControl.open()}>
-      <Plus size={18} className="dark:text-current!" />
+      <Plus size={18} className="text-current" />
     </button>
   )
 }

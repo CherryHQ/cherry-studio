@@ -1,6 +1,6 @@
-import type { CommandContextMenuExtraItem } from '@renderer/components/command'
+import type { MenuAction } from '@renderer/components/command'
 
-type ResolveItems = () => CommandContextMenuExtraItem[]
+type ResolveItems = () => MenuAction[]
 
 const itemsByElement = new WeakMap<HTMLElement, ResolveItems>()
 
@@ -11,7 +11,7 @@ export function bindSelectionContextMenuItems(element: HTMLElement, resolveItems
   }
 }
 
-export function getSelectionContextMenuItems(target: Element | null, boundary: Element): CommandContextMenuExtraItem[] {
+export function getSelectionContextMenuItems(target: Element | null, boundary: Element): MenuAction[] {
   for (let element = target; element && element !== boundary; element = element.parentElement) {
     const resolveItems = element instanceof HTMLElement && itemsByElement.get(element)
     if (resolveItems) return resolveItems()

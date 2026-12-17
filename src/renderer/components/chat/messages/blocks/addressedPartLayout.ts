@@ -66,7 +66,6 @@ export interface PartLayout {
   tail?: Range<AddressedEntry>
   lastProcess?: string
   openTail?: string
-  trailingAnswer?: boolean
   lastBody?: string
   side?: Range<AddressedEntry>
   pending?: Range<string>
@@ -145,10 +144,9 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
 export const EMPTY_LAYOUT: PartLayout = {}
 
 export function isUnsettledProcessPart(part: CherryMessagePart, tool?: ToolRenderItem): boolean {
-  const status = tool?.toolResponse.status
-  return part.type === 'reasoning'
-    ? part.state === 'streaming'
-    : status === 'pending' || status === 'invoking' || status === 'streaming'
+  if (part.type === 'reasoning') return part.state === 'streaming'
+  const phase = tool?.view.execution.phase
+  return phase === 'streaming-input' || phase === 'running' || phase === 'awaiting-approval'
 }
 
 export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout {
@@ -162,7 +160,6 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
     lastProcess: right.lastProcess ?? left.lastProcess,
     openTail: right.lastBody !== undefined ? right.openTail : left.openTail,
     lastBody: right.lastBody ?? left.lastBody,
-    trailingAnswer: right.trailingAnswer ?? left.trailingAnswer,
     side: concat(left.side, right.side),
     pending: concat(left.pending, right.pending),
     status: right.status ?? left.status,

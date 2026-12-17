@@ -135,15 +135,15 @@ function NotificationItem({
               <span
                 className={
                   resultStatus === 'failed' || resultStatus === 'interrupted'
-                    ? 'block text-sm text-error'
-                    : 'block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground'
+                    ? 'block text-[13px] leading-5 text-error'
+                    : 'block max-h-[2lh] overflow-hidden text-[13px] leading-5 wrap-anywhere text-muted-foreground'
                 }>
                 {showReplyPreview ? notificationPreview(replyPreview) : resultLabels[resultStatus]}
               </span>
             ) : announcement ? (
               !expanded && <NotificationAnnouncement id={record.id} announcement={announcement} />
             ) : (
-              <span className="block max-h-[2lh] overflow-hidden break-words text-sm text-muted-foreground">
+              <span className="block max-h-[2lh] overflow-hidden text-[13px] leading-5 wrap-anywhere text-muted-foreground">
                 {notificationPreview(record.message)}
               </span>
             )}
@@ -163,7 +163,7 @@ function NotificationItem({
         <Button
           variant="ghost"
           size="icon-sm"
-          className="absolute right-1 top-3 text-muted-foreground opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          className="absolute top-3 right-1 text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground focus-visible:text-foreground"
           aria-label={t('notification.center.dismiss')}
           disabled={dismissing}
           onClick={() =>
@@ -399,7 +399,7 @@ export function NotificationCenterProvider({
         className="pointer-events-none fixed z-50 overflow-hidden rounded-[12px]"
         style={{
           left: 'var(--notification-left, 0px)',
-          top: hasTabBar ? 'max(44px, env(titlebar-area-height, 0px))' : '6px',
+          top: hasTabBar ? 'var(--app-top-chrome-height)' : '6px',
           bottom: '6px',
           right: '6px'
         }}
@@ -435,11 +435,14 @@ export function NotificationCenterProvider({
           <div
             className={`flex shrink-0 items-center gap-2 ${hasTabBar ? 'px-6 pt-3 pb-1' : 'h-8 px-4 pt-1'}`}
             style={!hasTabBar && side === 'left' ? { paddingLeft: 'max(16px, env(titlebar-area-x, 0px))' } : undefined}>
-            <DrawerTitle className="mr-auto text-sm font-medium">{t('notification.center.title')}</DrawerTitle>
+            <DrawerTitle
+              className={`mr-auto min-w-0 wrap-anywhere ${hasTabBar ? 'text-base leading-6 font-semibold' : 'text-sm font-medium'}`}>
+              {t('notification.center.title')}
+            </DrawerTitle>
             <Button
               variant="ghost"
               size="sm"
-              className="px-0"
+              className="px-2 text-muted-foreground hover:text-foreground focus-visible:text-foreground"
               disabled={!unread?.count}
               loading={markingAllRead}
               onClick={() =>
@@ -451,7 +454,7 @@ export function NotificationCenterProvider({
               {t('notification.center.mark_all_read')}
             </Button>
           </div>
-          <ScrollArea contentProps={{ className: 'px-4' }} className="min-h-0 flex-1">
+          <ScrollArea contentProps={{ className: 'px-3' }} className="min-h-0 flex-1">
             <NotificationList
               requestedId={requestedId}
               onNavigate={() => changeOpen(false)}

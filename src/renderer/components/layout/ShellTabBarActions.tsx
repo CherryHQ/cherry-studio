@@ -1,15 +1,38 @@
-import { Search, Settings } from 'lucide-react'
+import { Search } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
 import { CommandTooltip } from '@renderer/components/command'
 import GlobalSearchPopup, { preloadGlobalSearchPanel } from '@renderer/components/GlobalSearch/GlobalSearchPopup'
-import { getSidebarLayout } from '@renderer/components/Sidebar'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { getSidebarLayout, UserAvatar } from '@renderer/components/Sidebar'
+import { isMac } from '@renderer/utils/platform'
 
 import { WindowControls } from '../WindowControls'
 import { AppUpdateButton } from './AppUpdateButton'
+import { useAccountTrigger, UserAccountMenu } from './UserAccountMenu'
+
+export function TabBarAccountMenu({ align }: { align: 'start' | 'end' }) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const { user, renderUserTrigger } = useAccountTrigger('tabs')
+
+  return (
+    <UserAccountMenu open={open} onOpenChange={setOpen} align={align}>
+      {renderUserTrigger(
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('sidebar.account_menu')}
+          className="shell-navigation-item size-8 shrink-0 rounded-full [-webkit-app-region:no-drag]">
+          <UserAvatar user={user} className="size-6" />
+        </Button>
+      )}
+    </UserAccountMenu>
+  )
+}
 
 export function ShellTabBarActions() {
   const { t } = useTranslation()
@@ -37,19 +60,7 @@ export function ShellTabBarActions() {
             <Search size={16} strokeWidth={1.8} />
           </Button>
         </CommandTooltip>
-        {sidebarLayout === 'hidden' && (
-          <CommandTooltip command="app.settings.open" label={t('settings.title')} placement="bottom" delay={800}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label={t('settings.title')}
-              onClick={() => openSettingsTab()}
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground">
-              <Settings size={16} strokeWidth={1.8} />
-            </Button>
-          </CommandTooltip>
-        )}
+        {isMac && sidebarLayout === 'hidden' && <TabBarAccountMenu align="end" />}
       </div>
 
       <WindowControls />

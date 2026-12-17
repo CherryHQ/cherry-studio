@@ -28,9 +28,9 @@ vi.mock('@cherrystudio/ui/components/composites/sortable/drag-drop-root', async 
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
   useAgents: () => ({
     agents: [
-      { id: 'b', name: 'Researcher', type: 'pi', orderKey: 'a1' },
-      { id: 'a', name: 'Writer', type: 'pi', orderKey: 'a0' },
-      { id: 'c', name: 'Planner', type: 'pi', orderKey: 'a2' },
+      { id: 'b', name: 'Researcher', type: 'pi-durable', orderKey: 'a1' },
+      { id: 'a', name: 'Writer', type: 'pi-durable', orderKey: 'a0' },
+      { id: 'c', name: 'Planner', type: 'pi-durable', orderKey: 'a2' },
       { id: 'd', name: 'Reviewer', type: 'claude-code', orderKey: 'a3', configuration: { builtin_role: 'support' } },
       { id: 'legacy', name: 'Unavailable', type: 'legacy', orderKey: 'a4' }
     ],

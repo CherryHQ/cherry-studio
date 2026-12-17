@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   anyFileExt,
   excludeFileExt,
+  formatAttachmentFileSize,
   formatFileSize,
   getFileDirectory,
   getFileExtension,
@@ -116,6 +117,35 @@ describe('file', () => {
       expect(removeFileExtension('/srv/app.d/file')).toBe('/srv/app.d/file')
       expect(removeFileExtension('/home/john.doe/notes')).toBe('/home/john.doe/notes')
       expect(removeFileExtension('C:\\dir.x\\name')).toBe('C:\\dir.x\\name')
+    })
+  })
+
+  describe('formatAttachmentFileSize', () => {
+    it.each([null, undefined, Number.NaN, Number.POSITIVE_INFINITY])('handles unavailable sizes (%s)', (size) => {
+      expect(formatAttachmentFileSize(size)).toBe('—')
+    })
+
+    it.each([
+      [500, '500 B'],
+      [1023, '1023 B'],
+      [1024, '1.0 KiB (1,024 B)'],
+      [1024 ** 2 - 513, '1023 KiB (1,048,063 B)'],
+      [1024 ** 2 - 512, '1.0 MiB (1,048,064 B)'],
+      [1024 ** 3, '1.0 GiB (1,073,741,824 B)'],
+      [1024 ** 4, '1.0 TiB (1,099,511,627,776 B)']
+    ])('labels %i bytes with the corresponding binary unit', (size, expected) => {
+      expect(formatAttachmentFileSize(size)).toBe(expected)
+    })
+
+    it.each([39_321_576, 39_321_577, 39_321_600, 40_000_000])('preserves %i bytes across MiB rounding', (size) => {
+      const label = formatAttachmentFileSize(size, 'en-US')
+      const match = /^(\d+) MiB \(([\d,]+) B\)$/.exec(label)
+      expect(Number(match?.[1])).toBe(Math.round(size / 1024 ** 2))
+      expect(Number(match?.[2].replaceAll(',', ''))).toBe(size)
+    })
+
+    it('groups exact bytes using the selected locale', () => {
+      expect(formatAttachmentFileSize(40_000_000, 'de-DE')).toBe('38 MiB (40.000.000 B)')
     })
   })
 

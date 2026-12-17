@@ -17,7 +17,16 @@ export function useLaunchpadCatalog(pinned: MiniApp[]) {
     () =>
       orderedAppIds.flatMap((id) => {
         const url = getSidebarMenuPath(id, provider)
-        return url ? [{ id, url, label: t(getSidebarIconLabelKey(id)), iconSrc: LAUNCHPAD_APP_ICONS[id] }] : []
+        return url
+          ? [
+              {
+                id,
+                url,
+                label: t(id === 'api_gateway' ? 'launchpad.api_gateway' : getSidebarIconLabelKey(id)),
+                iconSrc: LAUNCHPAD_APP_ICONS[id]
+              }
+            ]
+          : []
       }),
     [orderedAppIds, provider, t]
   )

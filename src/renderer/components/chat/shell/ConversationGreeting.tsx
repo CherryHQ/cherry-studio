@@ -1,19 +1,22 @@
 import type { ReactNode } from 'react'
+import { useTranslation } from 'react-i18next'
 
-import { Button, EmojiIcon } from '@cherrystudio/ui'
+import { Button, EmojiIcon, Tooltip } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { isEmoji } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
 
+import { useProfilePaneToggle } from '../panes/profile'
+
 export interface ConversationGreetingProps {
   /** Assistant / agent avatar — an emoji glyph or an image URL. */
   avatar?: string
   avatarIcon?: ReactNode
-  avatarAction?: { label: string; onClick: () => void }
   /** Saved emoji shown when an image `avatar` fails to load. */
   fallbackEmoji?: string
+  profileName?: string
   title: string
   children?: ReactNode
 }
@@ -29,12 +32,15 @@ export interface ConversationGreetingProps {
 export function ConversationGreeting({
   avatar,
   avatarIcon,
-  avatarAction,
   fallbackEmoji,
+  profileName,
   title,
   children
 }: ConversationGreetingProps) {
+  const { t } = useTranslation()
   const inset = useChatBottomOverlayInset()
+  const profile = useProfilePaneToggle()
+  const profileLabel = profileName ? t('chat.profile_pane.open', { name: profileName }) : undefined
   const minimalMode = useMinimalMode()?.enabled
   const avatarContent =
     avatarIcon ??
@@ -56,16 +62,19 @@ export function ConversationGreeting({
       data-testid="conversation-greeting"
       className="flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center"
       style={{ paddingBottom: inset?.contentBottomPadding ?? 0 }}>
-      {avatarAction && avatarContent ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-lg"
-          className="pointer-events-auto size-12 cursor-pointer rounded-full hover:bg-transparent focus-visible:bg-transparent focus-visible:inset-ring-1 focus-visible:inset-ring-ring"
-          aria-label={avatarAction.label}
-          onClick={avatarAction.onClick}>
-          {avatarContent}
-        </Button>
+      {profile && profileLabel && avatarContent ? (
+        <Tooltip asChild content={profileLabel} placement="top">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-lg"
+            aria-label={profileLabel}
+            aria-pressed={profile.active}
+            onClick={profile.toggle}
+            className="pointer-events-auto size-12 rounded-full p-0 focus-visible:ring-inset">
+            {avatarContent}
+          </Button>
+        </Tooltip>
       ) : (
         avatarContent
       )}

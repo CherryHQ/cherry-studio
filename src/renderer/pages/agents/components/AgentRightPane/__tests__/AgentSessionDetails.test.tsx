@@ -24,21 +24,26 @@ function BackToDetailsButton() {
 function Fixture({
   session = 'a',
   available = true,
+  width = 1200,
   mode = 'efficiency'
 }: {
   session?: string
   available?: boolean
-  mode?: 'efficiency' | 'minimal'
+  width?: number
+  mode?: 'minimal' | 'efficiency'
 }) {
-  const details = <button type="button">Content {session}</button>
   return (
-    <TabIdContext value="home">
-      <MinimalModeContext value={{ enabled: mode === 'minimal', homeTabId: 'home' }}>
+    <TabIdContext value="session-details">
+      <MinimalModeContext value={{ enabled: mode === 'minimal', homeTabId: 'session-details' }}>
         <TooltipProvider>
           <AgentSessionDetailsProvider sessionId={session} available={available}>
-            <BackToDetailsButton />
-            <AgentSessionDetailsToggle>{details}</AgentSessionDetailsToggle>
-            <input aria-label="Composer" />
+            <div style={{ width }}>
+              <BackToDetailsButton />
+              <AgentSessionDetailsToggle>
+                <button type="button">Content {session}</button>
+              </AgentSessionDetailsToggle>
+              <input aria-label="Composer" />
+            </div>
           </AgentSessionDetailsProvider>
         </TooltipProvider>
       </MinimalModeContext>
@@ -107,14 +112,28 @@ describe('session details presentation', () => {
     }
   )
 
-  it('clears the popup on session or availability changes', () => {
+  it('opens floating details when returning from the task panel', () => {
+    render(<Fixture />)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to details' }))
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
+  })
+
+  // Catches remounting the composer during layout changes and stale session popup content.
+  it('keeps composer state while resizing and clears the popup on session or availability changes', () => {
     const view = render(<Fixture />)
+    const input = screen.getByRole('textbox')
+    fireEvent.change(input, { target: { value: 'Unsent message' } })
     fireEvent.click(toggle())
     expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
-
+    view.rerender(<Fixture width={800} />)
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
+    expect(screen.getByRole('textbox')).toBe(input)
+    expect(input).toHaveValue('Unsent message')
+    view.rerender(<Fixture width={1200} />)
+    expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
     view.rerender(<Fixture session="b" />)
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-
+    expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(toggle())
     expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
     view.rerender(<Fixture session="b" available={false} />)

@@ -1,0 +1,169 @@
+import { type ReactNode, useId } from 'react'
+
+import { cn } from '@renderer/utils/style'
+
+import { MessageDisclosure } from '../../blocks/MessageDisclosure'
+import type { ToolApprovalOutcome as ToolApprovalOutcomeValue, ToolExecutionState } from '../model/toolCallView'
+import { StreamingContext } from '../shared/GenericTools'
+import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
+
+function LazyBodyContent({ renderBody, children }: { renderBody?: () => ReactNode; children?: ReactNode }) {
+  return <>{renderBody ? renderBody() : children}</>
+}
+
+interface ToolRowFrameProps {
+  phase: ToolExecutionState['phase']
+  variant?: 'agent' | 'light' | 'default'
+  isStreaming?: boolean
+  disclosureKey?: string
+  defaultExpanded?: boolean
+  expanded?: boolean
+  onExpandedChange?: (expanded: boolean) => void
+  expandInCapture?: boolean
+  expandable?: boolean
+  chevron?: 'always' | 'none'
+  deferMount?: boolean
+  header: ReactNode
+  headerLink?: ReactNode
+  headerTrailing?: ReactNode
+  actions?: ReactNode
+  errorText?: string
+  approval?: ToolApprovalOutcomeValue
+  className?: string
+  headerClassName?: string
+  triggerClassName?: string
+  bodyClassName?: string
+  contentTestId?: string
+  'data-testid'?: string
+  renderBody?: () => ReactNode
+  children?: ReactNode
+}
+
+/**
+ * Shared chrome shell for timeline tool rows:
+ * owns disclosure state, lazy body mounting, unified denial feedback, and surfaced error alert.
+ */
+export function ToolRowFrame({
+  phase,
+  variant = 'agent',
+  isStreaming,
+  disclosureKey,
+  defaultExpanded = false,
+  expanded,
+  onExpandedChange,
+  expandInCapture = false,
+  expandable,
+  chevron,
+  deferMount = false,
+  header,
+  headerLink,
+  headerTrailing,
+  actions,
+  errorText,
+  approval,
+  className,
+  headerClassName,
+  triggerClassName,
+  bodyClassName,
+  contentTestId,
+  'data-testid': testId,
+  renderBody,
+  children
+}: ToolRowFrameProps) {
+  const headerId = useId()
+  const hasSeparateHeaderControls = Boolean(headerLink)
+  const hasBody = renderBody !== undefined || (children !== undefined && children !== null)
+  const canExpand = (expandable ?? hasBody) && hasBody
+  const showErrorBanner = phase === 'error' && Boolean(errorText?.trim())
+  const resolvedChevron = chevron ?? (canExpand && variant === 'agent' ? 'always' : 'none')
+
+  const rootClassName =
+    variant === 'default'
+      ? 'w-full overflow-clip rounded-[7px] border border-border bg-background [overflow-clip-margin:3px]'
+      : variant === 'light'
+        ? 'w-full overflow-clip bg-transparent [overflow-clip-margin:3px]'
+        : 'w-full max-w-full rounded-none border-0 bg-transparent'
+
+  const resolvedTriggerClassName =
+    variant === 'light'
+      ? 'min-h-7 w-fit justify-start gap-2 rounded-md border-0 bg-transparent py-0.5 text-left text-[13px] leading-5 font-normal text-muted-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50'
+      : variant === 'default'
+        ? 'min-h-0 w-fit items-center justify-between gap-4 rounded-md border-0 bg-transparent px-2.5 py-2 text-left text-sm leading-4 font-semibold text-foreground hover:no-underline focus-visible:bg-accent/50 disabled:pointer-events-none disabled:opacity-50'
+        : undefined
+
+  const resolvedBodyClassName =
+    variant === 'default'
+      ? 'p-2.5'
+      : variant === 'light'
+        ? 'mt-1.5 max-h-[min(32rem,60dvh)] overflow-auto rounded-xl bg-muted px-4 py-3 text-[13px] leading-5 text-muted-foreground'
+        : 'mt-1.5 max-h-[400px] overflow-auto rounded-xl bg-muted/40 px-3 py-2 text-[13px] leading-5'
+
+  const disclosureTree = (
+    <MessageDisclosure.Root
+      disclosureKey={disclosureKey}
+      defaultExpanded={defaultExpanded}
+      expanded={expanded}
+      expandInCapture={expandInCapture}
+      onExpandedChange={onExpandedChange}
+      data-testid={testId}
+      className={cn(rootClassName, className)}>
+      <MessageDisclosure.Header
+        id={hasSeparateHeaderControls ? headerId : undefined}
+        className={cn(
+          hasSeparateHeaderControls && 'relative',
+          variant === 'agent'
+            ? 'min-h-7 px-0 py-0.5 font-normal text-[13px] leading-5 text-muted-foreground'
+            : 'w-fit gap-0',
+          headerClassName
+        )}>
+        <MessageDisclosure.Trigger
+          expandable={canExpand}
+          chevron={resolvedChevron}
+          aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
+          className={cn(
+            hasSeparateHeaderControls && canExpand && "after:absolute after:inset-0 after:content-['']",
+            resolvedTriggerClassName,
+            triggerClassName
+          )}>
+          {header}
+        </MessageDisclosure.Trigger>
+        {headerLink ? <div className="relative z-10 min-w-0 shrink">{headerLink}</div> : null}
+        {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
+        {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
+      </MessageDisclosure.Header>
+
+      {phase === 'denied' && approval ? <ToolApprovalOutcome approval={approval} /> : null}
+
+      {showErrorBanner && !canExpand ? (
+        <div
+          role="alert"
+          className="mt-1 whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
+          {errorText}
+        </div>
+      ) : null}
+
+      {canExpand ? (
+        <MessageDisclosure.Content
+          lazy
+          deferMount={deferMount}
+          data-testid={contentTestId}
+          className={cn(resolvedBodyClassName, bodyClassName)}>
+          {showErrorBanner ? (
+            <div
+              role="alert"
+              className="mb-2 whitespace-pre-wrap break-words rounded-md bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs">
+              {errorText}
+            </div>
+          ) : null}
+          <LazyBodyContent renderBody={renderBody}>{children}</LazyBodyContent>
+        </MessageDisclosure.Content>
+      ) : null}
+    </MessageDisclosure.Root>
+  )
+
+  return isStreaming !== undefined ? (
+    <StreamingContext value={isStreaming}>{disclosureTree}</StreamingContext>
+  ) : (
+    disclosureTree
+  )
+}

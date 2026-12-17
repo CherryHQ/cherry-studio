@@ -57,6 +57,7 @@ interface RightPanelStateMockValue {
   paneResizing?: boolean
   userOpenSeq?: number
   activePaneWidth?: RightPaneWidthPolicy
+  dockPosition?: 'right' | 'bottom'
 }
 
 const composerElevatedMock = vi.hoisted(() => ({ current: false }))
@@ -188,7 +189,11 @@ describe('ChatAppShell', () => {
     }
     function Conversation() {
       const [count, setCount] = useState(0)
-      return <button onClick={() => setCount(count + 1)}>Messages: {count}</button>
+      return (
+        <button type="button" onClick={() => setCount(count + 1)}>
+          Messages: {count}
+        </button>
+      )
     }
     render(
       <ErrorBoundary fallbackComponent={() => <div>Whole page failed</div>}>
@@ -911,6 +916,55 @@ describe('ChatAppShell', () => {
 
     expect(onPaneAutoCollapseChange).toHaveBeenCalledTimes(1)
     expect(onPaneAutoCollapseChange).toHaveBeenCalledWith(true)
+  })
+
+  it('renders bottomPane inside the conversation column while keeping main-region flex-row and omitting bottom height from sidebar auto-collapse', () => {
+    const onPaneAutoCollapseChange = vi.fn()
+    rightPanelStateMock.current = {
+      layoutAnimationPending: false,
+      presentationMaximized: false,
+      presentationOpen: true,
+      fullWidthActive: false,
+      userOpenSeq: 0
+    }
+
+    const { rerender } = render(
+      <ChatAppShell
+        pane={<aside>topics</aside>}
+        main={<div />}
+        bottomPane={<div data-testid="bottom-workbench-slot">bottom</div>}
+        paneOpen
+        onPaneAutoCollapseChange={onPaneAutoCollapseChange}
+      />
+    )
+
+    notifyObservedShellWidth(760)
+    expect(onPaneAutoCollapseChange).toHaveBeenCalledWith(true)
+
+    rightPanelStateMock.current = {
+      layoutAnimationPending: false,
+      presentationMaximized: false,
+      presentationOpen: false,
+      fullWidthActive: false,
+      userOpenSeq: 0
+    }
+    rerender(
+      <ChatAppShell
+        pane={<aside>topics</aside>}
+        main={<div />}
+        bottomPane={<div data-testid="bottom-workbench-slot">bottom</div>}
+        bottomPaneMaximized
+        paneOpen
+        onPaneAutoCollapseChange={onPaneAutoCollapseChange}
+      />
+    )
+
+    const region = document.querySelector('[data-chat-app-shell-main-region]') as HTMLElement
+    expect(region.className).toContain('flex-row')
+    expect(screen.getByTestId('bottom-workbench-slot')).toBeInTheDocument()
+    const center = document.querySelector('[data-chat-app-shell-center]') as HTMLElement
+    expect(center.className).toContain('!transform-none')
+    expect(onPaneAutoCollapseChange).toHaveBeenLastCalledWith(false)
   })
 })
 

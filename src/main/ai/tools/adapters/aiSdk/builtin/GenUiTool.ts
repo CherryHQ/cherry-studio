@@ -11,7 +11,7 @@ const genUiTool = tool({
   description: GEN_UI_TOOL_DESCRIPTION,
   inputSchema: genUiInputSchema,
   execute: async (input) => {
-    const issues = describeGenUiIssues(input)
+    const issues = describeGenUiIssues(input, { localImages: false })
     if (issues) throw new Error(issues)
     return { rendered: true }
   },

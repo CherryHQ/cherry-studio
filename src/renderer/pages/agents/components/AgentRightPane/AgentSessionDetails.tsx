@@ -6,6 +6,7 @@ import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } 
 import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
+import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
 import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSessionDetails'
 
 export function AgentSessionDetailsProvider({
@@ -17,23 +18,21 @@ export function AgentSessionDetailsProvider({
   available: boolean
   children: ReactNode
 }) {
-  const [openSessionId, setOpenSessionId] = useState<string>()
+  const [presentation, setPresentation] = useState({ sessionId, available, popupOpen: false })
   const triggerRef = useRef<HTMLButtonElement>(null)
   const suppressCloseFocusRef = useRef(false)
-  const popupOpen = available && openSessionId !== undefined && openSessionId === sessionId
-  if (openSessionId !== undefined && !popupOpen) setOpenSessionId(undefined)
-
+  const sessionChanged = presentation.sessionId !== sessionId
+  if (sessionChanged || presentation.available !== available) {
+    setPresentation({ sessionId, available, popupOpen: !sessionChanged && available && presentation.popupOpen })
+  }
+  const setOpen = useCallback((open: boolean) => {
+    if (open) suppressCloseFocusRef.current = false
+    setPresentation((previous) => (previous.popupOpen === open ? previous : { ...previous, popupOpen: open }))
+  }, [])
   const dismissPopup = useCallback(() => {
     suppressCloseFocusRef.current = true
-    setOpenSessionId(undefined)
-  }, [])
-  const setOpen = useCallback(
-    (open: boolean) => {
-      if (open) suppressCloseFocusRef.current = false
-      setOpenSessionId(open && available ? sessionId : undefined)
-    },
-    [available, sessionId]
-  )
+    setOpen(false)
+  }, [setOpen])
   const openDetails = useCallback(() => {
     triggerRef.current?.focus()
     setOpen(true)
@@ -41,28 +40,38 @@ export function AgentSessionDetailsProvider({
   const state = useMemo(
     () => ({
       available,
-      popupOpen,
+      popupOpen: available && presentation.popupOpen,
       triggerRef,
       suppressCloseFocusRef,
       setOpen,
       openDetails,
       dismissPopup
     }),
-    [available, popupOpen, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
-      <Popover open={popupOpen} onOpenChange={setOpen}>
+      <Popover open={state.popupOpen} onOpenChange={setOpen}>
         {children}
       </Popover>
     </AgentSessionDetailsContext>
   )
 }
 
-export function AgentSessionDetailsToggle({ children }: { children: ReactNode }) {
+export function AgentSessionDetailsToggle({
+  children,
+  buttonClassName,
+  indicator
+}: {
+  children: ReactNode
+  buttonClassName?: string
+  indicator?: 'warning' | 'active' | null
+}) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
   const minimalHome = useMinimalMode()?.isHome
+  const sessionMcpActivity = useOptionalSessionMcpActivity()
+  const effectiveIndicator = indicator ?? sessionMcpActivity?.indicator
   if (!state.available) return null
   const label = t('agent.right_pane.tabs.details')
   const button = (
@@ -72,10 +81,18 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
       variant="ghost"
       aria-label={label}
       className={cn(
-        'text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
+        'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
+        buttonClassName,
         minimalHome && '[&_svg]:!size-3.5'
       )}>
       <Info className="size-3.5" />
+      {effectiveIndicator && (
+        <span
+          aria-hidden="true"
+          data-testid="agent-details-indicator"
+          className={`absolute top-1 right-1 size-1.5 rounded-full ${effectiveIndicator === 'warning' ? 'bg-warning' : 'bg-primary'}`}
+        />
+      )}
     </Button>
   )
   return (

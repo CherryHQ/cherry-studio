@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event'
 import { useRef, useState } from 'react'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import type * as SidebarShortcutsModule from '@renderer/components/app/sidebarShortcuts'
+
 vi.unmock('@cherrystudio/ui')
 
 const miniApps = vi.hoisted(() => [{ appId: 'reports', name: '财务报表', orderKey: 'a1' }])
@@ -14,6 +16,10 @@ vi.mock('@renderer/hooks/useMiniApps', () => ({
     openedKeepAliveMiniApps: [],
     pinned: miniApps
   })
+}))
+vi.mock('@renderer/components/app/sidebarShortcuts', async (importOriginal) => ({
+  ...(await importOriginal<typeof SidebarShortcutsModule>()),
+  useSidebarActivationGateway: () => ({ openWorkspace: vi.fn() })
 }))
 vi.mock('@renderer/components/icons/MiniAppIcon', () => ({ default: () => <span /> }))
 

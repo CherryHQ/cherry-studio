@@ -40,6 +40,8 @@ interface ChatAppShellBaseProps {
   /** Overlay scoped to the center area but rendered above the center's transform/stacking layer. */
   centerTopOverlay?: ReactNode
   rightPane?: ReactNode
+  bottomPane?: ReactNode
+  bottomPaneMaximized?: boolean
   overlay?: ReactNode
   rootId?: string
   rootClassName?: string
@@ -295,6 +297,8 @@ export function ChatAppShell({
   centerOverlay,
   centerTopOverlay,
   rightPane,
+  bottomPane,
+  bottomPaneMaximized = false,
   overlay,
   rootId,
   rootClassName,
@@ -320,7 +324,7 @@ export function ChatAppShell({
     fullHeightRightPane &&
     !leftPaneOpen &&
     Boolean(rightPanelState?.presentationMaximized || rightPanelState?.fullWidthActive)
-  const composerElevated = useRightPanelComposerElevated()
+  const composerElevated = useRightPanelComposerElevated() || bottomPaneMaximized
   const transparentOverlay = fullHeightRightPane && composerElevated && isMacTransparentWindow
   // While the right pane maximizes/minimizes, its docked spacer snaps under the
   // covering surface; a FLIP layout animation would smear that snap across the
@@ -334,6 +338,7 @@ export function ChatAppShell({
     leftPaneOpen,
     rightPaneOpen,
     listResizing,
+    bottomPaneMaximized,
     rightPanelState?.presentationOpen,
     rightPanelState?.presentationMaximized,
     rightPanelState?.layoutAnimationPending,
@@ -394,24 +399,25 @@ export function ChatAppShell({
           ref={mainRegionRef}
           data-chat-app-shell-main-region
           className={cn(
-            'relative flex min-w-0 flex-1 flex-col overflow-hidden',
+            'relative flex min-h-0 min-w-0 flex-1 overflow-hidden',
+            mainHeader && !fullHeightRightPane ? 'flex-col' : 'flex-row',
             fullHeightRightPane && !isMac && '[--chat-right-pane-top-inset:env(titlebar-area-height,0px)]',
             mainRegionClassName
           )}>
           {!fullHeightRightPane && header}
           <div className={cn('flex min-h-0 min-w-0 flex-1', !fullHeightRightPane && 'relative overflow-hidden')}>
-            <div className="relative flex min-w-0 flex-1 flex-col">
+            <div className={cn(!bottomPaneMaximized && 'relative', 'flex min-h-0 min-w-0 flex-1 flex-col')}>
               {fullHeightRightPane && header}
               <motion.div
                 ref={centerRef}
                 data-ui="part:conversation-main"
                 data-chat-app-shell-center
                 id={centerId}
-                layout={!listResizing && !hideLeftPane}
+                layout={!listResizing && !hideLeftPane && !bottomPaneMaximized}
                 layoutDependency={centerLayoutDependency}
                 transition={centerTransition}
                 className={cn(
-                  'relative flex min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
+                  'relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-chat-message-well',
                   centerClassName,
                   minimalMode && 'bg-transparent',
                   transparentOverlay && '[&_[data-composer-stage-main]]:invisible',
@@ -437,6 +443,7 @@ export function ChatAppShell({
                 {centerOverlay && <ErrorBoundary>{centerOverlay}</ErrorBoundary>}
               </motion.div>
               {centerTopOverlay && <OverlayHost>{centerTopOverlay}</OverlayHost>}
+              {bottomPane && <ErrorBoundary>{bottomPane}</ErrorBoundary>}
             </div>
 
             {rightPane}

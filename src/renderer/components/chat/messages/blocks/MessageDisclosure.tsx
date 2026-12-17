@@ -94,35 +94,49 @@ function Root({
 }
 
 interface HeaderProps {
+  id?: string
   className?: string
   children: React.ReactNode
 }
 
-function Header({ className, children }: HeaderProps) {
-  return <div className={cn('flex max-w-full items-center gap-1.5', className)}>{children}</div>
+function Header({ id, className, children }: HeaderProps) {
+  return (
+    <div id={id} className={cn('flex max-w-full items-center gap-1.5', className)}>
+      {children}
+    </div>
+  )
 }
 
 interface TriggerProps {
   className?: string
+  'aria-labelledby'?: string
   'data-testid'?: string
   chevron?: 'always' | 'hover' | 'none'
   expandable?: boolean
   children: React.ReactNode
 }
 
-function Trigger({ className, 'data-testid': testId, chevron = 'always', expandable = true, children }: TriggerProps) {
+function Trigger({
+  className,
+  'aria-labelledby': ariaLabelledBy,
+  'data-testid': testId,
+  chevron = 'always',
+  expandable = true,
+  children
+}: TriggerProps) {
   const { isExpanded, toggle, contentId } = useMessageDisclosure()
 
   return (
     <button
       type="button"
+      aria-labelledby={ariaLabelledBy}
       aria-expanded={expandable ? isExpanded : undefined}
       aria-controls={expandable ? contentId : undefined}
       data-state={expandable ? (isExpanded ? 'open' : 'closed') : undefined}
       data-testid={testId}
       onClick={expandable ? toggle : undefined}
       className={cn(
-        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50 focus-visible:outline-none',
+        'group/disclosure-trigger flex min-h-7 min-w-0 max-w-full flex-initial items-center gap-1.5 rounded-md py-0.5 text-left text-[13px] text-foreground-tertiary transition-colors focus-visible:bg-accent/50',
         expandable && 'cursor-pointer hover:text-foreground',
         className
       )}>
@@ -171,7 +185,7 @@ function Action({
       data-testid={testId}
       onClick={onClick}
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60 focus-visible:outline-none',
+        'inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:bg-accent/60',
         className
       )}>
       {children}
