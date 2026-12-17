@@ -20,6 +20,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { isManagedScheduleContext } from '@data/services/managedScheduleContext'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
@@ -44,6 +45,27 @@ import { projectFollowupEdit } from './recoverDurableReplies'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
 type Behavior = Awaited<ReturnType<typeof createPiBehaviorHost>>
+function privateRootDiagnostics(input: AgentRuntimeConnectInput, context: AgentSessionContextRow): boolean {
+  if (input.managedSchedule) return true
+  try {
+    if (
+      application
+        .getExisting('AgentSessionRuntimeService')
+        ?.requiresPrivateModelDiagnostics?.(input.sessionId, context.id)
+    )
+      return true
+    const tx = application.get('DbService').getDb()
+    return assistantWorkService.hasScheduledDeliveryHistoryTx(
+      tx,
+      context.sessionId,
+      contexts.latestMessageIdForContextTx(tx, context.sessionId, context.id) ?? input.branchHead,
+      context.id
+    )
+  } catch {
+    return true
+  }
+}
+
 export interface DurableRoot {
   context: AgentSessionContextRow
   input: AgentRuntimeConnectInput
@@ -194,8 +216,10 @@ export class DurableBackend {
             getParent: (attributes) => {
               const id = attributes['conversation.id']
               const rootId = typeof id === 'number' && owner.nativeRoots.get(runtimeId(String(id)))
-              const input = rootId ? owner.roots.get(rootId)?.input : undefined
-              return input?.managedSchedule ? undefined : input?.trace
+              const root = rootId ? owner.roots.get(rootId) : undefined
+              return root?.input.trace && !privateRootDiagnostics(root.input, root.context)
+                ? root.input.trace
+                : undefined
             }
           }),
           models: owner.models!,
@@ -357,7 +381,7 @@ export class DurableBackend {
           {
             nativeProviders: [name, ...aliases],
             transportFailures: this.transportFailures,
-            ...(input.managedSchedule && { privateDiagnostics: true })
+            requiresPrivateDiagnostics: () => privateRootDiagnostics(input, host?.context ?? context)
           }
         )
       }

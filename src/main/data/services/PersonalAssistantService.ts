@@ -12,7 +12,11 @@ import {
 } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
-import { assistantProjectTable as projects, personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import {
+  type AssistantWorkRow,
+  assistantProjectTable as projects,
+  personalAssistantTable
+} from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { t } from '@main/i18n'
 import {
@@ -23,6 +27,7 @@ import {
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
+import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
 import type {
   CreateManagedProject,
   EnableProject,
@@ -37,13 +42,15 @@ import definition from '../../../../resources/builtin-agents/personal-assistant/
 import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+import { agentTaskRunService } from './AgentTaskRunService'
 import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
 import { advanceProjectRevisionTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
 import { assertProjectWorkAllowedTx } from './assistantProjects'
-import { listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
+import { findProjectTx, listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
+import { jobScheduleService } from './JobScheduleService'
 import { retireManagedScheduleContextsTx } from './managedScheduleContext'
 
 const inputMessages = agentSessionMessageTable
@@ -384,17 +391,143 @@ class PersonalAssistantService {
 
   readProjectHandoffTx(tx: DbOrTx, sessionId: string, inputId: string) {
     const active = this.projectTurnTx(tx, sessionId, inputId)
-    return active?.mode === 'active' ? active.parent : undefined
+    if (active?.mode !== 'active') return
+    this.assertScheduledWorkTx(tx, active.parent)
+    return active.parent
+  }
+
+  private scheduledSourceTx(tx: DbOrTx, sessionId: string, sourceId: string) {
+    return tx
+      .select({
+        id: inputMessages.id,
+        data: inputMessages.data,
+        contextId: inputMessages.contextId,
+        inputContextId: inputMessages.inputContextId,
+        replyId: inputMessages.replyId,
+        replyContextId: replyMessages.contextId,
+        replyParentId: replyMessages.parentId,
+        replyData: replyMessages.data,
+        root: agentSessionContextTable
+      })
+      .from(inputMessages)
+      .leftJoin(
+        replyMessages,
+        and(
+          eq(replyMessages.id, inputMessages.replyId),
+          eq(replyMessages.sessionId, sessionId),
+          eq(replyMessages.role, 'assistant')
+        )
+      )
+      .leftJoin(agentSessionContextTable, eq(agentSessionContextTable.id, inputMessages.contextId))
+      .where(
+        and(
+          eq(inputMessages.id, sourceId),
+          eq(inputMessages.sessionId, sessionId),
+          eq(inputMessages.role, 'user'),
+          eq(inputMessages.status, 'success'),
+          isNull(inputMessages.delivery),
+          isNull(inputMessages.deliveryStatus)
+        )
+      )
+      .get()
+  }
+
+  /** Keep the accepted work tied to the original scheduled input and its fixed private root. */
+  readScheduledWorkSourceTx(tx: DbOrTx, sessionId: string, sourceId: string) {
+    const source = this.scheduledSourceTx(tx, sessionId, sourceId)
+    if (!source?.data.managedScheduleRunId) return
+    const run = agentTaskRunService.getManagedRunTx(tx, source.data.managedScheduleRunId)
+    const marker = source.root?.projectionState?.managedSchedule
+    const binding = this.getCoordinatorBindingTx(tx, sessionId)
+    const schedule = run && jobScheduleService.getByIdTx(tx, run.taskId)
+    const saved = schedule && readPaPlan(schedule.metadata)
+    if (
+      !run ||
+      run.status !== 'running' ||
+      run.finishedAt !== null ||
+      run.handoffAt === null ||
+      run.executionStartedAt === null ||
+      run.operationKind === 'initialize' ||
+      run.targetSessionId !== sessionId ||
+      run.inputMessageId !== sourceId ||
+      !source.replyId ||
+      run.assistantMessageId !== source.replyId ||
+      !source.data.coordinatedWork ||
+      !source.replyData?.coordinatedWork ||
+      source.replyData.managedScheduleRunId !== run.id ||
+      source.replyParentId !== source.id ||
+      !source.contextId ||
+      source.inputContextId !== source.contextId ||
+      source.replyContextId !== source.contextId ||
+      !source.root ||
+      source.root.sessionId !== sessionId ||
+      source.root.runtimeKind !== 'pi-durable' ||
+      source.root.parentContextId !== null ||
+      source.root.status === 'reclaimable' ||
+      source.root.handoffStatus !== 'none' ||
+      source.root.handoffCutoffMessageId ||
+      !source.root.nativeThreadId ||
+      !source.root.durableStoreId ||
+      marker?.v !== 1 ||
+      marker.retired !== undefined ||
+      marker.taskId !== run.taskId ||
+      marker.planRevision !== run.planRevision ||
+      !binding ||
+      binding.agentId !== run.agentId ||
+      !schedule ||
+      !saved ||
+      saved.removed ||
+      saved.execution !== 'coordinate' ||
+      saved.revision !== run.planRevision ||
+      saved.targetSessionId !== sessionId ||
+      saved.targetAgentId !== binding.agentId ||
+      (binding.workspaceId !== undefined && binding.workspaceId !== saved.workspaceId)
+    )
+      throw DataApiErrorFactory.notFound('Scheduled work source')
+
+    const jobs = application.getExisting('AgentJobsService')
+    const project = saved.workspaceId && findProjectTx(tx, saved.workspaceId)
+    if (!jobs?.isPaSchedulingEnabled() || !schedule.enabled || (project && project.state !== 'active'))
+      throw DataApiErrorFactory.resourceLocked('Schedule', run.taskId, 'schedule or project paused')
+    const plan = jobs.readManagedScheduleTx(tx, run)
+    const scope = plan && jobs.requireScheduledScopeTx(tx, sessionId, run.id)
+    if (!plan || !scope || marker.scopeKey !== scope.scopeKey)
+      throw DataApiErrorFactory.notFound('Scheduled work source')
+    return { run, plan }
+  }
+
+  assertScheduledWorkTx(tx: DbOrTx, work: AssistantWorkRow) {
+    const root = work.parentDeliveryId ? works.byDeliveryTx(tx, work.parentDeliveryId) : work
+    if (!root) throw DataApiErrorFactory.notFound('Work source')
+    const scheduled = this.readScheduledWorkSourceTx(tx, root.ownerSessionId, root.sourceId)
+    if (!scheduled) return
+    const { plan } = scheduled
+    const assignment = readAssignmentTx(tx, root.deliveryId)
+    const target = !assignment && works.targetTx(tx, root.sessionId)
+    if (
+      root.revision !== 1 ||
+      root.grantId ||
+      root.environmentId ||
+      (plan.workspaceId === undefined
+        ? !!assignment || !works.isDefaultPrivateTargetTx(tx, root)
+        : root.workspaceId !== plan.workspaceId) ||
+      (assignment
+        ? this.getGlobalBindingTx(tx)?.mainSessionId !== root.ownerSessionId
+        : !target || target.purpose !== 'worker' || target.configuration.builtin_role !== BUILTIN_AGENT_ROLE.ASSISTANT)
+    )
+      throw DataApiErrorFactory.notFound('Scheduled work target')
+    return scheduled
   }
 
   assertWorkDeliveryTx(tx: DbOrTx, sessionId: string, id: string, phase: 'accepted' | 'delivering' = 'accepted') {
     const work = works.byDeliveryTx(tx, id)
     const binding = work && this.getCoordinatorBindingTx(tx, work.ownerSessionId)
     if (!work || !binding || readAssignmentTx(tx, id)) throw DataApiErrorFactory.notFound('Work')
+    const scheduled = this.assertScheduledWorkTx(tx, work)
     if (phase === 'accepted') assertProjectClaimTx(tx, work)
     if (binding.workspaceId) {
       const parent = work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)
-      if (!parent || parent.outcome || work.workspaceId !== binding.workspaceId)
+      if (work.workspaceId !== binding.workspaceId || (work.parentDeliveryId ? !parent || parent.outcome : !scheduled))
         throw DataApiErrorFactory.notFound('Project assignment')
     }
     const request = works.verifyTx(tx, work, binding.mainSessionId, sessionId)
@@ -418,6 +551,7 @@ class PersonalAssistantService {
     if (receipt?.status !== 'accepted') throw DataApiErrorFactory.notFound('Delivery', inputId)
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work) return
+    this.assertScheduledWorkTx(tx, work)
     if (receipt.kind === 'final') assertProjectWorkAllowedTx(tx, work.workspaceId)
     else assertProjectClaimTx(tx, work)
     if (work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)?.outcome)
@@ -533,7 +667,12 @@ class PersonalAssistantService {
 
     const work = request.envelope.coordinated ? works.byDeliveryTx(db, receipt.requestId) : undefined
     if (request.envelope.coordinated) {
-      if (!work || (binding.workspaceId && (binding.workspaceId !== work.workspaceId || !work.parentDeliveryId)))
+      if (!work || (binding.workspaceId && binding.workspaceId !== work.workspaceId)) return undefined
+      if (
+        binding.workspaceId &&
+        !work.parentDeliveryId &&
+        !this.scheduledSourceTx(db, work.ownerSessionId, work.sourceId)?.data.managedScheduleRunId
+      )
         return undefined
       try {
         works.verifyTx(db, work, sessionId, sender.sessionId, receipt.status !== 'consumed')

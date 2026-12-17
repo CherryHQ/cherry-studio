@@ -3,11 +3,17 @@ import type { JsonValue } from '@earendil-works/chord/json'
 import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { LiveState } from '@earendil-works/pi-durable'
 
+import { application } from '@application'
 import { loggerService } from '@logger'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
 import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
-import { coordinatorInputRef, createTrustedTurn } from '@main/ai/agentSession/paAccess'
+import {
+  coordinatorInputRef,
+  createTrustedTurn,
+  mayDispatchScheduledWork,
+  type TrustedTurn
+} from '@main/ai/agentSession/paAccess'
 import type { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 
@@ -44,6 +50,16 @@ export function createDurableCoordinatorTools(
   workApprovals: Map<string, CoordinatorWorkApproval> = new Map()
 ) {
   const toolsByName = new Map(tools.map((tool) => [coordinatorToolRuntimeName(tool.name), tool]))
+
+  function mayUseTool(origin: TrustedTurn, name: string) {
+    if (!origin.scheduledRun) return true
+    if (origin.scheduledRun.execution !== 'coordinate' || origin.scheduledRun.operationKind === 'initialize')
+      return false
+    if (name === 'list_work') return true
+    if (name === 'send_to_user') return mayRequestPlanDelivery(origin)
+    const tx = application.get('DbService').getDb()
+    return mayDispatchScheduledWork(tx, origin, name)
+  }
 
   async function trustedTurn<Permission extends object>(
     api: DurableNativeRead,
@@ -113,6 +129,7 @@ export function createDurableCoordinatorTools(
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
           if (typeof origin === 'string') throw new Error(origin)
+          if (!mayUseTool(origin, tool.name)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
             throw new Error(POLICY_CHANGED)
@@ -130,11 +147,9 @@ export function createDurableCoordinatorTools(
           const origin = await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)
           const scopedTools =
             origin && typeof origin !== 'string'
-              ? origin.scheduledRun && !mayRequestPlanDelivery(origin)
-                ? new Set([coordinatorToolRuntimeName('send_to_user')])
-                : null
+              ? new Set([...toolsByName].filter(([, tool]) => !mayUseTool(origin, tool.name)).map(([name]) => name))
               : toolsByName
-          if (!scopedTools) return
+          if (scopedTools.size === 0) return
           // Apply this request's permissions without rewriting the native tool declarations.
           return {
             messages: messages.map((message) =>
@@ -157,7 +172,7 @@ export function createDurableCoordinatorTools(
             const permission = Object.freeze({ generationTaskId: api.taskId })
             const origins = [...turn.sourceRefs].flatMap((sourceRef) => {
               const origin = createTrustedTurn({ ...turn.identity, sourceRef, permission })
-              return origin ? [origin] : []
+              return origin && !origin.scheduledRun ? [origin] : []
             })
             const references = claimMissingResponses(origins)
             if (!references.length) return
@@ -196,8 +211,7 @@ export function createDurableCoordinatorTools(
           )
           if (!origin) return { block: UNAVAILABLE }
           if (typeof origin === 'string') return { block: origin }
-          if (origin.scheduledRun && tool.name === 'send_to_user' && !mayRequestPlanDelivery(origin))
-            return { block: UNAVAILABLE }
+          if (!mayUseTool(origin, tool.name)) return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)
           if (policy !== durableToolPolicySnapshot(approval, call.name)) return { block: POLICY_CHANGED }

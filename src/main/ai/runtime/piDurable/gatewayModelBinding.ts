@@ -57,6 +57,7 @@ export async function createPiGatewayModelBinding(
   onRetry?: (event: RetryPartData, nativeSessionId: string) => void,
   bindingOptions?: {
     privateDiagnostics?: true
+    requiresPrivateDiagnostics?: () => boolean
     nativeProviders?: readonly [string, ...string[]]
     transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
   }
@@ -81,7 +82,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
-  const { nativeProviders, transportFailures, privateDiagnostics } = bindingOptions ?? {}
+  const { nativeProviders, transportFailures, requiresPrivateDiagnostics } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -134,9 +135,14 @@ export async function createPiGatewayModelBinding(
     ],
     streamSimple: (model, context, options) => {
       const output = createAssistantMessageEventStream()
+      let privateDiagnostics = bindingOptions?.privateDiagnostics
       void (async () => {
         let transportFailure: RecoverableModelTransportFailure | undefined
         try {
+          if (!privateDiagnostics && requiresPrivateDiagnostics) {
+            privateDiagnostics = true
+            if (!requiresPrivateDiagnostics()) privateDiagnostics = undefined
+          }
           options?.signal?.throwIfAborted()
           const target = await resolveGatewayModelAddress(model.id, true)
             .then((current) => ({

@@ -20,6 +20,7 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { requireManagedScheduleContextTx, reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -469,29 +470,39 @@ export class AgentChatContextProvider implements ChatContextProvider {
       topicNamingService.maybeRenameAgentSessionFromFirstUserMessage(validated.sessionId, userMessage.data)
     }
 
-    const turnTrace = startAiChildTurnSpan(
-      'ai.turn',
-      {
-        attributes: {
-          'cs.topic_id': validated.topicId,
-          'cs.trigger': 'submit-message',
-          'cs.model_id': validated.uniqueModelId,
-          'cs.role': 'assistant',
-          'cs.agent_id': validated.agentId,
-          'cs.session_id': validated.sessionId
-        }
-      },
-      { topicId: validated.topicId, modelName: validated.messageSnapshot.model?.name ?? validated.agentName },
-      traceId
-    )
+    let privateDiagnostics = !!validated.managedScheduleRunId
+    if (!privateDiagnostics && validated.agentType === 'pi-durable') {
+      const tx = application.get('DbService').getDb()
+      privateDiagnostics =
+        assistantWorkService.isScheduledDeliveryMessageTx(tx, userMessage) ||
+        assistantWorkService.hasScheduledDeliveryHistoryTx(tx, validated.sessionId, validated.parentMessageId)
+    }
+    const turnTrace = privateDiagnostics
+      ? undefined
+      : startAiChildTurnSpan(
+          'ai.turn',
+          {
+            attributes: {
+              'cs.topic_id': validated.topicId,
+              'cs.trigger': 'submit-message',
+              'cs.model_id': validated.uniqueModelId,
+              'cs.role': 'assistant',
+              'cs.agent_id': validated.agentId,
+              'cs.session_id': validated.sessionId
+            }
+          },
+          { topicId: validated.topicId, modelName: validated.messageSnapshot.model?.name ?? validated.agentName },
+          traceId
+        )
 
-    applyTurnInputAttributes(turnTrace.rootSpan, {
-      modelId: validated.uniqueModelId,
-      topicId: validated.topicId,
-      operation: 'invoke_agent',
-      messages: [{ id: validated.userMessageId, role: 'user', parts: validated.userMessageParts }] as UIMessage[],
-      agentName: validated.agentName
-    })
+    if (turnTrace)
+      applyTurnInputAttributes(turnTrace.rootSpan, {
+        modelId: validated.uniqueModelId,
+        topicId: validated.topicId,
+        operation: 'invoke_agent',
+        messages: [{ id: validated.userMessageId, role: 'user', parts: validated.userMessageParts }] as UIMessage[],
+        agentName: validated.agentName
+      })
 
     let runtime
     try {
@@ -519,7 +530,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         shouldAutoName: validated.shouldAutoNameInitialTurn
       })
     } catch (error) {
-      turnTrace.end('error', error instanceof Error ? error : new Error(String(error)))
+      turnTrace?.end('error', error instanceof Error ? error : new Error(String(error)))
       throw error
     }
 
@@ -538,12 +549,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
               { id: assistantMessageId, role: 'assistant', parts: [] }
             ],
             messageId: assistantMessageId,
+            ...(privateDiagnostics && { requestOptions: { privateDiagnostics: true } }),
             reasoningEffort: validated.reasoningEffort,
             serviceTier: validated.serviceTier,
             fastMode: validated.fastMode,
             runtime: { kind: 'agent-session', sessionId: validated.sessionId, turnId: runtime.turnId }
           },
-          rootSpan: turnTrace.rootSpan,
+          rootSpan: turnTrace?.rootSpan,
           abortController: runtime.abortController
         }
       ],

@@ -477,6 +477,60 @@ export class AgentTaskRunService {
     )
   }
 
+  /** Original receipt IDs remain authoritative until all accepted work has returned. */
+  waitForManagedWorkTx(tx: DbOrTx, run: AgentTaskRunRow): boolean {
+    if (!run.inputMessageId || !run.assistantMessageId || run.planRevision === null) return false
+    return (
+      tx
+        .update(agentTaskRunTable)
+        .set({ reasonCode: 'awaiting-work', requestedDelivery: null })
+        .where(
+          and(
+            eq(agentTaskRunTable.id, run.id),
+            eq(agentTaskRunTable.status, 'running'),
+            eq(agentTaskRunTable.planRevision, run.planRevision),
+            eq(agentTaskRunTable.inputMessageId, run.inputMessageId),
+            eq(agentTaskRunTable.assistantMessageId, run.assistantMessageId),
+            isNull(agentTaskRunTable.reasonCode),
+            isNull(agentTaskRunTable.finishedAt)
+          )
+        )
+        .run().changes === 1
+    )
+  }
+
+  claimManagedReviewTx(
+    tx: DbOrTx,
+    run: AgentTaskRunRow,
+    refs: { userMessageId: string; assistantMessageId: string }
+  ): boolean {
+    if (!run.inputMessageId || !run.assistantMessageId || run.planRevision === null) return false
+    return (
+      tx
+        .update(agentTaskRunTable)
+        .set({
+          inputMessageId: refs.userMessageId,
+          assistantMessageId: refs.assistantMessageId,
+          reasonCode: 'reviewing-work',
+          requestedDelivery: null,
+          observedAt: null,
+          observationRef: null
+        })
+        .where(
+          and(
+            eq(agentTaskRunTable.id, run.id),
+            eq(agentTaskRunTable.status, 'running'),
+            eq(agentTaskRunTable.planRevision, run.planRevision),
+            eq(agentTaskRunTable.reasonCode, 'awaiting-work'),
+            eq(agentTaskRunTable.inputMessageId, run.inputMessageId),
+            eq(agentTaskRunTable.assistantMessageId, run.assistantMessageId),
+            isNull(agentTaskRunTable.finishedAt)
+          )
+        )
+        .run().changes === 1
+    )
+  }
+
   finishManagedRunTx(
     tx: DbOrTx,
     run: AgentTaskRunRow,

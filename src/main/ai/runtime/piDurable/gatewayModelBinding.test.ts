@@ -59,6 +59,7 @@ function registerGatewayModels(provider: Provider, models: Model[], authConfig?:
 
 const gateway = vi.hoisted(() => ({
   baseUrl: '',
+  privateDiagnostics: [] as Array<true | undefined>,
   requests: [] as { api: string; body: unknown }[]
 }))
 vi.mock('@application', async () => {
@@ -66,12 +67,17 @@ vi.mock('@application', async () => {
   const overrides = {
     ...defaultServiceInstances,
     ApiGatewayService: {
-      createAgentObjectTransports: (input: { headers?: Record<string, string | null>; reasoningEffort?: string }) =>
+      createAgentObjectTransports: (input: {
+        headers?: Record<string, string | null>
+        reasoningEffort?: string
+        privateDiagnostics?: true
+      }) =>
         Object.fromEntries(
           ['anthropic-messages', 'openai-completions', 'openai-responses', 'google-generative-ai'].map((api) => [
             api,
             async (body: unknown) => {
               gateway.requests.push({ api, body })
+              gateway.privateDiagnostics.push(input.privateDiagnostics)
               if (!gateway.baseUrl) throw new Error('request capture')
               const request = body as { model: string; contents?: unknown; config?: Record<string, unknown> }
               const path =
@@ -116,6 +122,7 @@ vi.mock('@application', async () => {
 
 beforeEach(() => {
   gateway.requests.length = 0
+  gateway.privateDiagnostics.length = 0
   gateway.baseUrl = ''
   const getPath = vi.mocked(application.getPath).getMockImplementation()!
   vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
@@ -133,6 +140,59 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   providerRegistryService.clearCache()
+})
+
+it('delegated trace follows each request on the same native model binding', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'delegated-fixture',
+    name: 'Delegated fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://fixture.invalid'
+      }
+    }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    id: 'delegated-fixture::fixture',
+    providerId: provider.id,
+    name: 'Model fixture',
+    apiModelId: 'fixture',
+    supportsStreaming: true,
+    capabilities: []
+  })
+  registerGatewayModels(provider, [model])
+  let privateTurn = false
+  const binding = await createPiGatewayModelBinding(
+    { sessionId: 'fixture' },
+    provider,
+    model,
+    undefined,
+    undefined,
+    undefined,
+    { requiresPrivateDiagnostics: () => privateTurn }
+  )
+  const errors: (string | undefined)[] = []
+  for (const next of [false, true, false]) {
+    privateTurn = next
+    const reply = await binding.modelRuntime.completeSimple(binding.model, {
+      messages: [{ role: 'user', content: 'Synthetic fixture message', timestamp: 1 }]
+    })
+    expect(reply.stopReason).toBe('error')
+    errors.push(reply.errorMessage)
+  }
+  expect(gateway.privateDiagnostics).toEqual([undefined, true, undefined])
+  expect(errors[0]).toContain('request capture')
+  expect(errors[1]).toBe('Model request failed.')
+  expect(errors[2]).toContain('request capture')
 })
 
 it.each([

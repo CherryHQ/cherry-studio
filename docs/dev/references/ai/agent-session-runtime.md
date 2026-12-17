@@ -32,6 +32,7 @@ sources:
   - src/main/ai/agentSession/recoverCoordinatorInput.ts
   - src/main/ai/agentSession/coordinatorEvents.ts
   - src/main/ai/agentSession/coordinatorScheduler.ts
+  - src/main/ai/agents/paScheduledWork.ts
   - src/main/ai/agentSession/paAccess.ts
   - src/main/ai/agentSession/AgentSessionDeliveryService.ts
   - src/main/data/services/PersonalAssistantService.ts
@@ -386,7 +387,11 @@ also require their own lifecycle and product decisions.
 
 A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The accepted run's terminal turn determines the execution outcome. Publication settles separately. Missed occurrences are recorded without running them.
 
-Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors. Plan creation and management remain internal. A scheduled occurrence gives no authority for another cross-session dispatch.
+Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors. Plan creation and management remain internal.
+
+A scheduled coordinator can delegate authorized excerpts to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
+
+For a run that delegated work, the first turn releases the model and leaves the execution open. Once its assignments have settled, the same private root receives one review turn. Missing or incomplete results carry an explicit status. Review cannot dispatch new work. Only this final turn can request delivery. The host checks the saved evidence and authorization before publishing at the original local entry.
 
 ## System prompt ownership
 

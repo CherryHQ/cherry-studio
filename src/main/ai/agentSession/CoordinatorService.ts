@@ -4,6 +4,7 @@ import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
 import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
@@ -202,11 +203,21 @@ class CoordinatorService {
     return Array.from(this.waiting).some((item) => item.sessionId === sessionId)
   }
 
-  /** Keep the original order among receipts whose branch can currently be advanced. */
+  private deliveryCandidateTx(tx: DbOrTx, message: AgentSessionMessageEntity, order: number): Candidate {
+    const scheduled = isPaSchedulingEnabled() && assistantWorkService.isScheduledDeliveryMessageTx(tx, message)
+    return {
+      ref: message.id,
+      source: scheduled ? 'scheduled_delivery' : 'user_work',
+      readyAt: Date.parse(message.createdAt),
+      order
+    }
+  }
+
+  /** Choose among receipts whose original branch and responsibility can advance. */
   nextReceiptTx(db: DbOrTx, sessionId: string, accepted: readonly AgentSessionMessageEntity[]) {
     if (!accepted.length) return undefined
     const head = getAgentSessionHead(db, sessionId)
-    return accepted.find((message) => {
+    const eligible = accepted.filter((message) => {
       if (messages.branchTip(sessionId, message.id, db) !== head) return false
       if (message.delivery?.coordinated) {
         try {
@@ -219,6 +230,12 @@ class CoordinatorService {
       }
       return true
     })
+    if (eligible.length < 2 || !isPaSchedulingEnabled()) return eligible[0]
+    const first = pickNext(
+      eligible.map((item, order) => this.deliveryCandidateTx(db, item, order)),
+      waitMs
+    )
+    return first ? eligible[first.order] : undefined
   }
 
   /** The delivery owner calls this inside its existing lock, including after any awaited validation. */
@@ -229,7 +246,8 @@ class CoordinatorService {
     const db = application.get('DbService').getDb()
     if (getAgentSessionHead(db, sessionId) !== head || messages.branchTip(sessionId, receipt.id, db) !== head)
       return false
-    return this.nextBackgroundInputTx(db, sessionId, receipt, true)?.source === 'user_work'
+    const choice = this.nextBackgroundInputTx(db, sessionId, receipt, true)
+    return choice?.source === 'user_work' || choice?.source === 'scheduled_delivery'
   }
 
   nextBackgroundInputTx(
@@ -238,13 +256,11 @@ class CoordinatorService {
     receipt?: AgentSessionMessageEntity,
     respectCoordinatorUser = false
   ): Candidate | null {
-    const accepted: Candidate | null = receipt
-      ? { ref: receipt.id, source: 'user_work', readyAt: Date.parse(receipt.createdAt), order: 0 }
-      : null
+    const accepted: Candidate | null = receipt ? this.deliveryCandidateTx(tx, receipt, 0) : null
     const schedules = isPaSchedulingEnabled()
     const scheduled = schedules && eligibleScheduledRunTx(tx, sessionId)
     const wake = schedules && eligibleOwnerScheduleWakeTx(tx, sessionId)
-    if (!scheduled && !wake && !respectCoordinatorUser) return accepted
+    if (!scheduled && !wake && !respectCoordinatorUser && accepted?.source !== 'scheduled_delivery') return accepted
 
     const runtime = application.get('AgentSessionRuntimeService')
     if (
@@ -260,7 +276,7 @@ class CoordinatorService {
       candidates.push({
         ref: scheduled.run.id,
         source: 'schedule',
-        readyAt: scheduled.run.createdAt,
+        readyAt: scheduled.readyAt,
         order: 0
       })
     if (wake) candidates.push({ ref: wake.run.id, source: 'schedule', wake: true, readyAt: wake.readyAt, order: 0 })

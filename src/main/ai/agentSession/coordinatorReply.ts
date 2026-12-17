@@ -203,7 +203,13 @@ function reportTx(
     }
   }
   const files = origin && input.attachments ? returnFilesTx(tx, origin, work, input.attachments) : []
-  const parentId = messages.branchTip(work.ownerSessionId, obligation.replyAnchor, tx)
+  const parentId = messages.coordinatorReceiptParentTx(
+    tx,
+    work.ownerSessionId,
+    obligation.replyAnchor,
+    startId,
+    work.sessionId
+  )
   const notice = messages.acceptCoordinatorNoticeTx(tx, {
     senderAgentId: work.agentId,
     senderSessionId: work.sessionId,

@@ -19,6 +19,7 @@ import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import type { UserMessage } from '../agentSession/coordinatorPublication'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
 import { wakeSettledOwner } from './paScheduleAwareness'
+import { hasScheduledWorkTx } from './paScheduledWork'
 import { completePaObservationTx, priorPaObservationTx } from './paScheduleObservation'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
@@ -65,6 +66,7 @@ function recordToolDecision(origin: TrustedTurn, decision: ManagedPlanDelivery):
     const current = readScheduledTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
     if (!current || current.run.id !== authenticated.id || current.plan.delivery === 'silent') unavailable()
     if (current.plan.delivery === 'always' && decision.kind !== 'requested') unavailable()
+    if (current.plan.execution === 'coordinate' && hasScheduledWorkTx(tx, current.run)) unavailable()
     const prior = current.run.requestedDelivery
     if (prior && JSON.stringify(prior) === JSON.stringify(decision)) return
     if (!runs.requestManagedDeliveryTx(tx, current.run, decision)) unavailable()
@@ -181,6 +183,14 @@ export function settleRunTx(tx: DbOrTx, runId: string, outcome: AgentTaskRunOutc
     return false
 
   const current = planForRunTx(tx, run)
+  if (
+    current?.plan.execution === 'coordinate' &&
+    run.operationKind !== 'initialize' &&
+    (run.reasonCode === 'awaiting-work' || hasScheduledWorkTx(tx, run))
+  ) {
+    if (run.reasonCode === null) runs.waitForManagedWorkTx(tx, run)
+    return false
+  }
   const completed = outcome.status === 'completed'
   const actualStatus = outcome.status === 'failed' && run.executionStartedAt === null ? 'skipped' : outcome.status
   // A pause can arrive after the evidence was recorded. Recheck live access before publication.

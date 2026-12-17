@@ -97,6 +97,7 @@ import {
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
@@ -169,7 +170,9 @@ import {
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { assertNoOpenAssignmentSessionsTx, changesOpenAssignmentHistoryTx } from './assistantAssignmentAnchors'
 import { authorizedMaterialWorkTx, coordinatorResultFilePartsTx } from './assistantMaterials'
+import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { assistantPublicationService as publications } from './AssistantPublicationService'
+import { assistantWorkService } from './AssistantWorkService'
 import { coordinatedDeliverySql, coordinatedMessageSql } from './coordinatedMessageVisibility'
 import { presentCodexHistory } from './importedCodexText'
 import { presentClaudeHistory, presentImportedTools } from './importedHistoryText'
@@ -181,6 +184,7 @@ import {
   deleteMessageProvenancesTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
+import { managedCoordinatorAnchorTx } from './managedScheduleContext'
 import { personalAssistantService } from './PersonalAssistantService'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
 import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
@@ -2465,7 +2469,10 @@ export class AgentSessionMessageService {
    * initial turn without loading a potentially large message payload.
    */
   hasSessionMessages(sessionId: string, excludingMessageId?: string): boolean {
-    const database = application.get('DbService').getDb()
+    return this.hasSessionMessagesTx(application.get('DbService').getDb(), sessionId, excludingMessageId)
+  }
+
+  private hasSessionMessagesTx(database: DbOrTx, sessionId: string, excludingMessageId?: string): boolean {
     return (
       database
         .select({ id: sessionMessagesTable.id })
@@ -4387,6 +4394,17 @@ export class AgentSessionMessageService {
     )
   }
 
+  coordinatorReceiptParentTx(
+    tx: DbOrTx,
+    sessionId: string,
+    anchorId: string,
+    deliveryId: string,
+    peerSessionId: string
+  ) {
+    const route = managedCoordinatorAnchorTx(tx, sessionId, anchorId, { kind: 'receipt', deliveryId, peerSessionId })
+    return route?.parentId ?? this.branchTip(sessionId, anchorId, tx)
+  }
+
   /** Fixed coordinators share private notices. The caller owns assignment authorization. */
   acceptCoordinatorNoticeTx(
     tx: DbOrTx,
@@ -4521,7 +4539,7 @@ export class AgentSessionMessageService {
     }
 
     const [receiverSession] = tx
-      .select({ agentId: sessionTable.agentId, sessionName: sessionTable.name })
+      .select({ agentId: sessionTable.agentId, sessionName: sessionTable.name, workspaceId: sessionTable.workspaceId })
       .from(sessionTable)
       .where(
         and(
@@ -4603,18 +4621,59 @@ export class AgentSessionMessageService {
       input.senderMessageId ??
       getAgentSessionHead(tx, input.senderSessionId) ??
       ensureAgentSessionRootTx(tx, input.senderSessionId)
-    validateAgentSessionParent(tx, input.senderSessionId, replyAnchor)
+    const event = notice?.projectEvent
+    const privateSource =
+      coordinator &&
+      managedCoordinatorAnchorTx(
+        tx,
+        input.senderSessionId,
+        replyAnchor,
+        event?.kind === 'review'
+          ? { kind: 'review', deliveryId: event.startId, peerSessionId: input.receiverSessionId }
+          : { kind: 'dispatch', workspaceId: receiverSession.workspaceId, purpose: coordinator.purpose }
+      )
+    if (privateSource) {
+      const owner = personalAssistantService.getCoordinatorBindingTx(tx, input.senderSessionId)
+      if (owner?.agentId !== input.senderAgentId || (event && event.kind !== 'review'))
+        throw DataApiErrorFactory.notFound('Coordinator')
+      if (notice) {
+        const project = personalAssistantService.getCoordinatorBindingTx(tx, input.receiverSessionId)
+        if (owner.workspaceId || !project?.workspaceId) throw DataApiErrorFactory.notFound('Project coordinator')
+        assertProjectWorkAllowedTx(tx, project.workspaceId)
+      } else {
+        const target = assistantWorkService.resolveTargetTx(tx, input.senderSessionId, input.receiverSessionId)
+        if (
+          target.purpose !== 'worker' ||
+          target.configuration.builtin_role !== BUILTIN_AGENT_ROLE.ASSISTANT ||
+          target.environmentId ||
+          (owner.workspaceId && owner.workspaceId !== target.workspaceId) ||
+          this.hasSessionMessagesTx(tx, input.receiverSessionId)
+        )
+          throw DataApiErrorFactory.notFound('Scheduled worker')
+        assertProjectWorkAllowedTx(tx, target.workspaceId)
+      }
+    }
+    validateAgentSessionParent(tx, input.senderSessionId, replyAnchor, privateSource?.contextId)
+    const scheduled =
+      event && event.kind !== 'review' && coordinator?.parentId
+        ? managedCoordinatorAnchorTx(tx, input.receiverSessionId, coordinator.parentId, {
+            kind: 'receipt',
+            deliveryId: event.startId,
+            peerSessionId: input.senderSessionId
+          })
+        : undefined
     const saved = this.saveMessageTx(tx, {
       sessionId: input.receiverSessionId,
       deliveryReplyAnchor: replyAnchor,
       parentId: coordinator?.parentId,
+      ...scheduled,
       message: {
         id,
         role: 'user',
         status: 'success',
         data: { parts: input.parts },
         delivery,
-        deliveryStatus: 'accepted',
+        deliveryStatus: scheduled ? 'consumed' : 'accepted',
         deliveryInReplyTo: notice?.inReplyTo ?? null,
         deliverySenderSessionId: senderIdentity.sessionId
       }
@@ -4934,6 +4993,30 @@ export class AgentSessionMessageService {
     return row ? this.rowToEntity(this.withParts(tx, row)) : null
   }
 
+  private saveCompletionTx(
+    tx: DbOrTx,
+    request: Pick<SessionMessageRow, 'id' | 'data' | 'delivery'>,
+    message: SaveAgentSessionMessageDto
+  ) {
+    const delivery = request.delivery
+    const anchor = request.data.deliveryReplyAnchor
+    if (!delivery || (delivery.coordinated && !anchor)) throw DataApiErrorFactory.notFound('Delivery', request.id)
+    const sessionId = delivery.sender.sessionId
+    const route =
+      delivery.coordinated && anchor
+        ? managedCoordinatorAnchorTx(tx, sessionId, anchor, {
+            kind: 'receipt',
+            deliveryId: request.id,
+            peerSessionId: delivery.receiver.sessionId
+          })
+        : undefined
+    return this.saveMessageTx(tx, {
+      sessionId,
+      ...(route ?? { parentId: anchor ? this.branchTip(sessionId, anchor, tx) : undefined }),
+      message: { ...message, deliveryStatus: route ? 'consumed' : 'accepted' }
+    })
+  }
+
   finalizeSessionDelivery(input: {
     requestSessionId: string
     requestMessageId: string
@@ -5019,23 +5102,16 @@ export class AgentSessionMessageService {
           error,
           statusAt: new Date().toISOString()
         })
-        result = this.saveMessageTx(tx, {
-          sessionId: request.delivery.sender.sessionId,
-          parentId: request.data.deliveryReplyAnchor
-            ? this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx)
-            : undefined,
-          message: {
-            id: uuidv7(),
-            role: 'user',
-            status: 'success',
-            data: request.delivery.coordinated
-              ? coordinatedTerminalResultData(tx, request, assistant, outcome)
-              : terminalResultData(assistant, outcome, error ?? undefined),
-            delivery: resultEnvelope,
-            deliveryStatus: 'accepted',
-            deliveryInReplyTo: request.id,
-            deliverySenderSessionId: request.delivery.receiver.sessionId
-          }
+        result = this.saveCompletionTx(tx, request, {
+          id: uuidv7(),
+          role: 'user',
+          status: 'success',
+          data: request.delivery.coordinated
+            ? coordinatedTerminalResultData(tx, request, assistant, outcome)
+            : terminalResultData(assistant, outcome, error ?? undefined),
+          delivery: resultEnvelope,
+          deliveryInReplyTo: request.id,
+          deliverySenderSessionId: request.delivery.receiver.sessionId
         }).entity
       }
 
@@ -5103,28 +5179,21 @@ export class AgentSessionMessageService {
             ? existingResult.deliveryStatus === 'accepted'
               ? this.rowToEntity(this.withParts(tx, existingResult))
               : null
-            : this.saveMessageTx(tx, {
-                sessionId: request.delivery.sender.sessionId,
-                parentId: request.data.deliveryReplyAnchor
-                  ? this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx)
-                  : undefined,
-                message: {
-                  id: uuidv7(),
-                  role: 'user',
-                  status: 'success',
-                  data: request.delivery.coordinated
-                    ? terminalResultData(null, error.code === 'CANCELLED' ? 'interrupted' : 'failed')
-                    : terminalResultData(null, 'failed', error),
-                  delivery: completionEnvelope(request.delivery, {
-                    sourceMessageId: null,
-                    outcome: 'failed',
-                    error,
-                    statusAt: now
-                  }),
-                  deliveryStatus: 'accepted',
-                  deliveryInReplyTo: request.id,
-                  deliverySenderSessionId: request.delivery.receiver.sessionId
-                }
+            : this.saveCompletionTx(tx, request, {
+                id: uuidv7(),
+                role: 'user',
+                status: 'success',
+                data: request.delivery.coordinated
+                  ? terminalResultData(null, error.code === 'CANCELLED' ? 'interrupted' : 'failed')
+                  : terminalResultData(null, 'failed', error),
+                delivery: completionEnvelope(request.delivery, {
+                  sourceMessageId: null,
+                  outcome: 'failed',
+                  error,
+                  statusAt: now
+                }),
+                deliveryInReplyTo: request.id,
+                deliverySenderSessionId: request.delivery.receiver.sessionId
               }).entity
       }
       tx.update(sessionMessagesTable)
@@ -5209,26 +5278,19 @@ export class AgentSessionMessageService {
         .all()[0]
       if (!callerExists) continue
       results.push(
-        this.saveMessageTx(tx, {
-          sessionId: request.delivery.sender.sessionId,
-          parentId: request.data.deliveryReplyAnchor
-            ? this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx)
-            : undefined,
-          message: {
-            id: uuidv7(),
-            role: 'user',
-            status: 'success',
-            data: { parts: [{ type: 'text', text: 'Target Session was deleted before completing the request.' }] },
-            delivery: completionEnvelope(request.delivery, {
-              sourceMessageId: null,
-              outcome: 'failed',
-              error,
-              statusAt: now
-            }),
-            deliveryStatus: 'accepted',
-            deliveryInReplyTo: request.id,
-            deliverySenderSessionId: request.delivery.receiver.sessionId
-          }
+        this.saveCompletionTx(tx, request, {
+          id: uuidv7(),
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Target Session was deleted before completing the request.' }] },
+          delivery: completionEnvelope(request.delivery, {
+            sourceMessageId: null,
+            outcome: 'failed',
+            error,
+            statusAt: now
+          }),
+          deliveryInReplyTo: request.id,
+          deliverySenderSessionId: request.delivery.receiver.sessionId
         }).entity
       )
     }
@@ -5290,26 +5352,19 @@ export class AgentSessionMessageService {
         .get()
       if (!callerExists) continue
       changes.push(
-        this.saveMessageTx(tx, {
-          sessionId: request.delivery.sender.sessionId,
-          parentId: request.data.deliveryReplyAnchor
-            ? this.branchTip(request.delivery.sender.sessionId, request.data.deliveryReplyAnchor, tx)
-            : undefined,
-          message: {
-            id: uuidv7(),
-            role: 'user',
-            status: 'success',
-            data: { parts: [{ type: 'text', text: 'Target Agent was deleted before completing the request.' }] },
-            delivery: completionEnvelope(request.delivery, {
-              sourceMessageId: null,
-              outcome: 'interrupted',
-              error,
-              statusAt: now
-            }),
-            deliveryStatus: 'accepted',
-            deliveryInReplyTo: request.id,
-            deliverySenderSessionId: request.delivery.receiver.sessionId
-          }
+        this.saveCompletionTx(tx, request, {
+          id: uuidv7(),
+          role: 'user',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Target Agent was deleted before completing the request.' }] },
+          delivery: completionEnvelope(request.delivery, {
+            sourceMessageId: null,
+            outcome: 'interrupted',
+            error,
+            statusAt: now
+          }),
+          deliveryInReplyTo: request.id,
+          deliverySenderSessionId: request.delivery.receiver.sessionId
         }).entity
       )
     }
