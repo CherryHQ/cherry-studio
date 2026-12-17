@@ -1,4 +1,4 @@
-import { type ComponentType, createContext, createElement, type ReactNode } from 'react'
+import { type ComponentType, createContext, createElement, type ReactNode, useMemo } from 'react'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
@@ -36,10 +36,16 @@ export function AgentSessionPluginProvider({
   readonly actions?: Partial<AgentSessionActions>
   readonly children: ReactNode
 }): ReactNode {
-  const value: AgentSessionPluginBridgeValue = {
-    scope,
-    actions: { ...DEFAULT_AGENT_ACTIONS, ...actions }
-  }
+  const openRightPanel = actions?.openRightPanel ?? DEFAULT_AGENT_ACTIONS.openRightPanel
+  const openDiffReview = actions?.openDiffReview ?? DEFAULT_AGENT_ACTIONS.openDiffReview
+  const openFileInEditor = actions?.openFileInEditor ?? DEFAULT_AGENT_ACTIONS.openFileInEditor
+  const value = useMemo<AgentSessionPluginBridgeValue>(
+    () => ({
+      scope,
+      actions: { openRightPanel, openDiffReview, openFileInEditor }
+    }),
+    [scope, openRightPanel, openDiffReview, openFileInEditor]
+  )
   return createElement(AgentSessionPluginContext, { value }, children)
 }
 

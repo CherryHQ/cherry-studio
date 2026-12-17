@@ -132,7 +132,6 @@ export type LocalPluginCandidate = z.infer<typeof localPluginCandidateSchema>
 
 const settingsGenerationSchema = z.int().nonnegative()
 
-const atomKey = { pluginId: z.string().min(1).max(128), key: z.string().min(1).max(500) }
 const hostCallerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('host') }),
   z.strictObject({
@@ -145,8 +144,6 @@ const hostCallerSchema = z.discriminatedUnion('kind', [
 export type PluginHostCaller = z.infer<typeof hostCallerSchema>
 
 export const pluginRequestSchemas = {
-  'plugin.atom.read': defineRoute({ input: z.strictObject(atomKey), output: z.unknown() }),
-  'plugin.atom.write': defineRoute({ input: z.strictObject({ ...atomKey, value: z.unknown() }), output: z.void() }),
   'plugin.host.call': defineRoute({
     input: z
       .object({

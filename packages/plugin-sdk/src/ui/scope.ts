@@ -28,6 +28,7 @@ export interface PluginDiffViewProps<TAnnotation = unknown> {
 
 export interface PluginUiHostBridge {
   getApi?(pluginId: string): PluginApi | undefined
+  subscribeApi?(listener: () => void): () => void
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
   subscribeEvent<TPayload>(
     pluginId: string,
@@ -44,6 +45,7 @@ export interface BoundPluginScope {
   readonly pluginId: string
   assertBridge(): void
   getApi(): PluginApi | null
+  subscribeApi(listener: () => void): () => void
   invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
   subscribeEvent<TPayload>(
     event: string | PluginEventToken<TPayload>,
@@ -57,6 +59,7 @@ export interface BoundPluginScope {
 
 const HostBridgeContext = createContext<PluginUiHostBridge | null>(null)
 const BoundPluginScopeContext = createContext<BoundPluginScope | null>(null)
+const noopUnsubscribe = () => {}
 
 export function getPluginContextKey(pluginId: string, key: string): `plugin.${string}` {
   return `plugin.${pluginId}.${key}`
@@ -106,6 +109,9 @@ export function PluginScopeProvider({
       },
       getApi() {
         return bridge?.getApi?.(pluginId) ?? null
+      },
+      subscribeApi(listener: () => void) {
+        return bridge?.subscribeApi?.(listener) ?? noopUnsubscribe
       },
       invokeRpc(path: readonly string[], input: unknown, signal?: AbortSignal) {
         return requireBridge().invokeRpc(pluginId, path, input, signal)

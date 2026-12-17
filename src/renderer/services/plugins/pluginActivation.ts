@@ -20,7 +20,6 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
 
-import { createAtomFactory } from './pluginAtom'
 import type { Extension, parseUiManifest } from './pluginManifest'
 import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
 
@@ -195,7 +194,6 @@ export function activateUiPlugin(
       mod.setup({
         api,
         pluginId,
-        atom: createAtomFactory(pluginId, () => store.isDisposed),
         contribute,
         slots: { register: contribute },
         settings: { register: (settings) => add({ settings }) },

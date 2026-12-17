@@ -907,20 +907,6 @@ export class PluginRegistryService extends BaseService {
     cacheService.setPersist('plugin.persist_cache', all)
   }
 
-  private assertActive(pluginId: string) {
-    if (this.plugins.get(pluginId)?.runtimeState !== 'active') throw new PluginError(PluginErrorCode.UNAVAILABLE)
-  }
-
-  readAtom(pluginId: string, key: string): unknown {
-    this.assertActive(pluginId)
-    return pluginStorageService.getKv(pluginId, 'atom.' + key)?.value
-  }
-
-  writeAtom(pluginId: string, key: string, value: unknown): void {
-    this.assertActive(pluginId)
-    pluginStorageService.setKv(pluginId, 'atom.' + key, value)
-  }
-
   purgePluginStorage(pluginId: string, includeSecrets: boolean): number {
     pluginStorageService.purgeForPlugin(pluginId, { includeSecrets })
     return this.invalidatePluginSettings(pluginId)

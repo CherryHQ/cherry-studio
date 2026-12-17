@@ -647,11 +647,6 @@ describe('PluginRegistryService', () => {
         code: 'PERMISSION_DENIED'
       })
       expect(service.getPluginSettings(pluginId)).toEqual({ generation: 0, values: {} })
-      service.writeAtom(pluginId, 'draft', { version: 1, value: 'value' })
-      await service.deactivatePlugin(pluginId)
-      expect(() => service.writeAtom(pluginId, 'draft', 'late')).toThrow()
-      await service.activatePlugin(pluginId)
-      expect(service.readAtom(pluginId, 'draft')).toEqual({ version: 1, value: 'value' })
     })
 
     it('isolates storage/secrets per plugin, fences stale handles on disable, separates clear_cache from clear_data, and exposes no secret read IPC', async () => {

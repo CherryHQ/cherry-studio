@@ -1,5 +1,13 @@
 import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
-import { type ComponentType, createElement, type ReactNode, useEffect, useMemo } from 'react'
+import {
+  type ComponentType,
+  createElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore
+} from 'react'
 
 import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
 import type {
@@ -66,19 +74,6 @@ export function defineExtensionPoint<T>(id: string, policy: ExtensionPolicy = {}
     throw new Error('Invalid extension point or quota')
   }
   return Object.freeze({ id, policy: Object.freeze({ ...policy }) })
-}
-
-export interface AtomOptions<T> {
-  readonly persist?: 'memory' | 'plugin' | 'workspace' | 'storage'
-  readonly workspaceId?: string
-  readonly version?: number
-  readonly migrate?: (value: unknown, previousVersion: number) => T
-}
-
-export interface PluginAtom<T> {
-  get(): Promise<T>
-  set(value: T): Promise<void>
-  subscribe(listener: () => void): () => void
 }
 
 export type { CommandTarget, MenuId, MenuContributionDescriptor, DeclarativeOptionsSchema }
@@ -237,7 +232,6 @@ export function getPluginI18nNamespace(pluginId: string): string {
 
 export interface UiPluginContext {
   readonly api: PluginApi
-  atom<T>(key: string, initial: T, options?: AtomOptions<T>): PluginAtom<T>
   contribute<T>(point: ExtensionPoint<T>, contribution: T): Disposable
   readonly pluginId: string
   readonly slots: {
@@ -293,8 +287,16 @@ export function isDefinedUiPlugin(mod: UiPluginModule): boolean {
   return builtinModules.has(mod)
 }
 
+const noopSubscribe = () => () => {}
+
 export function usePluginApi(): PluginApi | null {
-  return useOptionalBoundPluginScope()?.getApi() ?? null
+  const scope = useOptionalBoundPluginScope()
+  const subscribe = useCallback(
+    (listener: () => void) => (scope ? scope.subscribeApi(listener) : noopSubscribe()),
+    [scope]
+  )
+  const getSnapshot = useCallback(() => scope?.getApi() ?? null, [scope])
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 export function useAgent() {

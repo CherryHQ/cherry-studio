@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
-import { Component, type ReactNode } from 'react'
+import { Component, memo, type ReactNode } from 'react'
 import { useCallback, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -103,6 +103,91 @@ describe('Renderer plugin host bridges', () => {
     } finally {
       view.unmount()
       registration.dispose()
+    }
+  })
+
+  it('updates memoized usePluginApi and useWindow consumers when activation renews or disables', async () => {
+    vi.spyOn(ipcApi, 'request').mockResolvedValue([])
+    const id = 'fixture.reactive-api'
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id,
+        setup() {}
+      }),
+      { enabled: false }
+    )
+    let latestApi: ReturnType<typeof usePluginApi> = null
+    let latestWindow: ReturnType<typeof useWindow> = null
+    const MemoProbe = memo(function MemoProbe() {
+      latestApi = usePluginApi()
+      latestWindow = useWindow()
+      return null
+    })
+
+    const view = render(
+      <CherryPluginUiHostProvider>
+        <PluginScopeProvider pluginId={id}>
+          <MemoProbe />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+    try {
+      expect(latestApi).toBeNull()
+      expect(latestWindow).toBeNull()
+
+      await act(async () => {
+        await uiPluginRegistry.sync({ id, installState: 'installed-enabled', generation: 1, revision: 1 })
+      })
+      const firstApi = uiPluginRegistry.getApi(id)!
+      expect(latestApi).toBe(firstApi)
+      expect(latestWindow).toBe(firstApi.window)
+
+      await act(async () => {
+        await uiPluginRegistry.sync({ id, installState: 'installed-enabled', generation: 2, revision: 2 })
+      })
+      const secondApi = uiPluginRegistry.getApi(id)!
+      expect(secondApi).not.toBe(firstApi)
+      expect(latestApi).toBe(secondApi)
+      expect(latestWindow).toBe(secondApi.window)
+
+      await act(async () => {
+        await uiPluginRegistry.sync({ id, installState: 'installed-disabled', generation: 2, revision: 3 })
+      })
+      expect(latestApi).toBeNull()
+      expect(latestWindow).toBeNull()
+    } finally {
+      view.unmount()
+      registration.dispose()
+    }
+  })
+
+  it('keeps AgentSessionPluginProvider context value referentially stable across inline action wrapper objects', () => {
+    const seenActions: ReturnType<typeof useAgentSessionActions>[] = []
+    const Consumer = memo(function Consumer() {
+      seenActions.push(useAgentSessionActions())
+      return null
+    })
+    const openRightPanel = vi.fn()
+    const scope: AgentSessionScope = {
+      sessionId: 'session-1',
+      workspaceId: 'w',
+      workspacePath: '/repo',
+      isStreaming: false
+    }
+    const view = render(
+      <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+        <Consumer />
+      </AgentSessionPluginProvider>
+    )
+    try {
+      view.rerender(
+        <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel }}>
+          <Consumer />
+        </AgentSessionPluginProvider>
+      )
+      expect(seenActions).toHaveLength(1)
+    } finally {
+      view.unmount()
     }
   })
 

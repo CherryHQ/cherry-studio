@@ -1,11 +1,10 @@
 import { oc } from '@orpc/contract'
-import { createElement, type ReactElement } from 'react'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createPluginApi } from '../../src/api'
 import {
-  type AgentSessionPluginBridgeValue,
   AgentSessionPluginProvider,
   createPluginRpcClient,
   PluginScopeProvider,
@@ -39,7 +38,7 @@ import {
   usePluginTranslation,
   useWindow
 } from '../../src/ui'
-import { type DiffReviewTarget } from '../../src/ui/agent'
+import { type AgentSessionActions, type DiffReviewTarget, useAgentSessionActions } from '../../src/ui/agent'
 import { useOptionalBoundPluginScope } from '../../src/ui/scope'
 
 function stringObjectSchema<K extends string>(key: K): StandardSchemaV1<unknown, Record<K, string>> {
@@ -212,21 +211,28 @@ describe('plugin setting key contract', () => {
 
 describe('AgentSessionPluginProvider', () => {
   it('provides a default no-op openDiffReview action and preserves custom overrides', () => {
-    const defaultTree = AgentSessionPluginProvider({
-      scope: null,
-      children: null
-    }) as ReactElement<{ value: AgentSessionPluginBridgeValue }>
+    let capturedActions!: AgentSessionActions
+    function CaptureActions() {
+      capturedActions = useAgentSessionActions()
+      return null
+    }
 
-    expect(() => defaultTree.props.value.actions.openDiffReview({ kind: 'turn', turnId: 'turn-1' })).not.toThrow()
+    renderToStaticMarkup(createElement(AgentSessionPluginProvider, { scope: null }, createElement(CaptureActions)))
+    expect(() => capturedActions.openDiffReview({ kind: 'turn', turnId: 'turn-1' })).not.toThrow()
 
     const customOpen = vi.fn<(target?: DiffReviewTarget) => void>()
-    const customTree = AgentSessionPluginProvider({
-      scope: { sessionId: 's1', workspaceId: null, workspacePath: '/tmp/ws', isStreaming: false },
-      actions: { openDiffReview: customOpen },
-      children: null
-    }) as ReactElement<{ value: AgentSessionPluginBridgeValue }>
+    renderToStaticMarkup(
+      createElement(
+        AgentSessionPluginProvider,
+        {
+          scope: { sessionId: 's1', workspaceId: null, workspacePath: '/tmp/ws', isStreaming: false },
+          actions: { openDiffReview: customOpen }
+        },
+        createElement(CaptureActions)
+      )
+    )
 
-    customTree.props.value.actions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
+    capturedActions.openDiffReview({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
     expect(customOpen).toHaveBeenCalledWith({ kind: 'tool-call', toolCallId: 'tc-1', filePath: 'a.ts' })
   })
 

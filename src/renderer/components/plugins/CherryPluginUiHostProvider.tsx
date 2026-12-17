@@ -110,6 +110,7 @@ function subscribePluginEvent<TPayload>(
 
 const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
   getApi: (id) => uiPluginRegistry.getApi(id),
+  subscribeApi: uiPluginRegistry.subscribe,
   invokeRpc: invokePluginRpc,
   subscribeEvent: subscribePluginEvent,
   usePersistCache: usePluginPersistCacheBridge,
