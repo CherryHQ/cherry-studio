@@ -1227,7 +1227,9 @@ function AgentChatLayout({
       <AgentConversationShell
         transparentNavigation={!!minimalMode}
         navigationToggle={minimalMode?.renderSidebarToggle?.(!!paneOpen, onSidebarToggle)}
-        renderMainHeader={minimalMode ? (bar) => minimalMode.renderHomeToolbar?.(!!paneOpen, bar) : undefined}
+        renderMainHeader={
+          minimalMode?.renderHomeToolbar ? (bar) => minimalMode.renderHomeToolbar?.(!!paneOpen, bar) : undefined
+        }
         className={className}
         pane={pane}
         paneOpen={paneOpen}

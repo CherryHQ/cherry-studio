@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -22,11 +22,11 @@ import { useCommandHandler, useCommandRuntime } from '@renderer/hooks/command'
 import { useTabs } from '@renderer/hooks/tab'
 import { useLeadingWindowControlsOverlay } from '@renderer/hooks/useLeadingWindowControlsOverlay'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
+import { useMinimalSettingsParent } from '@renderer/hooks/useMinimalMode'
 import { useNativeFullscreen } from '@renderer/hooks/useNativeFullscreen'
 import { useNumberShortcutHints } from '@renderer/hooks/useNumberShortcutHints'
 import { ipcApi } from '@renderer/ipc'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
-import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { TAB_NUMBER_COMMANDS } from '@renderer/utils/numberShortcuts'
 import { isMac } from '@renderer/utils/platform'
 import { getDefaultRouteTitle, isPageTitledRoute } from '@renderer/utils/routeTitle'
@@ -100,13 +100,7 @@ const AppShellContent = ({
   const canCycleTabs = !isMinimal && tabs.length > 1 && !!activeTab
   const canCloseTab = !!activeTab
   const isSettingsTabActive = isSettingsPath(activeTab?.url)
-  const settingsPath = isSettingsTabActive ? parseAppRouteUrl(activeTab?.url ?? '')?.pathname : undefined
-  const isSettingsOverview = settingsPath === '/settings' || settingsPath === '/settings/'
-  const visitedSettingsOverviewRef = useRef(false)
-  useLayoutEffect(() => {
-    if (!isMinimal || !isSettingsTabActive) visitedSettingsOverviewRef.current = false
-    else if (isSettingsOverview) visitedSettingsOverviewRef.current = true
-  }, [isMinimal, isSettingsOverview, isSettingsTabActive])
+  const settingsParent = useMinimalSettingsParent(isMinimal ? activeTab?.url : undefined)
   const [sidebarWidth] = usePersistCache('ui.sidebar.width')
   const trackWorkspaceNavigation = !isMinimal && !isMac && !isSettingsTabActive
   const showWorkspaceNavigation = trackWorkspaceNavigation && getSidebarLayout(sidebarWidth) !== 'hidden'
@@ -147,14 +141,15 @@ const AppShellContent = ({
   const handleDetachTab = useCallback(
     (id: string) => {
       const tab = tabs.find((candidate) => candidate.id === id)
-      detachTab(id, isSettingsPath(tab?.url) ? previousWorkspaceTabIdRef.current : undefined)
+      const survivor = isSettingsPath(tab?.url) ? previousWorkspaceTabIdRef.current : undefined
+      detachTab(id, minimalMode?.homeTabId ?? survivor)
     },
-    [detachTab, tabs]
+    [detachTab, minimalMode?.homeTabId, tabs]
   )
   const handleMinimalBack = useCallback(() => {
     if (isSettingsTabActive) {
-      if (!isSettingsOverview && visitedSettingsOverviewRef.current) {
-        openSettingsTab('/settings')
+      if (settingsParent) {
+        openSettingsTab(settingsParent)
         return
       }
       const previousTabId = previousWorkspaceTabIdRef.current
@@ -164,7 +159,7 @@ const AppShellContent = ({
       }
     }
     minimalMode?.returnHome()
-  }, [isSettingsOverview, isSettingsTabActive, minimalMode, setActiveTab, tabs])
+  }, [isSettingsTabActive, minimalMode, setActiveTab, settingsParent, tabs])
 
   const handleOpenGlobalSearch = useCallback(() => {
     if (isSettingsTabActive) return

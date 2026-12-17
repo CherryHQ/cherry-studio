@@ -1200,7 +1200,7 @@ const AgentPage = () => {
             onFileNavigationRequestChange={handleFileNavigationRequestChange}
             requestFileNavigation={requestFileNavigation}
             paneManualToggle={paneManualToggle}
-            showResourceListControls={!minimalMode}
+            showResourceListControls={!minimalMode || isWindowFrame}
             sidebarOpen={shellPaneOpen}
             onSidebarToggle={toggleShellPane}
             missingAgentSelection={missingAgentSelection && !visibleSession}

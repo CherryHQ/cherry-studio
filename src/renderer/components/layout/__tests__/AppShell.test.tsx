@@ -595,6 +595,57 @@ describe('AppShell', () => {
     expect(mocks.commandHandlers.get('tab.next')?.options?.enabled).toBe(true)
   })
 
+  it('keeps the active feature until detach succeeds and chooses the minimal home as survivor', () => {
+    mocks.tabs = [...mocks.tabs, { id: 'notes', title: 'Notes', url: '/app/notes', type: 'route', isDormant: false }]
+    mocks.activeTabId = 'notes'
+    const returnHome = vi.fn()
+    render(
+      <AppShell
+        minimalMode={{ isHome: false, homeTabId: 'home', returnHome }}
+        minimalToolbar={(detach) => (
+          <button type="button" onClick={() => detach('notes')}>
+            Detach
+          </button>
+        )}
+      />
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Detach' }))
+    expect(mocks.detachTab).toHaveBeenCalledWith('notes', 'home')
+    expect(mocks.setActiveTab).not.toHaveBeenCalled()
+    expect(returnHome).not.toHaveBeenCalled()
+  })
+
+  it('returns through all settings before leaving the minimal overview', () => {
+    const shell = <AppShell minimalMode={{ isHome: false, returnHome: vi.fn() }} />
+    const { rerender } = render(shell)
+    const visit = (url: string) => {
+      mocks.tabs = [
+        ...mocks.tabs.slice(0, 1),
+        { id: 'settings', title: 'Settings', url, type: 'route', isDormant: false }
+      ]
+      mocks.activeTabId = 'settings'
+      rerender(<AppShell minimalMode={{ isHome: false, returnHome: vi.fn() }} />)
+    }
+    const opened: string[] = []
+    const track = (event: Event) => {
+      event.preventDefault()
+      opened.push((event as OpenMainRouteEvent).detail.path)
+    }
+    window.addEventListener(OPEN_MAIN_ROUTE_EVENT, track)
+    try {
+      visit('/settings')
+      visit('/settings/search')
+      visit('/settings/general')
+      mocks.commandHandlers.get('tab.close')?.handler()
+      expect(opened).toEqual(['/settings/search'])
+      visit('/settings/search')
+      mocks.commandHandlers.get('tab.close')?.handler()
+      expect(opened).toEqual(['/settings/search', '/settings'])
+    } finally {
+      window.removeEventListener(OPEN_MAIN_ROUTE_EVENT, track)
+    }
+  })
+
   it('returns from a directly opened settings detail to the previous workspace tab', () => {
     const notes = { id: 'notes', type: 'route' as const, url: '/app/notes', title: 'Notes', isDormant: false }
     const settings = {

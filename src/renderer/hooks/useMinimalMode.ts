@@ -1,6 +1,8 @@
-import { createContext, type ReactNode, use } from 'react'
+import { createContext, type ReactNode, use, useLayoutEffect, useState } from 'react'
 
 import { usePreference } from '@data/hooks/usePreference'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
+import { isSettingsPath, type SettingsPath } from '@shared/data/types/settingsPath'
 
 import { TabIdContext } from './tab'
 
@@ -35,4 +37,23 @@ export function useMinimalHome() {
 
 export function useIsMinimalHome() {
   return useMinimalHome() !== null
+}
+
+/** Only return through settings levels actually visited during this visit. */
+export function useMinimalSettingsParent(url?: string): SettingsPath | undefined {
+  const path = isSettingsPath(url) ? parseAppRouteUrl(url)?.pathname.replace(/\/$/, '') : undefined
+  const [visitedOverview, setVisitedOverview] = useState(false)
+  const [allSettings, setAllSettings] = useState<SettingsPath>()
+  useLayoutEffect(() => {
+    if (!path || path === '/settings') {
+      setVisitedOverview(!!path)
+      setAllSettings(undefined)
+    } else if (path === '/settings/search' && isSettingsPath(url)) {
+      setAllSettings(url)
+    }
+  }, [path, url])
+
+  if (!path || path === '/settings') return undefined
+  if (path !== '/settings/search' && allSettings) return allSettings
+  return visitedOverview ? '/settings' : undefined
 }

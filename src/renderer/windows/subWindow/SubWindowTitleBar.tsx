@@ -1,3 +1,4 @@
+import { BackButton } from '@renderer/components/BackButton'
 import { SubWindowControls } from '@renderer/components/layout/SubWindowControls'
 import { SubWindowTitle } from '@renderer/components/layout/SubWindowTitle'
 import { isLinux, isMac, isWin } from '@renderer/utils/platform'
@@ -9,7 +10,7 @@ import { SUB_WINDOW_TITLE_BAR_HEIGHT } from '@shared/utils/window'
  * traffic-light inset, current route title, and window-level pin / back-to-main controls.
  * Page navbars render below it unchanged from their embedded layout.
  */
-export const SubWindowTitleBar = ({ isFullscreen }: { isFullscreen: boolean }) => (
+export const SubWindowTitleBar = ({ isFullscreen, onBack }: { isFullscreen: boolean; onBack?: () => void }) => (
   <header
     style={{
       height: SUB_WINDOW_TITLE_BAR_HEIGHT,
@@ -30,6 +31,7 @@ export const SubWindowTitleBar = ({ isFullscreen }: { isFullscreen: boolean }) =
           ? 'pl-[calc(0.5rem+env(titlebar-area-x,0px))]'
           : 'pl-2'
     )}>
+    {onBack && <BackButton onClick={onBack} />}
     <SubWindowTitle className="min-w-0 flex-1" />
     <div className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]">
       <SubWindowControls />

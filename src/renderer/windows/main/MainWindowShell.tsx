@@ -146,18 +146,7 @@ export function MainWindowShell() {
           minimalToolbar={(detachTab, goBack) =>
             navigation.isHome
               ? null
-              : renderToolbar(
-                  false,
-                  false,
-                  undefined,
-                  activeTab
-                    ? () => {
-                        detachTab(activeTab.id)
-                        navigation.returnHome()
-                      }
-                    : undefined,
-                  goBack
-                )
+              : renderToolbar(false, false, undefined, activeTab ? () => detachTab(activeTab.id) : undefined, goBack)
           }
         />
         <LaunchpadDialog
