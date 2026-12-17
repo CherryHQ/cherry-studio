@@ -46,6 +46,7 @@ import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSes
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
+import { pageContextText, withPageContext } from '@renderer/services/agentTurns'
 import {
   agentWorkspaceProvisioningService,
   type PendingEnvironmentProvision,
@@ -70,7 +71,6 @@ import type { Model } from '@shared/data/types/model'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
-import { pageContextText, withPageContext } from './agentTurns'
 import { AgentChatNavbar } from './components/AgentChatNavbar'
 import AgentCitationsPanel from './components/AgentCitationsPanel'
 import {

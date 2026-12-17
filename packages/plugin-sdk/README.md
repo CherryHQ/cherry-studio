@@ -13,17 +13,33 @@ Contract-only host platform SDK defining Cherry Studio's plugin runtime boundari
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
 
-Check [package exports](package.json) before importing. Use `@cherrystudio/plugin-sdk/api` for [host business contracts](../../.agents/notes/proposed/architecture/2026-12-02-plugin-module-boundaries.md). The entry exports types only. A trusted React page obtains the host client with `useAgentClient()` from `@cherrystudio/plugin-sdk/ui/agent`. If the hook returns `null`, disable dependent actions. Pass the required capability to plain TypeScript code. See the [Agent client proposal](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for session submission, component choices and migration. Importing a type never grants permission to call the host.
+## Call the host from a trusted renderer plugin
+
+The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. This example runs without mounting a React page or chat.
 
 ```ts
-import type { AgentApi, AgentPageContext } from '@cherrystudio/plugin-sdk/api'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 
-export function review(turns: AgentApi['turns'], sessionId: string, selection: AgentPageContext) {
-  return turns.submit(sessionId, 'Review this selection', [selection])
-}
+export const review = defineUiPlugin({
+  id: 'example.review',
+  setup({ api, commands }) {
+    commands.register({
+      id: 'review',
+      titleKey: 'review',
+      async run() {
+        const [agent] = await api.agent.list()
+        if (!agent) return
+        const session = await api.agent.sessions.create({ agentId: agent.id, name: 'Review' })
+        await api.agent.turns.submit(session.id, 'Describe what you can help review')
+      }
+    })
+  }
+})
 ```
 
-The hook returns an `AgentClient` with Agent operations plus `workspaces` (`WorkspaceApi`) and `ui` (`UiApi`). The existing `./ui/agent` type exports forward to the same definitions. A successful submission indicates acceptance. Use the host conversation for live output.
+Use `api.workspace.list()` or `api.workspace.register(path)` independently of Agent. In a scoped React page, `usePluginApi()`, `useAgent()` and `useWorkspace()` from `./ui` read the same activation. They return `null` outside a registered plugin scope. The existing `useAgentClient()` from `./ui/agent` retains its previous shape. See [Agent integration](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for page context and chat components.
+
+Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns belong to the session. Cancel them explicitly with `api.agent.turns.cancel(sessionId)` while active. Navigation and deletion confirmation require an attached application window. External manifests and isolated workers receive no direct client. Importing `./api` grants no authority.
 
 A component can render a diff in a plugin page. A source registered with `agentDiffSourcePoint` lets the host request diff data. A plugin can use either path without exposing its private adapter. Follow the [renderer bridge rules](../../src/renderer/components/plugins/README.md) and the [main host lifecycle](../../src/main/services/plugins/README.md).
 

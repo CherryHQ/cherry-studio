@@ -24,14 +24,16 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 ### Separate client contracts from React bindings
 
-`@cherrystudio/plugin-sdk/api` exports types including `AgentClient`. The `useAgentClient` hook stays in `@cherrystudio/plugin-sdk/ui/agent`. Trusted pages need a host React context. Without a provider the hook returns `null`, so pages should hide or disable dependent actions. Submitting without mounted chat does not make the hook available to a background process.
+Trusted renderer plugins receive `ctx.api` in `setup`. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
+
+Scoped plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope. The `useAgentClient` hook in `@cherrystudio/plugin-sdk/ui/agent` retains its original call shape.
 
 The target groups clients by owner under `packages/plugin-sdk/src/api/`. These paths describe source ownership. The package export map determines public imports.
 
 | Target directory | Operations and boundaries |
 |---|---|
-| `api/agent` | `agents.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references |
-| `api/workspace` | `workspaces.list`, `workspaces.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
+| `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references |
+| `api/workspace` | `workspace.list`, `workspace.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
 | `api/ui` | `pickDirectory`, `openSession` and `confirmSessionDeletion`. The host handles interaction, confirmation and cleanup. Plugins never delete directories themselves |
 | `ui/agent` | React bindings, conversation components and workbench extension points. A host adapter supplies the client |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
@@ -51,9 +53,9 @@ Move shared values into `protocol` first and re-export the same client types thr
 The example uses the type entry available in the implementation stack. The caller checks client availability and reads the selection on submission. The result reports submission success. It says nothing about whether the model has finished answering.
 
 ```ts
-import type { AgentApi } from '@cherrystudio/plugin-sdk/api'
+import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 
-function reviewSelection(client: AgentApi, sessionId: string, id: string, content: string) {
+function reviewSelection(client: PluginApi['agent'], sessionId: string, id: string, content: string) {
   return client.turns.submit(sessionId, 'Review this selection', [{ id, content }])
 }
 ```

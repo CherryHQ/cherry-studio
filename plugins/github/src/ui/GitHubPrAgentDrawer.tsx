@@ -17,8 +17,14 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
-import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { AgentConversation, useAgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  usePluginApi,
+  useHostActions,
+  usePersistCache,
+  usePluginRpcClient,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
+import { AgentConversation } from '@cherrystudio/plugin-sdk/ui/agent'
 import { gitReviewWorktree } from '@cherrystudio/plugin-vcs/contract'
 import {
   Badge,
@@ -63,7 +69,7 @@ export function GitHubPrAgentDrawer({
   readonly detail: Pick<AccountPullRequestDetail, 'number' | 'title' | 'headRefName'>
   readonly onClose: () => void
 }) {
-  const agentHost = useAgentClient()
+  const api = usePluginApi()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const host = useHostActions()
   const { t } = usePluginTranslation()
@@ -98,8 +104,8 @@ export function GitHubPrAgentDrawer({
 
   const refreshWorkspacesAndMatches = useCallback(
     async (preferredWorkspaceId?: string) => {
-      if (!agentHost) return
-      const wsList = await agentHost.workspaces.list()
+      if (!api) return
+      const wsList = await api.workspace.list()
       setWorkspaces(wsList)
       const matched =
         wsList.length > 0
@@ -131,17 +137,17 @@ export function GitHubPrAgentDrawer({
         setSelectedWorkspaceId('')
       }
     },
-    [agentHost, client.inbox, owner, repo, repoKey, workspaceByRepo]
+    [api, client.inbox, owner, repo, repoKey, workspaceByRepo]
   )
 
   const latestInitDepsRef = useRef({
-    agentHost,
+    api,
     refreshWorkspacesAndMatches,
     setSessionsByPr,
     storedSessionIds
   })
   latestInitDepsRef.current = {
-    agentHost,
+    api,
     refreshWorkspacesAndMatches,
     setSessionsByPr,
     storedSessionIds
@@ -149,12 +155,12 @@ export function GitHubPrAgentDrawer({
 
   useEffect(() => {
     const {
-      agentHost: currentHost,
+      api: currentApi,
       refreshWorkspacesAndMatches: refreshWorkspaces,
       setSessionsByPr: persistSessionsByPr,
       storedSessionIds: initialSessionIds
     } = latestInitDepsRef.current
-    if (!currentHost) {
+    if (!currentApi) {
       setLoadingInit(false)
       return
     }
@@ -165,8 +171,8 @@ export function GitHubPrAgentDrawer({
     void (async () => {
       try {
         const [agentList, sessionResults] = await Promise.all([
-          currentHost.agents.list(),
-          Promise.all(initialSessionIds.map((id) => currentHost.sessions.get(id).catch(() => null)))
+          currentApi.agent.list(),
+          Promise.all(initialSessionIds.map((id) => currentApi.agent.sessions.get(id).catch(() => null)))
         ])
         if (cancelled) return
 
@@ -204,12 +210,12 @@ export function GitHubPrAgentDrawer({
   }, [prKey])
 
   const handlePickFolder = async () => {
-    if (!agentHost) return
+    if (!api) return
     setErrorMsg(null)
     try {
-      const picked = await agentHost.ui.pickDirectory()
+      const picked = await api.ui.pickDirectory()
       if (!picked) return
-      const registered = await agentHost.workspaces.register(picked)
+      const registered = await api.workspace.register(picked)
       setWorkspaceByRepo((prev) => ({ ...prev, [repoKey]: registered.id }))
       await refreshWorkspacesAndMatches(registered.id)
     } catch (err) {
@@ -220,12 +226,12 @@ export function GitHubPrAgentDrawer({
   }
 
   const handleCloneRepo = async () => {
-    if (!agentHost) return
+    if (!api) return
     setCloning(true)
     setErrorMsg(null)
     try {
       const cloned = await client.inbox.cloneRepo({ owner, repo })
-      const registered = await agentHost.workspaces.register(cloned.path, `${owner}/${repo}`)
+      const registered = await api.workspace.register(cloned.path, `${owner}/${repo}`)
       setWorkspaceByRepo((prev) => ({ ...prev, [repoKey]: registered.id }))
       await refreshWorkspacesAndMatches(registered.id)
       host.notify({
@@ -242,14 +248,14 @@ export function GitHubPrAgentDrawer({
   }
 
   const handleCreateSession = async () => {
-    if (!agentHost || !selectedAgentId || !selectedWorkspaceId) return
+    if (!api || !selectedAgentId || !selectedWorkspaceId) return
     setCreating(true)
     setErrorMsg(null)
     setProgressStageKey(useWorktree ? 'worktree.progress.fetching' : null)
 
     try {
       const fetchRemote = remoteByWorkspaceId[selectedWorkspaceId] || 'origin'
-      const created = await agentHost.sessions.create(
+      const created = await api.agent.sessions.create(
         {
           agentId: selectedAgentId,
           name: `PR #${detail.number}: ${detail.title}`.slice(0, 120),
@@ -283,10 +289,10 @@ export function GitHubPrAgentDrawer({
   const matchedWorkspaces = workspaces.filter((w) => Boolean(remoteByWorkspaceId[w.id]))
 
   const handleCleanupActiveSession = useCallback(async () => {
-    if (!agentHost || !activeSession || cleaningUp) return
+    if (!api || !activeSession || cleaningUp) return
     setCleaningUp(true)
     try {
-      const deleted = await agentHost.ui.confirmSessionDeletion(activeSession.id)
+      const deleted = await api.ui.confirmSessionDeletion(activeSession.id)
       if (!deleted) return
       const remaining = liveSessions.filter((s) => s.id !== activeSession.id)
       setLiveSessions(remaining)
@@ -315,7 +321,7 @@ export function GitHubPrAgentDrawer({
     } finally {
       setCleaningUp(false)
     }
-  }, [activeSession, agentHost, cleaningUp, host, liveSessions, prKey, setSessionsByPr, t])
+  }, [activeSession, api, cleaningUp, host, liveSessions, prKey, setSessionsByPr, t])
   const selectedWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])
 
@@ -326,7 +332,7 @@ export function GitHubPrAgentDrawer({
         ? t('pr.agent.progress_creating')
         : progressStageKey
 
-  if (!agentHost) {
+  if (!api) {
     return (
       <div
         data-testid="github-pr-agent-drawer"
@@ -429,7 +435,7 @@ export function GitHubPrAgentDrawer({
               variant="ghost"
               size="icon-sm"
               aria-label={t('pr.agent.open_in_host')}
-              onClick={() => agentHost.ui.openSession(activeSession.id)}
+              onClick={() => api.ui.openSession(activeSession.id)}
               className="text-muted-foreground">
               <ExternalLink className="size-3.5" />
             </Button>

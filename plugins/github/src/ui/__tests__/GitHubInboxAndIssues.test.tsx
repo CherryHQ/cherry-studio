@@ -92,7 +92,10 @@ const mockRpcClient = {
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useAgent: () => null,
+  usePluginApi: () => null,
   useHostActions: () => ({ notify: mockNotify, openExternalUrl: mockOpenExternalUrl }),
   usePersistCache: <T,>(key: string, initialValue: T) => {
     const [val, setVal] = useState<T>(() => (persistStore.has(key) ? (persistStore.get(key) as T) : initialValue))
@@ -136,10 +139,6 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
       ))}
     </div>
   )
-}))
-
-vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
-  useAgentClient: () => null
 }))
 
 vi.mock('../IssueMarkdownBody', () => ({
