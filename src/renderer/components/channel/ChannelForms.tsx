@@ -1,7 +1,7 @@
 import { ChevronDown, QrCode } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import type { ReactNode } from 'react'
-import { type FC, useCallback, useEffect, useId, useState } from 'react'
+import { type FC, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
@@ -235,14 +235,16 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
   const [draftSetup, setDraftSetup] = useState<'qr' | 'manual'>(hasCredentials ? 'manual' : 'qr')
   const qrSetup = draft && draftSetup === 'qr'
 
+  const qrEventRevision = useRef(0)
   useIpcOn('channel.feishu.qr_login', (data) => {
     if (data.channelId !== channel.id) return
+    qrEventRevision.current += 1
     if (data.status === 'confirmed') {
       setQrUrl(null)
       setStatus('confirmed')
-    } else if (data.status === 'expired') {
+    } else if (data.status === 'expired' || data.status === 'disconnected') {
       setQrUrl(null)
-      setStatus('expired')
+      setStatus(data.status)
     } else if (data.status === 'error') {
       setQrUrl(null)
       setStatus('error')
@@ -251,6 +253,22 @@ export const FeishuForm: FC<ChannelFormProps> = (props) => {
       setStatus('pending')
     }
   })
+
+  useEffect(() => {
+    let cancelled = false
+    const revision = qrEventRevision.current
+    void ipcApi
+      .request('channel.feishu.pending_qr', channel.id)
+      .then((pending) => {
+        if (cancelled || qrEventRevision.current !== revision || !pending || Date.now() >= pending.expiresAt) return
+        setQrUrl(pending.url)
+        setStatus('pending')
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [channel.id])
 
   return (
     <div className="flex flex-col gap-3">

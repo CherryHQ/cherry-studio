@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { Archive, Pin, PinOff, Smile, SquarePen, Trash2 } from 'lucide-react'
+import { Archive, Pin, PinOff, Plug, Smile, SquarePen, Trash2 } from 'lucide-react'
 
 import type { ActionMenu } from '@renderer/components/chat/actions/bindMenu'
 import {
@@ -23,6 +23,7 @@ export interface AgentGroupActionContext {
   deleteSessionsOnly?: boolean
   deleteAgentDisabled?: boolean
   onEdit: (agentId: string) => void
+  onConnectIm: (agentId: string) => void
   onArchiveSessions: (agentId: string) => void | Promise<void>
   onDeleteAgent: (agentId: string) => void | Promise<void>
   onPermanentDeleteAgent?: (agentId: string) => void | Promise<void>
@@ -48,6 +49,7 @@ const handlers: Record<string, (context: AgentGroupActionContext) => void | Prom
   'agent-group.edit': ({ agentId, onEdit }) => {
     onEdit(agentId)
   },
+  'agent-group.connect-im': ({ agentId, onConnectIm }) => onConnectIm(agentId),
   'agent-group.toggle-pin': ({ agentId, onTogglePin }) => onTogglePin(agentId),
   'agent-group.toggle-sidebar': ({ agentId, onToggleSidebar }) => onToggleSidebar(agentId),
   'agent-group.archive-sessions': ({ agentId, onArchiveSessions }) => onArchiveSessions(agentId),
@@ -62,6 +64,14 @@ const items: ActionDescriptor<AgentGroupActionContext>[] = [
     label: ({ t }) => t('agent.edit.title'),
     icon: () => <SquarePen size={14} />,
     order: 10
+  }),
+
+  buildResourceEntityMenuActionDescriptor({
+    id: 'agent-group.connect-im',
+    commandId: 'agent-group.connect-im',
+    label: ({ t }) => t('agent.channels.connectIm'),
+    icon: () => <Plug size={14} />,
+    order: 15
   }),
 
   buildResourceEntityMenuActionDescriptor({
