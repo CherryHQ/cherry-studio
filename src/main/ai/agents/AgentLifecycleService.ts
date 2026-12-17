@@ -35,7 +35,6 @@ import {
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
-import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
 import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
 const logger = loggerService.withContext('AgentLifecycleService')
@@ -205,30 +204,28 @@ export class AgentLifecycleService extends BaseService {
   }
 
   /**
-   * Delete a task: its run sessions permanently, its other sessions to the Recycle Bin, then the
-   * schedule, whose audit records cascade. Report conversations have no task and stay.
+   * Delete a task: its run sessions permanently, its per-run conversations to the Recycle Bin, then
+   * the schedule, whose audit records cascade. Deleting the schedule unbinds the bound conversation,
+   * which stays an ordinary conversation, as report conversations do.
    */
   deleteTaskWithSessions(taskId: string) {
     return this.runOperation('delete-task:' + taskId, async () => {
       const runSessionIds = agentSessionService.listTaskSessionIds(taskId, 'background')
       if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
+      const taskSessionIds = () => agentSessionService.listUnboundTaskSessionIds(taskId)
       return this.withStableSessions(
-        () => agentSessionService.listTaskSessionIds(taskId),
+        taskSessionIds,
         async () => {
           await Promise.all(
-            agentSessionService
-              .listTaskSessionIds(taskId)
-              .map((id) => application.get('AgentSessionRuntimeService').closeSessionForArchive(id))
+            taskSessionIds().map((id) => application.get('AgentSessionRuntimeService').closeSessionForArchive(id))
           )
-          const hasSystemWorkspaces =
-            agentSessionService.listSystemWorkspaceSessions(agentSessionService.listTaskSessionIds(taskId)).length > 0
+          const hasSystemWorkspaces = agentSessionService.listSystemWorkspaceSessions(taskSessionIds()).length > 0
           const archiveHold = hasSystemWorkspaces
             ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
             : undefined
           try {
             const result = application.get('DbService').withWriteTx((tx) => {
-              const ids = agentSessionService.listTaskSessionIds(taskId)
-              const trashed = agentSessionService.trashByIdsTx(tx, ids, {
+              const trashed = agentSessionService.trashByIdsTx(tx, taskSessionIds(), {
                 onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
               })
               const deleted = agentTaskService.deleteScheduleTx(tx, taskId)
@@ -526,9 +523,7 @@ export class AgentLifecycleService extends BaseService {
   }
 
   private reconcileSchedulesTx(tx: DbOrTx): string[] {
-    const { scheduleIds, deletedSchedules } = agentTaskService.reconcileOwnerStatesTx(tx, Date.now())
-    reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
-    return scheduleIds
+    return agentTaskService.reconcileOwnerStatesTx(tx, Date.now()).scheduleIds
   }
 
   private async withOperationLocks<T>(ids: string[], operation: () => T | Promise<T>): Promise<T> {
@@ -719,10 +714,9 @@ export class AgentLifecycleService extends BaseService {
             targetState,
             onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
           })
-          const { scheduleIds, deletedSchedules } = result.deleted
+          const { scheduleIds } = result.deleted
             ? agentTaskService.setOwnerStateTx(tx, agentId, permanent ? 'missing' : 'trashed', Date.now())
-            : { scheduleIds: [], deletedSchedules: [] }
-          reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
+            : { scheduleIds: [] }
           return { result, scheduleIds }
         })
         agentService.notifyDeleted(agentId, result)
@@ -919,7 +913,7 @@ export class AgentLifecycleService extends BaseService {
 
   private async deleteAgentSessionsInternal(agentId: string): Promise<{ deletedIds: string[] }> {
     // Scope both sameIds and assertSessionsSettled to conversations so a running
-    // heartbeat outside this archive cannot trigger a retry or block admission.
+    // task run outside this archive cannot trigger a retry or block admission.
     return this.withStableSessions(
       () => agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] }),
       async () => {

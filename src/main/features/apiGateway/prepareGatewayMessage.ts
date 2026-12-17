@@ -22,10 +22,9 @@ import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
 import {
-  compactInlineImages,
-  imageHistoryBudgetFor,
-  maxInlineImageBytesFor,
-  pruneHistoryImages,
+  compactOutboundMedia,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia,
   upstreamBodyLimit
 } from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
@@ -159,22 +158,23 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
-  // Agent runtimes replay every earlier tool image; bound them so the session cannot outgrow the upstream body limit.
-  // Runs before the synthetic continuation so the real latest user message keeps its images.
+  // Stateless body-limit safety net for internal CLI/agent gateway traffic; native pi-durable
+  // compaction & offloading runs upstream in `durableMediaExtension`. Runs before the synthetic
+  // continuation so the real latest user message keeps its images.
   const bodyLimit = upstreamBodyLimit(provider)
-  const compacted = internal
-    ? await compactInlineImages(positionedMessages, maxInlineImageBytesFor(bodyLimit))
-    : undefined
+  const compacted = internal ? await compactOutboundMedia(positionedMessages, { bodyLimit }) : undefined
   if (compacted?.reencodedCount) {
-    logger.info('Re-encoded oversized inline images as JPEG', {
+    logger.info('Compacted oversized outbound images', {
       ...logContext,
       reencodedCount: compacted.reencodedCount,
       savedBytes: compacted.savedBytes
     })
   }
-  const imageBudget = compacted ? pruneHistoryImages(compacted.messages, imageHistoryBudgetFor(bodyLimit)) : undefined
+  const imageBudget = compacted
+    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model))
+    : undefined
   if (imageBudget?.omittedCount) {
-    logger.info('Omitted history images over the request image budget', {
+    logger.info('Omitted historical outbound media over request budget', {
       ...logContext,
       omittedCount: imageBudget.omittedCount,
       omittedBytes: imageBudget.omittedBytes

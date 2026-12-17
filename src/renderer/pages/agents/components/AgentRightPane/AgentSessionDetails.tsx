@@ -12,10 +12,12 @@ import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSe
 export function AgentSessionDetailsProvider({
   sessionId,
   available,
+  indicator = null,
   children
 }: {
   sessionId?: string
   available: boolean
+  indicator?: 'warning' | 'active' | null
   children: ReactNode
 }) {
   const [presentation, setPresentation] = useState({ sessionId, available, popupOpen: false })
@@ -41,13 +43,14 @@ export function AgentSessionDetailsProvider({
     () => ({
       available,
       popupOpen: available && presentation.popupOpen,
+      indicator,
       triggerRef,
       suppressCloseFocusRef,
       setOpen,
       openDetails,
       dismissPopup
     }),
-    [presentation.popupOpen, available, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, indicator, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
@@ -71,7 +74,12 @@ export function AgentSessionDetailsToggle({
   const state = useAgentSessionDetails()
   const minimalHome = useIsMinimalHome()
   const sessionMcpActivity = useOptionalSessionMcpActivity()
-  const effectiveIndicator = indicator ?? sessionMcpActivity?.indicator
+  const candidates = [indicator, state.indicator, sessionMcpActivity?.indicator]
+  const effectiveIndicator: 'warning' | 'active' | null = candidates.includes('warning')
+    ? 'warning'
+    : candidates.includes('active')
+      ? 'active'
+      : null
   if (!state.available) return null
   const label = t('agent.right_pane.tabs.details')
   const button = (

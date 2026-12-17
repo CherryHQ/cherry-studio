@@ -4,6 +4,7 @@ import { GhosttySearchCapacityError, type GhosttyTerminalCore } from '../ghostty
 import type { TerminalBlockIndex } from './TerminalBlockIndex'
 
 const ascii = (text: string) => text.replace(/[A-Z]/g, (value) => value.toLowerCase())
+const TERMINAL_STATUSES = new Set<TerminalSearchProjection['status']>(['capacity', 'failed', 'unavailable'])
 
 /** A view owns one query; the Host schedules its bounded native turns. */
 export class TerminalSearch {
@@ -58,7 +59,7 @@ export class TerminalSearch {
   }
 
   step(mutation: number, viewport = false): TerminalSearchProjection {
-    if (this.closed || ['capacity', 'failed', 'unavailable'].includes(this.projection.status)) return this.projection
+    if (this.closed || TERMINAL_STATUSES.has(this.projection.status)) return this.projection
     try {
       if (this.scope.kind === 'terminal') {
         let result = this.core.advanceSearch(this.id, viewport || this.mutation !== mutation || this.feedRequired)
@@ -82,7 +83,7 @@ export class TerminalSearch {
         if (summary?.contentRevision === this.blockRevision) return this.projection
         const read = this.blocks.searchSnapshot(this.scope.blockId)
         if (read.kind !== 'content') {
-          this.projection.status = 'unavailable'
+          this.terminate('unavailable')
           return this.publish()
         }
         if (this.blockRevision === read.block.contentRevision) return this.projection
@@ -120,14 +121,20 @@ export class TerminalSearch {
   }
 
   navigate(resultRevision: number, direction: 'next' | 'previous', mutation: number): TerminalSearchProjection | null {
-    if (resultRevision !== this.projection.resultRevision || this.closed) return null
+    if (
+      resultRevision !== this.projection.resultRevision ||
+      this.closed ||
+      TERMINAL_STATUSES.has(this.projection.status)
+    )
+      return null
     if (this.scope.kind === 'terminal' && this.mutation !== mutation) {
       this.step(mutation)
       return null
     }
     if (this.scope.kind === 'block') {
       this.step(mutation)
-      if (resultRevision !== this.projection.resultRevision) return null
+      if (resultRevision !== this.projection.resultRevision || TERMINAL_STATUSES.has(this.projection.status))
+        return null
     }
     try {
       if (this.native) {
@@ -167,19 +174,28 @@ export class TerminalSearch {
     return this.projection
   }
 
-  private fail(error: unknown): void {
-    this.projection.status = error instanceof GhosttySearchCapacityError ? 'capacity' : 'failed'
-    this.projection.matches = []
-    this.projection.selected = null
+  private terminate(status: 'unavailable' | 'capacity' | 'failed'): void {
     this.core.closeSearch(this.id)
     this.native = false
+    this.blockMatches = []
+    this.projection = {
+      ...this.projection,
+      status,
+      count: 0,
+      selected: null,
+      matches: [],
+      highlightsLimited: false,
+      partial: false
+    }
+  }
+
+  private fail(error: unknown): void {
+    this.terminate(error instanceof GhosttySearchCapacityError ? 'capacity' : 'failed')
   }
 
   close(): void {
     this.closed = true
-    this.core.closeSearch(this.id)
-    this.native = false
-    this.projection = { ...this.projection, status: 'unavailable', count: 0, selected: null, matches: [] }
+    this.terminate('unavailable')
     this.publish()
   }
 }

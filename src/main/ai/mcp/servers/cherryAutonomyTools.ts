@@ -16,6 +16,7 @@ import { agentChannelService as channelService } from '@data/services/AgentChann
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService as taskService } from '@data/services/AgentTaskService'
 import { loggerService } from '@logger'
 import {
@@ -51,7 +52,6 @@ import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
-import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
@@ -81,6 +81,7 @@ import {
   NOTIFY_TOOL_NAME
 } from '@shared/ai/builtinTools'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { AgentTaskRunStatusSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import { ChannelConfigSchema } from '@shared/data/types/channel'
@@ -128,10 +129,10 @@ function parseDurationToMs(duration: string): number {
 }
 
 const CRON_DESCRIPTION =
-  "Manage your scheduled jobs: add, update, list, remove. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating; one-time jobs use an RFC3339 'at'."
+  "Manage your scheduled jobs: add, update, list, remove, and runs to read a job's run history. Use it whenever the user asks for a scheduled, recurring or timed task (定时任务); it runs as you, so it needs no new Agent. Prefer update over recreating; one-time jobs use an RFC3339 'at'."
 
 const CronInputSchema = z.object({
-  action: z.enum(['add', 'update', 'list', 'remove']).describe('The action to perform'),
+  action: z.enum(['add', 'update', 'list', 'remove', 'runs']).describe('The action to perform'),
   name: z
     .string()
     .min(1)
@@ -180,11 +181,18 @@ const CronInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Start each run from the context of one bound conversation instead of empty context. A run whose runtime cannot fork that conversation starts from empty context. Default is false on add; omit on update to keep the current setting.'
+      'Run each fire from the context of one bound conversation and report back to it, instead of starting from empty context and opening a new conversation per report. A run whose runtime cannot fork that conversation starts from empty context. On add, this conversation becomes the bound conversation. Default is false on add; omit on update to keep the current setting.'
     ),
-  id: z.string().min(1).optional().describe('Job ID (required for update and remove)')
+  id: z.string().min(1).optional().describe('Job ID (required for update, remove and runs)'),
+  status: z
+    .array(AgentTaskRunStatusSchema)
+    .optional()
+    .describe('For runs: only return runs in these states, e.g. ["failed", "missed"]. Omit for every run.'),
+  cursor: z.string().optional().describe('For runs: the next_cursor of the previous page.')
 })
 type CronInput = z.output<typeof CronInputSchema>
+
+const RUNS_PAGE_SIZE = 20
 
 const NOTIFY_DESCRIPTION =
   'Send a message or workspace file to configured IM recipients. Omit channel_id to reach all; files need file_path.'
@@ -937,6 +945,14 @@ function getNotifyChannelAccess(
     : 'not-granted'
 }
 
+/** The calling conversation, when a task created from it can report back to it (#21190). */
+function bindableCallerSessionId(ctx: AutonomyToolsContext): string | undefined {
+  const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
+  return facts?.type === 'conversation' && facts.agentId === ctx.agentId && facts.taskId === null
+    ? ctx.sessionId
+    : undefined
+}
+
 function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'update'): CallToolResult {
   const {
     name,
@@ -1000,6 +1016,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
           prompt: message!,
           trigger: trigger!,
           workspace: ctx.workspaceSource,
+          reuseSessionId: reuseSession === true ? bindableCallerSessionId(ctx) : undefined,
           channelIds: channelIds?.length ? channelIds : undefined
         })
       : service.updateTask(ctx.agentId, id!, patch)
@@ -1019,8 +1036,50 @@ function listJobs(ctx: AutonomyToolsContext): CallToolResult {
     return { content: [{ type: 'text', text: 'No scheduled jobs.' }] }
   }
 
+  const pauseReasons = taskService.getPauseReasons(tasks.map((task) => task.id))
+  const jobs = tasks.map((task) => {
+    const pauseReason = pauseReasons.get(task.id)
+    return pauseReason ? { ...task, pauseReason } : task
+  })
   return {
-    content: [{ type: 'text', text: JSON.stringify(tasks, null, 2) }]
+    content: [{ type: 'text', text: JSON.stringify(jobs, null, 2) }]
+  }
+}
+
+function listRuns(ctx: AutonomyToolsContext, args: CronInput): CallToolResult {
+  if (!args.id) throw new Error("'id' is required for runs")
+  if (!taskService.getTask(ctx.agentId, args.id)) throw new Error(`Job "${args.id}" not found`)
+  const { runs, nextCursor } = agentTaskRunService.listAgentRuns(ctx.agentId, args.id, {
+    statuses: args.status,
+    cursor: args.cursor,
+    limit: RUNS_PAGE_SIZE
+  })
+  return {
+    content: [{ type: 'text', text: JSON.stringify({ runs: runs.map(toRunView), next_cursor: nextCursor }, null, 2) }]
+  }
+}
+
+/** A run as the Agent reads it: times in ISO, the session ids it can pass to session_read. */
+function toRunView(run: AgentTaskRunRecord) {
+  const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString())
+  return {
+    id: run.id,
+    status: run.status,
+    trigger: run.trigger,
+    scheduledAt: iso(run.scheduledAt),
+    startedAt: iso(run.startedAt),
+    finishedAt: iso(run.finishedAt),
+    reasonCode: run.reasonCode,
+    reason: run.reason,
+    ...(run.status === 'missed' ? { missedCount: run.missedCount, lastFireAt: iso(run.lastFireAt) } : {}),
+    summary: run.summary,
+    contextSource: run.contextSource,
+    contextReason: run.contextReason,
+    report: run.report,
+    runSessionId: run.runSessionId,
+    reportSessionId: run.reportSessionId,
+    reportMessageId: run.reportMessageId,
+    ...(run.cancelRequested ? { cancelRequested: true } : {})
   }
 }
 
@@ -1051,7 +1110,7 @@ function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
 }
 
 async function runCron(ctx: AutonomyToolsContext, args: CronInput): Promise<CallToolResult> {
-  if (args.action !== 'list') assertCronMutationAuthorized(ctx)
+  if (args.action !== 'list' && args.action !== 'runs') assertCronMutationAuthorized(ctx)
   try {
     switch (args.action) {
       case 'add':
@@ -1061,6 +1120,8 @@ async function runCron(ctx: AutonomyToolsContext, args: CronInput): Promise<Call
         return listJobs(ctx)
       case 'remove':
         return await removeJob(ctx, args.id)
+      case 'runs':
+        return listRuns(ctx, args)
     }
   } catch (error) {
     if (error instanceof Error && error.message.startsWith(JOB_ERROR_CODES.SCHEDULE_NAME_CONFLICT)) {
@@ -1181,7 +1242,6 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
   const agent = agentService.getAgent(ctx.agentId)
   if (!agent) throw new Error(`Agent not found: ${ctx.agentId}`)
 
-  const config = agent.configuration
   const channels = channelService.listChannels({ agentId: ctx.agentId })
 
   const adapterStatuses = application.get('ChannelManager').getAdapterStatuses(ctx.agentId)
@@ -1205,8 +1265,7 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
       required_fields: schema.required,
       optional_fields: schema.optional
     })),
-    channels: channelSummary,
-    heartbeat_enabled: isHeartbeatEnabled(config ?? {})
+    channels: channelSummary
   }
 
   logger.info('Config status queried', { agentId: ctx.agentId })
@@ -1575,7 +1634,7 @@ export function registerAutonomyTools(
       CONFIG_UPDATE_TOOL_NAME,
       {
         description:
-          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language, heartbeat. Pass only the fields to change; the user approves every call.',
+          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change; the user approves every call.',
         inputSchema: SelfUpdateToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },

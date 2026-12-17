@@ -103,6 +103,7 @@ import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
+import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
@@ -111,6 +112,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { agentBrowserRuntimeService } from '@renderer/services/AgentBrowserRuntimeService'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import type { FileLocation } from '@renderer/types/fileLocation'
@@ -180,6 +182,7 @@ import { AgentWorkbenchShortcuts } from './AgentWorkbenchShortcuts'
 import { getTabGroup, type WorkbenchDockGroup } from './agentWorkbenchTabLayout'
 import { AgentWorkbenchToolbar } from './AgentWorkbenchToolbar'
 import { AgentWorkspaceOpenShortcut } from './AgentWorkspaceOpenShortcut'
+import { getAutomationsIndicator } from './SessionAutomationsSection'
 import { SessionMcpActivityProvider, useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
 import { useAgentPreviewUrl } from './useAgentPreviewUrl'
 import { useAgentSessionDetails } from './useAgentSessionDetails'
@@ -2571,6 +2574,12 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
   useEffect(() => {
     if (desktopControls.failed) toast.error(t('agent.right_pane.info.desktop_control.load_failed'))
   }, [desktopControls.failed, t])
+  const detailsAvailable =
+    present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized
+  const taskConversations = useTaskConversations(detailsAvailable)
+  const scheduledTask = meta.sessionId ? taskConversations.get(meta.sessionId) : undefined
+  const scheduledTasks = useMemo(() => (scheduledTask ? [scheduledTask] : []), [scheduledTask])
+  const automationsIndicator = getAutomationsIndicator(scheduledTasks, [])
   return (
     <DesktopControlsContext
       value={{
@@ -2582,7 +2591,8 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
       <SessionMcpActivityProvider sessionId={meta.sessionId} agentId={meta.agentId}>
         <AgentSessionDetailsProvider
           sessionId={meta.sessionId}
-          available={present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized}>
+          available={detailsAvailable}
+          indicator={automationsIndicator}>
           <AgentRunTaskStopsProvider>
             <ProfileDetailsExclusivity />
             <AgentWorkbenchShortcuts active={present && meta.conversationState === 'ready'} />
@@ -2655,6 +2665,9 @@ function AgentDetailsContent() {
   const compaction = useAgentSessionCompaction(sessionId)
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
+  const taskConversations = useTaskConversations(!!sessionId)
+  const scheduledTask = sessionId ? taskConversations.get(sessionId) : undefined
+  const scheduledTasks = useMemo(() => (scheduledTask ? [scheduledTask] : []), [scheduledTask])
   const refreshMissingUsage = useEffectEvent(async (sessionId: string) => {
     if (percentage !== null || compaction.status === 'compacting') return
     try {
@@ -2677,6 +2690,12 @@ function AgentDetailsContent() {
         mcpSummary={mcpActivity?.summaryText}
         mcpHasActiveActivity={mcpActivity?.hasActiveActivity}
         mcpBusyId={mcpActivity?.busyId}
+        scheduledTasks={scheduledTasks}
+        onOpenScheduledTask={(taskId) => {
+          openRoute('/app/scheduled-tasks', { taskId })
+          details.dismissPopup()
+        }}
+        mcpWatches={mcpActivity?.watches}
         onRespondMcpTask={(taskId) => void mcpActivity?.openRespondTask(taskId)}
         onCancelMcpTask={(taskId) => void mcpActivity?.cancelTask(taskId)}
         onDismissMcpTask={mcpActivity?.dismissSettledTask}

@@ -14,8 +14,8 @@ sources:
   - src/main/ai/agents/taskRunSession.ts
   - src/main/ai/agents/taskRunResult.ts
   - src/main/ai/agents/agentTaskRunRetentionJobHandler.ts
-  - src/main/ai/agents/heartbeatSchedule.ts
-  - src/shared/ai/agentHeartbeat.ts
+  - src/main/data/services/AgentTaskRunService.ts
+  - src/main/ai/agents/heartbeatConversion.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
   - src/main/ai/runtime/piDurable
@@ -145,22 +145,28 @@ MCP classification uses explicit origin metadata. Codemode-only tools are deferr
 bodies subsequently loaded through tools count as messages. Reads use committed provenance,
 not a new filesystem scan or prompt render. Older unannotated sections remain prompt estimates.
 
-## Heartbeat execution deadline
+## Retired heartbeat
 
-In the agent's heartbeat settings, **Maximum Execution Time (minutes)** controls
-one heartbeat turn, independently of the interval between ticks. The saved
-`configuration.heartbeat_timeout_minutes` accepts 1–1440 minutes; existing
-agents retain the two-minute default. Schedule creation and startup repair derive
-`jobInputTemplate.timeoutMinutes` from this configuration, and `runAgentTask`
-enforces that deadline. Editing the schedule row directly is not a persistent
-configuration change. Updating the deadline preserves a circuit-breaker pause;
-use the heartbeat toggle off/on to reset that pause explicitly.
+Agents have no heartbeat. At startup, before JobManager's recovery,
+`heartbeatConversion.ts` converts each schedule whose template still carries the
+reserved `__heartbeat__` prompt into an ordinary task in place:
+
+- The Agent's `heartbeat.md` checklist, without HTML comments, becomes the prompt.
+- The task is named `Heartbeat · <Agent name>`, made unique, and runs from one
+  bound conversation in the system workspace.
+- Its id, interval, timeout, enabled state and pause metadata are kept.
+
+A schedule whose checklist is empty, missing or unreadable, or whose Agent row is
+gone, is deleted. Unfinished jobs that carry the reserved prompt are cancelled.
+`heartbeat.md` stays on disk unread, and stored `heartbeat_*` configuration keys
+are ignored. A converted schedule no longer carries the reserved prompt, so a later
+startup finds nothing to convert.
 
 ## Background sessions and conversation navigation
 
 `agent_session.type` distinguishes `conversation` from `background`. Every
-scheduled run, heartbeat or task, runs in a new background session owned by its
-task (`taskId`); owned child archives also use this classification and an
+scheduled task run executes in a new background session owned by its task
+(`taskId`); owned child archives also use this classification and an
 `ownerSessionId` pointing to the root product session. The type is internal
 to Main and is not a renderer-controlled visibility flag.
 
@@ -176,6 +182,12 @@ or fork preparation fails, the run starts from empty context in the same workspa
 Its audit row records `contextSource: 'fresh'` with the reason; a forked run
 records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
+
+The bound conversation is the Agent's conversation chosen in the task form
+(`reuseSessionId`), or the conversation where the Agent created the task with
+`cron add` and `reuse_session`. Without one, the first run creates and binds it.
+A conversation serves at most one task, and a task bound to a chosen
+conversation uses that conversation's workspace.
 
 A run of a task does not start while another run of that task is running: the start
 write in `agent_task_run` marks it `coalesced` instead, in the same transaction
@@ -229,6 +241,14 @@ deletes them one at a time, so a busy session waits for the next sweep without h
 back the rest. It also deletes audit rows older than 180 days once their run session is
 gone, or when they point at a conversation from before run sessions. Retention only
 deletes background sessions, never a bound or report conversation.
+
+The Agent reads a task's runs through the `cron` tool's `runs` action.
+`AgentTaskRunService.listAgentRuns` pages the task's audit rows that carry the calling
+Agent's id, newest planned time first, with an optional status filter; a task the Agent
+does not own is refused. `cron list` adds `pauseReason` to paused and missed tasks
+(`user`, `circuit-breaker`, `owner-unavailable` or `missed`), which `taskPauseReason`
+derives from the schedule. `session_read` reads background sessions like any other, so
+the Agent can open a retained run session through the run's `runSessionId`.
 
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
 `all-conversations` scope. Desktop DataApi chooses ordinary discovery, which admits

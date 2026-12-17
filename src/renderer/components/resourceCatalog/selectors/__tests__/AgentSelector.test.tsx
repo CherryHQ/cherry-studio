@@ -181,8 +181,6 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.agent.field.description.hint': 'Short agent summary.',
           'library.config.agent.field.description.label': 'Description',
           'library.config.agent.field.description.placeholder': 'Describe this agent',
-          'library.config.agent.field.heartbeat_enabled.label': 'Heartbeat',
-          'library.config.agent.field.heartbeat_interval.label': 'Heartbeat interval',
           'library.config.agent.field.model.label': 'Model',
           'library.config.agent.field.name.hint': 'Shown in the selector.',
           'library.config.agent.field.name.label': 'Name',
@@ -240,9 +238,7 @@ const AGENTS_RESPONSE = {
       mcps: [],
       allowedTools: [],
       configuration: {
-        avatar: '🤖',
-        heartbeat_enabled: true,
-        heartbeat_interval: 30
+        avatar: '🤖'
       },
       orderKey: 'a0',
       modelName: 'Old Model',
@@ -261,9 +257,7 @@ const AGENTS_RESPONSE = {
       mcps: [],
       allowedTools: [],
       configuration: {
-        avatar: '🤖',
-        heartbeat_enabled: true,
-        heartbeat_interval: 30
+        avatar: '🤖'
       },
       orderKey: 'a1',
       modelName: 'Old Model',

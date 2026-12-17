@@ -81,7 +81,6 @@ describe('remote task queries', () => {
   it('filters business visibility before paging and binds cursors to normalized filters', () => {
     const a = task('a')
     const b = task('b')
-    task('heartbeat', '__heartbeat__')
     task('missing', 'secret', 'missing')
     task('trashed', 'secret', 'other')
     jobScheduleService.update(a.id, { enabled: false })
@@ -152,9 +151,6 @@ describe('remote task queries', () => {
     expect(listSessions({ taskId: source.id, agentId: 'other' })).toEqual({ items: [], nextCursor: null })
     expect(listSessions({ taskId: source.id, workspaceId: 'missing' })).toEqual({ items: [], nextCursor: null })
     expect(listSessions({ taskId: 'missing' })).toEqual({ items: [], nextCursor: null })
-    const heartbeat = task('heartbeat', '__heartbeat__')
-    dbh.db.update(agentSessionTable).set({ taskId: heartbeat.id }).where(eq(agentSessionTable.id, unrelated.id)).run()
-    expect(listSessions({ taskId: heartbeat.id })).toEqual({ items: [], nextCursor: null })
     dbh.db.update(jobScheduleTable).set({ type: 'other.job' }).where(eq(jobScheduleTable.id, source.id)).run()
     expect(listSessions({ taskId: source.id })).toEqual({ items: [], nextCursor: null })
     dbh.db.update(jobScheduleTable).set({ type: 'agent.task' }).where(eq(jobScheduleTable.id, source.id)).run()

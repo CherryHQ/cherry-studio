@@ -26,6 +26,7 @@ import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { AiService } from '@main/ai/AiService'
+import { clearOutboundMediaVariantCacheForTest } from '@main/ai/messages/outboundMediaBudget'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayModelBinding'
 import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
@@ -40,7 +41,6 @@ import type { ApiGatewayService } from '../ApiGatewayService'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
 import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
-import { OMITTED_HISTORY_IMAGE_TEXT } from '../utils/imageHistoryBudget'
 
 const mocks = vi.hoisted(() => ({
   internal: true,
@@ -1453,19 +1453,25 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(data.length * 6).toBeGreaterThan(20 * 1024 * 1024)
     })
 
-    const image = () => ({
+    const isBudgetPlaceholder = (text: unknown): boolean =>
+      typeof text === 'string' && text.startsWith('[media omitted from this request to fit budget;')
+    const image = (payload = data) => ({
       type: 'image' as const,
-      source: { type: 'base64' as const, media_type: 'image/png' as const, data }
+      source: { type: 'base64' as const, media_type: 'image/png' as const, data: payload }
     })
     const sentImages = () => sentBlocks.filter((block) => block.type === 'image')
-    const placeholders = () => sentBlocks.filter((block) => block.text === OMITTED_HISTORY_IMAGE_TEXT)
+    const placeholders = () => sentBlocks.filter((block) => isBudgetPlaceholder(block.text))
     const send = (history: MessageParam[]) =>
       request(history, false, { model: 'wire:vision-model', thinking: { type: 'disabled' } })
 
     it.each([
-      { internal: true, keptImages: 2 },
-      { internal: false, keptImages: 6 }
-    ])('bounds replayed tool images only for internal Agent requests (internal: $internal)', async (scenario) => {
+      {
+        internal: true,
+        expectedTypes: ['image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg', 'image/jpeg']
+      },
+      { internal: false, expectedTypes: ['image/png', 'image/png', 'image/png', 'image/png', 'image/png', 'image/png'] }
+    ])('compacts replayed PNG images only for internal Agent requests (internal: $internal)', async (scenario) => {
+      clearOutboundMediaVariantCacheForTest()
       mocks.internal = scenario.internal
       const history: MessageParam[] = [{ role: 'user', content: 'Inspect the screenshots' }]
       for (let index = 0; index < 6; index++) {
@@ -1478,9 +1484,44 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
 
       await send(history)
 
-      expect(sentImages()).toHaveLength(scenario.keptImages)
-      expect(placeholders()).toHaveLength(6 - scenario.keptImages)
+      expect(sentImages().map((block) => block.source?.media_type)).toEqual(scenario.expectedTypes)
+      expect(placeholders()).toHaveLength(0)
     })
+
+    it.each([
+      { internal: true, keptImages: 7, omittedImages: 15 },
+      { internal: false, keptImages: 22, omittedImages: 0 }
+    ])(
+      'bounds replayed tool images by count only for internal Agent requests (internal: $internal)',
+      async (scenario) => {
+        clearOutboundMediaVariantCacheForTest()
+        mocks.internal = scenario.internal
+        const smallPng = (
+          await sharp({ create: { width: 16, height: 16, channels: 3, background: '#ff0000' } })
+            .png()
+            .toBuffer()
+        ).toString('base64')
+        const history: MessageParam[] = [{ role: 'user', content: 'Inspect all screenshots' }]
+        for (let index = 0; index < 22; index++) {
+          const id = `read-${index}`
+          history.push(
+            {
+              role: 'assistant',
+              content: [{ type: 'tool_use', id, name: 'read', input: { path: `/tmp/s-${index}.png` } }]
+            },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [image(smallPng)] }] }
+          )
+        }
+
+        await send(history)
+
+        expect(sentImages()).toHaveLength(scenario.keptImages)
+        expect(placeholders()).toHaveLength(scenario.omittedImages)
+        if (scenario.omittedImages > 0) {
+          expect(placeholders()[0].text).toContain('Original file preserved at "/tmp/s-0.png"')
+        }
+      }
+    )
 
     it.each([
       { internal: true, mediaType: 'image/jpeg' },
@@ -1581,7 +1622,7 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
       expect(sent.at(-1)).toMatchObject({ role: 'user' })
       const parts = sent.flatMap((message) => (Array.isArray(message.content) ? (message.content as SentBlock[]) : []))
       expect(parts.filter((part) => part.type === 'image_url')).toHaveLength(6)
-      expect(parts.filter((part) => part.text === OMITTED_HISTORY_IMAGE_TEXT)).toHaveLength(0)
+      expect(parts.filter((part) => isBudgetPlaceholder(part.text))).toHaveLength(0)
     })
   })
 
