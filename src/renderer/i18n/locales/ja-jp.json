@@ -935,7 +935,6 @@
   "button.includes_user_questions": "ユーザーからの質問を含む",
   "button.select_assistant": "アシスタントを選択",
   "button.select_model": "モデルを選択",
-  "button.update_available": "更新可能",
   "button.whole_word": "全語一致",
   "chat.add.assistant.description": "日常会話と簡単なQ&A",
   "chat.add.assistant.title": "アシスタントを追加",

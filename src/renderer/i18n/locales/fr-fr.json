@@ -935,7 +935,6 @@
   "button.includes_user_questions": "Inclure les questions de l'utilisateur",
   "button.select_assistant": "Sélectionner l'assistant",
   "button.select_model": "Sélectionner le Modèle",
-  "button.update_available": "Mise à jour disponible",
   "button.whole_word": "Correspondance de mot entier",
   "chat.add.assistant.description": "Conversations quotidiennes et Q&R rapides",
   "chat.add.assistant.title": "Ajouter un assistant",

@@ -935,7 +935,6 @@
   "button.includes_user_questions": "내 질문 포함",
   "button.select_assistant": "어시스턴트 선택",
   "button.select_model": "모델 선택",
-  "button.update_available": "업데이트 가능",
   "button.whole_word": "단어 단위",
   "chat.add.assistant.description": "일상 대화와 간단한 질의응답",
   "chat.add.assistant.title": "어시스턴트 추가",

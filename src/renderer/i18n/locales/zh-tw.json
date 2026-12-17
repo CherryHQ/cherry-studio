@@ -935,7 +935,6 @@
   "button.includes_user_questions": "包含使用者提問",
   "button.select_assistant": "選擇助理",
   "button.select_model": "選擇模型",
-  "button.update_available": "有可用更新",
   "button.whole_word": "全字比對",
   "chat.add.assistant.description": "日常對話和快速問答",
   "chat.add.assistant.title": "新增助理",
