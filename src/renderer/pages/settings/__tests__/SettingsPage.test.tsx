@@ -81,6 +81,7 @@ vi.mock('react-i18next', () => ({
         'settings.appearance.title': '外观',
         'settings.voice.title': '语音',
         'settings.channels.title': '频道',
+        'settings.data.trash.title': zhCN['settings.data.trash.title'],
         'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
@@ -157,6 +158,19 @@ describe('SettingsPage', () => {
     rerender(minimalPage())
     expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('settings.search.placeholder')).not.toBeInTheDocument()
+  })
+
+  it('opens the archive directly from the minimal settings overview', () => {
+    locationMock.pathname = '/settings'
+    render(
+      <MinimalModeContext value={{ enabled: true }}>
+        <SettingsPage />
+      </MinimalModeContext>
+    )
+
+    const system = screen.getByRole('region', { name: '系统' })
+    fireEvent.click(within(system).getByRole('button', { name: '归档' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/archive' })
   })
 
   it('locks both interface modes during a save and allows retry after a failure', async () => {

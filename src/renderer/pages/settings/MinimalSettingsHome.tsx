@@ -1,5 +1,6 @@
 import { useNavigate } from '@tanstack/react-router'
 import {
+  Archive,
   ChevronRight,
   Cloud,
   DatabaseBackup,
@@ -269,6 +270,8 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
         />
       </SettingsSection>
       <SettingsSection title={t('settings.system.title')}>
+        <SettingsLink icon={Archive} label={t('settings.data.trash.title')} onClick={() => open('/settings/archive')} />
+        <SettingDivider className={dividerClassName} />
         <SettingRow className={rowClassName}>
           <SettingRowTitle>
             <SettingsItemLabel icon={DatabaseBackup}>{t('settings.general.backup.title')}</SettingsItemLabel>
