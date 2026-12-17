@@ -10,7 +10,7 @@ import type { WorkspaceOperationOptions } from '../workspace'
 export type { AgentPageContext, AgentSessionSummary, AgentSummary, CreateAgentSessionInput }
 
 export interface AgentApi {
-  readonly agents: { list(): Promise<readonly AgentSummary[]> }
+  list(): Promise<readonly AgentSummary[]>
   readonly sessions: {
     get(sessionId: string): Promise<AgentSessionSummary | null>
     create(input: CreateAgentSessionInput, options?: WorkspaceOperationOptions): Promise<AgentSessionSummary>
@@ -20,4 +20,14 @@ export interface AgentApi {
     submit(sessionId: string, text: string, context?: readonly AgentPageContext[]): Promise<boolean>
     cancel(sessionId: string): Promise<void>
   }
+}
+
+export interface AgentSessionInteractions {
+  open(sessionId: string): void
+  /** The host confirms and performs permanent deletion. Returns false on dismissal. */
+  requestDeletion(sessionId: string): Promise<boolean>
+}
+
+export interface RendererAgentApi extends AgentApi {
+  readonly sessions: AgentApi['sessions'] & AgentSessionInteractions
 }

@@ -24,7 +24,9 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ### 拆分客户端契约和 React 接入
 
-可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。只有渲染进程插件获得 `api.ui`。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。渲染进程按领域增加窗口交互命令。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+
+两端共用同一份会话与工作区逻辑，统一参数校验、结果转换、回合提交语义和环境创建的取消流程。主进程直接调用服务，渲染进程通过 DataApi 和 IPC 调用，并维护窗口缓存。旧版 `AgentClient` 只适配新契约。
 
 服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
 
@@ -34,9 +36,9 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 | 目标目录 | 操作与边界 |
 |---|---|
-| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用 |
+| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用。渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
 | `api/workspace` | `workspace.list`、`workspace.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
-| `api/ui` | `pickDirectory`、`openSession`、`confirmSessionDeletion`。宿主处理交互、确认和清理，插件不自行删除目录 |
+| `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
 | `ui/agent` | React 绑定、会话组件与工作台扩展点。通过宿主适配器获取客户端 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
 
