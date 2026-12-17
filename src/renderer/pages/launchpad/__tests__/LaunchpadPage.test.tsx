@@ -1,3 +1,4 @@
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
@@ -20,6 +21,7 @@ import {
 import type { SiteMiniApp } from '@shared/data/types/miniApp'
 
 const mocks = vi.hoisted(() => ({
+  useRealSortable: false,
   gatewayLabel: 'Unified Gateway',
   sortState: { dragging: false, overlay: false },
   navigate: vi.fn(),
@@ -35,23 +37,27 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn()
 }))
 
-vi.mock('@cherrystudio/ui', async () => ({
-  Tooltip: (await vi.importActual<typeof UIModule>('@cherrystudio/ui')).Tooltip,
-  Button: MockCherrystudioUI.Button,
-  ScrollArea: MockCherrystudioUI.ScrollArea,
-  Sortable: ({ items, itemKey, renderItem, ...props }: any) => {
-    mocks.sortableCalls.push({ items, itemKey, renderItem, ...props })
-    const getKey = typeof itemKey === 'function' ? itemKey : (item: any) => item[itemKey]
+vi.mock('@cherrystudio/ui', async () => {
+  const { Tooltip, Sortable } = await vi.importActual<typeof UIModule>('@cherrystudio/ui')
+  return {
+    Tooltip,
+    Button: MockCherrystudioUI.Button,
+    ScrollArea: MockCherrystudioUI.ScrollArea,
+    Sortable: ({ items, itemKey, renderItem, ...props }: any) => {
+      if (mocks.useRealSortable) return <Sortable {...props} items={items} itemKey={itemKey} renderItem={renderItem} />
+      mocks.sortableCalls.push({ items, itemKey, renderItem, ...props })
+      const getKey = typeof itemKey === 'function' ? itemKey : (item: any) => item[itemKey]
 
-    return (
-      <div data-testid={`sortable-${String(itemKey)}`}>
-        {items.map((item: any) => (
-          <div key={getKey(item)}>{renderItem(item, mocks.sortState)}</div>
-        ))}
-      </div>
-    )
+      return (
+        <div data-testid={`sortable-${String(itemKey)}`}>
+          {items.map((item: any) => (
+            <div key={getKey(item)}>{renderItem(item, mocks.sortState)}</div>
+          ))}
+        </div>
+      )
+    }
   }
-}))
+})
 
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: (key: string) => {
@@ -76,23 +82,26 @@ vi.mock('@renderer/components/command', () => ({
   }: {
     children: ReactNode
     contributions?: Array<{ type: string; id: string; label: string; enabled?: boolean; run?: () => void }>
-  }) => (
-    <div>
-      {children}
-      {contributions?.map((item) =>
-        item.type === 'command' ? (
-          <button
-            data-testid={`menu-${item.id}`}
-            disabled={item.enabled === false}
-            key={item.id}
-            onClick={item.run}
-            type="button">
-            {item.label}
-          </button>
-        ) : null
-      )}
-    </div>
-  )
+  }) =>
+    mocks.useRealSortable ? (
+      children
+    ) : (
+      <div>
+        {children}
+        {contributions?.map((item) =>
+          item.type === 'command' ? (
+            <button
+              data-testid={`menu-${item.id}`}
+              disabled={item.enabled === false}
+              key={item.id}
+              onClick={item.run}
+              type="button">
+              {item.label}
+            </button>
+          ) : null
+        )}
+      </div>
+    )
 }))
 
 vi.mock('@renderer/components/MiniApp/MiniApp', () => ({
@@ -168,7 +177,7 @@ vi.mock('react-i18next', () => ({
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
           'translate.title': 'Translate',
-          'settings.usage.title': 'Usage'
+          'settings.usage.title': mocks.useRealSortable ? esLocale['settings.usage.title'] : 'Usage'
         }[key] ??
         options?.defaultValue ??
         key
@@ -256,11 +265,67 @@ describe('LaunchpadPage', () => {
       expect(await screen.findByRole('tooltip')).toHaveTextContent(gateway)
     })
 
-    it('reveals the truncated name when tabbing to the tile', async () => {
-      render(<LaunchpadPage />)
-      await userEvent.tab()
-      expect(screen.getByRole('button', { name: gateway })).toHaveFocus()
-      expect(await screen.findByRole('tooltip')).toHaveTextContent(gateway)
+    describe('sortable app tiles', () => {
+      beforeEach(() => {
+        installDndDomStubs()
+        mocks.useRealSortable = true
+        mocks.appOrder = ['api_gateway', 'assistants', 'usage']
+      })
+
+      afterEach(() => {
+        mocks.useRealSortable = false
+      })
+
+      async function tabToGateway() {
+        const user = userEvent.setup()
+        render(<LaunchpadPage />)
+        const button = screen.getByText(gateway).closest('button')!
+        await waitFor(() => expect(button.closest('[aria-roledescription="draggable"]')).not.toBeNull())
+        await user.tab()
+        return { user, button }
+      }
+
+      it.each([103, 95])(
+        'shows the full name on the first Tab at %ipx label width and skips duplicate stops',
+        async (labelWidth) => {
+          width = labelWidth
+          const { user, button } = await tabToGateway()
+          expect(document.activeElement).toHaveAccessibleName(gateway)
+          expect.soft(button).toHaveFocus()
+          expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
+          expect(button).toHaveAttribute('aria-roledescription', 'draggable')
+
+          for (const name of ['Chat', 'Uso']) {
+            await user.tab()
+            expect(screen.getByRole('button', { name })).toHaveFocus()
+            await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+          }
+        }
+      )
+
+      it('opens the gateway with Enter on the first focus stop', async () => {
+        const { user } = await tabToGateway()
+        await user.keyboard('{Enter}')
+        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+      })
+
+      it.each(['Space', 'pointer'])('hides the tooltip during a %s drag without opening the gateway', async (input) => {
+        const { user, button } = await tabToGateway()
+        expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
+        if (input === 'Space') {
+          await user.keyboard('[Space]')
+        } else {
+          await user.pointer([
+            { target: button, keys: '[MouseLeft>]', coords: { x: 10, y: 10 } },
+            { target: button, coords: { x: 25, y: 10 } }
+          ])
+        }
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+        await user.keyboard('{Escape}')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+        expect(mocks.navigate).not.toHaveBeenCalled()
+      })
     })
 
     it('reveals a previously fitting name after the grid narrows', async () => {
