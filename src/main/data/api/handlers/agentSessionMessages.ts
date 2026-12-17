@@ -67,9 +67,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       agentSessionService.getConversationById(sessionId)
       const parsed = AgentSessionMessageReadQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
-      const row = agentSessionMessageService.getSessionMessage(sessionId, messageId, parsed.data)
-      if (!parsed.data.deferToolOutputs) return row
-      return { ...row, historyActions: readHistoryActions(sessionId, [messageId]).get(messageId) }
+      return agentSessionMessageService.getSessionMessage(sessionId, messageId, parsed.data)
     },
 
     PATCH: async ({ params, body }) => {
