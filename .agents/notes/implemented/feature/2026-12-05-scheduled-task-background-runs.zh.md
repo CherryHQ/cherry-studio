@@ -79,7 +79,7 @@ Status: implemented
 - 系统工作区可按引用共享。一个会话可以引用另一个会话的系统工作区而不拥有它：运行会话引用绑定对话的工作区（§2），报告对话引用其运行会话的工作区（§4）。只有在没有任何存活会话引用时，归档和永久删除才会打包或删除系统工作区；最后一个引用会释放它，被多个会话共享的工作区只打包、恢复和上报一次。与其他写入者一样，运行不会在正被归档转换的工作区中启动。用户工作区本来就是共享的，不受影响。
 - 面向用户的 fork 继续复制，因为 fork 出来的对话是一个独立分支，它的文件不应在源对话之下被改动。
 - 工作区环境本来就按引用共享：会话行带有 `environmentId`，只有没有任何会话行引用时环境才会被释放（[AgentWorkspaceEnvironmentService.ts](../../../../src/main/data/services/AgentWorkspaceEnvironmentService.ts) 中的 `listUnreferenced`）。运行会话沿用绑定对话的 `environmentId`，报告对话沿用其运行会话的 `environmentId`。
-- 对话通过 `agent_task_conversation`（`taskId`、`sessionId`、`isBound`）与任务相关联，由 `AgentTaskConversationService`（[AgentTaskConversationService.ts](../../../../src/main/data/services/AgentTaskConversationService.ts)）负责。绑定对话、把报告接收进对话都会把它关联到任务。换绑、解绑、关闭“使用已有会话”、更换任务的工作区、归档对话和把它转给其他智能体都会清除 `isBound` 并保留关联，因此远程按 `taskId` 列出会话时仍能找到该对话。部分唯一索引让一个任务最多绑定一个对话，一个对话可以被多个任务绑定。两个外键都级联删除，所以删除任务或对话会移除其关联。一条 `CHECK` 约束让 `agent_session.taskId` 只出现在 `background` 会话上，用来标记任务的运行会话。
+- 对话通过 `agent_task_conversation`（`taskId`、`sessionId`、`isBound`、`hasDelivered`）与任务相关联，由 `AgentTaskConversationService`（[AgentTaskConversationService.ts](../../../../src/main/data/services/AgentTaskConversationService.ts)）负责。绑定对话设置 `isBound`，将报告接收进对话设置 `hasDelivered`。换绑、解绑、关闭“使用已有会话”、更换任务的工作区、归档对话和把它转给其他智能体都会清除 `isBound`，但仅在 `hasDelivered` 为真时保留关联（从未投递过的绑定会直接删除），从而保证未实际产生输出的曾用绑定不会残留在远程按 `taskId` 发现或“同时删除相关会话”中。部分唯一索引让一个任务最多绑定一个对话，一个对话可以被多个任务绑定，`CHECK` 约束保证 `isBound = 1 OR hasDelivered = 1`。两个外键都级联删除，所以删除任务或对话会移除其关联。一条 `CHECK` 约束让 `agent_session.taskId` 只出现在 `background` 会话上，用来标记任务的运行会话。
 - 列表只按会话类型区分对话（[AgentSessionService.ts](../../../../src/main/data/services/AgentSessionService.ts) 中的 `conversationFilter`）。所有对话，包括绑定对话、报告对话和旧版本的逐次运行对话，都与智能体的对话一同列出，并纳入最近会话恢复、搜索和智能体统计。运行会话是 `background`，从不出现在列表中。
 - 用户在这两种对话中发送的消息都是普通的对话活动，不会改变任务的提示词或调度。
 
@@ -157,7 +157,7 @@ Status: implemented
 ### 12. 升级
 
 - 任务不需要迁移选项：开启 `reuseSession` 的任务使用已有会话，并把原有对话作为绑定对话；未开启的任务使用新建会话。心跳按 §9 转换。
-- 迁移 `0058_agent_task_run` 创建 `agent_task_run`，`0059_agent_session_workspace_index` 为 §6 的引用检查给会话工作区加索引。`0060_agent_task_conversation` 创建 `agent_task_conversation`，把每个带 `taskId` 的对话关联到该任务（原为复用目标的标为绑定），并关联运行记录中作为报告接收方的每个对话，随后清空对话的 `taskId`，并删除 `isTaskReuseTarget`。启动对账会用 GC 后尚存的 job 行回填审计行，并把每次运行存下的回复摘录作为概要；更早的历史无法恢复。
+- 迁移 `0058_agent_task_run` 创建 `agent_task_run`，`0059_agent_session_workspace_index` 为 §6 的引用检查给会话工作区加索引。`0061_agent_task_conversation` 创建 `agent_task_conversation`，把每个带 `taskId` 的对话关联到该任务（原为复用目标的标为 `isBound = 1`，逐次运行对话标为 `hasDelivered = 1`），并把运行记录中作为报告接收方或直接运行目标的对话标为 `hasDelivered = 1`，随后清空对话的 `taskId`，并删除 `isTaskReuseTarget`。启动对账会用 GC 后尚存的 job 行回填审计行，并把每次运行存下的回复摘录作为概要；更早的历史无法恢复。
 - 旧版本中每次运行新建的对话仍可阅读，关联到其任务但不绑定，并出现在普通列表中。
 - 携带旧 payload 的排队 job 按新规则运行。
 - 发布说明要写明的行为变化：
@@ -280,7 +280,7 @@ Status: implemented
 - AC13 — `AgentTaskRunService.test.ts` 的保留期用例组（可释放性、过期、审计清除）、`AgentJobsService.test.ts` 的运行保留用例组（真实生命周期、JobManager 和数据库：立即释放、周期清理、51 个会话的清理和环境释放）、`runAgentTask.test.ts` 的 `discards the session a replayed run replaces`，以及 `AgentSessionMessageService.scheduledRun.test.ts` 中发送方删除后照常转述；`MessageGroup.test.tsx` 只凭信封渲染标记。
 - AC14 — `cherryCron.integration.test.ts`（真实数据库和 AgentJobsService）只返回拥有者的行及原因和暂停原因，并拒绝其他智能体；`cherryAutonomyTools.test.ts` 检查投影、过滤和游标；`readConversation.test.ts` 读取后台运行会话。
 - AC15 — `AgentTaskService.integration.test.ts`、`agentTaskQueries.test.ts` 和 `agentTaskJobHandler.test.ts` 从审计读取日志、远程运行和通知，把新状态映射到已发布的 schema，并让已完成的远程运行指向其报告对话；`AgentSessionDeliveryService.test.ts` 只把转述流式发送到任务的频道。
-- AC16 — `agentTaskConversationMigration.test.ts` 在 `0060_agent_task_conversation` 之前播种数据库，检查任务绑定过、运行过或投递过报告的每个对话都变成关联，只有复用目标标为绑定，对话失去 `taskId` 而运行会话保留。`runAgentTask.upgrade.test.ts` 在 `0058_agent_task_run` 之前播种数据库，迁移并对账后，复用任务的对话保持绑定并出现在列表中，逐次运行对话作为其任务的关联出现在列表中，消息保持不变，旧 payload 的 job 以后台运行执行，请求 fork 绑定的对话并把报告交给投递（运行时 fork 和投递为 mock）。
+- AC16 — `agentTaskConversationMigration.test.ts` 在 `0061_agent_task_conversation` 之前播种数据库，检查任务绑定过、运行过或投递过报告的每个对话都变成关联并带正确的 `isBound` / `hasDelivered` 标记，对话失去 `taskId` 而运行会话保留，且满足 `CHECK(is_bound = 1 OR has_delivered = 1)`。`runAgentTask.upgrade.test.ts` 在 `0058_agent_task_run` 之前播种数据库，迁移并对账后，复用任务的对话保持绑定并出现在列表中，逐次运行对话作为其任务的关联出现在列表中，消息保持不变，旧 payload 的 job 以后台运行执行，请求 fork 绑定的对话并把报告交给投递（运行时 fork 和投递为 mock）。
 - AC17 — `AgentJobsService.test.ts` 和 `AgentLifecycleService.workspace.test.ts` 删除审计行、对话关联和运行会话（中止忙碌的会话），让任务的对话保持打开并留在列表中，并且只在用户要求时归档相关会话，其中有对话仍在回复时拒绝删除，归档另一任务的绑定对话时刷新那个任务；`ai.test.ts` 把这一拒绝传给渲染进程；`TaskDeleteConfirmDialog.test.tsx` 显示数量并传递用户的选择。
 - AC18 — `heartbeatConversion.test.ts` 和 `AgentLifecycleService.recovery.test.ts` 中的初始化顺序测试；12 处故障注入全部让测试变红。
 - AC19 — 心跳的代码、接口、命令、能力标记、表单字段、页面和创建卡片都已删除；`pnpm typecheck` 通过，`i18n:unused:check` 报告没有未使用的键。保留 prompt 仍是保留字：`AgentJobsService.test.ts` 在创建和更新时拒绝它，`runAgentTask.test.ts` 跳过带着它的 job，且不打开会话。
@@ -291,4 +291,4 @@ Status: implemented
 - AC24 — `ScheduledTaskConversation.test.tsx`（进行中、排队、暂停和错过的提示，顶栏，行尾；多个任务时该行的优先顺序、顶栏的任务列表和每个进行中任务各一条提示）和 `SessionItem.test.tsx`（状态优先级和未读点）。Electron：行尾状态、顶栏按钮和提示，包括可以点击的“管理任务”按钮。
 - AC25 — `runAgentTask.test.ts` 以 `headless` 和 `autoApproveHeadlessTools` 启动每次运行，`ScheduledTasksPage.endStates.test.tsx` 的运行行和任务状态没有待审批状态。
 - AC26 — `BoundConversationDelete.test.tsx`、`DeleteConversationOwnerConfirmDialog.test.tsx`、`Sessions.test.tsx` 和 `HistoryRecordsView.agent.test.tsx` 只对绑定的对话询问、列出每个绑定的任务、默认不勾选，并在对话之后删除所有绑定的任务。Electron：绑定对话的归档和永久删除对话框都显示了这个选项。
-- AC27 — `AgentSessionService.test.ts` 让多个任务绑定同一对话，任务解绑后、对话移入归档或转给其他智能体后都仍保持关联，归档的对话恢复后不绑定但仍关联，并在 SQLite 中保证每个任务最多绑定一个对话；`AgentSessionMessageService.scheduledRun.test.ts` 把新建会话报告的对话关联到任务，任务已删除时不建关联，并接受投递到其他任务也绑定的对话的报告；`agentTaskQueries.test.ts` 在 job 清理和解绑之后分页列出任务的对话。
+- AC27 — `AgentSessionService.test.ts` 让多个任务绑定同一对话，任务解绑、对话移入归档或转给其他智能体后仅保留已投递过输出的关联（从未投递过的绑定会在解绑时移除），归档的对话恢复后不绑定并仅保留已投递关联，且在 SQLite 中保证每个任务最多绑定一个对话；`AgentLifecycleService.workspace.test.ts` 验证从未收过报告的解绑对话不会随任务删除被归档；`AgentSessionMessageService.scheduledRun.test.ts` 把新建会话报告的对话关联到任务，在向已绑定对话投递报告时设置 `hasDelivered`，任务已删除时不建关联，并接受投递到其他任务也绑定的对话的报告；`agentTaskQueries.test.ts` 在 job 清理和解绑之后分页列出任务的对话。
