@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from './navigation'
+import { dismissOnboarding, openLaunchpad, openMarketplace, selectSidebarApp } from './navigation'
 
 export async function openUsage(page: Page): Promise<void> {
   await openLaunchpad(page)
@@ -9,17 +9,25 @@ export async function openUsage(page: Page): Promise<void> {
   else await openSettingsSection(page, 'Usage')
 }
 
-export async function openMcpServers(page: Page): Promise<void> {
-  await openLaunchpadApp(page, 'Marketplace')
-  const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
-  await marketplace
-    .getByRole('complementary', { name: 'Resource types' })
-    .getByRole('button', { name: /\bMCP\b/ })
+async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
+  await openMarketplace(page)
+  const extensions = page.locator('[data-ui~="extensions.view"]:visible')
+  const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
+  await extensions
+    .getByRole('complementary', { name: 'Extensions', exact: true })
+    .getByRole('button', { name: buttonName })
     .click()
-  await marketplace.getByRole('button', { name: 'Manage MCP', exact: true }).click()
-  await expect(
-    page.locator('[data-ui~="settings.content"]:visible').getByRole('button', { name: 'Add', exact: true })
-  ).toBeVisible()
+  await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
+  await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
+  return extensions
+}
+
+export async function openMcpServers(page: Page): Promise<Locator> {
+  return openExtensionSection(page, 'MCP')
+}
+
+export async function openSkillsLibrary(page: Page): Promise<Locator> {
+  return openExtensionSection(page, 'Skills')
 }
 
 export async function closeOpenSettingsDrawer(page: Page): Promise<void> {

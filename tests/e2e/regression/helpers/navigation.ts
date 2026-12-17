@@ -149,6 +149,17 @@ export async function openLaunchpadApp(page: Page, name: string): Promise<void> 
   await page.locator('[data-ui~="app.content"]').getByRole('button', { name, exact: true }).last().click()
 }
 
+export async function openMarketplace(page: Page): Promise<Locator> {
+  await openLaunchpad(page)
+  const apps = page
+    .locator('[data-ui~="app.content"] section:visible')
+    .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
+  await apps.getByRole('button', { name: 'Extensions', exact: true }).and(page.locator('button')).click()
+  const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
+  await expect(marketplace).toBeVisible()
+  return marketplace
+}
+
 async function openAccountMenu(page: Page): Promise<Locator> {
   const label = /^(Account menu|账户菜单)$/
   const accountMenu = page.getByRole('menu').and(page.locator('[aria-label="Account menu"], [aria-label="账户菜单"]'))
