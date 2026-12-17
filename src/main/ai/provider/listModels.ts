@@ -44,9 +44,10 @@ import {
   isVertexProvider,
   matchesPreset
 } from '@shared/utils/provider'
+import { resolveModelListingRoute } from '@shared/utils/providerTopology'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
-import { customFetch } from '../utils/customFetch'
+import { CUSTOM_FETCH_FINAL_URL_SLOT, customFetch, type CustomFetchFinalUrlSlot } from '../utils/customFetch'
 import {
   defaultHeaders,
   getBaseUrl,
@@ -173,6 +174,7 @@ async function getFromApi<T>({
   headers,
   responseSchema,
   abortSignal,
+  onResponse,
   fetch = modelListFetch
 }: {
   url: string
@@ -180,11 +182,16 @@ async function getFromApi<T>({
   responseSchema: z.ZodType<T>
   abortSignal?: AbortSignal
   fetch?: FetchFunction
+  onResponse?: (response: Response) => void
 }): Promise<T> {
+  const parseResponse = createJsonResponseHandler(zodSchema(responseSchema))
   const { value } = await aiSdkGetFromApi({
     url,
     headers,
-    successfulResponseHandler: createJsonResponseHandler(zodSchema(responseSchema)),
+    successfulResponseHandler: (context) => {
+      onResponse?.(context.response)
+      return parseResponse(context)
+    },
     failedResponseHandler: createJsonErrorResponseHandler({
       errorSchema: zodSchema(ApiErrorSchema),
       errorToMessage: (error: ApiError) => error.error?.message || error.message || 'Unknown error'
@@ -1054,30 +1061,123 @@ function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
   return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
 }
 
+const OPENAI_COMPATIBLE_ROUTES = new Map<string, EndpointType>([
+  ['chat/completions', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS],
+  ['responses', ENDPOINT_TYPE.OPENAI_RESPONSES],
+  ['messages', ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
+  ['embeddings', ENDPOINT_TYPE.OPENAI_EMBEDDINGS],
+  ['rerank', ENDPOINT_TYPE.JINA_RERANK],
+  ['images/generations', ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+  ['images/edits', ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+  ['audio/speech', ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH],
+  ['audio/transcriptions', ENDPOINT_TYPE.OPENAI_AUDIO_TRANSCRIPTION],
+  ['audio/translations', ENDPOINT_TYPE.OPENAI_AUDIO_TRANSLATION],
+  ['videos', ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION]
+])
+
+function resolveOpenAICompatibleEndpoints(provider: Provider, paths?: string[]): Partial<Model> | null {
+  if (!paths?.length) return {}
+
+  const defaultChat = provider.defaultChatEndpoint ?? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const chat = new Set<EndpointType>()
+  const nonChat = new Set<EndpointType>()
+  for (const path of paths) {
+    const route = path
+      .toLowerCase()
+      .replace(/^\/?(?:v\d+\/)?/, '')
+      .replace(/\/+$/, '')
+    const endpoint = OPENAI_COMPATIBLE_ROUTES.get(route)
+    if (!endpoint) continue
+    // Leave the default route implicit so registry enrichment keeps its existing precedence.
+    if (endpoint === defaultChat) return {}
+    if (endpointImpliedCapability(endpoint)) {
+      nonChat.add(endpoint)
+    } else if (endpoint !== ENDPOINT_TYPE.ANTHROPIC_MESSAGES || provider.endpointConfigs?.[endpoint]?.baseUrl) {
+      chat.add(endpoint)
+    }
+  }
+  if (chat.size) return { endpointTypes: [...chat] }
+  const endpointTypes = [...nonChat]
+  const capabilities = new Set(endpointTypes.map(endpointImpliedCapability).filter((capability) => capability != null))
+  return capabilities.size ? { endpointTypes, capabilities: [...capabilities] } : null
+}
+
+function isRedirectedResponse(requestUrl: string, finalUrl: string, redirected: boolean): boolean {
+  if (redirected) return true
+  if (!finalUrl) return false
+  try {
+    return new URL(finalUrl).href !== new URL(requestUrl).href
+  } catch {
+    return true
+  }
+}
+
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
   signal?: AbortSignal
 ): Promise<ListedModels> {
+  const listingBaseUrl = withoutTrailingSlash(baseUrl.trim())
+  const requestUrl = `${listingBaseUrl}/models`
+  const finalUrlSlot: CustomFetchFinalUrlSlot = {}
+  const observedResponse = { url: '', redirected: false }
   const response = await getFromApi({
-    url: `${baseUrl}/models`,
+    url: requestUrl,
     headers: defaultHeaders(provider),
     responseSchema: OpenAIModelsResponseSchema,
-    abortSignal: signal
+    abortSignal: signal,
+    fetch: (input, init) => {
+      const requestInit = { ...init, [CUSTOM_FETCH_FINAL_URL_SLOT]: finalUrlSlot }
+      return modelListFetch(input, requestInit)
+    },
+    onResponse: (response) => {
+      observedResponse.url = finalUrlSlot.finalUrl || response.url
+      observedResponse.redirected = Boolean(finalUrlSlot.redirected || response.redirected)
+    }
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
-  const models = dedup(response.data, (m) => m.id)
-  const chatModels = models.filter(
-    (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
-  )
-  return listing(
-    chatModels.map((m) =>
-      toModel(m.id, provider, {
-        name: m.name || m.id,
-        ownedBy: m.owned_by
-      })
+  const models: Partial<Model>[] = []
+  const unsupportedModelIds: string[] = []
+  // A catalog can split one model's usable routes across multiple rows.
+  for (const [id, entries] of Map.groupBy(response.data, (m) => m.id.trim())) {
+    if (!id) continue
+    const eligible = entries.filter(
+      (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
     )
-  )
+    if (!eligible.length) continue
+
+    const implicit = eligible.find((m) => !m.supported_endpoints?.length)
+    const endpoints = implicit
+      ? {}
+      : resolveOpenAICompatibleEndpoints(
+          provider,
+          eligible.flatMap((m) => m.supported_endpoints ?? [])
+        )
+    if (!endpoints) {
+      unsupportedModelIds.push(eligible[0].id)
+      continue
+    }
+    const model =
+      implicit ??
+      (eligible.length > 1
+        ? eligible.find((m) => resolveOpenAICompatibleEndpoints(provider, m.supported_endpoints))
+        : undefined) ??
+      eligible[0]
+    models.push(toModel(model.id, provider, { name: model.name || model.id, ownedBy: model.owned_by, ...endpoints }))
+  }
+  if (!unsupportedModelIds.length) return listing(models)
+
+  // Only a complete catalog from the original serving path can authorize cleanup.
+  if (
+    response.skippedModelCount > 0 ||
+    isRedirectedResponse(requestUrl, observedResponse.url, observedResponse.redirected)
+  ) {
+    return { models, unsupportedModelIds }
+  }
+  const route = resolveModelListingRoute(provider)
+  const unsupportedModelSource =
+    route && listingBaseUrl ? { providerId: provider.id, endpoint: route.endpoint, baseUrl: listingBaseUrl } : undefined
+  return { models, unsupportedModelIds, ...(unsupportedModelSource ? { unsupportedModelSource } : {}) }
 }
 
 function resolvePoeChatEndpointTypes(

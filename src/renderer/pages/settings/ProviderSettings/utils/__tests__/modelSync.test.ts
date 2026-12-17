@@ -97,6 +97,20 @@ describe('fetchResolvedProviderModels', () => {
     }
   })
 
+  it('carries unsupported ids through enrichment even when no models can be added', async () => {
+    const unsupportedModelSource = {
+      providerId: 'nvidia',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example/v1'
+    }
+    listModelsMock.mockResolvedValueOnce({ models: [], unsupportedModelIds: ['decision'], unsupportedModelSource })
+    expect(await fetchResolvedProviderModels('nvidia')).toEqual({
+      models: [],
+      unsupportedModelIds: ['decision'],
+      unsupportedModelSource
+    })
+  })
+
   it('keeps endpoint types returned by the provider when registry metadata also has endpoint types', async () => {
     listModelsMock.mockResolvedValueOnce({
       models: [

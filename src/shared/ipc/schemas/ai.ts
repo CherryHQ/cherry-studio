@@ -64,6 +64,7 @@ import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/da
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
+  ModelListingSourceSchema,
   ModelSchema,
   ServiceTierSelectionSchema,
   UniqueModelIdSchema
@@ -445,7 +446,9 @@ export const aiRequestSchemas = {
     // (ComfyUI) holds some back, and the caller has to be able to say which.
     output: z.object({
       models: z.array(ModelSchema.partial()),
-      skippedModels: z.array(z.string()).optional()
+      skippedModels: z.array(z.string()).optional(),
+      unsupportedModelIds: z.array(z.string()).optional(),
+      unsupportedModelSource: ModelListingSourceSchema.optional()
     })
   }),
   'ai.provider.model.check': defineRoute({

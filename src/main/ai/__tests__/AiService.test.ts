@@ -4723,6 +4723,27 @@ describe('AiService.listModels', () => {
     await result
   })
 
+  it('keeps unsupported models out of registry supplements and reports their raw ids', async () => {
+    const service = createService()
+    mockProviderGetByProviderId.mockReturnValue({ id: 'custom', supplementModelsFromRegistry: true })
+    const unsupportedModelSource = {
+      providerId: 'custom',
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      baseUrl: 'https://relay.example/v1'
+    }
+    mockListModelsFromProvider.mockResolvedValueOnce({
+      models: [],
+      unsupportedModelIds: ['decision'],
+      unsupportedModelSource
+    })
+    mockListProviderRegistryModels.mockReturnValueOnce([{ apiModelId: 'decision' }, { apiModelId: 'extra' }])
+    expect(await service.listModels({ providerId: 'custom' })).toEqual({
+      models: [{ apiModelId: 'extra' }],
+      unsupportedModelIds: ['decision'],
+      unsupportedModelSource
+    })
+  })
+
   it('appends registry-only models the API never returns, deduping enrichment twins by bare id (publisher prefix)', async () => {
     const service = createService()
     const provider = { id: 'ppio', modelListSource: 'api', supplementModelsFromRegistry: true }
