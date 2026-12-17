@@ -60,6 +60,7 @@ import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
+import { useUserReasoningEffortMap } from '@renderer/hooks/useUserReasoningEffortMap'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
 import { onGeneratedTextAttachment, type GeneratedTextAttachmentResult } from '@renderer/services/EventService'
@@ -2377,6 +2378,8 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
+  const userEffortMap = useUserReasoningEffortMap(model)
+
   const modelReasoningConfig = useMemo(
     () =>
       agent && agent.type !== 'local' && canChangeModel
@@ -2400,10 +2403,11 @@ const AgentComposerInner = ({
             fastMode,
             onReasoningEffortChange: handleReasoningEffortChange,
             onServiceTierChange: handleServiceTierChange,
-            onFastModeChange: setFastMode
+            onFastModeChange: setFastMode,
+            userEffortMap
           }
         : undefined,
-    [fastMode, handleReasoningEffortChange, handleServiceTierChange, model, reasoningEffort, serviceTier]
+    [fastMode, handleReasoningEffortChange, handleServiceTierChange, model, reasoningEffort, serviceTier, userEffortMap]
   )
 
   const localThoughtControl = useMemo(

@@ -33,6 +33,7 @@ import {
 } from '@renderer/utils/reasoning'
 import { cn } from '@renderer/utils/style'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
+import { previewMappedReasoningEffort, type UserReasoningEffortMap } from '@shared/ai/reasoningEffortMappings'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 
 const SLIDER_EFFORT_ORDER = REASONING_EFFORT_ORDER
@@ -74,6 +75,11 @@ export interface ModelSpeedControlProps {
   onServiceTierChange?: (tier: ServiceTierSelection) => void
   /** Omitting the handler hides the fast toggle — a surface with nowhere to persist it. */
   onFastModeChange?: (enabled: boolean) => void
+  /**
+   * The user's effective effort mapping for this model (see `useUserReasoningEffortMap`), used only
+   * to preview the mapped effort. The caller owns the preference read; omit for no preview.
+   */
+  userEffortMap?: UserReasoningEffortMap
 }
 
 export interface ModelSpeedSummary {
@@ -601,10 +607,17 @@ function computeModelSpeedState(
     serviceTier = 'standard',
     fastMode = false,
     onServiceTierChange,
-    onFastModeChange
+    onFastModeChange,
+    userEffortMap
   }: Pick<
     ModelSpeedControlProps,
-    'model' | 'reasoningEffort' | 'serviceTier' | 'fastMode' | 'onServiceTierChange' | 'onFastModeChange'
+    | 'model'
+    | 'reasoningEffort'
+    | 'serviceTier'
+    | 'fastMode'
+    | 'onServiceTierChange'
+    | 'onFastModeChange'
+    | 'userEffortMap'
   >,
   t: TFunction
 ) {
@@ -639,7 +652,13 @@ function computeModelSpeedState(
   const currentIndex = selectedIndex >= 0 ? selectedIndex : 0
   const isPeakEffort = effectiveReasoningEffort !== 'default' && currentIndex === sliderEfforts.length - 1
   const displayedEffort = showEffortSlider ? effectiveReasoningEffort : selectedOption
+  const mappedEffort =
+    displayedEffort && displayedEffort !== 'default'
+      ? previewMappedReasoningEffort(displayedEffort, model, userEffortMap)
+      : displayedEffort
   const effortLabel = displayedEffort ? reasoningEffortLabel(displayedEffort, t) : ''
+  const mappedEffortLabel =
+    mappedEffort && mappedEffort !== displayedEffort ? reasoningEffortLabel(mappedEffort, t) : undefined
   const effectiveServiceTier = resolveSupportedServiceTier(model, serviceTier)
   const serviceTierDiffers = storedServiceTier !== effectiveServiceTier
   const defaultServiceTier = model.requestControls?.serviceTier?.default ?? 'standard'
@@ -648,20 +667,26 @@ function computeModelSpeedState(
   const serviceTierLabel = serviceTierDiffers
     ? `${t(SERVICE_TIER_LABEL_KEYS[storedServiceTier])} → ${t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])}`
     : t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+  // Preview the user's mapped effort next to the selected one (e.g. High -> Minimal).
+  const displayEffortLabel = mappedEffortLabel ? `${effortLabel} → ${mappedEffortLabel}` : effortLabel
   const fastActive = supportsFast && fastMode
   const triggerLabel = fastMode ? t('agent.speed.fast') : t('agent.speed.label')
   const hasControls = supportsReasoning || supportsServiceTier || supportsFast
   const compactLabel = !hasControls
     ? ''
     : supportsReasoning
-      ? [effortLabel, hasNonDefaultServiceTier ? serviceTierLabel : null].filter(Boolean).join(' · ')
+      ? [displayEffortLabel, hasNonDefaultServiceTier ? serviceTierLabel : null].filter(Boolean).join(' · ')
       : supportsServiceTier
         ? serviceTierLabel
         : triggerLabel
   const label = !hasControls
     ? ''
     : supportsReasoning
-      ? [effortLabel, hasNonDefaultServiceTier ? serviceTierLabel : null, fastActive ? t('agent.speed.fast') : null]
+      ? [
+          displayEffortLabel,
+          hasNonDefaultServiceTier ? serviceTierLabel : null,
+          fastActive ? t('agent.speed.fast') : null
+        ]
           .filter(Boolean)
           .join(' · ')
       : supportsServiceTier

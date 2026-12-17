@@ -44,6 +44,7 @@ import { useModelById, useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { useTopicMutations } from '@renderer/hooks/useTopic'
 import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
+import { useUserReasoningEffortMap } from '@renderer/hooks/useUserReasoningEffortMap'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
@@ -855,6 +856,7 @@ const ChatComposerInner = ({
         : effectiveSubmittedModel,
     [effectiveSubmittedModel, selectedAssistantId]
   )
+  const userEffortMap = useUserReasoningEffortMap(speedControlModel)
 
   useEffect(() => {
     if (speedControlModel?.supportsFastMode !== true) setFastMode(false)
@@ -2113,7 +2115,8 @@ const ChatComposerInner = ({
             onReasoningEffortChange: handleReasoningEffortChange,
             onReasoningSummaryChange: handleReasoningSummaryChange,
             onServiceTierChange: handleServiceTierChange,
-            onFastModeChange: setFastMode
+            onFastModeChange: setFastMode,
+            userEffortMap
           }
         : undefined,
     [
@@ -2124,7 +2127,8 @@ const ChatComposerInner = ({
       handleServiceTierChange,
       reasoningEffort,
       serviceTier,
-      speedControlModel
+      speedControlModel,
+      userEffortMap
     ]
   )
 

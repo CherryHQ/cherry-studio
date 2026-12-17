@@ -41,6 +41,7 @@ import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
 import { pdfjsHandlers } from './pdfjs'
 import { pluginHandlers } from './plugin'
+import { preferenceHandlers } from './preference'
 import { printHandlers } from './print'
 import { profileHandlers } from './profile'
 import { providerHandlers } from './provider'
@@ -112,6 +113,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...ovmsHandlers,
   ...pdfjsHandlers,
   ...pluginHandlers,
+  ...preferenceHandlers,
   ...printHandlers,
   ...assistantHandlers,
   ...profileHandlers,

@@ -39,6 +39,7 @@ import { openclawRequestSchemas } from './openclaw'
 import { ovmsRequestSchemas } from './ovms'
 import { pdfjsRequestSchemas } from './pdfjs'
 import { type PluginEventSchemas, pluginRequestSchemas } from './plugin'
+import { preferenceRequestSchemas } from './preference'
 import { printRequestSchemas } from './print'
 import { profileRequestSchemas } from './profile'
 import { providerRequestSchemas } from './provider'
@@ -109,6 +110,7 @@ export const ipcRequestSchemas = {
   ...ovmsRequestSchemas,
   ...pdfjsRequestSchemas,
   ...pluginRequestSchemas,
+  ...preferenceRequestSchemas,
   ...printRequestSchemas,
   ...assistantRequestSchemas,
   ...profileRequestSchemas,
