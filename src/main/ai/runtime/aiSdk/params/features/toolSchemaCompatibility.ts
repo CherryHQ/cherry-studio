@@ -66,6 +66,7 @@ import {
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE, isUniqueModelId } from '@shared/data/types/model'
 import { isGeminiModel } from '@shared/utils/model'
+import { isPlainRecord } from '@shared/utils/type'
 
 import type { RequestFeature } from '../feature'
 import type { RequestScope } from '../scope'
@@ -804,13 +805,21 @@ function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageM
       if (droppedReferenceTools.length > 0) {
         logger.warn('Dropped tools with unsupported Gemini schema references', { toolNames: droppedReferenceTools })
         try {
+          const displayNames = droppedReferenceTools.map((name) => {
+            const metadata = scope.registry.getByName(name)?.tool.metadata
+            const cherry = isPlainRecord(metadata?.cherry) ? metadata.cherry : undefined
+            const tool = isPlainRecord(cherry?.tool) ? cherry.tool : undefined
+            return tool?.type === 'mcp' && typeof tool.name === 'string' && typeof tool.serverName === 'string'
+              ? `${tool.serverName}: ${tool.name}`
+              : name
+          })
           await application.get('NotificationService').publish(
             {
               eventKey: `gemini-schema:${scope.requestContext.requestId}:${droppedReferenceTools.join(',')}`,
               category: 'system',
               kind: 'tool-schema-warning',
               title: t('ai.tool_schema.skipped_title'),
-              message: t('ai.tool_schema.skipped_message', { tools: droppedReferenceTools.join(', ') }),
+              message: t('ai.tool_schema.skipped_message', { tools: displayNames.join(', ') }),
               createdAt: Date.now()
             },
             { source: 'assistant' }
