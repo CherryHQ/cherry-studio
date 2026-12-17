@@ -81,6 +81,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647
 const BUSY_RETRY_DELAY_MS = 5_000
 const MAX_PENDING_BATCH_EVENTS = 100
 const MAX_PENDING_BATCH_BYTES = 128 * 1024
+const MAX_EARLY_NOTIFICATIONS_PER_STREAM = 1_000
 
 class McpEventAdmissionAbortedError extends Error {
   constructor() {
@@ -177,6 +178,8 @@ export interface CreateMcpEventSubscriptionInput {
 export class McpEventSubscriptionService extends BaseService {
   private readonly runners = new Map<string, RunnerState>()
   private readonly streamIndex = new Map<string, string>()
+  private readonly pendingStreamOpens = new Map<string, number>()
+  private readonly earlyStreamNotifications = new Map<string, McpEventStreamNotification[]>()
   private readonly debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly flushLocks = new KeyedMutex()
@@ -194,6 +197,7 @@ export class McpEventSubscriptionService extends BaseService {
     this.pauseHolds.add(token)
     if (this.pauseHolds.size === 1) {
       for (const id of [...this.runners.keys()]) this.stopRunner(id)
+      this.earlyStreamNotifications.clear()
       for (const timer of this.debounceTimers.values()) clearTimeout(timer)
       this.debounceTimers.clear()
       for (const timer of this.expiryTimers.values()) clearTimeout(timer)
@@ -267,6 +271,7 @@ export class McpEventSubscriptionService extends BaseService {
   protected override async onStop(): Promise<void> {
     this.stopping = true
     for (const id of [...this.runners.keys()]) this.stopRunner(id)
+    this.earlyStreamNotifications.clear()
     for (const timer of this.debounceTimers.values()) clearTimeout(timer)
     this.debounceTimers.clear()
     for (const timer of this.expiryTimers.values()) clearTimeout(timer)
@@ -1148,26 +1153,42 @@ export class McpEventSubscriptionService extends BaseService {
 
       if (row.deliveryMode === 'push') {
         try {
-          const opened = await runtime.openEventStream(
-            row.serverId,
-            {
-              name: row.eventName,
-              ...(row.arguments ? { arguments: row.arguments } : {}),
-              ...(row.cursor ? { cursor: row.cursor } : {})
-            },
-            state.controller.signal
-          )
-          if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) {
-            opened.close()
-            return
+          let opened!: Awaited<ReturnType<typeof runtime.openEventStream>>
+          let earlyNotifications: McpEventStreamNotification[] = []
+          this.pendingStreamOpens.set(row.serverId, (this.pendingStreamOpens.get(row.serverId) ?? 0) + 1)
+          try {
+            opened = await runtime.openEventStream(
+              row.serverId,
+              {
+                name: row.eventName,
+                ...(row.arguments ? { arguments: row.arguments } : {}),
+                ...(row.cursor ? { cursor: row.cursor } : {})
+              },
+              state.controller.signal
+            )
+            const streamKey = `${row.serverId}\u0000${opened.streamId}`
+            earlyNotifications = this.earlyStreamNotifications.get(streamKey) ?? []
+            this.earlyStreamNotifications.delete(streamKey)
+            if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) {
+              opened.close()
+              return
+            }
+            backoffAttempt = 0
+            pushOpenFailures = 0
+            state.streamId = opened.streamId
+            state.closeStream = opened.close
+            state.heartbeatMs = opened.heartbeatMs
+            state.lastHeartbeatAt = Date.now()
+            this.streamIndex.set(streamKey, row.id)
+          } finally {
+            const remaining = (this.pendingStreamOpens.get(row.serverId) ?? 0) - 1
+            if (remaining > 0) {
+              this.pendingStreamOpens.set(row.serverId, remaining)
+            } else {
+              this.pendingStreamOpens.delete(row.serverId)
+              this.pruneEarlyStreamNotifications(row.serverId)
+            }
           }
-          backoffAttempt = 0
-          pushOpenFailures = 0
-          state.streamId = opened.streamId
-          state.closeStream = opened.close
-          state.heartbeatMs = opened.heartbeatMs
-          state.lastHeartbeatAt = Date.now()
-          this.streamIndex.set(`${row.serverId}\u0000${opened.streamId}`, row.id)
 
           if (opened.truncated) {
             this.ingestOccurrences(row.id, [], {
@@ -1178,6 +1199,27 @@ export class McpEventSubscriptionService extends BaseService {
             this.updateCursor(row.id, opened.cursor)
           }
 
+          for (const notification of earlyNotifications) {
+            if (
+              state.controller.signal.aborted ||
+              this.stopping ||
+              this.isWriteQuiesced ||
+              state.streamId !== opened.streamId
+            ) {
+              break
+            }
+            this.handleStreamNotification(row.serverId, notification)
+          }
+
+          if (state.streamId !== opened.streamId) {
+            opened.close()
+            state.closeStream = undefined
+            this.cleanupStreamRegistration(state)
+            state.streamId = undefined
+            if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) return
+            continue
+          }
+
           const watchdogMs = opened.heartbeatMs ? Math.max(opened.heartbeatMs * 2.5, 2_000) : 60_000
           const closedReason = await Promise.race([
             this.waitStreamHealthy(state, watchdogMs, row.expiresAt),
@@ -1186,6 +1228,7 @@ export class McpEventSubscriptionService extends BaseService {
           opened.close()
           state.closeStream = undefined
           this.cleanupStreamRegistration(state)
+          state.streamId = undefined
           if (closedReason === 'aborted' || this.stopping || this.isWriteQuiesced) return
         } catch (error) {
           if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) return
@@ -1306,8 +1349,19 @@ export class McpEventSubscriptionService extends BaseService {
 
   private handleStreamNotification(serverId: string, notification: McpEventStreamNotification): void {
     if (this.stopping || this.isWriteQuiesced) return
-    const subscriptionId = this.streamIndex.get(`${serverId}\u0000${notification.streamId}`)
-    if (!subscriptionId) return
+    const streamKey = `${serverId}\u0000${notification.streamId}`
+    const subscriptionId = this.streamIndex.get(streamKey)
+    if (!subscriptionId) {
+      // Replay and immediate frames can arrive after `active` before `openEventStream` resolves.
+      if (notification.kind !== 'active' && (this.pendingStreamOpens.get(serverId) ?? 0) > 0) {
+        const queue = this.earlyStreamNotifications.get(streamKey) ?? []
+        if (queue.length < MAX_EARLY_NOTIFICATIONS_PER_STREAM || notification.kind === 'terminated') {
+          queue.push(notification)
+          this.earlyStreamNotifications.set(streamKey, queue)
+        }
+      }
+      return
+    }
     const state = this.runners.get(subscriptionId)
     if (!state) return
 
@@ -1444,6 +1498,13 @@ export class McpEventSubscriptionService extends BaseService {
   private cleanupStreamRegistration(state: RunnerState): void {
     if (!state.streamId) return
     this.streamIndex.delete(`${state.serverId}\u0000${state.streamId}`)
+  }
+
+  private pruneEarlyStreamNotifications(serverId: string): void {
+    const prefix = `${serverId}\u0000`
+    for (const key of this.earlyStreamNotifications.keys()) {
+      if (key.startsWith(prefix)) this.earlyStreamNotifications.delete(key)
+    }
   }
 
   private resolveServerIdentity(serverId: string): {

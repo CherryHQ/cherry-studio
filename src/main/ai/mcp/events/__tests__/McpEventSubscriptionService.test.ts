@@ -1,4 +1,9 @@
-import { InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client'
+import {
+  InMemoryTransport,
+  ProtocolError,
+  ProtocolErrorCode,
+  StreamableHTTPClientTransport
+} from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
@@ -175,6 +180,7 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
     bus,
     deliveries,
     interactiveTurnEmitter,
+    notifEmitter,
     pollEventsSpy,
     openEventStreamSpy,
     setServerKey: (next: string) => {
@@ -1278,5 +1284,482 @@ describe('McpEventSubscriptionService', () => {
     const afterPaused = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, standing.id)).get()!
     expect((afterPaused.metadata as { pendingBatch?: unknown }).pendingBatch).toBeNull()
     hold.dispose()
+  })
+
+  it('retains push stream events replayed immediately after notifications/events/active over SSE on resume', async () => {
+    const h = setupHarness()
+    const sseControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+    const encoder = new TextEncoder()
+    const sseConnections: ClientMcpConnection[] = []
+    const sseNotifEmitter = new Emitter<{ serverId: string; notification: McpEventStreamNotification }>()
+    const sseOpenSpy = vi.fn(
+      (_serverId: string, params: Parameters<ClientMcpConnection['openEventStream']>[0], signal?: AbortSignal) =>
+        sseConn.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+    )
+
+    const sseConn = new ClientMcpConnection(
+      { name: 'cherry-sse-test', version: '1.0.0' },
+      {
+        capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } }
+      },
+      {
+        toolsChanged: vi.fn(),
+        promptsChanged: vi.fn(),
+        resourcesChanged: vi.fn(),
+        resourceUpdated: vi.fn(),
+        taskUpdated: vi.fn(),
+        eventsChanged: vi.fn(),
+        eventStreamNotification: (notification) => sseNotifEmitter.fire({ serverId: 'srv-ext', notification }),
+        log: vi.fn()
+      }
+    )
+    sseConnections.push(sseConn)
+
+    const ssePayload = (method: string, params: Record<string, unknown>) =>
+      `data: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`
+
+    await sseConn.connect(
+      new StreamableHTTPClientTransport(new URL('http://events-sse.test/mcp'), {
+        fetch: async (_input, init) => {
+          const methodInit = init?.method?.toUpperCase() ?? 'GET'
+          if (methodInit !== 'POST' || typeof init?.body !== 'string') {
+            return new Response(null, { status: 405 })
+          }
+          const rpc = JSON.parse(init.body) as { id?: string | number; method?: string; params?: { cursor?: string } }
+          if (rpc.id === undefined) {
+            return new Response(null, { status: 202 })
+          }
+          if (rpc.method === 'server/discover') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                supportedVersions: ['2026-07-28'],
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }
+              }
+            })
+          }
+          if (rpc.method === 'initialize') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                protocolVersion: '2026-07-28',
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
+                serverInfo: { name: 'sse-srv', version: '1.0.0' }
+              }
+            })
+          }
+          if (rpc.method === 'events/list') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                resultType: 'complete',
+                events: [{ name: 'push.item', delivery: ['push', 'poll'], heartbeatMs: 5_000 }]
+              }
+            })
+          }
+          if (rpc.method === 'events/stream') {
+            const meta = { 'io.modelcontextprotocol/subscriptionId': rpc.id }
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                sseControllers.push(controller)
+                init?.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    try {
+                      controller.close()
+                    } catch {
+                      // Stream may already be closed.
+                    }
+                  },
+                  { once: true }
+                )
+                if (!rpc.params?.cursor) {
+                  controller.enqueue(
+                    encoder.encode(
+                      ssePayload('notifications/events/active', {
+                        cursor: '1',
+                        truncated: false,
+                        heartbeatMs: 5_000,
+                        _meta: meta
+                      })
+                    )
+                  )
+                } else {
+                  controller.enqueue(
+                    encoder.encode(
+                      [
+                        ssePayload('notifications/events/active', {
+                          cursor: '3',
+                          truncated: false,
+                          heartbeatMs: 5_000,
+                          _meta: meta
+                        }),
+                        ssePayload('notifications/events/event', {
+                          eventId: 'replayed-ev-2',
+                          name: 'push.item',
+                          timestamp: new Date().toISOString(),
+                          cursor: '2',
+                          data: { seq: 2 },
+                          _meta: meta
+                        }),
+                        ssePayload('notifications/events/event', {
+                          eventId: 'replayed-ev-3',
+                          name: 'push.item',
+                          timestamp: new Date().toISOString(),
+                          cursor: '3',
+                          data: { seq: 3 },
+                          _meta: meta
+                        })
+                      ].join('')
+                    )
+                  )
+                }
+              }
+            })
+            return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+          }
+          return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { resultType: 'complete' } })
+        }
+      })
+    )
+
+    onTestFinished(async () => {
+      for (const c of sseControllers) {
+        try {
+          c.close()
+        } catch {
+          // Ignore already closed streams.
+        }
+      }
+      sseNotifEmitter.dispose()
+      for (const conn of sseConnections) await conn.close().catch(() => undefined)
+    })
+
+    MockApplicationUtils.setService('McpRuntimeService', {
+      onEventStreamNotification: sseNotifEmitter.event,
+      getTaskServerIdentity: (id: string) =>
+        id === 'srv-ext' ? { id: 'srv-ext', name: 'External Events MCP', serverKey: 'key-ext-1' } : null,
+      pollEvents: h.pollEventsSpy,
+      openEventStream: sseOpenSpy
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listEvents: async () =>
+        (await sseConn.listEvents()).map((d) => ({ ...d, desktopSupport: classifyDesktopEventSupport(d) }))
+    })
+
+    await h.service._doInit()
+    await h.service._doAllReady()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Replay buffered push events over SSE'
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(sseOpenSpy).toHaveBeenCalledTimes(1)
+        const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+        expect((row?.metadata as { cursor?: string | null } | undefined)?.cursor).toBe('1')
+      },
+      { timeout: 3_000 }
+    )
+
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('count=2')
+    expect(h.deliveries[0].content).toContain('replayed-ev-2')
+    expect(h.deliveries[0].content).toContain('replayed-ev-3')
+
+    const resumedRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    expect((resumedRow?.metadata as { cursor?: string | null } | undefined)?.cursor).toBe('3')
+  })
+
+  it('preserves surviving replayed push events alongside truncated=true warning over SSE on resume', async () => {
+    const h = setupHarness()
+    const sseControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+    const encoder = new TextEncoder()
+    const sseNotifEmitter = new Emitter<{ serverId: string; notification: McpEventStreamNotification }>()
+    const sseOpenSpy = vi.fn(
+      (_serverId: string, params: Parameters<ClientMcpConnection['openEventStream']>[0], signal?: AbortSignal) =>
+        sseConn.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+    )
+
+    const sseConn = new ClientMcpConnection(
+      { name: 'cherry-sse-trunc-test', version: '1.0.0' },
+      {
+        capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } }
+      },
+      {
+        toolsChanged: vi.fn(),
+        promptsChanged: vi.fn(),
+        resourcesChanged: vi.fn(),
+        resourceUpdated: vi.fn(),
+        taskUpdated: vi.fn(),
+        eventsChanged: vi.fn(),
+        eventStreamNotification: (notification) => sseNotifEmitter.fire({ serverId: 'srv-ext', notification }),
+        log: vi.fn()
+      }
+    )
+
+    const ssePayload = (method: string, params: Record<string, unknown>) =>
+      `data: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`
+
+    await sseConn.connect(
+      new StreamableHTTPClientTransport(new URL('http://events-sse-trunc.test/mcp'), {
+        fetch: async (_input, init) => {
+          const methodInit = init?.method?.toUpperCase() ?? 'GET'
+          if (methodInit !== 'POST' || typeof init?.body !== 'string') {
+            return new Response(null, { status: 405 })
+          }
+          const rpc = JSON.parse(init.body) as { id?: string | number; method?: string; params?: { cursor?: string } }
+          if (rpc.id === undefined) return new Response(null, { status: 202 })
+          if (rpc.method === 'server/discover') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                supportedVersions: ['2026-07-28'],
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }
+              }
+            })
+          }
+          if (rpc.method === 'initialize') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                protocolVersion: '2026-07-28',
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
+                serverInfo: { name: 'sse-srv', version: '1.0.0' }
+              }
+            })
+          }
+          if (rpc.method === 'events/list') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                resultType: 'complete',
+                events: [{ name: 'push.item', delivery: ['push', 'poll'], heartbeatMs: 5_000 }]
+              }
+            })
+          }
+          if (rpc.method === 'events/stream') {
+            const meta = { 'io.modelcontextprotocol/subscriptionId': rpc.id }
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                sseControllers.push(controller)
+                init?.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    try {
+                      controller.close()
+                    } catch {
+                      // Stream may already be closed.
+                    }
+                  },
+                  { once: true }
+                )
+                if (!rpc.params?.cursor) {
+                  controller.enqueue(
+                    encoder.encode(
+                      ssePayload('notifications/events/active', {
+                        cursor: '1',
+                        truncated: false,
+                        heartbeatMs: 5_000,
+                        _meta: meta
+                      })
+                    )
+                  )
+                } else {
+                  controller.enqueue(
+                    encoder.encode(
+                      [
+                        ssePayload('notifications/events/active', {
+                          cursor: '4',
+                          truncated: true,
+                          heartbeatMs: 5_000,
+                          _meta: meta
+                        }),
+                        ssePayload('notifications/events/event', {
+                          eventId: 'trunc-ev-3',
+                          name: 'push.item',
+                          timestamp: new Date().toISOString(),
+                          cursor: '3',
+                          data: { seq: 3 },
+                          _meta: meta
+                        }),
+                        ssePayload('notifications/events/event', {
+                          eventId: 'trunc-ev-4',
+                          name: 'push.item',
+                          timestamp: new Date().toISOString(),
+                          cursor: '4',
+                          data: { seq: 4 },
+                          _meta: meta
+                        })
+                      ].join('')
+                    )
+                  )
+                }
+              }
+            })
+            return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+          }
+          return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { resultType: 'complete' } })
+        }
+      })
+    )
+
+    onTestFinished(async () => {
+      for (const c of sseControllers) {
+        try {
+          c.close()
+        } catch {
+          // Ignore already closed streams.
+        }
+      }
+      sseNotifEmitter.dispose()
+      await sseConn.close().catch(() => undefined)
+    })
+
+    MockApplicationUtils.setService('McpRuntimeService', {
+      onEventStreamNotification: sseNotifEmitter.event,
+      getTaskServerIdentity: (id: string) =>
+        id === 'srv-ext' ? { id: 'srv-ext', name: 'External Events MCP', serverKey: 'key-ext-1' } : null,
+      pollEvents: h.pollEventsSpy,
+      openEventStream: sseOpenSpy
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listEvents: async () =>
+        (await sseConn.listEvents()).map((d) => ({ ...d, desktopSupport: classifyDesktopEventSupport(d) }))
+    })
+
+    await h.service._doInit()
+    await h.service._doAllReady()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Replay truncated push events over SSE'
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(sseOpenSpy).toHaveBeenCalledTimes(1)
+        const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+        expect((row?.metadata as { cursor?: string | null } | undefined)?.cursor).toBe('1')
+      },
+      { timeout: 3_000 }
+    )
+
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('WARNING: truncated=true')
+    expect(h.deliveries[0].content).toContain('count=2')
+    expect(h.deliveries[0].content).toContain('trunc-ev-3')
+    expect(h.deliveries[0].content).toContain('trunc-ev-4')
+
+    const resumedRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    expect((resumedRow?.metadata as { cursor?: string | null } | undefined)?.cursor).toBe('4')
+  })
+
+  it('processes early events and immediate termination arriving before openEventStream resolves, and discards buffers from failed opens', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const closeSpy = vi.fn()
+    h.openEventStreamSpy
+      .mockImplementationOnce(async () => {
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'shared-stream-id',
+            cursor: '9',
+            event: {
+              eventId: 'early-failed-ev',
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { seq: 9 }
+            }
+          }
+        })
+        throw new Error('stream open failed')
+      })
+      .mockImplementationOnce(async () => {
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'shared-stream-id',
+            cursor: '10',
+            event: {
+              eventId: 'early-term-ev',
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { seq: 10 }
+            }
+          }
+        })
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'terminated',
+            streamId: 'shared-stream-id',
+            code: -32023,
+            message: 'ended'
+          }
+        })
+        return {
+          streamId: 'shared-stream-id',
+          cursor: '10',
+          truncated: false,
+          heartbeatMs: 30_000,
+          close: closeSpy,
+          done: new Promise<void>(() => {})
+        }
+      })
+
+    await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Process early events and immediate termination'
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(h.openEventStreamSpy).toHaveBeenCalledTimes(3)
+        expect(closeSpy).toHaveBeenCalled()
+        expect(h.deliveries).toHaveLength(1)
+      },
+      { timeout: 5_000 }
+    )
+    expect(h.deliveries[0].content).toContain('early-term-ev')
+    expect(h.deliveries[0].content).not.toContain('early-failed-ev')
   })
 })
