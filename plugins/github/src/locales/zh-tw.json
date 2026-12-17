@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "私人",
   "workspace.source.github_repo.search_placeholder": "搜尋此帳號下的 GitHub 倉庫",
-  "workspace.source.github_repo.select_required": "請先選擇一個 GitHub 倉庫。"
+  "workspace.source.github_repo.select_required": "請先選擇一個 GitHub 倉庫。",
+  "workspace.source.github_repo.truncated_hint": "目前顯示最近更新的 {{count}} 個儲存庫。"
 }

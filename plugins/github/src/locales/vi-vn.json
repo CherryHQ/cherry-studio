@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "Riêng tư",
   "workspace.source.github_repo.search_placeholder": "Tìm kiếm kho lưu trữ GitHub của bạn",
-  "workspace.source.github_repo.select_required": "Vui lòng chọn kho lưu trữ GitHub trước."
+  "workspace.source.github_repo.select_required": "Vui lòng chọn kho lưu trữ GitHub trước.",
+  "workspace.source.github_repo.truncated_hint": "Đang hiển thị {{count}} kho lưu trữ được cập nhật gần đây nhất."
 }

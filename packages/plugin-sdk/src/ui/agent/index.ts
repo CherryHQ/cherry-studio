@@ -145,17 +145,40 @@ export interface AgentWorkspaceSourcePrepared {
   readonly suggestedIcon?: string
 }
 
+export interface AgentWorkspaceSourceProgress {
+  readonly statusLine?: string
+  readonly percent?: number
+  readonly logLines?: readonly string[]
+}
+
+export interface AgentWorkspaceSourcePrepareContext {
+  readonly signal: AbortSignal
+  readonly operationId: string
+  readonly reportProgress: (update: AgentWorkspaceSourceProgress) => void
+}
+
+export type AgentWorkspaceSourcePreflightResult =
+  | ({ readonly status: 'ready' } & AgentWorkspaceSourcePrepared)
+  | { readonly status: 'background' }
+
 export interface AgentWorkspaceSourceDraft {
   readonly canSubmit: boolean
   readonly suggestedName?: string
   readonly suggestedIcon?: string
   readonly targetPathPreview?: string
+  readonly executionMode?: 'sync' | 'background'
+  readonly formState?: unknown
+  readonly preflight?: (signal: AbortSignal) => Promise<AgentWorkspaceSourcePreflightResult>
   /** Materializes the workspace directory on submit and returns its absolute path. */
-  readonly prepare: (signal: AbortSignal) => Promise<AgentWorkspaceSourcePrepared>
+  readonly prepare: (
+    signal: AbortSignal,
+    context?: AgentWorkspaceSourcePrepareContext
+  ) => Promise<AgentWorkspaceSourcePrepared>
 }
 
 export interface AgentWorkspaceSourceProps {
   readonly disabled: boolean
+  readonly initialState?: unknown
   readonly onDraftChange: (draft: AgentWorkspaceSourceDraft) => void
 }
 

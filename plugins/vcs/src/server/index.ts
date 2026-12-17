@@ -14,9 +14,9 @@ import {
 } from '@cherrystudio/plugin-sdk/server/agent'
 
 import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
-import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
+import { VCS_CLONE_PROGRESS_EVENT, VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
-import { cloneGitRepository } from './clone'
+import { cloneGitRepository, preflightGitClone } from './clone'
 import { createGit } from './git'
 import { createGitRefReader } from './gitRefReader'
 import { switchBranch } from './refs'
@@ -44,8 +44,12 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
       const git = createGit(ctx.system, process.platform, {
         getExecutableOverride: async () => (await getSettings()).gitExecutablePath || undefined
       })
+      const activeCloneDirs = new Set<string>()
       const lifetime = new AbortController()
-      ctx.onDispose(() => lifetime.abort())
+      ctx.onDispose(() => {
+        lifetime.abort()
+        activeCloneDirs.clear()
+      })
       const refs = createGitRefReader(git, ctx.memoryCache, lifetime.signal)
       const provider = createGitVcsProvider(git, {
         tempDir: path.join(ctx.paths.data, 'tmp'),
@@ -93,12 +97,37 @@ export function createVcsServerPlugin(options?: CreateVcsServerPluginOptions) {
           },
           repo: {
             getReposRoot: osContract.repo.getReposRoot.handler(() => ({ reposRoot })),
+            preflightClone: osContract.repo.preflightClone.handler(async ({ input, context }) => {
+              const result = await preflightGitClone(git, {
+                url: input.url,
+                branch: input.branch,
+                reposRoot,
+                signal: context.signal,
+                activeCloneDirs
+              })
+              return result.status === 'ready'
+                ? { status: 'ready', path: result.path, defaultName: result.defaultName }
+                : { status: 'clone', targetPath: result.targetDir, defaultName: result.defaultName }
+            }),
             clone: osContract.repo.clone.handler(({ input, context }) =>
               cloneGitRepository(git, {
                 url: input.url,
                 branch: input.branch,
                 reposRoot,
-                signal: context.signal
+                signal: context.signal,
+                activeCloneDirs,
+                onProgress: input.operationId
+                  ? (update) => {
+                      ctx.events.emit(
+                        VCS_CLONE_PROGRESS_EVENT,
+                        {
+                          operationId: input.operationId!,
+                          ...update
+                        },
+                        { operationId: input.operationId! }
+                      )
+                    }
+                  : undefined
               })
             )
           },

@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "Ιδιωτικό",
   "workspace.source.github_repo.search_placeholder": "Αναζήτηση στα αποθετήρια GitHub σας",
-  "workspace.source.github_repo.select_required": "Επιλέξτε πρώτα ένα αποθετήριο GitHub."
+  "workspace.source.github_repo.select_required": "Επιλέξτε πρώτα ένα αποθετήριο GitHub.",
+  "workspace.source.github_repo.truncated_hint": "Εμφανίζονται τα {{count}} πιο πρόσφατα ενημερωμένα αποθετήρια."
 }

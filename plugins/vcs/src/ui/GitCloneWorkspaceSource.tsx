@@ -1,10 +1,11 @@
 import { FolderGit2, GitBranch, Link2 } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginEventSubscriber, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Input, Label } from '@cherrystudio/ui'
 
+import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../events'
 import { isValidGitBranchName, type ParsedGitRemoteUrl, parseGitRemoteUrl } from '../remoteUrl'
 import type { VcsRpcContract } from '../server/rpcContract'
 
@@ -23,18 +24,33 @@ function getRemoteAvatarUrl(parsed: ParsedGitRemoteUrl | null): string | null {
   return `https://github.com/${encodeURIComponent(parsed.segments[0])}.png?size=64`
 }
 
-export function GitCloneWorkspaceSource({ disabled, onDraftChange }: AgentWorkspaceSourceProps) {
+function parseInitialState(initialState: unknown): { readonly url: string; readonly branch: string } {
+  if (!initialState || typeof initialState !== 'object') {
+    return { url: '', branch: '' }
+  }
+  const candidate = initialState as { readonly url?: unknown; readonly branch?: unknown }
+  return {
+    url: typeof candidate.url === 'string' ? candidate.url : '',
+    branch: typeof candidate.branch === 'string' ? candidate.branch : ''
+  }
+}
+
+export function GitCloneWorkspaceSource({ disabled, initialState, onDraftChange }: AgentWorkspaceSourceProps) {
+  const initial = useMemo(() => parseInitialState(initialState), [initialState])
   const client = usePluginRpcClient<VcsRpcContract>()
+  const subscribeEvent = usePluginEventSubscriber()
   const { t } = usePluginTranslation()
   const tRef = useRef(t)
   tRef.current = t
 
   const urlInputId = useId()
   const branchInputId = useId()
-  const [url, setUrl] = useState('')
-  const [branch, setBranch] = useState('')
+  const [url, setUrl] = useState(initial.url)
+  const [branch, setBranch] = useState(initial.branch)
   const [reposRoot, setReposRoot] = useState<string | null>(null)
   const [resolvedIcon, setResolvedIcon] = useState<{ readonly key: string; readonly icon: string } | null>(null)
+  const resolvedIconRef = useRef(resolvedIcon)
+  resolvedIconRef.current = resolvedIcon
   const probeSeqRef = useRef(0)
   const activeProbeCleanupRef = useRef<(() => void) | null>(null)
 
@@ -76,11 +92,86 @@ export function GitCloneWorkspaceSource({ disabled, onDraftChange }: AgentWorksp
 
   const suggestedIcon = parsedUrl && resolvedIcon?.key === parsedUrl.canonicalKey ? resolvedIcon.icon : undefined
 
-  const cancelPendingProbe = () => {
+  const cancelPendingProbe = useCallback(() => {
     activeProbeCleanupRef.current?.()
     activeProbeCleanupRef.current = null
     probeSeqRef.current += 1
-  }
+  }, [])
+
+  const probeAvatar = useCallback(
+    (parsed: ParsedGitRemoteUrl | null) => {
+      const avatarUrl = getRemoteAvatarUrl(parsed)
+      if (!parsed || !avatarUrl) {
+        cancelPendingProbe()
+        setResolvedIcon(null)
+        return
+      }
+      if (resolvedIcon?.key === parsed.canonicalKey) return
+
+      cancelPendingProbe()
+      const targetKey = parsed.canonicalKey
+      const seq = probeSeqRef.current
+      let settled = false
+      const img = new Image()
+      img.referrerPolicy = 'no-referrer'
+
+      const cleanup = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        img.onload = null
+        img.onerror = null
+      }
+
+      const timer = setTimeout(() => {
+        cleanup()
+        if (activeProbeCleanupRef.current === cleanup) {
+          activeProbeCleanupRef.current = null
+        }
+        if (probeSeqRef.current === seq) {
+          setResolvedIcon((prev) => (prev?.key === targetKey ? null : prev))
+        }
+      }, AVATAR_PROBE_TIMEOUT_MS)
+
+      img.onload = () => {
+        cleanup()
+        if (activeProbeCleanupRef.current === cleanup) {
+          activeProbeCleanupRef.current = null
+        }
+        if (probeSeqRef.current !== seq) return
+        if (img.naturalWidth > 0) {
+          setResolvedIcon({ key: targetKey, icon: `url:${avatarUrl}` })
+        } else {
+          setResolvedIcon((prev) => (prev?.key === targetKey ? null : prev))
+        }
+      }
+
+      img.onerror = () => {
+        cleanup()
+        if (activeProbeCleanupRef.current === cleanup) {
+          activeProbeCleanupRef.current = null
+        }
+        if (probeSeqRef.current === seq) {
+          setResolvedIcon((prev) => (prev?.key === targetKey ? null : prev))
+        }
+      }
+
+      activeProbeCleanupRef.current = cleanup
+      img.src = avatarUrl
+    },
+    [cancelPendingProbe, resolvedIcon?.key]
+  )
+
+  // Probe the GitHub owner avatar once if mounted with pre-filled edit state.
+  const initialProbedRef = useRef(false)
+  useEffect(() => {
+    if (initialProbedRef.current) return
+    initialProbedRef.current = true
+    const initialParsed = initial.url.trim() ? parseGitRemoteUrl(initial.url.trim()) : null
+    if (initialParsed && getRemoteAvatarUrl(initialParsed)) {
+      probeAvatar(initialParsed)
+    }
+  }, [initial.url, probeAvatar])
 
   const handleUrlChange = (nextUrl: string) => {
     cancelPendingProbe()
@@ -92,64 +183,7 @@ export function GitCloneWorkspaceSource({ disabled, onDraftChange }: AgentWorksp
   }
 
   const handleUrlBlur = () => {
-    const avatarUrl = getRemoteAvatarUrl(parsedUrl)
-    if (!parsedUrl || !avatarUrl) {
-      cancelPendingProbe()
-      setResolvedIcon(null)
-      return
-    }
-    if (resolvedIcon?.key === parsedUrl.canonicalKey) return
-
-    cancelPendingProbe()
-    const targetKey = parsedUrl.canonicalKey
-    const seq = probeSeqRef.current
-    let settled = false
-    const img = new Image()
-    img.referrerPolicy = 'no-referrer'
-
-    const cleanup = () => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      img.onload = null
-      img.onerror = null
-    }
-
-    const timer = setTimeout(() => {
-      cleanup()
-      if (activeProbeCleanupRef.current === cleanup) {
-        activeProbeCleanupRef.current = null
-      }
-      if (probeSeqRef.current === seq) {
-        setResolvedIcon((prev) => (prev?.key === targetKey ? null : prev))
-      }
-    }, AVATAR_PROBE_TIMEOUT_MS)
-
-    img.onload = () => {
-      cleanup()
-      if (activeProbeCleanupRef.current === cleanup) {
-        activeProbeCleanupRef.current = null
-      }
-      if (probeSeqRef.current !== seq) return
-      if (img.naturalWidth > 0) {
-        setResolvedIcon({ key: targetKey, icon: `url:${avatarUrl}` })
-      } else {
-        setResolvedIcon((prev) => (prev?.key === targetKey ? null : prev))
-      }
-    }
-
-    img.onerror = () => {
-      cleanup()
-      if (activeProbeCleanupRef.current === cleanup) {
-        activeProbeCleanupRef.current = null
-      }
-      if (probeSeqRef.current === seq) {
-        setResolvedIcon((prev) => (prev?.key === targetKey ? null : prev))
-      }
-    }
-
-    activeProbeCleanupRef.current = cleanup
-    img.src = avatarUrl
+    probeAvatar(parsedUrl)
   }
 
   useEffect(() => {
@@ -159,25 +193,80 @@ export function GitCloneWorkspaceSource({ disabled, onDraftChange }: AgentWorksp
       suggestedName: parsedUrl?.repoName,
       suggestedIcon,
       targetPathPreview: targetPathPreview ?? undefined,
-      prepare: async (signal) => {
+      executionMode: 'background',
+      formState: { url, branch },
+      preflight: async (signal) => {
         if (!parsedUrl || branchInvalid) {
           throw new Error(tRef.current('workspace.source.git_clone.invalid_url'))
         }
-        const cloned = await client.repo.clone(
+        const result = await client.repo.preflightClone(
           {
             url: parsedUrl.url,
             ...(trimmedBranch ? { branch: trimmedBranch } : {})
           },
           { signal }
         )
-        return {
-          path: cloned.path,
-          suggestedName: cloned.defaultName,
-          ...(suggestedIcon ? { suggestedIcon } : {})
+        if (result.status === 'ready') {
+          const latestSuggestedIcon =
+            resolvedIconRef.current?.key === parsedUrl.canonicalKey ? resolvedIconRef.current.icon : suggestedIcon
+          return {
+            status: 'ready',
+            path: result.path,
+            suggestedName: result.defaultName,
+            ...(latestSuggestedIcon ? { suggestedIcon: latestSuggestedIcon } : {})
+          }
+        }
+        return { status: 'background' }
+      },
+      prepare: async (signal, context) => {
+        if (!parsedUrl || branchInvalid) {
+          throw new Error(tRef.current('workspace.source.git_clone.invalid_url'))
+        }
+        const operationId = context?.operationId
+        const unsubscribe =
+          operationId && context?.reportProgress
+            ? subscribeEvent<VcsCloneProgressPayload>(VCS_CLONE_PROGRESS_EVENT, (payload) => {
+                if (payload.operationId !== operationId) return
+                context.reportProgress({
+                  ...(payload.statusLine !== undefined ? { statusLine: payload.statusLine } : {}),
+                  ...(payload.percent !== undefined ? { percent: payload.percent } : {}),
+                  ...(payload.logLines !== undefined ? { logLines: payload.logLines } : {})
+                })
+              })
+            : undefined
+        try {
+          const cloned = await client.repo.clone(
+            {
+              url: parsedUrl.url,
+              ...(trimmedBranch ? { branch: trimmedBranch } : {}),
+              ...(operationId ? { operationId } : {})
+            },
+            { signal }
+          )
+          const latestSuggestedIcon =
+            resolvedIconRef.current?.key === parsedUrl.canonicalKey ? resolvedIconRef.current.icon : suggestedIcon
+          return {
+            path: cloned.path,
+            suggestedName: cloned.defaultName,
+            ...(latestSuggestedIcon ? { suggestedIcon: latestSuggestedIcon } : {})
+          }
+        } finally {
+          unsubscribe?.()
         }
       }
     })
-  }, [branchInvalid, client, onDraftChange, parsedUrl, suggestedIcon, targetPathPreview, trimmedBranch])
+  }, [
+    branch,
+    branchInvalid,
+    client,
+    onDraftChange,
+    parsedUrl,
+    subscribeEvent,
+    suggestedIcon,
+    targetPathPreview,
+    trimmedBranch,
+    url
+  ])
 
   return (
     <div className="flex flex-col gap-3">

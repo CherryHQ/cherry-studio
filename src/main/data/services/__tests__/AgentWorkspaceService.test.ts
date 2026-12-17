@@ -4,9 +4,13 @@ import path from 'path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 import { application } from '@application'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { ErrorCode } from '@shared/data/api/errors'
@@ -28,6 +32,10 @@ function captureError(fn: () => unknown): unknown {
 describe('AgentWorkspaceService', () => {
   const dbh = setupTestDatabase()
   const tempRoots: string[] = []
+
+  beforeEach(() => {
+    notifyDataApiDataChangeMock.mockClear()
+  })
 
   afterEach(async () => {
     vi.restoreAllMocks()
@@ -306,15 +314,27 @@ describe('AgentWorkspaceService', () => {
     expect(withoutIcon.icon).toBeNull()
   })
 
-  it('updates workspace name and icon independently including clearing the icon', async () => {
+  it('updates workspace name and icon independently, clears icon, and notifies referencing sessions', async () => {
     const created = await findOrCreateWorkspace(workspacePath('update-icon'), {
       name: 'Initial',
       icon: 'lucide:folder'
+    })
+    await dbh.db.insert(agentSessionTable).values({
+      id: 'session-workspace-sync',
+      name: 'Workspace Session',
+      workspaceId: created.id,
+      orderKey: 'a0'
     })
 
     const iconUpdated = agentWorkspaceService.update(created.id, { icon: 'emoji:🧪' })
     expect(iconUpdated.name).toBe('Initial')
     expect(iconUpdated.icon).toBe('emoji:🧪')
+    expect(notifyDataApiDataChangeMock).toHaveBeenLastCalledWith([
+      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [created.id] },
+      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [created.id] },
+      { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['session-workspace-sync'] },
+      { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-workspace-sync'] }
+    ])
 
     const renamedOnly = agentWorkspaceService.update(created.id, { name: 'Renamed' })
     expect(renamedOnly.name).toBe('Renamed')

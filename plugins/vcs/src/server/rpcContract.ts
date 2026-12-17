@@ -180,8 +180,22 @@ export const vcsRpcContract = {
   },
   repo: {
     getReposRoot: oc.input(z.void()).output(z.object({ reposRoot: z.string() })),
-    clone: oc
+    preflightClone: oc
       .input(z.object({ url: z.string().min(1), branch: z.string().optional() }))
+      .output(
+        z.discriminatedUnion('status', [
+          z.object({ status: z.literal('ready'), path: z.string(), defaultName: z.string() }),
+          z.object({ status: z.literal('clone'), targetPath: z.string(), defaultName: z.string() })
+        ])
+      ),
+    clone: oc
+      .input(
+        z.object({
+          url: z.string().min(1),
+          branch: z.string().optional(),
+          operationId: z.string().min(1).optional()
+        })
+      )
       .output(z.object({ path: z.string(), reused: z.boolean(), defaultName: z.string() }))
   },
   worktree: {

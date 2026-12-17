@@ -325,27 +325,42 @@ export class AgentWorkspaceService {
     if (Object.keys(patch).length === 0) {
       throw DataApiErrorFactory.validation({ name: ['At least one workspace field must be provided'] })
     }
-    const row = withSqliteErrors(
+    const { updated, affectedSessionIds } = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
           this.getRowByIdTx(tx, id)
-          const [updated] = tx
+          const [row] = tx
             .update(agentWorkspaceTable)
             .set(patch)
             .where(and(eq(agentWorkspaceTable.id, id), eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.USER)))
             .returning()
             .all()
-          return updated
+          const sessionIds = row
+            ? tx
+                .select({ id: sessionsTable.id })
+                .from(sessionsTable)
+                .where(eq(sessionsTable.workspaceId, row.id))
+                .all()
+                .map((session) => session.id)
+            : []
+          return { updated: row, affectedSessionIds: sessionIds }
         }),
       defaultHandlersFor('Workspace', id)
     )
-    if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
+    if (!updated) throw DataApiErrorFactory.notFound('Workspace', id)
     notifyDataApiDataChange([
-      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [row.id] },
-      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [row.id] },
-      { endpoint: '/agent-sessions', kind: 'projection' }
+      { endpoint: '/agent-workspaces', kind: 'projection', entityIds: [updated.id] },
+      { endpoint: '/agent-workspaces/:workspaceId', entityIds: [updated.id] },
+      {
+        endpoint: '/agent-sessions',
+        kind: 'projection',
+        ...(affectedSessionIds.length > 0 ? { entityIds: affectedSessionIds } : {})
+      },
+      ...(affectedSessionIds.length > 0
+        ? [{ endpoint: '/agent-sessions/:sessionId' as const, entityIds: affectedSessionIds }]
+        : [])
     ])
-    return rowToAgentWorkspace(row)
+    return rowToAgentWorkspace(updated)
   }
 
   deleteByIdTx(tx: DbOrTx, id: string): void {

@@ -1,15 +1,20 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import {
+  type CloneProgressUpdate,
+  createCloneProgressStream,
+  sanitizeCloneLogLine
+} from '@cherrystudio/plugin-vcs/contract'
 
 import { isValidGitBranchName, parseGitRemoteUrl } from '../../remoteUrl'
-import { cloneGitRepository } from '../clone'
+import { cloneGitRepository, getCloneLockPath, preflightGitClone } from '../clone'
 import { createGit } from '../git'
 
 const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-clone-xdg-'))
@@ -199,6 +204,265 @@ describe('cloneGitRepository', () => {
     await expect(
       cloneGitRepository(git, {
         url: 'https://github.com/acme/file-conflict.git',
+        reposRoot
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+  })
+
+  it('sanitizes ANSI escapes and credentials in clone logs and differentiates CR progress from LF log commits', () => {
+    expect(
+      sanitizeCloneLogLine(
+        '\x1b[32mfatal: unable to access https://x-access-token:ghp_secret123@github.com/org/repo.git\x1b[0m\n'
+      )
+    ).toBe('fatal: unable to access https://***@github.com/org/repo.git')
+
+    const updates: CloneProgressUpdate[] = []
+    const stream = createCloneProgressStream((update) => updates.push(update), 0)
+    stream.push('Cloning into repo...\n')
+    stream.push('Receiving objects:  25% (1/4)\rReceiving objects:  50% (2/4)\rReceiving objects: 100% (4/4), done.\n')
+    stream.flush()
+    stream.dispose()
+
+    expect(updates).toEqual([
+      { statusLine: 'Cloning into repo...', logLines: ['Cloning into repo...'] },
+      { statusLine: 'Receiving objects:  25% (1/4)', percent: 25 },
+      { statusLine: 'Receiving objects:  50% (2/4)', percent: 50 },
+      {
+        statusLine: 'Receiving objects: 100% (4/4), done.',
+        percent: 100,
+        logLines: ['Receiving objects: 100% (4/4), done.']
+      }
+    ])
+  })
+
+  it('preflights reused, conflicting, active-locked, and aborted clones safely and streams real git --progress output', async () => {
+    const { bare, reposRoot } = await createBareRepo('vcs-preflight-stream-')
+    const git = makeGit({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/acme/stream-demo.git'
+    })
+    const activeCloneDirs = new Set<string>()
+
+    const preflight = await preflightGitClone(git, {
+      url: 'https://github.com/acme/stream-demo.git',
+      branch: 'feat/demo',
+      reposRoot,
+      activeCloneDirs
+    })
+    expect(preflight.status).toBe('clone')
+    if (preflight.status !== 'clone') throw new Error('Expected clone status')
+
+    const updates: CloneProgressUpdate[] = []
+    const cloned = await cloneGitRepository(git, {
+      url: 'https://github.com/acme/stream-demo.git',
+      branch: 'feat/demo',
+      reposRoot,
+      activeCloneDirs,
+      onProgress: (update) => updates.push(update)
+    })
+    expect(cloned.reused).toBe(false)
+    expect(activeCloneDirs.size).toBe(0)
+    expect(updates.some((u) => (u.logLines?.length ?? 0) > 0 || u.statusLine !== undefined)).toBe(true)
+
+    const reusedPreflight = await preflightGitClone(git, {
+      url: 'https://github.com/acme/stream-demo.git',
+      reposRoot,
+      activeCloneDirs
+    })
+    expect(reusedPreflight).toMatchObject({ status: 'ready', path: cloned.path, reused: true })
+
+    // Reused preflight aborts must return CANCELLED without removing the existing directory.
+    const abortCtrl = new AbortController()
+    abortCtrl.abort()
+    await expect(
+      preflightGitClone(git, {
+        url: 'https://github.com/acme/stream-demo.git',
+        reposRoot,
+        signal: abortCtrl.signal,
+        activeCloneDirs
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.CANCELLED })
+    expect(existsSync(cloned.path)).toBe(true)
+
+    // Simulated concurrent clone lock rejects duplicate clone attempts for the same target path.
+    const lockedTarget = path.join(reposRoot, 'acme', 'locked-repo')
+    activeCloneDirs.add(path.resolve(lockedTarget).toLowerCase())
+    await expect(
+      preflightGitClone(git, {
+        url: 'https://github.com/acme/locked-repo.git',
+        reposRoot,
+        activeCloneDirs
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+
+    const customGit = {
+      ...git,
+      runStreaming: vi.fn(async (args: readonly string[]) => {
+        const stagingTarget = args[args.length - 1]
+        await mkdir(stagingTarget, { recursive: true })
+        return ''
+      })
+    }
+    const stagedResult = await cloneGitRepository(customGit, {
+      url: 'https://github.com/acme/other-demo.git',
+      reposRoot
+    })
+    expect(stagedResult).toEqual({
+      path: path.join(reposRoot, 'acme', 'other-demo'),
+      reused: false,
+      defaultName: 'other-demo'
+    })
+    expect(customGit.runStreaming).toHaveBeenCalledWith(
+      [
+        'clone',
+        '--progress',
+        '--',
+        'https://github.com/acme/other-demo.git',
+        expect.stringContaining(`${path.sep}.cherry-clone-`)
+      ],
+      expect.objectContaining({ cwd: path.join(reposRoot, 'acme') })
+    )
+    const entriesAfterClone = await readdir(path.join(reposRoot, 'acme'))
+    expect(entriesAfterClone.some((entry) => entry.startsWith('.cherry-clone'))).toBe(false)
+  })
+
+  it('prevents concurrent or failed clones from deleting winning checkouts and respects cross-writer lockfiles', async () => {
+    const { bare, reposRoot } = await createBareRepo('vcs-clone-race-')
+    const git = makeGit({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/acme/race-demo.git'
+    })
+    const targetDir = path.join(reposRoot, 'acme', 'race-demo')
+    const activeCloneDirs = new Set<string>()
+
+    // Concurrent in-process calls: one wins, the other fails with CONFLICT and never removes the checkout.
+    const [first, second] = await Promise.allSettled([
+      cloneGitRepository(git, {
+        url: 'https://github.com/acme/race-demo.git',
+        reposRoot,
+        activeCloneDirs
+      }),
+      cloneGitRepository(git, {
+        url: 'https://github.com/acme/race-demo.git',
+        reposRoot,
+        activeCloneDirs
+      })
+    ])
+    const fulfilled = [first, second].filter((r) => r.status === 'fulfilled')
+    const rejected = [first, second].filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    expect(fulfilled).toHaveLength(1)
+    expect(rejected).toHaveLength(1)
+    expect(rejected[0].reason).toMatchObject({ code: PluginErrorCode.CONFLICT })
+    expect(existsSync(path.join(targetDir, '.git'))).toBe(true)
+
+    // External writer holding .cherry-clone.lock blocks new clone attempts cleanly without touching existing files.
+    const externalTarget = path.join(reposRoot, 'acme', 'locked-by-peer')
+    await mkdir(path.dirname(externalTarget), { recursive: true })
+    const lockPath = getCloneLockPath(externalTarget)
+    const lockHandle = await open(lockPath, 'wx')
+    try {
+      await lockHandle.writeFile(JSON.stringify({ pid: process.pid, token: 'peer-token' }), 'utf8')
+      await lockHandle.close()
+      await expect(
+        cloneGitRepository(git, {
+          url: 'https://github.com/acme/locked-by-peer.git',
+          reposRoot
+        })
+      ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+    } finally {
+      await rm(lockPath, { force: true })
+    }
+  })
+
+  it('rejects symlinked segments beneath reposRoot without writing or deleting outside reposRoot', async () => {
+    const tmp = await mkdtemp(path.join(tmpdir(), 'vcs-clone-symlink-'))
+    tempDirs.push(tmp)
+    const reposRoot = path.join(tmp, 'repos')
+    const outsideDir = path.join(tmp, 'outside')
+    await mkdir(reposRoot, { recursive: true })
+    await mkdir(outsideDir, { recursive: true })
+    await writeFile(path.join(outsideDir, 'keep.txt'), 'safe\n')
+    await symlink(outsideDir, path.join(reposRoot, 'acme'))
+
+    const git = makeGit()
+    await expect(
+      cloneGitRepository(git, {
+        url: 'https://github.com/acme/secret.git',
+        reposRoot
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.INVALID_ARGUMENT })
+    expect(existsSync(path.join(outsideDir, 'keep.txt'))).toBe(true)
+    expect(existsSync(path.join(outsideDir, 'secret'))).toBe(false)
+  })
+
+  it('verifies checkout root, local origin, and requested branch before reusing an existing directory', async () => {
+    const { bare, reposRoot } = await createBareRepo('vcs-clone-reuse-verify-')
+    const git = makeGit({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: `url.${bare}.insteadOf`,
+      GIT_CONFIG_VALUE_0: 'https://github.com/acme/branch-demo.git'
+    })
+
+    const cloned = await cloneGitRepository(git, {
+      url: 'https://github.com/acme/branch-demo.git',
+      branch: 'main',
+      reposRoot
+    })
+    expect(cloned.reused).toBe(false)
+
+    // Matching branch reuses cleanly, while requesting a different or detached branch rejects with CONFLICT.
+    expect(
+      await preflightGitClone(git, {
+        url: 'https://github.com/acme/branch-demo.git',
+        branch: 'main',
+        reposRoot
+      })
+    ).toMatchObject({ status: 'ready', path: cloned.path, reused: true })
+
+    await expect(
+      preflightGitClone(git, {
+        url: 'https://github.com/acme/branch-demo.git',
+        branch: 'feat/demo',
+        reposRoot
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+
+    sh(cloned.path, 'checkout', '--detach')
+    await expect(
+      preflightGitClone(git, {
+        url: 'https://github.com/acme/branch-demo.git',
+        branch: 'main',
+        reposRoot
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+
+    // Pre-existing directory inside an enclosing Git repo with matching remote is NOT accepted as a checkout root.
+    const enclosingOwner = path.join(reposRoot, 'nested-org')
+    const nestedTarget = path.join(enclosingOwner, 'subrepo')
+    await mkdir(nestedTarget, { recursive: true })
+    sh(enclosingOwner, 'init', '-b', 'main')
+    sh(enclosingOwner, 'remote', 'add', 'origin', 'https://github.com/nested-org/subrepo.git')
+    await expect(
+      preflightGitClone(git, {
+        url: 'https://github.com/nested-org/subrepo.git',
+        reposRoot
+      })
+    ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+
+    // Standalone checkout lacking a repository-local origin remote (only global config) is rejected.
+    const globalOriginRepo = path.join(reposRoot, 'global-org', 'only-global')
+    await mkdir(globalOriginRepo, { recursive: true })
+    sh(globalOriginRepo, 'init', '-b', 'main')
+    const gitWithGlobalOrigin = makeGit({
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'remote.origin.url',
+      GIT_CONFIG_VALUE_0: 'https://github.com/global-org/only-global.git'
+    })
+    await expect(
+      preflightGitClone(gitWithGlobalOrigin, {
+        url: 'https://github.com/global-org/only-global.git',
         reposRoot
       })
     ).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })

@@ -4,7 +4,11 @@ import { useTranslation } from 'react-i18next'
 
 import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
-import type { AgentWorkspaceSourceDraft, AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
+import type {
+  AgentWorkspaceSourceDraft,
+  AgentWorkspaceSourcePrepared,
+  AgentWorkspaceSourceProps
+} from '@cherrystudio/plugin-sdk/ui/agent'
 import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -31,6 +35,12 @@ import {
   type UiPluginRegistry,
   useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
+import { isWorkspaceCreationAbortError } from '@renderer/services/workspaceCreationErrors'
+import {
+  type WorkspaceCreationEditDraft,
+  workspaceCreationTaskService,
+  type WorkspaceCreationTaskService
+} from '@renderer/services/WorkspaceCreationTaskService'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import {
   type AgentWorkspaceEntity,
@@ -42,33 +52,44 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 const HOST_LOCAL_SOURCE_KEY = 'host:local'
 const logger = loggerService.withContext('WorkspaceCreateDialog')
 
+type SubmitPhase = 'idle' | 'preparing' | 'registering'
+
 export interface WorkspaceCreateDialogProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly onCreated: (workspace: AgentWorkspaceEntity) => void | Promise<void>
   readonly registry?: UiPluginRegistry
+  readonly initialDraft?: WorkspaceCreationEditDraft | null
+  readonly shouldAutoSelectCreated?: () => boolean
+  readonly taskService?: WorkspaceCreationTaskService
+}
+
+function isWindowsStylePath(targetPath: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(targetPath) || targetPath.startsWith('\\\\')
 }
 
 function getPathBasename(targetPath: string): string {
-  const normalized = targetPath.replace(/[\\/]+$/, '')
-  const separatorIndex = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
+  const winStyle = isWindowsStylePath(targetPath)
+  const normalized = winStyle ? targetPath.replace(/[\\/]+$/, '') : targetPath.replace(/\/+$/, '')
+  const separatorIndex = winStyle
+    ? Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'))
+    : normalized.lastIndexOf('/')
   return separatorIndex >= 0 ? normalized.slice(separatorIndex + 1) || targetPath : normalized || targetPath
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof Error && (error.name === 'AbortError' || error.name === 'CanceledError')
 }
 
 export function WorkspaceCreateDialog({
   open,
   onOpenChange,
   onCreated,
-  registry = uiPluginRegistry
+  registry = uiPluginRegistry,
+  initialDraft = null,
+  shouldAutoSelectCreated,
+  taskService = workspaceCreationTaskService
 }: WorkspaceCreateDialogProps) {
   const { t } = useTranslation()
   const invalidate = useInvalidateCache()
   const { trigger: updateWorkspace } = useMutation('PATCH', '/agent-workspaces/:workspaceId', {
-    refresh: ['/agent-workspaces', '/agent-sessions']
+    refresh: ['/agent-workspaces', '/agent-sessions', '/agent-sessions/*']
   })
 
   const registrySnapshot = useUiPluginRegistrySnapshot(registry)
@@ -80,15 +101,25 @@ export function WorkspaceCreateDialog({
   }, [registry, registrySnapshot.version])
 
   const [contentEl, setContentEl] = useState<HTMLDivElement | null>(null)
+  const [openSeq, setOpenSeq] = useState(0)
   const [activeSourceKey, setActiveSourceKey] = useState<string>(HOST_LOCAL_SOURCE_KEY)
   const [name, setName] = useState('')
   const [icon, setIcon] = useState<string | null>(null)
   const [localFolderPath, setLocalFolderPath] = useState<string | null>(null)
   const [pluginDrafts, setPluginDrafts] = useState<Record<string, AgentWorkspaceSourceDraft | undefined>>({})
-  const [submitting, setSubmitting] = useState(false)
+  const [submitPhase, setSubmitPhase] = useState<SubmitPhase>('idle')
+  const submitPhaseRef = useRef<SubmitPhase>('idle')
+  const setPhase = useCallback((nextPhase: SubmitPhase) => {
+    submitPhaseRef.current = nextPhase
+    setSubmitPhase(nextPhase)
+  }, [])
+  const submitting = submitPhase !== 'idle'
+  const isRegistering = submitPhase === 'registering'
   const [selectingFolder, setSelectingFolder] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
+  const iconRef = useRef<string | null>(icon)
+  iconRef.current = icon
   const isNameManuallyEditedRef = useRef(false)
   const lastSuggestedNameRef = useRef('')
   const isIconManuallyEditedRef = useRef(false)
@@ -106,30 +137,47 @@ export function WorkspaceCreateDialog({
     }
   }, [])
 
-  // Reset form state whenever the dialog transitions to open.
+  // Reset or restore form state whenever the dialog transitions to open.
   const prevOpenRef = useRef(false)
   useEffect(() => {
     if (open && !prevOpenRef.current) {
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
-      setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
-      setName('')
-      setIcon(null)
-      setLocalFolderPath(null)
-      setPluginDrafts({})
-      setSubmitting(false)
-      setSelectingFolder(false)
-      setErrorMsg(null)
-      isNameManuallyEditedRef.current = false
-      lastSuggestedNameRef.current = ''
-      isIconManuallyEditedRef.current = false
-      lastSuggestedIconRef.current = null
+      setOpenSeq((prev) => prev + 1)
+      if (initialDraft) {
+        setActiveSourceKey(initialDraft.sourceKey)
+        setName(initialDraft.name)
+        setIcon(initialDraft.icon)
+        setLocalFolderPath(null)
+        setPluginDrafts({})
+        setPhase('idle')
+        setSelectingFolder(false)
+        setErrorMsg(null)
+        isNameManuallyEditedRef.current = initialDraft.isNameManuallyEdited
+        lastSuggestedNameRef.current = initialDraft.name
+        isIconManuallyEditedRef.current = initialDraft.isIconManuallyEdited
+        lastSuggestedIconRef.current = initialDraft.icon
+      } else {
+        setActiveSourceKey(HOST_LOCAL_SOURCE_KEY)
+        setName('')
+        setIcon(null)
+        setLocalFolderPath(null)
+        setPluginDrafts({})
+        setPhase('idle')
+        setSelectingFolder(false)
+        setErrorMsg(null)
+        isNameManuallyEditedRef.current = false
+        lastSuggestedNameRef.current = ''
+        isIconManuallyEditedRef.current = false
+        lastSuggestedIconRef.current = null
+      }
     } else if (!open && prevOpenRef.current) {
       abortControllerRef.current?.abort()
       abortControllerRef.current = null
+      setPhase('idle')
     }
     prevOpenRef.current = open
-  }, [open])
+  }, [initialDraft, open, setPhase])
 
   const activePluginEntry = useMemo(
     () => pluginSources.find((entry) => `${entry.pluginId}:${entry.contribution.id}` === activeSourceKey) ?? null,
@@ -155,22 +203,32 @@ export function WorkspaceCreateDialog({
   const rawSuggestedIcon =
     activeSourceKey === HOST_LOCAL_SOURCE_KEY ? null : (activePluginDraft?.suggestedIcon?.trim() ?? null)
   const activeSuggestedIcon = rawSuggestedIcon && parseWorkspaceIcon(rawSuggestedIcon) ? rawSuggestedIcon : null
+  const activeSuggestedIconRef = useRef<string | null>(activeSuggestedIcon)
+  activeSuggestedIconRef.current = activeSuggestedIcon
+
+  // Keep pre-filled edit draft values intact while an async plugin source finishes loading its selection.
+  const suppressEmptySuggestedSync =
+    Boolean(initialDraft && initialDraft.sourceKey === activeSourceKey) &&
+    activeSourceKey !== HOST_LOCAL_SOURCE_KEY &&
+    !activePluginDraft?.canSubmit
 
   useEffect(() => {
+    if (suppressEmptySuggestedSync && !activeSuggestedName) return
     if (activeSuggestedName === lastSuggestedNameRef.current) return
     lastSuggestedNameRef.current = activeSuggestedName
     if (!isNameManuallyEditedRef.current) {
       setName(activeSuggestedName)
     }
-  }, [activeSuggestedName])
+  }, [activeSuggestedName, suppressEmptySuggestedSync])
 
   useEffect(() => {
+    if (suppressEmptySuggestedSync && activeSuggestedIcon === null) return
     if (activeSuggestedIcon === lastSuggestedIconRef.current) return
     lastSuggestedIconRef.current = activeSuggestedIcon
     if (!isIconManuallyEditedRef.current) {
       setIcon(activeSuggestedIcon)
     }
-  }, [activeSuggestedIcon])
+  }, [activeSuggestedIcon, suppressEmptySuggestedSync])
 
   const handlePluginDraftChange = useCallback((sourceKey: string, draft: AgentWorkspaceSourceDraft) => {
     setPluginDrafts((prev) => ({ ...prev, [sourceKey]: draft }))
@@ -199,9 +257,10 @@ export function WorkspaceCreateDialog({
   }
 
   const handleCancel = () => {
+    if (submitPhaseRef.current === 'registering') return
     abortControllerRef.current?.abort()
     abortControllerRef.current = null
-    setSubmitting(false)
+    setPhase('idle')
     onOpenChange(false)
   }
 
@@ -211,39 +270,31 @@ export function WorkspaceCreateDialog({
       : Boolean(activePluginEntry && activePluginDraft?.canSubmit)
 
   const handleSubmit = async () => {
-    if (!canSubmit || submitting) return
+    if (!canSubmit || submitPhaseRef.current !== 'idle') return
 
     const controller = new AbortController()
     abortControllerRef.current = controller
-    setSubmitting(true)
+    setPhase('preparing')
     setErrorMsg(null)
+    let enteredRegistering = false
 
-    try {
-      let resolvedPath: string
-      let preparedSuggestedName: string | undefined
-      let preparedSuggestedIcon: string | undefined
-
-      if (activeSourceKey === HOST_LOCAL_SOURCE_KEY) {
-        if (!localFolderPath) return
-        resolvedPath = localFolderPath
-        preparedSuggestedName = getPathBasename(localFolderPath)
-      } else {
-        if (!activePluginDraft) return
-        const prepared = await activePluginDraft.prepare(controller.signal)
-        resolvedPath = prepared.path
-        preparedSuggestedName = prepared.suggestedName
-        preparedSuggestedIcon = prepared.suggestedIcon
-      }
-
+    const registerAndFinishWorkspace = async (prepared: AgentWorkspaceSourcePrepared) => {
       if (controller.signal.aborted || !mountedRef.current) return
+      enteredRegistering = true
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null
+      }
+      setPhase('registering')
 
-      const parsedPath = AbsoluteFilePathSchema.parse(resolvedPath)
+      const parsedPath = AbsoluteFilePathSchema.parse(prepared.path)
       const trimmedName = name.trim()
-      const finalName = trimmedName || preparedSuggestedName?.trim() || getPathBasename(parsedPath)
-      const trimmedPreparedIcon = preparedSuggestedIcon?.trim()
+      const finalName = trimmedName || prepared.suggestedName?.trim() || getPathBasename(parsedPath)
+      const trimmedPreparedIcon = prepared.suggestedIcon?.trim()
       const validPreparedIcon =
         trimmedPreparedIcon && parseWorkspaceIcon(trimmedPreparedIcon) ? trimmedPreparedIcon : null
-      const finalIcon = isIconManuallyEditedRef.current ? icon : (icon ?? validPreparedIcon)
+      const finalIcon = isIconManuallyEditedRef.current
+        ? iconRef.current
+        : (validPreparedIcon ?? iconRef.current ?? activeSuggestedIconRef.current)
 
       let workspace = await ipcApi.request('ai.agent.workspace.register', {
         path: parsedPath,
@@ -251,16 +302,14 @@ export function WorkspaceCreateDialog({
         icon: finalIcon
       })
 
-      if (controller.signal.aborted || !mountedRef.current) return
-
-      // `ai.agent.workspace.register` keeps an existing row's name/icon when the path is
-      // already registered; apply explicit user choices on top when creating from the modal.
+      // `ai.agent.workspace.register` preserves an existing row's name/icon on path collision;
+      // apply only explicit user edits on top so auto-suggestions never clobber saved icons.
       const patch: UpdateAgentWorkspaceDto = {}
       if (isNameManuallyEditedRef.current && trimmedName && trimmedName !== workspace.name) {
         patch.name = trimmedName
       }
-      if (finalIcon !== null && finalIcon !== (workspace.icon ?? null)) {
-        patch.icon = finalIcon
+      if (isIconManuallyEditedRef.current && (finalIcon ?? null) !== (workspace.icon ?? null)) {
+        patch.icon = finalIcon ?? null
       }
       if (Object.keys(patch).length > 0) {
         workspace = await updateWorkspace({
@@ -269,14 +318,81 @@ export function WorkspaceCreateDialog({
         })
       }
 
-      await Promise.all([invalidate('/agent-workspaces'), invalidate('/agent-sessions')])
+      if (initialDraft?.replaceTaskId) {
+        taskService.dismissTask(initialDraft.replaceTaskId)
+      }
+      await Promise.all([
+        invalidate('/agent-workspaces'),
+        invalidate('/agent-sessions'),
+        invalidate('/agent-sessions/*')
+      ])
       await onCreated(workspace)
 
-      if (mountedRef.current && !controller.signal.aborted) {
+      if (mountedRef.current) {
         onOpenChange(false)
       }
+    }
+
+    try {
+      if (activeSourceKey === HOST_LOCAL_SOURCE_KEY) {
+        if (!localFolderPath) return
+        await registerAndFinishWorkspace({
+          path: localFolderPath,
+          suggestedName: getPathBasename(localFolderPath)
+        })
+        return
+      }
+
+      if (!activePluginDraft) return
+
+      if (activePluginDraft.executionMode === 'background') {
+        const preflightResult = activePluginDraft.preflight
+          ? await activePluginDraft.preflight(controller.signal)
+          : ({ status: 'background' } as const)
+
+        if (controller.signal.aborted || !mountedRef.current) return
+
+        if (preflightResult.status === 'ready') {
+          await registerAndFinishWorkspace(preflightResult)
+          return
+        }
+
+        const trimmedName = name.trim()
+        const displayName = trimmedName || activeSuggestedName || t('common.unnamed')
+        const resolvedIcon = isIconManuallyEditedRef.current
+          ? iconRef.current
+          : (iconRef.current ?? activeSuggestedIconRef.current)
+
+        taskService.startTask({
+          sourceKey: activeSourceKey,
+          name: displayName,
+          trimmedName,
+          isNameManuallyEdited: isNameManuallyEditedRef.current,
+          icon: resolvedIcon,
+          isIconManuallyEdited: isIconManuallyEditedRef.current,
+          targetPathPreview: activePluginDraft.targetPathPreview,
+          sourceFormState: activePluginDraft.formState,
+          replaceTaskId: initialDraft?.replaceTaskId,
+          prepare: activePluginDraft.prepare,
+          onCreated,
+          shouldAutoSelect: shouldAutoSelectCreated
+        })
+
+        // Detach controller so closing the modal does not abort preflight-cleared background creation.
+        abortControllerRef.current = null
+        setPhase('idle')
+        onOpenChange(false)
+        return
+      }
+
+      const prepared = await activePluginDraft.prepare(controller.signal)
+      if (controller.signal.aborted || !mountedRef.current) return
+      await registerAndFinishWorkspace(prepared)
     } catch (error) {
-      if (controller.signal.aborted || isAbortError(error) || !mountedRef.current) {
+      if (
+        (!enteredRegistering && (controller.signal.aborted || isWorkspaceCreationAbortError(error))) ||
+        !mountedRef.current
+      ) {
         return
       }
       logger.error('Failed to create workspace', error as Error)
@@ -286,7 +402,7 @@ export function WorkspaceCreateDialog({
         abortControllerRef.current = null
       }
       if (mountedRef.current) {
-        setSubmitting(false)
+        setPhase('idle')
       }
     }
   }
@@ -414,12 +530,13 @@ export function WorkspaceCreateDialog({
               const Component = entry.contribution.component
               return (
                 <TabsContent key={sourceKey} value={sourceKey} className="m-0">
-                  <ErrorBoundary key={sourceKey}>
+                  <ErrorBoundary key={`${sourceKey}:${openSeq}`}>
                     <PluginScopeProvider pluginId={entry.pluginId}>
                       <PluginWorkspaceSourceBridge
                         sourceKey={sourceKey}
                         Component={Component}
                         disabled={submitting}
+                        initialState={initialDraft?.sourceKey === sourceKey ? initialDraft.sourceFormState : undefined}
                         onDraftChange={handlePluginDraftChange}
                       />
                     </PluginScopeProvider>
@@ -440,7 +557,7 @@ export function WorkspaceCreateDialog({
         </div>
 
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={handleCancel}>
+          <Button type="button" variant="outline" disabled={isRegistering} onClick={handleCancel}>
             {t('common.cancel')}
           </Button>
           <Button
@@ -460,16 +577,18 @@ function PluginWorkspaceSourceBridge({
   sourceKey,
   Component,
   disabled,
+  initialState,
   onDraftChange
 }: {
   readonly sourceKey: string
   readonly Component: ComponentType<AgentWorkspaceSourceProps>
   readonly disabled: boolean
+  readonly initialState?: unknown
   readonly onDraftChange: (sourceKey: string, draft: AgentWorkspaceSourceDraft) => void
 }) {
   const handleDraft = useCallback(
     (draft: AgentWorkspaceSourceDraft) => onDraftChange(sourceKey, draft),
     [onDraftChange, sourceKey]
   )
-  return <Component disabled={disabled} onDraftChange={handleDraft} />
+  return <Component disabled={disabled} initialState={initialState} onDraftChange={handleDraft} />
 }

@@ -5,20 +5,34 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { VCS_CLONE_PROGRESS_EVENT, type VcsCloneProgressPayload } from '../../events'
 import { GitCloneWorkspaceSource } from '../GitCloneWorkspaceSource'
 
 const mockGetReposRoot = vi.fn()
+const mockPreflightClone = vi.fn()
 const mockClone = vi.fn()
+const mockUnsubscribe = vi.fn()
+const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
 
 const mockRpcClient = {
   repo: {
     getReposRoot: (...args: unknown[]) => mockGetReposRoot(...args),
+    preflightClone: (...args: unknown[]) => mockPreflightClone(...args),
     clone: (...args: unknown[]) => mockClone(...args)
   }
 }
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePluginRpcClient: () => mockRpcClient,
+  usePluginEventSubscriber: () => (event: string, handler: (payload: unknown) => void) => {
+    const bucket = eventListeners.get(event) ?? new Set()
+    bucket.add(handler)
+    eventListeners.set(event, bucket)
+    return () => {
+      bucket.delete(handler)
+      mockUnsubscribe(event)
+    }
+  },
   usePluginTranslation: () => ({ t: (key: string) => key })
 }))
 
@@ -29,7 +43,13 @@ vi.mock('@cherrystudio/ui', () => ({
 
 describe('GitCloneWorkspaceSource', () => {
   beforeEach(() => {
+    eventListeners.clear()
     mockGetReposRoot.mockResolvedValue({ reposRoot: '/Users/jd/.cherrystudio/repos' })
+    mockPreflightClone.mockResolvedValue({
+      status: 'clone',
+      targetPath: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+      defaultName: 'cherry-studio'
+    })
     mockClone.mockResolvedValue({
       path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
       reused: false,
@@ -199,5 +219,95 @@ describe('GitCloneWorkspaceSource', () => {
     fireEvent.change(urlInput, { target: { value: 'git@git.example.com:team/app.git' } })
     fireEvent.blur(urlInput)
     expect(probedImages).toHaveLength(2)
+  })
+
+  it('supports background execution, preflight ready/clone, initialState restoration, and scoped clone progress events', async () => {
+    const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
+    render(
+      <GitCloneWorkspaceSource
+        disabled={false}
+        initialState={{ url: 'https://github.com/CherryHQ/cherry-studio.git', branch: 'main' }}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+
+    await waitFor(() => expect(mockGetReposRoot).toHaveBeenCalledOnce())
+    expect(screen.getByLabelText<HTMLInputElement>('workspace.source.git_clone.url_label').value).toBe(
+      'https://github.com/CherryHQ/cherry-studio.git'
+    )
+    expect(screen.getByLabelText<HTMLInputElement>('workspace.source.git_clone.branch_label').value).toBe('main')
+    expect(draftRef.current).toMatchObject({
+      canSubmit: true,
+      executionMode: 'background',
+      formState: { url: 'https://github.com/CherryHQ/cherry-studio.git', branch: 'main' }
+    })
+
+    // Preflight -> background when repo must be cloned
+    const bgPreflight = await draftRef.current!.preflight!(new AbortController().signal)
+    expect(bgPreflight).toEqual({ status: 'background' })
+
+    // Preflight -> ready when already cloned locally
+    mockPreflightClone.mockResolvedValueOnce({
+      status: 'ready',
+      path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+      defaultName: 'cherry-studio'
+    })
+    const readyPreflight = await draftRef.current!.preflight!(new AbortController().signal)
+    expect(readyPreflight).toEqual({
+      status: 'ready',
+      path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+      suggestedName: 'cherry-studio'
+    })
+
+    // Prepare with operationId filters events and unsubscribes on settle
+    let resolveClone!: (value: { path: string; reused: boolean; defaultName: string }) => void
+    mockClone.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveClone = resolve
+        })
+    )
+    const reported: unknown[] = []
+    const controller = new AbortController()
+    const preparePromise = draftRef.current!.prepare(controller.signal, {
+      signal: controller.signal,
+      operationId: 'op-vcs-1',
+      reportProgress: (update) => reported.push(update)
+    })
+
+    await waitFor(() => expect(resolveClone).toBeDefined())
+    const emit = (payload: VcsCloneProgressPayload) => {
+      for (const listener of eventListeners.get(VCS_CLONE_PROGRESS_EVENT) ?? []) {
+        listener(payload)
+      }
+    }
+    emit({ operationId: 'op-other', statusLine: 'ignore', percent: 10 })
+    emit({
+      operationId: 'op-vcs-1',
+      statusLine: 'Receiving objects:  40%',
+      percent: 40,
+      logLines: ['Cloning into repo...']
+    })
+
+    expect(reported).toEqual([
+      { statusLine: 'Receiving objects:  40%', percent: 40, logLines: ['Cloning into repo...'] }
+    ])
+
+    resolveClone({
+      path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+      reused: false,
+      defaultName: 'cherry-studio'
+    })
+    await expect(preparePromise).resolves.toMatchObject({
+      path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio',
+      suggestedName: 'cherry-studio'
+    })
+    expect(mockClone).toHaveBeenLastCalledWith(
+      { url: 'https://github.com/CherryHQ/cherry-studio.git', branch: 'main', operationId: 'op-vcs-1' },
+      { signal: controller.signal }
+    )
+    expect(mockUnsubscribe).toHaveBeenCalledWith(VCS_CLONE_PROGRESS_EVENT)
   })
 })

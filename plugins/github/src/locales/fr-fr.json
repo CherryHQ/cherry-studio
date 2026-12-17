@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "Privé",
   "workspace.source.github_repo.search_placeholder": "Rechercher dans vos dépôts GitHub",
-  "workspace.source.github_repo.select_required": "Sélectionnez d’abord un dépôt GitHub."
+  "workspace.source.github_repo.select_required": "Sélectionnez d’abord un dépôt GitHub.",
+  "workspace.source.github_repo.truncated_hint": "Affichage des {{count}} dépôts mis à jour le plus récemment."
 }

@@ -10,13 +10,25 @@ import {
   Terminal,
   TriangleAlert
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { usePluginRpcClient, usePluginTranslation, useWorkspace } from '@cherrystudio/plugin-sdk/ui'
+import {
+  usePluginEventSubscriber,
+  usePluginRpcClient,
+  usePluginTranslation,
+  useWorkspace
+} from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
 
+import { GITHUB_CLONE_PROGRESS_EVENT, type GitHubCloneProgressPayload } from '../events'
 import type { AccountRepoItem, GhAuthStatus, GitHubRpcContract } from '../server/rpcContract'
+
+function parseInitialNameWithOwner(initialState: unknown): string | null {
+  if (!initialState || typeof initialState !== 'object') return null
+  const value = (initialState as { readonly nameWithOwner?: unknown }).nameWithOwner
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
 
 function normalizeLocalPathForMatch(targetPath: string): string {
   return targetPath.replace(/[\\/]+$/, '').toLowerCase()
@@ -47,8 +59,9 @@ function RepoOwnerAvatar({
   return isPrivate ? <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null
 }
 
-export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWorkspaceSourceProps) {
+export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChange }: AgentWorkspaceSourceProps) {
   const client = usePluginRpcClient<GitHubRpcContract>()
+  const subscribeEvent = usePluginEventSubscriber()
   const workspaceApi = useWorkspace()
   const workspaceApiRef = useRef(workspaceApi)
   workspaceApiRef.current = workspaceApi
@@ -60,14 +73,18 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
   const [refreshing, setRefreshing] = useState(false)
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
   const [items, setItems] = useState<readonly AccountRepoItem[]>([])
+  const [hasMore, setHasMore] = useState(false)
   const [reposRoot, setReposRoot] = useState<string>('~/.cherrystudio/repos')
   const [existingWorkspacePaths, setExistingWorkspacePaths] = useState<ReadonlySet<string>>(() => new Set())
   const [searchQuery, setSearchQuery] = useState('')
-  const [selectedNameWithOwner, setSelectedNameWithOwner] = useState<string | null>(null)
+  const [selectedNameWithOwner, setSelectedNameWithOwner] = useState<string | null>(() =>
+    parseInitialNameWithOwner(initialState)
+  )
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
 
   const requestSeqRef = useRef(0)
   const activeAbortRef = useRef<AbortController | null>(null)
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
 
   const loadRepos = useCallback(
     async (force = false) => {
@@ -91,6 +108,7 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
         if (!authStatus.installed || !authStatus.authenticated) {
           setErrorMessage(null)
           setItems([])
+          setHasMore(false)
           return
         }
 
@@ -102,6 +120,7 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
 
         setErrorMessage(null)
         setItems(repoResult.items)
+        setHasMore(Boolean(repoResult.hasMore))
         setReposRoot(repoResult.reposRoot)
         setExistingWorkspacePaths(new Set(registeredWorkspaces.map((ws) => normalizeLocalPathForMatch(ws.path))))
         setSelectedNameWithOwner((prev) =>
@@ -140,10 +159,38 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
     [items, selectedNameWithOwner]
   )
 
+  const activeIndex = useMemo(() => {
+    const idx = filteredItems.findIndex((item) => item.nameWithOwner === selectedNameWithOwner)
+    return idx >= 0 ? idx : 0
+  }, [filteredItems, selectedNameWithOwner])
+
+  const handleOptionKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (filteredItems.length === 0) return
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowDown') {
+      nextIndex = Math.min(filteredItems.length - 1, index + 1)
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = Math.max(0, index - 1)
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = filteredItems.length - 1
+    }
+    if (nextIndex === null) return
+    event.preventDefault()
+    const nextItem = filteredItems[nextIndex]
+    if (!nextItem) return
+    setSelectedNameWithOwner(nextItem.nameWithOwner)
+    const nextEl = optionRefs.current[nextIndex]
+    nextEl?.focus()
+    nextEl?.scrollIntoView?.({ block: 'nearest' })
+  }
+
   useEffect(() => {
-    if (!selectedItem) {
+    if (!selectedItem || errorMessage || !auth?.installed || !auth?.authenticated) {
       onDraftChange({
         canSubmit: false,
+        executionMode: 'background',
         prepare: async () => {
           throw new Error(tRef.current('workspace.source.github_repo.select_required'))
         }
@@ -158,16 +205,53 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
       suggestedName: repo,
       ...(suggestedIcon ? { suggestedIcon } : {}),
       targetPathPreview: localPath,
-      prepare: async (signal) => {
-        const cloned = await client.repos.clone({ owner, repo }, { signal })
-        return {
-          path: cloned.path,
-          suggestedName: repo,
-          ...(suggestedIcon ? { suggestedIcon } : {})
+      executionMode: 'background',
+      formState: { nameWithOwner: selectedItem.nameWithOwner },
+      preflight: async (signal) => {
+        const result = await client.repos.preflightClone({ owner, repo }, { signal })
+        if (result.status === 'ready') {
+          return {
+            status: 'ready',
+            path: result.path,
+            suggestedName: repo,
+            ...(suggestedIcon ? { suggestedIcon } : {})
+          }
+        }
+        return { status: 'background' }
+      },
+      prepare: async (signal, context) => {
+        const operationId = context?.operationId
+        const unsubscribe =
+          operationId && context?.reportProgress
+            ? subscribeEvent<GitHubCloneProgressPayload>(GITHUB_CLONE_PROGRESS_EVENT, (payload) => {
+                if (payload.operationId !== operationId) return
+                context.reportProgress({
+                  ...(payload.statusLine !== undefined ? { statusLine: payload.statusLine } : {}),
+                  ...(payload.percent !== undefined ? { percent: payload.percent } : {}),
+                  ...(payload.logLines !== undefined ? { logLines: payload.logLines } : {})
+                })
+              })
+            : undefined
+        try {
+          const cloned = await client.repos.clone(
+            {
+              owner,
+              repo,
+              ...(operationId ? { operationId } : {})
+            },
+            { signal }
+          )
+          return {
+            path: cloned.path,
+            suggestedName: repo,
+            ...(suggestedIcon ? { suggestedIcon } : {})
+          }
+        } finally {
+          unsubscribe?.()
         }
       }
     })
-  }, [client, onDraftChange, selectedItem])
+  }, [auth?.authenticated, auth?.installed, client, errorMessage, onDraftChange, selectedItem, subscribeEvent])
 
   if (errorMessage) {
     return (
@@ -261,26 +345,38 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
 
       <ScrollArea className="h-52 rounded-lg border border-border-subtle bg-background-subtle">
         {filteredItems.length === 0 ? (
-          <div className="flex h-48 items-center justify-center px-4 text-center text-muted-foreground text-xs">
-            {searchQuery.trim()
-              ? t('workspace.source.github_repo.empty_search')
-              : t('workspace.source.github_repo.empty')}
+          <div className="flex h-48 flex-col items-center justify-center gap-1 px-4 text-center text-muted-foreground text-xs">
+            <span>
+              {searchQuery.trim()
+                ? t('workspace.source.github_repo.empty_search')
+                : t('workspace.source.github_repo.empty')}
+            </span>
+            {searchQuery.trim() && hasMore ? (
+              <span className="text-[11px]">
+                {t('workspace.source.github_repo.truncated_hint', { count: items.length })}
+              </span>
+            ) : null}
           </div>
         ) : (
           <div
             role="listbox"
             aria-label={t('workspace.source.github_repo.label')}
             className="flex flex-col gap-1 p-1.5">
-            {filteredItems.map((item) => {
+            {filteredItems.map((item, index) => {
               const selected = item.nameWithOwner === selectedNameWithOwner
               const alreadyAdded = existingWorkspacePaths.has(normalizeLocalPathForMatch(item.localPath))
               return (
                 <button
                   key={item.nameWithOwner}
+                  ref={(el) => {
+                    optionRefs.current[index] = el
+                  }}
                   type="button"
                   role="option"
                   aria-selected={selected}
+                  tabIndex={disabled ? -1 : index === activeIndex ? 0 : -1}
                   disabled={disabled}
+                  onKeyDown={(event) => handleOptionKeyDown(event, index)}
                   onClick={() => setSelectedNameWithOwner(item.nameWithOwner)}
                   className={`flex w-full cursor-pointer flex-col gap-1 rounded-md border px-2.5 py-2 text-left transition-colors ${
                     selected
@@ -336,6 +432,12 @@ export function GitHubRepoWorkspaceSource({ disabled, onDraftChange }: AgentWork
           </div>
         )}
       </ScrollArea>
+
+      {hasMore ? (
+        <p className="px-0.5 text-[11px] text-muted-foreground">
+          {t('workspace.source.github_repo.truncated_hint', { count: items.length })}
+        </p>
+      ) : null}
 
       <div className="flex items-center gap-1.5 px-0.5 text-muted-foreground text-xs">
         <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />

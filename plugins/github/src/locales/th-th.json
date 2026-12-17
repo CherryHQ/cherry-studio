@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "ส่วนตัว",
   "workspace.source.github_repo.search_placeholder": "ค้นหาคลังโค้ด GitHub ของคุณ",
-  "workspace.source.github_repo.select_required": "โปรดเลือกคลังโค้ด GitHub ก่อน"
+  "workspace.source.github_repo.select_required": "โปรดเลือกคลังโค้ด GitHub ก่อน",
+  "workspace.source.github_repo.truncated_hint": "กำลังแสดง {{count}} ที่เก็บข้อมูลที่อัปเดตล่าสุด"
 }

@@ -1,5 +1,5 @@
 import { RotateCcw, Shapes, Smile } from 'lucide-react'
-import { useState } from 'react'
+import { type KeyboardEvent, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -20,6 +20,7 @@ import { parseWorkspaceIcon, WORKSPACE_ICON_IDS } from '@shared/data/api/schemas
 import { WORKSPACE_LUCIDE_ICONS, WorkspaceIcon } from './WorkspaceIcon'
 
 type IconPickerTab = 'icons' | 'emoji'
+const ICON_GRID_COLS = 7
 
 export interface WorkspaceIconPickerProps {
   readonly value: string | null
@@ -33,6 +34,38 @@ export function WorkspaceIconPicker({ value, onChange, disabled, portalContainer
   const [open, setOpen] = useState(false)
   const parsed = parseWorkspaceIcon(value)
   const [activeTab, setActiveTab] = useState<IconPickerTab>(parsed?.kind === 'emoji' ? 'emoji' : 'icons')
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const activeIconIndex = useMemo(() => {
+    const idx = WORKSPACE_ICON_IDS.findIndex(
+      (iconId) => value === `lucide:${iconId}` || (!value && iconId === 'folder')
+    )
+    return idx >= 0 ? idx : 0
+  }, [value])
+
+  const handleRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const total = WORKSPACE_ICON_IDS.length
+    let nextIndex: number | null = null
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % total
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + total) % total
+    } else if (event.key === 'ArrowDown') {
+      nextIndex = (index + ICON_GRID_COLS) % total
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = (index - ICON_GRID_COLS + total) % total
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = total - 1
+    }
+    if (nextIndex === null) return
+    event.preventDefault()
+    const nextId = WORKSPACE_ICON_IDS[nextIndex]
+    if (!nextId) return
+    onChange(nextId === 'folder' ? null : `lucide:${nextId}`)
+    buttonRefs.current[nextIndex]?.focus()
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -94,17 +127,22 @@ export function WorkspaceIconPicker({ value, onChange, disabled, portalContainer
               role="radiogroup"
               aria-label={t('agent.workspace.create.icon_tab_icons')}
               className="grid grid-cols-7 gap-1.5">
-              {WORKSPACE_ICON_IDS.map((iconId) => {
+              {WORKSPACE_ICON_IDS.map((iconId, index) => {
                 const IconComponent = WORKSPACE_LUCIDE_ICONS[iconId]
                 const iconValue = `lucide:${iconId}`
                 const selected = value === iconValue || (!value && iconId === 'folder')
                 return (
                   <button
                     key={iconId}
+                    ref={(el) => {
+                      buttonRefs.current[index] = el
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={selected}
                     aria-label={iconId}
+                    tabIndex={disabled ? -1 : index === activeIconIndex ? 0 : -1}
+                    onKeyDown={(event) => handleRadioKeyDown(event, index)}
                     onClick={() => {
                       onChange(iconId === 'folder' ? null : iconValue)
                       setOpen(false)

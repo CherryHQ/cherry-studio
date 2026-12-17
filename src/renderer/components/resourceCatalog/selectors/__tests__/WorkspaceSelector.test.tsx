@@ -5,6 +5,7 @@ import type * as ReactI18next from 'react-i18next'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import type { AgentWorkspaceSourceDraft, AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
 
@@ -44,6 +45,7 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 vi.mock('@renderer/data/hooks/useDataApi', async () => ({
+  invalidateDataApiCache: invalidateCacheMock,
   useDataChange: (await import('@renderer/data/hooks/useDataChange')).useDataChange,
   useInvalidateCache: () => invalidateCacheMock,
   useMutation: useMutationMock,
@@ -104,11 +106,33 @@ vi.mock('react-i18next', async (importOriginal) => {
           'agent.workspace.create.name_placeholder': 'Enter project name',
           'agent.workspace.create.source.local_folder': 'Local folder',
           'agent.workspace.create.submit': 'Create project',
+          'agent.workspace.create.task.copy_logs': 'Copy logs',
+          'agent.workspace.create.task.created': `Created ${options && 'name' in options ? String((options as { name?: string }).name) : ''}`,
+          'agent.workspace.create.task.creating': `Creating ${options && 'name' in options ? String((options as { name?: string }).name) : ''}`,
+          'agent.workspace.create.task.error.auth': 'Authentication failed',
+          'agent.workspace.create.task.error.branch_not_found': 'Branch not found',
+          'agent.workspace.create.task.error.conflict': 'Directory conflict',
+          'agent.workspace.create.task.error.disk': 'Disk full',
+          'agent.workspace.create.task.error.network': 'Network error',
+          'agent.workspace.create.task.error.timeout': 'Timed out',
+          'agent.workspace.create.task.error.unavailable': 'Tool unavailable',
+          'agent.workspace.create.task.error.unknown': 'Failed to prepare repository',
+          'agent.workspace.create.task.failed': `Failed to create ${options && 'name' in options ? String((options as { name?: string }).name) : ''}`,
+          'agent.workspace.create.task.logs': 'Logs',
+          'agent.workspace.create.task.logs_empty': 'No log output yet.',
+          'agent.workspace.create.task.registering': 'Finishing project setup…',
+          'agent.workspace.create.task.section_in_progress': 'In progress',
+          'agent.workspace.create.task.starting': 'Preparing repository…',
+          'agent.workspace.create.task.switch_to': 'Switch',
           'agent.workspace.create.title': 'Create project',
           'code.select_folder': 'Select folder',
           'common.cancel': 'Cancel',
+          'common.close': 'Close',
+          'common.copied': 'Copied',
+          'common.copy': 'Copy',
           'common.delete': 'Delete',
           'common.delete_success': 'Deleted',
+          'common.edit': 'Edit',
           'common.retry': 'Retry',
           'common.unnamed': 'Unnamed'
         }
@@ -119,7 +143,9 @@ vi.mock('react-i18next', async (importOriginal) => {
 })
 
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { workspaceCreationTaskService } from '@renderer/services/WorkspaceCreationTaskService'
 
+import { WorkspaceCreationTaskDock } from '../../WorkspaceCreationTaskDock'
 import { WorkspaceSelector } from '../../WorkspaceSelector'
 
 const WORKSPACES = [
@@ -294,6 +320,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  workspaceCreationTaskService.reset()
   cleanup()
   MockUseDataApiUtils.resetMocks()
   vi.clearAllMocks()
@@ -822,5 +849,377 @@ describe('WorkspaceSelector', () => {
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalledOnce())
     expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('keeps preflight failures inline and completes immediately when preflight returns ready', async () => {
+    const user = userEvent.setup()
+    let rejectPreflight = true
+
+    const MockBackgroundSource = ({ onDraftChange }: AgentWorkspaceSourceProps) => (
+      <button
+        type="button"
+        onClick={() =>
+          onDraftChange({
+            canSubmit: true,
+            suggestedName: 'ready-repo',
+            executionMode: 'background',
+            preflight: async () => {
+              if (rejectPreflight) {
+                throw new Error('Target directory already exists')
+              }
+              return {
+                status: 'ready',
+                path: '/Users/jd/.cherrystudio/repos/org/ready-repo',
+                suggestedName: 'ready-repo'
+              }
+            },
+            prepare: vi.fn()
+          })
+        }>
+        Select ready repo
+      </button>
+    )
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'test.bg-preflight-plugin',
+        setup(api) {
+          api.contribute(agentWorkspaceSourceSlot, {
+            id: 'bg-preflight',
+            labelKey: 'bg.preflight.label',
+            order: 5,
+            component: MockBackgroundSource
+          })
+        }
+      })
+    )
+
+    try {
+      const onChange = vi.fn()
+      render(
+        <>
+          <WorkspaceSelector trigger={<button type="button">Open</button>} value={null} onChange={onChange} />
+          <WorkspaceCreationTaskDock />
+        </>
+      )
+      openPopover()
+
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /bg-preflight/ }))
+      await user.click(screen.getByRole('button', { name: 'Select ready repo' }))
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+      expect(await screen.findByRole('alert')).toHaveTextContent('Target directory already exists')
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(workspaceCreationTaskService.getSnapshot().tasks).toHaveLength(0)
+
+      rejectPreflight = false
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+      await waitFor(() =>
+        expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+          path: '/Users/jd/.cherrystudio/repos/org/ready-repo',
+          name: 'ready-repo',
+          icon: null
+        })
+      )
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(onChange).toHaveBeenCalledWith('workspace-created')
+      expect(workspaceCreationTaskService.getSnapshot().tasks).toHaveLength(0)
+    } finally {
+      disposable.dispose()
+    }
+  })
+
+  it('closes dialog immediately for background clone, streams dock/selector progress & logs, cancels, retries, and restores edit drafts', async () => {
+    const user = userEvent.setup()
+    const writeTextMock = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+
+    type PendingPrepare = {
+      signal: AbortSignal
+      reportProgress?: NonNullable<Parameters<AgentWorkspaceSourceDraft['prepare']>[1]>['reportProgress']
+      resolve: (value: { path: string; suggestedName?: string }) => void
+      reject: (err: unknown) => void
+    }
+    const prepares: PendingPrepare[] = []
+
+    const MockAsyncSource = ({ initialState, onDraftChange }: AgentWorkspaceSourceProps) => {
+      const initialBranch =
+        initialState && typeof initialState === 'object' && 'branch' in initialState
+          ? String((initialState as { branch?: unknown }).branch ?? '')
+          : 'initial-branch'
+      return (
+        <div>
+          <span data-testid="restored-branch">{initialBranch}</span>
+          <button
+            type="button"
+            onClick={() =>
+              onDraftChange({
+                canSubmit: true,
+                suggestedName: 'async-repo',
+                targetPathPreview: '/Users/jd/.cherrystudio/repos/org/async-repo',
+                executionMode: 'background',
+                formState: { branch: 'feat/custom-branch' },
+                preflight: async () => ({ status: 'background' }),
+                prepare: (signal, ctx) =>
+                  new Promise((resolve, reject) => {
+                    prepares.push({
+                      signal,
+                      reportProgress: ctx?.reportProgress,
+                      resolve,
+                      reject
+                    })
+                  })
+              })
+            }>
+            Configure async repo
+          </button>
+        </div>
+      )
+    }
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'test.bg-async-plugin',
+        setup(api) {
+          api.contribute(agentWorkspaceSourceSlot, {
+            id: 'bg-async',
+            labelKey: 'bg.async.label',
+            order: 5,
+            component: MockAsyncSource
+          })
+        }
+      })
+    )
+
+    try {
+      const onChange = vi.fn()
+      render(
+        <>
+          <WorkspaceSelector trigger={<button type="button">Open</button>} value={null} onChange={onChange} />
+          <WorkspaceCreationTaskDock />
+        </>
+      )
+
+      // 1. Submit background source -> modal closes right away and dock appears with progress & logs.
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /bg-async/ }))
+      await user.click(screen.getByRole('button', { name: 'Configure async repo' }))
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      expect(await screen.findByText('Creating async-repo')).toBeInTheDocument()
+      expect(prepares).toHaveLength(1)
+
+      act(() => {
+        prepares[0].reportProgress?.({
+          statusLine: 'Receiving objects:  60%',
+          percent: 60,
+          logLines: ['Cloning into async-repo...']
+        })
+      })
+      expect(screen.getByText('60%')).toBeInTheDocument()
+
+      // Expand logs in dock & copy
+      await user.click(screen.getByRole('button', { name: /Logs async-repo/i }))
+      expect(screen.getByRole('log')).toHaveTextContent('Cloning into async-repo...')
+      await user.click(screen.getByRole('button', { name: 'Copy logs' }))
+      await waitFor(() =>
+        expect(writeTextMock).toHaveBeenCalledWith(expect.stringContaining('Cloning into async-repo...'))
+      )
+
+      // Selector also displays the in-progress task section
+      openPopover()
+      expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('In progress')
+      expect(screen.getByTestId('workspace-selector-tasks')).toHaveTextContent('async-repo')
+
+      // Fail first attempt -> Retry -> Fail second attempt -> Edit -> Reopen pre-filled dialog -> Complete!
+      act(() => {
+        prepares[0].reject(new Error('fatal: Could not resolve host: github.com'))
+      })
+      expect(await screen.findByText('Failed to create async-repo')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Retry' }))
+      await waitFor(() => expect(prepares).toHaveLength(2))
+
+      act(() => {
+        prepares[1].reject(new Error('fatal: Remote branch feat/missing not found'))
+      })
+      expect(await screen.findByText('Branch not found')).toBeInTheDocument()
+
+      // Click Edit -> opens Create Project dialog prefilled with saved formState and replaces failed task on resubmit
+      await user.click(screen.getByRole('button', { name: 'Edit' }))
+      const editDialog = await screen.findByRole('dialog')
+      expect(editDialog).toHaveTextContent('feat/custom-branch')
+      await user.click(screen.getByRole('button', { name: 'Configure async repo' }))
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+      await waitFor(() => expect(prepares).toHaveLength(3))
+      act(() => {
+        prepares[2].resolve({
+          path: '/Users/jd/.cherrystudio/repos/org/async-repo',
+          suggestedName: 'async-repo'
+        })
+      })
+
+      await waitFor(() =>
+        expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.register', {
+          path: '/Users/jd/.cherrystudio/repos/org/async-repo',
+          name: 'async-repo',
+          icon: null
+        })
+      )
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('workspace-created'))
+
+      // Cancel test on a fresh task removes without error
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /bg-async/ }))
+      await user.click(screen.getByRole('button', { name: 'Configure async repo' }))
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() => expect(prepares).toHaveLength(4))
+      await user.click(screen.getByRole('button', { name: 'Cancel async-repo' }))
+      expect(prepares[3].signal.aborted).toBe(true)
+      expect(screen.queryByText('Creating async-repo')).not.toBeInTheDocument()
+    } finally {
+      disposable.dispose()
+      writeTextMock.mockRestore()
+    }
+  })
+
+  it('preserves existing workspace icons on auto-suggestion, PATCHes explicit folder resets, disables Cancel during registration, keeps POSIX backslashes, and supports radiogroup arrows', async () => {
+    const user = userEvent.setup()
+
+    const AvatarReuseSource = ({ onDraftChange }: AgentWorkspaceSourceProps) => (
+      <button
+        type="button"
+        onClick={() =>
+          onDraftChange({
+            canSubmit: true,
+            suggestedName: 'existing-repo',
+            suggestedIcon: 'url:https://github.com/octocat.png?size=64',
+            prepare: async () => ({
+              path: '/Users/jd/.cherrystudio/repos/octocat/existing-repo',
+              suggestedName: 'existing-repo',
+              suggestedIcon: 'url:https://github.com/octocat.png?size=64'
+            })
+          })
+        }>
+        Select existing repo
+      </button>
+    )
+
+    const disposable = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'test.avatar-reuse-plugin',
+        setup(api) {
+          api.contribute(agentWorkspaceSourceSlot, {
+            id: 'avatar-reuse',
+            labelKey: 'avatar.reuse.label',
+            order: 5,
+            component: AvatarReuseSource
+          })
+        }
+      })
+    )
+
+    try {
+      const onChange = vi.fn()
+      render(<WorkspaceSelector trigger={<button type="button">Open</button>} value={null} onChange={onChange} />)
+
+      // 1. Existing workspace keeps saved `lucide:rocket` when plugin suggests an avatar without manual icon edit.
+      createWorkspaceMock.mockResolvedValueOnce({
+        ...CREATED_WORKSPACE,
+        id: 'ws-saved-icon',
+        name: 'existing-repo',
+        icon: 'lucide:rocket'
+      })
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /avatar-reuse/ }))
+      await user.click(screen.getByRole('button', { name: 'Select existing repo' }))
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('ws-saved-icon'))
+      expect(updateWorkspaceMock).not.toHaveBeenCalled()
+      expect(invalidateCacheMock).toHaveBeenCalledWith('/agent-sessions/*')
+
+      // 2. Explicit reset to default folder icon PATCHes `{ icon: null }`.
+      createWorkspaceMock.mockResolvedValueOnce({
+        ...CREATED_WORKSPACE,
+        id: 'ws-reset-icon',
+        name: 'existing-repo',
+        icon: 'lucide:rocket'
+      })
+      updateWorkspaceMock.mockResolvedValueOnce({
+        ...CREATED_WORKSPACE,
+        id: 'ws-reset-icon',
+        name: 'existing-repo',
+        icon: null
+      })
+
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('tab', { name: /avatar-reuse/ }))
+      await user.click(screen.getByRole('button', { name: 'Select existing repo' }))
+
+      // Test composite keyboard navigation in WorkspaceIconPicker radiogroup then reset via folder radio.
+      await user.click(screen.getByRole('button', { name: 'Choose project icon' }))
+      const rocketRadio = await screen.findByRole('radio', { name: 'rocket' })
+      const folderRadio = screen.getByRole('radio', { name: 'folder' })
+      expect(folderRadio).toHaveAttribute('tabindex', '0')
+      expect(rocketRadio).toHaveAttribute('tabindex', '-1')
+      folderRadio.focus()
+      fireEvent.keyDown(folderRadio, { key: 'ArrowRight' })
+      const codeRadio = screen.getByRole('radio', { name: 'code' })
+      expect(codeRadio).toHaveAttribute('aria-checked', 'true')
+      expect(codeRadio).toHaveAttribute('tabindex', '0')
+      expect(document.activeElement).toBe(codeRadio)
+
+      await user.click(folderRadio)
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+      await waitFor(() =>
+        expect(updateWorkspaceMock).toHaveBeenCalledWith({
+          params: { workspaceId: 'ws-reset-icon' },
+          body: { icon: null }
+        })
+      )
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('ws-reset-icon'))
+
+      // 3. POSIX folder containing `\` keeps its full basename and Cancel is disabled once registration starts.
+      let resolveRegister!: (value: typeof CREATED_WORKSPACE & { icon: string | null }) => void
+      createWorkspaceMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveRegister = resolve
+          })
+      )
+      selectFolderMock.mockResolvedValue('/Users/jd/team\\repo')
+      openPopover()
+      await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+      await user.click(await screen.findByRole('button', { name: 'Select folder' }))
+      expect(screen.getByLabelText('Project name')).toHaveValue('team\\repo')
+
+      await user.click(screen.getByRole('button', { name: 'Create project' }))
+      await waitFor(() => expect(resolveRegister).toBeDefined())
+      const cancelBtn = screen.getByRole('button', { name: 'Cancel' })
+      expect(cancelBtn).toBeDisabled()
+      fireEvent.keyDown(cancelBtn, { key: 'Escape' })
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+      resolveRegister({
+        ...CREATED_WORKSPACE,
+        id: 'ws-posix-backslash',
+        name: 'team\\repo',
+        path: '/Users/jd/team\\repo',
+        icon: null
+      })
+      await waitFor(() => expect(onChange).toHaveBeenCalledWith('ws-posix-backslash'))
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    } finally {
+      disposable.dispose()
+    }
   })
 })

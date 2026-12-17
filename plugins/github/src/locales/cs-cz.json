@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "Soukromý",
   "workspace.source.github_repo.search_placeholder": "Hledat vaše repozitáře GitHub",
-  "workspace.source.github_repo.select_required": "Nejprve vyberte repozitář GitHub."
+  "workspace.source.github_repo.select_required": "Nejprve vyberte repozitář GitHub.",
+  "workspace.source.github_repo.truncated_hint": "Zobrazuje se {{count}} naposledy aktualizovaných repozitářů."
 }

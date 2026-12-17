@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "私有",
   "workspace.source.github_repo.search_placeholder": "搜索当前账号下的 GitHub 仓库",
-  "workspace.source.github_repo.select_required": "请先选择一个 GitHub 仓库。"
+  "workspace.source.github_repo.select_required": "请先选择一个 GitHub 仓库。",
+  "workspace.source.github_repo.truncated_hint": "当前显示最近更新的 {{count}} 个仓库。"
 }

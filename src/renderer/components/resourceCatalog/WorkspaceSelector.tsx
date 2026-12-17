@@ -1,8 +1,8 @@
-import { CircleSlash, FolderPlus, Trash2 } from 'lucide-react'
+import { CircleSlash, FolderPlus, Loader2, Pencil, RotateCcw, Terminal, Trash2, TriangleAlert, X } from 'lucide-react'
 import { lazy, type ReactElement, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EmptyState, ScrollArea } from '@cherrystudio/ui'
+import { Button, EmptyState, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { ModelSelectorRow, ModelSelectorRowActionButton } from '@renderer/components/ModelSelector'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import {
@@ -13,6 +13,11 @@ import {
 } from '@renderer/components/SelectorShell'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
+import {
+  useWorkspaceCreationTasks,
+  workspaceCreationTaskService,
+  type WorkspaceCreationTaskView
+} from '@renderer/services/WorkspaceCreationTaskService'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 
 const DEFAULT_MIN_LIST_HEIGHT = 144
@@ -54,6 +59,13 @@ function workspaceMatchesSearch(workspace: AgentWorkspaceEntity, searchValue: st
   return workspace.name.toLowerCase().includes(query) || workspace.path.toLowerCase().includes(query)
 }
 
+function taskMatchesSearch(task: WorkspaceCreationTaskView, searchValue: string) {
+  const query = searchValue.trim().toLowerCase()
+  if (!query) return true
+
+  return task.name.toLowerCase().includes(query) || (task.targetPathPreview?.toLowerCase().includes(query) ?? false)
+}
+
 export function WorkspaceSelector({
   trigger,
   open: openProp,
@@ -78,8 +90,22 @@ export function WorkspaceSelector({
   const listboxId = useId()
   const listRef = useRef<HTMLDivElement>(null)
 
+  const allTasks = useWorkspaceCreationTasks()
   const { data: workspaces, isLoading, refetch } = useQuery('/agent-workspaces')
   useDataChange('/agent-workspaces', () => void refetch())
+
+  const selectedId = value ?? null
+  const mountedRef = useRef(true)
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const launchSelectedIdRef = useRef<string | null>(selectedId)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const handleOpenChange = useCallback(
     (nextOpen: boolean) => {
@@ -106,7 +132,13 @@ export function WorkspaceSelector({
     [searchValue, workspaces]
   )
 
-  const selectedId = value ?? null
+  const activeTasks = useMemo(
+    () =>
+      allTasks.filter(
+        (task) => (task.status === 'running' || task.status === 'failed') && taskMatchesSearch(task, searchValue)
+      ),
+    [allTasks, searchValue]
+  )
 
   useEffect(() => {
     if (!open || selectedId === null || !filteredWorkspaces.some((workspace) => workspace.id === selectedId)) {
@@ -131,6 +163,7 @@ export function WorkspaceSelector({
   )
 
   const handleOpenCreateDialog = useCallback(() => {
+    launchSelectedIdRef.current = selectedIdRef.current
     handleOpenChange(false)
     setCreateDialogOpen(true)
   }, [handleOpenChange])
@@ -140,6 +173,11 @@ export function WorkspaceSelector({
       await onChange(workspace.id)
     },
     [onChange]
+  )
+
+  const shouldAutoSelectCreated = useCallback(
+    () => mountedRef.current && selectedIdRef.current === launchSelectedIdRef.current,
+    []
   )
 
   const handleRequestDeleteWorkspace = useCallback(
@@ -158,6 +196,99 @@ export function WorkspaceSelector({
     },
     [onChange, selectedId, shouldClearSelectionOnDelete]
   )
+
+  const renderTaskRow = (task: WorkspaceCreationTaskView) => {
+    const isRunning = task.status === 'running'
+    const subtitle = isRunning
+      ? `${task.statusLine || t('agent.workspace.create.task.starting')}${task.percent !== undefined ? ` (${task.percent}%)` : ''}`
+      : t(task.errorMessageKey ?? 'agent.workspace.create.task.error.unknown')
+
+    return (
+      <div
+        key={task.id}
+        data-testid={`workspace-selector-task-${task.id}`}
+        className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs hover:bg-muted/50">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <WorkspaceIcon icon={task.icon} size={16} className="text-muted-foreground" />
+          {isRunning ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
+          ) : (
+            <TriangleAlert className="size-3.5 shrink-0 text-error" aria-hidden="true" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="truncate font-medium text-foreground">{task.name}</div>
+            <div
+              className={isRunning ? 'truncate text-[11px] text-muted-foreground' : 'truncate text-[11px] text-error'}>
+              {subtitle}
+            </div>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-0.5">
+          {!isRunning ? (
+            <>
+              <Tooltip content={t('common.retry')}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`${t('common.retry')} ${task.name}`}
+                  onClick={() => workspaceCreationTaskService.retryTask(task.id)}
+                  className="size-6 text-muted-foreground hover:text-foreground">
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                </Button>
+              </Tooltip>
+              <Tooltip content={t('common.edit')}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`${t('common.edit')} ${task.name}`}
+                  onClick={() => {
+                    handleOpenChange(false)
+                    workspaceCreationTaskService.requestEditTask(task.id)
+                  }}
+                  className="size-6 text-muted-foreground hover:text-foreground">
+                  <Pencil className="size-3.5" aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            </>
+          ) : null}
+          <Tooltip content={t('agent.workspace.create.task.logs')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${t('agent.workspace.create.task.logs')} ${task.name}`}
+              onClick={() => {
+                workspaceCreationTaskService.focusTask(task.id)
+                handleOpenChange(false)
+              }}
+              className="size-6 text-muted-foreground hover:text-foreground">
+              <Terminal className="size-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+          <Tooltip content={isRunning ? t('common.cancel') : t('common.close')}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              disabled={isRunning && task.phase === 'registering'}
+              aria-label={`${isRunning ? t('common.cancel') : t('common.close')} ${task.name}`}
+              onClick={() => {
+                if (isRunning) {
+                  workspaceCreationTaskService.cancelTask(task.id)
+                } else {
+                  workspaceCreationTaskService.dismissTask(task.id)
+                }
+              }}
+              className="size-6 text-muted-foreground hover:text-foreground">
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
+          </Tooltip>
+        </div>
+      </div>
+    )
+  }
 
   const renderWorkspaceRow = (workspace: AgentWorkspaceEntity) => {
     const selected = workspace.id === selectedId
@@ -190,14 +321,30 @@ export function WorkspaceSelector({
     )
   }
 
-  const workspaceListContent = isLoading ? null : filteredWorkspaces.length === 0 ? (
-    <EmptyState
-      compact
-      description={t('agent.session.workspace_selector.empty_text')}
-      className="min-h-full px-3 py-4"
-    />
-  ) : (
-    filteredWorkspaces.map(renderWorkspaceRow)
+  const workspaceListContent = (
+    <>
+      {activeTasks.length > 0 ? (
+        <div
+          data-testid="workspace-selector-tasks"
+          className={filteredWorkspaces.length > 0 ? 'mb-1.5 border-b border-border-subtle pb-1.5' : ''}>
+          <div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+            {t('agent.workspace.create.task.section_in_progress')}
+          </div>
+          {activeTasks.map(renderTaskRow)}
+        </div>
+      ) : null}
+      {isLoading ? null : filteredWorkspaces.length === 0 ? (
+        activeTasks.length === 0 ? (
+          <EmptyState
+            compact
+            description={t('agent.session.workspace_selector.empty_text')}
+            className="min-h-full px-3 py-4"
+          />
+        ) : null
+      ) : (
+        filteredWorkspaces.map(renderWorkspaceRow)
+      )}
+    </>
   )
 
   return (
@@ -261,6 +408,7 @@ export function WorkspaceSelector({
             open={createDialogOpen}
             onOpenChange={setCreateDialogOpen}
             onCreated={handleWorkspaceCreated}
+            shouldAutoSelectCreated={shouldAutoSelectCreated}
           />
         </Suspense>
       ) : null}

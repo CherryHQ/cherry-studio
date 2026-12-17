@@ -459,7 +459,8 @@ export const AccountRepoListSchema = z.object({
   viewerLogin: z.string().nullable(),
   host: z.string(),
   reposRoot: z.string(),
-  items: z.array(AccountRepoItemSchema)
+  items: z.array(AccountRepoItemSchema),
+  hasMore: z.boolean().optional()
 })
 export type AccountRepoList = z.infer<typeof AccountRepoListSchema>
 
@@ -883,7 +884,7 @@ export const githubRpcContract = {
         })
       ),
     cloneRepo: oc
-      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1) }))
+      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1), operationId: z.string().min(1).optional() }))
       .output(z.object({ path: z.string(), reused: z.boolean() }))
   },
   repos: {
@@ -896,8 +897,16 @@ export const githubRpcContract = {
         })
       )
       .output(AccountRepoListSchema),
-    clone: oc
+    preflightClone: oc
       .input(z.object({ owner: z.string().min(1), repo: z.string().min(1) }))
+      .output(
+        z.discriminatedUnion('status', [
+          z.object({ status: z.literal('ready'), path: z.string() }),
+          z.object({ status: z.literal('clone'), targetPath: z.string() })
+        ])
+      ),
+    clone: oc
+      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1), operationId: z.string().min(1).optional() }))
       .output(z.object({ path: z.string(), reused: z.boolean() }))
   },
   issues: {

@@ -1,9 +1,11 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { existsSync, mkdirSync } from 'node:fs'
+import { mkdir, mkdtemp, open, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { describe, expect, it, vi } from 'vitest'
 
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
@@ -3228,7 +3230,12 @@ describe('review workflow mutations', () => {
       return null
     })
 
-    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'repo' && args[1] === 'clone' && args[3]) {
+        mkdirSync(args[3], { recursive: true })
+      }
+      return { stdout: '' }
+    })
     const tmpDataDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-test-'))
     try {
       const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, dataDir: tmpDataDir })
@@ -3247,11 +3254,12 @@ describe('review workflow mutations', () => {
 
       const cloned = await adapter.cloneRepo('1lck', 'Lithe-IDEA')
       expect(cloned).toEqual({ path: path.join(tmpDataDir, 'repos', '1lck', 'Lithe-IDEA'), reused: false })
+      expect(existsSync(cloned.path)).toBe(true)
       expect(calls).toContainEqual([
         'repo',
         'clone',
         '1lck/Lithe-IDEA',
-        path.join(tmpDataDir, 'repos', '1lck', 'Lithe-IDEA')
+        expect.stringContaining(`${path.sep}.cherry-clone-`)
       ])
     } finally {
       await rm(tmpDataDir, { recursive: true, force: true })
@@ -3261,7 +3269,12 @@ describe('review workflow mutations', () => {
   it('clones into reposDir when provided instead of dataDir/repos', async () => {
     const { provider } = createMockVcs()
     vi.mocked(provider.detectRepository).mockResolvedValue(null)
-    const { runner, calls } = createMockGh(() => ({ stdout: '' }))
+    const { runner, calls } = createMockGh((args) => {
+      if (args[0] === 'repo' && args[1] === 'clone' && args[3]) {
+        mkdirSync(args[3], { recursive: true })
+      }
+      return { stdout: '' }
+    })
     const tmpDataDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-data-'))
     const tmpReposDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-repos-'))
     try {
@@ -3272,11 +3285,12 @@ describe('review workflow mutations', () => {
       })
       const cloned = await adapter.cloneRepo('CherryHQ', 'cherry-studio')
       expect(cloned).toEqual({ path: path.join(tmpReposDir, 'CherryHQ', 'cherry-studio'), reused: false })
+      expect(existsSync(cloned.path)).toBe(true)
       expect(calls).toContainEqual([
         'repo',
         'clone',
         'CherryHQ/cherry-studio',
-        path.join(tmpReposDir, 'CherryHQ', 'cherry-studio')
+        expect.stringContaining(`${path.sep}.cherry-clone-`)
       ])
     } finally {
       await rm(tmpDataDir, { recursive: true, force: true })
@@ -4190,6 +4204,197 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       const list = await adapter.listAccountRepos({})
       expect(list.host).toBe('git.corp.example')
       expect(list.items[0]?.localPath).toBe(path.join(reposDir, 'git.corp.example', 'corp', 'platform'))
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('preflights clones, streams -- --progress updates, and cleans partial dirs on abort or timeout without touching reused dirs', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-stream-clone-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { provider } = createMockVcs()
+      vi.mocked(provider.detectRepository).mockResolvedValue(null)
+      const baseMock = createMockGh(() => ({ stdout: '' }))
+      const runner: GhCliRunner = {
+        ...baseMock.runner,
+        runGhStreaming: vi.fn(async (args, opts) => {
+          const target = args[3]
+          await mkdir(target, { recursive: true })
+          await writeFile(path.join(target, 'partial.tmp'), 'partial')
+          opts?.onStderrChunk?.('Cloning into partial...\nReceiving objects:  50%\rReceiving objects: 100%, done.\n')
+          return { stdout: '', stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir
+      })
+
+      expect(await adapter.preflightCloneRepo('octocat', 'demo')).toEqual({
+        status: 'clone',
+        targetPath: path.join(reposDir, 'octocat', 'demo')
+      })
+
+      const updates: unknown[] = []
+      const res = await adapter.cloneRepo('octocat', 'demo', undefined, {
+        onProgress: (update) => updates.push(update)
+      })
+      expect(res).toEqual({ path: path.join(reposDir, 'octocat', 'demo'), reused: false })
+      expect(existsSync(res.path)).toBe(true)
+      expect((await readdir(path.join(reposDir, 'octocat'))).some((n) => n.startsWith('.cherry-clone'))).toBe(false)
+      expect(runner.runGhStreaming).toHaveBeenCalledWith(
+        ['repo', 'clone', 'octocat/demo', expect.stringContaining(`${path.sep}.cherry-clone-`), '--', '--progress'],
+        expect.objectContaining({ stallTimeoutMs: 90_000 })
+      )
+      expect(updates.length).toBeGreaterThanOrEqual(2)
+
+      // Matched existing workspace returns ready in preflight and never deletes on abort.
+      vi.mocked(provider.detectRepository).mockResolvedValue({
+        root: path.join(reposDir, 'octocat', 'demo'),
+        commonDir: path.join(reposDir, 'octocat', 'demo', '.git'),
+        isLinkedWorktree: false,
+        remotes: [{ name: 'origin', url: 'https://github.com/octocat/demo.git' }]
+      })
+      expect(await adapter.preflightCloneRepo('octocat', 'demo')).toEqual({
+        status: 'ready',
+        path: path.join(reposDir, 'octocat', 'demo')
+      })
+
+      const abortBeforePreflight = new AbortController()
+      abortBeforePreflight.abort()
+      await expect(adapter.cloneRepo('octocat', 'demo', abortBeforePreflight.signal)).rejects.toMatchObject({
+        code: PluginErrorCode.CANCELLED
+      })
+      expect(existsSync(path.join(reposDir, 'octocat', 'demo'))).toBe(true)
+
+      // Failing or timing-out clone cleans up its staging dir only and propagates error code.
+      vi.mocked(provider.detectRepository).mockResolvedValue(null)
+      const failRunner: GhCliRunner = {
+        ...baseMock.runner,
+        runGhStreaming: vi.fn(async (args) => {
+          await mkdir(args[3], { recursive: true })
+          throw new CliCommandError('gh', args, null, '', 'timed out waiting', { timedOut: true })
+        })
+      }
+      const failAdapter = createGhCliGitHubAdapter(failRunner, {
+        getVcsProvider: () => provider,
+        reposDir
+      })
+      await expect(failAdapter.cloneRepo('octocat', 'timed-out')).rejects.toMatchObject({
+        code: PluginErrorCode.TIMEOUT
+      })
+      expect(existsSync(path.join(reposDir, 'octocat', 'timed-out'))).toBe(false)
+      expect((await readdir(path.join(reposDir, 'octocat'))).some((n) => n.startsWith('.cherry-clone'))).toBe(false)
+
+      // Conflicting unrelated folder rejects preflight without deletion.
+      const conflictDir = path.join(reposDir, 'octocat', 'occupied')
+      await mkdir(conflictDir, { recursive: true })
+      await expect(failAdapter.preflightCloneRepo('octocat', 'occupied')).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+      expect(existsSync(conflictDir)).toBe(true)
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('matches insteadOf configuredUrl, enforces canonical checkout root & symlink safety, respects clone locks, and exposes hasMore pagination', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-clone-hardening-'))
+    const reposDir = path.join(tempDir, 'repos')
+    const outsideDir = path.join(tempDir, 'outside')
+    try {
+      await mkdir(reposDir, { recursive: true })
+      await mkdir(outsideDir, { recursive: true })
+      await writeFile(path.join(outsideDir, 'keep.txt'), 'safe\n')
+
+      const { provider } = createMockVcs()
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: 'octocat',
+                  repositories: {
+                    pageInfo: { hasNextPage: true },
+                    nodes: [
+                      {
+                        name: 'demo',
+                        nameWithOwner: 'octocat/demo',
+                        description: null,
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: 'https://github.com/octocat/demo',
+                        owner: { login: 'octocat', avatarUrl: null },
+                        defaultBranchRef: { name: 'main' }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+      const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, reposDir })
+
+      // 1. hasMore pagination flag propagates from GraphQL pageInfo.
+      const list = await adapter.listAccountRepos({ limit: 1 })
+      expect(list.hasMore).toBe(true)
+
+      // 2. configuredUrl allows reuse when insteadOf rewrites remote.url.
+      const mirrorDir = path.join(reposDir, 'octocat', 'demo')
+      await mkdir(mirrorDir, { recursive: true })
+      vi.mocked(provider.detectRepository).mockResolvedValueOnce({
+        root: mirrorDir,
+        commonDir: path.join(mirrorDir, '.git'),
+        isLinkedWorktree: false,
+        remotes: [
+          {
+            name: 'origin',
+            url: '/local/mirror/demo.git',
+            configuredUrl: 'https://github.com/octocat/demo.git'
+          }
+        ]
+      })
+      expect(await adapter.preflightCloneRepo('octocat', 'demo')).toEqual({ status: 'ready', path: mirrorDir })
+
+      // 3. Subdirectory inside an enclosing Git repo is rejected as CONFLICT instead of reused.
+      vi.mocked(provider.detectRepository).mockResolvedValueOnce({
+        root: path.join(reposDir, 'octocat'),
+        commonDir: path.join(reposDir, 'octocat', '.git'),
+        isLinkedWorktree: false,
+        remotes: [{ name: 'origin', url: 'https://github.com/octocat/demo.git' }]
+      })
+      await expect(adapter.preflightCloneRepo('octocat', 'demo')).rejects.toMatchObject({
+        code: PluginErrorCode.CONFLICT
+      })
+
+      // 4. Symlinked owner dir inside reposDir is rejected cleanly without touching outsideDir.
+      await symlink(outsideDir, path.join(reposDir, 'symlink-org'))
+      await expect(adapter.cloneRepo('symlink-org', 'secret')).rejects.toMatchObject({
+        code: PluginErrorCode.INVALID_ARGUMENT
+      })
+      expect(existsSync(path.join(outsideDir, 'keep.txt'))).toBe(true)
+      expect(existsSync(path.join(outsideDir, 'secret'))).toBe(false)
+
+      // 5. Cross-writer .cherry-clone.lock prevents racing clone without deleting targetDir.
+      const lockTarget = path.join(reposDir, 'octocat', 'locked')
+      const lockPath = path.join(path.dirname(lockTarget), `.${path.basename(lockTarget)}.cherry-clone.lock`)
+      const lockHandle = await open(lockPath, 'wx')
+      try {
+        await lockHandle.writeFile(JSON.stringify({ pid: process.pid, token: 'vcs-peer' }), 'utf8')
+        await lockHandle.close()
+        await expect(adapter.cloneRepo('octocat', 'locked')).rejects.toMatchObject({
+          code: PluginErrorCode.CONFLICT
+        })
+      } finally {
+        await rm(lockPath, { force: true })
+      }
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }

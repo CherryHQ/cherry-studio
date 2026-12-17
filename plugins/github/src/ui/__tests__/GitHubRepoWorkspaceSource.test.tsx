@@ -5,13 +5,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { GITHUB_CLONE_PROGRESS_EVENT, type GitHubCloneProgressPayload } from '../../events'
 import type { AccountRepoItem } from '../../server/rpcContract'
 import { GitHubRepoWorkspaceSource } from '../GitHubRepoWorkspaceSource'
 
 const mockAuthStatus = vi.fn()
 const mockReposList = vi.fn()
+const mockReposPreflightClone = vi.fn()
 const mockReposClone = vi.fn()
 const mockWorkspaceList = vi.fn()
+const mockUnsubscribe = vi.fn()
+const eventListeners = new Map<string, Set<(payload: unknown) => void>>()
 
 const mockRpcClient = {
   auth: {
@@ -19,12 +23,22 @@ const mockRpcClient = {
   },
   repos: {
     list: (...args: unknown[]) => mockReposList(...args),
+    preflightClone: (...args: unknown[]) => mockReposPreflightClone(...args),
     clone: (...args: unknown[]) => mockReposClone(...args)
   }
 }
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePluginRpcClient: () => mockRpcClient,
+  usePluginEventSubscriber: () => (event: string, handler: (payload: unknown) => void) => {
+    const bucket = eventListeners.get(event) ?? new Set()
+    bucket.add(handler)
+    eventListeners.set(event, bucket)
+    return () => {
+      bucket.delete(handler)
+      mockUnsubscribe(event)
+    }
+  },
   usePluginTranslation: () => ({ t: (key: string) => key }),
   useWorkspace: () => ({
     list: () => mockWorkspaceList()
@@ -84,6 +98,7 @@ const REPO_ITEMS: readonly AccountRepoItem[] = [
 
 describe('GitHubRepoWorkspaceSource', () => {
   beforeEach(() => {
+    eventListeners.clear()
     mockAuthStatus.mockResolvedValue({
       installed: true,
       authenticated: true,
@@ -103,6 +118,10 @@ describe('GitHubRepoWorkspaceSource', () => {
         path: '/Users/jd/.cherrystudio/repos/CherryHQ/cherry-studio'
       }
     ])
+    mockReposPreflightClone.mockResolvedValue({
+      status: 'clone',
+      targetPath: '/Users/jd/.cherrystudio/repos/octocat/secret-notes'
+    })
     mockReposClone.mockResolvedValue({
       path: '/Users/jd/.cherrystudio/repos/octocat/secret-notes',
       reused: false
@@ -244,5 +263,140 @@ describe('GitHubRepoWorkspaceSource', () => {
     })
 
     expect(await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })).toBeTruthy()
+  })
+
+  it('invalidates selection when refresh fails, discloses truncated lists, and supports composite listbox arrow navigation', async () => {
+    const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
+    mockReposList.mockResolvedValueOnce({
+      viewerLogin: 'octocat',
+      host: 'github.com',
+      reposRoot: '/Users/jd/.cherrystudio/repos',
+      items: REPO_ITEMS,
+      hasMore: true
+    })
+
+    render(
+      <GitHubRepoWorkspaceSource
+        disabled={false}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+
+    const firstOption = await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })
+    const secondOption = screen.getByRole('option', { name: /octocat\/secret-notes/ })
+    expect(screen.getByText('workspace.source.github_repo.truncated_hint')).toBeTruthy()
+
+    // Composite roving tabindex: only one option enters the Tab sequence.
+    expect(firstOption.tabIndex).toBe(0)
+    expect(secondOption.tabIndex).toBe(-1)
+
+    firstOption.focus()
+    fireEvent.keyDown(firstOption, { key: 'ArrowDown' })
+    await waitFor(() => {
+      expect(secondOption.getAttribute('aria-selected')).toBe('true')
+      expect(secondOption.tabIndex).toBe(0)
+      expect(firstOption.tabIndex).toBe(-1)
+      expect(document.activeElement).toBe(secondOption)
+      expect(draftRef.current?.canSubmit).toBe(true)
+    })
+
+    fireEvent.keyDown(secondOption, { key: 'Home' })
+    await waitFor(() => {
+      expect(firstOption.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(firstOption)
+    })
+
+    fireEvent.keyDown(firstOption, { key: 'End' })
+    await waitFor(() => {
+      expect(secondOption.getAttribute('aria-selected')).toBe('true')
+      expect(document.activeElement).toBe(secondOption)
+    })
+
+    // Failed refresh hides the list and invalidates any previously selected item.
+    mockReposList.mockRejectedValueOnce(new Error('Network offline'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
+
+    expect(await screen.findByText('Network offline')).toBeTruthy()
+    expect(draftRef.current?.canSubmit).toBe(false)
+  })
+
+  it('restores initialState selection, runs preflight, and forwards GITHUB_CLONE_PROGRESS_EVENT with cleanup', async () => {
+    const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
+    render(
+      <GitHubRepoWorkspaceSource
+        disabled={false}
+        initialState={{ nameWithOwner: 'octocat/secret-notes' }}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+
+    const option = await screen.findByRole('option', { name: /octocat\/secret-notes/ })
+    expect(option.getAttribute('aria-selected')).toBe('true')
+    expect(draftRef.current).toMatchObject({
+      canSubmit: true,
+      executionMode: 'background',
+      formState: { nameWithOwner: 'octocat/secret-notes' }
+    })
+
+    expect(await draftRef.current!.preflight!(new AbortController().signal)).toEqual({ status: 'background' })
+
+    mockReposPreflightClone.mockResolvedValueOnce({
+      status: 'ready',
+      path: '/Users/jd/.cherrystudio/repos/octocat/secret-notes'
+    })
+    expect(await draftRef.current!.preflight!(new AbortController().signal)).toEqual({
+      status: 'ready',
+      path: '/Users/jd/.cherrystudio/repos/octocat/secret-notes',
+      suggestedName: 'secret-notes',
+      suggestedIcon: 'url:https://avatars.githubusercontent.com/u/583231?s=64'
+    })
+
+    let resolveClone!: (value: { path: string; reused: boolean }) => void
+    mockReposClone.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveClone = resolve
+        })
+    )
+    const reported: unknown[] = []
+    const controller = new AbortController()
+    const preparePromise = draftRef.current!.prepare(controller.signal, {
+      signal: controller.signal,
+      operationId: 'op-gh-1',
+      reportProgress: (update) => reported.push(update)
+    })
+
+    await waitFor(() => expect(resolveClone).toBeDefined())
+    for (const listener of eventListeners.get(GITHUB_CLONE_PROGRESS_EVENT) ?? []) {
+      listener({ operationId: 'op-other', statusLine: 'ignore' } satisfies GitHubCloneProgressPayload)
+      listener({
+        operationId: 'op-gh-1',
+        statusLine: 'Receiving objects:  75%',
+        percent: 75,
+        logLines: ['remote: Counting objects: 100%']
+      } satisfies GitHubCloneProgressPayload)
+    }
+    expect(reported).toEqual([
+      {
+        statusLine: 'Receiving objects:  75%',
+        percent: 75,
+        logLines: ['remote: Counting objects: 100%']
+      }
+    ])
+
+    resolveClone({ path: '/Users/jd/.cherrystudio/repos/octocat/secret-notes', reused: false })
+    await expect(preparePromise).resolves.toMatchObject({
+      path: '/Users/jd/.cherrystudio/repos/octocat/secret-notes',
+      suggestedName: 'secret-notes'
+    })
+    expect(mockReposClone).toHaveBeenLastCalledWith(
+      { owner: 'octocat', repo: 'secret-notes', operationId: 'op-gh-1' },
+      { signal: controller.signal }
+    )
+    expect(mockUnsubscribe).toHaveBeenCalledWith(GITHUB_CLONE_PROGRESS_EVENT)
   })
 })

@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "プライベート",
   "workspace.source.github_repo.search_placeholder": "アカウントの GitHub リポジトリを検索",
-  "workspace.source.github_repo.select_required": "先に GitHub リポジトリを選択してください。"
+  "workspace.source.github_repo.select_required": "先に GitHub リポジトリを選択してください。",
+  "workspace.source.github_repo.truncated_hint": "最近更新された上位 {{count}} 件のリポジトリを表示しています。"
 }

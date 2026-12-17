@@ -442,5 +442,6 @@
   "workspace.source.github_repo.label": "GitHub",
   "workspace.source.github_repo.private": "Privat",
   "workspace.source.github_repo.search_placeholder": "Căutați depozitele dvs. GitHub",
-  "workspace.source.github_repo.select_required": "Selectați mai întâi un depozit GitHub."
+  "workspace.source.github_repo.select_required": "Selectați mai întâi un depozit GitHub.",
+  "workspace.source.github_repo.truncated_hint": "Se afișează cele {{count}} depozite actualizate cel mai recent."
 }
