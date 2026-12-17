@@ -54,6 +54,7 @@ import { safeSerialize } from '@shared/utils/serialize'
 import {
   authorizeExternalMcpScope,
   createExternalMcpConnection,
+  type McpAuthorizationStartedInfo,
   supportsExternalMcpOAuth
 } from './connections/ExternalMcpConnection'
 import { createInProcessMcpConnection } from './connections/InProcessMcpConnection'
@@ -82,7 +83,7 @@ import { mcpPackageService } from './McpPackageService'
 import { resolveMcpRequestOptions } from './mcpRequestOptions'
 import { mcpTransportKind } from './mcpTransportKind'
 import { McpOAuthCoordinator } from './oauth/McpOAuthCoordinator'
-import { deleteOAuthStorage, oauthServerUrlHash } from './oauth/storage'
+import { deleteOAuthStorage, oauthStorageKey } from './oauth/storage'
 import { projectServerInstructions } from './serverInstructions'
 import { ServerLogBuffer } from './ServerLogBuffer'
 
@@ -311,14 +312,22 @@ export class McpRuntimeService extends BaseService {
   readonly onEventStreamNotification: Event<{ serverId: string; notification: McpEventStreamNotification }> =
     this._onEventStreamNotification.event
   private readonly resourceObservers = new Map<string, () => Promise<void>>()
+  private readonly activeOAuthCallbacks = new Map<string, (rawUrl: string) => void>()
 
   protected async onInit(): Promise<void> {
     this.stopping = false
     this.registerDisposable(
-      mcpServerService.onChanged(({ serverId, kind }) => {
+      mcpServerService.onChanged(({ serverId, kind, previousServer }) => {
         // Projection changes are awaited by the plugin transaction owner. Removal already closes the connection.
         if (kind === 'projected' || this.removedServerIds.has(serverId)) return
         const server = mcpServerService.findByIdOrName(serverId)
+        if (kind === 'updated' && previousServer?.baseUrl) {
+          const previousStorageKey = oauthStorageKey(previousServer.baseUrl, previousServer.oauth)
+          const currentStorageKey = server?.baseUrl ? oauthStorageKey(server.baseUrl, server.oauth) : undefined
+          if (previousStorageKey !== currentStorageKey) {
+            void this.deleteOAuthStorageIfUnreferenced(previousStorageKey, undefined, previousServer)
+          }
+        }
         const currentKey = server ? this.getServerKey(server) : undefined
         const keys = [
           ...this.connections.keys(),
@@ -354,6 +363,7 @@ export class McpRuntimeService extends BaseService {
     this.connectFailures.clear()
     this.pendingScopeChallenges.clear()
     this.connectionVersionModes.clear()
+    this.activeOAuthCallbacks.clear()
     this.connections.clear()
     this.serverLogs.clear()
     mcpPackageService.cleanup()
@@ -414,7 +424,13 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  public setServerStatus(serverId: string, state: McpRuntimeState, error?: unknown, authorizing?: boolean): void {
+  public setServerStatus(
+    serverId: string,
+    state: McpRuntimeState,
+    error?: unknown,
+    authorizing?: boolean,
+    oauthInfo?: { authorizationUrl?: string; browserOpenFailed?: boolean }
+  ): void {
     if (this.removedServerIds.has(serverId)) return
 
     if (state === 'connected') {
@@ -439,11 +455,18 @@ export class McpRuntimeService extends BaseService {
     const cacheService = application.get('CacheService')
     const key = mcpStatusCacheKey(serverId)
     const current = cacheService.getShared(key) as McpRuntimeStatus | undefined
+    const authorizationUrl = authorizing ? (oauthInfo?.authorizationUrl ?? current?.authorizationUrl) : undefined
+    const browserOpenFailed = authorizing ? (oauthInfo?.browserOpenFailed ?? current?.browserOpenFailed) : undefined
+    if (!authorizing) {
+      this.activeOAuthCallbacks.delete(serverId)
+    }
     if (
       current &&
       current.state === state &&
       current.lastError === lastError &&
       current.authorizing === authorizing &&
+      current.authorizationUrl === authorizationUrl &&
+      current.browserOpenFailed === browserOpenFailed &&
       current.authRequired === authRequired
     )
       return
@@ -455,8 +478,20 @@ export class McpRuntimeService extends BaseService {
       lastCheckedAt,
       ...(lastError !== undefined ? { lastError } : {}),
       ...(authorizing ? { authorizing } : {}),
+      ...(authorizationUrl ? { authorizationUrl } : {}),
+      ...(browserOpenFailed ? { browserOpenFailed } : {}),
       ...(authRequired ? { authRequired } : {})
     } satisfies McpRuntimeStatus)
+  }
+
+  private handleAuthorizationStarted(serverId: string, info?: McpAuthorizationStartedInfo): void {
+    if (info?.submitCallbackUrl) {
+      this.activeOAuthCallbacks.set(serverId, info.submitCallbackUrl)
+    }
+    this.setServerStatus(serverId, 'connecting', undefined, true, {
+      authorizationUrl: info?.authorizationUrl,
+      browserOpenFailed: info?.browserOpenFailed
+    })
   }
 
   public getServerKey(server: McpServer): string {
@@ -472,7 +507,8 @@ export class McpRuntimeService extends BaseService {
           dxtPath: server.dxtPath,
           cwd: server.cwd || server.dxtPath,
           env: server.env,
-          headers: server.headers
+          headers: server.headers,
+          oauth: server.oauth
         })
       )
       .digest('hex')
@@ -593,7 +629,7 @@ export class McpRuntimeService extends BaseService {
       oauthCoordinator: this.oauthCoordinator,
       allowInteractiveAuthorization: canAuthorizeInteractively(requestContext),
       authorizationWindowId: requestContext?.windowId,
-      onAuthorizationStarted: () => this.setServerStatus(server.id, 'connecting', undefined, true),
+      onAuthorizationStarted: (info) => this.handleAuthorizationStarted(server.id, info),
       signal,
       appVersion: app.getVersion(),
       events,
@@ -1725,9 +1761,9 @@ export class McpRuntimeService extends BaseService {
             authorizationWindowId: windowId,
             requiredScope: scopeChallenge.requiredScope,
             resourceMetadataUrl: scopeChallenge.resourceMetadataUrl,
-            onAuthorizationStarted: () => {
+            onAuthorizationStarted: (info) => {
               if (!controller.signal.aborted && !isSuperseded()) {
-                this.setServerStatus(currentServer.id, 'connecting', undefined, true)
+                this.handleAuthorizationStarted(currentServer.id, info)
               }
             },
             signal: controller.signal,
@@ -1776,6 +1812,15 @@ export class McpRuntimeService extends BaseService {
     for (const [key, controller] of this.pendingConnectionControllers) {
       if (this.isServerKeyForId(key, serverId)) controller.abort(reason)
     }
+  }
+
+  /** Delivers a manually pasted OAuth callback URL to the pending authorization flow. */
+  public submitOAuthCallback(serverId: string, callbackUrl: string): void {
+    const submit = this.activeOAuthCallbacks.get(serverId)
+    if (!submit) {
+      throw new Error(t('settings.mcp.oauth.callback.no_pending'))
+    }
+    submit(callbackUrl)
   }
 
   public async getServerVersion(serverId: string, connect = true): Promise<string | null> {
@@ -2028,6 +2073,7 @@ export class McpRuntimeService extends BaseService {
 
   private async closeConnectionsForServer(serverId: string): Promise<void> {
     this.serverCloseGenerations.set(serverId, Symbol(serverId))
+    this.activeOAuthCallbacks.delete(serverId)
     this.abortActiveToolCalls(serverId)
     for (const key of this.pendingProbes.keys()) {
       if (this.isServerKeyForId(key, serverId)) this.pendingProbes.delete(key)
@@ -2256,16 +2302,31 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
+  private async deleteOAuthStorageIfUnreferenced(
+    storageKey: string,
+    excludeServerId: string | undefined,
+    logServer: McpServer
+  ): Promise<void> {
+    try {
+      const { items } = mcpServerService.list({})
+      if (
+        !items.some(
+          (item) =>
+            item.id !== excludeServerId &&
+            Boolean(item.baseUrl) &&
+            oauthStorageKey(item.baseUrl!, item.oauth) === storageKey
+        )
+      ) {
+        await deleteOAuthStorage(storageKey, application.getPath('feature.mcp.oauth'))
+      }
+    } catch (error) {
+      getServerLogger(logServer).error('Failed to clean OAuth storage', error as Error)
+    }
+  }
+
   private async cleanupServerExternalState(server: McpServer): Promise<void> {
     if (server.baseUrl) {
-      try {
-        const { items } = mcpServerService.list({})
-        if (!items.some((item) => item.id !== server.id && item.baseUrl === server.baseUrl)) {
-          await deleteOAuthStorage(oauthServerUrlHash(server.baseUrl), application.getPath('feature.mcp.oauth'))
-        }
-      } catch (error) {
-        getServerLogger(server).error('Failed to clean OAuth storage', error as Error)
-      }
+      await this.deleteOAuthStorageIfUnreferenced(oauthStorageKey(server.baseUrl, server.oauth), server.id, server)
     }
 
     if (server.dxtPath) {

@@ -3,12 +3,17 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 
 import type {
   OAuthClientInformationContext,
+  OAuthClientMetadata,
   OAuthClientProvider,
   OAuthDiscoveryState,
   StoredOAuthClientInformation,
   StoredOAuthTokens
 } from '@modelcontextprotocol/client'
-import { UnauthorizedError, validateClientMetadataUrl } from '@modelcontextprotocol/client'
+import {
+  AuthorizationServerMismatchError,
+  UnauthorizedError,
+  validateClientMetadataUrl
+} from '@modelcontextprotocol/client'
 import open from 'open'
 import { sanitizeUrl } from 'strict-url-sanitise'
 
@@ -16,11 +21,16 @@ import { application } from '@application'
 import { loggerService } from '@logger'
 
 import { JsonFileStorage } from './storage'
-import type { OAuthProviderConfig, OAuthProviderOptions } from './types'
+import {
+  AuthorizationServerMetadataSchema,
+  DEFAULT_MCP_OAUTH_CALLBACK_PORT,
+  type OAuthProviderConfig,
+  type OAuthProviderOptions
+} from './types'
 
 const logger = loggerService.withContext('Mcp:OAuthClientProvider')
 
-const DEFAULT_CALLBACK_PORT = 12346
+const DEFAULT_CALLBACK_PORT = DEFAULT_MCP_OAUTH_CALLBACK_PORT
 const DEFAULT_CALLBACK_PATH = '/oauth/callback'
 const DEFAULT_CLIENT_NAME = 'Cherry Studio'
 const DEFAULT_CLIENT_URI = 'https://cherryai.com'
@@ -55,18 +65,40 @@ function resolveClientMetadataUrl(configuredUrl: string | null | undefined, redi
   return redirectUrl === DEFAULT_MCP_OAUTH_REDIRECT_URL ? DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL : undefined
 }
 
+function issuersMatch(expected: string, actual: string): boolean {
+  return expected.replace(/\/$/, '') === actual.replace(/\/$/, '')
+}
+
+function validateAuthServerMetadataUrl(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  if (!trimmed) return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error(`OAuth authServerMetadataUrl must be a valid HTTPS URL, got: ${trimmed}`)
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`OAuth authServerMetadataUrl must use HTTPS, got: ${trimmed}`)
+  }
+  return parsed.toString()
+}
+
 export class McpOAuthClientProvider implements OAuthClientProvider {
   private storage: JsonFileStorage
+  private readonly fetchFn: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
   private readonly authorizationFlow = new AsyncLocalStorage<{ discovery?: OAuthDiscoveryState; callback: boolean }>()
   public readonly config: OAuthProviderConfig
   public prepareAuthorization?: () => Promise<void>
   public beginAuthorization?: () => Promise<void>
+  public onAuthorizationUrl?: (info: { url: string; browserOpened: boolean }) => void
 
   constructor(options: OAuthProviderOptions) {
     const configDir = application.getPath('feature.mcp.oauth')
     const callbackPort = options.callbackPort || DEFAULT_CALLBACK_PORT
     const callbackPath = options.callbackPath || DEFAULT_CALLBACK_PATH
     const redirectUrl = `http://127.0.0.1:${callbackPort}${callbackPath}`
+    this.fetchFn = options.fetchFn ?? fetch
     this.config = {
       serverUrlHash: options.serverUrlHash,
       callbackPort,
@@ -74,7 +106,11 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       configDir: options.configDir || configDir,
       clientName: options.clientName || DEFAULT_CLIENT_NAME,
       clientUri: options.clientUri || DEFAULT_CLIENT_URI,
-      clientMetadataUrl: resolveClientMetadataUrl(options.clientMetadataUrl, redirectUrl)
+      clientMetadataUrl: resolveClientMetadataUrl(options.clientMetadataUrl, redirectUrl),
+      clientId: options.clientId?.trim() || undefined,
+      clientSecret: options.clientSecret || undefined,
+      scopes: options.scopes?.trim() || undefined,
+      authServerMetadataUrl: validateAuthServerMetadataUrl(options.authServerMetadataUrl)
     }
     this.storage = new JsonFileStorage(this.config.serverUrlHash, this.config.configDir)
   }
@@ -87,15 +123,16 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     return this.config.clientMetadataUrl
   }
 
-  get clientMetadata() {
+  get clientMetadata(): OAuthClientMetadata {
     return {
       redirect_uris: [this.redirectUrl],
-      token_endpoint_auth_method: 'none' as const,
+      token_endpoint_auth_method: this.config.clientSecret ? 'client_secret_basic' : 'none',
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       application_type: 'native' as const,
       client_name: this.config.clientName,
-      client_uri: this.config.clientUri
+      client_uri: this.config.clientUri,
+      ...(this.config.scopes ? { scope: this.config.scopes } : {})
     }
   }
 
@@ -131,10 +168,36 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   }
 
   async clientInformation(ctx?: OAuthClientInformationContext): Promise<StoredOAuthClientInformation | undefined> {
+    if (this.config.clientId) {
+      const boundIssuer = await this.storage.getBoundClientIssuer(this.config.clientId)
+      if (boundIssuer) {
+        if (ctx?.issuer && !issuersMatch(boundIssuer, ctx.issuer)) {
+          throw new AuthorizationServerMismatchError(boundIssuer, ctx.issuer)
+        }
+        return {
+          client_id: this.config.clientId,
+          ...(this.config.clientSecret ? { client_secret: this.config.clientSecret } : {}),
+          issuer: boundIssuer
+        }
+      }
+      return {
+        client_id: this.config.clientId,
+        ...(this.config.clientSecret ? { client_secret: this.config.clientSecret } : {})
+      }
+    }
     return this.storage.getClientInformation(ctx)
   }
 
   async saveClientInformation(info: StoredOAuthClientInformation, ctx?: OAuthClientInformationContext): Promise<void> {
+    if (this.config.clientId) {
+      if (info.client_id !== this.config.clientId) return
+      const issuer = ctx?.issuer ?? info.issuer
+      if (!issuer) return
+      const boundIssuer = await this.storage.getBoundClientIssuer(this.config.clientId)
+      if (boundIssuer && !issuersMatch(boundIssuer, issuer)) return
+      await this.storage.saveClientInformation({ client_id: this.config.clientId, issuer }, { issuer })
+      return
+    }
     await this.storage.saveClientInformation(info, ctx)
   }
 
@@ -152,10 +215,19 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     if (!prepareAuthorization) throw new UnauthorizedError()
     await prepareAuthorization()
     if (this.prepareAuthorization !== prepareAuthorization) throw new UnauthorizedError()
+    const sanitized = sanitizeUrl(authorizationUrl.toString())
     try {
-      await open(sanitizeUrl(authorizationUrl.toString()))
+      await open(sanitized)
       logger.debug('Browser opened automatically.')
+      this.onAuthorizationUrl?.({ url: sanitized, browserOpened: true })
     } catch (error) {
+      if (this.onAuthorizationUrl) {
+        logger.warn('Could not open browser automatically; waiting for manual callback URL submission.', {
+          error: error instanceof Error ? error.message : String(error)
+        })
+        this.onAuthorizationUrl({ url: sanitized, browserOpened: false })
+        return
+      }
       logger.error('Could not open browser automatically.')
       throw error
     }
@@ -179,7 +251,26 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   async discoveryState(): Promise<OAuthDiscoveryState | undefined> {
     const flow = this.authorizationFlow.getStore()
     // New challenges must rediscover endpoints; callbacks stay bound to the redirect's issuer.
-    return flow?.callback ? flow.discovery : undefined
+    if (flow?.callback) return flow.discovery
+    if (!this.config.authServerMetadataUrl) return undefined
+    if (flow?.discovery) return flow.discovery
+
+    const response = await this.fetchFn(this.config.authServerMetadataUrl, {
+      headers: { Accept: 'application/json' }
+    })
+    if (!response.ok) {
+      await response.text?.().catch(() => undefined)
+      throw new Error(
+        `HTTP ${response.status} loading OAuth authorization server metadata from ${this.config.authServerMetadataUrl}`
+      )
+    }
+    const metadata = AuthorizationServerMetadataSchema.parse(await response.json())
+    const state: OAuthDiscoveryState = {
+      authorizationServerUrl: metadata.issuer,
+      authorizationServerMetadata: metadata
+    }
+    if (flow) flow.discovery = state
+    return state
   }
 
   async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {

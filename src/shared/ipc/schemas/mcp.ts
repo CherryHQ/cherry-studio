@@ -71,6 +71,10 @@ export const mcpRequestSchemas = {
   'mcp.server.restart': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.authorize': defineRoute({ input: serverId, output: z.void() }),
+  'mcp.server.submit_oauth_callback': defineRoute({
+    input: z.object({ serverId: z.string().min(1), callbackUrl: z.string().min(1) }),
+    output: z.void()
+  }),
   'mcp.server.cancel_authorization': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.list_skills': defineRoute({

@@ -37,6 +37,24 @@ export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema
 export const McpSkillPermissionSchema = z.enum(['auto', 'prompt', 'disabled'])
 export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
 
+const HttpsUrlSchema = z.url().refine((value) => {
+  try {
+    return new URL(value).protocol === 'https:'
+  } catch {
+    return false
+  }
+}, 'Must be an HTTPS URL')
+
+/** Per-server OAuth configuration (all fields optional). */
+export const McpOAuthConfigSchema = z.strictObject({
+  clientId: z.string().trim().min(1).optional(),
+  clientSecret: z.string().min(1).optional(),
+  callbackPort: z.number().int().min(1).max(65535).optional(),
+  scopes: z.string().trim().min(1).optional(),
+  authServerMetadataUrl: HttpsUrlSchema.optional()
+})
+export type McpOAuthConfig = z.infer<typeof McpOAuthConfigSchema>
+
 // ============================================================================
 // McpServer Entity
 // ============================================================================
@@ -70,6 +88,8 @@ export const McpServerSchema = z.strictObject({
   env: z.record(z.string(), z.string()).optional(),
   /** Custom request headers */
   headers: z.record(z.string(), z.string()).optional(),
+  /** Per-server OAuth settings */
+  oauth: McpOAuthConfigSchema.optional(),
   /** Provider name */
   provider: z.string().optional(),
   /** Provider URL */

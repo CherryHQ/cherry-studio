@@ -1,3 +1,4 @@
+import { Copy } from 'lucide-react'
 import type React from 'react'
 import { useCallback, useState } from 'react'
 import type { DefaultValues, UseFormReturn } from 'react-hook-form'
@@ -5,6 +6,11 @@ import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
 import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+  Button,
   ControlRow,
   FormControl,
   FormField,
@@ -24,10 +30,23 @@ import {
   Switch,
   Textarea
 } from '@cherrystudio/ui'
+import { toast } from '@renderer/services/toast'
 import { parseKeyValueString } from '@renderer/utils/env'
 import { cn } from '@renderer/utils/style'
-import { type McpServer, type McpServerType, McpServerTypeSchema } from '@shared/data/types/mcpServer'
+import {
+  type McpOAuthConfig,
+  type McpServer,
+  type McpServerType,
+  McpServerTypeSchema
+} from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+
+const DEFAULT_OAUTH_CALLBACK_PORT = 12346
+
+const optionalPortSchema = z.preprocess(
+  (value) => (value === '' || value === null || value === undefined || Number.isNaN(value) ? undefined : value),
+  z.coerce.number().int().min(1).max(65535).optional()
+)
 
 export const buildMcpSchema = (t: (key: string) => string) =>
   z
@@ -42,6 +61,11 @@ export const buildMcpSchema = (t: (key: string) => string) =>
       env: z.string().optional(),
       isActive: z.boolean().optional(),
       headers: z.string().optional(),
+      oauthClientId: z.string().optional(),
+      oauthClientSecret: z.string().optional(),
+      oauthCallbackPort: optionalPortSchema,
+      oauthScopes: z.string().optional(),
+      oauthAuthServerMetadataUrl: z.string().optional(),
       longRunning: z.boolean().optional(),
       timeout: z.coerce.number().optional(),
       provider: z.string().optional(),
@@ -55,6 +79,24 @@ export const buildMcpSchema = (t: (key: string) => string) =>
       }
       if (resolveMcpConfigTransportType(value.serverType, value.name) === 'stdio' && !value.command?.trim()) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['command'], message: t('settings.mcp.command') })
+      }
+      if (value.serverType === 'sse' || value.serverType === 'streamableHttp') {
+        const metadataUrl = value.oauthAuthServerMetadataUrl?.trim()
+        if (metadataUrl) {
+          let isHttps = false
+          try {
+            isHttps = new URL(metadataUrl).protocol === 'https:'
+          } catch {
+            isHttps = false
+          }
+          if (!isHttps) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['oauthAuthServerMetadataUrl'],
+              message: t('settings.mcp.oauth.authServerMetadataUrlInvalid')
+            })
+          }
+        }
       }
     })
 
@@ -95,6 +137,11 @@ export const MCP_FORM_DEFAULT_VALUES: McpFormValues = {
   env: '',
   isActive: false,
   headers: '',
+  oauthClientId: '',
+  oauthClientSecret: '',
+  oauthCallbackPort: undefined,
+  oauthScopes: '',
+  oauthAuthServerMetadataUrl: '',
   longRunning: false,
   timeout: undefined,
   provider: '',
@@ -236,6 +283,11 @@ export function toMcpFormDefaultValues(server: McpServer): DefaultValues<McpForm
           .map(([key, value]) => `${key}=${value}`)
           .join('\n')
       : '',
+    oauthClientId: server.oauth?.clientId || '',
+    oauthClientSecret: server.oauth?.clientSecret || '',
+    oauthCallbackPort: server.oauth?.callbackPort,
+    oauthScopes: server.oauth?.scopes || '',
+    oauthAuthServerMetadataUrl: server.oauth?.authServerMetadataUrl || '',
     provider: server.provider || '',
     providerUrl: server.providerUrl || '',
     logoUrl: server.logoUrl || '',
@@ -258,6 +310,15 @@ export function toMcpServerFields(values: McpFormValues): Partial<McpServer> {
   if (values.serverType === 'sse' || values.serverType === 'streamableHttp') {
     fields.baseUrl = values.baseUrl
     fields.headers = parseKeyValueString(values.headers ?? '')
+    const oauth: McpOAuthConfig = {}
+    if (values.oauthClientId?.trim()) oauth.clientId = values.oauthClientId.trim()
+    if (values.oauthClientSecret) oauth.clientSecret = values.oauthClientSecret
+    if (values.oauthCallbackPort !== undefined) oauth.callbackPort = values.oauthCallbackPort
+    if (values.oauthScopes?.trim()) oauth.scopes = values.oauthScopes.trim()
+    if (values.oauthAuthServerMetadataUrl?.trim()) {
+      oauth.authServerMetadataUrl = values.oauthAuthServerMetadataUrl.trim()
+    }
+    fields.oauth = oauth
   } else {
     fields.command = values.command
     fields.args = values.args ? values.args.split('\n').filter((arg) => arg.trim() !== '') : []
@@ -605,5 +666,150 @@ export function McpRuntimeFields({ form, singleColumn, inlineCards = true }: Fie
         )}
       />
     </McpFormGrid>
+  )
+}
+
+/** Optional per-server OAuth credentials, callback port, scopes, and metadata URL overrides. */
+export function McpOAuthFields({
+  form,
+  serverType,
+  singleColumn
+}: Pick<FieldsProps, 'form' | 'serverType' | 'singleColumn'>) {
+  const { t } = useTranslation()
+  const watchedPort = form.watch('oauthCallbackPort')
+
+  if (serverType !== 'sse' && serverType !== 'streamableHttp') {
+    return null
+  }
+
+  const redirectUri = `http://127.0.0.1:${watchedPort ?? DEFAULT_OAUTH_CALLBACK_PORT}/oauth/callback`
+
+  const handleCopyRedirectUri = async () => {
+    try {
+      await navigator.clipboard.writeText(redirectUri)
+      toast.success(t('common.copied'))
+    } catch {
+      toast.error(t('common.copy_failed'))
+    }
+  }
+
+  return (
+    <Accordion type="single" collapsible>
+      <AccordionItem value="oauth" className="border-t border-b-0 pt-1">
+        <AccordionTrigger className="py-3 text-sm font-medium">
+          <span className="inline-flex items-center gap-1.5">
+            {t('settings.mcp.oauth.sectionTitle')}
+            <InfoTooltip content={t('settings.mcp.oauth.sectionTooltip')} />
+          </span>
+        </AccordionTrigger>
+        <AccordionContent contentClassName="text-foreground" className="pt-1 pb-2">
+          <McpFormGrid className={singleColumn ? singleColumnGridClassName : undefined}>
+            <FormField
+              control={form.control}
+              name="oauthClientId"
+              render={({ field }) => (
+                <FormItem className="min-w-0 gap-3">
+                  <FormLabel>{t('settings.mcp.oauth.clientId')}</FormLabel>
+                  <FormControl>
+                    <Input placeholder={t('settings.mcp.oauth.clientIdPlaceholder')} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="oauthClientSecret"
+              render={({ field }) => (
+                <FormItem className="min-w-0 gap-3">
+                  <FormLabel>{t('settings.mcp.oauth.clientSecret')}</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="password"
+                      autoComplete="off"
+                      placeholder={t('settings.mcp.oauth.clientSecretPlaceholder')}
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="oauthCallbackPort"
+              render={({ field }) => (
+                <FormItem className="min-w-0 gap-3">
+                  <FormLabel className="flex items-center gap-1">
+                    {t('settings.mcp.oauth.callbackPort')}
+                    <InfoTooltip content={t('settings.mcp.oauth.callbackPortTooltip')} />
+                  </FormLabel>
+                  <FormControl>
+                    <InputNumber
+                      min={1}
+                      max={65535}
+                      step={1}
+                      placeholder={String(DEFAULT_OAUTH_CALLBACK_PORT)}
+                      value={field.value ?? null}
+                      onValueChange={(value) => field.onChange(value ?? undefined)}
+                      onBlur={(value) => field.onChange(value ?? undefined)}
+                      className="w-full"
+                    />
+                  </FormControl>
+                  <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                    <span className="truncate font-mono" title={redirectUri}>
+                      {t('settings.mcp.oauth.redirectUriHint', { url: redirectUri })}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 shrink-0 px-2 text-xs"
+                      aria-label={t('settings.mcp.oauth.copyRedirectUri')}
+                      onClick={() => void handleCopyRedirectUri()}>
+                      <Copy size={12} />
+                      {t('common.copy')}
+                    </Button>
+                  </div>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="oauthScopes"
+              render={({ field }) => (
+                <FormItem className="min-w-0 gap-3">
+                  <FormLabel className="flex items-center gap-1">
+                    {t('settings.mcp.oauth.scopes')}
+                    <InfoTooltip content={t('settings.mcp.oauth.scopesTooltip')} />
+                  </FormLabel>
+                  <FormControl>
+                    <Input placeholder={t('settings.mcp.oauth.scopesPlaceholder')} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="oauthAuthServerMetadataUrl"
+              render={({ field }) => (
+                <FormItem className={cn('min-w-0 gap-3', !singleColumn && 'xl:col-span-2')}>
+                  <FormLabel className="flex items-center gap-1">
+                    {t('settings.mcp.oauth.authServerMetadataUrl')}
+                    <InfoTooltip content={t('settings.mcp.oauth.authServerMetadataUrlTooltip')} />
+                  </FormLabel>
+                  <FormControl>
+                    <Input placeholder="https://auth.example.com/.well-known/openid-configuration" {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </McpFormGrid>
+        </AccordionContent>
+      </AccordionItem>
+    </Accordion>
   )
 }

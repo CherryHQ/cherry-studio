@@ -43,6 +43,7 @@ import {
   McpEndpointField,
   type McpFormValues,
   McpIdentityFields,
+  McpOAuthFields,
   McpRuntimeFields,
   McpTransportFields,
   toMcpServerFields,
@@ -284,6 +285,7 @@ export function AddCustomMcpDialog({
                       <AccordionTrigger className="py-3">{t('settings.mcp.addServer.advanced')}</AccordionTrigger>
                       <AccordionContent contentClassName="text-foreground" className="flex flex-col gap-6 pt-1 pb-1">
                         <McpTransportFields {...fieldsProps} includeArgs={false} />
+                        <McpOAuthFields {...fieldsProps} singleColumn />
                         <McpRuntimeFields {...fieldsProps} inlineCards={false} />
                       </AccordionContent>
                     </AccordionItem>

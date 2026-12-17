@@ -1985,3 +1985,143 @@ describe('McpRuntimeService.getEffectivePackageLaunchConfig', () => {
     expect(service.getEffectivePackageLaunchConfig('escape-1')).toBeNull()
   })
 })
+
+describe('McpRuntimeService manual OAuth callback fallback & oauth serverKey', () => {
+  const oauthServer = {
+    id: 'oauth-manual-srv',
+    name: 'OAuth Manual',
+    type: 'streamableHttp',
+    baseUrl: 'https://mcp.example.com/mcp',
+    isActive: true
+  } as McpServer
+
+  beforeEach(() => {
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    getByIdMock.mockReset().mockReturnValue(oauthServer)
+    connectionFactoryMocks.createExternal.mockReset()
+    mcpCatalogMock.refreshTools.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('includes server.oauth in getServerKey', () => {
+    const service = new McpRuntimeService()
+    const baseKey = service.getServerKey(oauthServer)
+    const customKey = service.getServerKey({
+      ...oauthServer,
+      oauth: { clientId: 'cid-1', callbackPort: 8080, scopes: 'read' }
+    })
+    expect(customKey).not.toBe(baseKey)
+  })
+
+  it('exposes authorizationUrl/browserOpenFailed while authorizing and routes submitOAuthCallback', async () => {
+    const service = new McpRuntimeService()
+    expect(() =>
+      service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c&state=s')
+    ).toThrow()
+
+    const submitSpy = vi.fn()
+    let finishConnect!: () => void
+    connectionFactoryMocks.createExternal.mockImplementation(
+      ({ onAuthorizationStarted }: { onAuthorizationStarted?: (info?: Record<string, unknown>) => void }) => {
+        onAuthorizationStarted?.()
+        onAuthorizationStarted?.({
+          authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+          browserOpenFailed: true,
+          submitCallbackUrl: (raw: string) => {
+            submitSpy(raw)
+            finishConnect()
+          }
+        })
+        return new Promise((resolve) => {
+          finishConnect = () => resolve({ era: 'modern', close: async () => {} })
+        })
+      }
+    )
+
+    const authPromise = service.authorizeServer(oauthServer.id, 'window-1')
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${oauthServer.id}`)
+    await vi.waitFor(() =>
+      expect(status()).toMatchObject({
+        state: 'connecting',
+        authorizing: true,
+        authorizationUrl: 'https://auth.example.com/authorize?state=abc',
+        browserOpenFailed: true
+      })
+    )
+
+    service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c1&state=abc')
+    await authPromise
+
+    expect(submitSpy).toHaveBeenCalledWith('http://127.0.0.1:12346/oauth/callback?code=c1&state=abc')
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(status()).not.toHaveProperty('authorizationUrl')
+    expect(status()).not.toHaveProperty('browserOpenFailed')
+    expect(() =>
+      service.submitOAuthCallback(oauthServer.id, 'http://127.0.0.1:12346/oauth/callback?code=c2&state=abc')
+    ).toThrow()
+  })
+
+  it('cleans up orphaned OAuth storage partitions when OAuth config changes on update', async () => {
+    const { oauthStorageKey } = await import('../oauth/storage')
+    let changeListener: ((change: McpServerChange) => void) | undefined
+    onServerChangedMock.mockImplementation((listener) => {
+      changeListener = listener
+      return { dispose: () => {} }
+    })
+
+    const previousServer: McpServer = {
+      ...oauthServer,
+      oauth: { clientId: 'old-client', scopes: 'read' }
+    }
+    const updatedServer: McpServer = {
+      ...oauthServer,
+      oauth: { clientId: 'new-client', callbackPort: 23456, scopes: 'write' }
+    }
+    const otherServer: McpServer = {
+      id: 'other-srv',
+      name: 'Other',
+      type: 'streamableHttp',
+      baseUrl: oauthServer.baseUrl,
+      oauth: { clientId: 'shared-client' },
+      isActive: true
+    }
+
+    const oauthDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-oauth-cleanup-'))
+    const getPathSpy = vi.spyOn(application, 'getPath').mockImplementation((key) => {
+      if (key === 'feature.mcp.oauth') return oauthDir
+      return `/mock/${key}`
+    })
+    try {
+      const oldFile = path.join(
+        oauthDir,
+        `${oauthStorageKey(previousServer.baseUrl!, previousServer.oauth)}_oauth.json`
+      )
+      const sharedFile = path.join(oauthDir, `${oauthStorageKey(otherServer.baseUrl!, otherServer.oauth)}_oauth.json`)
+      fs.writeFileSync(oldFile, '{}')
+      fs.writeFileSync(sharedFile, '{}')
+
+      const service = new McpRuntimeService()
+      await (service as any).onInit()
+
+      getByIdMock.mockReturnValue(updatedServer)
+      listServersMock.mockReturnValue({ items: [updatedServer, otherServer] })
+      changeListener?.({ serverId: updatedServer.id, kind: 'updated', previousServer })
+
+      await vi.waitFor(() => expect(fs.existsSync(oldFile)).toBe(false))
+
+      // If another server still references the previous partition, keep it intact.
+      getByIdMock.mockReturnValue(updatedServer)
+      listServersMock.mockReturnValue({ items: [updatedServer, otherServer] })
+      changeListener?.({
+        serverId: updatedServer.id,
+        kind: 'updated',
+        previousServer: { ...oauthServer, oauth: { clientId: 'shared-client' } }
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(fs.existsSync(sharedFile)).toBe(true)
+    } finally {
+      getPathSpy.mockRestore()
+      fs.rmSync(oauthDir, { recursive: true, force: true })
+    }
+  })
+})

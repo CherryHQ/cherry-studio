@@ -30,7 +30,7 @@ import type {
   UpdateMcpServerDto
 } from '@shared/data/api/schemas/mcpServers'
 import { FEATURED_MCP_PRESETS, PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
-import type { McpServer } from '@shared/data/types/mcpServer'
+import type { McpOAuthConfig, McpServer } from '@shared/data/types/mcpServer'
 
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
 
@@ -42,6 +42,14 @@ const effectiveActive = sql`(${mcpServerTable.isActive} and (
   (${ownerId} is null and ${mcpServerTable.installSource} is not 'plugin')
   or ${pluginInstallationTable.installState} is 'installed-enabled'
 ))`.mapWith(mcpServerTable.isActive)
+
+function normalizeOAuthConfig(oauth: McpOAuthConfig | undefined): McpOAuthConfig | null {
+  if (!oauth) return null
+  const normalized = Object.fromEntries(
+    Object.entries(oauth).filter(([, value]) => value !== undefined)
+  ) as McpOAuthConfig
+  return Object.keys(normalized).length > 0 ? normalized : null
+}
 
 /**
  * Convert database row to McpServer entity
@@ -97,8 +105,12 @@ function isSameConnectionConfig(server: CreateMcpServerDto, config: CreateMcpSer
   if (server.name !== config.name || server.installSource === 'builtin' || server.type === 'inMemory') return false
   if ((server.type ?? (server.baseUrl ? 'sse' : 'stdio')) !== type || (server.baseUrl ?? '') !== (config.baseUrl ?? ''))
     return false
-  if (type !== 'stdio')
-    return isEqual(mergeHeaders(defaultAppHeaders(), server.headers), mergeHeaders(defaultAppHeaders(), config.headers))
+  if (type !== 'stdio') {
+    return (
+      isEqual(mergeHeaders(defaultAppHeaders(), server.headers), mergeHeaders(defaultAppHeaders(), config.headers)) &&
+      isEqual(normalizeOAuthConfig(server.oauth) ?? {}, normalizeOAuthConfig(config.oauth) ?? {})
+    )
+  }
   return (
     (server.command ?? '').trim() === (config.command ?? '').trim() &&
     isEqual(server.args ?? [], config.args ?? []) &&
@@ -125,6 +137,7 @@ function importedConfigKey(server: CreateMcpServerDto) {
     headers: canonicalEntries(
       type === 'stdio' ? (server.headers ?? {}) : mergeHeaders(defaultAppHeaders(), server.headers)
     ),
+    oauth: normalizeOAuthConfig(server.oauth) ?? null,
     command: (server.command ?? '').trim(),
     args: server.args ?? [],
     env: canonicalEntries(server.env ?? {}),
@@ -182,6 +195,7 @@ export interface PluginMcpChanges {
 export interface McpServerChange {
   readonly serverId: string
   readonly kind: 'updated' | 'projected' | 'deleted'
+  readonly previousServer?: McpServer
 }
 
 export class McpServerService {
@@ -337,7 +351,15 @@ export class McpServerService {
       }
 
       return dtos.map((dto) => {
-        const [row] = tx.insert(mcpServerTable).values(sanitizeClientServerDto(dto)).returning().all()
+        const { oauth, ...rest } = sanitizeClientServerDto(dto)
+        const [row] = tx
+          .insert(mcpServerTable)
+          .values({
+            ...rest,
+            ...(oauth !== undefined ? { oauth: normalizeOAuthConfig(oauth) } : {})
+          })
+          .returning()
+          .all()
         return rowToMcpServer(row)
       })
     })
@@ -363,12 +385,13 @@ export class McpServerService {
   create(dto: CreateMcpServerDto): McpServer {
     this.validateName(dto.name)
 
-    const { sortOrder, isActive, ...rest } = sanitizeClientServerDto(dto)
+    const { sortOrder, isActive, oauth, ...rest } = sanitizeClientServerDto(dto)
 
     const [row] = this.db
       .insert(mcpServerTable)
       .values({
         ...rest,
+        ...(oauth !== undefined ? { oauth: normalizeOAuthConfig(oauth) } : {}),
         sortOrder: sortOrder ?? 0,
         isActive: isActive ?? false
       })
@@ -419,11 +442,12 @@ export class McpServerService {
       for (const dto of dtos) this.validateName(dto.name)
 
       return dtos.map((dto) => {
-        const { sortOrder, isActive, ...rest } = sanitizeClientServerDto(dto)
+        const { sortOrder, isActive, oauth, ...rest } = sanitizeClientServerDto(dto)
         const [row] = tx
           .insert(mcpServerTable)
           .values({
             ...rest,
+            ...(oauth !== undefined ? { oauth: normalizeOAuthConfig(oauth) } : {}),
             sortOrder: sortOrder ?? 0,
             isActive: isActive ?? false
           })
@@ -441,24 +465,27 @@ export class McpServerService {
    * Update an existing MCP server
    */
   update(id: string, dto: UpdateMcpServerDto): McpServer {
-    const result = application.get('DbService').withWriteTx((tx) => {
+    const { previousServer, result } = application.get('DbService').withWriteTx((tx) => {
       const [existingRow] = tx.select().from(mcpServerTable).where(eq(mcpServerTable.id, id)).limit(1).all()
       if (!existingRow) {
         throw DataApiErrorFactory.notFound('McpServer', id)
       }
 
-      const existing = rowToMcpServer(existingRow)
+      const existing = this.readById(tx, id)
       this.validateName(dto.name ?? existing.name)
 
       const safeDto = sanitizeClientServerDto(dto)
       const updates = Object.fromEntries(Object.entries(safeDto).filter(([, v]) => v !== undefined)) as Partial<
         typeof mcpServerTable.$inferInsert
       >
+      if ('oauth' in safeDto && safeDto.oauth !== undefined) {
+        updates.oauth = normalizeOAuthConfig(safeDto.oauth)
+      }
       tx.update(mcpServerTable).set(updates).where(eq(mcpServerTable.id, id)).run()
-      return this.readById(tx, id)
+      return { previousServer: existing, result: this.readById(tx, id) }
     })
 
-    this.notifyAvailabilityChanged([id], 'updated')
+    this.notifyAvailabilityChanged([id], 'updated', new Map([[id, previousServer]]))
     logger.info('Updated MCP server', { id, changes: Object.keys(dto) })
 
     return result
@@ -534,14 +561,20 @@ export class McpServerService {
     return affectedAgentIds
   }
 
-  notifyAvailabilityChanged(ids: readonly string[], kind: 'updated' | 'projected'): void {
+  notifyAvailabilityChanged(
+    ids: readonly string[],
+    kind: 'updated' | 'projected',
+    previousServers?: ReadonlyMap<string, McpServer>
+  ): void {
     if (!ids.length) return
     notifyDataApiDataChange([
       { endpoint: '/mcp-servers', kind: 'membership', entityIds: ids },
       { endpoint: '/mcp-servers', kind: 'projection', entityIds: ids },
       { endpoint: '/mcp-servers/:id', entityIds: ids }
     ])
-    for (const serverId of ids) this._onChanged.fire({ serverId, kind })
+    for (const serverId of ids) {
+      this._onChanged.fire({ serverId, kind, previousServer: previousServers?.get(serverId) })
+    }
   }
 
   notifyDeleted(id: string, affectedAgentIds: readonly string[]): void {

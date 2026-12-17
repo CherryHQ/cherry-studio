@@ -41,12 +41,39 @@ describe('MCP server DTO schemas', () => {
 
     const update = UpdateMcpServerSchema.parse({
       isActive: true,
-      disabledTools: ['tool']
+      disabledTools: ['tool'],
+      oauth: {
+        clientId: 'cid',
+        callbackPort: 8080,
+        scopes: 'read write',
+        authServerMetadataUrl: 'https://auth.example.com/.well-known/oauth-authorization-server'
+      }
     })
     expect(update).toEqual({
       isActive: true,
-      disabledTools: ['tool']
+      disabledTools: ['tool'],
+      oauth: {
+        clientId: 'cid',
+        callbackPort: 8080,
+        scopes: 'read write',
+        authServerMetadataUrl: 'https://auth.example.com/.well-known/oauth-authorization-server'
+      }
     })
+  })
+
+  it('rejects invalid oauth callbackPort and non-HTTPS authServerMetadataUrl', () => {
+    expect(() =>
+      CreateMcpServerSchema.parse({
+        name: 'server',
+        oauth: { callbackPort: 70000 }
+      })
+    ).toThrow()
+    expect(() =>
+      CreateMcpServerSchema.parse({
+        name: 'server',
+        oauth: { authServerMetadataUrl: 'http://insecure.example.com/meta' }
+      })
+    ).toThrow()
   })
 })
 

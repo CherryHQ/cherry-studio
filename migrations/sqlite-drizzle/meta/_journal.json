@@ -434,6 +434,13 @@
       "when": 1797507362871,
       "tag": "0061_agent_task_conversation",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797510184973,
+      "tag": "0062_mcp_server_oauth",
+      "breakpoints": true
     }
   ],
   "version": "7"

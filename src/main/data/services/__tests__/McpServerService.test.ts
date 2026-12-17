@@ -834,5 +834,51 @@ describe('McpServerService', () => {
       expect(backToRemote.headers).toBeUndefined()
       expect(backToRemote.baseUrl).toBe('https://example.com/v2/mcp')
     })
+
+    it('creates, updates, compares, and clears per-server oauth configuration in SQLite', () => {
+      const created = mcpServerService.create({
+        name: 'OAuth MCP',
+        type: 'streamableHttp',
+        baseUrl: 'https://mcp.example.com/mcp',
+        oauth: {
+          clientId: 'my-client',
+          clientSecret: 'my-secret',
+          callbackPort: 8080,
+          scopes: 'read write',
+          authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+        }
+      })
+
+      expect(created.oauth).toEqual({
+        clientId: 'my-client',
+        clientSecret: 'my-secret',
+        callbackPort: 8080,
+        scopes: 'read write',
+        authServerMetadataUrl: 'https://auth.example.com/.well-known/openid-configuration'
+      })
+
+      expect(
+        mcpServerService.findByConfig({
+          name: 'OAuth MCP',
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp.example.com/mcp',
+          oauth: { clientId: 'other-client' }
+        })
+      ).toBeUndefined()
+
+      expect(
+        mcpServerService.findByConfig({
+          name: 'OAuth MCP',
+          type: 'streamableHttp',
+          baseUrl: 'https://mcp.example.com/mcp',
+          oauth: created.oauth
+        })?.id
+      ).toBe(created.id)
+
+      const cleared = mcpServerService.update(created.id, { oauth: {} })
+      expect(cleared.oauth).toBeUndefined()
+      const row = dbh.db.select().from(mcpServerTable).where(eq(mcpServerTable.id, created.id)).get()
+      expect(row?.oauth).toBeNull()
+    })
   })
 })

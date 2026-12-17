@@ -1392,3 +1392,547 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
     ).rejects.toThrow(/static Authorization header/i)
   })
 })
+
+describe('ExternalMcpConnection per-server OAuth enhancements', () => {
+  const mcpUrl = 'https://mcp-oauth.test/mcp'
+  const asOrigin = 'https://auth.external.test'
+
+  async function withTempOAuthDir<T>(fn: () => Promise<T>): Promise<T> {
+    const oauthDir = await fs.mkdtemp(path.join(os.tmpdir(), 'external-mcp-oauth-enhancements-'))
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key: string, filename?: string) =>
+        key === 'feature.mcp.oauth'
+          ? path.resolve(oauthDir, filename ?? '')
+          : path.resolve('/mock', key, filename ?? '')
+      )
+    try {
+      return await fn()
+    } finally {
+      getPathSpy.mockRestore()
+      await fs.rm(oauthDir, { recursive: true, force: true })
+    }
+  }
+
+  async function findFreePort(): Promise<number> {
+    const probe = createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const { port } = probe.address() as AddressInfo
+    await new Promise<void>((resolve, reject) => probe.close((err) => (err ? reject(err) : resolve())))
+    return port
+  }
+
+  it('uses pre-configured clientId, clientSecret (Basic auth), and callbackPort without calling /register', async () => {
+    await withTempOAuthDir(async () => {
+      const callbackPort = await findFreePort()
+      const handler = createLegacyHandler()
+      const seenPaths: string[] = []
+      let tokenAuthHeader: string | null = null
+      let observedRedirectUri: string | null = null
+
+      openMock.mockImplementation(async (rawUrl: string) => {
+        const authUrl = new URL(rawUrl)
+        observedRedirectUri = authUrl.searchParams.get('redirect_uri')
+        expect(authUrl.searchParams.get('client_id')).toBe('static-client-id')
+        const cb = new URL(observedRedirectUri!)
+        cb.searchParams.set('code', 'preconfig-code')
+        cb.searchParams.set('state', authUrl.searchParams.get('state')!)
+        cb.searchParams.set('iss', asOrigin)
+        expect((await fetch(cb)).status).toBe(200)
+      })
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        seenPaths.push(req.url)
+        if (req.url === 'https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp') {
+          return Response.json({ resource: mcpUrl, authorization_servers: [asOrigin] })
+        }
+        if (req.url === `${asOrigin}/.well-known/oauth-authorization-server`) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code', 'refresh_token'],
+            token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post'],
+            code_challenge_methods_supported: ['S256']
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          throw new Error('/register must not be called when clientId is pre-configured')
+        }
+        if (req.url === `${asOrigin}/token`) {
+          tokenAuthHeader = req.headers.get('authorization')
+          return Response.json({ access_token: 'preconfig-access-token', token_type: 'Bearer' })
+        }
+        if (req.url === mcpUrl) {
+          if (req.headers.get('authorization') !== 'Bearer preconfig-access-token') {
+            return new Response(null, {
+              status: 401,
+              headers: {
+                'WWW-Authenticate':
+                  'Bearer resource_metadata="https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp"'
+              }
+            })
+          }
+          return fetchMcpHandler(handler, input, init)
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      try {
+        const connection = await createExternalMcpConnection({
+          server: {
+            id: 'preconfig-srv',
+            name: 'Preconfig Server',
+            type: 'streamableHttp',
+            baseUrl: mcpUrl,
+            oauth: {
+              clientId: 'static-client-id',
+              clientSecret: 'top-secret',
+              callbackPort
+            },
+            isActive: true
+          },
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000
+        })
+        await connection.close()
+        expect(observedRedirectUri).toBe(`http://127.0.0.1:${callbackPort}/oauth/callback`)
+        expect(seenPaths).not.toContain(`${asOrigin}/register`)
+        expect(tokenAuthHeader).toBe(`Basic ${Buffer.from('static-client-id:top-secret').toString('base64')}`)
+      } finally {
+        await handler.close()
+      }
+    })
+  })
+
+  it('pins oauth.scopes over WWW-Authenticate and PRM scopes while still appending offline_access when supported', async () => {
+    await withTempOAuthDir(async () => {
+      const handler = createLegacyHandler()
+      let requestedScope: string | null = null
+
+      openMock.mockImplementation(async (rawUrl: string) => {
+        const authUrl = new URL(rawUrl)
+        requestedScope = authUrl.searchParams.get('scope')
+        const cb = new URL(authUrl.searchParams.get('redirect_uri')!)
+        cb.searchParams.set('code', 'scoped-code')
+        cb.searchParams.set('state', authUrl.searchParams.get('state')!)
+        cb.searchParams.set('iss', asOrigin)
+        await fetch(cb)
+      })
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        if (req.url === 'https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp') {
+          return Response.json({
+            resource: mcpUrl,
+            authorization_servers: [asOrigin],
+            scopes_supported: ['admin:all', 'user:write']
+          })
+        }
+        if (req.url === `${asOrigin}/.well-known/oauth-authorization-server`) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code', 'refresh_token'],
+            scopes_supported: ['read:user', 'offline_access'],
+            token_endpoint_auth_methods_supported: ['none'],
+            code_challenge_methods_supported: ['S256']
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          return Response.json({
+            client_id: 'scoped-client',
+            redirect_uris: ['http://127.0.0.1:12346/oauth/callback']
+          })
+        }
+        if (req.url === `${asOrigin}/token`) {
+          return Response.json({ access_token: 'scoped-token', token_type: 'Bearer' })
+        }
+        if (req.url === mcpUrl) {
+          if (req.headers.get('authorization') !== 'Bearer scoped-token') {
+            return new Response(null, {
+              status: 401,
+              headers: {
+                'WWW-Authenticate':
+                  'Bearer scope="admin:all", resource_metadata="https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp"'
+              }
+            })
+          }
+          return fetchMcpHandler(handler, input, init)
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      try {
+        const connection = await createExternalMcpConnection({
+          server: {
+            id: 'scoped-srv',
+            name: 'Scoped Server',
+            type: 'streamableHttp',
+            baseUrl: mcpUrl,
+            oauth: { scopes: 'read:user' },
+            isActive: true
+          },
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000
+        })
+        await connection.close()
+        expect(requestedScope).toBe('read:user offline_access')
+      } finally {
+        await handler.close()
+      }
+    })
+  })
+
+  it('bypasses well-known AS discovery with oauth.authServerMetadataUrl and applies its scopes_supported when oauth.scopes is unset', async () => {
+    await withTempOAuthDir(async () => {
+      const handler = createLegacyHandler()
+      const overrideMetadataUrl = 'https://proxy.internal.test/oauth/metadata.json'
+      const requestedUrls: string[] = []
+      let requestedScope: string | null = null
+
+      openMock.mockImplementation(async (rawUrl: string) => {
+        const authUrl = new URL(rawUrl)
+        requestedScope = authUrl.searchParams.get('scope')
+        const cb = new URL(authUrl.searchParams.get('redirect_uri')!)
+        cb.searchParams.set('code', 'override-code')
+        cb.searchParams.set('state', authUrl.searchParams.get('state')!)
+        cb.searchParams.set('iss', asOrigin)
+        await fetch(cb)
+      })
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        requestedUrls.push(req.url)
+        if (req.url === overrideMetadataUrl) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code', 'refresh_token'],
+            scopes_supported: ['proxy:read'],
+            token_endpoint_auth_methods_supported: ['none'],
+            code_challenge_methods_supported: ['S256']
+          })
+        }
+        if (req.url.includes('/.well-known/oauth-authorization-server')) {
+          throw new Error(
+            'Must not query default /.well-known/oauth-authorization-server when authServerMetadataUrl is set'
+          )
+        }
+        if (req.url === 'https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp') {
+          return Response.json({
+            resource: mcpUrl,
+            authorization_servers: ['https://ignored-as.test'],
+            scopes_supported: ['upstream:broad']
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          return Response.json({
+            client_id: 'override-client',
+            redirect_uris: ['http://127.0.0.1:12346/oauth/callback']
+          })
+        }
+        if (req.url === `${asOrigin}/token`) {
+          return Response.json({ access_token: 'override-token', token_type: 'Bearer' })
+        }
+        if (req.url === mcpUrl) {
+          if (req.headers.get('authorization') !== 'Bearer override-token') {
+            return new Response(null, { status: 401 })
+          }
+          return fetchMcpHandler(handler, input, init)
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      try {
+        const connection = await createExternalMcpConnection({
+          server: {
+            id: 'override-srv',
+            name: 'Override Metadata Server',
+            type: 'streamableHttp',
+            baseUrl: mcpUrl,
+            oauth: { authServerMetadataUrl: overrideMetadataUrl },
+            isActive: true
+          },
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000
+        })
+        await connection.close()
+        expect(requestedUrls).toContain(overrideMetadataUrl)
+        expect(requestedScope).toBe('proxy:read')
+      } finally {
+        await handler.close()
+      }
+    })
+  })
+
+  it('completes OAuth via submitCallbackUrl fallback when browser launch fails', async () => {
+    await withTempOAuthDir(async () => {
+      const handler = createLegacyHandler()
+      openMock.mockRejectedValueOnce(new Error('xdg-open failed'))
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        if (req.url === 'https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp') {
+          return Response.json({ resource: mcpUrl, authorization_servers: [asOrigin] })
+        }
+        if (req.url === `${asOrigin}/.well-known/oauth-authorization-server`) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code', 'refresh_token'],
+            token_endpoint_auth_methods_supported: ['none'],
+            code_challenge_methods_supported: ['S256']
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          return Response.json({
+            client_id: 'manual-client',
+            redirect_uris: ['http://127.0.0.1:12346/oauth/callback']
+          })
+        }
+        if (req.url === `${asOrigin}/token`) {
+          return Response.json({ access_token: 'manual-token', token_type: 'Bearer' })
+        }
+        if (req.url === mcpUrl) {
+          if (req.headers.get('authorization') !== 'Bearer manual-token') {
+            return new Response(null, { status: 401 })
+          }
+          return fetchMcpHandler(handler, input, init)
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      const startedEvents: Array<{ url?: string; browserOpenFailed?: boolean }> = []
+      try {
+        const connection = await createExternalMcpConnection({
+          server: {
+            id: 'manual-cb-srv',
+            name: 'Manual Callback Server',
+            type: 'streamableHttp',
+            baseUrl: mcpUrl,
+            isActive: true
+          },
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000,
+          onAuthorizationStarted: (info) => {
+            if (info?.authorizationUrl) {
+              startedEvents.push({ url: info.authorizationUrl, browserOpenFailed: info.browserOpenFailed })
+              const authUrl = new URL(info.authorizationUrl)
+              const pasted = new URL(authUrl.searchParams.get('redirect_uri')!)
+              pasted.searchParams.set('code', 'manual-code')
+              pasted.searchParams.set('state', authUrl.searchParams.get('state')!)
+              pasted.searchParams.set('iss', asOrigin)
+              info.submitCallbackUrl?.(pasted.toString())
+            }
+          }
+        })
+        await connection.close()
+        expect(startedEvents).toEqual([
+          { url: expect.stringContaining(`${asOrigin}/authorize`), browserOpenFailed: true }
+        ])
+      } finally {
+        await handler.close()
+      }
+    })
+  })
+
+  it('forwards non-Authorization custom headers only to same-origin requests during connect and scope step-up', async () => {
+    await withTempOAuthDir(async () => {
+      const handler = createLegacyHandler()
+      const seenHeaders: Array<{ url: string; proxyHeader: string | null }> = []
+
+      openMock.mockImplementation(async (rawUrl: string) => {
+        const authUrl = new URL(rawUrl)
+        const cb = new URL(authUrl.searchParams.get('redirect_uri')!)
+        cb.searchParams.set('code', 'proxy-code')
+        cb.searchParams.set('state', authUrl.searchParams.get('state')!)
+        cb.searchParams.set('iss', asOrigin)
+        await fetch(cb)
+      })
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        seenHeaders.push({ url: req.url, proxyHeader: req.headers.get('x-proxy-key') })
+
+        if (req.url === 'https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp') {
+          return Response.json({ resource: mcpUrl, authorization_servers: [asOrigin] })
+        }
+        if (req.url === `${asOrigin}/.well-known/oauth-authorization-server`) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code', 'refresh_token'],
+            token_endpoint_auth_methods_supported: ['none'],
+            code_challenge_methods_supported: ['S256']
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          return Response.json({
+            client_id: 'proxy-client',
+            redirect_uris: ['http://127.0.0.1:12346/oauth/callback']
+          })
+        }
+        if (req.url === `${asOrigin}/token`) {
+          return Response.json({ access_token: 'proxy-token', token_type: 'Bearer', scope: 'read' })
+        }
+        if (req.url === mcpUrl) {
+          if (req.headers.get('authorization') !== 'Bearer proxy-token') {
+            return new Response(null, { status: 401 })
+          }
+          return fetchMcpHandler(handler, input, init)
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      const proxyServer: McpServer = {
+        id: 'proxy-srv',
+        name: 'Proxy Server',
+        type: 'streamableHttp',
+        baseUrl: mcpUrl,
+        headers: { 'X-Proxy-Key': 'gw-secret' },
+        isActive: true
+      }
+
+      try {
+        const connection = await createExternalMcpConnection({
+          server: proxyServer,
+          appVersion: '0.0.0-test',
+          events,
+          log: createLog(),
+          connectTimeoutMs: 5_000
+        })
+        await connection.close()
+
+        const sameOriginHits = seenHeaders.filter((entry) => new URL(entry.url).origin === 'https://mcp-oauth.test')
+        const crossOriginHits = seenHeaders.filter((entry) => new URL(entry.url).origin === asOrigin)
+        expect(sameOriginHits.length).toBeGreaterThan(0)
+        expect(sameOriginHits.every((entry) => entry.proxyHeader === 'gw-secret')).toBe(true)
+        expect(crossOriginHits.length).toBeGreaterThan(0)
+        expect(crossOriginHits.every((entry) => entry.proxyHeader === null)).toBe(true)
+
+        seenHeaders.length = 0
+        await authorizeExternalMcpScope({
+          server: proxyServer,
+          requiredScope: 'write',
+          resourceMetadataUrl: new URL('https://mcp-oauth.test/.well-known/oauth-protected-resource/mcp')
+        })
+        const stepUpSameOrigin = seenHeaders.filter((entry) => new URL(entry.url).origin === 'https://mcp-oauth.test')
+        const stepUpCrossOrigin = seenHeaders.filter((entry) => new URL(entry.url).origin === asOrigin)
+        expect(stepUpSameOrigin.length).toBeGreaterThan(0)
+        expect(stepUpSameOrigin.every((entry) => entry.proxyHeader === 'gw-secret')).toBe(true)
+        expect(stepUpCrossOrigin.every((entry) => entry.proxyHeader === null)).toBe(true)
+      } finally {
+        await handler.close()
+      }
+    })
+  })
+
+  it('strips same-origin custom headers on cross-origin 3xx redirects while keeping them on same-origin redirects', async () => {
+    await withTempOAuthDir(async () => {
+      const mcpUrl = 'https://mcp-redirect.test/mcp'
+      const asOrigin = 'https://external-as.test'
+      const seenHops: Array<{ url: string; proxyHeader: string | null }> = []
+      const seenAuthorizeScopes: Array<string | null> = []
+
+      openMock.mockImplementation(async (rawUrl: string) => {
+        const authUrl = new URL(rawUrl)
+        seenAuthorizeScopes.push(authUrl.searchParams.get('scope'))
+        const cb = new URL(authUrl.searchParams.get('redirect_uri')!)
+        cb.searchParams.set('code', 'redirect-code')
+        cb.searchParams.set('state', authUrl.searchParams.get('state')!)
+        cb.searchParams.set('iss', asOrigin)
+        await fetch(cb)
+      })
+
+      fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const req = new Request(input, init)
+        seenHops.push({ url: req.url, proxyHeader: req.headers.get('x-proxy-key') })
+
+        // Same-origin metadata URL redirects to another path on same origin, then redirects cross-origin to AS.
+        if (req.url === 'https://mcp-redirect.test/custom-as-metadata') {
+          return new Response(null, { status: 302, headers: { location: '/custom-as-metadata-v2' } })
+        }
+        if (req.url === 'https://mcp-redirect.test/custom-as-metadata-v2') {
+          return new Response(null, { status: 302, headers: { location: `${asOrigin}/oauth-metadata` } })
+        }
+        if (req.url === `${asOrigin}/oauth-metadata`) {
+          return Response.json({
+            issuer: asOrigin,
+            authorization_endpoint: `${asOrigin}/authorize`,
+            token_endpoint: `${asOrigin}/token`,
+            registration_endpoint: `${asOrigin}/register`,
+            response_types_supported: ['code'],
+            grant_types_supported: ['authorization_code'],
+            token_endpoint_auth_methods_supported: ['none'],
+            code_challenge_methods_supported: ['S256'],
+            authorization_response_iss_parameter_supported: true
+          })
+        }
+        if (req.url === `${asOrigin}/register`) {
+          return Response.json({
+            client_id: 'redirect-client',
+            redirect_uris: ['http://127.0.0.1:12346/oauth/callback']
+          })
+        }
+        if (req.url === `${asOrigin}/token`) {
+          return Response.json({ access_token: 'redirect-tok', token_type: 'Bearer', scope: 'read' })
+        }
+        throw new Error(`Unexpected URL: ${req.url}`)
+      })
+
+      const server: McpServer = {
+        id: 'redirect-srv',
+        name: 'Redirect Server',
+        type: 'streamableHttp',
+        baseUrl: mcpUrl,
+        headers: { 'X-Proxy-Key': 'gw-secret' },
+        oauth: {
+          scopes: 'read',
+          authServerMetadataUrl: 'https://mcp-redirect.test/custom-as-metadata'
+        },
+        isActive: true
+      }
+
+      await authorizeExternalMcpScope({
+        server,
+        requiredScope: 'write'
+      })
+
+      // Hop 1 & 2 (same-origin) keep X-Proxy-Key; Hop 3 (cross-origin redirect target) strips it.
+      expect(seenHops.find((h) => h.url === 'https://mcp-redirect.test/custom-as-metadata')?.proxyHeader).toBe(
+        'gw-secret'
+      )
+      expect(seenHops.find((h) => h.url === 'https://mcp-redirect.test/custom-as-metadata-v2')?.proxyHeader).toBe(
+        'gw-secret'
+      )
+      expect(seenHops.find((h) => h.url === `${asOrigin}/oauth-metadata`)?.proxyHeader).toBeNull()
+
+      // Escalation preserves requiredScope ('write') alongside configured scopes ('read').
+      expect(seenAuthorizeScopes[0]?.split(' ').sort()).toEqual(['read', 'write'])
+    })
+  })
+})
