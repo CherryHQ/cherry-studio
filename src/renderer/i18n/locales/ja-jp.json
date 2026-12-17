@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "ローカル音声プロセスが予期せず停止しました。もう一度お試しください。",
   "settings.voice.title": "音声",
   "settings.zoom.title": "ページズーム",
+  "settings.zoom.wheel.label": "ピンチ操作と Ctrl+スクロールでズーム",
+  "settings.zoom.wheel.tip": "トラックパッドのピンチ操作または Ctrl+スクロールでアプリの画面を拡大・縮小します。ファイルプレビュー内のズームやズームボタンには影響しません。",
   "sidebar.account_menu": "アカウントメニュー",
   "sidebar.empty_hint": "{{launchpad}}でアプリを右クリックすると、ここに固定できます。",
   "sidebar.navigation_mode": "ナビゲーション",

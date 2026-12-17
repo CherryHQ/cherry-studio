@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "O processo de voz local parou inesperadamente. Tente novamente.",
   "settings.voice.title": "Voz",
   "settings.zoom.title": "Escala",
+  "settings.zoom.wheel.label": "Zoom com gesto de pinça ou Ctrl+roda do rato",
+  "settings.zoom.wheel.tip": "Use o gesto de pinça no painel tátil ou Ctrl+roda do rato para ajustar o zoom da interface. Esta opção não afeta o zoom na pré-visualização de ficheiros nem os botões de zoom.",
   "sidebar.account_menu": "Menu da conta",
   "sidebar.empty_hint": "Clique com o botão direito numa aplicação no {{launchpad}} para a fixar aqui.",
   "sidebar.navigation_mode": "Navegação",

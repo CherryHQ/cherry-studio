@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "Tiến trình giọng nói cục bộ đã dừng đột ngột. Hãy thử lại.",
   "settings.voice.title": "Giọng nói",
   "settings.zoom.title": "Zoom de página",
+  "settings.zoom.wheel.label": "Thu phóng bằng cử chỉ chụm ngón tay hoặc Ctrl+cuộn",
+  "settings.zoom.wheel.tip": "Chụm hoặc mở hai ngón tay trên bàn di chuột hoặc dùng Ctrl+cuộn để thu phóng giao diện ứng dụng. Cài đặt này không ảnh hưởng đến thao tác thu phóng trong bản xem trước tệp hay các nút thu phóng.",
   "sidebar.account_menu": "Menu tài khoản",
   "sidebar.empty_hint": "Nhấp chuột phải vào một ứng dụng trong {{launchpad}} để ghim vào đây.",
   "sidebar.navigation_mode": "Điều hướng",

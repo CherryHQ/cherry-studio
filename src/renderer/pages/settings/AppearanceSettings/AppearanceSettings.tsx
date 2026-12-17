@@ -132,6 +132,7 @@ const AppearanceSettings: FC = () => {
   })
   const [codeImageTools, setCodeImageTools] = usePreference('chat.code.image_tools')
 
+  const [wheelZoomEnabled, setWheelZoomEnabled] = usePreference('app.wheel_zoom.enabled')
   const [currentZoom, setCurrentZoom] = useState(1.0)
   const [fontList, setFontList] = useState<string[]>([])
   const isDefaultZoom = Math.abs(currentZoom - DEFAULT_ZOOM_FACTOR) < 0.001
@@ -395,6 +396,18 @@ const AppearanceSettings: FC = () => {
               </Button>
             </Tooltip>
           </ZoomButtonGroup>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-appearance-wheel-zoom" className="scroll-mt-6">
+          <SettingRowTitle>
+            <span>{t('settings.zoom.wheel.label')}</span>
+            <HelpTooltip content={t('settings.zoom.wheel.tip')} />
+          </SettingRowTitle>
+          <Switch
+            aria-label={t('settings.zoom.wheel.label')}
+            checked={wheelZoomEnabled}
+            onCheckedChange={setWheelZoomEnabled}
+          />
         </SettingRow>
         {isMac && (
           <>

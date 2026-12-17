@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "Le processus vocal local s’est arrêté de manière inattendue. Réessayez.",
   "settings.voice.title": "Voix",
   "settings.zoom.title": "Zoom",
+  "settings.zoom.wheel.label": "Zoom par pincement ou Ctrl+molette",
+  "settings.zoom.wheel.tip": "Pincez le pavé tactile ou utilisez Ctrl+molette pour ajuster le zoom de l’interface. Ce réglage ne modifie ni le zoom des aperçus de fichiers ni les boutons de zoom.",
   "sidebar.account_menu": "Menu du compte",
   "sidebar.empty_hint": "Faites un clic droit sur une application dans {{launchpad}} pour l’épingler ici.",
   "sidebar.navigation_mode": "Navigation",

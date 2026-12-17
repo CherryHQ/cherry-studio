@@ -7523,6 +7523,8 @@
   "settings.voice.status.worker_crashed": "Lokalny proces mowy nieoczekiwanie zakończył działanie. Spróbuj ponownie.",
   "settings.voice.title": "Głos",
   "settings.zoom.title": "Powiększenie strony",
+  "settings.zoom.wheel.label": "Powiększanie gestem szczypania lub Ctrl+kółkiem myszy",
+  "settings.zoom.wheel.tip": "Zmieniaj skalę interfejsu gestem szczypania na touchpadzie lub obracając kółko myszy z wciśniętym klawiszem Ctrl. Ustawienie nie wpływa na podgląd plików ani na przyciski zmiany skali.",
   "sidebar.account_menu": "Menu konta",
   "sidebar.empty_hint": "Kliknij aplikację prawym przyciskiem myszy w {{launchpad}}, aby przypiąć ją tutaj.",
   "sidebar.navigation_mode": "Nawigacja",

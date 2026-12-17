@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "本機語音程序意外停止，請再試一次。",
   "settings.voice.title": "語音",
   "settings.zoom.title": "縮放",
+  "settings.zoom.wheel.label": "觸控板捏合與 Ctrl+滾輪縮放",
+  "settings.zoom.wheel.tip": "使用觸控板捏合手勢或 Ctrl+滾輪縮放應用程式介面。此設定不影響檔案預覽內的縮放和設定中的縮放按鈕。",
   "sidebar.account_menu": "帳戶選單",
   "sidebar.empty_hint": "在{{launchpad}}中以滑鼠右鍵點選應用程式，即可釘選到這裡。",
   "sidebar.navigation_mode": "導覽",

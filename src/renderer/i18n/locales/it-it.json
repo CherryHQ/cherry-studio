@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "Il processo vocale locale si è interrotto in modo imprevisto. Riprova.",
   "settings.voice.title": "Voce",
   "settings.zoom.title": "Zoom della pagina",
+  "settings.zoom.wheel.label": "Zoom con pizzico o Ctrl+rotellina",
+  "settings.zoom.wheel.tip": "Pizzica il touchpad o usa Ctrl+rotellina per ridimensionare l’interfaccia. L’impostazione non influisce sullo zoom delle anteprime dei file né sui pulsanti di zoom.",
   "sidebar.account_menu": "Menu account",
   "sidebar.empty_hint": "Fai clic con il tasto destro su un'app in {{launchpad}} per fissarla qui.",
   "sidebar.navigation_mode": "Navigazione",

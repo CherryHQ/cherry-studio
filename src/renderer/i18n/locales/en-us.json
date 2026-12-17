@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "The local speech process stopped unexpectedly. Try again.",
   "settings.voice.title": "Voice",
   "settings.zoom.title": "Page Zoom",
+  "settings.zoom.wheel.label": "Pinch & Ctrl+scroll to zoom",
+  "settings.zoom.wheel.tip": "Use a trackpad pinch or Ctrl+scroll to zoom the app interface. This setting does not affect file previews or zoom buttons.",
   "sidebar.account_menu": "Account menu",
   "sidebar.empty_hint": "Right-click an app in {{launchpad}} to pin it here.",
   "sidebar.navigation_mode": "Navigation",

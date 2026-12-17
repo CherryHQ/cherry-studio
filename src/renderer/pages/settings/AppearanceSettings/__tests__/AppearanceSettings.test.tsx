@@ -284,6 +284,30 @@ describe('AppearanceSettings selectors', () => {
     expect(screen.queryByText('common.language')).not.toBeInTheDocument()
   })
 
+  it('saves the gesture toggle independently of zoom buttons', async () => {
+    const { rerender } = render(<AppearanceSettings />)
+    const toggle = screen.getByRole('checkbox', { name: 'settings.zoom.wheel.label' })
+    expect(toggle).toBeChecked()
+    fireEvent.click(toggle)
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.wheel_zoom.enabled')).toBe(false)
+    rerender(<AppearanceSettings />)
+    expect(toggle).not.toBeChecked()
+
+    for (const [button, delta, factor] of [
+      ['zoom_in', 0.1, 1.1],
+      ['reset', 0, 1],
+      ['zoom_out', -0.1, 0.9]
+    ] as const) {
+      mocks.request.mockResolvedValueOnce(factor)
+      fireEvent.click(screen.getByRole('button', { name: 'preview.' + button }))
+      expect(mocks.request).toHaveBeenLastCalledWith('app.adjust_zoom', { delta, reset: button === 'reset' })
+      expect(await screen.findByText(Math.round(factor * 100) + '%')).toBeInTheDocument()
+    }
+
+    fireEvent.click(toggle)
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.wheel_zoom.enabled')).toBe(true)
+  })
+
   it('persists the selected theme', async () => {
     render(<AppearanceSettings />)
 

@@ -7411,6 +7411,8 @@
   "settings.voice.status.worker_crashed": "Yerel konuşma işlemi beklenmedik şekilde durdu. Yeniden deneyin.",
   "settings.voice.title": "Ses",
   "settings.zoom.title": "Sayfa Yakınlaştırma",
+  "settings.zoom.wheel.label": "İki parmakla veya Ctrl+kaydırma ile yakınlaştırma",
+  "settings.zoom.wheel.tip": "Uygulama arayüzünün ölçeğini dokunmatik yüzeyde iki parmağınızı açıp kapatarak veya Ctrl tuşunu basılı tutup kaydırarak değiştirin. Bu ayar dosya önizlemelerini ve yakınlaştırma düğmelerini etkilemez.",
   "sidebar.account_menu": "Hesap menüsü",
   "sidebar.empty_hint": "Bir uygulamayı buraya sabitlemek için {{launchpad}} içinde sağ tıklayın.",
   "sidebar.navigation_mode": "Gezinme",

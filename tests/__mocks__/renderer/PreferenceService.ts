@@ -39,6 +39,7 @@ export const mockPreferenceDefaults: Record<string, any> = {
 
   // App preferences
   'app.user.name': 'MockUser',
+  'app.wheel_zoom.enabled': getDefaultValue('app.wheel_zoom.enabled'),
   'app.language': 'zh-CN',
   'app.browser.start_page.mode': getDefaultValue('app.browser.start_page.mode'),
   'app.browser.start_page.custom_url': getDefaultValue('app.browser.start_page.custom_url'),
