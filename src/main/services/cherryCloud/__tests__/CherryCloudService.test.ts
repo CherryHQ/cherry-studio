@@ -40,6 +40,7 @@ const mocks = vi.hoisted(() => ({
   modelCreate: vi.fn(),
   modelList: vi.fn(),
   notifyDataChange: vi.fn(),
+  isOnline: vi.fn(() => true),
   netFetch: vi.fn(),
   openExternal: vi.fn(),
   savedDevice: null as { publicKey: string; privateKey: string } | null,
@@ -127,7 +128,7 @@ vi.mock('electron', () => ({
       return mocks.appIsPackaged
     }
   },
-  net: { fetch: mocks.netFetch },
+  net: { fetch: mocks.netFetch, isOnline: mocks.isOnline },
   shell: { openExternal: mocks.openExternal }
 }))
 
@@ -491,7 +492,8 @@ describe('CherryCloudService', () => {
     expect(mocks.savedSession).toBeNull()
     expect(mocks.openExternal).toHaveBeenCalledWith(portalStartUrl)
     expect(mocks.portal.create).toHaveBeenCalledWith(49152)
-    expect(mocks.portal.beginSignIn).toHaveBeenCalledWith({ forceLogin: true })
+    // A forced login would ignore the account the browser is already signed in with.
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledExactlyOnceWith()
 
     const callback = loopbackCallback()
     await callback(portalCallback())
@@ -2531,66 +2533,87 @@ describe('CherryCloudService', () => {
     }
   })
 
-  it('retries a timed-out token refresh with the same refresh token', async () => {
+  it.each([
+    ['the transport resent the request', () => cloudErrorResponse(409, 'REQUEST_REPLAYED')],
+    [
+      'the connection dropped',
+      () => {
+        throw new TypeError('net::ERR_CONNECTION_RESET')
+      }
+    ],
+    [
+      'it timed out',
+      () => {
+        throw new DOMException('The operation timed out', 'TimeoutError')
+      }
+    ]
+  ])('collects a rotation whose response was lost because %s', async (_cause, lostResponse) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
 
     try {
       const service = await createSignedInService()
-      const firstTimeout = new AbortController()
-      const secondTimeout = new AbortController()
-      const timeout = vi
-        .spyOn(AbortSignal, 'timeout')
-        .mockReturnValueOnce(firstTimeout.signal)
-        .mockReturnValueOnce(secondTimeout.signal)
-      try {
-        mockCloudRoute('/api/v1/product-sessions/refresh', (init) => {
-          return new Promise<Response>((_resolve, reject) => {
-            init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
-          })
-        })
-        clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
+      mockCloudRoute('/api/v1/product-sessions/refresh', lostResponse, jsonResponse(refreshedTokenSet()))
+      mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
+      clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
 
-        const request = service.authenticatedFetch('/v1/models')
-        await vi.waitFor(() => expect(mocks.netFetch).toHaveBeenCalledOnce())
-        expect(timeout).toHaveBeenCalledWith(30_000)
-        expect(requestCalls('/api/v1/product-sessions/refresh')[0][1]).toMatchObject({ redirect: 'error' })
-        mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
-        mockCloudRoute('/v1/models', jsonResponse({ data: [] }))
-        firstTimeout.abort(new DOMException('The operation timed out', 'TimeoutError'))
+      await expect(service.authenticatedFetch('/v1/models')).resolves.toHaveProperty('status', 200)
 
-        await expect(request).resolves.toHaveProperty('status', 200)
-        const refreshBodies = requestCalls('/api/v1/product-sessions/refresh').map(([, init]) =>
-          JSON.parse(Buffer.from(init.body).toString())
-        )
-        expect(refreshBodies).toEqual([
-          { session_id: sessionId, refresh_token: token('G') },
-          { session_id: sessionId, refresh_token: token('G') }
-        ])
-        expect(mocks.savedSession).toMatchObject({ refreshToken: token('I') })
-      } finally {
-        timeout.mockRestore()
-      }
+      // The server hands the same result to the old refresh token, but only under a new request ID.
+      const refreshes = requestCalls('/api/v1/product-sessions/refresh').map(([, init]) => init)
+      expect(refreshes.map((init) => JSON.parse(Buffer.from(init.body).toString()).refresh_token)).toEqual([
+        token('G'),
+        token('G')
+      ])
+      expect(new Set(refreshes.map((init) => new Headers(init.headers).get('Cherry-Request-ID'))).size).toBe(2)
+      expect(mocks.savedSession).toMatchObject({ refreshToken: token('I') })
     } finally {
       clock.mockRestore()
     }
   })
 
-  it.each([200, 429])('bounds proactive refresh and preserves its failure (%s)', async (status) => {
+  it('gives up on a refresh while the server would still accept its token, and keeps the Session', async () => {
+    vi.useFakeTimers()
+    try {
+      const service = await createSignedInService()
+      const startedAt = Date.now()
+      const sentAfter: number[] = []
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
+      mockCloudRoute(
+        '/api/v1/product-sessions/refresh',
+        ...Array.from({ length: 20 }, () => () => {
+          sentAfter.push(Date.now() - startedAt)
+          throw new TypeError('net::ERR_CONNECTION_RESET')
+        })
+      )
+
+      const failure = expect(service.authenticatedFetch('/v1/messages')).rejects.toThrow('net::ERR_CONNECTION_RESET')
+      await vi.advanceTimersByTimeAsync(120_000)
+      await failure
+
+      expect(sentAfter.length).toBeGreaterThan(3)
+      expect(Math.max(...sentAfter)).toBeLessThan(50_000)
+      expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([200, 503])('bounds proactive refresh and preserves its failure (%s)', async (status) => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2030-01-02T03:00:00Z'))
     try {
       const service = await createSignedInService()
       mockCloudRoute(
         '/api/v1/product-sessions/refresh',
-        status === 200 ? jsonResponse(refreshedTokenSet()) : cloudErrorResponse(429, 'RATE_LIMITED')
+        status === 200 ? jsonResponse(refreshedTokenSet()) : cloudErrorResponse(503, 'SERVICE_UNAVAILABLE')
       )
       mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
       clock.mockReturnValue(Date.parse('2030-01-02T03:09:30Z'))
 
       const response = await service.authenticatedFetch('/v1/messages')
 
-      expect(response.status).toBe(status === 200 ? 401 : 429)
+      expect(response.status).toBe(status === 200 ? 401 : 503)
       expect(await response.json()).toMatchObject({
-        error: { code: status === 200 ? 'AUTH_REQUIRED' : 'RATE_LIMITED' }
+        error: { code: status === 200 ? 'AUTH_REQUIRED' : 'SERVICE_UNAVAILABLE' }
       })
       expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
       expect(requestCalls('/v1/messages')).toHaveLength(status === 200 ? 1 : 0)
@@ -3131,6 +3154,7 @@ describe('CherryCloudService', () => {
   })
 
   it.each([
+    [503, 'SERVICE_UNAVAILABLE'],
     [429, 'RATE_LIMITED'],
     [401, 'UNKNOWN_ERROR']
   ])('keeps credentials and returns the refresh failure (%s %s) to every waiting request', async (status, code) => {
@@ -3165,100 +3189,28 @@ describe('CherryCloudService', () => {
     await expect(service.authenticatedFetch('/v1/messages')).resolves.toHaveProperty('status', 200)
   })
 
-  it.each<[string, () => Response]>([
-    ['409 REQUEST_REPLAYED', () => cloudErrorResponse(409, 'REQUEST_REPLAYED')],
-    ['503', () => cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')],
-    [
-      'net::ERR_CONNECTION_CLOSED',
-      () => {
-        throw new Error('net::ERR_CONNECTION_CLOSED')
-      }
-    ],
-    [
-      'TypeError',
-      () => {
-        throw new TypeError('Network unavailable')
-      }
-    ],
-    [
-      'TimeoutError',
-      () => {
-        throw new DOMException('Timed out', 'TimeoutError')
-      }
-    ]
-  ])('recovers a rotation whose refresh response was lost (%s)', async (_label, lostRefresh) => {
-    vi.useFakeTimers()
-    try {
-      const service = await createSignedInService()
-      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'), jsonResponse({ type: 'message' }))
-      mockCloudRoute('/api/v1/product-sessions/refresh', lostRefresh, jsonResponse(refreshedTokenSet()))
-
-      const request = service.authenticatedFetch('/v1/messages')
-      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1))
-      await vi.advanceTimersByTimeAsync(500)
-
-      await expect(request).resolves.toHaveProperty('status', 200)
-      const refreshes = requestCalls('/api/v1/product-sessions/refresh')
-      expect(refreshes.map(([, init]) => JSON.parse(Buffer.from(init.body).toString()))).toEqual([
-        { session_id: sessionId, refresh_token: token('G') },
-        { session_id: sessionId, refresh_token: token('G') }
-      ])
-      const [firstId, secondId] = refreshes.map(([, init]) => new Headers(init.headers).get('Cherry-Request-ID'))
-      expect(firstId).toBeTruthy()
-      expect(secondId).not.toBe(firstId)
-      expect(mocks.savedSession).toMatchObject({ refreshToken: token('I') })
-      expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('stops recovering a lost refresh at the end of the recovery window', async () => {
-    let now = 0
-    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
-    try {
+  it.each([new TypeError('Network unavailable'), new DOMException('Timed out', 'TimeoutError')])(
+    'keeps credentials and fails at once when a refresh finds the device offline: %s',
+    async (error) => {
+      mocks.isOnline.mockReturnValueOnce(false)
       const service = await createSignedInService()
       // oxlint-disable-next-line no-restricted-globals -- Isolate synthetic fixture data from later test mutations.
       const savedSession = structuredClone(mocks.savedSession)
       mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
       mockCloudRoute('/api/v1/product-sessions/refresh', () => {
-        now += 59_500
-        return cloudErrorResponse(409, 'REQUEST_REPLAYED')
+        throw error
       })
 
-      const response = await service.authenticatedFetch('/v1/messages')
+      await expect(service.authenticatedFetch('/v1/messages')).rejects.toBe(error)
 
-      expect(response.status).toBe(409)
-      expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
-      expect(mocks.savedSession).toEqual(savedSession)
       expect(await service.getStatus()).toMatchObject({ phase: 'signed-in', accountId, displayName: 'Sora' })
-    } finally {
-      clock.mockRestore()
+      expect(mocks.savedSession).toEqual(savedSession)
+      expect(requestCalls('/v1/messages')).toHaveLength(1)
+      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'), jsonResponse({ type: 'message' }))
+      mockCloudRoute('/api/v1/product-sessions/refresh', jsonResponse(refreshedTokenSet()))
+      await expect(service.authenticatedFetch('/v1/messages')).resolves.toHaveProperty('status', 200)
     }
-  })
-
-  it('does not retry a lost refresh after the service stops', async () => {
-    vi.useFakeTimers()
-    try {
-      const service = await createSignedInService()
-      mockCloudRoute('/v1/messages', cloudErrorResponse(401, 'AUTH_REQUIRED'))
-      mockCloudRoute('/api/v1/product-sessions/refresh', cloudErrorResponse(409, 'REQUEST_REPLAYED'))
-
-      const request = service.authenticatedFetch('/v1/messages')
-      const settled = request.then(
-        () => 'settled',
-        () => 'settled'
-      )
-      await vi.waitFor(() => expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1))
-      await service._doStop()
-      await vi.advanceTimersByTimeAsync(60_000)
-
-      await expect(settled).resolves.toBe('settled')
-      expect(requestCalls('/api/v1/product-sessions/refresh')).toHaveLength(1)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
+  )
 
   it.each([undefined, 'UNKNOWN_ERROR'])(
     'does not treat an upstream or unknown 401 (%s) as a Cloud login failure',

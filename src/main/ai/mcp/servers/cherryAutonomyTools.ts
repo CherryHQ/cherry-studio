@@ -52,7 +52,6 @@ import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
-import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
 import {
   AGENT_DELEGATE_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
@@ -182,7 +181,7 @@ const CronInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Start each run from the context of one bound conversation instead of empty context. A run whose runtime cannot fork that conversation starts from empty context. Default is false on add; omit on update to keep the current setting.'
+      'Run each fire from the context of one bound conversation and report back to it, instead of starting from empty context and opening a new conversation per report. A run whose runtime cannot fork that conversation starts from empty context. On add, this conversation becomes the bound conversation. Default is false on add; omit on update to keep the current setting.'
     ),
   id: z.string().min(1).optional().describe('Job ID (required for update, remove and runs)'),
   status: z
@@ -946,6 +945,14 @@ function getNotifyChannelAccess(
     : 'not-granted'
 }
 
+/** The calling conversation, when a task created from it can report back to it (#21190). */
+function bindableCallerSessionId(ctx: AutonomyToolsContext): string | undefined {
+  const facts = agentSessionService.getTaskBindingFactsTx(application.get('DbService').getDb(), ctx.sessionId)
+  return facts?.type === 'conversation' && facts.agentId === ctx.agentId && facts.taskId === null
+    ? ctx.sessionId
+    : undefined
+}
+
 function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'update'): CallToolResult {
   const {
     name,
@@ -1009,6 +1016,7 @@ function saveJob(ctx: AutonomyToolsContext, args: CronInput, action: 'add' | 'up
           prompt: message!,
           trigger: trigger!,
           workspace: ctx.workspaceSource,
+          reuseSessionId: reuseSession === true ? bindableCallerSessionId(ctx) : undefined,
           channelIds: channelIds?.length ? channelIds : undefined
         })
       : service.updateTask(ctx.agentId, id!, patch)
@@ -1234,7 +1242,6 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
   const agent = agentService.getAgent(ctx.agentId)
   if (!agent) throw new Error(`Agent not found: ${ctx.agentId}`)
 
-  const config = agent.configuration
   const channels = channelService.listChannels({ agentId: ctx.agentId })
 
   const adapterStatuses = application.get('ChannelManager').getAdapterStatuses(ctx.agentId)
@@ -1258,8 +1265,7 @@ function configStatus(ctx: AutonomyToolsContext): CallToolResult {
       required_fields: schema.required,
       optional_fields: schema.optional
     })),
-    channels: channelSummary,
-    heartbeat_enabled: isHeartbeatEnabled(config ?? {})
+    channels: channelSummary
   }
 
   logger.info('Config status queried', { agentId: ctx.agentId })
@@ -1628,7 +1634,7 @@ export function registerAutonomyTools(
       CONFIG_UPDATE_TOOL_NAME,
       {
         description:
-          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language, heartbeat. Pass only the fields to change; the user approves every call.',
+          'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change; the user approves every call.',
         inputSchema: SelfUpdateToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },

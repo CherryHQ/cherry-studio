@@ -8,11 +8,16 @@
 import * as z from 'zod'
 
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
-import { MAX_HEARTBEAT_TIMEOUT_MINUTES } from '@shared/ai/agentHeartbeat'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
-import { AgentTaskRunTriggerSchema } from '@shared/data/api/schemas/agentTaskRuns'
+import {
+  type AgentTaskRunContextSource,
+  AgentTaskRunFilterSchema,
+  type AgentTaskRunFreshReason,
+  AgentTaskRunReportStateSchema,
+  AgentTaskRunTriggerSchema
+} from '@shared/data/api/schemas/agentTaskRuns'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -22,7 +27,7 @@ import { isSensitiveKey } from '@shared/utils/redaction'
 import type { OffsetPaginationResponse } from '../types'
 import type { OrderEndpoints } from './_endpointHelpers'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
-import { type JobSnapshot, TimeTriggerSchema } from './jobs'
+import { TimeTriggerSchema } from './jobs'
 
 // ============================================================================
 // Field atoms (shared validators reused across entity and DTO schemas)
@@ -84,9 +89,6 @@ export const AgentConfigurationSchema = z
     scheduler_interval: z.number().optional(),
     scheduler_one_time_delay: z.number().optional(),
     scheduler_last_run: z.string().optional(),
-    heartbeat_enabled: z.boolean().optional(),
-    heartbeat_interval: z.number().optional(),
-    heartbeat_timeout_minutes: z.number().int().positive().max(MAX_HEARTBEAT_TIMEOUT_MINUTES).optional(),
     builtin_role: z
       .enum([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.DOCTOR])
       .optional(),
@@ -109,7 +111,7 @@ export type AgentConfiguration = z.infer<typeof AgentConfigurationSchema>
  *
  * `safeParse` failure on `.loose()` schemas means a *known* key has the wrong
  * type — not unknown extras. Returning the raw blob as-is would launder a
- * type mismatch (e.g. `heartbeat_interval: "5"`) into the response, defeating downstream
+ * type mismatch (e.g. `permission_mode: 5`) into the response, defeating downstream
  * `?? DEFAULT` fallbacks. Instead, drop only the offending top-level keys so
  * those branches can fire normally; well-typed fields and unknown extras are
  * preserved.
@@ -244,9 +246,38 @@ export const TaskRunLogEntitySchema = z.strictObject({
   /** How many due times a missed record covers. */
   missedCount: z.number().int().nullable(),
   result: z.string().nullable().optional(),
-  error: z.string().nullable().optional()
+  error: z.string().nullable().optional(),
+  /** Delivery state of the run's report; `none` when the run produced no report. */
+  report: AgentTaskRunReportStateSchema,
+  /** The conversation and message that received the report, while both exist. */
+  reportSessionId: z.string().nullable(),
+  reportMessageId: z.string().nullable()
 })
 export type TaskRunLogEntity = z.infer<typeof TaskRunLogEntitySchema>
+
+/**
+ * A run in the cross-task run list, with the task it belongs to. `unread` marks a
+ * delivered report whose run notification the user has not read yet.
+ */
+export type AgentTaskRunListItem = TaskRunLogEntity & { taskName: string; agentId: string; unread: boolean }
+
+/** One step of a run's retained session: a reply text or a tool call. */
+export type AgentTaskRunProcessStep =
+  | { kind: 'text'; text: string }
+  | { kind: 'tool'; name: string; input: string | null; failed: boolean }
+
+/** How a run started and what it did, for "View run process". */
+export type AgentTaskRunProcess = {
+  contextSource: AgentTaskRunContextSource | null
+  contextReason: AgentTaskRunFreshReason | null
+  steps: AgentTaskRunProcessStep[]
+}
+
+/** What the scheduled tasks page flags: unread reports per task and the runs in progress. */
+export type AgentTaskRunAttention = {
+  unread: Array<{ taskId: string; count: number }>
+  running: Array<{ taskId: string }>
+}
 
 // ============================================================================
 // Agent update DTOs (derived via .pick() from AgentEntitySchema — Rule C)
@@ -307,9 +338,17 @@ export type ListQuery = z.infer<typeof ListQuerySchema>
 export const ListTasksQuerySchema = ListQuerySchema.extend({
   status: z
     .union([ScheduledTaskEntitySchema.shape.status, z.array(ScheduledTaskEntitySchema.shape.status).min(1)])
-    .optional()
+    .optional(),
+  sortBy: z.enum(['createdAt', 'nextRun']).optional()
 })
 export type ListTasksQuery = z.infer<typeof ListTasksQuerySchema>
+
+export const ListAgentTaskRunsQuerySchema = ListQuerySchema.extend({
+  filter: AgentTaskRunFilterSchema.optional(),
+  taskId: z.string().min(1).optional(),
+  includeRunId: z.string().min(1).optional()
+})
+export type ListAgentTaskRunsQuery = z.infer<typeof ListAgentTaskRunsQuerySchema>
 
 export const AGENTS_DEFAULT_PAGE = 1
 export const AGENTS_DEFAULT_LIMIT = 100
@@ -389,6 +428,28 @@ export type AgentSchemas = {
     }
   }
 
+  /** List runs across every scheduled task, newest planned time first (paginated) */
+  '/agent-task-runs': {
+    GET: {
+      query?: ListAgentTaskRunsQuery
+      response: OffsetPaginationResponse<AgentTaskRunListItem>
+    }
+  }
+
+  /** The steps of a run's retained session; background sessions are not readable through session endpoints. */
+  '/agent-task-runs/:runId/process': {
+    GET: {
+      params: { runId: string }
+      response: AgentTaskRunProcess
+    }
+  }
+
+  '/agent-task-runs/attention': {
+    GET: {
+      response: AgentTaskRunAttention
+    }
+  }
+
   /** Get a scheduled task without requiring its owning Agent in the route */
   '/agent-tasks/:taskId': {
     GET: {
@@ -398,13 +459,6 @@ export type AgentSchemas = {
   }
 
   /** List tasks for an agent (mutations live on IpcApi `ai.agent.task.*`) */
-  '/agents/:agentId/heartbeat': {
-    GET: {
-      params: { agentId: string }
-      response: { scheduleEnabled: boolean; latestRun: JobSnapshot | null }
-    }
-  }
-
   '/agents/:agentId/tasks': {
     GET: {
       params: { agentId: string }

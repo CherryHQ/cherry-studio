@@ -33,18 +33,6 @@ result.
 The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
 
-## Token refresh
-
-Concurrent requests in one Session share a single token refresh. Cloud rotates
-the refresh token when it commits the refresh, so a lost response would leave the
-desktop holding a consumed token. For 60 seconds after the commit, Cloud returns
-the same rotated token set to a refresh that carries the old token with a new
-`Cherry-Request-ID`. A refresh that fails with `409 REQUEST_REPLAYED`, a 5xx, a
-transport error or a timeout is therefore retried with bounded backoff and a fresh
-device signature inside that window. The old token stays stored until a new token
-set is persisted. Other refusals are not retried, and service stop ends the
-backoff. Each failed attempt logs its request ID, status and `Cherry-Error-Code`.
-
 ## Returning to the desktop
 
 The loopback callback alone completes sign-in. On `desktop_result=success`
@@ -70,6 +58,8 @@ Sign-in goes through accounts-portal with `@cherryinternal/accounts-portal`
 (`portalSignIn.ts`). The SDK asks Config Service for the `community_desktop`
 registration, and the login page may offer to continue in the other region.
 The loopback callback completes whichever region the browser returns from.
+A browser already signed in at accounts-portal is asked only to confirm the
+account or switch to another one.
 The desktop sends the identity tokens only to that region's Cloud API, and only
 if it is a trusted Cloud origin; `enterCloud` (`POST /accounts-portal/v1/enter`)
 exchanges them for a Cherry Cloud session bound to the device key and machine
@@ -83,6 +73,15 @@ another Config Service, and `MAIN_VITE_CHERRY_CLOUD_REGION_ORIGINS`
 Service names that origin. The accounts-portal SDK accepts only HTTPS Cloud API
 origins, so signing in against a local HTTP backend needs a TLS proxy in front
 of it.
+
+## Token refresh
+
+A refresh rotates both tokens on the server. If its answer is lost, the server
+returns the same result for 60 seconds to the old refresh token under a new
+request ID, then refuses it and the user has to sign in again. `requestRefresh`
+therefore retries a dropped, timed-out or replayed (`409 REQUEST_REPLAYED`)
+refresh with backoff, signing each attempt anew, and stops while the old token is
+still accepted. A device that is already offline fails at once.
 
 ## AMD entry
 

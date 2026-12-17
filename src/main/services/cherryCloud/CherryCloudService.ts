@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { AccountsPortalError, type CherryAccount } from '@cherryinternal/accounts-portal/client'
 import { app, net, shell } from 'electron'
+import { retry } from 'es-toolkit'
 import type { infer as Infer, ZodType } from 'zod'
 
 import { application } from '@application'
@@ -68,10 +69,11 @@ import { createPortalSignIn } from './portalSignIn'
 const logger = loggerService.withContext('CherryCloudService')
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
+// For 60 seconds after a rotation the server returns the same tokens to the refresh token it consumed.
+// A retry sent later is refused and signs the user out, so the last one must start well before that.
+const REFRESH_RETRY_WINDOW_MS = 45_000
+const REFRESH_ATTEMPT_TIMEOUT_MS = 10_000
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
-// Cloud hands a rotation whose response was lost back to a freshly signed retry for 60 s after it commits.
-const REFRESH_RECOVERY_WINDOW_MS = 60_000
-const REFRESH_RETRY_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 16_000]
 const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
 const CLOUD_MODEL_CATALOG_PATH = '/v1/models?limit=1000&catalog=full'
@@ -238,36 +240,13 @@ function isQuotaRefusal(response: Response): boolean {
   return response.status === 429 && response.headers.get('Cherry-Error-Code') === 'QUOTA_EXHAUSTED'
 }
 
+/** The longest wait before each retry: none, then 1, 2, 4, 8 and 16 seconds. */
+function refreshRetryDelayMs(attempt: number): number {
+  return attempt === 0 ? 0 : 1000 * 2 ** (attempt - 1)
+}
+
 function discardResponse(response: Response): void {
   void response.body?.cancel().catch(() => undefined)
-}
-
-/** A refresh whose rotation may have committed without the client receiving it. */
-function isRecoverableRefreshFailure(error: unknown): boolean {
-  if (error instanceof CherryCloudRefreshError) {
-    const { status, headers } = error.response
-    return (status === 409 && headers.get('Cherry-Error-Code') === 'REQUEST_REPLAYED') || status >= 500
-  }
-  return (
-    error instanceof Error &&
-    (error.name === 'TimeoutError' || error instanceof TypeError || /^net::ERR_[A-Z0-9_]+$/.test(error.message))
-  )
-}
-
-/** Resolves false when the signal stops the wait. */
-function waitForRetry(delayMs: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false)
-  return new Promise((resolve) => {
-    const onAbort = (): void => {
-      clearTimeout(timer)
-      resolve(false)
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve(true)
-    }, delayMs)
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
 }
 
 function abortable<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
@@ -305,11 +284,7 @@ export class CherryCloudService extends BaseService {
   private accountFact: CherryCloudAccountReceipt['account'] = { freshness: 'unknown', error: null }
   private modelFact: CherryCloudAccountReceipt['models'] = { freshness: 'unknown', error: null }
   private plansFact: CherryCloudAccountReceipt['plans'] = { freshness: 'unknown', error: null }
-  private refreshPromise: {
-    session: ProductSession
-    controller: AbortController
-    promise: Promise<ProductSession>
-  } | null = null
+  private refreshPromise: { session: ProductSession; promise: Promise<ProductSession> } | null = null
   private modelSyncPromise: {
     controller: AbortController
     generation: number
@@ -355,7 +330,6 @@ export class CherryCloudService extends BaseService {
     this.invalidateAccountRefreshes()
     this.revision += 1
     this.exchangePromise = null
-    this.refreshPromise?.controller.abort()
     this.refreshPromise = null
     this.invalidateModelSync()
     this.clearPendingExpiryTimer()
@@ -477,7 +451,7 @@ export class CherryCloudService extends BaseService {
 
     try {
       const signIn = createPortalSignIn(loopbackCallback.port, operation.controller.signal)
-      const started = await signIn.beginSignIn({ forceLogin: true }).catch((error: unknown) => {
+      const started = await signIn.beginSignIn().catch((error: unknown) => {
         throw cloudSignInError(error)
       })
       this.assertLifecycleGeneration(lifecycleGeneration)
@@ -1585,67 +1559,61 @@ export class CherryCloudService extends BaseService {
     if (!forceRefresh && session.accessExpiresAt - ACCESS_TOKEN_REFRESH_SKEW_MS > Date.now()) return session
     if (this.refreshPromise?.session === session) return this.refreshPromise.promise
 
-    const controller = new AbortController()
-    const refresh = this.refreshSession(session, controller.signal).finally(() => {
+    const refresh = this.refreshSession(session).finally(() => {
       if (this.refreshPromise?.promise === refresh) this.refreshPromise = null
     })
-    this.refreshPromise = { session, controller, promise: refresh }
+    this.refreshPromise = { session, promise: refresh }
     return refresh
   }
 
   /**
-   * Rotates the Session's tokens. Until a new token set is stored the old refresh token stays, so a
-   * rotation whose response was lost is recovered by retrying within Cloud's recovery window.
+   * Asks for new tokens until an answer arrives. The server may have rotated them even though its answer was
+   * lost: the connection dropped, or the transport resent the request and the copy was refused as a replay.
+   * Every attempt is signed anew, so the next one collects that result. Left to a later request, the old
+   * refresh token would be refused and the user signed out.
    */
-  private async refreshSession(session: ProductSession, stopSignal: AbortSignal): Promise<ProductSession> {
-    const deadline = performance.now() + REFRESH_RECOVERY_WINDOW_MS
-    for (let attempt = 1; ; attempt += 1) {
-      const requestId = randomUUID()
-      try {
-        return await this.refreshSessionOnce(session, requestId, deadline)
-      } catch (error) {
-        const delayMs = REFRESH_RETRY_DELAYS_MS[attempt - 1]
-        const retry =
-          isRecoverableRefreshFailure(error) &&
-          delayMs !== undefined &&
-          performance.now() + delayMs < deadline - 1_000 &&
-          this.cloudState.session === session
-        const response = error instanceof CherryCloudRefreshError ? error.response : undefined
-        logger.warn('Cherry Cloud session refresh failed', {
-          attempt,
-          requestId,
-          status: response?.status,
-          code: response?.headers.get('Cherry-Error-Code') ?? undefined,
-          reason: response ? undefined : error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-          retryInMs: retry ? delayMs : undefined
-        })
-        if (!retry) throw error
-        if (!(await waitForRetry(delayMs, stopSignal)) || this.cloudState.session !== session) throw error
-        if (response) discardResponse(response)
-      }
-    }
-  }
-
-  private async refreshSessionOnce(
-    session: ProductSession,
-    requestId: string,
-    deadline: number
-  ): Promise<ProductSession> {
+  private async requestRefresh(session: ProductSession): Promise<Response> {
     const body = JSON.stringify({ session_id: session.sessionId, refresh_token: session.refreshToken })
     const url = new URL('/api/v1/product-sessions/refresh', session.apiOrigin)
-    const response = await this.signedFetch(
-      url,
-      {
-        method: 'POST',
-        body,
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(
-          Math.min(CLOUD_CONTROL_REQUEST_TIMEOUT_MS, Math.max(Math.floor(deadline - performance.now()), 1_000))
+    const startedAt = Date.now()
+    // Nothing can be lost while the device is offline, and waiting would only delay the error.
+    const online = net.isOnline()
+    return retry(
+      async () => {
+        if (this.cloudState.session !== session) throw new Error('Cherry Cloud session changed during refresh')
+        const response = await this.signedFetch(
+          url,
+          {
+            method: 'POST',
+            body,
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(REFRESH_ATTEMPT_TIMEOUT_MS)
+          },
+          session,
+          { bearer: false }
         )
+        if (response.status === 409 && response.headers.get('Cherry-Error-Code') === 'REQUEST_REPLAYED') {
+          throw new CherryCloudRefreshError(response)
+        }
+        return response
       },
-      session,
-      { bearer: false, requestId }
+      {
+        delay: (attempt) => refreshRetryDelayMs(attempt) * (1 - Math.random() / 5),
+        shouldRetry: (error, attempt) => {
+          const nextAttemptAt = Date.now() - startedAt + refreshRetryDelayMs(attempt)
+          const retrying = online && this.cloudState.session === session && nextAttemptAt < REFRESH_RETRY_WINDOW_MS
+          logger.warn('Cherry Cloud session refresh got no answer', {
+            retrying,
+            reason: error instanceof Error ? error.message : String(error)
+          })
+          return retrying
+        }
+      }
     )
+  }
+
+  private async refreshSession(session: ProductSession): Promise<ProductSession> {
+    const response = await this.requestRefresh(session)
     if (!response.ok) {
       if (isAccountDisabled(response)) {
         await this.clearSession(session, 'disabled')
@@ -1742,7 +1710,7 @@ export class CherryCloudService extends BaseService {
     url: URL,
     init: CherryCloudRequestInit | undefined,
     session: ProductSession,
-    options: { bearer: boolean; idempotencyKey?: string; requestId?: string }
+    options: { bearer: boolean; idempotencyKey?: string }
   ): Promise<Response> {
     init?.signal?.throwIfAborted()
     if (url.origin !== new URL(session.apiOrigin).origin) throw new Error('Cherry Cloud session origin mismatch')
@@ -1778,8 +1746,7 @@ export class CherryCloudService extends BaseService {
       method,
       requestTarget,
       body,
-      idempotencyKey: options.idempotencyKey,
-      requestId: options.requestId
+      idempotencyKey: options.idempotencyKey
     })
     for (const [name, value] of Object.entries(signature)) headers.set(name, value)
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -653,6 +653,17 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
           ? 'Review this skill before installing it.'
           : 'Review the components this plugin package will add before installing.'
       )
+      if (title === 'Review skill') {
+        expect(within(dialog).getByText('Skills (1)')).toBeVisible()
+        await act(() => i18next.changeLanguage('it-it'))
+        expect(dialog).toHaveAccessibleName('Esamina competenza')
+        expect(dialog).toHaveAccessibleDescription('Esamina questa competenza prima di installarla.')
+        expect(within(dialog).getByText('Competenze (1)')).toBeVisible()
+        await act(() => i18next.changeLanguage('en-us'))
+        expect(dialog).toHaveAccessibleName('Review skill')
+        expect(dialog).toHaveAccessibleDescription('Review this skill before installing it.')
+        expect(within(dialog).getByText('Skills (1)')).toBeVisible()
+      }
       if (hasServer) expect(within(dialog).getByText('Forecast')).toBeVisible()
       await user.click(within(dialog).getByRole('button', { name: 'Back' }))
       expect(screen.getByRole('dialog', { name: 'Install skill' })).toBeVisible()

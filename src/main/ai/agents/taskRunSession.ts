@@ -2,9 +2,8 @@
  * The background session a task run executes in. A run never executes in a
  * conversation: its process stays in a session owned by the task.
  *
- * A heartbeat and a new-session task start from empty context. An
- * existing-session task forks its bound conversation at the latest forkable
- * reply and works in that conversation's workspace and environment, never a
+ * A new-session task starts from empty context. An existing-session task
+ * forks its bound conversation at the latest forkable reply and works in that conversation's workspace and environment, never a
  * copy. Without a fork it starts from empty context in the same workspace and
  * records why, so the fallback is declared rather than silent.
  */
@@ -12,12 +11,13 @@
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
-import type { AgentTaskRunContext, AgentTaskRunFreshReason } from '@data/db/schemas/agentTaskRun'
+import type { AgentTaskRunContext } from '@data/db/schemas/agentTaskRun'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { findTaskRunForkPoint } from '@main/ai/agentSession/fork'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import type { AgentTaskRunFreshReason } from '@shared/data/api/schemas/agentTaskRuns'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
 const logger = loggerService.withContext('taskRunSession')
