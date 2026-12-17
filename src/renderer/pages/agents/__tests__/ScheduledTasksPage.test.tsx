@@ -231,7 +231,8 @@ it('requests includeRunId when deep-linking to a run on the task page', () => {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
     nextRun: null,
-    lastRun: null
+    lastRun: null,
+    recentOutcomes: { completed: 0, failed: 0, missed: 0 }
   }
   queryData.set('/agent-task-runs', {
     items: [run({ id: 'older-run', result: 'Older report' })],
