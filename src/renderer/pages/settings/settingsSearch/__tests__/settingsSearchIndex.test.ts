@@ -9,6 +9,7 @@ import koKR from '@renderer/i18n/locales/ko-kr.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 
 import { settingsSearchSections } from '../aggregate'
+import { extensionsSearchSections } from '../extensionsSearch'
 import { rankEntries } from '../searchEngine'
 import { getSettingDomId } from '../types'
 
@@ -224,5 +225,33 @@ describe('Korean settings discovery', () => {
       (key) => String(lookup(enUS, key) ?? key)
     )
     expect(results.some((result) => result.focusId === focusId)).toBe(true)
+  })
+})
+
+describe('extensions search entries', () => {
+  it('excludes MCP, Skills, and Plugins from settingsMenu while resolving them via extensionsSearchSections', () => {
+    expect(settingsMenu.some((item) => /^\/settings\/(mcp|skills|plugins)/.test(item.route))).toBe(false)
+
+    for (const section of extensionsSearchSections) {
+      expect(lookup(zhCN, section.sectionTitleKey)).toBeTruthy()
+      expect(lookup(enUS, section.sectionTitleKey)).toBeTruthy()
+      for (const entry of section.entries) {
+        expect(lookup(zhCN, entry.titleKey)).toBeTruthy()
+        expect(lookup(enUS, entry.titleKey)).toBeTruthy()
+      }
+    }
+
+    const tEn = (key: string) => String(lookup(enUS, key) ?? key)
+    const mcpHits = rankEntries('mcp', extensionsSearchSections, tEn)
+    expect(mcpHits[0]).toMatchObject({ route: '/app/marketplace/mcp' })
+
+    const pluginHits = rankEntries('plugins', extensionsSearchSections, tEn)
+    expect(pluginHits[0]).toMatchObject({ route: '/app/marketplace/plugins' })
+
+    const skillHits = rankEntries('skills', extensionsSearchSections, tEn)
+    expect(skillHits[0]).toMatchObject({ route: '/app/marketplace/skills' })
+
+    const sourceHits = rankEntries('sources', extensionsSearchSections, tEn)
+    expect(sourceHits[0]).toMatchObject({ route: '/app/marketplace/sources' })
   })
 })

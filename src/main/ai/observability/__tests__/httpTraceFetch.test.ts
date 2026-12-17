@@ -7,6 +7,7 @@ import { SpanStatusCode } from '@opentelemetry/api'
 import { describe, expect, it, vi } from 'vitest'
 
 import { HTTP_TRACE_FINAL_BODY_SLOT, type HttpTraceFinalBodySlot } from '../../utils/customFetch'
+import { withSseKeepaliveFilter } from '../../utils/sseKeepaliveFilter'
 import { createHttpTraceFetch } from '../httpTraceFetch'
 
 setFlagsFromString('--expose_gc')
@@ -380,5 +381,59 @@ describe('createHttpTraceFetch', () => {
     await vi.waitFor(() => expect(state.ended).toBe(true))
 
     expect(state.status?.code).toBe(SpanStatusCode.ERROR)
+  })
+})
+
+describe('SSE trace headers', () => {
+  it.each([
+    [200, 'text/event-stream', 'data: 你好\n\n', false],
+    [200, 'text/event-stream', 'data:: keepalive\n\n', true],
+    [200, 'application/json', '{"value":1}', false],
+    [400, 'text/event-stream', 'data: : keepalive\n\n', false],
+    [500, 'text/event-stream', 'data: : keepalive\n\n', false]
+  ] as const)('captures %i %s %j', async (status, type, body, rewritten) => {
+    const { tracer, attributes, state } = fakeTracer()
+    const length = String(Buffer.byteLength(body))
+    const headers = {
+      'content-type': type,
+      'content-length': length,
+      'content-encoding': 'identity',
+      'x-test-header': 'ok',
+      'set-cookie': 'private'
+    }
+    const fetch = createHttpTraceFetch(
+      withSseKeepaliveFilter(async () => new Response(body, { status, headers })),
+      { tracer }
+    )
+    const response = await fetch('https://provider.test/chat')
+    const expected = rewritten ? ': <omitted keepalive>\n' : body
+    expect(await response.text()).toBe(expected)
+    await vi.waitFor(() => expect(state.ended).toBe(true))
+    expect(attributes.outputs).toBe(expected)
+    const captured = JSON.parse(String(attributes['http.response.headers']))
+    expect(captured).toMatchObject({ 'x-test-header': 'ok', 'set-cookie': '<redacted>' })
+    expect(captured['content-length']).toBe(rewritten ? undefined : length)
+    expect(captured['content-encoding']).toBe(rewritten ? undefined : 'identity')
+  })
+
+  it('omits length when capture stops before a trailing heartbeat', async () => {
+    const { tracer, attributes, state } = fakeTracer()
+    const stream = new TransformStream<Uint8Array, Uint8Array>()
+    const writer = stream.writable.getWriter()
+    const first = 'data: OK\n\n'
+    const last = 'data: : keepalive\n\n'
+    const headers = { 'content-type': 'text/event-stream', 'content-length': String((first + last).length) }
+    const fetch = createHttpTraceFetch(
+      withSseKeepaliveFilter(async () => new Response(stream.readable, { headers })),
+      { tracer, maxBodyBytes: 4 }
+    )
+    const response = await fetch('https://provider.test/chat')
+    await writer.write(new TextEncoder().encode(first))
+    await vi.waitFor(() => expect(state.ended).toBe(true))
+    expect(JSON.parse(String(attributes['http.response.headers']))).not.toHaveProperty('content-length')
+    const text = response.text()
+    await writer.write(new TextEncoder().encode(last))
+    await writer.close()
+    expect(await text).toBe(first + ': <omitted keepalive>\n')
   })
 })

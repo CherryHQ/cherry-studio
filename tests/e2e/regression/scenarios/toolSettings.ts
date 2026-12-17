@@ -152,8 +152,10 @@ export async function toolSettings(app: RegressionApp, page: Page, testInfo: Tes
     expect(seeded.status).toBe(201)
     await page.reload()
     await page.getByRole('button', { name: 'Selected models', exact: true }).click()
-    const selector = page.getByTestId('model-selector-content')
-    await selector.getByTestId('model-selector-search').fill('MP139 System OCR')
+    const selector = page.locator('[data-testid="model-selector-content"]:visible').last()
+    await expect(selector).toBeVisible()
+    // Since #27155 the search field lives in the selector shell header, outside the testid content area.
+    await page.getByTestId('model-selector-search').last().fill('MP139 System OCR')
     await selector.getByTestId(`model-selector-item-${ocrModelId}`).click()
     await expect(page.getByRole('button', { name: 'Selected models', exact: true })).toContainText('MP139 System OCR')
     const effective = await page.evaluate(

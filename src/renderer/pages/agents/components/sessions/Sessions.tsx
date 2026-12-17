@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,
@@ -55,6 +54,7 @@ import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResource
 import { usePins } from '@renderer/hooks/usePins'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
+import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
 import {
@@ -116,6 +116,7 @@ import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+import { GROUP_NAME_MAX_LENGTH } from '@shared/data/types/group'
 import {
   isAgentNotFoundError,
   isAgentSessionArchiveBusyError,
@@ -125,7 +126,7 @@ import {
 import { rejectPendingAgentSessionImageActions } from '../../messages/agentSessionImageActionBus'
 import type { CreateAgentSessionDefaults } from '../../types'
 import { useOptionalAgentFileNavigation } from '../AgentRightPane'
-import { type AgentGroupActionContext, executeAgentGroupAction, resolveAgentGroupActions } from './agentGroupActions'
+import { type AgentGroupActionContext, agentGroupMenu } from './agentGroupActions'
 import { buildCreateSessionSeedIndex } from './createSessionSeed'
 import { AgentGroupMoreMenu, WorkdirGroupMoreMenu } from './groupMoreMenus'
 import { SessionListBody } from './SessionListBody'
@@ -136,11 +137,7 @@ import { useSessionGroupStructure } from './useSessionGroupStructure'
 import { useSessionItemMenuActions } from './useSessionItemMenuActions'
 import { useSessionRename } from './useSessionRename'
 import { useWorkdirGroupHandlers } from './useWorkdirGroupHandlers'
-import {
-  executeWorkdirGroupAction,
-  resolveWorkdirGroupActions,
-  type WorkdirGroupActionContext
-} from './workdirGroupActions'
+import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
 
@@ -327,8 +324,9 @@ const Sessions = ({
     [orderedSessionGroups]
   )
 
-  const defaultGroupVisibleCount =
-    !isRightPanel && displayMode === 'time'
+  const defaultGroupVisibleCount = isRightPanel
+    ? Number.POSITIVE_INFINITY
+    : displayMode === 'time'
       ? LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT
       : DEFAULT_SESSION_GROUP_VISIBLE_COUNT
   const baseDragReady = isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
@@ -788,6 +786,8 @@ const Sessions = ({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          environment: current?.environment,
+          sessionId: id,
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')
@@ -849,9 +849,11 @@ const Sessions = ({
       try {
         await updateSessionGroup(target.id, { name: trimmedName })
         toast.success(t('common.saved'))
+        return true
       } catch (err) {
         logger.error('Failed to rename session custom group', { err, groupId: target.id })
-        toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.rename_failed')))
+        toast.error(t('chat.list.custom_groups.error.rename_failed'))
+        return false
       }
     },
     [renamingSessionGroup, t, updateSessionGroup]
@@ -861,14 +863,14 @@ const Sessions = ({
     async (group: CustomGroupMenuTarget) => {
       await ConfirmActionPopup.show({
         title: t('chat.list.custom_groups.delete_confirm_title'),
-        content: t('chat.list.custom_groups.delete_confirm_description', { name: group.name }),
+        content: t('agent.session.custom_groups.delete_confirm_description', { name: group.name }),
         okText: t('common.delete'),
         cancelText: t('common.cancel'),
         danger: true,
         action: async () => {
           try {
             await deleteSessionGroup(group.id)
-            toast.success(t('common.deleted'))
+            toast.success(t('common.delete_success'))
           } catch (err) {
             logger.error('Failed to delete session custom group', { err, groupId: group.id })
             toast.error(formatErrorMessageWithPrefix(err, t('chat.list.custom_groups.error.delete_failed')))
@@ -1919,11 +1921,7 @@ const Sessions = ({
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
           t
         }
-        const actions = resolveAgentGroupActions(actionContext)
-
-        return actionsToCommandMenuExtraItems(actions, (action) => {
-          void executeAgentGroupAction(action, actionContext)
-        })
+        return agentGroupMenu(actionContext)
       }
 
       if (displayMode !== 'workdir') return null
@@ -1947,11 +1945,7 @@ const Sessions = ({
         t,
         workdirPath
       }
-      const actions = resolveWorkdirGroupActions(actionContext)
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        void executeWorkdirGroupAction(action, actionContext)
-      })
+      return workdirGroupMenu(actionContext)
     },
     [
       agentById,
@@ -1999,6 +1993,16 @@ const Sessions = ({
     () => (metadataLoading ? [] : filteredGroupedSessions),
     [filteredGroupedSessions, metadataLoading]
   )
+  const workspaceIds = useMemo(
+    () =>
+      new Set(
+        visibleGroupedSessions
+          .filter((session) => session.workspace?.type === 'user')
+          .map((session) => session.workspaceId)
+      ),
+    [visibleGroupedSessions]
+  )
+  useRetainWorkspaceEnvironmentCatalogs(workspaceIds)
   const listStatus = listError
     ? 'error'
     : listLoading && visibleGroupedSessions.length === 0
@@ -2031,7 +2035,7 @@ const Sessions = ({
       getSectionHeaderAction={getSectionHeaderAction}
       getGroupHeaderAction={getGroupHeaderAction}
       hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
-      getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+      getGroupHeaderMenu={getGroupHeaderContextMenu}
       getGroupHeaderLabelSuffix={getGroupHeaderLabelSuffix}
       getGroupHeaderIcon={getGroupHeaderIcon}
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
@@ -2050,8 +2054,8 @@ const Sessions = ({
       canDragItem={canDragSessionItem}
       canDropItem={canDropSessionItem}
       groupEmptyLabel={t('agent.session.empty.title')}
-      groupShowMoreLabel={t('agent.session.group.show_more')}
-      groupCollapseLabel={t('agent.session.group.collapse')}
+      groupShowMoreLabel={isRightPanel ? undefined : t('agent.session.group.show_more')}
+      groupCollapseLabel={isRightPanel ? undefined : t('agent.session.group.collapse')}
       onRenameItem={handleRenameSession}
       onGroupHeaderSelectItem={handleSelectSession}
       onReorder={handleSessionReorder}
@@ -2179,6 +2183,11 @@ const Sessions = ({
         title={t('chat.list.custom_groups.rename_title')}
         initialName={renamingSessionGroup?.name ?? ''}
         onSubmit={handleRenameSessionGroup}
+        validateName={(trimmedName) =>
+          trimmedName.length > GROUP_NAME_MAX_LENGTH
+            ? t('common.group.name_max_length', { max: GROUP_NAME_MAX_LENGTH })
+            : null
+        }
         onOpenChange={(open) => {
           if (!open) setRenamingSessionGroup(null)
         }}

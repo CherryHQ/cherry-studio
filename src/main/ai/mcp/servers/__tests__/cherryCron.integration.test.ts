@@ -3,9 +3,9 @@ import type { Client } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { jobScheduleTable } from '@data/db/schemas/job'
@@ -60,19 +60,18 @@ describe('cron tool persisted task contract', () => {
   let scheduler: SchedulerService
   let jobs: JobManager
   let tasks: AgentJobsService
+  const getInteractionState = vi.fn()
 
   beforeEach(async () => {
     BaseService.resetInstances()
     scheduler = new SchedulerService()
     jobs = new JobManager()
     tasks = new AgentJobsService()
-    const originalGet = vi.mocked(application.get).getMockImplementation()!
-    vi.mocked(application.get).mockImplementation((name) => {
-      if (name === 'SchedulerService') return scheduler
-      if (name === 'JobManager') return jobs
-      if (name === 'AgentJobsService') return tasks
-      return originalGet(name)
-    })
+    getInteractionState.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
+    MockApplicationUtils.setService('SchedulerService', scheduler)
+    MockApplicationUtils.setService('JobManager', jobs)
+    MockApplicationUtils.setService('AgentJobsService', tasks)
+    MockApplicationUtils.setService('AgentSessionRuntimeService', { getInteractionState })
     await scheduler._doInit()
     await jobs._doInit()
     jobs.registerHandler('agent.task', { recovery: 'abandon', execute: async () => ({}) })
@@ -105,6 +104,7 @@ describe('cron tool persisted task contract', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
     await jobs._doStop()
     await scheduler._doStop()
+    MockApplicationUtils.resetServices()
     BaseService.resetInstances()
   })
 
@@ -126,6 +126,35 @@ describe('cron tool persisted task contract', () => {
     const schema = tools.find((tool) => tool.name === 'cron')!.inputSchema
     expect(schema.properties?.action).toMatchObject({ enum: ['add', 'update', 'list', 'remove'] })
     expect(schema.properties?.reuse_session).toMatchObject({ type: 'boolean' })
+  })
+
+  it('keeps schedules unchanged on a channel turn and accepts an authorized follow-up update', async () => {
+    const task = createTask()
+    const before = dbh.db.select().from(jobScheduleTable).all()
+    const { call } = await createTools()
+    getInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+    const update = { action: 'update', id: task.id, message: 'Edit workspace files' }
+    for (const args of [
+      { action: 'add', name: 'follow-up', message: 'Edit workspace files', every: '1h' },
+      update,
+      { action: 'remove', id: task.id }
+    ]) {
+      const result = await call('cron', args)
+      expect.soft(result.isError, args.action).toBe(true)
+      expect.soft(resultText(result)).toContain('cannot create, update, or remove scheduled tasks')
+      expect.soft(dbh.db.select().from(jobScheduleTable).all()).toEqual(before)
+    }
+    const list = await call('cron', { action: 'list' })
+    expect(resultText(list)).toContain(task.name)
+
+    getInteractionState.mockReturnValue({
+      currentTurn: 'headless',
+      userResponse: 'unavailable',
+      autoApproveHeadlessTools: true
+    })
+    const result = await call('cron', update)
+    expect(result.isError, resultText(result)).not.toBe(true)
+    expect(agentTaskService.getTask(AGENT_ID, task.id)?.prompt).toBe(update.message)
   })
 
   it('updates the prompt in place while preserving the schedule, workspace, timeout, reuse and recipients', async () => {

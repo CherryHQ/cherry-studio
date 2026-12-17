@@ -50,7 +50,7 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
     await expect(navigation.getByRole('button', { name: '模型服务', exact: true })).toBeVisible()
 
     // Soft checks preserve every requirement while allowing later steps to collect independent evidence.
-    for (const group of [/^效率$/, /^偏好$/, /^(工具|扩展)$/, /^系统$/]) {
+    for (const group of [/^效率$/, /^偏好$/, /^(工具|扩展)$/, /^(系统|其他)$/]) {
       await expect.soft(navigation.getByText(group).and(navigation.locator('div'))).toBeVisible({ timeout: 3_000 })
     }
     for (const section of ['模型服务', '数据', '快捷键', '关于我们']) {
@@ -101,7 +101,11 @@ test(...caseDefinition('MP-104'), async ({ mainWindow: page }, testInfo) => {
       { name: documentParsing, marker: content.getByRole('combobox', { name: documentParsing, exact: true }) },
       { name: 'OCR', marker: content.getByRole('combobox', { name: 'OCR', exact: true }) }
     ]
-    await expect(builtinTools.getByRole('button')).toHaveText(toolSections.map(({ name }) => name))
+    // Older releases list dependencies under System, outside the Tools submenu.
+    if (await navigation.getByText('其他', { exact: true }).isVisible()) {
+      toolSections.push({ name: '本地工具', marker: content.getByRole('button', { name: '添加工具', exact: true }) })
+    }
+    await expect(builtinTools.getByRole('button')).toHaveCount(toolSections.length)
     for (const section of toolSections) {
       await expect(navigation.getByRole('button', { name: section.name, exact: true })).toHaveCount(0)
       await builtinTools.getByRole('button', { name: section.name, exact: true }).click()

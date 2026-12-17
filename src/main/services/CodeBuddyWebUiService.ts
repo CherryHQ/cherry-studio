@@ -10,13 +10,14 @@ import { application } from '@application'
 import { codeBuddyPreset, codeBuddyWebUi } from '@cherrystudio/agent-runtime-codebuddy-acp'
 import { resolveAcpLaunch } from '@main/ai/runtime/acp/acpLaunch'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { crossPlatformSpawn, terminateProcessTree, waitForProcessExit } from '@main/utils/processRunner'
 import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 import type { CodeBuddyWebUiStatus } from '@shared/types/managedTool'
 
+const PROCESS_ID = 'codebuddy-web-ui'
+
 @Injectable('CodeBuddyWebUiService')
 @ServicePhase(Phase.Background)
-@DependsOn(['BinaryManager', 'LocalAgentInstallService'])
+@DependsOn(['BinaryManager', 'LocalAgentInstallService', 'ProcessManager'])
 export class CodeBuddyWebUiService extends BaseService {
   private readonly mutex = new Mutex()
   private child?: ChildProcess
@@ -69,7 +70,7 @@ export class CodeBuddyWebUiService extends BaseService {
         abort.signal.throwIfAborted()
         const password = randomBytes(24).toString('base64url')
         const { url, args, env } = codeBuddyWebUi.launch(port, password, config.nativeModel)
-        const child = crossPlatformSpawn(launch.executable, args, {
+        const child = application.get('ProcessManager').spawn(PROCESS_ID, launch.executable, args, {
           env: { ...launch.env, ...env },
           cwd: application.getPath('sys.home'),
           detached: process.platform !== 'win32',
@@ -84,7 +85,8 @@ export class CodeBuddyWebUiService extends BaseService {
           this.publish({ status: 'stopped', owned: false })
         }
         child.once('exit', exited)
-        child.once('error', exited)
+        child.once('close', exited)
+        child.on('error', (error) => abort.abort(error))
         child.stdout?.resume()
         child.stderr?.resume()
         const deadline = Date.now() + 30_000
@@ -123,17 +125,7 @@ export class CodeBuddyWebUiService extends BaseService {
   private async stopChild() {
     const child = this.child
     if (!child) return
-    if (process.platform === 'win32') {
-      // Headless Windows console trees ignore non-forced taskkill /T, avoiding a 3s stall on every stop.
-      await terminateProcessTree(child, true, 'CodeBuddy Web UI')
-      if (!(await waitForProcessExit(child, 3000))) throw new Error('CodeBuddy Web UI did not stop')
-    } else {
-      await terminateProcessTree(child, false, 'CodeBuddy Web UI')
-      if (!(await waitForProcessExit(child, 3000))) {
-        await terminateProcessTree(child, true, 'CodeBuddy Web UI')
-        if (!(await waitForProcessExit(child, 1000))) throw new Error('CodeBuddy Web UI did not stop')
-      }
-    }
+    await application.get('ProcessManager').get(PROCESS_ID)?.stop()
     if (this.child === child) this.child = undefined
   }
 

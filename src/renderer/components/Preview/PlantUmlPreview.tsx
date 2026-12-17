@@ -47,13 +47,14 @@ const PlantUmlPreview = ({
           setError(result.line ? `${result.line}: ${result.error}` : result.error)
           setSvgs([])
         } else {
-          setSvgs(result.svgs)
-          setPage(0)
           const firstSvg = result.svgs[0]
           if (!firstSvg || !firstSvg.trim()) {
+            setSvgs([])
             onImageReadyChange?.(false)
             setError(t('error.render.block'))
           } else {
+            setSvgs(result.svgs)
+            setPage(0)
             renderSvgInShadowHost(firstSvg, container, {
               sanitize: {
                 USE_PROFILES: { svg: true, svgFilters: true },

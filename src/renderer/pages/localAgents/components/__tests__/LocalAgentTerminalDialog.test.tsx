@@ -39,14 +39,13 @@ function Harness({
 }
 
 function mockFolderSelection(folder: string | null) {
-  vi.spyOn(ipcApi, 'request').mockImplementation(
-    async (route) =>
-      (route === 'file.select_folder'
-        ? folder
-        : [
-            { id: 'Terminal', name: 'Terminal' },
-            { id: 'iTerm2', name: 'iTerm2' }
-          ]) as never
+  vi.spyOn(ipcApi, 'request').mockImplementation(async (route) =>
+    route === 'file.select_folder'
+      ? folder
+      : [
+          { id: 'Terminal', name: 'Terminal' },
+          { id: 'iTerm2', name: 'iTerm2' }
+        ]
   )
 }
 

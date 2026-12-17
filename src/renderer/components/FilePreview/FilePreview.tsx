@@ -20,6 +20,7 @@ import { toast } from '@renderer/services/toast'
 import type { FileLocation } from '@renderer/types/fileLocation'
 import { safeOpen } from '@renderer/utils/file/safeOpen'
 import { getFilePreviewFileName, normalizeFilePreviewPath } from '@renderer/utils/filePreview'
+import type { FileEntryOrigin } from '@shared/data/types/file'
 import type { AbsoluteFilePath } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
@@ -64,9 +65,10 @@ const FILE_PREVIEW_STATE_KEYS = {
 interface FilePreviewStateProps {
   kind: FilePreviewStateKind
   filePath?: AbsoluteFilePath
+  origin?: FileEntryOrigin
 }
 
-function FilePreviewState({ kind, filePath }: FilePreviewStateProps) {
+function FilePreviewState({ kind, filePath, origin }: FilePreviewStateProps) {
   const { t } = useTranslation()
   const Icon =
     kind === 'unsupported'
@@ -77,6 +79,8 @@ function FilePreviewState({ kind, filePath }: FilePreviewStateProps) {
           ? FileX2
           : FileWarning
   const keys = FILE_PREVIEW_STATE_KEYS[kind]
+  const descriptionKey =
+    kind === 'unavailable' && origin === 'internal' ? 'file_preview.unavailable.internal_description' : keys.description
   // Only the "unsupported" state can fall back to an external open: the path is
   // already validated (unlike invalid_path) and points at a real file we simply
   // cannot render inline. `safeOpen` enforces the unsafe-extension policy.
@@ -92,7 +96,7 @@ function FilePreviewState({ kind, filePath }: FilePreviewStateProps) {
         <EmptyState
           icon={Icon}
           title={t(keys.title)}
-          description={t(keys.description)}
+          description={t(descriptionKey)}
           className="h-full"
           actionLabel={openablePath ? t('file_preview.unsupported.action') : undefined}
           onAction={openablePath ? handleOpenWithDefaultApp : undefined}
@@ -192,6 +196,7 @@ export interface FilePreviewProps {
   location?: FileLocation
   filePath: AbsoluteFilePath
   header?: ReactNode
+  origin?: FileEntryOrigin
   refreshKey?: number
   type?: FilePreviewType
   /** See {@link FilePreviewPluginProps.onSelectionReference}; callbacks from obsolete metadata are ignored. */
@@ -221,6 +226,7 @@ type FilePreviewResolution =
 export function FilePreview({
   filePath,
   header,
+  origin,
   refreshKey = 0,
   type = 'file',
   onSelectionReference,
@@ -384,7 +390,7 @@ export function FilePreview({
   } else if (resolution.status === 'directory') {
     preview = <FilePreviewState kind="directory" />
   } else if (resolution.status === 'unavailable') {
-    preview = <FilePreviewState kind="unavailable" />
+    preview = <FilePreviewState kind="unavailable" origin={origin} />
   } else if (resolution.status === 'load_error') {
     preview = <FilePreviewState kind="load_error" />
   } else if (resolution.plugin) {

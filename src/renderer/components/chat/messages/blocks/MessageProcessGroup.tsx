@@ -1,5 +1,5 @@
 import { Brain } from 'lucide-react'
-import React, { useEffect, useMemo } from 'react'
+import React, { useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
@@ -41,6 +41,7 @@ type Props = BaseProps &
       }
   )
 
+const ACTIVE_THINKING_ICON = <Brain aria-hidden="true" className="size-3.5" />
 const PROCESS_GROUP_SPACING_CLASS_NAME = 'mb-2 [.block-wrapper+&]:mt-2'
 const PROCESS_CONTENT_CLASS_NAME =
   'flex w-full flex-col gap-3 [&>.block-wrapper+.block-wrapper]:mt-0! [&>.block-wrapper:empty]:hidden [&>.block-wrapper]:mt-0! [&_.message-thought-container]:mt-0! [&_.message-thought-container]:mb-0!'
@@ -122,7 +123,7 @@ const ActiveProcessHeader = React.memo(function ActiveProcessHeader({
       elapsedText={elapsedText}
       summary={summary}
       activityLabel={isThinking ? t('message.tools.thinkingHeader') : undefined}
-      activityIcon={isThinking ? <Brain aria-hidden="true" className="size-3.5" /> : undefined}
+      activityIcon={isThinking ? ACTIVE_THINKING_ICON : undefined}
       isLiveProgress
       semanticToolTitle
       showContentIcon
@@ -169,17 +170,31 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
     return finishedAt - startedAt
   }, [message.createdAt, message.stats?.timeCompletionMs, message.updatedAt, props.phase, runtimeTiming])
 
+  const handleFocus = useCallback(() => {
+    onFocusWithinChange?.(true)
+  }, [onFocusWithinChange])
+  const handleBlur = useCallback(
+    (event: React.FocusEvent<HTMLDivElement>) => {
+      if (!event.currentTarget.contains(event.relatedTarget)) onFocusWithinChange?.(false)
+    },
+    [onFocusWithinChange]
+  )
+  const handleCompletedValueChange = useCallback(
+    (value: string) => {
+      withScrollAnchor(() => setIsExpanded(value === 'history'), {
+        enterReadingMode: value === 'history',
+        settleAfterMs: 220
+      })
+    },
+    [setIsExpanded, withScrollAnchor]
+  )
+
   if (props.phase === 'active') {
     return (
       <div
         className={`group/live-tool-group w-full max-w-full ${PROCESS_GROUP_SPACING_CLASS_NAME}`}
-        onFocus={onFocusWithinChange && (() => onFocusWithinChange(true))}
-        onBlur={
-          onFocusWithinChange &&
-          ((event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) onFocusWithinChange(false)
-          })
-        }
+        onFocus={onFocusWithinChange ? handleFocus : undefined}
+        onBlur={onFocusWithinChange ? handleBlur : undefined}
         data-testid="live-tool-group">
         <div
           data-testid="live-tool-group-header"
@@ -245,16 +260,11 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
         type="single"
         collapsible
         value={isExpanded ? 'history' : ''}
-        onValueChange={(value) =>
-          withScrollAnchor(() => setIsExpanded(value === 'history'), {
-            enterReadingMode: value === 'history',
-            settleAfterMs: 220
-          })
-        }>
+        onValueChange={handleCompletedValueChange}>
         <AccordionItem value="history" className="border-0 first:border-t-0">
           <AccordionTrigger
             data-testid="completed-process-trigger"
-            className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 focus-visible:outline-none [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0">
+            className="group/tool-group-trigger h-auto min-h-7 w-fit max-w-full flex-none justify-start gap-1.5 rounded bg-transparent px-0 py-0.5 text-left font-normal shadow-none select-none hover:no-underline focus-visible:bg-accent/50 [&>svg]:size-3.5 [&>svg]:-rotate-90 [&>svg]:opacity-60 motion-safe:[&>svg]:transition-transform motion-reduce:[&>svg]:transition-none [&[data-state=open]>svg]:rotate-0">
             <div className="min-w-0 overflow-hidden">{header}</div>
           </AccordionTrigger>
           <AccordionContent

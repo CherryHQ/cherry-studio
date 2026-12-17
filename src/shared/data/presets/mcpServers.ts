@@ -24,11 +24,27 @@ const freezePresets = (presets: McpServerPreset[]): readonly Readonly<McpServerP
       if (preset.env) Object.freeze(preset.env)
       if (preset.headers) Object.freeze(preset.headers)
       if (preset.args) Object.freeze(preset.args)
+      if (preset.disabledAutoApproveTools) Object.freeze(preset.disabledAutoApproveTools)
       return Object.freeze(preset)
     })
   )
 
 const filesystemManualApprovalTools = ['write', 'edit', 'delete'] as const
+
+// Require confirmation before spending Kling credits or deleting assets. Keep read-only tools such as query_tasks available for polling.
+const klingManualApprovalTools = [
+  'text_to_image',
+  'image_to_image',
+  'text_to_video',
+  'image_to_video',
+  'omni_ref_video',
+  'motion_control',
+  'text_to_audio',
+  'audio_edit',
+  'draft_to_final_video',
+  'element_delete',
+  'voice_delete'
+] as const
 
 export const PRESET_MCP_SERVERS = freezePresets([
   {
@@ -161,6 +177,28 @@ export const PRESET_MCP_SERVERS = freezePresets([
     headers: { APP: 'Cherry Studio' },
     isActive: false,
     provider: 'Nowledge',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.kling,
+    reference: 'https://kling.ai/',
+    type: 'streamableHttp',
+    baseUrl: 'https://kling.ai/mcp/plugin',
+    disabledAutoApproveTools: [...klingManualApprovalTools],
+    isActive: false,
+    provider: 'Kling AI',
+    installSource: 'builtin',
+    isTrusted: true
+  },
+  {
+    name: BuiltinMcpServerNames.klingCn,
+    reference: 'https://klingai.com/app/mcp/guide',
+    type: 'streamableHttp',
+    baseUrl: 'https://klingai.com/mcp/plugin',
+    disabledAutoApproveTools: [...klingManualApprovalTools],
+    isActive: false,
+    provider: 'Kling AI',
     installSource: 'builtin',
     isTrusted: true
   }

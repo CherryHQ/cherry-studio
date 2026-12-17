@@ -11,7 +11,7 @@ Status: implemented
 1. **Antigravity `invoke_subagent` 缺少子智能体过程流**：Antigravity CLI（`agy 1.5.24`）仅在标准输出 ACP 流中将 `invoke_subagent` 作为普通工具输出，未发送 `subagent_update` 或 `session` 关联内容，导致右侧面板`子智能体`为空。
 2. **Codex 工具卡片退化、子智能体缺失/不可点击且 ChatGPT 登录状态被遮蔽**：
    - Shell 继承的 `OPENAI_API_KEY` 或 `OPENAI_BASE_URL` 会触发 [readCodexAccount](../../../../packages/agent-runtime-codex/src/launcher.ts) 早退返回 `status: 'unknown'`，使用户即便已登录 ChatGPT 也显示为`登录`。
-   - [CodexSession](../../../../packages/agent-runtime-codex/src/session.ts) 将原始项类型（`commandExecution`、`fileChange`、`mcpToolCall`、`webSearch`）直接透传给工具事件，导致 [chooseTool](../../../../src/renderer/components/chat/messages/tools/chooseTool.tsx) 全部退化渲染为 `MCP: commandExecution`。
+   - [CodexSession](../../../../packages/agent-runtime-codex/src/session.ts) 将原始项类型（`commandExecution`、`fileChange`、`mcpToolCall`、`webSearch`）直接透传给工具事件，导致 `chooseTool.tsx` 全部退化渲染为 `MCP: commandExecution`。
    - 协议层忽略了 `collabAgentToolCall`、`subAgentActivity` 与子线程历史读取（`thread/read`），导致 Codex 子智能体卡片与右侧面板对话缺失。此外新版 Codex（`v0.174.0`）仅发 `subAgentActivity` 而无 `collabAgentToolCall`，导致 `parentToolCallId` 为空（右侧面板列表不可点击打开详情），且把 `model` 写入 `description` 经由 `activeText` 覆盖了子智能体行标题。
 3. **Qwen Code 缺少账号状态读取与重登切换选项**：[qwenCli](../../../../packages/agent-runtime-qwen-acp/src/cli.ts) 未声明账号读取、`credentialEnvironment` 以及 `--auth-type=qwen-oauth` / `qwen-subscription` / `openai` 终端认证入口，既无法展示真实已登录状态（含 `0.29.5` `subscription_credentials.json` 中的嵌套 `tokens` 结构），也无法在弹窗中完成重新登录或切换认证模式。
 4. **Qwen Code 委派 `agent` 子智能体缺少 ACP `subagent_update`**：Qwen CLI（`0.29.x`）将子智能体元数据与完整对话持久化在 `$QWEN_RUNTIME_DIR/projects`（回退至 `$QWEN_HOME/projects` 或 `~/.qwen/projects`）下的 `subagents/<sessionId>/agent-*.{meta.json,jsonl}`，而 stdout ACP 流仅发送标题为 `ToolCall` 的工具更新，未发送 `subagent_update` 或 `session` 链接。

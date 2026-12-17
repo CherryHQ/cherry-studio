@@ -162,6 +162,28 @@ export const genUiCatalog = {
       tone: textTone.default('default')
     })
   },
+  Image: {
+    group: 'display',
+    container: false,
+    description:
+      'A picture, as one part of a larger UI, such as at the top of a Card; a single picture on its own belongs in ' +
+      'Markdown. To show one beside text, put both in a horizontal Stack and set size to thumbnail.',
+    props: z.strictObject({
+      src: z
+        .string()
+        .describe(
+          'An http(s) URL, or in an Agent session the path of an image file. Use only an address that the user ' +
+            'or a tool result gave you; never guess one.'
+        ),
+      alt: z.string().describe('What the picture shows. It is read aloud, and shown when the picture cannot load.'),
+      // Described before the default, because the tool schema keeps only what is inside it.
+      aspect: z
+        .enum(['auto', 'square', 'landscape'])
+        .describe('auto keeps the original shape; the others crop to one shape, so pictures in a Grid line up.')
+        .default('auto'),
+      size: z.enum(['thumbnail', 'full']).default('full')
+    })
+  },
   Metric: {
     group: 'display',
     container: false,

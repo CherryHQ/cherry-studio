@@ -964,8 +964,12 @@ export function useHomeMessageListProviderValue({
       selectionLayer: true,
       userProfile: headerCapabilities.userProfile,
       assistantProfile: assistant
-        ? { name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
+        ? { id: assistant.id, name: assistant.name, avatar: assistant.avatarSrc ?? assistant.emoji }
         : undefined,
+      authorAvatars:
+        assistant?.id && (assistant.avatarSrc ?? assistant.emoji) !== undefined
+          ? new Map([[assistant.id, assistant.avatarSrc ?? assistant.emoji]])
+          : undefined,
       assistantAvatarSources,
       imageExportFileName: topic.name
     }),
