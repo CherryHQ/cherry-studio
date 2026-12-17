@@ -1,5 +1,32 @@
 import * as z from 'zod'
 
+import { AgentWorkspaceNameSchema } from './agentWorkspaces'
+
+export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
+export type ProjectScope = {
+  workspaceId: string
+  name: string
+  instructions: string
+  state: z.infer<typeof ProjectStateSchema>
+  revision: number
+  binding: 'unbound' | 'bound' | 'needs_repair'
+  managed: boolean
+}
+
+export const EnableProjectSchema = z.strictObject({ workspaceId: z.string().min(1) })
+export const CreateManagedProjectSchema = z.strictObject({ name: AgentWorkspaceNameSchema, operationKey: z.uuid() })
+export type CreateManagedProject = z.infer<typeof CreateManagedProjectSchema>
+export type EnableProject = z.infer<typeof EnableProjectSchema>
+export const UpdateProjectSchema = z
+  .strictObject({
+    expectedRevision: z.int().positive(),
+    name: AgentWorkspaceNameSchema.optional(),
+    instructions: z.string().optional(),
+    state: ProjectStateSchema.optional()
+  })
+  .refine(({ name, instructions, state }) => name !== undefined || instructions !== undefined || state !== undefined)
+export type UpdateProject = z.infer<typeof UpdateProjectSchema>
+
 export type PersonalAssistantBinding = {
   agentId: string
   mainSessionId: string
@@ -43,6 +70,11 @@ export type AssistantDestination =
 export const LinkConversationSchema = z.strictObject({ linked: z.boolean() })
 
 export type PersonalAssistantSchemas = {
+  '/pa/scopes': { GET: { response: ProjectScope[] } }
+  '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
+  '/pa/projects/:workspaceId': {
+    PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
+  }
   '/pa/scopes/ensure': {
     POST: { response: PersonalAssistantBinding }
   }

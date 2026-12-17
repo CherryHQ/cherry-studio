@@ -11,7 +11,7 @@ import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/a
 import { agentAvatarFileRefTable } from '@data/db/schemas/fileRelations'
 import { jobTable } from '@data/db/schemas/job'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
-import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -1157,7 +1157,12 @@ export class AgentService {
       .from(personalAssistantTable)
       .where(eq(personalAssistantTable.agentId, agentId))
       .get()
-    if (binding) throw DataApiErrorFactory.notFound('Agent', agentId)
+    const projectBinding = tx
+      .select({ agentId: assistantProjectTable.agentId })
+      .from(assistantProjectTable)
+      .where(eq(assistantProjectTable.agentId, agentId))
+      .get()
+    if (binding || projectBinding) throw DataApiErrorFactory.notFound('Agent', agentId)
   }
 
   deleteAgentStateTx(

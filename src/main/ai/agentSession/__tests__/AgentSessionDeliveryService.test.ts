@@ -127,6 +127,12 @@ vi.mock('@data/services/AgentSessionService', () => ({
   }
 }))
 
+vi.mock('@data/services/AgentWorkspaceService', () => ({
+  agentWorkspaceService: {
+    withWorkspaceDeletion: (_workspaceId: string, run: () => Promise<unknown>) => run()
+  }
+}))
+
 vi.mock('@data/services/AgentService', () => ({
   agentService: {
     assertAgentNotBound: vi.fn(),

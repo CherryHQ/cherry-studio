@@ -58,6 +58,13 @@ change in another window requires a fresh selection. Existing linked chats
 still open normally. Opening a managed session link goes through
 `GET /pa/entry/:sessionId` before any chat surface mounts.
 
+A trusted desktop window uses `ai.personal_assistant.projects.create` for a
+named project with no selected folder. It sends the display name and a UUID
+operation key. Reuse that key only to retry the same intent. Main allocates a
+persistent directory and commits the workspace and project together. The command
+accepts neither a path nor an agent or session identity. To [enable an existing
+workspace](./agent-session-runtime.md#project-configuration), use its DataApi ID.
+
 The composer calls `ai.personal_assistant.submit` with text and current
 [upload IDs](../file/file-manager-architecture.md#personal-assistant-uploads).
 Main resolves the session, checks the work selection, and returns a small

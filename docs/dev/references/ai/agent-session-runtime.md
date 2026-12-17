@@ -6,6 +6,9 @@ sources:
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
+  - src/main/ai/agentSession/coordinatorProjects.ts
+  - src/main/data/services/assistantProjects.ts
+  - src/main/data/api/handlers/personalAssistant.ts
   - src/main/ai/agentSession/coordinatorPublication.ts
   - src/main/data/services/AssistantPublicationService.ts
   - src/main/data/services/coordinatedMessageVisibility.ts
@@ -203,6 +206,20 @@ same transaction as the binding. On later opens it checks their relationship and
 both identities. A missing, archived or mismatched target leaves the
 binding in place and returns a conflict. Opening the assistant never selects a replacement
 by role or recency.
+
+### Project configuration
+
+`GET /pa/scopes` lists the project settings attached to user workspaces. Enabling
+an existing workspace with `POST /pa/projects` is idempotent and leaves its sessions
+alone. Creating a named project uses the [desktop command](./ipc-transport.md#personal-assistant).
+Neither operation starts a model or allocates the project coordinator.
+
+The name belongs to the workspace. Instructions, state, revision and the optional
+coordinator binding belong to `assistant_project`. A settings change through
+`PUT /pa/projects/:workspaceId` must supply the last read revision. A rename through
+the ordinary workspace endpoint also advances that revision in the same transaction.
+Re-enabling an archived project keeps it archived. All windows can refresh their
+project list after the write commits.
 
 ## Scheduled task runs
 

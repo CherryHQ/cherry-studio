@@ -40,7 +40,7 @@ import {
   agentWorkspaceEnvironmentTable
 } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { artifactTable } from '@data/db/schemas/artifact'
-import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -646,10 +646,15 @@ export class AgentSessionService {
         .select({ id: sessionsTable.id })
         .from(sessionsTable)
         .leftJoin(personalAssistantTable, eq(personalAssistantTable.mainSessionId, sessionsTable.id))
+        .leftJoin(assistantProjectTable, eq(assistantProjectTable.mainSessionId, sessionsTable.id))
         .where(
           and(
             inArray(sessionsTable.id, idChunk),
-            or(ne(sessionsTable.purpose, 'ordinary'), isNotNull(personalAssistantTable.mainSessionId))
+            or(
+              ne(sessionsTable.purpose, 'ordinary'),
+              isNotNull(personalAssistantTable.mainSessionId),
+              isNotNull(assistantProjectTable.mainSessionId)
+            )
           )
         )
         .get()
@@ -2113,6 +2118,7 @@ export class AgentSessionService {
   deleteWorkspaceCascadeWithImpact(workspaceId: string): AgentSessionDeletionOutcome {
     const result = application.get('DbService').withWriteTx((tx) => {
       agentWorkspaceService.getRowByIdTx(tx, workspaceId)
+      agentWorkspaceService.assertWorkspaceNotProjectTx(tx, workspaceId)
       const channelReferences = agentChannelService.resetWorkspaceReferencesTx(tx, workspaceId)
       const taskReferences = getDataService('AgentTaskService').resetWorkspaceReferencesTx(tx, workspaceId)
       const taskScheduleIds = this.getTaskScheduleIdsForWorkspaceTx(tx, workspaceId)
@@ -2160,6 +2166,7 @@ export class AgentSessionService {
     // Collect pre-delete session IDs and descendants before DELETE because FK cascades can omit child rows from RETURNING.
     const descendantIds = this.collectDescendantSessionIdsTx(tx, workspaceSessionIds)
     const allSessionIds = Array.from(new Set([...workspaceSessionIds, ...descendantIds]))
+    this.assertUnmanagedSessionsTx(tx, allSessionIds)
     tx.delete(sessionsTable).where(eq(sessionsTable.workspaceId, workspaceId)).run()
     deleteImportedHistoryTx(tx, allSessionIds)
     pinService.purgeForEntitiesTx(tx, 'session', allSessionIds)

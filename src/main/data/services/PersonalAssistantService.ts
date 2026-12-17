@@ -3,11 +3,12 @@ import { alias } from 'drizzle-orm/sqlite-core'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
 import { type AgentSessionPurpose, agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
-import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import { assistantProjectTable as projects, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { t } from '@main/i18n'
 import {
@@ -18,12 +19,21 @@ import {
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { PersonalAssistantBinding } from '@shared/data/api/schemas/personalAssistant'
+import type {
+  CreateManagedProject,
+  EnableProject,
+  PersonalAssistantBinding,
+  ProjectScope,
+  UpdateProject
+} from '@shared/data/api/schemas/personalAssistant'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
 import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
 import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
+import { listProjectsTx, readProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 
@@ -85,6 +95,59 @@ function readReply(db: DbOrTx, sessionId: string, id: string) {
 }
 
 class PersonalAssistantService {
+  listProjects(): ProjectScope[] {
+    return listProjectsTx(application.get('DbService').getDb())
+  }
+
+  resolveProject(workspaceId: string): ProjectScope {
+    return readProjectTx(application.get('DbService').getDb(), workspaceId).scope
+  }
+
+  enableProject({ workspaceId }: EnableProject): ProjectScope {
+    const result = application.get('DbService').withWriteTx((tx) => {
+      workspaces.getRowByIdTx(tx, workspaceId)
+      workspaces.assertWorkspaceCanEnableProject(workspaceId)
+      const created =
+        tx.insert(projects).values({ workspaceId }).onConflictDoNothing({ target: projects.workspaceId }).run()
+          .changes > 0
+      return { created, scope: readProjectTx(tx, workspaceId).scope }
+    })
+    if (result.created) notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'membership' }])
+    return result.scope
+  }
+
+  createManagedProjectTx(tx: DbOrTx, request: CreateManagedProject, directory: string): ProjectScope {
+    const { id: workspaceId } = workspaces.createManagedProjectWorkspaceTx(tx, directory, { name: request.name })
+    tx.insert(projects)
+      .values({ workspaceId, managed: true, operationKey: request.operationKey, createdName: request.name })
+      .run()
+    return readProjectTx(tx, workspaceId).scope
+  }
+
+  updateProject(workspaceId: string, input: UpdateProject): ProjectScope {
+    const { scope, update } = application.get('DbService').withWriteTx((tx) => {
+      const current = readProjectTx(tx, workspaceId)
+      if (input.expectedRevision !== current.revision)
+        throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
+      const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
+      tx.update(projects)
+        .set({
+          revision: current.revision + 1,
+          instructions: input.instructions,
+          state: input.state
+        })
+        .where(eq(projects.workspaceId, workspaceId))
+        .run()
+      return { scope: readProjectTx(tx, workspaceId).scope, update }
+    })
+    const effects: DataApiDataChangeEffect[] = [
+      { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }
+    ]
+    if (update?.renamed) effects.push(...update.effects)
+    notifyDataApiDataChange(effects)
+    return scope
+  }
+
   getGlobalBinding(): PersonalAssistantBinding | undefined {
     return this.getGlobalBindingTx(application.get('DbService').getDb())
   }
