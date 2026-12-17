@@ -179,6 +179,7 @@ import {
   ExportService,
   exportService,
   exportContentToNotes,
+  exportMessageToNotes,
   exportTopicToNotes,
   messagesToMarkdown,
   messageToMarkdown,
@@ -1888,5 +1889,104 @@ describe('Obsidian-only model attribution', () => {
     expect(topic).toContain('# Test Topic')
     expect(topic).toContain('**Frozen Model**')
     expect(topic).toContain('Frozen reasoning')
+  })
+})
+
+describe('Inline UI note exports (#28367)', () => {
+  beforeEach(async () => {
+    const mockedFind = await import('@renderer/utils/message/find')
+    const actualFind = await vi.importActual<typeof MessageFind>('@renderer/utils/message/find')
+    vi.mocked(mockedFind.getMainTextContent).mockImplementationOnce(actualFind.getMainTextContent)
+    vi.mocked(addNote).mockResolvedValue({ path: '/notes/Budget.md', name: 'Budget' })
+  })
+
+  const card = {
+    type: 'tool-render_ui',
+    toolCallId: 'budget-card',
+    state: 'output-available',
+    output: 'Rendered',
+    input: {
+      elements: [
+        {
+          id: 'card',
+          type: 'Card',
+          props: { title: 'Monthly budget', description: 'June overview' },
+          children: ['text', 'metric', 'progress', 'table', 'list', 'chart', 'badge', 'alert']
+        },
+        { id: 'text', type: 'Text', props: { text: 'Spending summary' } },
+        { id: 'metric', type: 'Metric', props: { label: 'Revenue', value: '$1200', delta: '+5%' } },
+        { id: 'progress', type: 'Progress', props: { label: 'Savings goal', value: 42 } },
+        {
+          id: 'table',
+          type: 'Table',
+          props: {
+            columns: [
+              { key: 'category', label: 'Category' },
+              { key: 'amount', label: 'Amount' }
+            ],
+            rows: [{ category: 'Housing', amount: 540 }]
+          }
+        },
+        { id: 'list', type: 'List', props: { items: ['Review subscriptions', 'Plan groceries'] } },
+        {
+          id: 'chart',
+          type: 'Chart',
+          props: {
+            type: 'bar',
+            title: 'Quarterly expenses',
+            categories: ['April', 'May'],
+            series: [{ name: 'Expenses', values: [31, 58] }]
+          }
+        },
+        { id: 'badge', type: 'Badge', props: { label: 'On track' } },
+        { id: 'alert', type: 'Alert', props: { title: 'Budget reminder', text: 'Keep an emergency fund' } }
+      ]
+    }
+  }
+
+  it.each(['message', 'topic'] as const)(
+    'keeps every visible data component in %s Notes export in reading order',
+    async (entry) => {
+      const reply = createExportView([
+        { type: 'text', text: 'Before dashboard' },
+        card,
+        { type: 'text', text: 'After dashboard' }
+      ])
+      if (entry === 'message') {
+        await exportMessageToNotes('Budget', await messageToMarkdown(reply), '/notes')
+      } else {
+        vi.mocked(getTopicMessages).mockResolvedValueOnce([reply])
+        await exportTopicToNotes(createTopic({ name: 'Budget' }), '/notes')
+      }
+      const content = vi.mocked(addNote).mock.calls.at(-1)?.[1] ?? ''
+      expect(content).toMatch(/Before dashboard[\s\S]*Monthly budget[\s\S]*After dashboard/)
+      expect(content).toContain('Monthly budget\nJune overview\nSpending summary')
+      expect(content).toMatch(/Review subscriptions[\s\S]*Plan groceries/)
+      expect(content).toContain('On track\nBudget reminder\nKeep an emergency fund')
+      expect(content).toContain('Revenue: $1200 (+5%)')
+      expect(content).toContain('Savings goal: 42%')
+      expect(content).toMatch(/Housing[^\n]*540/)
+      expect(content).toMatch(/Expenses[\s\S]*April[^\n]*31[\s\S]*May[^\n]*58/)
+      expect(content).not.toContain('toolCallId')
+      expect(content).not.toContain('Rendered')
+    }
+  )
+
+  it('exports a dashboard-only reply instead of an empty note', async () => {
+    const markdown = await messageToMarkdown(createExportView([card]))
+    expect(markdown).toContain('Monthly budget')
+    expect(markdown).toContain('Keep an emergency fund')
+  })
+
+  it('does not export failed or unrelated MCP tool inputs as an Inline UI', async () => {
+    const reply = createExportView([
+      { ...card, state: 'output-error', errorText: 'Rejected UI' },
+      { ...card, type: 'dynamic-tool', toolName: 'mcp__weather__render_ui' },
+      { type: 'text', text: 'Safe reply' }
+    ])
+    const markdown = await messageToMarkdown(reply)
+    expect(markdown).toContain('Safe reply')
+    expect(markdown).not.toContain('Monthly budget')
+    expect(markdown).not.toContain('Keep an emergency fund')
   })
 })

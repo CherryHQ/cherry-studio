@@ -1,6 +1,7 @@
 import { getToolName, isToolUIPart } from 'ai'
 
-import { buildGenUiView, isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { getGenUiText } from '@renderer/utils/message/genUiText'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { parsePartialToolInput } from '../model/textBudget'
@@ -27,33 +28,6 @@ export function readGenUiInput(view: ToolCallView): unknown {
 export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessagePart {
   if (!isToolUIPart(part) || part.state === 'output-error' || !isGenUiToolName(getToolName(part))) return part
 
-  const view = buildGenUiView(part.input)
-  if (!view) return part
-
-  const lines: string[] = []
-  const visit = (id: string) => {
-    const element = view.elements[id]
-    switch (element.type) {
-      case 'Card':
-        if (element.props.title) lines.push(element.props.title)
-        if (element.props.description) lines.push(element.props.description)
-        break
-      case 'Text':
-        lines.push(element.props.text)
-        break
-      case 'Metric': {
-        const { label, value, delta } = element.props
-        lines.push(`${label}: ${value}${delta ? ` (${delta})` : ''}`)
-        break
-      }
-      case 'Progress': {
-        const { label, value } = element.props
-        lines.push(`${label ? `${label}: ` : ''}${Math.round(value)}%`)
-        break
-      }
-    }
-    element.children.forEach(visit)
-  }
-  visit(view.root)
-  return lines.length ? { type: 'text', text: lines.join('\n') } : part
+  const text = getGenUiText(part.input)
+  return text ? { type: 'text', text } : part
 }

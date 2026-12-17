@@ -1,3 +1,4 @@
+import MarkdownIt from 'markdown-it'
 import { describe, expect, it } from 'vitest'
 
 import type { MessageExportView } from '@renderer/types/messageExport'
@@ -28,6 +29,48 @@ describe('message/find', () => {
       ['Main answer', '```ts\nconsole.log("ok")\n```', 'Request failed', 'Translated answer'].join('\n\n')
     )
     expect(getNamingTextContent(message)).toBe(['Main answer', '```ts\nconsole.log("ok")\n```'].join('\n\n'))
+  })
+
+  it('exports only declared Inline UI table cells and keeps tool data out of naming prompts', () => {
+    const message = createExportView([
+      { type: 'text', text: 'Report' },
+      {
+        type: 'dynamic-tool',
+        toolName: 'render_ui',
+        toolCallId: 'summary',
+        state: 'output-available',
+        output: {},
+        input: {
+          elements: [
+            {
+              id: 't',
+              type: 'Table',
+              props: {
+                columns: [
+                  { key: 'item', label: '<Item>' },
+                  { key: 'count', label: 'Count' }
+                ],
+                rows: [
+                  { item: 'A|B &copy; **literal**', count: 0, hidden: 'internal' },
+                  { item: 'Line\nbreak', count: null }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ])
+    const html = new MarkdownIt({ html: true }).render(getMainTextContent(message))
+    const document = new DOMParser().parseFromString(html, 'text/html')
+    expect(Array.from(document.querySelectorAll('th, td'), (cell) => cell.textContent)).toEqual([
+      '<Item>',
+      'Count',
+      'A|B &copy; **literal**',
+      '0',
+      'Line break',
+      ''
+    ])
+    expect(getNamingTextContent(message)).toBe('Report')
   })
 
   it('joins all three error fields (name, code, message) in order', () => {
