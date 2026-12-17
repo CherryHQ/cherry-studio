@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { appProviderIds } from '@main/ai/types'
-import { materializeGatewayModel } from '@main/features/apiGateway/gatewayRequest'
-import { ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
+import {
+  materializeGatewayModel,
+  readGatewayRequest,
+  resolveGatewayRequest
+} from '@main/features/apiGateway/gatewayRequest'
+import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 import { makeModel, makeProvider } from '../../__tests__/fixtures'
@@ -414,6 +418,93 @@ describe('resolveEffectiveEndpoint', () => {
     expect(elected.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
     const materialized = materializeGatewayModel(model, elected.endpointType)
     expect(resolveEffectiveEndpoint(minimaxGlobal, materialized).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
+  it('keeps a Pi-elected Anthropic transport for a duplicated Poe provider through materialization (#27513)', () => {
+    // Duplicating Poe for a second account keeps presetProviderId 'poe' under
+    // a fresh UUID, so the provider is relay-eligible. Claude-Sonnet-4.6
+    // declares [anthropic, chat] with a Responses default, and both
+    // per-protocol routes are established on one origin (api.poe.com):
+    // neither generic resolution nor re-resolution after gateway
+    // materialization may collapse Pi's explicit Anthropic election onto
+    // Responses — that route-id mismatch throws ToolContinuationRouteError.
+    const poeDuplicateId = '3f8a2c1e-0000-4000-8000-000000000001'
+    const poeDuplicate = makeProvider({
+      id: poeDuplicateId,
+      presetProviderId: 'poe',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://api.poe.com/v1/',
+          adapterFamily: 'openai'
+        },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.poe.com/v1/',
+          adapterFamily: 'openai-compatible'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.poe.com', adapterFamily: 'anthropic' }
+      }
+    })
+    const model = makeModel({
+      id: `${poeDuplicateId}::Claude-Sonnet-4.6`,
+      providerId: poeDuplicateId,
+      apiModelId: 'Claude-Sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    expect(resolveEffectiveEndpoint(poeDuplicate, model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const elected = resolveEffectiveEndpoint(poeDuplicate, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(elected.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    const materialized = materializeGatewayModel(model, elected.endpointType)
+    expect(resolveEffectiveEndpoint(poeDuplicate, materialized).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
+  it('routes a Poe-duplicated Pi request through resolveGatewayRequest without losing Anthropic (#27513)', async () => {
+    // Production gateway path (not the materialize helper in isolation):
+    // deleting the `materializeGatewayModel` call in `resolveGatewayRequest`
+    // must fail this test, because the returned model is what
+    // `buildAgentParams` re-resolves without the single-dialect preference.
+    const poeDuplicateId = '3f8a2c1e-0000-4000-8000-000000000002'
+    const poeDuplicate = makeProvider({
+      id: poeDuplicateId,
+      presetProviderId: 'poe',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {
+          baseUrl: 'https://api.poe.com/v1/',
+          adapterFamily: 'openai'
+        },
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.poe.com/v1/',
+          adapterFamily: 'openai-compatible'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.poe.com', adapterFamily: 'anthropic' }
+      }
+    })
+    const model = makeModel({
+      id: `${poeDuplicateId}::Claude-Sonnet-4.6`,
+      providerId: poeDuplicateId,
+      apiModelId: 'Claude-Sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const incoming = readGatewayRequest({
+      params: { model: `${poeDuplicateId}:Claude-Sonnet-4.6` },
+      agentContext: {
+        agentSessionId: 'agent-session',
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const resolved = await resolveGatewayRequest({ params: {} }, incoming, undefined, {
+      providerId: poeDuplicateId,
+      apiModelId: 'Claude-Sonnet-4.6',
+      uniqueModelId: createUniqueModelId(poeDuplicateId, 'Claude-Sonnet-4.6'),
+      provider: poeDuplicate,
+      model
+    })
+    expect(resolved.endpoint.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(resolved.model.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolveEffectiveEndpoint(poeDuplicate, resolved.model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   })
 
   it('honours a supported provider default over declaration order (#19688)', () => {

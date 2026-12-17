@@ -55,7 +55,9 @@ covers #25759 single-protocol stations: a user-manageable provider (or known
 single-host relay family) whose default is an OpenAI endpoint with an
 OpenAI-compatible adapter routes every chat model through the edited default
 URL, even when the model declares only a native protocol — provided that native
-endpoint is itself configured. Unconfigured secondaries (e.g. canonical
+endpoint is itself configured, the model declares no OpenAI endpoint, and the
+native route is not already established on the default origin (see
+`shouldUseRelayDefault`). Unconfigured secondaries (e.g. canonical
 `new-api` google/anthropic entries) keep their protocol and fall back to the
 default host via `getBaseUrl`, and gateway-routed hosts keep per-model routing.
 Non-chat models never take a chat default.

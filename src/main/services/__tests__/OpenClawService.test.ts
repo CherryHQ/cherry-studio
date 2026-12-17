@@ -2743,6 +2743,20 @@ describe('OpenClawService gateway status state machine', () => {
       expect(apiType).toBe('openai-responses')
     })
 
+    it('prefers an explicit Chat effective endpoint over an anthropic provider type', () => {
+      const apiType = (service as any).determineApiType(
+        {
+          id: 'duplicated-anthropic',
+          type: 'anthropic',
+          apiHost: 'https://relay.example.com/v1'
+        },
+        { id: 'claude-sonnet-4-6', provider: 'duplicated-anthropic', endpoint_type: 'openai' },
+        ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+      )
+
+      expect(apiType).toBe('openai-completions')
+    })
+
     it('returns an error for providers OpenClaw sync cannot adapt yet', async () => {
       const { modelService } = await import('@data/services/ModelService')
       const { providerService } = await import('@data/services/ProviderService')
@@ -3182,6 +3196,36 @@ describe('OpenClawService gateway status state machine', () => {
       const written = JSON.parse(fs.readFileSync(path.join(configDir, 'openclaw.json'), 'utf-8'))
       expect(written.models.providers['cherry-openai']).toMatchObject({ apiKey: 'sk-test' })
       expect(written.agents.defaults.model.primary).toBe('cherry-openai/gpt-4o')
+    })
+
+    it('serializes a Chat-elected anthropic-preset provider as openai-completions on the Chat host', async () => {
+      // Duplicated Anthropic provider retargeted at a Chat relay: canonical
+      // resolution elects Chat (endpoint_type 'openai', apiHost = Chat host)
+      // while the provider type stays the anthropic preset identity. The
+      // serialized config must pair the Chat host with openai-completions,
+      // not anthropic-messages on the Chat host.
+      const chatRelayProvider = {
+        id: 'duplicated-anthropic',
+        type: 'anthropic',
+        name: 'Duplicated Anthropic',
+        apiKey: 'sk-test',
+        apiHost: 'https://relay.example.com/v1',
+        models: [{ id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6' }]
+      } as any
+      const chatModel = {
+        id: 'claude-sonnet-4-6',
+        provider: 'duplicated-anthropic',
+        name: 'Claude Sonnet 4.6',
+        endpoint_type: 'openai'
+      } as any
+
+      await service.syncProviderConfig(chatRelayProvider, chatModel)
+
+      const written = JSON.parse(fs.readFileSync(path.join(configDir, 'openclaw.json'), 'utf-8'))
+      expect(written.models.providers['cherry-duplicated-anthropic']).toMatchObject({
+        api: 'openai-completions',
+        baseUrl: 'https://relay.example.com/v1'
+      })
     })
 
     it('disables the OpenClaw update hint so its banner cannot swap the managed binary', async () => {

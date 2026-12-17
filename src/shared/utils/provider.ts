@@ -232,11 +232,35 @@ function isOpenAIRelayDefault(provider: CanonicalEndpointProvider, defaultEndpoi
   )
 }
 
+function endpointBaseUrlOrigin(provider: CanonicalEndpointProvider, endpointType: EndpointType): string | undefined {
+  const baseUrl = provider.endpointConfigs?.[endpointType]?.baseUrl
+  if (!baseUrl) return undefined
+  try {
+    return new URL(baseUrl).origin
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * #25759 relay condition shared by main (gateway-aware) and canonical (gateway-
  * free) resolvers: eligible provider + OpenAI-only default + configured native
  * model endpoint. Centralized so chat requests, CLI materialization, web-search
  * gating, and OpenClaw exports cannot disagree.
+ *
+ * Two preservation guards keep established per-protocol routes intact:
+ *
+ * - Native-only models: a model that also declares an OpenAI endpoint already
+ *   has a well-defined route (supported default, else declaration order), so
+ *   the relay must not rewrite its first-declared native protocol. This covers
+ *   e.g. Poe's Claude models (`[anthropic, chat]` on a Responses default),
+ *   whose Anthropic route Pi explicitly elects.
+ * - Same-origin endpoints: when the default and native configs share an
+ *   origin, the provider was established with working per-protocol routes on
+ *   one host (e.g. a Poe provider duplicated for a second account keeps
+ *   `api.poe.com` for both). This also protects gateway-materialized models,
+ *   which collapse to the single elected endpoint and would otherwise look
+ *   native-only on re-resolution.
  */
 export function shouldUseRelayDefault(
   provider: CanonicalEndpointProvider,
@@ -244,16 +268,24 @@ export function shouldUseRelayDefault(
 ): boolean {
   const first = modelEndpointTypes?.[0]
   const defaultEndpoint = provider.defaultChatEndpoint
-  return (
-    defaultEndpoint !== undefined &&
-    isChatEndpointType(defaultEndpoint) &&
-    hasEndpointBaseUrl(provider, defaultEndpoint) &&
-    isRelayOverrideEligible(provider) &&
-    isOpenAIRelayDefault(provider, defaultEndpoint) &&
-    first !== undefined &&
-    (NATIVE_RELAY_SOURCE_ENDPOINTS as readonly string[]).includes(first) &&
-    hasEndpointBaseUrl(provider, first)
-  )
+  if (
+    defaultEndpoint === undefined ||
+    !isChatEndpointType(defaultEndpoint) ||
+    !hasEndpointBaseUrl(provider, defaultEndpoint) ||
+    !isRelayOverrideEligible(provider) ||
+    !isOpenAIRelayDefault(provider, defaultEndpoint) ||
+    first === undefined ||
+    !(NATIVE_RELAY_SOURCE_ENDPOINTS as readonly string[]).includes(first) ||
+    !hasEndpointBaseUrl(provider, first)
+  ) {
+    return false
+  }
+  if (modelEndpointTypes?.some((endpointType) => OPENAI_RELAY_DEFAULT_ENDPOINTS.includes(endpointType))) {
+    return false
+  }
+  const defaultOrigin = endpointBaseUrlOrigin(provider, defaultEndpoint)
+  const nativeOrigin = endpointBaseUrlOrigin(provider, first)
+  return !(defaultOrigin !== undefined && defaultOrigin === nativeOrigin)
 }
 
 /**
@@ -262,10 +294,12 @@ export function shouldUseRelayDefault(
  *
  * 1. supported provider default (model declares it + configured) — #19688;
  * 2. OpenAI relay override (eligible provider + OpenAI-only default + configured
- *    native model endpoint) — #25759, even when the model does not declare the
- *    default. Requires the model's own endpoint to be configured so the
- *    new-api single-host fallback (unconfigured secondary → default host,
- *    protocol preserved) keeps working for multi-protocol relays;
+ *    native model endpoint, native-only model, native route not already
+ *    established on the default origin — see `shouldUseRelayDefault`) —
+ *    #25759, even when the model does not declare the default. Requires the
+ *    model's own endpoint to be configured so the new-api single-host fallback
+ *    (unconfigured secondary → default host, protocol preserved) keeps working
+ *    for multi-protocol relays;
  * 3. model's first endpoint (preserves protocol; `getBaseUrl` still falls back
  *    to the default host when that endpoint has no baseUrl, e.g. new-api);
  * 4. configured default as last-resort fallback (models with no endpoints).
