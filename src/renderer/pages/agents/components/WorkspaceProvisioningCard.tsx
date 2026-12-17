@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
+import MessageTimelineMarker from '@renderer/components/chat/messages/blocks/MessageTimelineMarker'
 import {
   agentWorkspaceProvisioningService,
   type ProvisioningActivity
@@ -130,23 +131,25 @@ export function WorkspaceProvisioningCard({
           ))}
         </div>
       )}
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <MessageTimelineMarker interactive>
         <button
           type="button"
-          className="flex min-w-0 items-center gap-2 hover:text-foreground"
+          className="flex min-w-0 items-center gap-1.5 text-center hover:text-foreground"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}>
           {failed ? (
-            <CircleAlert className="size-4 text-destructive" />
+            <CircleAlert className="size-4 shrink-0 text-destructive" />
           ) : done && warning ? (
-            <CircleAlert className="size-4 text-warning" />
+            <CircleAlert className="size-4 shrink-0 text-warning" />
           ) : done ? (
             <Check className="size-4" />
           ) : (
             <ProgressRing stage={current} />
           )}
-          <span aria-live="polite">{title}</span>
-          <ChevronRight className={expanded ? 'size-3 rotate-90' : 'size-3'} />
+          <span className="wrap-anywhere" aria-live="polite">
+            {title}
+          </span>
+          <ChevronRight className={expanded ? 'size-3 shrink-0 rotate-90' : 'size-3 shrink-0'} />
         </button>
         {!done && !busy && (
           <Button
@@ -157,17 +160,17 @@ export function WorkspaceProvisioningCard({
             <X className="size-3" />
           </Button>
         )}
-      </div>
+      </MessageTimelineMarker>
       {expanded && (
-        <div className="mt-2 space-y-2 rounded-lg border p-3 text-sm">
+        <div className="mx-auto mb-3 w-full max-w-xl space-y-2 rounded-lg border p-3 text-sm">
           {stages.map((stage, index) => (
             <div className="flex items-center gap-2" key={index}>
               {stage.warningKey ? (
-                <CircleAlert className="size-4 text-warning" />
+                <CircleAlert className="size-4 shrink-0 text-warning" />
               ) : index < stages.length - 1 || done ? (
                 <Check className="size-4" />
               ) : failed ? (
-                <CircleAlert className="size-4 text-destructive" />
+                <CircleAlert className="size-4 shrink-0 text-destructive" />
               ) : (
                 <ProgressRing stage={stage} />
               )}
