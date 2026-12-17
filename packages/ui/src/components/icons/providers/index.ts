@@ -3,8 +3,8 @@
  * Each icon supports: <Icon /> (auto light/dark), <Icon variant="light" />, <Icon variant="dark" />, <Icon.Avatar />, Icon.colorPrimary
  * Do not edit manually
  *
- * Generated at: 2026-12-11T08:45:21.090Z
- * Total icons: 178
+ * Generated at: 2026-12-17T02:10:00.000Z
+ * Total icons: 179
  */
 export { Ai302Icon as Ai302 } from './302ai'
 export { MinTop3Icon as MinTop3 } from './3min-top'
@@ -168,6 +168,7 @@ export { TogetherIcon as Together } from './together'
 export { TokendanceIcon as Tokendance } from './tokendance'
 export { TwitterIcon as Twitter } from './twitter'
 export { UpstageIcon as Upstage } from './upstage'
+export { UttapenIcon as Uttapen } from './uttapen'
 export { VercelIcon as Vercel } from './vercel'
 export { VertexaiIcon as Vertexai } from './vertexai'
 export { ViduIcon as Vidu } from './vidu'
