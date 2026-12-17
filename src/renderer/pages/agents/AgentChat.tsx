@@ -47,7 +47,6 @@ import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSes
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
-import { pageContextText, withPageContext } from '@renderer/services/agentTurns'
 import {
   agentWorkspaceProvisioningService,
   type PendingEnvironmentProvision,
@@ -66,6 +65,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
+import { pageContextText, withPageContext } from '@shared/ai/pluginAgent'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'

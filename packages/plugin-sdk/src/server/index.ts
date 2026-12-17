@@ -4,6 +4,7 @@ import { type AnyRouter, call, implement, isProcedure, os } from '@orpc/server'
 
 import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
+import type { ServerPluginApi } from '../api'
 import {
   defineProvider,
   type Disposable,
@@ -175,6 +176,7 @@ export interface PluginEntityWriteIntent {
 }
 
 export interface ServerPluginContext {
+  readonly api: ServerPluginApi
   readonly pluginId: string
   readonly version: string
   readonly logger: ServerPluginLogger
