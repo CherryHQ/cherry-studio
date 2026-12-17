@@ -175,6 +175,47 @@ describe('ToolPartRenderer', () => {
     expect(screen.getByText('Blocked by policy')).toBeInTheDocument()
   })
 
+  it('identifies a denied Pi write without offering to open the file or showing its contents', () => {
+    const filePath = '/workspace/qa-permission.txt'
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'write',
+      toolCallId: 'denied-write',
+      state: 'output-denied',
+      approval: { id: 'deny-write', approved: false, reason: 'Not requested' },
+      input: { path: filePath, content: 'private draft' },
+      callProviderMetadata: {
+        cherry: { transport: 'pi-agent', canonicalTool: { kind: 'write', rawName: 'write', filePath } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    expect(screen.getByText('qa-permission.txt')).toBeVisible()
+    expect(screen.getByText('Not requested')).toBeVisible()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('private draft')
+  })
+
+  it('keeps the full denied command available even when its preview is truncated', () => {
+    const command =
+      "printf '%s' 'test' > '/workspace/" + 'long-directory/'.repeat(10) + "sentinel'; npm install -g --help"
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'bash',
+      toolCallId: 'denied-shell',
+      state: 'output-denied',
+      approval: { id: 'deny-shell', approved: false },
+      input: { command },
+      callProviderMetadata: {
+        cherry: { transport: 'pi-agent', canonicalTool: { kind: 'shell', rawName: 'bash', command } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    expect(screen.getByTestId('tool-command-preview')).toHaveAttribute('title', command)
+    expect(screen.getByTestId('tool-status-badge-denied')).toHaveTextContent('Denied')
+  })
+
   it('hides unanswered AskUserQuestion UI when denied and shows the decision outcome', () => {
     const view = buildView({
       type: 'dynamic-tool',

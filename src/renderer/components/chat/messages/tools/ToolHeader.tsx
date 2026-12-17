@@ -22,6 +22,7 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Flex, Tooltip } from '@cherrystudio/ui'
+import { getFilePreviewFileName } from '@renderer/utils/filePreview'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import {
@@ -567,15 +568,32 @@ const Stats = ({ className, ...props }: ComponentPropsWithoutRef<'span'>) => (
   <span className={[STATS_CLASS, className].filter(Boolean).join(' ')} {...props} />
 )
 
-const CommandPreview = ({ fullText, text }: { fullText: string; text: string }) => {
+const CommandPreview = ({ fullText, text, className }: { fullText: string; text: string; className: string }) => {
   return (
     <code
       data-testid="tool-command-preview"
       title={fullText}
-      className="hidden min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4 sm:block">
+      className={[
+        "min-w-0 max-w-[clamp(6rem,42vw,32rem)] shrink-[2] truncate rounded bg-background-subtle px-1.5 py-0.5 font-['Menlo','Monaco','Courier_New',monospace] text-[12px] text-muted-foreground leading-4",
+        className
+      ].join(' ')}>
       {text}
     </code>
   )
+}
+
+export function DeniedToolTarget({ view }: { view: ToolCallView }) {
+  const { canonical, identity, input } = view
+  if (identity.displayName === AgentToolsType.Write) {
+    const path = canonical?.kind === 'write' ? canonical.filePath : getStringArg(input, 'file_path')
+    return path ? <Description title={path}>{getFilePreviewFileName(path)}</Description> : null
+  }
+  if (identity.displayName === AgentToolsType.Bash) {
+    const args = canonical?.kind === 'shell' ? canonical : input
+    const preview = getCommandPreview(identity.displayName, args)
+    return preview ? <CommandPreview {...preview} className="block" /> : null
+  }
+  return null
 }
 
 const StatusWrapper = ({ className, ...props }: ComponentPropsWithoutRef<'div'>) => (
@@ -726,7 +744,7 @@ const ToolHeader: FC<ToolHeaderProps> = ({
         )}
       </ToolName>
       {description && <Description>{description}</Description>}
-      {commandPreview && <CommandPreview text={commandPreview.text} fullText={commandPreview.fullText} />}
+      {commandPreview && <CommandPreview {...commandPreview} className="hidden sm:block" />}
       {stats && <Stats>{stats}</Stats>}
       {showStatus && status && (
         <StatusWrapper>
