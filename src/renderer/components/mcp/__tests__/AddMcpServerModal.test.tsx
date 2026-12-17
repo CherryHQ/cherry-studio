@@ -1,3 +1,4 @@
+import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
@@ -102,7 +103,7 @@ const importJson = async (config: unknown) => {
   render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="json" />)
 
   fireEvent.change(screen.getByRole('textbox', { name: 'server config' }), {
-    target: { value: JSON.stringify(config) }
+    target: { value: typeof config === 'string' ? config : JSON.stringify(config) }
   })
   await user.click(screen.getByRole('button', { name: 'common.confirm' }))
 
@@ -260,6 +261,36 @@ describe('AddMcpServerModal', () => {
 
     expect(await screen.findByText((text) => text.includes(`mcpServers.${key}:`))).toBeVisible()
     expect(mocks.persistedIsActive.size).toBe(0)
+  })
+
+  it.each([
+    ['malformed JSON', '{"env":{"API_KEY":"private-token"}'],
+    [
+      'an invalid in-memory server',
+      JSON.stringify({
+        mcpServers: {
+          remote: {
+            type: 'streamablehttp',
+            baseUrl: 'https://example.org/mcp',
+            headers: { Authorization: 'Bearer private-token' }
+          },
+          local: { command: 'node', env: { API_KEY: 'private-token' } },
+          '@cherry/kling': { type: 'inMemory' }
+        }
+      })
+    ]
+  ])('reports %s without logging credentials', async (_, input) => {
+    const errors = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})
+    try {
+      await importJson(input)
+      expect(
+        await screen.findByText((text) => text.includes('settings.mcp.addServer.importFrom.invalid'))
+      ).toBeVisible()
+      expect(mocks.persistedIsActive.size).toBe(0)
+      expect(JSON.stringify(errors.mock.calls)).not.toContain('private-token')
+    } finally {
+      errors.mockRestore()
+    }
   })
 
   it('imports an allowed in-memory server named only by its key', async () => {
