@@ -5,6 +5,7 @@ import type * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { type CherryInternalEventPublisher, internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
 import { BaseService, DependsOn, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { defineUtilityProcess } from '@main/core/utilityProcess/defineUtilityProcess'
 import type { UtilityProcessInstance } from '@main/core/utilityProcess/types'
@@ -37,6 +38,41 @@ import {
 import { TerminalCapture } from './TerminalCapture'
 
 const logger = loggerService.withContext('TerminalService')
+const MAX_MATCHER_PATTERN_LENGTH = 512
+const MAX_MATCHER_BUFFER_CHARS = 16 * 1024
+
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'terminal.exited': {
+      resourceId: string
+      conversationId: string
+      exitCode?: number | null
+      signal?: number | string | null
+    }
+    'terminal.output_matched': {
+      resourceId: string
+      conversationId: string
+      pattern: string
+      line: string
+      source: 'stdout' | 'stderr' | 'terminal'
+    }
+  }
+}
+
+interface TerminalOutputMatcher {
+  pattern: string
+  regex: RegExp
+  resourceId?: string
+  conversationId?: string
+  lineBuffers: Map<string, string>
+  emit: (payload: {
+    resourceId: string
+    conversationId: string
+    pattern: string
+    line: string
+    source: 'stdout' | 'stderr' | 'terminal'
+  }) => void
+}
 const definition = defineUtilityProcess<TerminalHostContract, TerminalHostInit>({
   id: 'terminal.host',
   entry: 'terminal-host',
@@ -114,6 +150,13 @@ export class TerminalService extends BaseService {
   private readonly windows = new Set<WindowId>()
   private readonly conversations = new Map<TerminalConversationId, Conversation>()
   private readonly hosts = new Set<Host>()
+  private readonly outputMatchers = new Set<TerminalOutputMatcher>()
+  private terminalExitedPublisher?: CherryInternalEventPublisher<{
+    resourceId: string
+    conversationId: string
+    exitCode?: number | null
+    signal?: number | string | null
+  }>
   private accepting = true
   private nextContextRevision = 0
   private bindingCount = 0
@@ -124,6 +167,126 @@ export class TerminalService extends BaseService {
     this.registerDisposable(this.changes)
     application.get('UtilityProcessManager').register(definition)
     this.accepting = true
+    this.terminalExitedPublisher = internalEventRegistry.registerEvent({
+      name: 'terminal.exited',
+      title: 'Terminal Command Exited',
+      description: 'Emitted when a managed terminal execution exits with an exit code or signal.',
+      delivery: ['push', 'poll'],
+      defaultPollIntervalMs: 2_000,
+      heartbeatMs: 30_000
+    })
+    this.registerDisposable(this.terminalExitedPublisher)
+    this.registerDisposable(
+      internalEventRegistry.registerEventSource(
+        {
+          name: 'terminal.output_matched',
+          title: 'Terminal Output Matched',
+          description: 'Emitted when live terminal output matches a regular expression pattern.',
+          delivery: ['push'],
+          heartbeatMs: 30_000,
+          inputSchema: {
+            type: 'object',
+            properties: {
+              pattern: { type: 'string', description: 'JavaScript regular expression matched against output lines.' },
+              resourceId: { type: 'string', description: 'Optional terminal resource ID filter.' },
+              conversationId: { type: 'string', description: 'Optional conversation ID filter.' }
+            },
+            required: ['pattern'],
+            additionalProperties: false
+          }
+        },
+        {
+          validateArguments: (args) => this.validateOutputMatcherArguments(args),
+          activate: (args, emit) => this.activateOutputMatcher(args, emit)
+        }
+      )
+    )
+  }
+
+  private validateOutputMatcherArguments(args: Record<string, unknown> | undefined): void {
+    if (!args || typeof args.pattern !== 'string' || args.pattern.length === 0) {
+      throw new Error('terminal.output_matched requires a non-empty string "pattern" argument')
+    }
+    if (args.pattern.length > MAX_MATCHER_PATTERN_LENGTH) {
+      throw new Error(`terminal.output_matched "pattern" exceeds ${MAX_MATCHER_PATTERN_LENGTH} characters`)
+    }
+    new RegExp(args.pattern)
+    if (args.resourceId !== undefined && typeof args.resourceId !== 'string') {
+      throw new Error('terminal.output_matched argument "resourceId" must be a string')
+    }
+    if (args.conversationId !== undefined && typeof args.conversationId !== 'string') {
+      throw new Error('terminal.output_matched argument "conversationId" must be a string')
+    }
+  }
+
+  private activateOutputMatcher(
+    args: Record<string, unknown> | undefined,
+    emit: TerminalOutputMatcher['emit']
+  ): { dispose(): void } {
+    this.validateOutputMatcherArguments(args)
+    const pattern = args!.pattern as string
+    const matcher: TerminalOutputMatcher = {
+      pattern,
+      regex: new RegExp(pattern),
+      ...(typeof args?.resourceId === 'string' ? { resourceId: args.resourceId } : {}),
+      ...(typeof args?.conversationId === 'string' ? { conversationId: args.conversationId } : {}),
+      lineBuffers: new Map(),
+      emit
+    }
+    this.outputMatchers.add(matcher)
+    return {
+      dispose: () => {
+        this.outputMatchers.delete(matcher)
+        matcher.lineBuffers.clear()
+      }
+    }
+  }
+
+  /** Match streamed terminal output chunks against active demand-driven MCP matchers. */
+  public processTerminalOutputForMatchers(
+    resourceId: string,
+    conversationId: string,
+    chunk: Uint8Array,
+    source: 'stdout' | 'stderr' | 'terminal'
+  ): void {
+    if (this.outputMatchers.size === 0 || chunk.length === 0) return
+    const text = Buffer.from(chunk).toString('utf8')
+    for (const matcher of [...this.outputMatchers]) {
+      if (matcher.resourceId && matcher.resourceId !== resourceId) continue
+      if (matcher.conversationId && matcher.conversationId !== conversationId) continue
+      const combined = (matcher.lineBuffers.get(resourceId) ?? '') + text
+      const lines = combined.split('\n')
+      let remainder = lines.pop() ?? ''
+      if (remainder.length > MAX_MATCHER_BUFFER_CHARS) {
+        remainder = remainder.slice(-MAX_MATCHER_BUFFER_CHARS)
+      }
+      if (remainder.length > 0) matcher.lineBuffers.set(resourceId, remainder)
+      else matcher.lineBuffers.delete(resourceId)
+      for (const rawLine of lines) {
+        const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+        matcher.regex.lastIndex = 0
+        if (matcher.regex.test(line)) {
+          matcher.emit({ resourceId, conversationId, pattern: matcher.pattern, line, source })
+        }
+      }
+    }
+  }
+
+  /** Flush any trailing unterminated buffered line when a terminal execution exits. */
+  public flushTerminalOutputMatchers(resourceId: string, conversationId: string): void {
+    if (this.outputMatchers.size === 0) return
+    for (const matcher of [...this.outputMatchers]) {
+      if (matcher.resourceId && matcher.resourceId !== resourceId) continue
+      if (matcher.conversationId && matcher.conversationId !== conversationId) continue
+      const remaining = matcher.lineBuffers.get(resourceId)
+      matcher.lineBuffers.delete(resourceId)
+      if (!remaining) continue
+      const line = remaining.endsWith('\r') ? remaining.slice(0, -1) : remaining
+      matcher.regex.lastIndex = 0
+      if (matcher.regex.test(line)) {
+        matcher.emit({ resourceId, conversationId, pattern: matcher.pattern, line, source: 'terminal' })
+      }
+    }
   }
 
   async createUserTerminal(
@@ -1115,16 +1278,15 @@ export class TerminalService extends BaseService {
               const gap = start !== execution.output.cursor || frame.metadata.truncated === true
               if (start !== execution.output.cursor) execution.output.reset(start)
               execution.output.append(frame.payload)
+              const outputSource =
+                frame.metadata.source === 'stderr'
+                  ? 'stderr'
+                  : frame.metadata.source === 'stdout'
+                    ? 'stdout'
+                    : 'terminal'
+              this.processTerminalOutputForMatchers(id, conversation.id, frame.payload, outputSource)
               try {
-                execution.onOutput?.(
-                  frame.payload,
-                  gap,
-                  frame.metadata.source === 'stderr'
-                    ? 'stderr'
-                    : frame.metadata.source === 'stdout'
-                      ? 'stdout'
-                      : 'terminal'
-                )
+                execution.onOutput?.(frame.payload, gap, outputSource)
               } catch (error) {
                 execution.outputError = error
                 execution.onOutput = undefined
@@ -1133,7 +1295,17 @@ export class TerminalService extends BaseService {
               const state = JSON.parse(Buffer.from(frame.payload).toString('utf8')) as TerminalResourceState
               if (state.host.generation !== identity.generation || state.id !== id)
                 throw new Error('Terminal observation identity mismatch')
+              const prevProcessKind = execution.state?.process.kind
               if (!execution.state || execution.state.revision <= state.revision) execution.state = state
+              if (prevProcessKind !== 'exited' && state.process.kind === 'exited') {
+                this.flushTerminalOutputMatchers(id, conversation.id)
+                this.terminalExitedPublisher?.emit({
+                  resourceId: id,
+                  conversationId: conversation.id,
+                  exitCode: state.process.exitCode,
+                  signal: state.process.signal
+                })
+              }
               this.updateUsage(execution)
               if (state.cleanup === 'confirmed' && state.outputCursor === execution.output.cursor) {
                 if (state.kind === 'pty' && state.screenAvailable !== false && !execution.screen) {
@@ -1324,6 +1496,8 @@ export class TerminalService extends BaseService {
 
   protected async onStop(): Promise<void> {
     this.accepting = false
+    this.outputMatchers.clear()
+    this.terminalExitedPublisher = undefined
     await Promise.all([...this.conversations.keys()].map((id) => this.closeConversation(id)))
     const uncertain = [...this.conversations.values()]
       .flatMap((conversation) => [...conversation.executions.values()])

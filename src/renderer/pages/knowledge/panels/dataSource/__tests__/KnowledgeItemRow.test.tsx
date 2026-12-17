@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { toast } from '@renderer/services/toast'
-import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED } from '@shared/data/types/knowledge'
+import { KNOWLEDGE_ITEM_ERROR_DIRECTORY_NOT_MIGRATED, KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 
 import KnowledgeItemRow from '../KnowledgeItemRow'
 import { createDirectoryItem, createFileItem, createNoteItem, createUrlItem } from './testUtils'
@@ -72,14 +72,14 @@ vi.mock('@cherrystudio/ui', async () => {
 })
 
 // The row's actions live behind a whole-row right-click menu (CommandContextMenu). Stub it as a
-// wrapper that opens on contextMenu and renders the `extraItems` as plain buttons so tests can
+// wrapper that opens on contextMenu and renders the `contributions` as plain buttons so tests can
 // open the menu with a right-click and click an action.
-type StubExtraItem = {
-  type: 'item' | 'submenu' | 'separator'
+type StubMenuAction = {
+  type: 'command' | 'submenu' | 'separator'
   id?: string
   label?: string
   destructive?: boolean
-  onSelect?: () => void
+  run?: () => void
 }
 
 vi.mock('@renderer/components/command', async () => {
@@ -88,11 +88,11 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandContextMenu: ({
       children,
-      extraItems = [],
+      contributions = [],
       onOpenChange
     }: {
       children: ReactNode
-      extraItems?: StubExtraItem[]
+      contributions?: StubMenuAction[]
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
@@ -109,14 +109,14 @@ vi.mock('@renderer/components/command', async () => {
           </div>
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                       onOpenChange?.(false)
                     }}>
@@ -130,7 +130,7 @@ vi.mock('@renderer/components/command', async () => {
     },
     // The hover "more" button opens the same item model on click. Stub it as a toggle on the
     // trigger (mirroring the real asChild) so tests can open the menu and click an action.
-    CommandPopupMenu: ({ children, extraItems = [] }: { children: ReactNode; extraItems?: StubExtraItem[] }) => {
+    CommandPopupMenu: ({ children, contributions = [] }: { children: ReactNode; contributions?: StubMenuAction[] }) => {
       const [open, setOpen] = React.useState(false)
       const trigger = React.isValidElement(children)
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -147,14 +147,14 @@ vi.mock('@renderer/components/command', async () => {
           {trigger}
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                     }}>
                     {item.label}
@@ -245,6 +245,43 @@ describe('KnowledgeItemRow', () => {
 
     expect(screen.getByText('fallback.md')).toBeInTheDocument()
     expect(screen.getByText('文件')).toBeInTheDocument()
+  })
+
+  it('distinguishes retained directory names with edge spaces while preserving their source paths', () => {
+    const names = ['Docs', 'Docs ', '   ', ' My Notes', 'A\\ ', 'B\\ ']
+    render(
+      <>
+        {names.map((name, index) => (
+          <KnowledgeItemRow
+            key={name}
+            item={{
+              ...createDirectoryItem({ id: String(index) }),
+              data: { source: `/tmp/${name}`, relativePath: KnowledgeRelativePathSchema.parse(name) }
+            }}
+            {...defaultHandlers}
+          />
+        ))}
+      </>
+    )
+
+    expect(screen.getByText('Docs')).toBeVisible()
+    expect(screen.getByText('Docs␣')).toHaveAttribute('title', '/tmp/Docs ')
+    expect(screen.getByText('␣␣␣')).toHaveAttribute('title', '/tmp/   ')
+    expect(screen.getByText('␣My Notes')).toBeVisible()
+    expect(screen.getByText('A\\␣')).toHaveAttribute('title', '/tmp/A\\ ')
+    expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
+  })
+
+  it.each([
+    ['/tmp/parent/A\\ ', 'A\\␣'],
+    ['/tmp/parent/\t', '␉'],
+    ['C:\\parent\\Notes\\', 'Notes'],
+    ['\\\\server\\share\\My Notes', 'My Notes']
+  ])('renders nested directory basenames from source alone (%s)', (source, title) => {
+    render(
+      <KnowledgeItemRow item={{ ...createDirectoryItem({ id: 'nested' }), data: { source } }} {...defaultHandlers} />
+    )
+    expect(screen.getByText(title)).toHaveAttribute('title', source)
   })
 
   it('renders the completed status label for ready items', () => {

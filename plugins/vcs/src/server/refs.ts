@@ -260,9 +260,29 @@ export async function switchBranch(
       cwd: repo.root,
       signal
     })
-    checkoutArgs = localExists
-      ? ['checkout', '--no-overwrite-ignore', targetBranchName]
-      : ['checkout', '--no-overwrite-ignore', '--track', '-b', targetBranchName, `refs/remotes/${remoteShort}`]
+    if (localExists) {
+      const expectedUpstream = `refs/remotes/${remoteShort}`
+      const trackedUpstream = await git
+        .run(['for-each-ref', '--format=%(upstream)', `refs/heads/${targetBranchName}`], { cwd: repo.root, signal })
+        .then((out) => out.trim())
+        .catch(() => '')
+      if (trackedUpstream !== expectedUpstream) {
+        const detail = trackedUpstream
+          ? `tracks ${stripRemoteRefPrefix(trackedUpstream)}`
+          : 'does not track a remote branch'
+        throw new Error(`Local branch "${targetBranchName}" already exists and ${detail}, not ${remoteShort}`)
+      }
+      checkoutArgs = ['checkout', '--no-overwrite-ignore', targetBranchName]
+    } else {
+      checkoutArgs = [
+        'checkout',
+        '--no-overwrite-ignore',
+        '--track',
+        '-b',
+        targetBranchName,
+        `refs/remotes/${remoteShort}`
+      ]
+    }
   }
 
   let createdStashOid: string | null = null

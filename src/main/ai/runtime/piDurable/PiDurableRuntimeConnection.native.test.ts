@@ -79,6 +79,7 @@ import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
+import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
@@ -139,6 +140,7 @@ import { PiDurableRuntimeDriver } from './PiDurableRuntimeDriver'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 const modelId = 'test::test-model'
+const RESULT = '{"summary":"Checked 3 PRs.","report":"PR #12 needs review."}'
 
 vi.mock('@renderer/data/DataApiService', async () => {
   // oxlint-disable-next-line no-restricted-imports -- The integration test wires the renderer IPC fixture.
@@ -337,12 +339,12 @@ describe('desktop Pi Durable connection', () => {
     })
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())
@@ -405,6 +407,33 @@ describe('desktop Pi Durable connection', () => {
     const completion = events.find((event) => event.type === 'turn-complete')
     expect(completion).toBeDefined()
     expect(completion?.status).toBeUndefined()
+  })
+
+  // AC6: Durable has no structured final answer, so a task run asks once more for a result it did not return.
+  it.each([
+    { name: 'asks once for a missing result', run: true, answers: ['PR #12 needs review.', RESULT], calls: 2 },
+    { name: 'lets the second answer stand', run: true, answers: ['PR #12 needs review.', 'Still prose.'], calls: 2 },
+    { name: 'accepts a valid first result', run: true, answers: [RESULT], calls: 1 },
+    { name: 'leaves other sessions alone', run: false, answers: ['PR #12 needs review.'], calls: 1 }
+  ])('$name', async ({ run, answers, calls }) => {
+    snapshot.taskRunResult = run
+    setScript([...answers, 'never requested'].map((answer) => assistantReply(answer)))
+
+    const { connection, events } = await connect()
+    await connection.send({ message: message('Run the scheduled task') })
+    await done(events, 5000)
+
+    expect(script.calls).toHaveLength(calls)
+    if (calls === 2) {
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({ role: 'user', content: TASK_RUN_RESULT_CORRECTION })
+      )
+    }
+    const replyTexts = projected(events)
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.parts.flatMap((part) => (part.type === 'text' ? [part.text] : [])))
+    expect(replyTexts.at(-1)).toBe(answers[calls - 1])
+    expect(events.filter((event) => event.type === 'turn-complete')).toHaveLength(1)
   })
 
   it('stops a recovered Doctor analysis before repeating the model request', async () => {
@@ -593,7 +622,7 @@ describe('desktop Pi Durable connection', () => {
     expect(resumedRequest).not.toContain('Sibling banana')
     expect(resumedRequest.match(/Previous conversation history/g)).toHaveLength(1)
   })
-  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table'])(
+  it.each(['store', 'conversation', 'binding', 'corrupt', 'missing-tasks-table', 'missing-durable-metadata-table'])(
     'continues from product history after losing the native %s',
     async (missing) => {
       runtimeDriverRegistry.register(driver)
@@ -617,10 +646,10 @@ describe('desktop Pi Durable connection', () => {
       } else {
         if (missing === 'store') unlinkSync(path)
         else if (missing === 'corrupt') writeFileSync(path, 'corrupted-sqlite-bytes')
-        else if (missing === 'missing-tasks-table') {
+        else if (missing === 'missing-tasks-table' || missing === 'missing-durable-metadata-table') {
           const db = new DatabaseSync(path)
           try {
-            db.exec('DROP TABLE tasks')
+            db.exec(missing === 'missing-tasks-table' ? 'DROP TABLE tasks' : 'DROP TABLE durable_metadata')
           } finally {
             db.close()
           }
@@ -629,6 +658,7 @@ describe('desktop Pi Durable connection', () => {
 
       messages.selectBranch(input.sessionId, answer.id)
       input.branchHead = answer.id
+      const damaged = missing === 'missing-durable-metadata-table' ? readFileSync(path) : undefined
       if (missing !== 'binding') await expect(driver.connect(input)).rejects.toThrow()
       input.headless = false
       setScript([assistantReply('Recovered answer')])
@@ -660,12 +690,68 @@ describe('desktop Pi Durable connection', () => {
         contexts.context(recovered.connection.contextId!).nativeThreadId
       )
       input.branchHead = recoveredAnswer.id
+      if (damaged) setScript([assistantReply('Still here')])
       const reopened = await connect()
       expect(reopened.connection.contextId).toBe(recovered.connection.contextId)
+      if (damaged) {
+        expect(contexts.context(reopened.connection.contextId!).durableStoreId).not.toBe(backend.id)
+        expect(readFileSync(path)).toEqual(damaged)
+      }
       const next = message('Continue after reopening')
       expect(await readSessionHistory(input.sessionId, next.id, reopened.connection.contextId)).toBeUndefined()
+      if (damaged) {
+        await reopened.connection.send({ message: next })
+        await savedAnswer(reopened)
+        expect(text(reopened.events)).toContain('Still here')
+        expect(readFileSync(path)).toEqual(damaged)
+      }
     }
   )
+
+  it('surfaces database diagnostics when replacement store also loses durable_metadata', async () => {
+    runtimeDriverRegistry.register(driver)
+    const reserved = prepareDurableBranch(input.sessionId)
+    const original = await createDurableBackend(reserved.durableStoreId!)
+    function damageStore(fileName: string) {
+      const path = application.getPath('feature.agents.durable.stores', fileName)
+      const db = new DatabaseSync(path)
+      try {
+        db.exec('DROP TABLE durable_metadata')
+      } finally {
+        db.close()
+      }
+      return { path, bytes: readFileSync(path) }
+    }
+
+    const damaged = damageStore(original.fileName)
+    const idle = await driver.connect(input).catch((error: unknown) => error)
+    expect(idle).toBeInstanceOf(NativeContextUnavailableError)
+    expect.soft(serializeError(idle)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(damaged.path),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+
+    const bind = contexts.bindDurableStore.bind(contexts)
+    let replacement: ReturnType<typeof damageStore> | undefined
+    const bindings = vi.spyOn(contexts, 'bindDurableStore').mockImplementationOnce((id) => {
+      bind(id)
+      replacement = damageStore(contexts.durableStore(id).fileName)
+    })
+    input.headless = false
+    const caught = await driver.connect(input).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(NativeContextUnavailableError)
+    expect(bindings).toHaveBeenCalledTimes(1)
+    if (!replacement) throw new Error('Expected a replacement store')
+    expect(replacement.path).not.toBe(damaged.path)
+    expect(readFileSync(damaged.path)).toEqual(damaged.bytes)
+    expect(readFileSync(replacement.path)).toEqual(replacement.bytes)
+    expect(serializeError(caught)).toMatchObject({
+      i18nKey: 'durable_database_failed',
+      message: expect.stringContaining(replacement.path),
+      cause: expect.stringContaining('no such table: durable_metadata')
+    })
+  })
 
   it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {
     runtimeDriverRegistry.register(driver)

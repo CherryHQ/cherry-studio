@@ -8,7 +8,7 @@ import type { OffsetPaginationResponse } from '@shared/data/api/types'
 export interface SelectedTaskRun {
   id: string
   startedAt: string
-  status: JobSnapshot['status'] | 'skipped'
+  status: JobSnapshot['status'] | TaskRunLogEntity['status']
   result: string | null
   error: string | null
 }

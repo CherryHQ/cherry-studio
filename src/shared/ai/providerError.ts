@@ -1,3 +1,4 @@
+import { GatewayError } from '@ai-sdk/gateway'
 import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, RetryError, TypeValidationError } from 'ai'
 
 import type { SerializedError } from '../types/error'
@@ -236,6 +237,12 @@ export function classifyProviderErrorCodes(source: ProviderErrorSource): ErrorCa
   return text ? classifyErrorCategory({ text }) : 'unknown'
 }
 
+export function isAutoToolChoiceUnsupported(message: string): boolean {
+  return /\bauto\s+tool\s+choice\s+requires\b[\s\S]{0,120}--enable-auto-tool-choice\b[\s\S]{0,120}--tool-call-parser\b/i.test(
+    message.replace(/['"`]/g, '')
+  )
+}
+
 export function getSafeProviderErrorMessage(source: ProviderErrorSource): string {
   const text =
     payloadText(source.responseBody) ||
@@ -395,6 +402,19 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
       responseBody: null,
       isRetryable: value.isRetryable,
       data: null
+    }
+  }
+  if (GatewayError.isInstance(value)) {
+    return {
+      name: getSafeProviderErrorMessage({ message: value.name }),
+      message: getSafeProviderErrorMessage({ message: value.message }),
+      statusCode:
+        Number.isInteger(value.statusCode) && value.statusCode >= 100 && value.statusCode <= 599
+          ? value.statusCode
+          : null,
+      isRetryable: value.isRetryable,
+      stack: null,
+      cause: null
     }
   }
   if (AISDKError.isInstance(value)) return serializeNestedAiSdkError(value, depth)

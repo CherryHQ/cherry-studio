@@ -2,7 +2,7 @@ import { Cron } from 'croner'
 
 import { loggerService } from '@logger'
 import { BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { Trigger } from '@shared/data/api/schemas/jobs'
+import type { TimeTrigger } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('SchedulerService')
 
@@ -80,7 +80,7 @@ export class SchedulerService extends BaseService {
    *   or unknown timezone; `RangeError` for a cron without a future run or an
    *   out-of-range interval / once
    */
-  validateTrigger(trigger: Trigger): void {
+  validateTrigger(trigger: TimeTrigger): void {
     if (trigger.kind === 'cron') {
       const probe = new Cron(trigger.expr, { timezone: trigger.timezone, maxRuns: trigger.limit })
       try {
@@ -108,7 +108,7 @@ export class SchedulerService extends BaseService {
    * @param callback - Function invoked on each fire; async callbacks are awaited (cron uses `protect: true` to block overlap)
    * @returns Disposable that unregisters when disposed; the service also auto-cleans on `onStop`
    */
-  registerSchedule(id: string, trigger: Trigger, callback: ScheduleCallback): Disposable {
+  registerSchedule(id: string, trigger: TimeTrigger, callback: ScheduleCallback): Disposable {
     if (this.has(id)) this.unregister(id)
 
     if (trigger.kind === 'cron') {
@@ -238,7 +238,7 @@ export class SchedulerService extends BaseService {
 
   // ---------------- Private ----------------
 
-  private scheduleCron(id: string, trigger: Extract<Trigger, { kind: 'cron' }>, callback: ScheduleCallback): void {
+  private scheduleCron(id: string, trigger: Extract<TimeTrigger, { kind: 'cron' }>, callback: ScheduleCallback): void {
     const job = new Cron(
       trigger.expr,
       {

@@ -91,6 +91,68 @@ describe('worktree provisioner', () => {
     expect(await provisioner().isApplicable({ parentPath: empty }, call())).toBe(false)
   })
 
+  it('waits for a fork directory reservation before creating the branch or worktree', async () => {
+    const prepareDirectory = vi.fn(async (directory: string, state: WorktreeState) => {
+      expect(existsSync(directory)).toBe(false)
+      expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+      throw new Error('journal unavailable')
+    })
+    await expect(
+      provisioner().provision(
+        {
+          parentPath: repo,
+          options: { branch: 'reserved' },
+          source: { kind: 'fork', workingDirectory: repo, prepareDirectory },
+          onProgress: () => {}
+        },
+        call()
+      )
+    ).rejects.toThrow('journal unavailable')
+    expect(prepareDirectory).toHaveBeenCalledOnce()
+    expect(sh(repo, 'branch', '--list', 'reserved')).toBe('')
+  })
+
+  it.each([true, false])(
+    'records branch ownership before checkout and preserves later commits (advanced: %s)',
+    async (advanced) => {
+      const { path: source } = await provision({ branch: 'source' })
+      await writeFile(path.join(source, 'only-in-source'), 'source')
+      sh(source, 'add', 'only-in-source')
+      sh(source, 'commit', '-m', 'source')
+      const checkpoints: boolean[] = []
+      const result = await provisioner().provision(
+        {
+          parentPath: repo,
+          options: { branch: 'fork' },
+          source: {
+            kind: 'fork',
+            workingDirectory: source,
+            async prepareDirectory(directory, state) {
+              checkpoints.push(state.branchCreatedByCherry)
+              await mkdir(directory)
+              return {
+                async checkpoint(next) {
+                  checkpoints.push(next.branchCreatedByCherry)
+                  expect(await readdir(directory)).toEqual([])
+                }
+              }
+            }
+          },
+          onProgress: () => {}
+        },
+        call()
+      )
+      expect(checkpoints).toEqual([false, true])
+      expect(sh(result.path, 'rev-parse', 'HEAD')).toBe(sh(source, 'rev-parse', 'HEAD'))
+      if (advanced) sh(result.path, 'commit', '--allow-empty', '-m', 'new work')
+      const tip = sh(result.path, 'rev-parse', 'HEAD')
+      await provisioner().rollback(result, call())
+      expect(existsSync(result.path)).toBe(false)
+      if (advanced) expect(sh(repo, 'rev-parse', 'refs/heads/fork')).toBe(tip)
+      else expect(sh(repo, 'branch', '--list', 'fork')).toBe('')
+    }
+  )
+
   it('checks out a new cherry branch from the current branch under the plugin root', async () => {
     const { path: worktree, state } = await provision()
 
@@ -252,6 +314,40 @@ describe('worktree provisioner', () => {
 
     expect(existsSync(worktree)).toBe(false)
     expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+  })
+
+  it('finishes rollback after the worktree directory disappeared', async () => {
+    const { path: worktree, state } = await provision()
+    await rm(worktree, { recursive: true })
+    const retry = { path: worktree, state, directoryMissing: true }
+    await provisioner().rollback(retry, call())
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree)
+    expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+  })
+
+  it('retries rollback after a transient branch lock even after unregistering the missing checkout', async () => {
+    const { path: worktree, state } = await provision({ branch: 'locked-rollback' })
+    await rm(worktree, { recursive: true })
+    const retry = { path: worktree, state, directoryMissing: true }
+    const lock = path.join(state.commonDir, 'refs', 'heads', state.branch + '.lock')
+    await writeFile(lock, '')
+    await expect(provisioner().rollback(retry, call())).rejects.toThrow()
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).not.toContain(worktree)
+    expect(sh(repo, 'rev-parse', 'refs/heads/locked-rollback')).toBe(state.createdBranchOid)
+    await unlink(lock)
+    await provisioner().rollback(retry, call())
+    expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
+    await provisioner().rollback(retry, call())
+  })
+
+  it('preserves a replacement registered after the host observed a missing worktree', async () => {
+    const { path: worktree, state } = await provision()
+    sh(repo, 'worktree', 'remove', worktree)
+    sh(repo, 'worktree', 'add', worktree, state.branch)
+    const retry = { path: worktree, state, directoryMissing: true }
+    await expect(provisioner().rollback(retry, call())).rejects.toThrow()
+    expect(sh(worktree, 'branch', '--show-current')).toBe(state.branch)
+    expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(worktree)
   })
 
   it('gives the Agent its branch and warns it off the main checkout inside a worktree', async () => {

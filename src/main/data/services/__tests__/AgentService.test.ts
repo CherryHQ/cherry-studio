@@ -628,10 +628,8 @@ describe('AgentService', () => {
       expect(activeBuiltinRows()).toHaveLength(1)
     })
 
-    it('re-fires onAgentCreated when a soft-deleted Support agent is restored in place', () => {
-      // The claim path restores the reserved support row WITHOUT creating a
-      // new one (created: false) — post-commit provisioning subscribers (the
-      // heartbeat schedule sync) must still hear about it.
+    // Catches a Support agent restored in place without telling Agent lists it is back.
+    it('announces a soft-deleted Support agent restored in place', () => {
       const supportDefaults: Parameters<typeof agentService.ensureBuiltinAgent>[0] = {
         ...defaults,
         builtinRole: 'support',
@@ -644,19 +642,16 @@ describe('AgentService', () => {
         .where(eq(agentTable.id, first.id))
         .run()
 
-      const events: string[] = []
-      const disposable = agentService.onAgentCreated(({ agentId }) => events.push(agentId))
-      try {
-        const restored = agentService.ensureBuiltinAgent(supportDefaults)
-        // Restored in place under the reserved identity — not a fresh row.
-        expect(restored.id).toBe(first.id)
-        // An active repeat fires nothing.
-        agentService.ensureBuiltinAgent(supportDefaults)
-      } finally {
-        disposable.dispose()
-      }
+      notifyDataApiDataChangeMock.mockClear()
+      const restored = agentService.ensureBuiltinAgent(supportDefaults)
+      // Restored in place under the reserved identity — not a fresh row.
+      expect(restored.id).toBe(first.id)
+      // An active repeat announces nothing.
+      agentService.ensureBuiltinAgent(supportDefaults)
 
-      expect(events).toEqual([first.id])
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/agents', kind: 'membership', entityIds: [first.id] }
+      ])
     })
 
     it('leaves the model unset when the default cannot run the Agent runtime', () => {

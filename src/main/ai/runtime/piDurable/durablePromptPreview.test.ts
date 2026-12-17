@@ -513,6 +513,7 @@ describe('previewAgentSystemPrompt', () => {
     const registry = new PluginRegistryService()
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, async () => ({
@@ -520,8 +521,7 @@ describe('previewAgentSystemPrompt', () => {
             content: 'Current branch: feat/branch-a'
           }))
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())
@@ -562,12 +562,12 @@ describe('previewAgentSystemPrompt', () => {
     const registry = new PluginRegistryService()
     await registry.registerPlugin(
       defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
         id: 'fixture.git',
         setup: (ctx) => {
           ctx.hooks.tap(agentContextProviderHook, provider)
         }
-      }),
-      { builtin: true }
+      })
     )
     MockApplicationUtils.setService('PluginRegistryService', registry)
     onTestFinished(() => MockApplicationUtils.resetServices())
