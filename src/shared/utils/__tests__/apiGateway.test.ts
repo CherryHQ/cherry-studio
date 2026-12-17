@@ -10,6 +10,7 @@ import {
   formatGatewayModelId,
   gatewayClientOrigin,
   getGatewayProviderSlug,
+  isGatewayReadableProviderSegment,
   isUuidLikeProviderId,
   parseGatewayModelAddress,
   slugifyGatewayProviderSegment
@@ -94,7 +95,7 @@ describe('gateway provider slugs (#27432)', () => {
   it('keeps stable registry ids verbatim and binds UUID slugs to their owner', () => {
     expect(getGatewayProviderSlug({ id: 'openai', name: 'OpenAI' })).toBe('openai')
     expect(getGatewayProviderSlug({ id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work Provider' })).toBe(
-      'work-provider-fae1d752'
+      'work-provider~fae1d7524c88412092424968c74847b2'
     )
   })
 
@@ -104,7 +105,7 @@ describe('gateway provider slugs (#27432)', () => {
       { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'OpenAI' }
     ])
     expect(map.get('openai')).toBe('openai')
-    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('openai-fae1d752')
+    expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).toBe('openai~fae1d7524c88412092424968c74847b2')
   })
 
   it('reserves UUID-form raw ids before assigning readable aliases', () => {
@@ -114,6 +115,38 @@ describe('gateway provider slugs (#27432)', () => {
       { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: otherId }
     ])
     expect(map.get('fae1d752-4c88-4120-9242-4968c74847b2')).not.toBe(otherId)
+  })
+
+  it('detects readable segments by the reserved separator', () => {
+    expect(isGatewayReadableProviderSegment('work~fae1d7524c88412092424968c74847b2')).toBe(true)
+    expect(isGatewayReadableProviderSegment('openai')).toBe(false)
+    expect(isGatewayReadableProviderSegment('fae1d752-4c88-4120-9242-4968c74847b2')).toBe(false)
+  })
+
+  // Fault evidence: this fails on the pre-fix allocation, which reserved every
+  // raw id first and moved the UUID provider to a `-2` suffix when a later
+  // provider claimed its advertised slug as a raw id.
+  it('never moves an advertised readable slug when a later provider claims it as a raw id', () => {
+    const owner = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const advertised = 'work~fae1d7524c88412092424968c74847b2'
+    expect(buildGatewayProviderSlugMap([owner]).get(owner.id)).toBe(advertised)
+
+    const claimant = { id: advertised, name: 'Claimant' }
+    const map = buildGatewayProviderSlugMap([owner, claimant])
+    expect(map.get(owner.id)).toBe(advertised)
+    expect(map.get(claimant.id)).toBe(`${advertised}-2`)
+  })
+
+  it('never moves an existing slug when an earlier-sorting sibling is added', () => {
+    const existing = { id: 'fae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const before = buildGatewayProviderSlugMap([existing]).get(existing.id)
+    const earlierSibling = { id: '0ae1d752-4c88-4120-9242-4968c74847b2', name: 'Work' }
+    const map = buildGatewayProviderSlugMap([existing, earlierSibling])
+    expect(map.get(existing.id)).toBe(before)
+    // Same name and same first UUID segment still produce distinct slugs:
+    // the suffix is the owner's full id, not a short prefix.
+    expect(map.get(earlierSibling.id)).toBe('work~0ae1d7524c88412092424968c74847b2')
+    expect(map.get(earlierSibling.id)).not.toBe(before)
   })
 
   it('parses a gateway address on the first colon', () => {

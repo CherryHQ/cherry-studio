@@ -51,7 +51,8 @@ vi.mock('@data/services/ProviderService', () => ({
   providerService: {
     getByProviderId: mocks.providerGet,
     getApiKeys: mocks.providerGetApiKeys,
-    list: mocks.providerList
+    list: mocks.providerList,
+    listProviderIdentities: mocks.providerList
   }
 }))
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.modelGet, list: mocks.modelList } }))

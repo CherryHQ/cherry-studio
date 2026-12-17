@@ -500,7 +500,7 @@ export class DeepSeekHarnessService extends BaseService {
     let slug: string
     try {
       slug =
-        buildGatewayProviderSlugMap(providerService.list({})).get(providerId) ??
+        buildGatewayProviderSlugMap(providerService.listProviderIdentities()).get(providerId) ??
         getGatewayProviderSlug({
           id: provider.id,
           name: provider.name,

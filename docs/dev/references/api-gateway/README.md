@@ -251,13 +251,17 @@ guard, described below.
 The model in every chat/messages/responses body is `"<provider>:<modelId>"`
 (split on the **first** `:`), e.g. `anthropic:claude-sonnet-4-6`. The provider
 segment is the human-readable gateway slug: stable registry ids verbatim
-(`openai`, `anthropic`), and the slugified provider name plus a short owner
-suffix for manually added (UUID) providers (e.g. `work-provider-fae1d752:model`
-instead of `12345678-…:model`). The suffix keeps the address bound to its
-owner: adding, renaming, or disabling a sibling never reassigns it. The legacy
-opaque `providerId:apiModelId` address remains routable as an alias and stays
-stable for persistence, so existing clients keep working. Segments never
-contain `:` or `@`, and the machine hostname never appears in the id.
+(`openai`, `anthropic`), and the slugified provider name plus the reserved `~`
+separator and the owner's full id for manually added (UUID) providers (e.g.
+`work-provider~fae1d7524c88412092424968c74847b2:model` instead of
+`12345678-…:model`). `~` is reserved — provider creation rejects ids containing
+it — so a later provider can never claim an advertised readable slug as its raw
+id, and the slug (a pure function of its owner) never moves when providers are
+added or disabled. The legacy opaque `providerId:apiModelId` address remains
+routable as an alias and stays stable for persistence, so existing clients keep
+working. Provider segments never contain `:` or `@` (native model ids keep
+their own punctuation after the first `:`), and the machine hostname never
+appears in the id.
 
 Agent-specific routes share authentication, model resolution and protocol conversion
 with the standard gateway routes. The Grok Build route requests reasoning effort

@@ -13,16 +13,16 @@ Status: implemented
 `GET /v1/models` 与网关面板展示人类可读地址 `providerSlug:apiModelId`：
 
 - 稳定的 registry id 原样通过（`openai:gpt-4o`），内置地址永不变化。
-- 不透明 UUID（手动添加）服务商解析为 slug 化名称加短归属后缀（`Work Provider` → `work-provider-fae1d752:Qwen3-32B`），新增、改名或禁用兄弟服务商不会转移已有地址。
-- Slug 确定性生成（按 id 排序）；所有原始 id（稳定与 UUID，不区分大小写）优先保留，可读别名永不遮蔽原始地址，名为 `OpenAI` 的自定义服务商保留归属后缀，不会抢占 `openai`。
-- 目录与解析器使用同一全量服务商集合（含已禁用）构建 slug 映射，广告地址与解析归属始终一致。
-- 旧版不透明 `providerId:apiModelId` 地址作为别名永久可路由；`resolveGatewayModelAddress` 接受两种分段并始终解析到真实服务商记录。
-- 分段永不包含 `:` 或 `@`，hostname 永不出现在 id 中。`api_gateway.models` 额外暴露 `legacyId`（相同时省略），以便 UI 仍能通过之前复制的 id 找到模型。
+- 不透明 UUID（手动添加）服务商解析为 slug 化名称、保留分隔符 `~` 与去掉连字符的完整归属 id（`Work Provider` → `work-provider~fae1d7524c88412092424968c74847b2:Qwen3-32B`）。完整 id 后缀对每个服务商唯一，可读 slug 之间不会冲突。
+- `~` 是保留命名空间：服务商创建（API schema 与 `ProviderService.create`）拒绝包含 `~` 的 id，后续创建的服务商永远无法把已公布的可读 slug 认领为自己的原始 id。在恢复的旧数据库中若原始 id 与可读 slug 相同（校验引入前），slug 映射优先认领可读 slug（原始服务商加后缀），解析器对含 `~` 的分段先走 slug 映射再精确查找——两种情况下已公布地址的归属都不变。
+- 目录与解析器通过窄投影（仅 id/名称/preset）使用同一全量服务商集合（含已禁用）构建 slug 映射，每请求不再水合全部服务商。
+- 旧版不透明 `providerId:apiModelId` 地址作为别名永久可路由；`resolveGatewayModelAddress` 接受两种分段并始终解析到真实服务商记录。响应对象回显客户端请求的分段（可读或旧版）加规范模型 id。
+- 服务商分段永不包含 `:` 或 `@`（原生模型 id 在第一个 `:` 之后保留其自身标点），hostname 永不出现在 id 中。`api_gateway.models` 额外暴露 `legacyId`（相同时省略），以便 UI 仍能通过之前复制的 id 找到模型。
 - 部分继承“Agent connections through the API gateway”（2026-11-20-gateway-agent-connections）：该笔记曾否决模型别名，UUID 不透明证据（#21479、#27432）使其重新权衡。
 
 ## 备选方案
 
-逐模型用户自定义显示名已推迟：它需要 schema 与迁移，而服务商 slug 已解决报告的不透明问题。`provider/model` 的 `/` 分隔形式被否决，因为 `/` 已出现在 apiModelId 中（Fireworks、Antigravity 路径），且各方言都按首个 `:` 切分地址。按服务商持久化 slug 已推迟，确定性归属后缀在无需迁移的情况下保证稳定。DeepSeek Harness 网关目标使用与目录相同的可读 slug，保证 live 切换精确匹配；其余内部与文件型消费者继续写旧版地址，该地址依然有效。
+逐模型用户自定义显示名已推迟：它需要 schema 与迁移，而服务商 slug 已解决报告的不透明问题。`provider/model` 的 `/` 分隔形式被否决，因为 `/` 已出现在 apiModelId 中（Fireworks、Antigravity 路径），且各方言都按首个 `:` 切分地址。按服务商持久化 slug 已推迟：保留分隔符命名空间（创建服务商时强制）使确定性 slug 无需迁移即不可认领。DeepSeek Harness 网关目标使用与目录相同的可读 slug，保证 live 切换精确匹配；其余内部与文件型消费者继续写旧版地址，该地址依然有效。
 
 ## 后果
 
@@ -30,7 +30,7 @@ Status: implemented
 
 ## 验证
 
-- AC1 — `src/main/features/apiGateway/utils/__tests__/models.test.ts`（3 个 `#27432` 用例）：UUID 服务商展示为 `mlx-serve-fae1d752:Qwen3-32B` 且 `legacyId` 为 `<uuid>:Qwen3-32B`；两种形式解析到同一模型；所有 id 均不含 `@`。
-- AC2 — `src/shared/utils/__tests__/apiGateway.test.ts`（slug 用例）：UUID 识别、slug 安全性（不含 `:`/`@`）、稳定 id 原样通过、归属后缀稳定性、UUID 形态原始 id 保留、首个冒号解析。
-- 回归 — `routes.integration.test.ts` + `proxyStream.parse.test.ts` + `gatewayModel.test.ts`：116 项通过；`ApiGatewayService.test.ts`：47 项通过；`ApiGatewayPanel.test.tsx` + handler + shared 套件：30 项通过。
+- AC1 — `src/main/features/apiGateway/utils/__tests__/models.test.ts`（4 个 `#27432` 用例）：UUID 服务商展示为 `mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B` 且 `legacyId` 为 `<uuid>:Qwen3-32B`；两种形式解析到同一模型；后续服务商原始 id 与已公布可读 slug 相同时，目录与解析阶段 slug 仍归原服务商（认领者加后缀并可通过该后缀访问）；所有 id 均不含 `@`。
+- AC2 — `src/shared/utils/__tests__/apiGateway.test.ts`（slug 用例）：UUID 识别、slug 安全性（不含 `:`/`@`）、稳定 id 原样通过、完整归属后缀绑定、可读分段识别、后续服务商认领 slug 与新增排序靠前兄弟时 slug 不移动、首个冒号解析。`providers` schema 用例拒绝新服务商 id 中的 `~`；`ProviderService.create` 用例在服务边界拒绝并覆盖 `listProviderIdentities`。
+- 回归 — `routes.integration.test.ts` + `ApiGatewayService.test.ts` + `proxyStream.parse.test.ts` + `anthropicAgent.integration.test.ts`：205 项通过；`models.test.ts` + `ProviderService.create.test.ts` + `DeepSeekHarnessService.test.ts`：85 项通过；shared 套件：31 项通过；`ApiGatewayPanel.test.tsx`：7 项通过；`gatewayModel.test.ts`：7 项通过；DeepSeek IPC handler + create 套件：13 项通过。`typecheck:node` 与 `typecheck:web`：干净。
 - `pnpm docs:check`、`pnpm i18n:check` 与相关文件的 `oxlint`：干净。未运行 Electron smoke（见 PR 说明的缺口）。

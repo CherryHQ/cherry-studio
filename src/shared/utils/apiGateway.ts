@@ -27,6 +27,25 @@ export function isUuidLikeProviderId(providerId: string): boolean {
 }
 
 /**
+ * Separator between the readable name and the owner suffix in a gateway
+ * provider slug (`work~fae1d752…`). Reserved: provider ids may not contain
+ * it (enforced when a provider is created), so a readable slug can never be
+ * claimed as another provider's raw id or force the advertised address to
+ * move to a new owner when providers are added.
+ */
+export const GATEWAY_PROVIDER_SLUG_SEPARATOR = '~'
+
+/**
+ * Whether a gateway provider segment is a readable slug (contains the
+ * reserved {@link GATEWAY_PROVIDER_SLUG_SEPARATOR}) rather than a raw
+ * provider id. The resolver dispatches on this marker so marked segments
+ * resolve through the slug map before any exact raw-id lookup.
+ */
+export function isGatewayReadableProviderSegment(segment: string): boolean {
+  return segment.includes(GATEWAY_PROVIDER_SLUG_SEPARATOR)
+}
+
+/**
  * Slugify a provider display name into a gateway-safe segment: lowercase,
  * non-alphanumerics to `-`, no leading/trailing dashes, max 64 chars. Never
  * emits `:` or `@`, so the result always round-trips through the first-`:`
@@ -46,11 +65,13 @@ export function slugifyGatewayProviderSegment(input: string): string {
  * Human-readable gateway provider segment for a provider record. Stable
  * registry ids (non-UUID, e.g. `openai`, `anthropic`) are returned verbatim so
  * built-in addresses never churn. Opaque UUID ids (manually added providers)
- * resolve to the slugified provider name plus a short id suffix
- * (e.g. `Work Provider` → `work-provider-fae1d752`), so the address stays
- * bound to its owner: adding, renaming, or disabling a sibling never reassigns
- * it. The suffix also keeps a UUID-named provider distinct from the raw UUID
- * address the resolver matches first.
+ * resolve to the slugified provider name, the reserved
+ * {@link GATEWAY_PROVIDER_SLUG_SEPARATOR}, and the provider's full id without
+ * dashes (e.g. `Work Provider` → `work~fae1d7524c88412092424968c74847b2`).
+ * The suffix is a pure function of the owner, so adding, disabling, or
+ * renaming a sibling never reassigns the address, and no two UUID providers
+ * can collide. Renaming the provider itself changes the name part; the
+ * legacy raw `providerId:apiModelId` address keeps routing regardless.
  */
 export function getGatewayProviderSlug(provider: {
   id: string
@@ -59,41 +80,40 @@ export function getGatewayProviderSlug(provider: {
 }): string {
   if (!isUuidLikeProviderId(provider.id)) return provider.id
   const base = provider.name?.trim() || provider.presetProviderId?.trim() || provider.id
-  const slugBase = slugifyGatewayProviderSegment(base).slice(0, 55).replace(/-+$/g, '') || 'provider'
-  const short = provider.id.replace(/-/g, '').slice(0, 8).toLowerCase()
-  if (slugBase.endsWith(`-${short}`)) return slugBase
-  return `${slugBase}-${short}`
+  const slugBase = slugifyGatewayProviderSegment(base).slice(0, 31).replace(/-+$/g, '') || 'provider'
+  const ownerSuffix = provider.id.replace(/-/g, '').toLowerCase()
+  return `${slugBase}${GATEWAY_PROVIDER_SLUG_SEPARATOR}${ownerSuffix}`
 }
 
 /**
  * Deterministic `providerId → slug` map for a provider list. Sorted by id so
- * every process allocates the same way. Every addressable raw id (stable and
- * UUID, case-insensitively) is reserved first, so a readable alias never
- * shadows a raw `providerId:apiModelId` address the resolver matches first.
+ * every process allocates the same way. Readable (UUID) slugs are claimed
+ * first and are never moved by another provider: a raw id equal to a
+ * readable slug is only possible in a restored pre-validation database
+ * (`~` is rejected when a provider is created), and there the raw provider
+ * is suffixed instead, so an already-advertised address keeps its owner.
  */
 export function buildGatewayProviderSlugMap(
   providers: Array<{ id: string; name?: string | null; presetProviderId?: string | null }>
 ): Map<string, string> {
   const sorted = [...providers].sort((a, b) => a.id.localeCompare(b.id))
   const used = new Set<string>()
-  for (const provider of sorted) {
-    used.add(provider.id)
-    used.add(provider.id.toLowerCase())
+  const claim = (desired: string): string => {
+    let slug = desired
+    let counter = 2
+    while (used.has(slug.toLowerCase())) {
+      slug = `${desired}-${counter}`
+      counter += 1
+    }
+    used.add(slug.toLowerCase())
+    return slug
   }
   const map = new Map<string, string>()
   for (const provider of sorted) {
-    if (!isUuidLikeProviderId(provider.id)) {
-      map.set(provider.id, provider.id)
-      continue
-    }
-    let slug = getGatewayProviderSlug(provider)
-    if (used.has(slug)) {
-      let counter = 2
-      while (used.has(`${slug}-${counter}`)) counter += 1
-      slug = `${slug}-${counter}`
-    }
-    used.add(slug)
-    map.set(provider.id, slug)
+    if (isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(getGatewayProviderSlug(provider)))
+  }
+  for (const provider of sorted) {
+    if (!isUuidLikeProviderId(provider.id)) map.set(provider.id, claim(provider.id))
   }
   return map
 }
