@@ -1693,6 +1693,16 @@ describe('McpEventSubscriptionService', () => {
         h.notifEmitter.fire({
           serverId: 'srv-ext',
           notification: {
+            kind: 'active',
+            streamId: 'shared-stream-id',
+            cursor: '9',
+            truncated: false,
+            heartbeatMs: 30_000
+          }
+        })
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
             kind: 'event',
             streamId: 'shared-stream-id',
             cursor: '9',
@@ -1707,6 +1717,16 @@ describe('McpEventSubscriptionService', () => {
         throw new Error('stream open failed')
       })
       .mockImplementationOnce(async () => {
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'active',
+            streamId: 'shared-stream-id',
+            cursor: '10',
+            truncated: false,
+            heartbeatMs: 30_000
+          }
+        })
         h.notifEmitter.fire({
           serverId: 'srv-ext',
           notification: {
@@ -1740,7 +1760,7 @@ describe('McpEventSubscriptionService', () => {
         }
       })
 
-    await h.service.createSubscription({
+    const sub = await h.service.createSubscription({
       scope: 'session',
       agentId: 'agent-1',
       sessionId: 'sess-1',
@@ -1753,13 +1773,650 @@ describe('McpEventSubscriptionService', () => {
 
     await vi.waitFor(
       () => {
-        expect(h.openEventStreamSpy).toHaveBeenCalledTimes(3)
+        expect(h.openEventStreamSpy).toHaveBeenCalledTimes(2)
         expect(closeSpy).toHaveBeenCalled()
+        expect(h.pollEventsSpy).toHaveBeenCalled()
         expect(h.deliveries).toHaveLength(1)
       },
       { timeout: 5_000 }
     )
     expect(h.deliveries[0].content).toContain('early-term-ev')
     expect(h.deliveries[0].content).not.toContain('early-failed-ev')
+
+    const updated = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    const trigger = updated.trigger as { config?: { deliveryMode?: string } }
+    expect(trigger.config?.deliveryMode).toBe('poll')
+  })
+
+  it('preserves subsequent activation frames reporting truncated=true in the same SSE read on resume', async () => {
+    const h = setupHarness()
+    const sseControllers: Array<ReadableStreamDefaultController<Uint8Array>> = []
+    const encoder = new TextEncoder()
+    const sseNotifEmitter = new Emitter<{ serverId: string; notification: McpEventStreamNotification }>()
+    const sseOpenSpy = vi.fn(
+      (_serverId: string, params: Parameters<ClientMcpConnection['openEventStream']>[0], signal?: AbortSignal) =>
+        sseConn.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+    )
+
+    const sseConn = new ClientMcpConnection(
+      { name: 'cherry-sse-subseq-active-test', version: '1.0.0' },
+      {
+        capabilities: { elicitation: { form: {}, url: {} }, sampling: {}, roots: {} },
+        versionNegotiation: { mode: { pin: '2026-07-28' } }
+      },
+      {
+        toolsChanged: vi.fn(),
+        promptsChanged: vi.fn(),
+        resourcesChanged: vi.fn(),
+        resourceUpdated: vi.fn(),
+        taskUpdated: vi.fn(),
+        eventsChanged: vi.fn(),
+        eventStreamNotification: (notification) => sseNotifEmitter.fire({ serverId: 'srv-ext', notification }),
+        log: vi.fn()
+      }
+    )
+
+    const ssePayload = (method: string, params: Record<string, unknown>) =>
+      `data: ${JSON.stringify({ jsonrpc: '2.0', method, params })}\n\n`
+
+    await sseConn.connect(
+      new StreamableHTTPClientTransport(new URL('http://events-sse-subseq.test/mcp'), {
+        fetch: async (_input, init) => {
+          const methodInit = init?.method?.toUpperCase() ?? 'GET'
+          if (methodInit !== 'POST' || typeof init?.body !== 'string') {
+            return new Response(null, { status: 405 })
+          }
+          const rpc = JSON.parse(init.body) as { id?: string | number; method?: string; params?: { cursor?: string } }
+          if (rpc.id === undefined) return new Response(null, { status: 202 })
+          if (rpc.method === 'server/discover') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                supportedVersions: ['2026-07-28'],
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } }
+              }
+            })
+          }
+          if (rpc.method === 'initialize') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                protocolVersion: '2026-07-28',
+                capabilities: { extensions: { 'io.modelcontextprotocol/events': {} } },
+                serverInfo: { name: 'sse-srv', version: '1.0.0' }
+              }
+            })
+          }
+          if (rpc.method === 'events/list') {
+            return Response.json({
+              jsonrpc: '2.0',
+              id: rpc.id,
+              result: {
+                resultType: 'complete',
+                events: [{ name: 'push.item', delivery: ['push', 'poll'], heartbeatMs: 5_000 }]
+              }
+            })
+          }
+          if (rpc.method === 'events/stream') {
+            const meta = { 'io.modelcontextprotocol/subscriptionId': rpc.id }
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                sseControllers.push(controller)
+                init?.signal?.addEventListener(
+                  'abort',
+                  () => {
+                    try {
+                      controller.close()
+                    } catch {
+                      // Stream may already be closed.
+                    }
+                  },
+                  { once: true }
+                )
+                if (!rpc.params?.cursor) {
+                  controller.enqueue(
+                    encoder.encode(
+                      ssePayload('notifications/events/active', {
+                        cursor: 'C1',
+                        truncated: false,
+                        heartbeatMs: 5_000,
+                        _meta: meta
+                      })
+                    )
+                  )
+                } else {
+                  controller.enqueue(
+                    encoder.encode(
+                      [
+                        ssePayload('notifications/events/active', {
+                          cursor: 'C1',
+                          truncated: false,
+                          heartbeatMs: 5_000,
+                          _meta: meta
+                        }),
+                        ssePayload('notifications/events/active', {
+                          cursor: 'C5',
+                          truncated: true,
+                          heartbeatMs: 5_000,
+                          _meta: meta
+                        }),
+                        ssePayload('notifications/events/event', {
+                          eventId: 'subseq-ev-6',
+                          name: 'push.item',
+                          timestamp: new Date().toISOString(),
+                          cursor: 'C6',
+                          data: { seq: 6 },
+                          _meta: meta
+                        })
+                      ].join('')
+                    )
+                  )
+                }
+              }
+            })
+            return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+          }
+          return Response.json({ jsonrpc: '2.0', id: rpc.id, result: { resultType: 'complete' } })
+        }
+      })
+    )
+
+    onTestFinished(async () => {
+      for (const c of sseControllers) {
+        try {
+          c.close()
+        } catch {
+          // Ignore already closed streams.
+        }
+      }
+      sseNotifEmitter.dispose()
+      await sseConn.close().catch(() => undefined)
+    })
+
+    MockApplicationUtils.setService('McpRuntimeService', {
+      onEventStreamNotification: sseNotifEmitter.event,
+      getTaskServerIdentity: (id: string) =>
+        id === 'srv-ext' ? { id: 'srv-ext', name: 'External Events MCP', serverKey: 'key-ext-1' } : null,
+      pollEvents: h.pollEventsSpy,
+      openEventStream: sseOpenSpy
+    })
+    MockApplicationUtils.setService('McpCatalogService', {
+      listEvents: async () =>
+        (await sseConn.listEvents()).map((d) => ({ ...d, desktopSupport: classifyDesktopEventSupport(d) }))
+    })
+
+    await h.service._doInit()
+    await h.service._doAllReady()
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 200,
+      instruction: 'Preserve subsequent mid-stream active truncation warning'
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(sseOpenSpy).toHaveBeenCalledTimes(1)
+        const row = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+        expect((row?.metadata as { cursor?: string | null } | undefined)?.cursor).toBe('C1')
+      },
+      { timeout: 3_000 }
+    )
+
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('WARNING: truncated=true')
+    expect(h.deliveries[0].content).toContain('subseq-ev-6')
+
+    const resumedRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    expect((resumedRow?.metadata as { cursor?: string | null } | undefined)?.cursor).toBe('C6')
+  })
+
+  it('commits initial checkpoint and buffered replay atomically, rolls back on SQLite failure, and releases stale streams', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const staleCloseSpy = vi.fn()
+    const freshCloseSpy = vi.fn()
+    const observedCursors: Array<string | null | undefined> = []
+    let failAttemptDone = false
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 100,
+      instruction: 'Atomic initial replay checkpoint and stale stream cleanup'
+    })
+
+    // Seed durable checkpoint cursor='1' while paused.
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    const seededRow = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ metadata: { ...seededRow.metadata, cursor: '1', recentEventIds: [], pendingBatch: null } })
+      .where(eq(jobScheduleTable.id, sub.id))
+      .run()
+
+    onTestFinished(() => {
+      try {
+        dbh.sqlite.exec('DROP TRIGGER IF EXISTS fail_initial_replay_commit;')
+      } catch {
+        // Ignore cleanup errors if DB is already closed.
+      }
+    })
+
+    h.openEventStreamSpy.mockReset()
+    h.openEventStreamSpy
+      .mockImplementationOnce(async (_serverId, params) => {
+        observedCursors.push(params.cursor)
+        dbh.sqlite.exec(`
+          CREATE TRIGGER fail_initial_replay_commit
+          BEFORE UPDATE ON job_schedule
+          WHEN NEW.id = '${sub.id}'
+          BEGIN
+            SELECT RAISE(ABORT, 'simulated-initial-replay-failure');
+          END;
+        `)
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'active',
+            streamId: 'stale-stream-1',
+            cursor: '3',
+            truncated: false,
+            heartbeatMs: 30_000
+          }
+        })
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'stale-stream-1',
+            cursor: '2',
+            event: {
+              eventId: 'atom-ev-2',
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { seq: 2 }
+            }
+          }
+        })
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'stale-stream-1',
+            cursor: '3',
+            event: {
+              eventId: 'atom-ev-3',
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { seq: 3 }
+            }
+          }
+        })
+        failAttemptDone = true
+        return {
+          streamId: 'stale-stream-1',
+          cursor: '3',
+          truncated: false,
+          heartbeatMs: 30_000,
+          close: staleCloseSpy,
+          done: new Promise<void>(() => {})
+        }
+      })
+      .mockImplementationOnce(async (_serverId, params) => {
+        observedCursors.push(params.cursor)
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'active',
+            streamId: 'fresh-stream-2',
+            cursor: '3',
+            truncated: false,
+            heartbeatMs: 30_000
+          }
+        })
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'fresh-stream-2',
+            cursor: '2',
+            event: {
+              eventId: 'atom-ev-2',
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { seq: 2 }
+            }
+          }
+        })
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'fresh-stream-2',
+            cursor: '3',
+            event: {
+              eventId: 'atom-ev-3',
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { seq: 3 }
+            }
+          }
+        })
+        return {
+          streamId: 'fresh-stream-2',
+          cursor: '3',
+          truncated: false,
+          heartbeatMs: 30_000,
+          close: freshCloseSpy,
+          done: new Promise<void>(() => {})
+        }
+      })
+
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+
+    await vi.waitFor(() => expect(failAttemptDone && staleCloseSpy.mock.calls.length > 0).toBe(true), {
+      timeout: 3_000
+    })
+
+    // Rollback must preserve original cursor='1' and empty pendingBatch so neither event is skipped.
+    const afterRollback = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()!
+    const rollbackMeta = afterRollback.metadata as {
+      cursor?: string | null
+      recentEventIds?: string[]
+      pendingBatch?: unknown
+    }
+    expect(rollbackMeta.cursor).toBe('1')
+    expect(rollbackMeta.recentEventIds).toEqual([])
+    expect(rollbackMeta.pendingBatch).toBeNull()
+    expect(h.deliveries).toHaveLength(0)
+
+    // Allow recovery on the next open attempt.
+    dbh.sqlite.exec('DROP TRIGGER fail_initial_replay_commit;')
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 5_000 })
+    expect(observedCursors).toEqual(['1', '1'])
+    expect(h.deliveries[0].content).toContain('atom-ev-2')
+    expect(h.deliveries[0].content).toContain('atom-ev-3')
+
+    // Stale frames from the failed first stream must not affect or terminate the replacement stream.
+    h.notifEmitter.fire({
+      serverId: 'srv-ext',
+      notification: {
+        kind: 'event',
+        streamId: 'stale-stream-1',
+        cursor: '99',
+        event: {
+          eventId: 'stale-zombie-ev',
+          name: 'push.item',
+          timestamp: new Date().toISOString(),
+          data: { seq: 99 }
+        }
+      }
+    })
+    h.notifEmitter.fire({
+      serverId: 'srv-ext',
+      notification: {
+        kind: 'terminated',
+        streamId: 'stale-stream-1',
+        code: -32023,
+        message: 'stale ended'
+      }
+    })
+    h.notifEmitter.fire({
+      serverId: 'srv-ext',
+      notification: {
+        kind: 'event',
+        streamId: 'fresh-stream-2',
+        cursor: '4',
+        event: {
+          eventId: 'fresh-ev-4',
+          name: 'push.item',
+          timestamp: new Date().toISOString(),
+          data: { seq: 4 }
+        }
+      }
+    })
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 3_000 })
+    expect(freshCloseSpy).not.toHaveBeenCalled()
+    expect(h.deliveries[1].content).toContain('fresh-ev-4')
+    expect(h.deliveries[1].content).not.toContain('stale-zombie-ev')
+  })
+
+  it('bounds early-notification retention across streams, keeps at most one terminal frame, and surfaces overflow', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const closeSpy = vi.fn()
+    h.openEventStreamSpy.mockReset()
+    h.openEventStreamSpy.mockImplementationOnce(async () => {
+      // Unactivated unknown stream IDs must be ignored completely.
+      h.notifEmitter.fire({
+        serverId: 'srv-ext',
+        notification: {
+          kind: 'event',
+          streamId: 'unactivated-bogus',
+          cursor: '0',
+          event: {
+            eventId: 'unactivated-ev',
+            name: 'push.item',
+            timestamp: new Date().toISOString(),
+            data: { seq: 0 }
+          }
+        }
+      })
+
+      // Fill global retention across multiple bogus activated streams (each < 1,000 per-stream limit).
+      for (const bogusId of ['bogus-a', 'bogus-b', 'bogus-c']) {
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'active',
+            streamId: bogusId,
+            cursor: '0',
+            truncated: false,
+            heartbeatMs: 30_000
+          }
+        })
+        for (let i = 0; i < 650; i++) {
+          h.notifEmitter.fire({
+            serverId: 'srv-ext',
+            notification: {
+              kind: 'event',
+              streamId: bogusId,
+              cursor: String(i),
+              event: {
+                eventId: `${bogusId}-ev-${i}`,
+                name: 'push.item',
+                timestamp: new Date().toISOString(),
+                data: { i }
+              }
+            }
+          })
+        }
+      }
+
+      // Now activate the real stream with < 1,000 events so it hits the global cap (2,000) and overflows.
+      h.notifEmitter.fire({
+        serverId: 'srv-ext',
+        notification: {
+          kind: 'active',
+          streamId: 'bounded-stream-1',
+          cursor: '1',
+          truncated: false,
+          heartbeatMs: 30_000
+        }
+      })
+      for (let i = 1; i <= 120; i++) {
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'event',
+            streamId: 'bounded-stream-1',
+            cursor: String(i),
+            event: {
+              eventId: `bounded-ev-${i}`,
+              name: 'push.item',
+              timestamp: new Date().toISOString(),
+              data: { i }
+            }
+          }
+        })
+      }
+      // Repeated terminated frames on one stream must retain at most one terminal notification.
+      for (let i = 0; i < 20; i++) {
+        h.notifEmitter.fire({
+          serverId: 'srv-ext',
+          notification: {
+            kind: 'terminated',
+            streamId: 'bounded-stream-1',
+            code: -32023,
+            message: `ended-${i}`
+          }
+        })
+      }
+
+      return {
+        streamId: 'bounded-stream-1',
+        cursor: '1',
+        truncated: false,
+        heartbeatMs: 30_000,
+        close: closeSpy,
+        done: new Promise<void>(() => {})
+      }
+    })
+
+    // Second open returns normally with no extra events.
+    h.openEventStreamSpy.mockImplementationOnce(async () => ({
+      streamId: 'bounded-stream-2',
+      cursor: '50',
+      truncated: false,
+      heartbeatMs: 30_000,
+      close: vi.fn(),
+      done: new Promise<void>(() => {})
+    }))
+
+    await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 100,
+      instruction: 'Observe global early buffer overflow'
+    })
+
+    await vi.waitFor(
+      () => {
+        expect(closeSpy).toHaveBeenCalled()
+        expect(h.deliveries).toHaveLength(1)
+      },
+      { timeout: 5_000 }
+    )
+    expect(h.deliveries[0].content).toContain('WARNING: truncated=true')
+    expect(h.deliveries[0].content).not.toContain('unactivated-ev')
+    expect(h.deliveries[0].content).toContain('bounded-ev-1')
+  })
+
+  it('applies abortable reconnect backoff and poll fallback on repeated immediate stream terminations', async () => {
+    const h = setupHarness()
+    await h.start()
+
+    const attemptTimes: number[] = []
+    h.openEventStreamSpy.mockReset()
+    h.openEventStreamSpy.mockImplementation(async () => {
+      attemptTimes.push(Date.now())
+      const streamId = `imm-term-${attemptTimes.length}`
+      h.notifEmitter.fire({
+        serverId: 'srv-ext',
+        notification: {
+          kind: 'active',
+          streamId,
+          cursor: '1',
+          truncated: false,
+          heartbeatMs: 30_000
+        }
+      })
+      h.notifEmitter.fire({
+        serverId: 'srv-ext',
+        notification: {
+          kind: 'terminated',
+          streamId,
+          code: -32023,
+          message: 'immediate end'
+        }
+      })
+      return {
+        streamId,
+        cursor: '1',
+        truncated: false,
+        heartbeatMs: 30_000,
+        close: vi.fn(),
+        done: new Promise<void>(() => {})
+      }
+    })
+
+    const sub = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 100,
+      instruction: 'Backoff and fallback on repeated immediate terminations'
+    })
+
+    await vi.waitFor(
+      () => {
+        const updated = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+        const trigger = updated?.trigger as { config?: { deliveryMode?: string } } | undefined
+        expect(trigger?.config?.deliveryMode).toBe('poll')
+      },
+      { timeout: 4_000 }
+    )
+    expect(attemptTimes).toHaveLength(2)
+    expect(attemptTimes[1] - attemptTimes[0]).toBeGreaterThanOrEqual(800)
+
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    await expect(h.service.drainInFlight({ timeoutMs: 500 })).resolves.toEqual({ settled: true })
+
+    // Also verify prompt teardown when stopped while sleeping in immediate-termination backoff.
+    h.openEventStreamSpy.mockClear()
+    attemptTimes.length = 0
+    const sub2 = await h.service.createSubscription({
+      scope: 'session',
+      agentId: 'agent-1',
+      sessionId: 'sess-1',
+      serverId: 'srv-ext',
+      eventName: 'push.item',
+      lifecycle: 'persistent',
+      debounceMs: 100,
+      instruction: 'Abortable immediate-termination backoff'
+    })
+    await vi.waitFor(() => expect(attemptTimes).toHaveLength(1), { timeout: 2_000 })
+    const stopStart = Date.now()
+    expect(h.service.pauseSubscription(sub2.id)).toBe(true)
+    const drained = await h.service.drainInFlight({ timeoutMs: 500 })
+    expect(drained.settled).toBe(true)
+    expect(Date.now() - stopStart).toBeLessThan(500)
+    expect(attemptTimes).toHaveLength(1)
   })
 })
