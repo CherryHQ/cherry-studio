@@ -67,6 +67,7 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { assistantAssignmentTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
@@ -468,7 +469,7 @@ describe('desktop Pi Durable connection', () => {
       return { assistant, settled, service }
     }
 
-    async function setupManagedWorker() {
+    async function setupManagedWorker(useCheckout = false) {
       const workerInput = input
       dbh.db
         .update(agentTable)
@@ -479,11 +480,32 @@ describe('desktop Pi Durable connection', () => {
         ...snapshot,
         agent: { ...agentService.getAgent(workerInput.agentId)!, model: modelId }
       }
-      const workspace = join(directory, 'worker')
-      mkdirSync(workspace)
+      const base = join(directory, 'worker')
+      mkdirSync(base)
+      const workspace = useCheckout ? join(directory, 'checked-out') : base
+      if (useCheckout) {
+        mkdirSync(workspace)
+        const environmentId = uuid()
+        dbh.db
+          .insert(agentWorkspaceEnvironmentTable)
+          .values({
+            id: environmentId,
+            name: 'Selected',
+            workspaceId: workerSnapshot.session.workspaceId,
+            path: workspace,
+            pluginId: 'builtin.vcs',
+            provisionerId: 'worktree'
+          })
+          .run()
+        dbh.db
+          .update(agentSessionTable)
+          .set({ environmentId })
+          .where(eq(agentSessionTable.id, workerInput.sessionId))
+          .run()
+      }
       dbh.db
         .update(agentWorkspaceTable)
-        .set({ path: workspace })
+        .set({ path: base })
         .where(eq(agentWorkspaceTable.id, workerSnapshot.session.workspaceId))
         .run()
       message('Existing worker conversation anchor')
@@ -540,6 +562,91 @@ describe('desktop Pi Durable connection', () => {
         .flatMap((modelCall) => modelCall.messages)
         .find((part) => part.role === 'toolResult' && part.toolCallId === callId)
     }
+
+    it('protects a linked PA delivery original after a real native read and saves only to a new path', async () => {
+      const { delivery, workspace } = await setupManagedWorker()
+      const original = join(workspace, 'report.md')
+      writeFileSync(original, 'baseline')
+      script = respondingModel((_request, index) => {
+        if (index === 1)
+          return assistantReply([toolCallPart('observe-original', 'read', { path: 'report.md' })], 'toolUse')
+        if (index === 2) {
+          writeFileSync(original, 'external')
+          return assistantReply(
+            [toolCallPart('attempt-overwrite', 'write', { path: 'report.md', content: 'candidate' })],
+            'toolUse'
+          )
+        }
+        if (index === 3)
+          return assistantReply(
+            [toolCallPart('explicit-new-path', 'write', { path: 'candidate.md', content: 'candidate' })],
+            'toolUse'
+          )
+        return assistantReply('Worker finished')
+      })
+      const { settled } = await mainTurn(delivery, 'bypassPermissions', true)
+      const result = await settled
+      if (result.threw) throw result.threw.error
+      const observed = findToolOutput('observe-original')
+      expect(observed).toMatchObject({ isError: false })
+      expect(messageText(observed!)).toContain('baseline')
+      const conflict = findToolOutput('attempt-overwrite')
+      expect(conflict).toMatchObject({ isError: true })
+      expect(messageText(conflict!)).toContain('changed since it was read')
+      expect(findToolOutput('explicit-new-path')).toMatchObject({ isError: false })
+      expect(readFileSync(original, 'utf8')).toBe('external')
+      expect(readFileSync(join(workspace, 'candidate.md'), 'utf8')).toBe('candidate')
+    })
+
+    it('registers a selected checkout artifact through the live PA root without exposing ordinary Agent outputs', async () => {
+      const { delivery, files, workspace } = await setupManagedWorker(true)
+      const base = join(directory, 'worker')
+      writeFileSync(join(base, 'result.csv'), 'wrong checkout')
+      const report = 'mcp__cherry_tools__report_artifacts'
+      setScript([
+        assistantReply(
+          [toolCallPart('project-file', 'write', { path: 'result.csv', content: 'selected result' })],
+          'toolUse'
+        ),
+        assistantReply(
+          [toolCallPart('lookup-project-artifact', 'tool_search', { query: report, limit: 1 })],
+          'toolUse'
+        ),
+        assistantReply(
+          [toolCallPart('publish-project-artifact', report, { artifacts: [{ path: 'result.csv' }] })],
+          'toolUse'
+        ),
+        assistantReply('Result ready.')
+      ])
+      const { assistant, settled } = await mainTurn(delivery, 'bypassPermissions', true)
+      const result = await settled
+      if (result.threw) throw result.threw.error
+      expect(findToolOutput('project-file')).toMatchObject({ isError: false })
+      expect(readFileSync(join(workspace, 'result.csv'), 'utf8')).toBe('selected result')
+      expect(readFileSync(join(base, 'result.csv'), 'utf8')).toBe('wrong checkout')
+      expect(findToolOutput('publish-project-artifact')).toMatchObject({ isError: false })
+      const output = dbh.db
+        .select()
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, delivery.id))
+        .get()?.data.coordinatorArtifacts
+      expect(output).toHaveLength(1)
+      expect(await files.read(output![0].fileEntryId, { encoding: 'text' })).toMatchObject({
+        content: 'selected result'
+      })
+      expect(artifactService.list({ agentId: input.agentId }).items).toEqual([])
+      messages.saveMessage({
+        sessionId: input.sessionId,
+        message: { id: assistant.id, role: 'assistant', status: 'success', data: { parts: [] } }
+      })
+      const completion = messages.finalizeSessionDelivery({
+        requestSessionId: input.sessionId,
+        requestMessageId: delivery.id,
+        assistantMessageId: assistant.id,
+        outcome: 'success'
+      })
+      expect(completion?.data.parts).toContainEqual(expect.objectContaining({ type: 'file', filename: 'result.csv' }))
+    })
 
     it('lets only the authorized native worker root read selected bytes and register a deliverable', async () => {
       const { delivery, files, selected, workspace } = await setupManagedWorker()

@@ -2,6 +2,7 @@
 description: Native Agent history operations — service ownership, opaque checkpoints, workspace handling, publication, and recovery
 sources:
   - src/main/ai/agentSession/fork
+  - plugins/vcs/src/server/worktreeProvisioner.ts
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agentSession/persistence/AgentSessionMessageBackend.ts
   - src/main/data/services/AgentSessionForkService.ts
@@ -21,6 +22,24 @@ sources:
 ---
 
 # Agent Session Fork
+
+## Personal Assistant checkouts
+
+A Personal Assistant request can use the same checkout preparation and
+recovery mechanism without copying conversation history. The live
+operation reserves a new directory and tracks the original Git commit,
+branch and registration identity. Main commits the environment, private
+worker and delivery together, then removes its preparation journal.
+Concurrent attempts to create the same delivery share a lock.
+
+If publication fails, the built-in VCS provider removes only its own
+verified, unchanged checkout. It checks the checkout and Git registration,
+locks, ignored and untracked files, submodules and branch state. Uncertain
+ownership or user changes leave the directory in place. Automatic rollback
+uses a non-forced removal and checks the expected branch commit before
+deleting a branch it created. A recovery provider that cannot confirm the
+protected rollback mode leaves the journal for investigation. Existing
+worktrees selected for a delivery never enter this rollback path.
 
 ## Behavior
 

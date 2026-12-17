@@ -27,6 +27,7 @@ sources:
   - src/main/ai/runtime/piDurable/durableCoordinatorToolScope.ts
   - src/main/ai/runtime/piDurable/durableRootToolAuthority.ts
   - src/main/ai/runtime/piDurable/durableCoordinatorTools.ts
+  - src/main/ai/runtime/piDurable/durableWorkspaceWrites.ts
   - src/main/data/services/AssistantWorkService.ts
   - src/main/ai/agentSession/recoverCoordinatorInput.ts
   - src/main/ai/agentSession/coordinatorEvents.ts
@@ -613,6 +614,28 @@ Progress cannot extend this deadline. Recovery never resubmits a consumed
 start. A pending assignment protects its source, target and branch anchors
 during archive, reassignment, deletion and editing. The lifecycle owner
 checks before teardown and the database checks again before mutation.
+
+### Work locations and edits
+
+For a new direct assignment, `dispatch_work` can request `new_worktree`
+with an explicit or selected Git workspace. A separate approval describes
+the effect under the default policy. Main uses the built-in VCS provider
+and the [fork resource journal](agent-session-fork.md#personal-assistant-checkouts).
+An explicit existing checkout, a new checkout, and a continuation are
+distinct choices. A missing or released checkout cannot fall back to the
+main directory. Main verifies the selected directory identity at admission,
+at claim and again on the active worker's native tool calls.
+
+In a managed Pi worker, native `read` records the physical file and its
+content hash for the current delivery. Native `edit` and `write` require
+that observation before replacing an existing file. A changed target
+produces a conflict. Read again to work from the latest version or supply
+a new filename to save a separate copy. A reconnect or a new delivery
+requires a fresh read. New files use exclusive publication. Files with
+multiple hard links and files larger than 50 MiB cannot be replaced through
+this path. The same-file queue and final path lock coordinate participating
+in-process writers. Shell commands, external tools and other processes can
+still race a filesystem operation.
 
 ### Selected work materials
 

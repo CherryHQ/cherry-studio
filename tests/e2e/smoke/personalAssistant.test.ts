@@ -632,7 +632,7 @@ test('publishes one revisable result across two Personal Assistant windows and r
   const revising = await assign(page, model, correction, undefined, true)
   record('Same-name misrouting was deny-only and the intended revision started')
   expect(inspectRequest(revising).containsUserText(originalPrompt)).toBe(true)
-  await writeResult(model, revising, english)
+  await writeResult(model, revising, english, undefined, undefined, report)
   const revisedText = 'Your report has been revised in English.'
   const revisedAnswer = await publish(page, model, await receiptResult(model, english.name, revisedText))
   await checkResult(page, original.workRef, 2, revisedAnswer, revisedText, english)

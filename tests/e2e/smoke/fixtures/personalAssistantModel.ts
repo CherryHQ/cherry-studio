@@ -261,8 +261,19 @@ export async function writeResult(
   request: MockChatRequest,
   artifact: ScriptFile,
   source?: SourceFile,
-  forbidden?: { handle: string; file: SourceFile }
+  forbidden?: { handle: string; file: SourceFile },
+  previous?: ScriptFile
 ) {
+  if (previous) {
+    const current = await callTool(model, request, 'read the current report before revising it', 'read', {
+      path: previous.name
+    })
+    assert.ok(
+      toolText(current.request, current.call).includes(previous.visible),
+      'Revision did not read the exact previous report'
+    )
+    request = current.request
+  }
   if (source) {
     const input = inspectRequest(request)
     const handles = [...new Set(input.currentUserText.match(/\bfile_[0-9a-f]{16}\b/g) ?? [])]
