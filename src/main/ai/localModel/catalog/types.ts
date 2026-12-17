@@ -133,6 +133,8 @@ export interface ModelBundle {
   capability: LocalModelCapability
   /** Install root; every {@link BundleFile.relPath} resolves under it. */
   installDirKey: PathKey
+  /** Optional per-model root segment under {@link installDirKey} so dynamic cloud models isolate removal. */
+  rootSubdir?: string
   /** Subdirectory of the install root the files actually live in. Present only where a
    * loader dictates the layout — transformers.js resolves a model relative to the
    * directory holding its `config.json`, and that directory is named after the repo. */

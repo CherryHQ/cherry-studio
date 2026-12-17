@@ -40,7 +40,12 @@ const ProviderModelList: React.FC<ProviderModelListProps> = ({
   const editingModel = modelList.editDrawer.model
   const localModel =
     isLocalProvider && editingModel
-      ? LOCAL_LLM_MODELS.find(({ bundleId }) => localLlmUniqueModelId(bundleId) === editingModel.id)
+      ? (LOCAL_LLM_MODELS.find(({ bundleId }) => localLlmUniqueModelId(bundleId) === editingModel.id) ?? {
+          bundleId: editingModel.id.startsWith(`${LOCAL_LLM_PROVIDER_ID}::`)
+            ? editingModel.id.slice(LOCAL_LLM_PROVIDER_ID.length + 2)
+            : editingModel.id,
+          name: editingModel.name
+        })
       : undefined
   const showContinueApiSetup =
     providerMeta.isApiKeyFieldVisible &&

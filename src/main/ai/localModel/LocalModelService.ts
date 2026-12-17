@@ -11,18 +11,30 @@ import type {
   LocalModelDownloadResult,
   LocalModelStatusSnapshot
 } from '@shared/data/presets/localModel'
-import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
+import {
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
+  LOCAL_MODEL_STATUS_CACHE_KEY
+} from '@shared/data/presets/localModel'
+import type { OutputFor } from '@shared/ipc/types'
 
 import {
   detectLlamaAcceleration,
   llamaBackendState,
   readGpu,
-  readLlamaGpuMemory
+  readLlamaGpuMemory,
+  readMetalWorkingSetBytes
 } from './acquisition/llamaAcceleration'
 import { readNpuName } from './acquisition/npuDetection'
 import { capabilityHooksFor } from './capabilities/capabilityHooks'
 import { type ChatModelHost, chatModelMemoryFit } from './capabilities/llm/memoryFit'
-import { ALL_MODEL_BUNDLE_IDS, defaultBundleForCapability, getModelBundle, getSharedArtifact } from './catalog/catalog'
+import {
+  ALL_MODEL_BUNDLE_IDS,
+  defaultBundleForCapability,
+  getAllKnownModelBundles,
+  getModelBundle,
+  getSharedArtifact
+} from './catalog/catalog'
+import { type CloudCatalogHostInfo, localModelCloudCatalog, resolveEffectiveChatFit } from './catalog/cloudCatalog'
 import type { ModelBundle, SharedArtifactId } from './catalog/types'
 import { BundleInstaller, type ResolveDownloadSourcePreference } from './installation/BundleInstaller'
 import { localModelStorageService } from './installation/LocalModelStorageService'
@@ -70,26 +82,25 @@ async function freeBytesForChatModels(): Promise<number | undefined> {
 export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
   private readonly artifactBundleSweeps = new Map<SharedArtifactId, Set<Promise<void>>>()
+  private readonly installers = new Map<LocalModelBundleId, BundleInstaller>()
+  private catalogRefreshController: AbortController | null = null
+  private catalogRefreshInFlight: Promise<void> | null = null
+  private stopping = false
 
-  private readonly installers = Object.fromEntries(
-    ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const bundle = getModelBundle(id)
-      return [
-        id,
-        new BundleInstaller(
-          bundle,
-          capabilityHooksFor(bundle.capability, id),
-          (snapshot) => this.publishStatus(id, snapshot),
-          () => this.gcSharedArtifacts(),
-          (signal) => this.waitForPathsSweep(bundle, signal)
-        )
-      ]
-    })
-  ) as Record<LocalModelBundleId, BundleInstaller>
+  private createInstaller(bundle: ModelBundle): BundleInstaller {
+    return new BundleInstaller(
+      bundle,
+      capabilityHooksFor(bundle.capability, bundle.id),
+      (snapshot) => this.publishStatus(bundle.id, snapshot),
+      () => this.gcSharedArtifacts(),
+      (signal) => this.waitForPathsSweep(bundle, signal)
+    )
+  }
 
   protected async onInit(): Promise<void> {
-    const tasks = ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const bundle = getModelBundle(id)
+    this.stopping = false
+    const tasks = getAllKnownModelBundles().map((bundle) => {
+      const id = bundle.id
       const task = (async () => {
         try {
           await localModelStorageService.sweepStaleDownloads(bundle)
@@ -120,49 +131,155 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onAllReady(): Promise<void> {
+    this.stopping = false
     // Files may have been added or deleted while the app was closed.
-    await Promise.all(ALL_MODEL_BUNDLE_IDS.map((id) => this.installerFor(id).syncInstallState()))
+    await Promise.all(getAllKnownModelBundles().map((bundle) => this.installerFor(bundle.id).syncInstallState()))
+    try {
+      const { cloudHost } = await this.probeHostContext()
+      localModelCloudCatalog.setHostInfo(cloudHost)
+    } catch {
+      // Non-fatal: listModels() also sets host context before querying overrides.
+    }
+    this.refreshCloudCatalogInBackground()
+  }
+
+  private refreshCloudCatalogInBackground(): void {
+    if (this.stopping || this.catalogRefreshInFlight) return
+    const controller = new AbortController()
+    this.catalogRefreshController = controller
+    const task = localModelCloudCatalog
+      .maybeRefresh(controller.signal)
+      .then((refreshed) => {
+        if (!refreshed || this.stopping || controller.signal.aborted) return
+        const rev = localModelCloudCatalog.getContentRevision()
+        try {
+          const cacheService = application.get('CacheService')
+          const current = cacheService.getShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
+          if (rev > current) {
+            cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, rev)
+          }
+        } catch {
+          // CacheService may be unavailable during shutdown or isolated tests.
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.catalogRefreshInFlight === task) this.catalogRefreshInFlight = null
+        if (this.catalogRefreshController === controller) this.catalogRefreshController = null
+      })
+    this.catalogRefreshInFlight = task
   }
 
   protected async onStop(): Promise<void> {
-    await Promise.all(ALL_MODEL_BUNDLE_IDS.map((id) => this.installerFor(id).settle()))
+    this.stopping = true
+    this.catalogRefreshController?.abort()
+    await Promise.all([
+      ...[...this.installers.values()].map((installer) => installer.settle()),
+      this.catalogRefreshInFlight?.catch(() => {})
+    ])
   }
 
-  async listModels() {
+  private async probeHostContext() {
     const acceleration = await detectLlamaAcceleration()
+    const [gpuMemory, gpu, npu, diskFreeBytes, metalWorkingSetBytes] = await Promise.all([
+      readLlamaGpuMemory(acceleration),
+      readGpu(acceleration),
+      readNpuName(),
+      freeBytesForChatModels(),
+      process.platform === 'darwin' ? readMetalWorkingSetBytes() : Promise.resolve(undefined)
+    ])
     const host: Omit<ChatModelHost, 'engineVersion'> = {
-      gpuMemory: await readLlamaGpuMemory(acceleration),
+      gpuMemory,
       availableBytes: process.availableMemory(),
       totalBytes: os.totalmem(),
       cpu: os.cpus()[0]?.model ?? '',
       backend: process.platform === 'darwin' ? 'metal' : (acceleration ?? 'cpu')
     }
-    const models = ALL_MODEL_BUNDLE_IDS.map((id) => {
-      const { capability, runtime, files, requires, tunedFor } = getModelBundle(id)
+    const cloudHost: CloudCatalogHostInfo = {
+      platform: process.platform,
+      arch: process.arch,
+      cpu: host.cpu,
+      gpu: gpu?.name ?? null,
+      ramBytes: host.totalBytes,
+      vramBytes:
+        process.platform === 'darwin'
+          ? (metalWorkingSetBytes ?? null)
+          : host.gpuMemory?.kind === 'dedicated'
+            ? (host.gpuMemory.totalBytes ?? gpu?.dedicatedVramBytes ?? null)
+            : (gpu?.dedicatedVramBytes ?? null)
+    }
+    return { host, gpu, npu, diskFreeBytes, cloudHost }
+  }
+
+  async listModels() {
+    const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
+    // Always read the persisted local cloud cache synchronously and refresh in the background.
+    const cloudOverrides = localModelCloudCatalog.getCachedOverrides(cloudHost)
+    const activeDynamic = localModelCloudCatalog.getDynamicModels(cloudHost)
+    const dynamicById = new Map(activeDynamic.map((item) => [item.id, item]))
+    // Keep already-installed dynamic cloud models visible even if hardware or profile changed.
+    for (const item of localModelCloudCatalog.getDynamicModels()) {
+      if (!dynamicById.has(item.id) && localModelStorageService.scanBundleFiles(item.bundle).status === 'installed') {
+        dynamicById.set(item.id, item)
+      }
+    }
+    this.refreshCloudCatalogInBackground()
+    const totalMemoryPoolBytes =
+      host.totalBytes + (host.gpuMemory?.kind === 'dedicated' ? (host.gpuMemory.totalBytes ?? 0) : 0)
+
+    const bundleEntries: Array<{
+      id: LocalModelBundleId
+      bundle: ModelBundle
+      display?: OutputFor<'local_model.list'>['models'][number]['display']
+    }> = [
+      ...ALL_MODEL_BUNDLE_IDS.map((id) => ({ id, bundle: getModelBundle(id) })),
+      ...[...dynamicById.values()].map((item) => ({ id: item.id, bundle: item.bundle, display: item.display }))
+    ]
+
+    const models: OutputFor<'local_model.list'>['models'] = bundleEntries.map(({ id, bundle, display }) => {
+      const { capability, runtime, files, requires, tunedFor } = bundle
+      const cloudEntry = cloudOverrides.get(id)
       const weightBytes = files.every((file) => file.sizeBytes !== undefined)
         ? files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0)
         : undefined
       const chat = runtime?.chat
-      if (!chat) return { id, capability, weightBytes }
+      if (!chat) {
+        return {
+          id,
+          capability,
+          weightBytes,
+          ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
+          ...(display && { display })
+        }
+      }
+      const localFit = chatModelMemoryFit(
+        chat,
+        { ...host, engineVersion: getSharedArtifact(requires[0]).version },
+        weightBytes
+      )
+      const { fit, fitSource } = resolveEffectiveChatFit({
+        cloudFit: cloudEntry?.fit,
+        localFit,
+        weightBytes,
+        totalMemoryPoolBytes
+      })
       return {
         id,
         capability,
         weightBytes,
         tunedFor,
+        ...(cloudEntry?.priority !== undefined && { priority: cloudEntry.priority }),
+        fitSource,
+        ...(display && { display }),
         memory: {
           bytes: chat.memoryBytes?.maxContext,
-          contextSize: chat.maxContextSize,
-          fit: chatModelMemoryFit(chat, { ...host, engineVersion: getSharedArtifact(requires[0]).version }, weightBytes)
+          contextSize: cloudEntry?.contextSize ?? chat.maxContextSize,
+          fit
         }
       }
     })
     // The same snapshot the fit ratings were computed from, so the page can explain them.
     const { cpu, totalBytes, availableBytes, backend } = host
-    const [gpu, npu, diskFreeBytes] = await Promise.all([
-      readGpu(acceleration),
-      readNpuName(),
-      freeBytesForChatModels()
-    ])
     return {
       host: {
         cpu,
@@ -201,7 +318,11 @@ export class LocalModelService extends BaseService {
   }
 
   async remove(id: LocalModelBundleId): Promise<Awaited<ReturnType<BundleInstaller['remove']>>> {
-    return this.installerFor(id).remove()
+    const result = await this.installerFor(id).remove()
+    if (result.removed) {
+      localModelCloudCatalog.pruneRetainedModel(id)
+    }
+    return result
   }
 
   isDefaultModelReady(capability: LocalModelCapability): boolean {
@@ -217,7 +338,16 @@ export class LocalModelService extends BaseService {
   }
 
   private installerFor(id: LocalModelBundleId): BundleInstaller {
-    return this.installers[id]
+    const latestBundle = getModelBundle(id)
+    const existing = this.installers.get(id)
+    if (existing) {
+      if (existing.getBundle() === latestBundle || !existing.isIdle()) {
+        return existing
+      }
+    }
+    const installer = this.createInstaller(latestBundle)
+    this.installers.set(id, installer)
+    return installer
   }
 
   private waitForPathsSweep(bundle: ModelBundle, signal: AbortSignal): Promise<void> {
@@ -288,8 +418,7 @@ export class LocalModelService extends BaseService {
     const known = new Set<SharedArtifactId>()
     const stillNeeded = new Set<SharedArtifactId>()
 
-    for (const id of ALL_MODEL_BUNDLE_IDS) {
-      const bundle = getModelBundle(id)
+    for (const bundle of getAllKnownModelBundles()) {
       const installed = localModelStorageService.scanBundleFiles(bundle).status === 'installed'
       if (
         bundle.requires.includes('llama-server') &&

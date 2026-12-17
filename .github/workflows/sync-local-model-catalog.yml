@@ -1,0 +1,101 @@
+name: Sync local-model cloud catalog
+
+# Publishes the validated local-model cloud catalog (`src/main/ai/localModel/catalog/cloudCatalog.json`)
+# to `x-files/local-models/v1/catalog.json` so running apps can fetch new GGUF models and
+# official hardware-tested recommendation profiles without waiting for an app release
+# (see src/main/ai/localModel/catalog/cloudCatalog.ts).
+#
+# The `x-files/*` branch naming matches `x-files/provider-registry` and `x-files/app-upgrade-config`
+# so the GitCode repository mirror serves CN clients from `raw.gitcode.com` at zero bandwidth cost.
+#
+# One-time setup (both required before this workflow runs):
+#   1. Create the orphan branch from a clean repo:
+#        git checkout --orphan x-files/local-models && git rm -rf .
+#        mkdir -p v1 && cp <main>/src/main/ai/localModel/catalog/cloudCatalog.json v1/catalog.json
+#        git add v1/catalog.json && git commit -m "chore(local-model): init x-files/local-models"
+#        git push origin x-files/local-models
+#   2. Ensure the GitCode mirror replicates `x-files/local-models` so CN clients can read it via raw.gitcode.com.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sync-local-model-catalog.yml"
+      - "src/main/ai/localModel/catalog/cloudCatalog.json"
+      - "scripts/validateLocalModelCloudCatalog.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-local-model-catalog
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          path: main
+          fetch-depth: 1
+
+      - name: Checkout x-files/local-models branch
+        uses: actions/checkout@v7
+        with:
+          ref: x-files/local-models
+          path: pub
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: main/.node-version
+
+      - name: Validate cloud catalog JSON
+        run: |
+          node main/scripts/validateLocalModelCloudCatalog.mjs \
+            main/src/main/ai/localModel/catalog/cloudCatalog.json
+
+      - name: Stage catalog update
+        working-directory: pub
+        run: |
+          mkdir -p v1
+          cp ../main/src/main/ai/localModel/catalog/cloudCatalog.json v1/catalog.json
+          git add v1/catalog.json
+
+      - name: Commit if changed
+        working-directory: pub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --cached --quiet; then
+            echo "No local-model cloud catalog changes to publish."
+            exit 0
+          fi
+
+          REPO="${{ github.repository }}"
+          REF=$(gh api graphql \
+            -f query='query($owner:String!,$name:String!,$ref:String!){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){id target{oid}}}}' \
+            -f owner="${REPO%/*}" -f name="${REPO#*/}" -f ref="refs/heads/x-files/local-models")
+          REF_ID=$(jq -er '.data.repository.ref.id' <<< "$REF")
+          HEAD_OID=$(jq -er '.data.repository.ref.target.oid' <<< "$REF")
+          VERSION=$(jq -r '.version' v1/catalog.json)
+
+          REQUEST_FILE=$(mktemp)
+          trap 'rm -f "$REQUEST_FILE"' EXIT
+          REGISTRY_SYNC_REF_ID="$REF_ID" \
+          REGISTRY_SYNC_EXPECTED_HEAD_OID="$HEAD_OID" \
+          REGISTRY_SYNC_HEADLINE="chore(local-model): sync cloud catalog (${VERSION})" \
+          REGISTRY_SYNC_BODY="Source: ${{ github.repository }}@${{ github.sha }}
+          Workflow run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            node ../main/scripts/buildRegistrySyncRequest.js "$REQUEST_FILE"
+
+          RESP=$(gh api graphql --input "$REQUEST_FILE")
+          if jq -e '.errors' <<< "$RESP" >/dev/null; then
+            echo "$RESP" >&2
+            exit 1
+          fi
+          jq -er '.data.createCommitOnBranch.commit.url' <<< "$RESP"

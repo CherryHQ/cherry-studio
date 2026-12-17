@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -26,6 +27,7 @@ export function llamaBackendState(): { usable: readonly LlamaAcceleration[]; fel
 export interface GpuInfo {
   name: string
   vendor?: LocalModelHardwareVendor
+  dedicatedVramBytes?: number
 }
 
 let gpu: Promise<GpuInfo | undefined> | undefined
@@ -38,7 +40,15 @@ export function readGpu(backend: LlamaAcceleration | undefined): Promise<GpuInfo
     .then(({ controllers }) => {
       const named = controllers
         .filter((controller) => controller.model?.trim())
-        .map((controller) => ({ name: controller.model.trim(), vendor: gpuVendor(controller.vendor) }))
+        .map((controller) => {
+          const totalMiB = !controller.vramDynamic ? (controller.memoryTotal ?? controller.vram ?? 0) : 0
+          const dedicatedVramBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
+          return {
+            name: controller.model.trim(),
+            vendor: gpuVendor(controller.vendor),
+            ...(dedicatedVramBytes !== undefined && { dedicatedVramBytes })
+          }
+        })
       return named.find((info) => info.vendor && preferred.includes(info.vendor)) ?? named[0]
     })
     .catch(() => undefined))
@@ -50,6 +60,33 @@ function gpuVendor(vendor = ''): LocalModelHardwareVendor | undefined {
   if (/intel/i.test(vendor)) return 'intel'
   if (/apple/i.test(vendor)) return 'apple'
   return undefined
+}
+
+let metalWorkingSet: Promise<number | undefined> | undefined
+
+/** Reads macOS Metal `recommendedMaxWorkingSetSize` once per process; returns undefined elsewhere or on error. */
+export function readMetalWorkingSetBytes(): Promise<number | undefined> {
+  if (process.platform !== 'darwin') return Promise.resolve(undefined)
+  return (metalWorkingSet ??= new Promise<number | undefined>((resolve) => {
+    execFile(
+      'osascript',
+      [
+        '-l',
+        'JavaScript',
+        '-e',
+        'ObjC.import("Metal"); const d = $.MTLCreateSystemDefaultDevice(); d.isNil() ? "" : String(d.recommendedMaxWorkingSetSize);'
+      ],
+      { timeout: 2000 },
+      (error, stdout) => {
+        if (error) {
+          resolve(undefined)
+          return
+        }
+        const bytes = Number(String(stdout).trim())
+        resolve(Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined)
+      }
+    )
+  }))
 }
 
 export function selectedLlamaAcceleration(): LlamaAcceleration | undefined {

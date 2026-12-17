@@ -1,8 +1,9 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 
 import { localChatSettingsPatchSchema } from '@shared/data/presets/localLlm'
 
+import { localModelCloudCatalog } from '../../../catalog/cloudCatalog'
 import { getLocalChatSettings, setLocalChatSettings } from '../chatSettings'
 
 beforeEach(() => MockMainPreferenceServiceUtils.resetMocks())
@@ -67,4 +68,22 @@ it('keeps chat defaults separate across models and rejects context sizes beyond 
     setLocalChatSettings(small, { ...settings, contextSize: original.defaults.contextSize })
   ).rejects.toThrow()
   expect(getLocalChatSettings(small).settings).toEqual(settings)
+})
+
+it('uses cached cloud contextSize as default within native window while keeping explicit user overrides', async () => {
+  const id = 'qwen3.5-4b-q4_k_m'
+  const spy = vi.spyOn(localModelCloudCatalog, 'getCachedEntry').mockReturnValue({
+    id,
+    fit: 'recommended',
+    contextSize: 32_768
+  })
+  try {
+    expect(getLocalChatSettings(id).defaults.contextSize).toBe(32_768)
+    expect(getLocalChatSettings(id).settings.contextSize).toBe(32_768)
+
+    await setLocalChatSettings(id, { contextSize: 16_384 })
+    expect(getLocalChatSettings(id).settings.contextSize).toBe(16_384)
+  } finally {
+    spy.mockRestore()
+  }
 })

@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { cacheService } from '@data/CacheService'
 import type * as DataApiModule from '@data/DataApiService'
 import {
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
   type LocalModelStatusSnapshot
@@ -729,6 +730,97 @@ describe('LocalModelsSection', () => {
     expect(namesAndQuants()).toEqual(['Qwen3.5 9B Q4_0', 'Qwen3.5 4B Q4_0'])
   })
 
+  it('orders non-downloaded models by cloud priority before weight while keeping downloaded models pinned at top', async () => {
+    publishLocalModelStatus('gpt-oss-20b-mxfp4', { status: 'ready', percent: 100 })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'apple' },
+            models: [
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 5,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'qwen3.5-9b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 6_200_000_000,
+                priority: 1,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'lfm2.5-1.2b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 700_000_000,
+                memory: { fit: 'recommended' }
+              },
+              {
+                id: 'gpt-oss-20b-mxfp4',
+                capability: 'llm',
+                weightBytes: 12_000_000_000,
+                priority: 9,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    const rows = await screen.findAllByRole('listitem')
+    const orderedNames = rows.map(
+      (row) => within(row).getByText(/^(?:gpt-oss-20b|Qwen3\.5 9B|Qwen3\.5 4B|LFM2\.5-1\.2B-Instruct)$/).textContent
+    )
+    expect(orderedNames).toEqual(['gpt-oss-20b', 'Qwen3.5 9B', 'Qwen3.5 4B', 'LFM2.5-1.2B-Instruct'])
+  })
+
+  it('renders and searches dynamic cloud models missing from static MODEL_CARDS', async () => {
+    const user = userEvent.setup()
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list'
+        ? {
+            host: { ...HOST, gpuVendor: 'amd' },
+            models: [
+              {
+                id: 'qwen4-35b-a3b-ud-q4_k_m',
+                capability: 'llm',
+                weightBytes: 19_000_000_000,
+                priority: 1,
+                display: {
+                  name: { 'en-US': 'Qwen4 35B A3B', 'zh-CN': 'Qwen4 35B A3B' },
+                  vendor: 'Qwen',
+                  quant: 'UD-Q4_K_M',
+                  summary: { 'en-US': 'Fast MoE local model.', 'zh-CN': '高吞吐稀疏混合专家模型。' },
+                  repoLinks: ['unsloth/Qwen4-35B-A3B-GGUF']
+                },
+                memory: { fit: 'recommended', contextSize: 65_536 }
+              },
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 2,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          }
+        : undefined
+    )
+    render(<LocalModelsSection />)
+
+    const rows = await screen.findAllByRole('listitem')
+    expect(within(rows[0]).getByText('Qwen4 35B A3B')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('UD-Q4_K_M')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('settings.dependencies.localModels.fit.recommended')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'UD-Q4_K_M')
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('Qwen4 35B A3B')).toBeInTheDocument()
+  })
+
   it('lists a detected NPU as not enabled and leaves the row out when none was found', async () => {
     const user = userEvent.setup()
     const listWith = (host: typeof HOST & { npu?: string }) =>
@@ -898,5 +990,62 @@ describe('LocalModelsSection', () => {
         dialog.queryByText('settings.dependencies.localModels.parameters.effectiveContextNotice')
       ).not.toBeInTheDocument()
     )
+  })
+
+  it('auto-refreshes when cloud catalog revision advances and matches hyphenated searches against spaced names', async () => {
+    const user = userEvent.setup()
+    let includeDynamic = false
+    mockRequest.mockImplementation(async (route) => {
+      if (route !== 'local_model.list') return undefined
+      return {
+        host: HOST,
+        models: includeDynamic
+          ? [
+              {
+                id: 'qwen3-4b-instruct-2507-q4_k_m',
+                capability: 'llm',
+                weightBytes: 2_500_000_000,
+                priority: 1,
+                memory: { fit: 'recommended' },
+                display: {
+                  name: { 'en-US': 'Qwen3 4B Instruct 2507', 'zh-CN': 'Qwen3 4B Instruct 2507' },
+                  vendor: 'Qwen',
+                  quant: 'Q4_K_M'
+                }
+              },
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 2,
+                memory: { fit: 'recommended' }
+              }
+            ]
+          : [
+              {
+                id: 'qwen3.5-4b-q4_k_m',
+                capability: 'llm',
+                weightBytes: 3_200_000_000,
+                priority: 2,
+                memory: { fit: 'recommended' }
+              }
+            ]
+      }
+    })
+
+    render(<LocalModelsSection />)
+    expect(await screen.findByText('Qwen3.5 4B')).toBeInTheDocument()
+    expect(screen.queryByText('Qwen3 4B Instruct 2507')).not.toBeInTheDocument()
+
+    includeDynamic = true
+    act(() => {
+      cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, 1)
+    })
+
+    expect(await screen.findByText('Qwen3 4B Instruct 2507')).toBeInTheDocument()
+
+    await user.type(screen.getByRole('searchbox', { name: 'models.search.placeholder' }), 'Qwen3-4B-Instruct-2507')
+    expect(screen.getAllByRole('listitem')).toHaveLength(1)
+    expect(screen.getByText('Qwen3 4B Instruct 2507')).toBeInTheDocument()
   })
 })

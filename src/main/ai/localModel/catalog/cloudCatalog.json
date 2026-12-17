@@ -1,0 +1,2764 @@
+{
+  "version": "2026-12-16.1",
+  "models": [
+    {
+      "id": "lfm2.5-1.2b-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "en-US": "LFM2.5-1.2B-Instruct",
+        "zh-CN": "LFM2.5-1.2B-Instruct"
+      },
+      "summary": {
+        "en-US": "Small weights for simple local tools on a CPU-only laptop.",
+        "zh-CN": "体积小，适合在纯CPU笔记本上试用。"
+      },
+      "vendor": "Liquid AI",
+      "quant": "Q4_K_M",
+      "group": "LiquidAI",
+      "repoLinks": ["LiquidAI/LFM2.5-1.2B-Instruct-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 32768,
+      "contextSize": 32768,
+      "inputModalities": ["text"],
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+          "sha256": "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
+          "minBytes": 730895168,
+          "sizeBytes": 730895168,
+          "weight": 731,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+              "revision": "8ed288026e23958ad9dfa92d53ed773a8eee7125",
+              "remoteFile": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+              "revision": "8ed288026e23958ad9dfa92d53ed773a8eee7125",
+              "remoteFile": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
+              "revision": "6a91b5f687e382ea9bd5df54050a195c837868d6",
+              "remoteFile": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-e4b-it-q4_0",
+      "capability": "llm",
+      "name": {
+        "en-US": "Gemma 4 E4B IT",
+        "zh-CN": "Gemma 4 E4B IT"
+      },
+      "summary": {
+        "en-US": "Structured tool inputs suit tasks such as processing a form.",
+        "zh-CN": "支持函数调用，适合把表单内容交给本地工具处理。"
+      },
+      "vendor": "Google",
+      "quant": "Q4_0",
+      "group": "Gemma",
+      "repoLinks": ["ggml-org/gemma-4-E4B-it-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 131072,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "audio", "video"],
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "gemma-4-E4B-it-Q4_0.gguf",
+          "sha256": "a555b900214b477d8880e7832e0b8925e139b0159640036b09fe472b6f2097f2",
+          "minBytes": 4590807392,
+          "sizeBytes": 4590807392,
+          "weight": 4591,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+              "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+              "remoteFile": "gemma-4-E4B-it-Q4_0.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+              "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+              "remoteFile": "gemma-4-E4B-it-Q4_0.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+              "revision": "5dbc34187277af10a5722c256666a2ec6dc2c65c",
+              "remoteFile": "gemma-4-E4B-it-Q4_0.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-gemma-4-E4B-it-Q8_0.gguf",
+          "sha256": "9257f21a0f5358204b4a612cff83fad2e56412f4f607f0049331ce60c0cf9d34",
+          "minBytes": 559874848,
+          "sizeBytes": 559874848,
+          "weight": 560,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+              "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+              "remoteFile": "mmproj-gemma-4-E4B-it-Q8_0.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+              "revision": "8903cb408c7df39cde2ed15fac397e6d7be92951",
+              "remoteFile": "mmproj-gemma-4-E4B-it-Q8_0.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "ggml-org/gemma-4-E4B-it-GGUF",
+              "revision": "faeb6ee609ec1e2f74cd4a81e30fe8dd2d51c439",
+              "remoteFile": "mmproj-gemma-4-E4B-it-Q8_0.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gpt-oss-20b-mxfp4",
+      "capability": "llm",
+      "name": {
+        "en-US": "gpt-oss-20b",
+        "zh-CN": "gpt-oss-20b"
+      },
+      "summary": {
+        "en-US": "Use step-by-step reasoning to check data with tools and summarize the results.",
+        "zh-CN": "擅长分步推理，适合用工具核对数据后整理结论。"
+      },
+      "vendor": "OpenAI",
+      "quant": "MXFP4",
+      "group": "OpenAI",
+      "repoLinks": ["ggml-org/gpt-oss-20b-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 131072,
+      "contextSize": 65536,
+      "inputModalities": ["text"],
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "gpt-oss-20b-MXFP4.gguf",
+          "sha256": "27cd6c432c7672cb812a92f611cf3ba7bbc35928262bb1e1253ff4ee6ae35901",
+          "minBytes": 12109566624,
+          "sizeBytes": 12109566624,
+          "weight": 12110,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "ggml-org/gpt-oss-20b-GGUF",
+              "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+              "remoteFile": "gpt-oss-20b-MXFP4.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "ggml-org/gpt-oss-20b-GGUF",
+              "revision": "41e8a94d15d62070b36cf4553a0250717ecf46b8",
+              "remoteFile": "gpt-oss-20b-MXFP4.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "ggml-org/gpt-oss-20b-GGUF",
+              "revision": "22ba6f84c9904fbca1c95b0b06e626313365dfa7",
+              "remoteFile": "gpt-oss-20b-MXFP4.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.8-flash-next-iq4_nl",
+      "capability": "llm",
+      "name": {
+        "en-US": "Qwen3.8-Flash-Next",
+        "zh-CN": "Qwen3.8-Flash-Next"
+      },
+      "summary": {
+        "en-US": "Designed for multi-step tool tasks on a large-memory workstation.",
+        "zh-CN": "面向复杂工具任务，适合在大内存工作站上运行多步智能体。"
+      },
+      "vendor": "Qwen",
+      "quant": "IQ4_NL",
+      "group": "Qwen",
+      "repoLinks": ["ggml-org/Qwen3.8-Flash-Next-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "video"],
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf",
+          "sha256": "fff211678a8e954f8872998f549728653e3e4a285af2cee9c1d2e4017cc488f7",
+          "minBytes": 10945568,
+          "sizeBytes": 10945568,
+          "weight": 11,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+              "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+              "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "4087a4a5fc21db595ad428b1b2a9da5e88d331bf",
+              "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00001-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "key": "weights-2",
+          "relPath": "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf",
+          "sha256": "cda8655e452be8307cc4035a6aabe9c6e000ad0be5d6a9281f79d7573cd41a96",
+          "minBytes": 102037963584,
+          "sizeBytes": 102037963584,
+          "weight": 102038,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+              "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+              "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "59616d7bbeaddd34a2c3e90f6eb33369b836907a",
+              "remoteFile": "Qwen3.8-Flash-Next-IQ4_NL-00002-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-Qwen3.8-Flash-Next-Q8_0.gguf",
+          "sha256": "b2e9b5e4a44c107f8867e67dbf09b607fd99ae33c1a97a60a6720aeb252a9dad",
+          "minBytes": 616703104,
+          "sizeBytes": 616703104,
+          "weight": 617,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+              "remoteFile": "mmproj-Qwen3.8-Flash-Next-Q8_0.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "a3e717e66206086bffa2be26abbbf22e84e93f36",
+              "remoteFile": "mmproj-Qwen3.8-Flash-Next-Q8_0.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "ggml-org/Qwen3.8-Flash-Next-GGUF",
+              "revision": "4f9ee6ace22d4363e66d687fd8455651c3ca2e9c",
+              "remoteFile": "mmproj-Qwen3.8-Flash-Next-Q8_0.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kokoro-multi-lang-v1.1",
+      "capability": "tts",
+      "name": {
+        "en-US": "Kokoro v1.1 (Chinese + English)",
+        "zh-CN": "Kokoro v1.1（中英文混读）"
+      },
+      "summary": {
+        "en-US": "Speech synthesis that reads mixed Chinese and English.",
+        "zh-CN": "支持中英文混读的语音合成。"
+      },
+      "repoLinks": ["csukuangfj/kokoro-multi-lang-v1_1"],
+      "tunedFor": null,
+      "files": [
+        {
+          "key": "date-zh.fst",
+          "relPath": "date-zh.fst",
+          "sha256": "eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718",
+          "sizeBytes": 59154,
+          "minBytes": 59154,
+          "weight": 0.059154,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "date-zh.fst"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "date-zh.fst"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "date-zh.fst"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/cmn_dict",
+          "relPath": "espeak-ng-data/cmn_dict",
+          "sha256": "109aaa7708d3727382acb3ae41d8e2094a7e2bb9f651a81835be22a6f08071fe",
+          "sizeBytes": 1566335,
+          "minBytes": 1566335,
+          "weight": 1.566335,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/cmn_dict"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/cmn_dict"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/cmn_dict"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/en_dict",
+          "relPath": "espeak-ng-data/en_dict",
+          "sha256": "71bd330ba8a2e3e8076e631508208ef49449d6147c17b7bd2b4b1e1468292e35",
+          "sizeBytes": 166944,
+          "minBytes": 166944,
+          "weight": 0.166944,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/en_dict"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/en_dict"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/en_dict"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/intonations",
+          "relPath": "espeak-ng-data/intonations",
+          "sha256": "3f8af65fd3eda9759a10f021d61361c120871f463515229c925995c7f90918cc",
+          "sizeBytes": 2040,
+          "minBytes": 2040,
+          "weight": 0.01,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/intonations"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/intonations"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/intonations"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/lang/gmw/en",
+          "relPath": "espeak-ng-data/lang/gmw/en",
+          "sha256": "4605d5330801de3641c6e366d15f129ea1f5ffbce8722642aba01ace07ab9c83",
+          "sizeBytes": 140,
+          "minBytes": 140,
+          "weight": 0.01,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/lang/gmw/en"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/lang/gmw/en"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/lang/gmw/en"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/lang/gmw/en-US",
+          "relPath": "espeak-ng-data/lang/gmw/en-US",
+          "sha256": "41534c2a22df5dd4f1052ff9e1a33a3ea7bff5a26b5c02bdad5ba8ddb7524704",
+          "sizeBytes": 257,
+          "minBytes": 257,
+          "weight": 0.01,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/lang/gmw/en-US"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/lang/gmw/en-US"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/lang/gmw/en-US"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/lang/sit/cmn",
+          "relPath": "espeak-ng-data/lang/sit/cmn",
+          "sha256": "a130a38e3b622735c2401cb37f6719f46995e84a133729185cef9a543ec0b072",
+          "sizeBytes": 686,
+          "minBytes": 686,
+          "weight": 0.01,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/lang/sit/cmn"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/lang/sit/cmn"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/lang/sit/cmn"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/phondata",
+          "relPath": "espeak-ng-data/phondata",
+          "sha256": "4e0288957874029a8c3c9f41a8f517ad4bf18127046decbdd4b9d1d6807ce3a3",
+          "sizeBytes": 550424,
+          "minBytes": 550424,
+          "weight": 0.550424,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phondata"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phondata"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/phondata"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/phondata-manifest",
+          "relPath": "espeak-ng-data/phondata-manifest",
+          "sha256": "7b387af0702c7cf0b61f0bead68feded0bd8e1620729b0b252e76acbc30d3813",
+          "sizeBytes": 21821,
+          "minBytes": 21821,
+          "weight": 0.021821,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phondata-manifest"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phondata-manifest"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/phondata-manifest"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/phonindex",
+          "relPath": "espeak-ng-data/phonindex",
+          "sha256": "3ca7b8fa3b42624e4b0f152707e7a39245fce569aa99ea47c055d9e622fcf0c4",
+          "sizeBytes": 39074,
+          "minBytes": 39074,
+          "weight": 0.039074,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phonindex"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phonindex"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/phonindex"
+            }
+          ]
+        },
+        {
+          "key": "espeak-ng-data/phontab",
+          "relPath": "espeak-ng-data/phontab",
+          "sha256": "886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6",
+          "sizeBytes": 55796,
+          "minBytes": 55796,
+          "weight": 0.055796,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phontab"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "espeak-ng-data/phontab"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "espeak-ng-data/phontab"
+            }
+          ]
+        },
+        {
+          "key": "lexicon-us-en.txt",
+          "relPath": "lexicon-us-en.txt",
+          "sha256": "7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14",
+          "sizeBytes": 5956885,
+          "minBytes": 5956885,
+          "weight": 5.956885,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "lexicon-us-en.txt"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "lexicon-us-en.txt"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "lexicon-us-en.txt"
+            }
+          ]
+        },
+        {
+          "key": "lexicon-zh.txt",
+          "relPath": "lexicon-zh.txt",
+          "sha256": "11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c",
+          "sizeBytes": 2119465,
+          "minBytes": 2119465,
+          "weight": 2.119465,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "lexicon-zh.txt"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "lexicon-zh.txt"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "lexicon-zh.txt"
+            }
+          ]
+        },
+        {
+          "key": "LICENSE",
+          "relPath": "LICENSE",
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "sizeBytes": 11358,
+          "minBytes": 11358,
+          "weight": 0.011358,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "LICENSE"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "LICENSE"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "LICENSE"
+            }
+          ]
+        },
+        {
+          "key": "model.onnx",
+          "relPath": "model.onnx",
+          "sha256": "acc4adc175b9d9986106cd20060329673ad5a2e12ef3c557d2d3745b694f8b38",
+          "sizeBytes": 325631784,
+          "minBytes": 325631784,
+          "weight": 325.631784,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "model.onnx"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "model.onnx"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "model.onnx"
+            }
+          ]
+        },
+        {
+          "key": "number-zh.fst",
+          "relPath": "number-zh.fst",
+          "sha256": "743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd",
+          "sizeBytes": 64482,
+          "minBytes": 64482,
+          "weight": 0.064482,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "number-zh.fst"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "number-zh.fst"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "number-zh.fst"
+            }
+          ]
+        },
+        {
+          "key": "phone-zh.fst",
+          "relPath": "phone-zh.fst",
+          "sha256": "1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7",
+          "sizeBytes": 88630,
+          "minBytes": 88630,
+          "weight": 0.08863,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "phone-zh.fst"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "phone-zh.fst"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "phone-zh.fst"
+            }
+          ]
+        },
+        {
+          "key": "tokens.txt",
+          "relPath": "tokens.txt",
+          "sha256": "931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14",
+          "sizeBytes": 1111,
+          "minBytes": 1111,
+          "weight": 0.01,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "tokens.txt"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "tokens.txt"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "tokens.txt"
+            }
+          ]
+        },
+        {
+          "key": "voices.bin",
+          "relPath": "voices.bin",
+          "sha256": "e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c",
+          "sizeBytes": 53790720,
+          "minBytes": 53790720,
+          "weight": 53.79072,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "voices.bin"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/kokoro-multi-lang-v1_1",
+              "revision": "914313412b607d95400bcd12446233fbd1248801",
+              "remoteFile": "voices.bin"
+            },
+            {
+              "source": "modelscope",
+              "repo": "finchxu/kokoro-multi-lang-v1_1",
+              "revision": "9734fbbbd38878981a78c18454f3df67a1c8a5d7",
+              "remoteFile": "voices.bin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3-asr-1.7b-8bit",
+      "capability": "asr",
+      "name": {
+        "en-US": "Qwen3-ASR 1.7B (8-bit)",
+        "zh-CN": "Qwen3-ASR 1.7B (8-bit)"
+      },
+      "summary": {
+        "en-US": "Speech recognition for multiple languages.",
+        "zh-CN": "支持多种语言的语音识别。"
+      },
+      "repoLinks": ["Qwen/Qwen3-ASR-1.7B-hf"],
+      "tunedFor": null,
+      "files": [
+        {
+          "key": "chat_template.jinja",
+          "relPath": "chat_template.jinja",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/chat_template.jinja",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/chat_template.jinja"
+          },
+          "sha256": "f50e6b694fbf4a683206e37869990d68333fe95d285730f084c838a34b0d98c2",
+          "sizeBytes": 1434,
+          "minBytes": 1434,
+          "weight": 1
+        },
+        {
+          "key": "config.json",
+          "relPath": "config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/config.json",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/config.json"
+          },
+          "sha256": "1e4c7e8c5cef6c25912da53db50ad97f3f38b1e11e88fc6c3a29e260c6a07788",
+          "sizeBytes": 2480,
+          "minBytes": 2480,
+          "weight": 1
+        },
+        {
+          "key": "generation_config.json",
+          "relPath": "generation_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/generation_config.json",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/generation_config.json"
+          },
+          "sha256": "9939fc9388b79bd70757f938b87381e817173d6a6158f5af6506c0b73e775c3c",
+          "sizeBytes": 165,
+          "minBytes": 165,
+          "weight": 1
+        },
+        {
+          "key": "model-00001-of-00002.safetensors",
+          "relPath": "model-00001-of-00002.safetensors",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/model-00001-of-00002.safetensors",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/model-00001-of-00002.safetensors"
+          },
+          "sha256": "d8fd2a53f5ffd4e5a4665c9759ea41b10b029cc3ee3fd0a7edd3cdb1c89c6c53",
+          "sizeBytes": 1494998496,
+          "minBytes": 1494998496,
+          "weight": 1495
+        },
+        {
+          "key": "model-00002-of-00002.safetensors",
+          "relPath": "model-00002-of-00002.safetensors",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/model-00002-of-00002.safetensors",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/model-00002-of-00002.safetensors"
+          },
+          "sha256": "3b1c8e00ca2c949ee7b8f5a09c24cea15b9446ea7e50a8d78d5251988299b49c",
+          "sizeBytes": 968315248,
+          "minBytes": 968315248,
+          "weight": 968
+        },
+        {
+          "key": "model.safetensors.index.json",
+          "relPath": "model.safetensors.index.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/model.safetensors.index.json",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/model.safetensors.index.json"
+          },
+          "sha256": "7f68ca3e199a7de1480c31045313338347ded01b5c610909e076a3749ba25f16",
+          "sizeBytes": 97415,
+          "minBytes": 97415,
+          "weight": 1
+        },
+        {
+          "key": "processor_config.json",
+          "relPath": "processor_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/processor_config.json",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/processor_config.json"
+          },
+          "sha256": "bc0b230081b44e629dd5b9045b78495615c1831b4b9f4cffe97bd37e82a6156a",
+          "sizeBytes": 487,
+          "minBytes": 487,
+          "weight": 1
+        },
+        {
+          "key": "tokenizer.json",
+          "relPath": "tokenizer.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/tokenizer.json",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/tokenizer.json"
+          },
+          "sha256": "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05",
+          "sizeBytes": 11429653,
+          "minBytes": 11429653,
+          "weight": 11
+        },
+        {
+          "key": "tokenizer_config.json",
+          "relPath": "tokenizer_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-ASR-1.7B-8bit/resolve/3f63ca97045a7bde7860ce0a57addf6a78d6056a/tokenizer_config.json",
+            "global": "https://github.com/CherryHQ/mlx-node/releases/download/qwen3-asr-1.7b-8bit-5db3d24bc87a-r1/tokenizer_config.json"
+          },
+          "sha256": "945e980986de2ca7768f3326bfdbb4fbea3406f972b8ae0be233089f2b253c11",
+          "sizeBytes": 998,
+          "minBytes": 998,
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "qwen3-tts-0.6b-customvoice-8bit",
+      "capability": "tts",
+      "name": {
+        "en-US": "Qwen3-TTS CustomVoice (8-bit)",
+        "zh-CN": "Qwen3-TTS CustomVoice（8-bit）"
+      },
+      "summary": {
+        "en-US": "Speech synthesis with custom voices.",
+        "zh-CN": "支持自定义音色的语音合成。"
+      },
+      "repoLinks": ["Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice"],
+      "tunedFor": null,
+      "files": [
+        {
+          "key": "config.json",
+          "relPath": "config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/config.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--config.json"
+          },
+          "sha256": "fc247cac3197f58042eefb7bc485e5f29d681ae09b5596c6e03305b220a94a33",
+          "sizeBytes": 4992,
+          "minBytes": 4992,
+          "weight": 1
+        },
+        {
+          "key": "generation_config.json",
+          "relPath": "generation_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/generation_config.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--generation_config.json"
+          },
+          "sha256": "f1b90b4513f3b34c62851049e2492d7b4c5940daf1276f89c82b8ef04127f3aa",
+          "sizeBytes": 245,
+          "minBytes": 245,
+          "weight": 1
+        },
+        {
+          "key": "merges.txt",
+          "relPath": "merges.txt",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/merges.txt",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--merges.txt"
+          },
+          "sha256": "599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+          "sizeBytes": 1671839,
+          "minBytes": 1671839,
+          "weight": 2
+        },
+        {
+          "key": "model.safetensors",
+          "relPath": "model.safetensors",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/model.safetensors",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--model.safetensors"
+          },
+          "sha256": "f6c1a80908ed7ce513a7b497df7cc4178bf705cb0648f61207177a8e59056e2a",
+          "sizeBytes": 1316230498,
+          "minBytes": 1316230498,
+          "weight": 1316
+        },
+        {
+          "key": "preprocessor_config.json",
+          "relPath": "preprocessor_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/preprocessor_config.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--preprocessor_config.json"
+          },
+          "sha256": "efdde1022ea9d76928bf7a9cd53139138f5ba2e466e837f08f6105ab1af1c119",
+          "sizeBytes": 127,
+          "minBytes": 127,
+          "weight": 1
+        },
+        {
+          "key": "tokenizer_config.json",
+          "relPath": "tokenizer_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/tokenizer_config.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--tokenizer_config.json"
+          },
+          "sha256": "dc3c31c3bdaedd5016382bb3cbe07323026775ad51f5a4fb564505992ae4a670",
+          "sizeBytes": 7344,
+          "minBytes": 7344,
+          "weight": 1
+        },
+        {
+          "key": "vocab.json",
+          "relPath": "vocab.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/vocab.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--vocab.json"
+          },
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "sizeBytes": 2776833,
+          "minBytes": 2776833,
+          "weight": 3
+        },
+        {
+          "key": "speech_tokenizer/config.json",
+          "relPath": "speech_tokenizer/config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/speech_tokenizer/config.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--speech_tokenizer--config.json"
+          },
+          "sha256": "ee65bb901c876664ab8707c487157aa1a6ee57c65969b28fb5ec9dc211e68167",
+          "sizeBytes": 2336,
+          "minBytes": 2336,
+          "weight": 1
+        },
+        {
+          "key": "speech_tokenizer/configuration.json",
+          "relPath": "speech_tokenizer/configuration.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/speech_tokenizer/configuration.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--speech_tokenizer--configuration.json"
+          },
+          "sha256": "6bc26d64eb5024b4d1dab5a52371958b429256d6c9d59787f1f5294a54e0cebd",
+          "sizeBytes": 76,
+          "minBytes": 76,
+          "weight": 1
+        },
+        {
+          "key": "speech_tokenizer/model.safetensors",
+          "relPath": "speech_tokenizer/model.safetensors",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/speech_tokenizer/model.safetensors",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--speech_tokenizer--model.safetensors"
+          },
+          "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258",
+          "sizeBytes": 682293092,
+          "minBytes": 682293092,
+          "weight": 682
+        },
+        {
+          "key": "speech_tokenizer/preprocessor_config.json",
+          "relPath": "speech_tokenizer/preprocessor_config.json",
+          "urls": {
+            "china": "https://www.modelscope.cn/models/CherryHQ/Qwen3-TTS-0.6B-CustomVoice-8bit/resolve/c3826d31e92d4f7f37f0df427282cca05a89e304/speech_tokenizer/preprocessor_config.json",
+            "global": "https://github.com/CherryHQ/cherry-studio/releases/download/mlx-node-5db3d24bc87a-r1/qwen3-tts-0.6b-customvoice-8bit--speech_tokenizer--preprocessor_config.json"
+          },
+          "sha256": "fcb3805e597e786d4067706e602f6688524640f8d3396790e2e09b5942fcbdfb",
+          "sizeBytes": 234,
+          "minBytes": 234,
+          "weight": 1
+        }
+      ]
+    },
+    {
+      "id": "qwen3-embedding-0.6b",
+      "capability": "embedding",
+      "name": {
+        "en-US": "Local Embedding",
+        "zh-CN": "本地嵌入模型"
+      },
+      "summary": {
+        "en-US": "Creates document embeddings for knowledge bases offline.",
+        "zh-CN": "为知识库离线生成文档向量。"
+      },
+      "repoLinks": ["onnx-community/Qwen3-Embedding-0.6B-ONNX"],
+      "tunedFor": null,
+      "files": [
+        {
+          "key": "config",
+          "relPath": "config.json",
+          "repo": "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+          "remoteFile": "config.json",
+          "sha256": "66a10929782f3c9a3cd5dec90e2a95c60e05736134a63cd54479eeae80bed175",
+          "sizeBytes": 1576,
+          "minBytes": 500,
+          "weight": 1
+        },
+        {
+          "key": "tokenizerConfig",
+          "relPath": "tokenizer_config.json",
+          "repo": "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+          "remoteFile": "tokenizer_config.json",
+          "sha256": "977648852447cb6587327ff3205b0a84cf2fc9f05621d6c8e88a497caafab2e1",
+          "sizeBytes": 9731,
+          "minBytes": 1000,
+          "weight": 1
+        },
+        {
+          "key": "tokenizer",
+          "relPath": "tokenizer.json",
+          "repo": "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+          "remoteFile": "tokenizer.json",
+          "sha256": "def76fb086971c7867b829c23a26261e38d9d74e02139253b38aeb9df8b4b50a",
+          "sizeBytes": 11423705,
+          "minBytes": 1000000,
+          "weight": 11
+        },
+        {
+          "key": "weights",
+          "relPath": "onnx/model_quantized.onnx",
+          "repo": "onnx-community/Qwen3-Embedding-0.6B-ONNX",
+          "remoteFile": "onnx/model_quantized.onnx",
+          "sha256": "87cd124e0ef1fd1f223ebc283efccbaeac386d0b08344701c46975d0657b591f",
+          "sizeBytes": 613527631,
+          "minBytes": 100000000,
+          "weight": 585
+        }
+      ]
+    },
+    {
+      "id": "pp-ocrv6-medium",
+      "capability": "ocr",
+      "name": {
+        "en-US": "Local OCR",
+        "zh-CN": "本地 OCR 模型"
+      },
+      "summary": {
+        "en-US": "Recognizes text in images and scans.",
+        "zh-CN": "识别图片和扫描件中的文字。"
+      },
+      "repoLinks": ["PaddlePaddle/PP-OCRv6_medium_det_onnx", "PaddlePaddle/PP-OCRv6_medium_rec_onnx"],
+      "tunedFor": null,
+      "files": [
+        {
+          "key": "detection",
+          "relPath": "PP-OCRv6_medium_det.onnx",
+          "repo": "PaddlePaddle/PP-OCRv6_medium_det_onnx",
+          "remoteFile": "inference.onnx",
+          "sha256": "eb13b44b25bb36f89528b68720af8a61d9cf381176107f465db1757b65d086e1",
+          "sizeBytes": 62032837,
+          "minBytes": 1000000,
+          "weight": 59
+        },
+        {
+          "key": "recognition",
+          "relPath": "PP-OCRv6_medium_rec.onnx",
+          "repo": "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
+          "remoteFile": "inference.onnx",
+          "sha256": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
+          "sizeBytes": 76554979,
+          "minBytes": 1000000,
+          "weight": 73
+        },
+        {
+          "key": "dictionary",
+          "relPath": "ppocrv6_dict.txt",
+          "repo": "PaddlePaddle/PP-OCRv6_medium_rec_onnx",
+          "remoteFile": "inference.yml",
+          "sha256": "991b700facf5b50a7de193468207d5f4255b538dde0d312ae3b7c7a9b6873129",
+          "sizeBytes": 150580,
+          "minBytes": 10000,
+          "weight": 1,
+          "derivation": "paddle_dict_from_inference_yml"
+        }
+      ]
+    },
+    {
+      "id": "funasr-nano-int8",
+      "capability": "asr",
+      "name": {
+        "en-US": "FunASR Nano",
+        "zh-CN": "FunASR Nano"
+      },
+      "summary": {
+        "en-US": "Compact Chinese speech recognition with fast responses.",
+        "zh-CN": "中文语音识别，体积小、响应快。"
+      },
+      "repoLinks": ["csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30"],
+      "tunedFor": null,
+      "files": [
+        {
+          "key": "encoder",
+          "relPath": "encoder_adaptor.int8.onnx",
+          "sha256": "f36dea2e30fbc33b5db1d7a7265cc976c5e5586c77b042d5adb1ad27c72db422",
+          "sizeBytes": 237792748,
+          "minBytes": 150000000,
+          "weight": 238,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "encoder_adaptor.int8.onnx"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "encoder_adaptor.int8.onnx"
+            },
+            {
+              "source": "modelscope",
+              "repo": "zengshuishui/FunASR-nano-onnx",
+              "revision": "2f25d8e45c1534925cda6a4977d497f383b01535",
+              "remoteFile": "encoder_adaptor.int8.onnx"
+            }
+          ]
+        },
+        {
+          "key": "llm",
+          "relPath": "llm.int8.compat.onnx",
+          "sha256": "7f0c5a508b41474b1b1ec1cdbdefafd2cf8b3642c6915a0a425265b7b7d2c960",
+          "sizeBytes": 600339316,
+          "minBytes": 400000000,
+          "weight": 600,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "zengshuishui/FunASR-nano-onnx",
+              "revision": "ce0975f2a7a8ad6441223db59ce6e1362295ddfe",
+              "remoteFile": "llm_int8_compat/llm.int8.onnx"
+            }
+          ]
+        },
+        {
+          "key": "embedding",
+          "relPath": "embedding.int8.onnx",
+          "sha256": "95e61cd0c9c3b9543339a4cf973c95c116815e745ccc1e0285cbd81f76d18644",
+          "sizeBytes": 155584380,
+          "minBytes": 100000000,
+          "weight": 156,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "embedding.int8.onnx"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "embedding.int8.onnx"
+            },
+            {
+              "source": "modelscope",
+              "repo": "zengshuishui/FunASR-nano-onnx",
+              "revision": "2f25d8e45c1534925cda6a4977d497f383b01535",
+              "remoteFile": "embedding.int8.onnx"
+            }
+          ]
+        },
+        {
+          "key": "tokenizerVocab",
+          "relPath": "Qwen3-0.6B/tokenizer.json",
+          "sha256": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+          "sizeBytes": 11422654,
+          "minBytes": 5000000,
+          "weight": 11,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "Qwen3-0.6B/tokenizer.json"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "Qwen3-0.6B/tokenizer.json"
+            },
+            {
+              "source": "modelscope",
+              "repo": "zengshuishui/FunASR-nano-onnx",
+              "revision": "2f25d8e45c1534925cda6a4977d497f383b01535",
+              "remoteFile": "Qwen3-0.6B/tokenizer.json"
+            }
+          ]
+        },
+        {
+          "key": "tokenizerBpeVocab",
+          "relPath": "Qwen3-0.6B/vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "sizeBytes": 2776833,
+          "minBytes": 1000000,
+          "weight": 3,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "Qwen3-0.6B/vocab.json"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "Qwen3-0.6B/vocab.json"
+            },
+            {
+              "source": "modelscope",
+              "repo": "zengshuishui/FunASR-nano-onnx",
+              "revision": "2f25d8e45c1534925cda6a4977d497f383b01535",
+              "remoteFile": "Qwen3-0.6B/vocab.json"
+            }
+          ]
+        },
+        {
+          "key": "tokenizerBpeMerges",
+          "relPath": "Qwen3-0.6B/merges.txt",
+          "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+          "sizeBytes": 1671853,
+          "minBytes": 500000,
+          "weight": 2,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "Qwen3-0.6B/merges.txt"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/sherpa-onnx-funasr-nano-int8-2025-12-30",
+              "revision": "6f16bd378457e13f36ccf3910df9017f96c346fb",
+              "remoteFile": "Qwen3-0.6B/merges.txt"
+            },
+            {
+              "source": "modelscope",
+              "repo": "zengshuishui/FunASR-nano-onnx",
+              "revision": "2f25d8e45c1534925cda6a4977d497f383b01535",
+              "remoteFile": "Qwen3-0.6B/merges.txt"
+            }
+          ]
+        },
+        {
+          "key": "voiceActivityDetector",
+          "relPath": "silero_vad.onnx",
+          "sha256": "a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28",
+          "sizeBytes": 1807522,
+          "minBytes": 1000000,
+          "weight": 2,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "csukuangfj/vad",
+              "revision": "fba88cd2e921609e7675c3aaf51e0b9b295da4bc",
+              "remoteFile": "silero_vad.onnx"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "csukuangfj/vad",
+              "revision": "fba88cd2e921609e7675c3aaf51e0b9b295da4bc",
+              "remoteFile": "silero_vad.onnx"
+            },
+            {
+              "source": "modelscope",
+              "repo": "manyeyes/silero-vad-onnx",
+              "revision": "2df0657b173bba4dc2ea97e51ef496aee5596cf2",
+              "remoteFile": "silero_vad.onnx"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-4b-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "en-US": "Qwen3.5 4B",
+        "zh-CN": "Qwen3.5 4B"
+      },
+      "summary": {
+        "en-US": "A small download for a first local Q&A agent.",
+        "zh-CN": "模型文件小，适合搭建第一个本地问答智能体。"
+      },
+      "vendor": "Qwen",
+      "quant": "Q4_K_M",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.5-4B-Q4_K_M.gguf",
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+          "sizeBytes": 2740937888,
+          "minBytes": 2740937888,
+          "weight": 2741,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "Qwen3.5-4B-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-Q4_K_M.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "minBytes": 672423616,
+          "sizeBytes": 672423616,
+          "weight": 673,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-9b-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "en-US": "Qwen3.5 9B",
+        "zh-CN": "Qwen3.5 9B"
+      },
+      "summary": {
+        "en-US": "Use its long context to ask follow-up questions about a document.",
+        "zh-CN": "支持较长上下文，适合围绕同一份文档连续追问。"
+      },
+      "vendor": "Qwen",
+      "quant": "Q4_K_M",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.5-9B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.5-9B-Q4_K_M.gguf",
+          "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+          "sizeBytes": 5680522464,
+          "minBytes": 5680522464,
+          "weight": 5681,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+              "remoteFile": "Qwen3.5-9B-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "Qwen3.5-9B-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "Qwen3.5-9B-Q4_K_M.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+          "minBytes": 918166080,
+          "sizeBytes": 918166080,
+          "weight": 919,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-4b-q4_0",
+      "capability": "llm",
+      "name": {
+        "en-US": "Qwen3.5 4B",
+        "zh-CN": "Qwen3.5 4B"
+      },
+      "summary": {
+        "en-US": "Qwen3.5 4B in Q4_0, measured faster on AMD Radeon graphics.",
+        "zh-CN": "Qwen3.5 4B 的 Q4_0 版本，在 AMD Radeon 显卡上实测更快。"
+      },
+      "vendor": "Qwen",
+      "quant": "Q4_0",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "tunedFor": "amd",
+      "contextWindow": 262144,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.5-4B-Q4_0.gguf",
+          "sha256": "298fcb5fe7a77ccc79745ae24751560c5ac56874caff4bb39b1f2055bd72b8bb",
+          "minBytes": 2583221408,
+          "sizeBytes": 2583221408,
+          "weight": 2584,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-Q4_0.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-Q4_0.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "Qwen3.5-4B-Q4_0.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "minBytes": 672423616,
+          "sizeBytes": 672423616,
+          "weight": 673,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-9b-q4_0",
+      "capability": "llm",
+      "name": {
+        "en-US": "Qwen3.5 9B",
+        "zh-CN": "Qwen3.5 9B"
+      },
+      "summary": {
+        "en-US": "Qwen3.5 9B in Q4_0, measured faster on AMD Radeon graphics.",
+        "zh-CN": "Qwen3.5 9B 的 Q4_0 版本，在 AMD Radeon 显卡上实测更快。"
+      },
+      "vendor": "Qwen",
+      "quant": "Q4_0",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.5-9B-GGUF"],
+      "tunedFor": "amd",
+      "contextWindow": 262144,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.5-9B-Q4_0.gguf",
+          "sha256": "17670346b4260ddcb0173965145155885024f3c9a4a24389a3370751edbcde24",
+          "minBytes": 5379417312,
+          "sizeBytes": 5379417312,
+          "weight": 5380,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "Qwen3.5-9B-Q4_0.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "Qwen3.5-9B-Q4_0.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+              "remoteFile": "Qwen3.5-9B-Q4_0.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f",
+          "minBytes": 918166080,
+          "sizeBytes": 918166080,
+          "weight": 919,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-9B-GGUF",
+              "revision": "ae90f0d1c1be2b9250b0ef68265615f6fe3c777b",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.6-35b-a3b-iq4_xs",
+      "capability": "llm",
+      "name": {
+        "en-US": "Qwen3.6 35B A3B",
+        "zh-CN": "Qwen3.6 35B A3B"
+      },
+      "summary": {
+        "en-US": "Mixture-of-experts model that activates 3B parameters per token. Needs plenty of memory.",
+        "zh-CN": "混合专家模型，每个 token 只激活 3B 参数，需要较大内存。"
+      },
+      "vendor": "Qwen",
+      "quant": "IQ4_XS",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.6-35B-A3B-GGUF"],
+      "tunedFor": "amd",
+      "contextWindow": 262144,
+      "contextSize": 65536,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "key": "weights",
+          "relPath": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf",
+          "sha256": "649d7508507b84638732c4f52c24c8b15843c6dca2f3ff793ae07c14a67ebbb3",
+          "minBytes": 17730509792,
+          "sizeBytes": 17730509792,
+          "weight": 17731,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+              "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+              "remoteFile": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+              "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+              "remoteFile": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+              "revision": "05cf9eafdddff86866fc5aba71b47f65690d5159",
+              "remoteFile": "Qwen3.6-35B-A3B-UD-IQ4_XS.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f",
+          "minBytes": 899283680,
+          "sizeBytes": 899283680,
+          "weight": 900,
+          "sources": [
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+              "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+              "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+              "revision": "a2a9fd3585d658243e64acd133f247980392f82b",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen4 35B A3B",
+        "en-US": "Qwen4 35B A3B"
+      },
+      "summary": {
+        "zh-CN": "高吞吐 MoE 旗舰模型，支持多模态与超长原生上下文。",
+        "en-US": "High-throughput MoE flagship model with multimodal inputs and 1M context."
+      },
+      "vendor": "Qwen",
+      "quant": "UD-Q4_K_M",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 1048576,
+      "contextSize": 32768,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "relPath": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+          "sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
+          "sizeBytes": 23664328800,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "665334bb323f5d8132b7589111c5e794695a14a1",
+              "remoteFile": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "relPath": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "sizeBytes": 11520258240,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "remoteFile": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
+          "sizeBytes": 899283200,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-iq2_xs",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen4 35B A3B",
+        "en-US": "Qwen4 35B A3B"
+      },
+      "summary": {
+        "zh-CN": "2-bit 动态量化 MoE 模型，适合 64GB 大内存核显设备体验。",
+        "en-US": "2-bit dynamic MoE quantization sized for 64 GB unified-memory laptops."
+      },
+      "vendor": "Qwen",
+      "quant": "UD-IQ2_XS",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 1048576,
+      "contextSize": 4096,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "relPath": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+          "sha256": "790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155",
+          "sizeBytes": 12954108000,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "1a7b4d2732385d40737a58ee1a47516a33469cf7",
+              "remoteFile": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "relPath": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "sizeBytes": 11520258240,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "remoteFile": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
+          "sizeBytes": 899283200,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen4-35b-a3b-ud-iq1_s",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen4 35B A3B",
+        "en-US": "Qwen4 35B A3B"
+      },
+      "summary": {
+        "zh-CN": "1-bit 极紧凑量化 MoE 模型，可在 32GB 设备尝试运行。",
+        "en-US": "Ultra-compact 1-bit MoE build sized to fit within 32 GB machines."
+      },
+      "vendor": "Qwen",
+      "quant": "UD-IQ1_S",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 1048576,
+      "contextSize": 4096,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "relPath": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
+          "sha256": "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee",
+          "sizeBytes": 9752076384,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "294ca79bf6aa31757eff9dd25b8598100f86d8a9",
+              "remoteFile": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "relPath": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf",
+          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
+          "sizeBytes": 11520258240,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "remoteFile": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
+          "sizeBytes": 899283200,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-4b-ud-iq3_xxs",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen3.5 4B",
+        "en-US": "Qwen3.5 4B"
+      },
+      "summary": {
+        "zh-CN": "极轻量 3-bit 动态量化版本，在 Radeon 880M 等轻薄本上响应迅速。",
+        "en-US": "Compact 3-bit dynamic quant tuned for thin-and-light laptops like Radeon 880M."
+      },
+      "vendor": "Qwen",
+      "quant": "UD-IQ3_XXS",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 4096,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "relPath": "Qwen3.5-4B-UD-IQ3_XXS.gguf",
+          "sha256": "00aab66a2359a9afc52f0ab757e61f9be1656e6fcaba8468bd95579a8b2cbc40",
+          "sizeBytes": 1949047968,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "Qwen3.5-4B-UD-IQ3_XXS.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-UD-IQ3_XXS.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-UD-IQ3_XXS.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "sizeBytes": 672423616,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.5-4b-ud-q4_k_xl",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen3.5 4B",
+        "en-US": "Qwen3.5 4B"
+      },
+      "summary": {
+        "zh-CN": "4B 高精度 Unsloth Dynamic 量化版，兼顾画质与响应速度。",
+        "en-US": "Higher-precision Unsloth Dynamic 4B quant balancing accuracy and speed."
+      },
+      "vendor": "Qwen",
+      "quant": "UD-Q4_K_XL",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.5-4B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 4096,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "relPath": "Qwen3.5-4B-UD-Q4_K_XL.gguf",
+          "sha256": "b252c5610a42ca82d20fe2a12813e9d069eed89292907e26c783eeb0bc961bc7",
+          "sizeBytes": 2912109728,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "Qwen3.5-4B-UD-Q4_K_XL.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+          "sizeBytes": 672423616,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "167b4afc359863325cb4164418c715421b4e9118",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.5-4B-GGUF",
+              "revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3.6-27b-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen3.6 27B",
+        "en-US": "Qwen3.6 27B"
+      },
+      "summary": {
+        "zh-CN": "27B 高质量多模态模型，适合 24GB 显存或大内存工作站。",
+        "en-US": "High-capability 27B multimodal model for 24 GB VRAM workstations."
+      },
+      "vendor": "Qwen",
+      "quant": "Q4_K_M",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3.6-27B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 8192,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": true,
+      "files": [
+        {
+          "relPath": "Qwen3.6-27B-Q4_K_M.gguf",
+          "sha256": "5ed60d0af4650a854b1755bd392f9aef4872643dc25a254bc68043fa638392a0",
+          "sizeBytes": 16817244384,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.6-27B-GGUF",
+              "revision": "35d986509c6f1379e57ac27e9edaf2b10343d080",
+              "remoteFile": "Qwen3.6-27B-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.6-27B-GGUF",
+              "revision": "82d411acf4a06cfb8d9b073a5211bf410bfc29bf",
+              "remoteFile": "Qwen3.6-27B-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.6-27B-GGUF",
+              "revision": "82d411acf4a06cfb8d9b073a5211bf410bfc29bf",
+              "remoteFile": "Qwen3.6-27B-Q4_K_M.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-BF16.gguf",
+          "sha256": "05353347512982ee62317b9d8c89372bc815f4b4043580e7ef3ad411ec1a1cd3",
+          "sizeBytes": 931146304,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3.6-27B-GGUF",
+              "revision": "35d986509c6f1379e57ac27e9edaf2b10343d080",
+              "remoteFile": "mmproj-BF16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3.6-27B-GGUF",
+              "revision": "82d411acf4a06cfb8d9b073a5211bf410bfc29bf",
+              "remoteFile": "mmproj-BF16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3.6-27B-GGUF",
+              "revision": "82d411acf4a06cfb8d9b073a5211bf410bfc29bf",
+              "remoteFile": "mmproj-BF16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "qwen3-4b-instruct-2507-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Qwen3 4B Instruct 2507",
+        "en-US": "Qwen3 4B Instruct 2507"
+      },
+      "summary": {
+        "zh-CN": "纯文本轻量指令模型，首字和吞吐速度极快，适合独显高速体验。",
+        "en-US": "Fast text-only 4B instruct model with ultra-low latency on discrete GPUs."
+      },
+      "vendor": "Qwen",
+      "quant": "Q4_K_M",
+      "group": "Qwen",
+      "repoLinks": ["unsloth/Qwen3-4B-Instruct-2507-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 4096,
+      "inputModalities": ["text"],
+      "thinkingToggle": false,
+      "files": [
+        {
+          "relPath": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+          "sha256": "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+          "sizeBytes": 2497281120,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+              "revision": "0b0406b39725d752255ffeb48f102c66f98e14aa",
+              "remoteFile": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+              "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+              "remoteFile": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+              "revision": "a06e946bb6b655725eafa393f4a9745d460374c9",
+              "remoteFile": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-12b-it-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Gemma 4 12B IT",
+        "en-US": "Gemma 4 12B IT"
+      },
+      "summary": {
+        "zh-CN": "12B 全模态指令模型（支持图文音视频），适合 16GB 独显设备。",
+        "en-US": "12B omni-modal instruct model suited for 16 GB VRAM GPUs."
+      },
+      "vendor": "Google",
+      "quant": "Q4_K_M",
+      "group": "Gemma",
+      "repoLinks": ["unsloth/gemma-4-12b-it-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 4096,
+      "inputModalities": ["text", "image", "video", "audio"],
+      "thinkingToggle": false,
+      "files": [
+        {
+          "relPath": "gemma-4-12b-it-Q4_K_M.gguf",
+          "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42",
+          "sizeBytes": 7121861440,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/gemma-4-12b-it-GGUF",
+              "revision": "d4ebba378c514edd07905ce52da1e03d05587df3",
+              "remoteFile": "gemma-4-12b-it-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/gemma-4-12b-it-GGUF",
+              "revision": "fc034cfff751157913579611efad8462ac1be606",
+              "remoteFile": "gemma-4-12b-it-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/gemma-4-12b-it-GGUF",
+              "revision": "fc034cfff751157913579611efad8462ac1be606",
+              "remoteFile": "gemma-4-12b-it-Q4_K_M.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "91f086971e56d7a7d8d39e271873fccdb49541bd259d6e02c401a4f1cb7a219e",
+          "sizeBytes": 175115840,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/gemma-4-12b-it-GGUF",
+              "revision": "2c17e1ddbcbee1e973f9467a75e660fd185df5a0",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/gemma-4-12b-it-GGUF",
+              "revision": "fc034cfff751157913579611efad8462ac1be606",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/gemma-4-12b-it-GGUF",
+              "revision": "fc034cfff751157913579611efad8462ac1be606",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "Gemma 4 26B A4B IT",
+        "en-US": "Gemma 4 26B A4B IT"
+      },
+      "summary": {
+        "zh-CN": "Gemma 4 稀疏多模态版本，大内存设备上推理快且质量均衡。",
+        "en-US": "Sparse multimodal Gemma 4 model for high-memory Apple Silicon and DGX systems."
+      },
+      "vendor": "Google",
+      "quant": "UD-Q4_K_M",
+      "group": "Gemma",
+      "repoLinks": ["unsloth/gemma-4-26B-A4B-it-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 262144,
+      "contextSize": 4096,
+      "inputModalities": ["text", "image", "video"],
+      "thinkingToggle": false,
+      "files": [
+        {
+          "relPath": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+          "sha256": "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f",
+          "sizeBytes": 16947541728,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "be9a5cf3f885eea0a44addf7ec49ba82737c6292",
+              "remoteFile": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+              "remoteFile": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+              "remoteFile": "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"
+            }
+          ]
+        },
+        {
+          "key": "projector",
+          "relPath": "mmproj-F16.gguf",
+          "sha256": "418a6d8723067cd712235facbbc5cba6c8fbbd413fc1292d2aace5a027d5a42f",
+          "sizeBytes": 1193058784,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "7ea37a09171e3d28490b3e138a9e648299d66e1a",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+              "remoteFile": "mmproj-F16.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "unsloth/gemma-4-26B-A4B-it-GGUF",
+              "revision": "c099eb48e663fd284577b04978a94ffccb261841",
+              "remoteFile": "mmproj-F16.gguf"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "minicpm5-15b-a2.5b-q4_k_m",
+      "capability": "llm",
+      "name": {
+        "zh-CN": "MiniCPM5 15B A2.5B",
+        "en-US": "MiniCPM5 15B A2.5B"
+      },
+      "summary": {
+        "zh-CN": "纯文本 MoE 模型（仅 2.5B 激活参数），支持 512K 上下文。",
+        "en-US": "Text-only MoE model with 2.5B active parameters and 512K context window."
+      },
+      "vendor": "OpenBMB",
+      "quant": "Q4_K_M",
+      "group": "MiniCPM",
+      "repoLinks": ["openbmb/MiniCPM5-15B-A2.5B-GGUF"],
+      "tunedFor": null,
+      "contextWindow": 524288,
+      "contextSize": 4096,
+      "inputModalities": ["text"],
+      "thinkingToggle": false,
+      "files": [
+        {
+          "relPath": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf",
+          "sha256": "658e7b698a9ad0a7bd061b9a676a48c5c6acc0cf8bb98e327d6b3c8b306cf523",
+          "sizeBytes": 9115883936,
+          "sources": [
+            {
+              "source": "modelscope",
+              "repo": "openbmb/MiniCPM5-15B-A2.5B-GGUF",
+              "revision": "cb5fd34b5803bb77d23c77276f55d04418d439e9",
+              "remoteFile": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"
+            },
+            {
+              "source": "hf-mirror",
+              "repo": "openbmb/MiniCPM5-15B-A2.5B-GGUF",
+              "revision": "b88a7997e986940c7c55bb6f584ff73d2322ae66",
+              "remoteFile": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"
+            },
+            {
+              "source": "huggingface",
+              "repo": "openbmb/MiniCPM5-15B-A2.5B-GGUF",
+              "revision": "b88a7997e986940c7c55bb6f584ff73d2322ae66",
+              "remoteFile": "MiniCPM5-15B-A2.5B-Q4_K_M.gguf"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "officialProfiles": [
+    {
+      "profileId": "amd-880m-32g",
+      "label": "Radeon 880M · 32GB（如 联想小新 Pro 16 GT）",
+      "match": {
+        "platform": "win32",
+        "arch": "x64",
+        "gpuPattern": "880M",
+        "minRamGB": 28,
+        "maxRamGB": 47
+      },
+      "models": [
+        {
+          "id": "qwen3.5-4b-ud-iq3_xxs",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 4096
+        },
+        {
+          "id": "qwen4-35b-a3b-ud-iq1_s",
+          "fit": "recommended",
+          "priority": 2,
+          "contextSize": 4096
+        },
+        {
+          "id": "minicpm5-15b-a2.5b-q4_k_m",
+          "fit": "recommended",
+          "priority": 3,
+          "contextSize": 4096
+        }
+      ]
+    },
+    {
+      "profileId": "amd-890m-64g",
+      "label": "Radeon 890M · 64GB（如 极摩客 EVO-X1 Pro）",
+      "match": {
+        "platform": "win32",
+        "arch": "x64",
+        "gpuPattern": "890M",
+        "minRamGB": 48,
+        "maxRamGB": 95
+      },
+      "models": [
+        {
+          "id": "qwen3.6-35b-a3b-iq4_xs",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 4096
+        },
+        {
+          "id": "qwen3.5-4b-ud-q4_k_xl",
+          "fit": "recommended",
+          "priority": 2,
+          "contextSize": 4096
+        },
+        {
+          "id": "qwen4-35b-a3b-ud-iq2_xs",
+          "fit": "recommended",
+          "priority": 3,
+          "contextSize": 4096
+        }
+      ]
+    },
+    {
+      "profileId": "amd-8060s-128g",
+      "label": "Radeon 8060S · 128GB（如 玲珑星核 AMD 395）",
+      "match": {
+        "platform": "win32",
+        "arch": "x64",
+        "gpuPattern": "8060S",
+        "minRamGB": 96
+      },
+      "models": [
+        {
+          "id": "qwen4-35b-a3b-ud-q4_k_m",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 8192
+        },
+        {
+          "id": "qwen3.5-9b-q4_0",
+          "fit": "recommended",
+          "priority": 2,
+          "contextSize": 4096
+        },
+        {
+          "id": "qwen3.5-4b-q4_0",
+          "fit": "recommended",
+          "priority": 3,
+          "contextSize": 4096
+        }
+      ]
+    },
+    {
+      "profileId": "nvidia-rtx5080-16g",
+      "label": "NVIDIA RTX 5080 · 16GB VRAM",
+      "match": {
+        "platform": "win32",
+        "arch": "x64",
+        "gpuPattern": "RTX 5080",
+        "minVramGB": 14,
+        "maxVramGB": 20
+      },
+      "models": [
+        {
+          "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 4096
+        },
+        {
+          "id": "gemma-4-12b-it-q4_k_m",
+          "fit": "recommended",
+          "priority": 2,
+          "contextSize": 4096
+        }
+      ]
+    },
+    {
+      "profileId": "nvidia-rtx-spark-128g",
+      "label": "NVIDIA RTX Spark N1X · 128GB",
+      "match": {
+        "gpuPattern": "Spark|GB10|N1X",
+        "minRamGB": 96
+      },
+      "models": [
+        {
+          "id": "qwen4-35b-a3b-ud-q4_k_m",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 8192
+        },
+        {
+          "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+          "fit": "recommended",
+          "priority": 2,
+          "contextSize": 4096
+        },
+        {
+          "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "fit": "recommended",
+          "priority": 3,
+          "contextSize": 4096
+        }
+      ]
+    },
+    {
+      "profileId": "apple-m5-ultra-256g",
+      "label": "Apple M5 Ultra · 256GB（如 Mac Studio）",
+      "match": {
+        "platform": "darwin",
+        "arch": "arm64",
+        "cpuPattern": "M5 Ultra",
+        "minRamGB": 192
+      },
+      "models": [
+        {
+          "id": "qwen4-35b-a3b-ud-q4_k_m",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 32768
+        },
+        {
+          "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
+          "fit": "recommended",
+          "priority": 2,
+          "contextSize": 4096
+        },
+        {
+          "id": "qwen3-4b-instruct-2507-q4_k_m",
+          "fit": "recommended",
+          "priority": 3,
+          "contextSize": 4096
+        }
+      ]
+    },
+    {
+      "profileId": "intel-arc-b60-24g",
+      "label": "Intel Arc Pro B60 · 24GB VRAM",
+      "match": {
+        "gpuPattern": "Arc.*B60",
+        "minVramGB": 20,
+        "maxVramGB": 32
+      },
+      "models": [
+        {
+          "id": "qwen3.6-27b-q4_k_m",
+          "fit": "recommended",
+          "priority": 1,
+          "contextSize": 8192
+        }
+      ]
+    }
+  ]
+}

@@ -598,4 +598,26 @@ describe('chatDownloadSize', () => {
       extracted: 0
     })
   })
+
+  it('isolates bundleRootDir per dynamic cloud model via rootSubdir', () => {
+    const first = {
+      ...BUNDLE,
+      id: 'cloud-a',
+      installDirKey: 'feature.llm.cloud_models' as const,
+      rootSubdir: 'cloud-a'
+    }
+    const second = {
+      ...BUNDLE,
+      id: 'cloud-b',
+      installDirKey: 'feature.llm.cloud_models' as const,
+      rootSubdir: 'cloud-b'
+    }
+
+    const dirA = localModelStorageService.bundleRootDir(first)
+    const dirB = localModelStorageService.bundleRootDir(second)
+
+    expect(path.basename(dirA)).toBe('cloud-a')
+    expect(path.basename(dirB)).toBe('cloud-b')
+    expect(path.dirname(dirA)).toBe(path.dirname(dirB))
+  })
 })

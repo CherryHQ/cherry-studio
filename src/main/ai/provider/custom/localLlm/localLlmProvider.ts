@@ -24,10 +24,10 @@ import {
   type LlmGenerateResult,
   type LlmTool,
   type LlmToolCall,
-  type LlmUserPart
+  type LlmUserPart,
+  resolveLocalLlmModel
 } from '@main/ai/localModel'
-import { LOCAL_LLM_MODELS, LOCAL_LLM_PROVIDER_ID, type LocalLlmModel } from '@shared/data/presets/localLlm'
-import type { LocalModelBundleId } from '@shared/data/presets/localModel'
+import { LOCAL_LLM_PROVIDER_ID, type LocalLlmModel } from '@shared/data/presets/localLlm'
 
 /**
  * `LanguageModelV3` over the `inference.llm` utility process. The model id is the
@@ -107,10 +107,7 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
   ): Promise<{ result: LlmGenerateResult; warnings: SharedV3Warning[] }> {
     const warnings = unsupportedOptionWarnings(options)
     const input: LlmGenerateInput = {
-      messages: toLlmMessages(
-        options.prompt,
-        LOCAL_LLM_MODELS.find((model) => model.bundleId === this.modelId)
-      ),
+      messages: toLlmMessages(options.prompt, resolveLocalLlmModel(this.modelId)),
       tools: options.toolChoice?.type === 'none' ? undefined : toLlmTools(options.tools, warnings),
       thinking: isThinkingRequested(options),
       maxOutputTokens: options.maxOutputTokens,
@@ -125,7 +122,7 @@ class LocalLlmLanguageModel implements LanguageModelV3 {
     try {
       const result = await application
         .get('LlmInferenceService')
-        .generate(this.modelId as LocalModelBundleId, input, { signal: options.abortSignal, onEvent })
+        .generate(this.modelId, input, { signal: options.abortSignal, onEvent })
       return { result, warnings }
     } catch (error) {
       if ((error as { code?: unknown }).code !== LLM_CONTEXT_OVERFLOW) throw error

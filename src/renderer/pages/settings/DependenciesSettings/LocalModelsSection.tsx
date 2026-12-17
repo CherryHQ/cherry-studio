@@ -72,6 +72,8 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 import { LOCAL_LLM_PROVIDER_ID, localLlmUniqueModelId } from '@shared/data/presets/localLlm'
 import {
+  type BuiltinLocalModelBundleId,
+  LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalChatModelFit,
   type LocalModelBundleId,
@@ -298,7 +300,7 @@ const MODEL_CARDS = {
     sources: ['unsloth/Qwen3.6-35B-A3B-GGUF']
   }
 } as const satisfies Record<
-  LocalModelBundleId,
+  BuiltinLocalModelBundleId,
   {
     icon: ReactNode
     /** Only when the model's id does not resolve to its vendor's logo. */
@@ -316,6 +318,32 @@ type ListedModels = OutputFor<'local_model.list'>
 type ListedModel = ListedModels['models'][number]
 type Host = ListedModels['host']
 type CategoryTab = 'all' | Category
+type BuiltinCard = (typeof MODEL_CARDS)[BuiltinLocalModelBundleId]
+
+function builtinCardFor(id: LocalModelBundleId): BuiltinCard | undefined {
+  return Object.hasOwn(MODEL_CARDS, id) ? (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id] : undefined
+}
+
+function normalizeSearchText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[-_\s]+/g, ' ')
+    .trim()
+}
+
+function resolveLocalizedText(
+  value: string | Record<string, string> | undefined,
+  language: string
+): string | undefined {
+  if (typeof value === 'string') return value
+  if (!value) return undefined
+  const lower = language.toLowerCase()
+  const prefix = lower.split(/[-_]/)[0]
+  const exact = Object.entries(value).find(([key]) => key.toLowerCase() === lower)?.[1]
+  if (exact) return exact
+  const prefixed = prefix ? Object.entries(value).find(([key]) => key.toLowerCase().startsWith(prefix))?.[1] : undefined
+  return prefixed ?? value['zh-CN'] ?? value['en-US'] ?? Object.values(value)[0]
+}
 
 /**
  * Settings-specific notice state layered over the shared local-model lifecycle.
@@ -408,19 +436,22 @@ function useLocalModelRow(id: LocalModelBundleId, name: string, onCreateAgent?: 
 }
 
 function useDisplayName() {
-  const { t } = useTranslation()
-  return (id: LocalModelBundleId) => {
-    const card = MODEL_CARDS[id]
-    return 'name' in card ? card.name : t(card.nameKey)
+  const { t, i18n } = useTranslation()
+  return (id: LocalModelBundleId, display?: ListedModel['display']) => {
+    const card = builtinCardFor(id)
+    if (card) return 'name' in card ? card.name : t(card.nameKey)
+    return resolveLocalizedText(display?.name, i18n?.language ?? 'en-US') ?? id
   }
 }
 
 const ModelLogo: FC<{ id: LocalModelBundleId; name: string }> = ({ id, name }) => {
-  const card = MODEL_CARDS[id]
-  const Icon = useIcon(('logo' in card ? card.logo : undefined) ?? getModelLogoRef({ id, name }))
+  const card = builtinCardFor(id)
+  const Icon = useIcon((card && 'logo' in card ? card.logo : undefined) ?? getModelLogoRef({ id, name }))
   if (Icon) return <Icon.Avatar size={32} className="rounded-lg" />
   return (
-    <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">{card.icon}</div>
+    <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+      {card?.icon ?? <MessageSquareText className="size-4" />}
+    </div>
   )
 }
 
@@ -447,15 +478,23 @@ const ModelRow: FC<ModelRowProps> = ({
   id,
   capability,
   weightBytes,
+  display,
   memory,
   showCapability,
   onCreateAgent,
   onFreeSpace
 }) => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const card = MODEL_CARDS[id]
-  const name = useDisplayName()(id)
+  const card = builtinCardFor(id)
+  const name = useDisplayName()(id, display)
+  const vendor = (card && 'vendor' in card ? card.vendor : undefined) ?? display?.vendor
+  const quant = (card && 'quant' in card ? card.quant : undefined) ?? display?.quant
+  const summary =
+    card && 'summaryKey' in card
+      ? t(card.summaryKey)
+      : resolveLocalizedText(display?.summary, i18n?.language ?? 'en-US')
+  const sources = card ? card.sources : (display?.repoLinks ?? [])
   const {
     status,
     percent,
@@ -475,7 +514,7 @@ const ModelRow: FC<ModelRowProps> = ({
   const downloading = status === 'downloading'
   const retrying = status === 'error'
   const fit = isChat ? (status === 'unsupported' ? 'not_recommended' : (memory?.fit ?? 'unverified')) : null
-  const subtitle = 'vendor' in card ? card.vendor : showCapability ? t(GROUP_TITLE_KEYS[capability]) : null
+  const subtitle = vendor ?? (showCapability ? t(GROUP_TITLE_KEYS[capability]) : null)
 
   // Before the first status scan reports what is missing, the catalog size is the best estimate.
   const pendingBytes = remainingDownloadBytes ?? weightBytes
@@ -589,15 +628,11 @@ const ModelRow: FC<ModelRowProps> = ({
           <SettingRowTitle className="gap-x-2 gap-y-1 font-medium">
             <span className="min-w-0 truncate">{name}</span>
             {subtitle && <span className="truncate font-normal text-muted-foreground text-xs">{subtitle}</span>}
-            {'quant' in card && (
-              <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{card.quant}</span>
-            )}
+            {quant && <span className="shrink-0 font-mono font-normal text-[11px] text-muted-foreground">{quant}</span>}
             {fit && !ready && <FitBadge fit={fit} />}
           </SettingRowTitle>
 
-          {'summaryKey' in card && (
-            <p className="line-clamp-2 text-muted-foreground text-xs leading-5">{t(card.summaryKey)}</p>
-          )}
+          {summary && <p className="line-clamp-2 text-muted-foreground text-xs leading-5">{summary}</p>}
 
           {downloading ? (
             <div className="mt-1.5 max-w-md space-y-1.5 text-xs">
@@ -633,39 +668,45 @@ const ModelRow: FC<ModelRowProps> = ({
           ) : (
             action
           )}
-          <DropdownMenu modal={false}>
-            <Tooltip title={t('common.more')} asChild>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-8 text-muted-foreground"
-                  aria-label={`${name} · ${t('common.more')}`}>
-                  <Ellipsis className="size-4" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-            </Tooltip>
-            <DropdownMenuContent align="end">
-              {ready && (
-                <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
-                  <SlidersHorizontal />
-                  {t('common.settings')}
-                </DropdownMenuItem>
-              )}
-              <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
-                {t('settings.dependencies.localModels.sources')}
-              </DropdownMenuLabel>
-              {card.sources.map((source) => (
-                <DropdownMenuItem key={source} asChild>
-                  <a href={`https://huggingface.co/${source}`} target="_blank" rel="noreferrer" title={source}>
-                    <ExternalLink />
-                    <span className="truncate">{source}</span>
-                  </a>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {(ready || sources.length > 0) && (
+            <DropdownMenu modal={false}>
+              <Tooltip title={t('common.more')} asChild>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-8 text-muted-foreground"
+                    aria-label={`${name} · ${t('common.more')}`}>
+                    <Ellipsis className="size-4" aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+              </Tooltip>
+              <DropdownMenuContent align="end">
+                {ready && (
+                  <DropdownMenuItem onSelect={() => setSettingsOpen(true)}>
+                    <SlidersHorizontal />
+                    {t('common.settings')}
+                  </DropdownMenuItem>
+                )}
+                {sources.length > 0 && (
+                  <>
+                    <DropdownMenuLabel className="font-normal text-muted-foreground text-xs">
+                      {t('settings.dependencies.localModels.sources')}
+                    </DropdownMenuLabel>
+                    {sources.map((repo) => (
+                      <DropdownMenuItem key={repo} asChild>
+                        <a href={`https://huggingface.co/${repo}`} target="_blank" rel="noreferrer" title={repo}>
+                          <ExternalLink />
+                          <span className="truncate">{repo}</span>
+                        </a>
+                      </DropdownMenuItem>
+                    ))}
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {settingsOpen && ready && (
             <LocalModelSettingsDrawer
               modelId={id}
@@ -801,7 +842,7 @@ const MachineButton: FC<{ host: Host; accelerationSupported: boolean }> = ({ hos
  * Language models come first; each remaining capability renders in its own group.
  */
 const LocalModelsSection: FC = () => {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const navigate = useNavigate()
   const displayName = useDisplayName()
   const [agentModel, setAgentModel] = useState<UniqueModelId | null>(null)
@@ -814,6 +855,7 @@ const LocalModelsSection: FC = () => {
   const [query, setQuery] = useState('')
   const [showIncompatible, setShowIncompatible] = useState(false)
   const snapshots = useSharedCacheValue(LOCAL_MODEL_STATUS_CACHE_KEY)
+  const cloudCatalogRevision = useSharedCacheValue(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
   const statusOf = (id: LocalModelBundleId) => snapshots?.[id]?.status ?? 'not_downloaded'
 
   useEffect(() => {
@@ -824,6 +866,13 @@ const LocalModelsSection: FC = () => {
         if (mounted) setAccelerationSupported(supported)
       })
       .catch((error) => logger.warn('Failed to detect local inference hardware acceleration', error as Error))
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let mounted = true
     void ipcApi
       .request('local_model.list')
       .then((result) => {
@@ -840,7 +889,7 @@ const LocalModelsSection: FC = () => {
     return () => {
       mounted = false
     }
-  }, [])
+  }, [cloudCatalogRevision])
 
   const unsupported =
     models.length > 0 && models.every((model) => model.capability !== 'llm' && statusOf(model.id) === 'unsupported')
@@ -851,6 +900,9 @@ const LocalModelsSection: FC = () => {
       const aDownloaded = Number(isDownloaded(a))
       const bDownloaded = Number(isDownloaded(b))
       if (aDownloaded !== bDownloaded) return bDownloaded - aDownloaded
+      const aPriority = a.priority ?? Infinity
+      const bPriority = b.priority ?? Infinity
+      if (aPriority !== bPriority) return aPriority - bPriority
       return (a.weightBytes ?? Infinity) - (b.weightBytes ?? Infinity)
     })
   // Language models come first: they are what most people open this page for.
@@ -858,9 +910,10 @@ const LocalModelsSection: FC = () => {
     available.some((model) => categoryOf(model.capability) === category)
   )
   const activeTab = tab === 'all' || categories.includes(tab) ? tab : 'all'
-  const normalizedQuery = query.trim().toLowerCase()
+  const rawQuery = query.trim().toLowerCase()
+  const normalizedQuery = normalizeSearchText(rawQuery)
   // Vendor-tuned builds stay hidden on unmatched hosts unless downloaded or searched explicitly.
-  const scoped = normalizedQuery
+  const scoped = rawQuery
     ? available
     : available.filter(
         (model) =>
@@ -872,18 +925,25 @@ const LocalModelsSection: FC = () => {
     !isDownloaded(model) &&
     (statusOf(model.id) === 'unsupported' || model.memory?.fit === 'not_recommended')
   const matchesQuery = (model: ListedModel) => {
-    if (!normalizedQuery) return true
-    const card = MODEL_CARDS[model.id]
-    const text = [
-      displayName(model.id),
-      'vendor' in card ? card.vendor : '',
-      'summaryKey' in card ? t(card.summaryKey) : ''
-    ]
-    return text.join(' ').toLowerCase().includes(normalizedQuery)
+    if (!rawQuery) return true
+    const card = builtinCardFor(model.id)
+    const haystack = [
+      model.id,
+      displayName(model.id, model.display),
+      (card && 'vendor' in card ? card.vendor : undefined) ?? model.display?.vendor ?? '',
+      (card && 'quant' in card ? card.quant : undefined) ?? model.display?.quant ?? '',
+      card && 'summaryKey' in card
+        ? t(card.summaryKey)
+        : (resolveLocalizedText(model.display?.summary, i18n?.language ?? 'en-US') ?? '')
+    ].join(' ')
+    return (
+      haystack.toLowerCase().includes(rawQuery) ||
+      (normalizedQuery.length > 0 && normalizeSearchText(haystack).includes(normalizedQuery))
+    )
   }
   const filtered = inTab.filter(matchesQuery)
   // Searching is an explicit ask, so it never hides incompatible models.
-  const hidesIncompatible = !showIncompatible && !normalizedQuery
+  const hidesIncompatible = !showIncompatible && !rawQuery
   const hiddenCount = hidesIncompatible ? filtered.filter(incompatible).length : 0
   const visible = hidesIncompatible ? filtered.filter((model) => !incompatible(model)) : filtered
   const anyIncompatible = filtered.some(incompatible)
@@ -897,7 +957,11 @@ const LocalModelsSection: FC = () => {
         onCreateAgent={(modelId) => {
           // One wizard at a time: a download finishing meanwhile only reports that it is ready.
           if (agentModel) {
-            toast.success(t('settings.dependencies.localModels.toast.readyToUse', { name: displayName(model.id) }))
+            toast.success(
+              t('settings.dependencies.localModels.toast.readyToUse', {
+                name: displayName(model.id, model.display)
+              })
+            )
             return
           }
           agentCreated.current = false
@@ -1074,7 +1138,11 @@ const LocalModelsSection: FC = () => {
             if (!agentCreated.current) {
               const bundle = models.find((model) => localLlmUniqueModelId(model.id) === agentModel)
               if (bundle) {
-                toast.info(t('settings.dependencies.localModels.toast.notCreated', { name: displayName(bundle.id) }))
+                toast.info(
+                  t('settings.dependencies.localModels.toast.notCreated', {
+                    name: displayName(bundle.id, bundle.display)
+                  })
+                )
               }
             }
             setAgentModel(null)

@@ -67,7 +67,8 @@ export class LocalModelStorageService {
   /** The bundle's own root — what removal deletes. Wider than the model directory when
    * a loader dictates a nested layout, so no empty parent chain is left behind. */
   bundleRootDir(bundle: ModelBundle): string {
-    return application.getPath(bundle.installDirKey)
+    const base = application.getPath(bundle.installDirKey)
+    return bundle.rootSubdir ? path.join(base, bundle.rootSubdir) : base
   }
 
   /** Where the bundle's files belong: the directory loaders are pointed at. */
