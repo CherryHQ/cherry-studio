@@ -731,6 +731,26 @@ describe('WorkspaceSelector', () => {
     }
   })
 
+  it('keeps the create project dialog open on overlay click until closed explicitly', async () => {
+    const user = userEvent.setup()
+    renderSelector()
+    openPopover()
+
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await screen.findByRole('dialog')
+
+    const overlay = document.querySelector('[data-slot="dialog-overlay"]')
+    expect(overlay).toBeInTheDocument()
+
+    fireEvent.pointerDown(overlay!)
+    fireEvent.click(overlay!)
+    await user.click(overlay!)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
   it('previews capped affected resource summaries before deleting a workspace', async () => {
     const user = userEvent.setup()
     renderSelector()
