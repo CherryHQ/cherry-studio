@@ -606,8 +606,16 @@ export function listWorkTargets(origin: TrustedTurn) {
   const scope = scheduled ? scheduled.plan.workspaceId : selectedProjectTx(db, origin)
   const project = scope ? readProjectTx(db, scope).scope : undefined
   const asProject = !!pa.getCoordinatorBindingTx(db, origin.sessionId)?.workspaceId
-  const work = works.listCurrent(origin.sessionId, db, scope).flatMap(({ work, status, delivery }) => {
-    if (scheduled && work.sourceId !== origin.sourceRef) return []
+  const parent =
+    asProject && !scheduled
+      ? pa.projectTurnTx(db, origin.sessionId, origin.sourceRef, origin.turnRef)?.parent
+      : undefined
+  const privateSource = scheduled
+    ? { sourceId: origin.sourceRef }
+    : parent && !works.isPublicTx(db, parent)
+      ? { sourceId: parent.sourceId, parentDeliveryId: parent.deliveryId }
+      : undefined
+  const work = works.listCurrent(origin.sessionId, db, scope, privateSource).flatMap(({ work, status, delivery }) => {
     try {
       works.verifyTx(db, work, origin.sessionId, work.sessionId)
     } catch (error) {
@@ -619,7 +627,7 @@ export function listWorkTargets(origin: TrustedTurn) {
     const joint = readJointWorkTx(db, work.deliveryId)
     current.set(ref, work)
     const results =
-      !scheduled &&
+      !privateSource &&
       (assignment ? assignment.outcome === 'success' : status === 'consumed' && delivery?.outcome === 'success')
         ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
             const ref = key('r', work.workRef, work.revision, fileEntryId)
@@ -660,7 +668,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   const projects = new Map(
     (scheduled ? (project ? [project] : []) : pa.listProjects()).map((item) => [item.workspaceId, item])
   )
-  const global = !scheduled && asProject && scope ? pa.getGlobalBindingTx(db) : undefined
+  const global = !privateSource && asProject && scope ? pa.getGlobalBindingTx(db) : undefined
   const previousWork =
     global && scope
       ? works.listCurrent(global.mainSessionId, db, scope).flatMap(({ work }) => {
@@ -693,7 +701,7 @@ export function listWorkTargets(origin: TrustedTurn) {
             pa.readProjectHandoffTx(db, origin.sessionId, origin.sourceRef)?.deliveryId ?? origin.sourceRef
           ).data.parts
         ),
-    requests: (scheduled ? [origin.sourceRef] : (origin.sourceRefs ?? [origin.sourceRef])).map((id) =>
+    requests: (privateSource ? [origin.sourceRef] : (origin.sourceRefs ?? [origin.sourceRef])).map((id) =>
       coordinatorInputRef(origin.sessionId, id)
     ),
     work,
@@ -728,7 +736,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   return {
     visible,
     work: (ref?: string, item?: number) => {
-      if (!scheduled && ref && item && !current.has(ref)) {
+      if (!privateSource && ref && item && !current.has(ref)) {
         const replay = works.findIntentTx(db, origin.sessionId, origin.sourceRef, item)
         if (replay && replay.revision > 1 && key('w', replay.workRef, replay.revision - 1) === ref)
           return { ...replay, revision: replay.revision - 1 }

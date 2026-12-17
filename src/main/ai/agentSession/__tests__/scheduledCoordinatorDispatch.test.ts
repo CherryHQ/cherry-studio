@@ -291,6 +291,7 @@ describe('scheduled coordinator work delivery', () => {
     const head = getAgentSessionHead(db, sessionId)
     const first = await dispatchWork(origin, { message: 'Prepare the report.', item: 1 })
     const second = await dispatchWork(origin, { message: 'Verify risks.', item: 2 })
+    expect(listWorkTargets(origin).referenceFor(first.workRef)).toEqual(expect.any(String))
     const saved = () => agentTaskRunService.getManagedRunTx(db, runId)!
     const due = () => eligibleScheduledRunTx(db, sessionId)
     expect(completeCoordinator(sessionId, origin.turnRef, 'Dispatched')).toBe(true)
@@ -503,6 +504,8 @@ describe('scheduled coordinator work delivery', () => {
     const uploadPart = payload.data.parts?.find((part) => part.type === 'file')
     expect(uploadPart && readCherryMeta(uploadPart)?.fileEntryId).toBe(selected?.id)
     expect(() => pa.assertWorkDeliveryTx(db, child.sessionId, child.deliveryId)).not.toThrow()
+    expect(listWorkTargets(handoff).visible.work.map((w) => w.title)).toEqual(['Verify risks.'])
+    expect(publications.works(workspaceId)).toEqual([])
   })
 
   it('grants unattended approval only to the authorized coordinator call shape', async () => {

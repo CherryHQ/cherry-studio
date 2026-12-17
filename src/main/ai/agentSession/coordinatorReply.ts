@@ -49,6 +49,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
   const global = pa.getGlobalBindingTx(tx)
   const source = pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
   if (!global || !source) return []
+  const sharedChoices = source.mode === 'active' && workService.isPublicTx(tx, source.parent)
   return tx
     .select({ work: works, obligation: assignments })
     .from(assignments)
@@ -69,7 +70,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
     .all()
     .flatMap(({ work, obligation }) => {
       const same = source.parent.deliveryId === work.deliveryId
-      if (source.mode !== 'active' && !same) return []
+      if (!same && (!sharedChoices || !workService.isPublicTx(tx, work))) return []
       if (
         !obligation.outcome &&
         (obligation.needsReview ||

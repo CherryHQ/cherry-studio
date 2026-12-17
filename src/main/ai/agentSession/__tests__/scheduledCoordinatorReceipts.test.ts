@@ -29,7 +29,9 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { finishManagedScheduleTurn, eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
 import { readManagedScheduleTx, requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { reconcileAssignments } from '@main/ai/agentSession/coordinatorAssignmentRecovery'
-import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
+import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
+import { listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { listParentAssignments, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -141,7 +143,7 @@ describe('private schedule coordinator receipts', () => {
       expect(messages.listAcceptedSessionDeliveries(sessionId)).toEqual([])
       expect(getAgentSessionHead(dbh.db, sessionId)).toBe(head)
     }
-    return { sender, remember, receipt, check, verify, replyId, sessionId, scope, inputId, branch }
+    return { owner, sender, remember, receipt, check, verify, replyId, sessionId, scope, inputId, branch }
   }
   function worker() {
     const fixture = seed()
@@ -322,7 +324,7 @@ describe('private schedule coordinator receipts', () => {
       })
       .run()
     const turn = project.receive(start.id)
-    return { f, project, start, turn }
+    return { f, project, start, turn, workspaceId }
   }
   it.each([false, true])(
     'rechecks an open project only while the schedule remains authorized (retired %s)',
@@ -348,6 +350,30 @@ describe('private schedule coordinator receipts', () => {
       }
     }
   )
+  it('keeps the scheduled report and an ordinary report in separate reply choices on one project', async () => {
+    const { f, project, start, turn, workspaceId } = projectStart()
+    const ordinary = f.owner.next('ordinary-input', 'Prepare slides. Check slide numbers.')
+    const item = await coordinateProject(ordinary, {
+      project: workspaceId,
+      message: 'Prepare slides.',
+      acceptance: 'Check slide numbers.'
+    })
+    const scheduledChoices = listWorkTargets(turn).visible.assignments
+    expect(scheduledChoices?.map((row) => row.acceptance)).toEqual(['Review project'])
+    expect(listWorkTargets(turn).visible.previousWork).toBeUndefined()
+    dbh.db.update(rows).set({ status: 'success' }).where(eq(rows.id, turn.turnRef)).run()
+    messages.finalizeSessionDelivery({
+      requestSessionId: project.sessionId,
+      requestMessageId: start.id,
+      assistantMessageId: turn.turnRef,
+      outcome: 'success'
+    })
+    const regular = project.receive(item.deliveryId)
+    expect(listParentAssignments(regular).map((row) => row.acceptance)).toEqual(['Check slide numbers.'])
+    const sent = await replyToParent(regular, { message: 'Slides verified.', final: true, outcome: 'success' })
+    expect(f.receipt(sent.deliveryId)?.deliveryInReplyTo).toBe(item.deliveryId)
+    expect(dbh.db.select().from(assignments).where(eq(assignments.deliveryId, start.id)).get()?.outcome).toBeNull()
+  })
   it('keeps project progress and the single final on the same private turn', async () => {
     const { f, start, turn } = projectStart()
     dbh.db.update(rows).set({ status: 'success' }).where(eq(rows.id, f.replyId)).run()
