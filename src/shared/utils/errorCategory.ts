@@ -402,6 +402,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('connection reset') ||
     msg.includes('err_connection_reset') ||
     msg.includes('err_connection_closed') ||
+    /err_http2_[a-z0-9_]+/.test(msg) ||
     msg.includes('stream interrupted') ||
     msg.includes('stream closed') ||
     msg.includes('stream aborted') ||

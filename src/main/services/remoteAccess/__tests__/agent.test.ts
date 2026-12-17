@@ -56,6 +56,7 @@ import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
@@ -510,7 +511,7 @@ describe('remote agent access', () => {
       jobInputTemplate: { agentId: 'agent-1', prompt, timeoutMinutes, workspace: { type: 'system' } },
       catchUpPolicy: { kind: 'skip-missed' }
     })
-    dbh.db.update(agentSessionTable).set({ taskId: task.id }).where(eq(agentSessionTable.id, sessionId)).run()
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, sessionId))
     const messageId = randomUUID()
     agentSessionMessageService.saveMessage({
       sessionId,
@@ -591,7 +592,12 @@ describe('remote agent access', () => {
       })
     ).toMatchObject({ items: [{ messageId }] })
     expect(await call('agent.sessions.list', { taskId: 'missing' })).toEqual({ items: [], nextCursor: null })
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((item) => item.id)).toEqual([ordinary.id])
+    expect(
+      agentSessionService
+        .listByCursor({})
+        .items.map((item) => item.id)
+        .sort()
+    ).toEqual([ordinary.id, sessionId].sort())
     await expect(call('agent.tasks.list', { statuses: [] })).rejects.toMatchObject({ code: -32602 })
     await expect(call('agent.tasks.get', { taskId: 'missing' })).rejects.toMatchObject({
       data: { reason: 'NOT_FOUND' }
@@ -1624,7 +1630,7 @@ describe('remote agent access', () => {
   })
 
   it('rolls back a created session when its receipt cannot commit', async () => {
-    const before = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
+    const before = agentSessionService.listByCursor({}).items.map((session) => session.id)
     const settle = vi.spyOn(remoteCommandService, 'settle').mockImplementationOnce(() => {
       throw new Error('Disk failure')
     })
@@ -1635,7 +1641,7 @@ describe('remote agent access', () => {
         workspace: { kind: 'system' }
       })
       expect(receipt.status).toBe('interrupted')
-      expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)).toEqual(before)
+      expect(agentSessionService.listByCursor({}).items.map((session) => session.id)).toEqual(before)
     } finally {
       settle.mockRestore()
     }

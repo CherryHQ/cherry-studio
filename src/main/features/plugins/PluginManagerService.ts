@@ -939,11 +939,16 @@ export class PluginManagerService extends BaseService {
   async clearData(pluginId: string, options?: { readonly includeSecrets?: boolean }): Promise<void> {
     await this.getPluginLock(pluginId).runExclusive(async () => {
       const registry = application.get('PluginRegistryService')
-      if (findBuiltin(pluginId)) {
+      const builtin = findBuiltin(pluginId)
+      if (builtin) {
         try {
           await registry.clearPluginData(pluginId, options)
         } finally {
-          if (isBuiltinEnabled(pluginId)) await registry.activatePlugin(pluginId)
+          try {
+            if (isBuiltinEnabled(pluginId)) await registry.activatePlugin(pluginId)
+          } finally {
+            this.broadcastStateChanged(builtinSummary(builtin))
+          }
         }
         return
       }

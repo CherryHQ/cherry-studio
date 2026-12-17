@@ -9,6 +9,16 @@
       "types": "./src/shared/index.ts",
       "default": "./src/shared/index.ts"
     },
+    "./api": {
+      "types": "./src/api/index.ts",
+      "default": "./src/api/index.ts"
+    },
+    "./host": {
+      "cherry-host": {
+        "types": "./src/host/index.ts",
+        "default": "./src/host/index.ts"
+      }
+    },
     "./server": {
       "types": "./src/server/index.ts",
       "default": "./src/server/index.ts"
@@ -40,8 +50,9 @@
   "devDependencies": {
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
+    "@typescript/native": "npm:typescript@7.1.1-rc",
     "react": "^19.3.1",
-    "typescript": "5.9.3",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2"
   },
   "peerDependencies": {

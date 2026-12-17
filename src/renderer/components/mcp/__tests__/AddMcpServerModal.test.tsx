@@ -248,6 +248,25 @@ describe('AddMcpServerModal', () => {
     ])
   })
 
+  it('shows both working directories before declining trust for identical relative commands', async () => {
+    mocks.confirm.mockResolvedValue(false)
+    const server = { name: 'MCV-81a0b8-review', type: 'stdio', command: 'node', args: ['server.mjs'] }
+    await importJson({
+      mcpServers: {
+        one: { ...server, cwd: '/tmp/mcv-project-one' },
+        two: { ...server, cwd: '/tmp/mcv-project-two' }
+      }
+    })
+
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+    render(mocks.confirm.mock.calls[0][0].content)
+    expect(screen.getAllByText('node server.mjs')).toHaveLength(2)
+    expect(screen.getByText('/tmp/mcv-project-one')).toBeVisible()
+    expect(screen.getByText('/tmp/mcv-project-two')).toBeVisible()
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalled()
+  })
+
   it('trusts and enables imported servers only after explicit trust confirmation', async () => {
     await importJson(twoServerConfig)
 

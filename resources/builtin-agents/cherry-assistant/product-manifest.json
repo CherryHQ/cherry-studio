@@ -94,6 +94,7 @@
       "/settings/file-processing",
       "/settings/gen-ui",
       "/settings/general",
+      "/settings/labs",
       "/settings/local-agents",
       "/settings/local-models",
       "/settings/mcp",
@@ -988,7 +989,7 @@
     }
   ],
   "providers": {
-    "version": "aea239db30645ec7",
+    "version": "4a5c189a267b8c77",
     "count": 70,
     "entries": [
       {
