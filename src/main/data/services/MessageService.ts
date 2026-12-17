@@ -20,6 +20,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
 import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
@@ -268,8 +269,12 @@ function extractChatMessageFileRefs(
   for (const part of data?.parts ?? []) {
     if (part.type === 'file') {
       add(readCherryMeta(part)?.fileEntryId, 'attachment')
-    } else if (isToolUIPart(part) && part.state === 'output-available' && isPersistedToolOutput(part.output)) {
-      for (const blob of blobRefsOf(part.output.$persistedToolOutput)) add(blob.fileEntryId, 'tool_output')
+    } else if (isToolUIPart(part) && part.state === 'output-available') {
+      if (isPersistedToolOutput(part.output)) {
+        for (const blob of blobRefsOf(part.output.$persistedToolOutput)) add(blob.fileEntryId, 'tool_output')
+      } else {
+        for (const fileEntryId of collectToolOutputMediaRefIds(part.output)) add(fileEntryId, 'tool_output')
+      }
     }
   }
   add(snapshot?.avatarFileId, 'author_avatar')

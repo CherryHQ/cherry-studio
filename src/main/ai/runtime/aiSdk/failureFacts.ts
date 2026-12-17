@@ -45,7 +45,7 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
     if (isCancellation(current)) return undefined
     if (current instanceof MissingFinishReasonError || isMissingFinishReason(current)) return 'interrupted'
     const code = 'code' in current && typeof current.code === 'string' ? current.code : undefined
-    const chromiumCode = /^net::(ERR_[A-Z_]+)$/.exec(current.message)?.[1]
+    const chromiumCode = /^net::(ERR_[A-Z0-9_]+)$/.exec(current.message)?.[1]
     switch (code ?? chromiumCode) {
       case 'ERR_INTERNET_DISCONNECTED':
       case 'ERR_NETWORK_IO_SUSPENDED':
@@ -55,6 +55,11 @@ export function recoverableModelTransportFailure(error: unknown): RecoverableMod
       case 'ERR_CONNECTION_RESET':
       case 'ERR_CONNECTION_CLOSED':
       case 'ERR_CONNECTION_ABORTED':
+      case 'ERR_HTTP2_PROTOCOL_ERROR':
+      case 'ERR_HTTP2_PING_FAILED':
+      case 'ERR_HTTP2_SERVER_REFUSED_STREAM':
+      case 'ERR_INCOMPLETE_CHUNKED_ENCODING':
+      case 'ERR_EMPTY_RESPONSE':
       case 'ECONNRESET':
       case 'ECONNABORTED':
       case 'UND_ERR_SOCKET':
