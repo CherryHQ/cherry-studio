@@ -26,6 +26,7 @@ const {
   mockUpdateJobScheduleTx,
   mockSyncJobScheduleTimerById,
   mockAssertAgentStorageDirectory,
+  mockDiscardRunSession,
   captured
 } = vi.hoisted(() => {
   const captured: { listeners: Array<Record<string, (arg?: unknown) => void>> } = { listeners: [] }
@@ -38,6 +39,7 @@ const {
       return { mode: 'started' as const }
     }),
     mockOpenRunSession: vi.fn(),
+    mockDiscardRunSession: vi.fn(),
     mockAcceptDelivery: vi.fn(),
     mockAcceptWithNewSession: vi.fn(),
     mockUpdateJobScheduleTx: vi.fn(),
@@ -54,7 +56,7 @@ vi.mock('@application', async () => {
     // streaming path (post heartbeat-skip) reads both, so wire minimal stubs here.
     ChannelManager: { getAdapter: mockGetAdapter },
     AiStreamManager: { abort: mockAbort, removeListener: mockRemoveListener },
-    AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock },
+    AgentJobsService: { syncHeartbeat: syncHeartbeatScheduleMock, discardRunSession: mockDiscardRunSession },
     AgentSessionDeliveryService: { accept: mockAcceptDelivery, acceptWithNewSession: mockAcceptWithNewSession },
     // An untrusted agent directory pauses its heartbeat schedule.
     JobManager: {
@@ -465,6 +467,16 @@ describe('runAgentTask', () => {
       expect(mockAbort).not.toHaveBeenCalled()
     })
 
+    // Catches a run replayed after a crash that leaves its first session for no sweep to find.
+    it('discards the session a replayed run replaces', async () => {
+      vi.mocked(agentTaskRunService.recordRunSessionTx).mockReturnValueOnce('first-attempt')
+      mockOpenRunSession.mockResolvedValueOnce({ session: makeSession('/ws/a'), context: null })
+
+      await runToCompletion({})
+
+      expect(mockDiscardRunSession).toHaveBeenCalledWith('first-attempt')
+    })
+
     // Catches a session opened for a run cancelled meanwhile that never reaches its audit row, so retention misses it.
     it('links but does not start a run cancelled while its session opens', async () => {
       const controller = new AbortController()
@@ -665,6 +677,22 @@ describe('runAgentTask', () => {
       })
       expect(agentTaskRunService.recordReportOutcomeTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'undelivered')
       expect(agentTaskRunService.notifyRunChange).toHaveBeenCalledWith('s1', 'j1', 'projection')
+    })
+
+    // Catches delivery failure + audit write failure leaving report='none' in job output so retention would drop the session.
+    it('flags reportUndelivered on the job output even if the inline undelivered audit write fails', async () => {
+      mockAcceptDelivery.mockImplementationOnce(() => {
+        throw new Error('Target Session not found')
+      })
+      vi.mocked(agentTaskRunService.recordReportOutcomeTx).mockImplementationOnce(() => {
+        throw new Error('SQLITE_BUSY')
+      })
+
+      await expect(completeRun(result('PR #12 needs your review.'), 'bound-1')).resolves.toMatchObject({
+        kind: 'executed',
+        summary: 'Checked 3 PRs.',
+        reportUndelivered: true
+      })
     })
   })
 

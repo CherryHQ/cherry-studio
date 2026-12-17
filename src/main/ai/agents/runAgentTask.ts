@@ -76,6 +76,8 @@ export type AgentTaskOutput =
       result: string
       /** The run's summary for the user; null without a valid result. */
       summary: string | null
+      /** Set when a run produced a report whose delivery acceptance failed, so settlement still marks it undelivered. */
+      reportUndelivered?: true
     }
   | {
       kind: 'skipped'
@@ -352,25 +354,28 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   }
 
   const result = readTaskRunResult(replyParts)
+  let reportUndelivered = false
   if (result.report && scheduleId && !isHeartbeat) {
-    deliverReport({
-      agentId,
-      runSession: session,
-      boundSessionId,
-      taskName: taskName ?? 'Scheduled task',
-      report: result.report,
-      scheduledRun: {
-        taskId: scheduleId,
-        ...(taskName ? { taskName } : {}),
-        runId: ctx.jobId,
-        firedAt: new Date(jobSnapshot?.scheduledAt ?? startTimeMs).toISOString()
-      }
-    })
+    reportUndelivered =
+      deliverReport({
+        agentId,
+        runSession: session,
+        boundSessionId,
+        taskName: taskName ?? 'Scheduled task',
+        report: result.report,
+        scheduledRun: {
+          taskId: scheduleId,
+          ...(taskName ? { taskName } : {}),
+          runId: ctx.jobId,
+          firedAt: new Date(jobSnapshot?.scheduledAt ?? startTimeMs).toISOString()
+        }
+      }) === 'undelivered'
   }
   return {
     kind: 'executed',
     result: (result.summary ?? result.report ?? '').slice(0, 200) || 'Completed',
-    summary: result.summary
+    summary: result.summary,
+    ...(reportUndelivered ? { reportUndelivered: true as const } : {})
   }
 }
 
@@ -385,7 +390,7 @@ function deliverReport(params: {
   taskName: string
   report: string
   scheduledRun: AgentSessionScheduledRun
-}): void {
+}): 'delivered' | 'undelivered' {
   const { agentId, runSession, boundSessionId, report, scheduledRun } = params
   const delivery = application.get('AgentSessionDeliveryService')
   const part = createScheduledRunReportPart({ ...scheduledRun, report: report.trim() })
@@ -399,7 +404,7 @@ function deliverReport(params: {
         replyPolicy: 'none',
         scheduledRun
       })
-      return
+      return 'delivered'
     }
     delivery.acceptWithNewSession({
       senderAgentId: agentId,
@@ -411,6 +416,7 @@ function deliverReport(params: {
       replyPolicy: 'none',
       scheduledRun
     })
+    return 'delivered'
   } catch (error) {
     logger.warn('Failed to deliver the task run report', {
       taskId: scheduledRun.taskId,
@@ -426,6 +432,7 @@ function deliverReport(params: {
     } catch (auditError) {
       logger.warn('Failed to record the undelivered task run report', { runId: scheduledRun.runId, error: auditError })
     }
+    return 'undelivered'
   }
 }
 
@@ -438,9 +445,11 @@ function formatFireTime(iso: string): string {
 /** Best effort: the settled outcome links the session and its context again from job metadata. */
 function recordRunSession(jobId: string, sessionId: string, context: AgentTaskRunContext | null): void {
   try {
-    application
+    const replaced = application
       .get('DbService')
       .withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId, context))
+    // A run replayed after a crash replaces its first session, which nothing else would find again.
+    if (replaced) application.get('AgentJobsService').discardRunSession(replaced)
   } catch (error) {
     logger.warn('Failed to link the task run to its session', { jobId, sessionId, error })
   }
