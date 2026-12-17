@@ -70,7 +70,7 @@ export const isPlatformSupported = (
   return rule.supportedPlatforms.includes(platform)
 }
 
-const isScopeSupported = (rule: RegisteredKeybindingRule, scope?: CommandScope): boolean => {
+const isScopeSupported = (rule: Pick<RegisteredKeybindingRule, 'scope'>, scope?: CommandScope): boolean => {
   if (!scope) {
     return true
   }
@@ -97,7 +97,7 @@ const platformsOverlap = (
 
 // Keypad Enter and main Return are one trigger: a binding recorded from either
 // key must fire commands bound to the other spelling.
-const shortcutBindingMatches = (left: ShortcutBinding, right: ShortcutBinding): boolean => {
+export const shortcutBindingMatches = (left: ShortcutBinding, right: ShortcutBinding): boolean => {
   if (left.length !== right.length) {
     return false
   }
@@ -209,10 +209,14 @@ export const resolveCommandShortcutPreference = (
   platform?: SupportedPlatform
 ): ResolvedCommandShortcutPreference | undefined => {
   const rule = findKeybindingRule(command)
-  if (!rule) {
-    return undefined
-  }
+  return rule && resolveRulePreference(rule, preference, platform)
+}
 
+const resolveRulePreference = (
+  rule: RegisteredKeybindingRule,
+  preference?: PreferenceShortcutType | null,
+  platform?: SupportedPlatform
+): ResolvedCommandShortcutPreference => {
   const fallback = getDefaultShortcutPreferenceForRule(rule, platform)
 
   return {
@@ -232,11 +236,7 @@ export const resolveCommandKeybinding = ({
     return undefined
   }
 
-  const shortcutPreference = resolveCommandShortcutPreference(command, preference, platform)
-  if (!shortcutPreference) {
-    return undefined
-  }
-
+  const shortcutPreference = resolveRulePreference(rule, preference, platform)
   return {
     command,
     binding: shortcutPreference.binding,
@@ -258,63 +258,61 @@ const yieldsSharedDefaultTo = (
   shortcutBindingMatches(binding, getDefaultShortcutPreferenceForRule(rule, platform).binding) &&
   shortcutBindingMatches(binding, getDefaultShortcutPreferenceForRule(target, platform).binding)
 
-export const resolveCommandByKeybinding = ({
-  binding,
-  preferences,
-  context,
-  platform,
-  scope,
-  canExecuteCommand
-}: ResolveCommandByKeybindingOptions): CommandId | undefined => {
-  if (!binding.length) {
-    return undefined
+export type KeybindingCandidate =
+  | RegisteredKeybindingRule<CommandId>
+  | (Pick<RegisteredKeybindingRule, 'command' | 'when'> & { scope: 'renderer'; binding: ShortcutBinding })
+
+/** Registration order breaks ties except declared shared defaults. Check triggers before handlers. */
+export function resolveKeybinding<Rule extends KeybindingCandidate, T>(
+  rules: Iterable<Rule>,
+  { binding, preferences, context, platform, scope }: Omit<ResolveCommandByKeybindingOptions, 'canExecuteCommand'>,
+  select: (rule: Rule) => T | undefined
+): T | undefined {
+  if (!binding.length) return undefined
+  const matchTrigger = (rule: Rule): KeybindingTriggerSource | undefined => {
+    if (!isScopeSupported(rule, scope)) return undefined
+    if ('preferenceKey' in rule && !isPlatformSupported(rule, platform)) return undefined
+    const resolved =
+      'preferenceKey' in rule
+        ? resolveRulePreference(rule, preferences?.[rule.command], platform)
+        : { binding: rule.binding, enabled: true }
+    if (!resolved.enabled || !resolved.binding.length) return undefined
+    const primary = shortcutBindingMatches(binding, resolved.binding)
+    const additional = 'additionalBindings' in rule ? rule.additionalBindings : undefined
+    if (!primary && !additional?.some((other) => shortcutBindingMatches(binding, other))) return undefined
+    if (!evaluateContextExpr(rule.when, context)) return undefined
+    return primary ? 'primary' : 'additional'
   }
 
-  const resolveCandidate = (rule: RegisteredKeybindingRule<CommandId>) => {
-    if (!isScopeSupported(rule, scope)) {
-      return undefined
-    }
-    if (!isPlatformSupported(rule, platform) || !evaluateContextExpr(rule.when, context)) {
-      return undefined
-    }
-    if (canExecuteCommand && !canExecuteCommand(rule.command)) {
-      return undefined
-    }
+  const candidates: readonly Rule[] = Array.isArray(rules) ? rules : Array.from(rules)
+  for (const [index, rule] of candidates.entries()) {
+    const trigger = matchTrigger(rule)
+    if (!trigger) continue
+    const match = select(rule)
+    if (match === undefined) continue
 
-    const resolved = resolveCommandKeybinding({
-      command: rule.command,
-      preference: preferences?.[rule.command],
-      context,
-      platform
-    })
-    if (!resolved?.enabled || !resolved.binding.length) {
-      return undefined
+    if (trigger === 'primary' && 'preferenceKey' in rule && rule.yieldSharedDefaultTo) {
+      const preferred = candidates.find(
+        (candidate, otherIndex) =>
+          otherIndex > index &&
+          'preferenceKey' in candidate &&
+          yieldsSharedDefaultTo(rule, candidate, binding, platform) &&
+          matchTrigger(candidate) === 'primary'
+      )
+      if (preferred) {
+        const preferredMatch = select(preferred)
+        if (preferredMatch !== undefined) return preferredMatch
+      }
     }
-
-    const triggerBindings = [resolved.binding, ...resolved.additionalBindings]
-    return triggerBindings.some((triggerBinding) => shortcutBindingMatches(binding, triggerBinding))
-      ? resolved
-      : undefined
+    return match
   }
-
-  for (const rule of REGISTERED_KEYBINDINGS) {
-    const resolved = resolveCandidate(rule)
-    if (!resolved) continue
-
-    const target = rule.yieldSharedDefaultTo ? findKeybindingRule(rule.yieldSharedDefaultTo) : undefined
-    if (
-      target &&
-      shortcutBindingMatches(binding, resolved.binding) &&
-      yieldsSharedDefaultTo(rule, target, binding, platform)
-    ) {
-      const preferred = resolveCandidate(target)
-      if (preferred && shortcutBindingMatches(binding, preferred.binding)) return preferred.command
-    }
-    return resolved.command
-  }
-
   return undefined
 }
+
+export const resolveCommandByKeybinding = (options: ResolveCommandByKeybindingOptions): CommandId | undefined =>
+  resolveKeybinding(REGISTERED_KEYBINDINGS, options, ({ command }) =>
+    options.canExecuteCommand?.(command) === false ? undefined : command
+  )
 
 export const findKeybindingConflicts = ({
   command,

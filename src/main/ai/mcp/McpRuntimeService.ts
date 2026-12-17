@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { lstatSync } from 'node:fs'
 
 import {
   InsufficientScopeError,
@@ -27,7 +28,7 @@ import { v4 as uuidv4 } from 'uuid'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { mcpServerService } from '@data/services/McpServerService'
+import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
 import { logAiFailure } from '@main/ai/errorReporting'
 import { createBuiltinMcpEndpoint, resolveBuiltinExternalMcpServer } from '@main/ai/mcp/servers/factory'
@@ -272,7 +273,7 @@ export class McpRuntimeService extends BaseService {
   private pendingConnections = new Map<string, Promise<McpConnection>>()
   private pendingAuthorizations = new Map<string, Promise<void>>()
   private pendingConnectionControllers = new Map<string, AbortController>()
-  private pendingConnectionClosures = new Map<string, Promise<void>>()
+  private pendingConnectionClosures = new Map<string, { closing: Promise<void> } | { failed: McpConnection }>()
   // Removal waits for initialization cleanup, but must not wait out a liveness probe.
   private pendingProbes = new Map<string, Promise<McpConnection | undefined>>()
   // Keyed by server key, so a config change starts fresh; restart/stop/remove clear it.
@@ -314,7 +315,9 @@ export class McpRuntimeService extends BaseService {
   protected async onInit(): Promise<void> {
     this.stopping = false
     this.registerDisposable(
-      mcpServerService.onChanged((serverId) => {
+      mcpServerService.onChanged(({ serverId, kind }) => {
+        // Projection changes are awaited by the plugin transaction owner. Removal already closes the connection.
+        if (kind === 'projected' || this.removedServerIds.has(serverId)) return
         const server = mcpServerService.findByIdOrName(serverId)
         const currentKey = server ? this.getServerKey(server) : undefined
         const keys = [
@@ -363,6 +366,25 @@ export class McpRuntimeService extends BaseService {
 
   private getServerById(serverId: string): McpServer {
     return mcpServerService.getById(serverId)
+  }
+
+  public getEffectivePackageLaunchConfig(
+    serverId: string
+  ): { command: string; args: string[]; env: Record<string, string> } | null {
+    let server: McpServer
+    try {
+      server = this.getServerById(serverId)
+    } catch {
+      return null
+    }
+    if (!server.dxtPath || mcpTransportKind(server) !== 'stdio') return null
+    const resolved = mcpPackageService.getResolvedMcpConfig(server.dxtPath)
+    if (!resolved) return null
+    return {
+      command: resolved.command,
+      args: resolved.args,
+      env: { ...server.env, ...resolved.env }
+    }
   }
 
   private supportsOAuth(server: McpServer): boolean {
@@ -663,7 +685,8 @@ export class McpRuntimeService extends BaseService {
     signal?.throwIfAborted()
     if (this.stopping || this.isStopped || this.isDestroyed) throw new Error('MCP runtime is stopping')
     if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
-    if (!server.isActive) {
+    // A tool call may still hold the server snapshot from before its package was disabled.
+    if (!server.isActive || (server.sourcePluginId && !this.getServerById(server.id).isActive)) {
       this.setServerStatus(server.id, 'disabled')
       throw new McpConfigurationError(`MCP server ${server.name} is disabled`)
     }
@@ -679,9 +702,8 @@ export class McpRuntimeService extends BaseService {
       if (reused) return reused
     }
 
-    const closing = this.pendingConnectionClosures.get(serverKey)
-    if (closing) {
-      await waitForConnection(closing, signal)
+    if (this.pendingConnectionClosures.has(serverKey)) {
+      await waitForConnection(this.closeConnection(serverKey), signal)
       return this.getOrCreateConnection(server, requestContext, signal)
     }
 
@@ -690,6 +712,14 @@ export class McpRuntimeService extends BaseService {
     if (this.removedServerIds.has(server.id)) throw new Error(`MCP server ${server.name} has been removed`)
     const pendingAfterProbe = this.pendingConnections.get(serverKey)
     if (pendingAfterProbe) return waitForConnection(pendingAfterProbe, signal)
+    // Prewarm can precede plugin recovery. A launch could recreate the directory awaiting restore.
+    if (
+      server.sourcePluginId &&
+      mcpTransportKind(server) === 'stdio' &&
+      lstatSync(application.getPath('feature.plugins.uninstalls', server.sourcePluginId), { throwIfNoEntry: false })
+    ) {
+      throw new McpConfigurationError(`MCP server ${server.name} is awaiting plugin uninstall recovery`)
+    }
     const interactive = canAuthorizeInteractively(requestContext)
     const failure = this.connectFailures.get(serverKey)
     // A background attempt cannot open the browser, so it must not block a caller that can sign in.
@@ -1976,20 +2006,23 @@ export class McpRuntimeService extends BaseService {
 
   private async closeConnection(serverKey: string, expected?: McpConnection): Promise<void> {
     const pending = this.pendingConnectionClosures.get(serverKey)
-    if (pending) return pending
-    const connection = this.connections.get(serverKey)
+    if (pending && 'closing' in pending) return pending.closing
+    const connection = pending?.failed ?? this.connections.get(serverKey)
     if (!connection || (expected && connection !== expected)) return
     this.connections.delete(serverKey)
     this.connectionGenerations.delete(serverKey)
-    const closing = Promise.resolve()
-      .then(async () => {
+    const closing = Promise.resolve().then(async () => {
+      try {
         await connection.close()
-        this.serverLogs.remove(serverKey)
-      })
-      .finally(() => {
-        if (this.pendingConnectionClosures.get(serverKey) === closing) this.pendingConnectionClosures.delete(serverKey)
-      })
-    this.pendingConnectionClosures.set(serverKey, closing)
+      } catch (error) {
+        // Keep the detached transport available only to a later shutdown attempt.
+        this.pendingConnectionClosures.set(serverKey, { failed: connection })
+        throw error
+      }
+      this.pendingConnectionClosures.delete(serverKey)
+      this.serverLogs.remove(serverKey)
+    })
+    this.pendingConnectionClosures.set(serverKey, { closing })
     return closing
   }
 
@@ -2033,11 +2066,82 @@ export class McpRuntimeService extends BaseService {
     )
   }
 
+  public async reconcilePluginServers(pluginId: string, changes?: PluginMcpChanges): Promise<void> {
+    const servers = changes
+      ? [...changes.createdIds, ...changes.updatedIds].map((id) => this.getServerById(id))
+      : mcpServerService.listBySourcePluginId(pluginId)
+    mcpServerService.notifyAvailabilityChanged(
+      servers.map((server) => server.id),
+      'projected'
+    )
+    const updated = new Set(changes?.updatedIds)
+    const pending: Promise<void>[] = []
+    for (const server of servers) {
+      if (!server.isActive) {
+        pending.push(this.stopInactiveServer(server.id))
+        continue
+      }
+      // Package files may change even when the launch command and connection key stay the same.
+      const refresh = updated.has(server.id)
+        ? this.restartServer(server.id, null)
+        : application.get('McpCatalogService').refreshTools(server.id)
+      void refresh.catch((error) => {
+        logger.warn('Failed to refresh plugin MCP server', { pluginId, serverId: server.id, error })
+      })
+    }
+    for (const { server, affectedAgentIds } of changes?.removed ?? []) {
+      pending.push(
+        this.cleanupRemovedServer(server).catch((error) => {
+          logger.warn('Failed to clean up removed plugin MCP server', { pluginId, serverId: server.id, error })
+        })
+      )
+      mcpServerService.notifyDeleted(server.id, affectedAgentIds)
+    }
+    await Promise.all(pending)
+  }
+
+  public async stopPluginStdioServers(pluginId: string): Promise<(string | undefined)[]> {
+    const servers = mcpServerService.listBySourcePluginId(pluginId).filter((server) => server.type === 'stdio')
+    await Promise.allSettled(servers.map((server) => this.stopServer(server.id)))
+    return servers.map((server) => server.cwd)
+  }
+
+  private async stopInactiveServer(serverId: string): Promise<void> {
+    try {
+      await this.stopServer(serverId)
+    } catch (error) {
+      if (this.getServerById(serverId).isActive) return
+      logger.warn('Retrying inactive MCP server shutdown', { serverId, error })
+      await this.stopServer(serverId).catch((retryError) =>
+        logger.warn('Failed to stop inactive MCP server', { serverId, error: retryError })
+      )
+    }
+  }
+
+  public async removePluginServers(pluginId: string, commit: () => Promise<PluginMcpChanges>): Promise<void> {
+    const servers = mcpServerService.listBySourcePluginId(pluginId)
+    // Fence reconnection until all transports have closed and the installation transaction has committed.
+    for (const server of servers) this.removedServerIds.add(server.id)
+    let changes: PluginMcpChanges
+    try {
+      for (const server of servers) application.get('McpCatalogService').clearSharedToolsCache(server.id)
+      for (const server of servers) await this.closeConnectionsForServer(server.id)
+      changes = await commit()
+    } catch (error) {
+      for (const server of servers) this.removedServerIds.delete(server.id)
+      await this.reconcilePluginServers(pluginId).catch((restoreError) => {
+        logger.warn('Failed to restore MCP availability after uninstall rollback', { pluginId, error: restoreError })
+      })
+      throw error
+    }
+    await this.reconcilePluginServers(pluginId, changes)
+  }
+
   public async stopServer(serverId: string): Promise<void> {
     const server = this.getServerById(serverId)
     this.deleteScopeChallengesForServer(server.id)
-    await this.closeConnectionsForServer(server.id)
     application.get('McpCatalogService').clearSharedToolsCache(server.id)
+    await this.closeConnectionsForServer(server.id)
     this.setServerStatus(server.id, 'disabled')
   }
 
@@ -2076,9 +2180,9 @@ export class McpRuntimeService extends BaseService {
     }
   }
 
-  public async removeServer(serverId: string, options?: { readonly allowPluginManaged?: boolean }): Promise<void> {
+  public async removeServer(serverId: string): Promise<void> {
     const server = this.getServerById(serverId)
-    if (server.sourcePluginId && !options?.allowPluginManaged) {
+    if (server.sourcePluginId) {
       throw new IpcError(
         IpcErrorCode.VALIDATION_FAILED,
         `MCP server "${server.name}" is managed by plugin "${server.sourcePluginId}" and must be removed by uninstalling the plugin`
@@ -2087,7 +2191,7 @@ export class McpRuntimeService extends BaseService {
 
     const inFlight = this.pendingRemovals.get(serverId)
     if (inFlight) return inFlight
-    const removal = this.doRemoveServer(serverId, options).finally(() => this.pendingRemovals.delete(serverId))
+    const removal = this.doRemoveServer(server).finally(() => this.pendingRemovals.delete(serverId))
     this.pendingRemovals.set(serverId, removal)
     return removal
   }
@@ -2109,23 +2213,18 @@ export class McpRuntimeService extends BaseService {
    * database row has already been deleted inside an enclosing transaction.
    */
   public async cleanupRemovedServer(server: McpServer): Promise<void> {
+    const alreadyClosed = this.removedServerIds.has(server.id)
     this.removedServerIds.add(server.id)
     try {
-      await this.closeConnectionsForServer(server.id)
+      if (!alreadyClosed) await this.closeConnectionsForServer(server.id)
     } finally {
       await this.cleanupPostRemovalCaches(server, true)
+      await this.cleanupServerExternalState(server)
     }
-    await this.cleanupServerExternalState(server)
   }
 
-  private async doRemoveServer(serverId: string, options?: { readonly allowPluginManaged?: boolean }): Promise<void> {
-    const server = this.getServerById(serverId)
-    if (server.sourcePluginId && !options?.allowPluginManaged) {
-      throw new IpcError(
-        IpcErrorCode.VALIDATION_FAILED,
-        `MCP server "${server.name}" is managed by plugin "${server.sourcePluginId}" and must be removed by uninstalling the plugin`
-      )
-    }
+  private async doRemoveServer(server: McpServer): Promise<void> {
+    const serverId = server.id
     this.removedServerIds.add(serverId)
     let rowDeleted = false
     try {

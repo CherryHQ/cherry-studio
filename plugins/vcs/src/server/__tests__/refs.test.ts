@@ -45,6 +45,29 @@ const git = createGit({
   findExecutable: async (name) => (name === 'git' ? gitPath : null)
 })
 
+it('keeps concurrent Git discovery independent when the first caller cancels', async () => {
+  const first = new AbortController()
+  const ready = Promise.withResolvers<void>()
+  const cold = createGit({
+    shellEnv: async () => cleanShellEnv,
+    findExecutable: async (_name, signal) => {
+      await ready.promise
+      signal?.throwIfAborted()
+      return gitPath
+    }
+  })
+  const cwd = cleanXdgConfigHome
+  const cancelled = cold.run(['--version'], { cwd, signal: first.signal })
+  const other = cold.run(['--version'], { cwd, signal: new AbortController().signal })
+  await Promise.resolve()
+  first.abort()
+  ready.resolve()
+  await Promise.all([
+    expect(cancelled).rejects.toMatchObject({ name: 'AbortError' }),
+    expect(other).resolves.toContain('git version')
+  ])
+})
+
 describe('listGitRefs and getWorkspaceCurrentBranch', () => {
   let tmp: string
   let repo: string

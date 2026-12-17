@@ -189,11 +189,7 @@ export const AgentWorkbenchToolbar = memo(function AgentWorkbenchToolbar({
       role="toolbar"
       aria-label={t('agent.workbench.toolbar_label')}
       data-testid="agent-workbench-toolbar"
-      className={cn(
-        'mt-2 flex h-8.5 shrink-0 self-start items-center gap-0.5 rounded-xl [corner-shape:superellipse(1.35)] border border-border/60 bg-card/80 p-[3px] backdrop-blur-md transition-colors',
-        'hover:border-border-strong/60 hover:bg-card/95 has-[:focus-visible]:border-border-strong/60 has-[:focus-visible]:bg-card/95',
-        '[-webkit-app-region:no-drag]'
-      )}>
+      className="agent-toolbar-group gap-0.5 px-0.5 [-webkit-app-region:no-drag]">
       {overflowPins.length > 0 && (
         <DropdownMenu>
           <Tooltip content={t('agent.workbench.more_pinned_tools')} placement="bottom" delay={600} asChild>

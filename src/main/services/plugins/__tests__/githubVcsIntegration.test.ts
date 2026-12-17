@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   type CallContext,
-  PluginRpcRouterRegistry,
+  invokePluginRpc,
+  type AnyRouter,
   type ProviderToken,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
@@ -179,7 +180,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
     )
     const providers = new Map<string, unknown[]>()
-    const routers = new PluginRpcRouterRegistry()
+    const routers = new Map<string, AnyRouter>()
     const noopDispose = { dispose: () => {}, [Symbol.dispose]: () => {} }
 
     const makeCtx = (pluginId: string): ServerPluginContext => ({
@@ -222,7 +223,10 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       },
       events: { emit: () => {} },
       hooks: { tap: () => noopDispose },
-      registerRpcRouter: (router) => routers.register(pluginId, 1, router),
+      registerRpcRouter: (router) => {
+        routers.set(pluginId, router)
+        return noopDispose
+      },
       registerProvider: <TProvider>(token: ProviderToken<TProvider>, instance: TProvider) => {
         const list = providers.get(token.id) ?? []
         list.push(instance)
@@ -245,7 +249,9 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
           generation: 1,
           signal: new AbortController().signal
         }
-        return routers.invoke(pluginId, methodPath, input, context)
+        const router = routers.get(pluginId)
+        if (!router) throw new Error(`Missing RPC router for ${pluginId}`)
+        return invokePluginRpc(router, methodPath, input, context)
       }
     }
   }

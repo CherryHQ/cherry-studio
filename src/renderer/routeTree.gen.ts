@@ -90,6 +90,7 @@ import { Route as AppMarketplacePluginsIndexRouteImport } from './routes/app/mar
 import { Route as AppMarketplacePluginsPluginIdRouteImport } from './routes/app/marketplace/plugins.$pluginId'
 import { Route as AppMarketplaceSkillsIndexRouteImport } from './routes/app/marketplace/skills.index'
 import { Route as AppMarketplaceSkillsSkillIdRouteImport } from './routes/app/marketplace/skills.$skillId'
+import { Route as AppPluginsPluginIdPageIdRouteImport } from './routes/app/plugins.$pluginId.$pageId'
 import { Route as SettingsMcpSettingsServerIdRouteImport } from './routes/settings/mcp/settings.$serverId'
 
 const AppRoute = AppRouteImport.update({
@@ -506,6 +507,12 @@ const AppMarketplaceSkillsSkillIdRoute =
     path: '/skills/$skillId',
     getParentRoute: () => AppMarketplaceRoute,
   } as any)
+const AppPluginsPluginIdPageIdRoute =
+  AppPluginsPluginIdPageIdRouteImport.update({
+    id: '/plugins/$pluginId/$pageId',
+    path: '/plugins/$pluginId/$pageId',
+    getParentRoute: () => AppRoute,
+  } as any)
 const SettingsMcpSettingsServerIdRoute =
   SettingsMcpSettingsServerIdRouteImport.update({
     id: '/settings/$serverId',
@@ -592,6 +599,7 @@ export interface FileRoutesByFullPath {
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
   '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp/': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins/': typeof AppMarketplacePluginsIndexRoute
@@ -670,6 +678,7 @@ export interface FileRoutesByTo {
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
   '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins': typeof AppMarketplacePluginsIndexRoute
@@ -755,6 +764,7 @@ export interface FileRoutesById {
   '/app/marketplace/mcp/$serverId': typeof AppMarketplaceMcpServerIdRoute
   '/app/marketplace/plugins/$pluginId': typeof AppMarketplacePluginsPluginIdRoute
   '/app/marketplace/skills/$skillId': typeof AppMarketplaceSkillsSkillIdRoute
+  '/app/plugins/$pluginId/$pageId': typeof AppPluginsPluginIdPageIdRoute
   '/settings/mcp/settings/$serverId': typeof SettingsMcpSettingsServerIdRoute
   '/app/marketplace/mcp/': typeof AppMarketplaceMcpIndexRoute
   '/app/marketplace/plugins/': typeof AppMarketplacePluginsIndexRoute
@@ -841,6 +851,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/$serverId'
     | '/app/marketplace/plugins/$pluginId'
     | '/app/marketplace/skills/$skillId'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
     | '/app/marketplace/mcp/'
     | '/app/marketplace/plugins/'
@@ -919,6 +930,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/$serverId'
     | '/app/marketplace/plugins/$pluginId'
     | '/app/marketplace/skills/$skillId'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
     | '/app/marketplace/mcp'
     | '/app/marketplace/plugins'
@@ -1003,6 +1015,7 @@ export interface FileRouteTypes {
     | '/app/marketplace/mcp/$serverId'
     | '/app/marketplace/plugins/$pluginId'
     | '/app/marketplace/skills/$skillId'
+    | '/app/plugins/$pluginId/$pageId'
     | '/settings/mcp/settings/$serverId'
     | '/app/marketplace/mcp/'
     | '/app/marketplace/plugins/'
@@ -1583,6 +1596,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppMarketplaceSkillsSkillIdRouteImport
       parentRoute: typeof AppMarketplaceRoute
     }
+    '/app/plugins/$pluginId/$pageId': {
+      id: '/app/plugins/$pluginId/$pageId'
+      path: '/plugins/$pluginId/$pageId'
+      fullPath: '/app/plugins/$pluginId/$pageId'
+      preLoaderRoute: typeof AppPluginsPluginIdPageIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/settings/mcp/settings/$serverId': {
       id: '/settings/mcp/settings/$serverId'
       path: '/settings/$serverId'
@@ -1642,6 +1662,7 @@ interface AppRouteChildren {
   AppPaintingsSplatRoute: typeof AppPaintingsSplatRoute
   AppMiniAppIndexRoute: typeof AppMiniAppIndexRoute
   AppPaintingsIndexRoute: typeof AppPaintingsIndexRoute
+  AppPluginsPluginIdPageIdRoute: typeof AppPluginsPluginIdPageIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -1665,6 +1686,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPaintingsSplatRoute: AppPaintingsSplatRoute,
   AppMiniAppIndexRoute: AppMiniAppIndexRoute,
   AppPaintingsIndexRoute: AppPaintingsIndexRoute,
+  AppPluginsPluginIdPageIdRoute: AppPluginsPluginIdPageIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -1,25 +1,28 @@
 import { type ClientLink, type ClientOptions, createORPCClient } from '@orpc/client'
 import type { AnyContractRouter, ContractRouterClient } from '@orpc/contract'
-import {
-  type ComponentType,
-  createContext,
-  createElement,
-  type ReactNode,
-  use,
-  useEffect,
-  useMemo,
-  useSyncExternalStore
-} from 'react'
+import { type ComponentType, createContext, createElement, type ReactNode, use, useEffect, useMemo } from 'react'
 
-import {
-  assertValidPluginId,
-  assertValidPluginSettingKey,
-  type Disposable,
-  DisposableStore,
-  toDisposable
-} from '../shared'
+import type { CommandTarget } from '@cherrystudio/protocol/domain/command-target'
+import type {
+  DiffAnnotationSide,
+  DiffFileHunk,
+  DiffLineAnnotation,
+  DiffLineRange,
+  DiffViewSource
+} from '@cherrystudio/protocol/ui/diff'
+import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
-export type { AnyContractRouter, ContractRouterClient }
+import type { Disposable, ExecutionProfile } from '../shared'
+
+export type {
+  AnyContractRouter,
+  ContractRouterClient,
+  DiffAnnotationSide,
+  DiffFileHunk,
+  DiffLineAnnotation,
+  DiffLineRange,
+  DiffViewSource
+}
 
 /**
  * Domain-owned typed Slot Token. Core `/ui` stays agnostic of concrete host
@@ -31,14 +34,120 @@ export interface SlotContributionBase {
   readonly order?: number
 }
 
-export interface SlotToken<TContribution extends SlotContributionBase = SlotContributionBase> {
-  readonly id: string
-  readonly __contribution?: TContribution
+export interface ExtensionPolicy {
+  readonly cardinality?: 'one' | 'many'
+  readonly maxPerPlugin?: number
 }
 
-export function defineSlot<TContribution extends SlotContributionBase>(id: string): SlotToken<TContribution> {
-  return { id }
+export interface ExtensionPoint<T> {
+  readonly id: string
+  readonly policy: ExtensionPolicy
+  readonly __contribution?: T
 }
+
+export function defineExtensionPoint<T>(id: string, policy: ExtensionPolicy = {}): ExtensionPoint<T> {
+  if (
+    !id ||
+    (policy.maxPerPlugin !== undefined && (!Number.isSafeInteger(policy.maxPerPlugin) || policy.maxPerPlugin < 1))
+  ) {
+    throw new Error('Invalid extension point or quota')
+  }
+  return Object.freeze({ id, policy: Object.freeze({ ...policy }) })
+}
+
+export interface AtomOptions<T> {
+  readonly persist?: 'memory' | 'plugin' | 'workspace' | 'storage'
+  readonly workspaceId?: string
+  readonly version?: number
+  readonly migrate?: (value: unknown, previousVersion: number) => T
+}
+
+export interface PluginAtom<T> {
+  get(): Promise<T>
+  set(value: T): Promise<void>
+  subscribe(listener: () => void): () => void
+}
+
+export type { CommandTarget, MenuId, MenuContributionDescriptor, DeclarativeOptionsSchema }
+
+export type SlotToken<T extends SlotContributionBase = SlotContributionBase> = ExtensionPoint<T>
+export const defineSlot = defineExtensionPoint
+
+export type ViewRenderer<TProps> =
+  | { readonly mode: 'schema'; readonly schema: DeclarativeOptionsSchema }
+  | { readonly mode: 'component'; readonly component: ComponentType<TProps> }
+  | { readonly mode: 'declarative'; readonly entry: string }
+  | { readonly mode: 'webview'; readonly entry: string; readonly whenHidden?: 'close' | 'keep' }
+
+export function defineMenu<T extends MenuId>(id: T): T {
+  return id
+}
+
+export interface UiPluginKeybinding {
+  readonly command: string
+  readonly key: string
+  readonly when?: string
+}
+
+export interface UiCommandSet {
+  readonly commands: readonly UiPluginCommandDef[]
+  readonly menus?: readonly { location: MenuId; descriptor: MenuContributionDescriptor }[]
+  readonly keybindings?: readonly UiPluginKeybinding[]
+}
+
+export interface PluginIconProps {
+  readonly className?: string
+  readonly size?: number
+  readonly strokeWidth?: number
+}
+
+export type PluginIconComponent = ComponentType<PluginIconProps>
+export type PluginSvgIcon = string
+
+export interface PluginIconDescriptor {
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+}
+
+/**
+ * Resolves a plugin SVG icon value (inline `<svg>...</svg>` markup, SVG data URL,
+ * relative bundle asset path, or local dev-server URL) into a safe image `src`,
+ * rejecting empty strings and untrusted/executable schemes.
+ */
+export function resolvePluginSvgIconSrc(svgIcon: string): string | null {
+  const trimmed = svgIcon.trim()
+  if (!trimmed) return null
+  if (/^(?:<\?xml[\s\S]*?\?>\s*)?<svg\b[\s\S]*<\/svg>$/i.test(trimmed)) {
+    const markup = trimmed.replace(/^<\?xml[\s\S]*?\?>\s*/i, '')
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`
+  }
+  if (/^data:image\/svg\+xml(?:;|,)/i.test(trimmed)) return trimmed
+  if (/^(?:\.\.?\/|\/(?!\/))/.test(trimmed)) return trimmed
+  if (/^(?:blob:|http:\/\/localhost:|http:\/\/127\.0\.0\.1:)/i.test(trimmed)) return trimmed
+  return null
+}
+
+export interface AppLaunchpadPageSlotContributionBase extends SlotContributionBase {
+  readonly titleKey: string
+  readonly component: ComponentType
+}
+
+export type AppLaunchpadPageSlotContribution =
+  | (AppLaunchpadPageSlotContributionBase & {
+      readonly icon: PluginIconComponent
+      readonly svgIcon?: PluginSvgIcon
+    })
+  | (AppLaunchpadPageSlotContributionBase & {
+      readonly icon?: PluginIconComponent
+      readonly svgIcon: PluginSvgIcon
+    })
+
+/**
+ * Host-owned slot allowing UI plugins to expose top-level application pages
+ * in Launchpad (and user-pinnable sidebar shortcuts) without coupling core
+ * navigation or routes to plugins.
+ */
+export const appLaunchpadPageSlot = defineSlot<AppLaunchpadPageSlotContribution>('app.launchpad.page')
 
 export interface SettingsFieldSchema {
   readonly key: string
@@ -53,7 +162,8 @@ export interface SettingsFieldSchema {
 export interface PluginSettingsContribution {
   readonly titleKey: string
   readonly descriptionKey?: string
-  readonly icon?: ComponentType<{ readonly className?: string }>
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly searchKeywords?: readonly string[]
   readonly schema?: readonly SettingsFieldSchema[]
   readonly component?: ComponentType<{ readonly pluginId: string }>
@@ -63,22 +173,15 @@ export interface UiPluginCommandDef {
   readonly id: string
   readonly titleKey: string
   readonly when?: string
-  readonly run: () => void | Promise<void>
+  readonly replaces?: string
+  readonly activate?: (event: string) => Promise<void>
+  readonly run: (target: CommandTarget, args?: unknown, signal?: AbortSignal) => void | Promise<void>
 }
 
 /** Flat key-to-string translation dictionary matching Cherry Studio's `keySeparator: false` convention. */
 export type PluginI18nBundle = Readonly<Record<string, string>>
 
 export type PluginI18nLoader = () => Promise<PluginI18nBundle | { readonly default: PluginI18nBundle }>
-
-export type PluginI18nChangeEvent =
-  | {
-      readonly type: 'sync'
-      readonly pluginId: string
-      readonly resources: Readonly<Record<string, PluginI18nBundle>>
-      readonly loaders: Readonly<Record<string, PluginI18nLoader>>
-    }
-  | { readonly type: 'dispose'; readonly pluginId: string }
 
 const BASE_LOCALE_DEFAULTS: Readonly<Record<string, string>> = {
   en: 'en-US',
@@ -124,6 +227,8 @@ export function getPluginContextKey(pluginId: string, key: string): `plugin.${st
 }
 
 export interface UiPluginContext {
+  atom<T>(key: string, initial: T, options?: AtomOptions<T>): PluginAtom<T>
+  contribute<T>(point: ExtensionPoint<T>, contribution: T): Disposable
   readonly pluginId: string
   readonly slots: {
     register<TContribution extends SlotContributionBase>(
@@ -136,11 +241,13 @@ export interface UiPluginContext {
   }
   readonly commands: {
     register(def: UiPluginCommandDef): Disposable
+    registerAll(batch: UiCommandSet): Disposable
   }
   readonly i18n: {
     registerResources(resources: Readonly<Record<string, PluginI18nBundle>>): Disposable
     registerLoaders(loaders: Readonly<Record<string, PluginI18nLoader>>): Disposable
   }
+  onCacheCleared(listener: (scope: 'cache' | 'data') => void): Disposable
   onDispose(cleanup: () => void): Disposable
 }
 
@@ -150,354 +257,38 @@ export interface UiPluginI18nConfig {
 }
 
 export interface UiPluginModule {
+  readonly execution: ExecutionProfile
   readonly id: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
   readonly i18n?: UiPluginI18nConfig
   readonly settings?: PluginSettingsContribution
   setup(ctx: UiPluginContext): void
 }
 
-export function defineUiPlugin(mod: UiPluginModule): UiPluginModule {
-  return mod
+const builtinModules = new WeakSet<UiPluginModule>()
+
+/** Code-defined modules are restricted to the built-in bootstrap. Packages enter via the manifest loader. */
+export function defineUiPlugin(
+  mod: Omit<UiPluginModule, 'execution'> & { execution?: ExecutionProfile }
+): UiPluginModule {
+  if (mod.execution !== undefined && mod.execution !== 'trusted-worker')
+    throw new Error('Only built-in code may define UI setup')
+  const builtin = Object.freeze({ ...mod, execution: 'trusted-worker' as const })
+  builtinModules.add(builtin)
+  return builtin
 }
 
-export interface RegisteredSlotEntry<TContribution extends SlotContributionBase = SlotContributionBase> {
-  readonly pluginId: string
-  readonly contribution: TContribution
-}
-
-export interface RegisteredPluginSettingsEntry {
-  readonly pluginId: string
-  readonly contribution: PluginSettingsContribution
-}
-
-export interface RegisteredPluginCommandEntry {
-  readonly pluginId: string
-  readonly command: UiPluginCommandDef
-}
-
-export interface UiPluginRegistrySnapshot {
-  readonly version: number
-  readonly plugins: readonly { readonly id: string; readonly enabled: boolean }[]
-}
-
-interface PluginI18nBucket {
-  readonly staticResources: Array<{ readonly data: Record<string, PluginI18nBundle> }>
-  readonly staticLoaders: Array<{ readonly data: Record<string, PluginI18nLoader> }>
-  readonly setupResources: Array<{ readonly data: Record<string, PluginI18nBundle> }>
-  readonly setupLoaders: Array<{ readonly data: Record<string, PluginI18nLoader> }>
-}
-
-/**
- * Renderer-side registry owning UI plugin slots, settings pages, commands,
- * i18n registrations, and per-plugin `DisposableStore` lifetimes.
- */
-export class UiPluginRegistry {
-  private readonly modules = new Map<string, UiPluginModule>()
-  private readonly registrationStores = new Map<string, DisposableStore>()
-  private readonly stores = new Map<string, DisposableStore>()
-  private readonly slots = new Map<string, RegisteredSlotEntry[]>()
-  private readonly settingsPages = new Map<string, RegisteredPluginSettingsEntry>()
-  private readonly commands = new Map<string, RegisteredPluginCommandEntry>()
-  private readonly listeners = new Set<() => void>()
-  private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
-  private readonly i18nBuckets = new Map<string, PluginI18nBucket>()
-  private version = 0
-  private cachedSnapshot: UiPluginRegistrySnapshot = { version: 0, plugins: [] }
-
-  private notify(): void {
-    this.version += 1
-    this.cachedSnapshot = {
-      version: this.version,
-      plugins: [...this.modules.keys()].map((id) => ({ id, enabled: this.stores.has(id) }))
-    }
-    for (const listener of this.listeners) listener()
-  }
-
-  subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
-  }
-
-  getSnapshot = (): UiPluginRegistrySnapshot => {
-    return this.cachedSnapshot
-  }
-
-  private getOrCreateI18nBucket(pluginId: string): PluginI18nBucket {
-    let bucket = this.i18nBuckets.get(pluginId)
-    if (!bucket) {
-      bucket = {
-        staticResources: [],
-        staticLoaders: [],
-        setupResources: [],
-        setupLoaders: []
-      }
-      this.i18nBuckets.set(pluginId, bucket)
-    }
-    return bucket
-  }
-
-  private computeEffectiveI18n(bucket: PluginI18nBucket): {
-    readonly resources: Readonly<Record<string, PluginI18nBundle>>
-    readonly loaders: Readonly<Record<string, PluginI18nLoader>>
-  } {
-    const resources: Record<string, Record<string, string>> = {}
-    for (const entry of [...bucket.staticResources, ...bucket.setupResources]) {
-      for (const [locale, bundle] of Object.entries(entry.data)) {
-        resources[locale] = { ...resources[locale], ...bundle }
-      }
-    }
-    const loaders: Record<string, PluginI18nLoader> = {}
-    for (const entry of [...bucket.staticLoaders, ...bucket.setupLoaders]) {
-      Object.assign(loaders, entry.data)
-    }
-    return { resources, loaders }
-  }
-
-  private syncPluginI18n(pluginId: string): void {
-    const bucket = this.i18nBuckets.get(pluginId)
-    if (!bucket) {
-      this.emitI18nEvent({ type: 'dispose', pluginId })
-      return
-    }
-    const { resources, loaders } = this.computeEffectiveI18n(bucket)
-    if (Object.keys(resources).length === 0 && Object.keys(loaders).length === 0) {
-      if (
-        bucket.staticResources.length === 0 &&
-        bucket.staticLoaders.length === 0 &&
-        bucket.setupResources.length === 0 &&
-        bucket.setupLoaders.length === 0
-      ) {
-        this.i18nBuckets.delete(pluginId)
-      }
-      this.emitI18nEvent({ type: 'dispose', pluginId })
-      return
-    }
-    this.emitI18nEvent({ type: 'sync', pluginId, resources, loaders })
-  }
-
-  onI18nChange(listener: (event: PluginI18nChangeEvent) => void): Disposable {
-    this.i18nListeners.add(listener)
-    for (const [pluginId, bucket] of this.i18nBuckets.entries()) {
-      const { resources, loaders } = this.computeEffectiveI18n(bucket)
-      if (Object.keys(resources).length > 0 || Object.keys(loaders).length > 0) {
-        listener({ type: 'sync', pluginId, resources, loaders })
-      }
-    }
-    return toDisposable(() => {
-      this.i18nListeners.delete(listener)
-    })
-  }
-
-  private emitI18nEvent(event: PluginI18nChangeEvent): void {
-    for (const listener of this.i18nListeners) listener(event)
-  }
-
-  private registerSettingsEntry(
-    pluginId: string,
-    contribution: PluginSettingsContribution,
-    store: DisposableStore
-  ): Disposable {
-    if (this.settingsPages.has(pluginId)) {
-      throw new Error(`Plugin "${pluginId}" already registered a settings page`)
-    }
-    for (const field of contribution.schema ?? []) {
-      assertValidPluginSettingKey(field.key)
-    }
-    const entry: RegisteredPluginSettingsEntry = { pluginId, contribution }
-    this.settingsPages.set(pluginId, entry)
-    this.notify()
-    return store.addCleanup(() => {
-      if (this.settingsPages.get(pluginId) === entry) {
-        this.settingsPages.delete(pluginId)
-        this.notify()
-      }
-    })
-  }
-
-  private registerI18nResources(
-    pluginId: string,
-    resources: Readonly<Record<string, PluginI18nBundle>>,
-    store: DisposableStore,
-    tier: 'static' | 'setup'
-  ): Disposable {
-    const normalized: Record<string, PluginI18nBundle> = {}
-    for (const [lng, bundle] of Object.entries(resources)) {
-      normalized[normalizePluginLocale(lng)] = bundle
-    }
-    const bucket = this.getOrCreateI18nBucket(pluginId)
-    const targetList = tier === 'static' ? bucket.staticResources : bucket.setupResources
-    const entry = { data: normalized }
-    targetList.push(entry)
-    this.syncPluginI18n(pluginId)
-    return store.addCleanup(() => {
-      const index = targetList.indexOf(entry)
-      if (index < 0) return
-      targetList.splice(index, 1)
-      this.syncPluginI18n(pluginId)
-    })
-  }
-
-  private registerI18nLoaders(
-    pluginId: string,
-    loaders: Readonly<Record<string, PluginI18nLoader>>,
-    store: DisposableStore,
-    tier: 'static' | 'setup'
-  ): Disposable {
-    const normalized: Record<string, PluginI18nLoader> = {}
-    for (const [lng, loader] of Object.entries(loaders)) {
-      normalized[normalizePluginLocale(lng)] = loader
-    }
-    const bucket = this.getOrCreateI18nBucket(pluginId)
-    const targetList = tier === 'static' ? bucket.staticLoaders : bucket.setupLoaders
-    const entry = { data: normalized }
-    targetList.push(entry)
-    this.syncPluginI18n(pluginId)
-    return store.addCleanup(() => {
-      const index = targetList.indexOf(entry)
-      if (index < 0) return
-      targetList.splice(index, 1)
-      this.syncPluginI18n(pluginId)
-    })
-  }
-
-  registerPlugin(mod: UiPluginModule, options?: { enabled?: boolean }): Disposable {
-    assertValidPluginId(mod.id)
-    if (this.modules.has(mod.id)) {
-      throw new Error(`UI plugin "${mod.id}" is already registered`)
-    }
-    const regStore = new DisposableStore()
-    this.modules.set(mod.id, mod)
-    this.registrationStores.set(mod.id, regStore)
-    try {
-      if (mod.i18n?.resources) this.registerI18nResources(mod.id, mod.i18n.resources, regStore, 'static')
-      if (mod.i18n?.loaders) this.registerI18nLoaders(mod.id, mod.i18n.loaders, regStore, 'static')
-      if (mod.settings) this.registerSettingsEntry(mod.id, mod.settings, regStore)
-    } catch (err) {
-      this.registrationStores.delete(mod.id)
-      this.modules.delete(mod.id)
-      regStore.dispose()
-      this.notify()
-      throw err
-    }
-    if (options?.enabled !== false) {
-      this.enablePlugin(mod.id)
-    } else {
-      this.notify()
-    }
-    return toDisposable(() => {
-      this.disablePlugin(mod.id)
-      this.registrationStores.delete(mod.id)
-      regStore.dispose()
-      this.modules.delete(mod.id)
-      this.notify()
-    })
-  }
-
-  enablePlugin(pluginId: string): void {
-    const mod = this.modules.get(pluginId)
-    if (!mod || this.stores.has(pluginId)) return
-    const store = new DisposableStore()
-    this.stores.set(pluginId, store)
-
-    const ctx: UiPluginContext = {
-      pluginId,
-      slots: {
-        register: <TContribution extends SlotContributionBase>(
-          token: SlotToken<TContribution>,
-          contribution: TContribution
-        ) => {
-          const list = this.slots.get(token.id) ?? []
-          if (list.some((item) => item.contribution.id === contribution.id)) {
-            throw new Error(`Duplicate slot contribution "${contribution.id}" for slot "${token.id}"`)
-          }
-          const entry: RegisteredSlotEntry<TContribution> = { pluginId, contribution }
-          list.push(entry)
-          list.sort((a, b) => (a.contribution.order ?? 100) - (b.contribution.order ?? 100))
-          this.slots.set(token.id, list)
-          this.notify()
-          return store.addCleanup(() => {
-            const current = this.slots.get(token.id)
-            if (!current) return
-            this.slots.set(
-              token.id,
-              current.filter((item) => item !== entry)
-            )
-            this.notify()
-          })
-        }
-      },
-      settings: {
-        register: (contribution) => this.registerSettingsEntry(pluginId, contribution, store)
-      },
-      commands: {
-        register: (command) => {
-          if (this.commands.has(command.id)) {
-            throw new Error(`Duplicate UI plugin command "${command.id}"`)
-          }
-          this.commands.set(command.id, { pluginId, command })
-          this.notify()
-          return store.addCleanup(() => {
-            this.commands.delete(command.id)
-            this.notify()
-          })
-        }
-      },
-      i18n: {
-        registerResources: (resources) => this.registerI18nResources(pluginId, resources, store, 'setup'),
-        registerLoaders: (loaders) => this.registerI18nLoaders(pluginId, loaders, store, 'setup')
-      },
-      onDispose: (cleanup) => store.addCleanup(cleanup)
-    }
-
-    try {
-      mod.setup(ctx)
-      this.notify()
-    } catch (err) {
-      this.stores.delete(pluginId)
-      store.dispose()
-      this.notify()
-      throw err
-    }
-  }
-
-  disablePlugin(pluginId: string): void {
-    const store = this.stores.get(pluginId)
-    if (!store) return
-    this.stores.delete(pluginId)
-    store.dispose()
-    this.notify()
-  }
-
-  isEnabled(pluginId: string): boolean {
-    return this.stores.has(pluginId)
-  }
-
-  getSlotEntries<TContribution extends SlotContributionBase>(
-    token: SlotToken<TContribution>
-  ): readonly RegisteredSlotEntry<TContribution>[] {
-    return (this.slots.get(token.id) ?? []) as unknown as readonly RegisteredSlotEntry<TContribution>[]
-  }
-
-  getSettingsPages(): readonly RegisteredPluginSettingsEntry[] {
-    return [...this.settingsPages.values()]
-  }
-
-  getSettingsPage(pluginId: string): RegisteredPluginSettingsEntry | undefined {
-    return this.settingsPages.get(pluginId)
-  }
-
-  getCommands(): readonly RegisteredPluginCommandEntry[] {
-    return [...this.commands.values()]
-  }
-}
-
-export function useUiPluginRegistrySnapshot(registry: UiPluginRegistry): UiPluginRegistrySnapshot {
-  return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot)
+export function isDefinedUiPlugin(mod: UiPluginModule): boolean {
+  return builtinModules.has(mod)
 }
 
 export interface PluginHostActions {
+  readonly apiVersion: number
+  has(action: 'notify' | 'openExternalUrl' | 'saveFile' | 'sendMessage' | 'updateResource'): boolean
+  sendMessage(input: { readonly sessionId: string; readonly text: string }): Promise<void>
+  updateResource(input: { readonly resourceId: string; readonly value: { readonly name: string } }): Promise<void>
+  saveFile(input: { readonly name: string; readonly content: string }): Promise<void>
   notify(input: {
     readonly level: 'info' | 'success' | 'warn' | 'error'
     readonly title: string
@@ -506,8 +297,27 @@ export interface PluginHostActions {
   openExternalUrl(url: string): Promise<void>
 }
 
+export interface PluginDiffViewProps<TAnnotation = unknown> {
+  readonly source: DiffViewSource
+  readonly diffStyle?: 'unified' | 'split'
+  readonly overflow?: 'scroll' | 'wrap'
+  readonly diffIndicators?: 'classic' | 'bars' | 'none'
+  readonly lineDiffType?: 'word-alt' | 'word' | 'char' | 'none'
+  readonly disableFileHeader?: boolean
+  readonly disableLineNumbers?: boolean
+  readonly hunkSeparators?: 'simple' | 'metadata' | 'line-info' | 'line-info-basic'
+  readonly enableLineSelection?: boolean
+  readonly lineAnnotations?: readonly DiffLineAnnotation<TAnnotation>[]
+  readonly renderAnnotation?: (annotation: DiffLineAnnotation<TAnnotation>) => ReactNode
+  readonly onGutterAction?: (range: DiffLineRange) => void
+  readonly emptyMessage?: string
+  readonly className?: string
+  readonly fontSize?: number
+  readonly lineHeight?: number
+}
+
 export interface PluginUiHostBridge {
-  useHostActions(): PluginHostActions
+  useHostActions(pluginId: string | null): PluginHostActions
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
   subscribeEvent<TPayload>(
     pluginId: string,
@@ -517,6 +327,7 @@ export interface PluginUiHostBridge {
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
   useTranslation(pluginId: string): { readonly t: (key: string, vars?: Record<string, unknown>) => string }
+  readonly DiffViewComponent?: ComponentType<PluginDiffViewProps<unknown>>
 }
 
 const PluginUiHostContext = createContext<PluginUiHostBridge | null>(null)
@@ -556,6 +367,7 @@ export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
 
 export function useCurrentPluginId(explicitPluginId?: string): string {
   const scoped = use(PluginIdScopeContext)
+  if (scoped && explicitPluginId && scoped !== explicitPluginId) throw new Error('Plugin ID does not match scope')
   const resolved = explicitPluginId ?? scoped
   if (!resolved) {
     throw new Error('Plugin ID could not be resolved; wrap plugin UI in <PluginScopeProvider> or pass pluginId')
@@ -575,7 +387,7 @@ export function createPluginRpcClient<TContract extends AnyContractRouter>(
 }
 
 export function useHostActions(): PluginHostActions {
-  return useRequiredHostBridge().useHostActions()
+  return useRequiredHostBridge().useHostActions(use(PluginIdScopeContext))
 }
 
 export function usePluginRpcClient<TContract extends AnyContractRouter>(
@@ -622,4 +434,11 @@ export function usePluginTranslation(explicitPluginId?: string): {
   const bridge = useRequiredHostBridge()
   const pluginId = useCurrentPluginId(explicitPluginId)
   return bridge.useTranslation(pluginId)
+}
+
+export function PluginDiffView<TAnnotation = unknown>(props: PluginDiffViewProps<TAnnotation>): ReactNode {
+  const bridge = useRequiredHostBridge()
+  const DiffView = bridge.DiffViewComponent
+  if (!DiffView) return null
+  return createElement(DiffView, props as PluginDiffViewProps<unknown>)
 }

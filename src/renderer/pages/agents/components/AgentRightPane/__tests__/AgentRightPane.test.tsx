@@ -4218,7 +4218,15 @@ describe('AgentRightPane', () => {
     }
 
     const hostBridge: PluginUiHostBridge = {
-      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
+      useHostActions: () => ({
+        apiVersion: 1,
+        has: () => false,
+        notify: vi.fn(),
+        openExternalUrl: vi.fn(async () => {}),
+        saveFile: vi.fn(async () => {}),
+        sendMessage: vi.fn(async () => {}),
+        updateResource: vi.fn(async () => {})
+      }),
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,

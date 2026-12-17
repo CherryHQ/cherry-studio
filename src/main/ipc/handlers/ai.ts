@@ -491,10 +491,14 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     return { deletedIds: result.deletedIds }
   },
   'ai.agent.session.reuse_or_create': (input) => application.get('AgentLifecycleService').reuseOrCreateSession(input),
-  'ai.agent.session.fork': async ({ sourceSessionId, messageId }) => {
+  'ai.agent.session.fork.cancel': async ({ operationId }) =>
+    application.get('AgentSessionRuntimeService').cancelSessionFork(operationId),
+  'ai.agent.session.fork': async ({ sourceSessionId, messageId, targetEnvironment, operationId }) => {
     try {
       return {
-        sessionId: await application.get('AgentSessionRuntimeService').forkSession(sourceSessionId, messageId)
+        sessionId: await application
+          .get('AgentSessionRuntimeService')
+          .forkSession(sourceSessionId, messageId, targetEnvironment, operationId)
       }
     } catch (error) {
       logger.warn('Agent session fork failed', { sourceSessionId, messageId, error })

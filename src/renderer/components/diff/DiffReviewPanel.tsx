@@ -18,7 +18,6 @@ import {
   type AnyContractRouter,
   createPluginRpcClient,
   PluginScopeProvider,
-  type UiPluginRegistry,
   useOptionalPluginUiHostBridge
 } from '@cherrystudio/plugin-sdk/ui'
 import type {
@@ -50,6 +49,7 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   translatePluginNamespaceKey,
   uiPluginRegistry,
+  type UiPluginRegistry,
   usePluginsI18nVersion
 } from '@renderer/services/plugins/uiPluginRegistry'
 

@@ -6,7 +6,7 @@ import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { PluginDescriptorSummary } from '@cherrystudio/plugin-sdk'
-import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { ExtensionsProvider } from '@renderer/components/extensions/ExtensionsContext'
@@ -15,7 +15,8 @@ import { ipcApi } from '@renderer/ipc'
 import {
   attachPluginI18nBridge,
   clearPluginUiPersistCache,
-  uiPluginRegistry
+  uiPluginRegistry,
+  UiPluginRegistry
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { PluginSettingsDetail } from '../PluginSettingsDetail'
@@ -1056,10 +1057,21 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     unmount()
 
     // Now render detail page for the installed external plugin
+    let attempts = 0
     vi.mocked(ipcApi.request).mockImplementation((async (route: string) => {
-      if (route === 'plugin.get') return installedItem
+      if (route === 'plugin.get') return attempts ? null : installedItem
       if (route === 'plugin.settings.get') return { generation: 0, values: {} }
-      if (route === 'plugin.uninstall') return undefined
+      if (route === 'plugin.uninstall' && ++attempts === 1) {
+        emitIpcEvent('plugin.state_changed', {
+          id: 'cloudflare',
+          version: '1.0.4',
+          builtin: false,
+          installState: 'uninstalled',
+          runtimeState: 'disposed',
+          generation: 0
+        } satisfies PluginDescriptorSummary)
+        throw new Error('cleanup denied')
+      }
       return undefined
     }) as typeof ipcApi.request)
 
@@ -1081,7 +1093,13 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await waitFor(() => {
       expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare' })
     })
-    expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+    expect(navigateMock).not.toHaveBeenCalled()
+    const retry = await screen.findByRole('button', { name: /(retry|重试)/i })
+    await waitFor(() => expect(retry).toBeEnabled())
+    await user.click(retry)
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' }))
+    expect(attempts).toBe(2)
+    expect(ipcApi.request).toHaveBeenCalledWith('plugin.uninstall', { pluginId: 'cloudflare', cleanupOnly: true })
   })
 
   it('navigates when clicking a flat plugin list row and filters via search', async () => {
@@ -1586,5 +1604,88 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     await act(async () => {
       resolveDetail(item)
     })
+  })
+
+  it('renders plugin svgIcon from UiPluginRegistry when logoDataUrl is absent and gives logoDataUrl precedence', async () => {
+    const registry = new UiPluginRegistry()
+    const bridge = attachPluginI18nBridge(registry, i18n)
+    const svgA = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>'
+    const svgB = '<svg viewBox="0 0 16 16"><rect width="12" height="12"/></svg>'
+    const dataUrl = 'data:image/png;base64,iVBORw0KGgo='
+
+    try {
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'fixture.builtin-icon',
+          svgIcon: svgA,
+          i18n: { resources: { 'en-US': { 'plugin.title': 'Builtin Icon Plugin' } } },
+          settings: { titleKey: 'plugin.title' },
+          setup() {}
+        }),
+        { enabled: false }
+      )
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'fixture.package-logo',
+          svgIcon: svgB,
+          setup() {}
+        })
+      )
+
+      const items = [
+        {
+          id: 'fixture.builtin-icon',
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-disabled' as const,
+          runtimeState: 'dormant' as const,
+          generation: 1,
+          source: 'builtin' as const,
+          display: { displayName: 'Builtin Icon Plugin' },
+          skills: [],
+          mcpServers: [],
+          diagnostics: []
+        },
+        {
+          id: 'fixture.package-logo',
+          version: '1.0.0',
+          builtin: false,
+          installState: 'installed-enabled' as const,
+          runtimeState: 'active' as const,
+          generation: 1,
+          source: 'local' as const,
+          display: { displayName: 'Package Logo Plugin', logoDataUrl: dataUrl },
+          skills: [],
+          mcpServers: [],
+          diagnostics: []
+        }
+      ]
+
+      vi.mocked(ipcApi.request).mockImplementation((async (route: string, input?: unknown) => {
+        if (route === 'plugin.catalog') return items
+        if (route === 'plugin.get') {
+          const id = (input as { pluginId?: string })?.pluginId
+          return items.find((item) => item.id === id) ?? null
+        }
+        if (route === 'plugin.settings.get') return { generation: 0, values: {} }
+        return undefined
+      }) as typeof ipcApi.request)
+
+      const listView = renderWithSWR(<PluginsSettings registry={registry} />)
+      expect(await screen.findByText('Builtin Icon Plugin')).toBeInTheDocument()
+      const imgs = listView.container.querySelectorAll('img')
+      expect(Array.from(imgs).map((img) => img.getAttribute('src'))).toContain(
+        `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgA)}`
+      )
+      expect(Array.from(imgs).map((img) => img.getAttribute('src'))).toContain(dataUrl)
+      listView.unmount()
+
+      const detailView = renderWithSWR(<PluginSettingsDetail pluginId="fixture.builtin-icon" registry={registry} />)
+      expect(await screen.findByText('Builtin Icon Plugin')).toBeInTheDocument()
+      const detailImg = detailView.container.querySelector('img')
+      expect(detailImg).toHaveAttribute('src', `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgA)}`)
+    } finally {
+      bridge.dispose()
+    }
   })
 })
