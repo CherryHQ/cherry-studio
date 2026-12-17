@@ -37,15 +37,20 @@ const MAX_IMAGE_VALIDATION_BYTES = 33_554_432
 /** Larger payloads are recomputed per turn instead of retained process-wide. */
 const MAX_CACHED_IMAGE_URL_BYTES = 16_777_216
 /**
- * Decisions by data URL digest: `null` rejects, otherwise carries the padded
- * form's URL/mediaType.
+ * Decisions by data URL digest: `null` rejects, `url` replaces the image with
+ * its padded form (with its mediaType), `tooLarge` rebuilds a byte-cap
+ * rejection (sizes only, so the filename is re-supplied by each caller)
+ * without re-decoding.
  */
-const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
+type ImageValidation =
+  | { url?: string; mediaType?: string; tooLarge?: { originalBytes: number; maxBytes: number } }
+  | null
+const imageValidations = new Map<string, ImageValidation>()
 let imageValidationBytes = 0
 
 // The validation cache retains resized base64 URLs, so entries are evicted by
 // total retained bytes as well as count, and oversized payloads skip caching.
-function storeImageValidation(key: string, value: { url?: string; mediaType?: string } | null): void {
+function storeImageValidation(key: string, value: ImageValidation): void {
   const previous = imageValidations.get(key)
   if (previous !== undefined) {
     imageValidationBytes -= previous?.url?.length ?? 0
@@ -293,6 +298,13 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   if (known !== undefined) {
     imageValidations.delete(key)
     imageValidations.set(key, known)
+    if (known?.tooLarge) {
+      throw new AttachmentImageTooLargeError(
+        normalized.filename,
+        known.tooLarge.originalBytes,
+        known.tooLarge.maxBytes
+      )
+    }
     return (
       known &&
       (known.url
@@ -300,12 +312,21 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
         : normalized)
     )
   }
-  const validated = await validateImage(normalized)
-  storeImageValidation(
-    key,
-    validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
-  )
-  return validated
+  try {
+    const validated = await validateImage(normalized)
+    storeImageValidation(
+      key,
+      validated && (validated === normalized ? {} : { url: validated.url, mediaType: validated.mediaType })
+    )
+    return validated
+  } catch (error) {
+    if (error instanceof AttachmentImageTooLargeError) {
+      storeImageValidation(key, {
+        tooLarge: { originalBytes: error.originalBytes, maxBytes: error.maxBytes }
+      })
+    }
+    throw error
+  }
 }
 
 function resolveCompressedDimensions(

@@ -75,14 +75,29 @@ Decided per file part in `prepareChatMessages`
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
-  Locally decoded PNG, JPEG, WebP, and GIF images with a short edge below the
-  15 px attachment compatibility target are padded with opaque white before
-  the request bytes leave the main process; stored FileEntry and persisted message
-  part bytes remain unchanged. Compliant images and inputs outside the strict
-  decoder, including remote URLs and AVIF/HEIC, pass through unchanged; images
-  that cannot be padded are also sent unchanged. Each decision (valid, rejected or
-  padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
-  LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
+  Locally decoded PNG, JPEG, WebP, and GIF images are clamped in
+  `validateImage` before the request bytes leave the main process: edges over
+  the 2000 px model-bound cap and sizes over the raw per-image byte cap
+  (`MODEL_IMAGE_MAX_BYTES`, the observed OpenAI-compatible limit) are
+  downscaled until both hold (EXIF orientation applied; GIF/WebP animation
+  preserved), with a short edge below the 15 px attachment compatibility
+  target padded with opaque white. Stored FileEntry and persisted message
+  part bytes remain unchanged. An animated PNG within the byte cap passes
+  through unchanged even over the edge cap, because a sharp resize would
+  drop its frames; an animated PNG over the byte cap cannot be shrunk. An
+  image that still exceeds the byte cap after downscaling to the 256 px
+  floor is replaced by a named omission note (agent runtimes keep the local
+  file reference) instead of reaching the provider. The raw-byte cap is not
+  a universal provider ceiling — transports with lower base64-encoded limits
+  (e.g. Anthropic/Bedrock) can still reject a near-cap image, and a
+  per-provider cap table is future work. Compliant images and inputs outside
+  the strict decoder, including remote URLs and AVIF/HEIC, pass through
+  unchanged; images that cannot be padded are also sent unchanged. Each
+  decision (valid, rejected, too-large, or padded) is cached by a SHA-256
+  digest of the data URL in a bounded 512-entry LRU (resized URLs also
+  byte-bounded), so a history image repeated across model calls is decoded
+  only once and a cached too-large rejection is rebuilt with the caller's
+  filename without re-decoding. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
   image edge is below their minimum. For CherryIN requests, the serving model's
   `cherryin-image-compression` request middleware

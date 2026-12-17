@@ -596,6 +596,35 @@ describe('compressImagePayload — CherryIN image compression', () => {
 })
 
 describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
+  const CRC_TABLE = (() => {
+    const table = new Uint32Array(256)
+    for (let n = 0; n < 256; n++) {
+      let c = n
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+      table[n] = c
+    }
+    return table
+  })()
+
+  function crc32(bytes: Uint8Array): number {
+    let crc = 0xffffffff
+    for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8)
+    return (crc ^ 0xffffffff) >>> 0
+  }
+
+  /** Mark a static PNG as animated by inserting an `acTL` chunk after `IHDR`. */
+  function withAnimationHeader(base: Buffer, numFrames: number): Buffer {
+    const ihdrLength = base.readUInt32BE(8)
+    const insertAt = 8 + 12 + ihdrLength
+    const chunk = Buffer.alloc(8 + 8 + 4)
+    chunk.writeUInt32BE(8, 0)
+    chunk.write('acTL', 4, 'latin1')
+    chunk.writeUInt32BE(numFrames, 8)
+    chunk.writeUInt32BE(0, 12)
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, 16)), 16)
+    return Buffer.concat([base.subarray(0, insertAt), chunk, base.subarray(insertAt)])
+  }
+
   async function makeNoisyPng(edge: number): Promise<Buffer> {
     const raw = randomBytes(edge * edge * 3)
     return sharp(raw, { raw: { width: edge, height: edge, channels: 3 } })
@@ -637,6 +666,50 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
     const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
     expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
     await expect(sharp(bytes).metadata()).resolves.toMatchObject({ height: 2000 })
+  })
+
+  it('passes an animated PNG over the edge cap but within the byte cap through unchanged', async () => {
+    // A sharp edge resize would drop all but the first APNG frame, and the
+    // bytes fit the cap, so materialization must keep the original bytes
+    // instead of degrading to a misleading byte-limit omission note.
+    const base = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    const apng = withAnimationHeader(base, 2)
+    expect(apng.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
+
+    const url = `data:image/png;base64,${apng.toString('base64')}`
+    const out = await materializeNativeFilePart(filePart({ url, mediaType: 'image/png', filename: 'anim.png' }))
+
+    expect(out).not.toBeNull()
+    expect(Buffer.from(out!.url.split(',')[1], 'base64')).toEqual(apng)
+  })
+
+  it('caches a too-large rejection by digest and reconstructs it per filename', async () => {
+    const noisy = await makeNoisyPng(2000)
+    expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
+    const url = `data:image/png;base64,${noisy.toString('base64')}`
+    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockRejectedValueOnce(new Error('Input pixels exceed limit'))
+    try {
+      const first = await materializeNativeFilePart(
+        filePart({ url, mediaType: 'image/png', filename: 'first.png' })
+      ).catch((e: unknown) => e)
+      expect(first).toBeInstanceOf(AttachmentImageTooLargeError)
+      expect((first as AttachmentImageTooLargeError).filename).toBe('first.png')
+
+      // Same digest, new filename: the cached rejection is rebuilt for this
+      // caller without re-decoding (an uncached retry would clamp and succeed).
+      const second = await materializeNativeFilePart(
+        filePart({ url, mediaType: 'image/png', filename: 'second.png' })
+      ).catch((e: unknown) => e)
+      expect(second).toBeInstanceOf(AttachmentImageTooLargeError)
+      expect((second as AttachmentImageTooLargeError).filename).toBe('second.png')
+      expect((second as AttachmentImageTooLargeError).originalBytes).toBe(
+        (first as AttachmentImageTooLargeError).originalBytes
+      )
+    } finally {
+      metadata.mockRestore()
+    }
   })
 
   it('names the file and the limit when the image cannot be shrunk to fit', async () => {

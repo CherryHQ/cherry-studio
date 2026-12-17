@@ -8,8 +8,10 @@ const MAX_ENTITY_INPUT_PIXELS = 100_000_000
  *  (Anthropic 1568, DeepSeek ~1300-equivalent), but an 8192+ edge is a hard provider reject.
  *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
 export const MODEL_IMAGE_MAX_EDGE = 2000
-/** Single-image byte cap. Providers reject a turn when one image exceeds it
- *  (observed: `Image at index N exceeds the single image size limit of 10485760 bytes`).
+/** Single-image raw-byte cap observed at an OpenAI-compatible endpoint
+ *  (`Image at index N exceeds the single image size limit of 10485760 bytes`).
+ *  Not a universal provider ceiling: Anthropic/Bedrock base64-encoded limits
+ *  are lower, so those transports can still reject a near-cap image.
  *  ponytail: one constant for all providers; make it a `Model` field if one ever needs more. */
 export const MODEL_IMAGE_MAX_BYTES = 10_485_760
 /** Decode-work bound for model-bound resizes: a small file can still declare huge dimensions (bomb). */
@@ -85,7 +87,7 @@ export class ImageByteBudgetExceededError extends Error {
  * Detect an animated PNG (APNG) by its `acTL` chunk, which precedes `IDAT`.
  * Sharp excludes PNG from multi-page loading, so its probe reports one page
  * for APNG input: resizing through sharp would silently drop every frame
- * after the first. Callers fail closed instead.
+ * after the first. Over-cap APNGs fail closed instead of being resized.
  */
 function isAnimatedPng(bytes: Uint8Array): boolean {
   if (
@@ -118,10 +120,12 @@ function isAnimatedPng(bytes: Uint8Array): boolean {
 /**
  * Shrink an image until both the model-bound edge cap and the per-image byte
  * cap hold, preserving format and (for GIF/WebP) animation. Returns resized
- * bytes, or `null` when the input already satisfies both. Throws
- * {@link ImageByteBudgetExceededError} when the floor still exceeds the cap,
- * when an animated PNG would need a resize sharp cannot preserve, and on
- * undecodable input (caller decides how to degrade).
+ * bytes, or `null` when the input already satisfies both — including an
+ * animated PNG within the byte cap but over the edge cap, which passes
+ * through unchanged because a sharp resize would drop its frames. Throws
+ * {@link ImageByteBudgetExceededError} when the floor still exceeds the cap
+ * or an animated PNG exceeds the byte cap, and on undecodable input
+ * (caller decides how to degrade).
  */
 export async function clampImageToByteBudget(
   bytes: Uint8Array,
@@ -140,10 +144,14 @@ export async function clampImageToByteBudget(
   const animated = (probe.pages ?? 1) > 1
   const fitsEdge = width <= maxEdge && height <= maxEdge
   if (bytes.length <= maxBytes && fitsEdge) return null
-  // APNG frames cannot survive a sharp resize, so an APNG needing work fails
-  // closed (caller degrades to a note / local path) instead of silently
-  // shipping its first frame.
-  if (isAnimatedPng(bytes)) throw new ImageByteBudgetExceededError(bytes.length, maxBytes)
+  // APNG frames cannot survive a sharp resize. Within the byte cap the
+  // original bytes pass through unchanged, edge included (pre-clamp
+  // behavior); only an over-cap APNG fails closed (caller degrades to a
+  // note / local path) instead of silently shipping its first frame.
+  if (isAnimatedPng(bytes)) {
+    if (bytes.length <= maxBytes) return null
+    throw new ImageByteBudgetExceededError(bytes.length, maxBytes)
+  }
   if (bytes.length <= maxBytes && !animated) {
     // Fast path for still images: only an oversized edge still needs work.
     // The edge clamp can inflate the encoding (indexed PNG → full-color), so

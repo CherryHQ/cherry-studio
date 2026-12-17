@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-在 `src/main/utils/image.ts` 中执行统一的 `MODEL_IMAGE_MAX_BYTES = 10_485_760`，通过 `clampImageToByteBudget()` 在一次动画感知的过程中同时强制 2000px 模型边长上限和单图字节上限（保持格式、每次从原图缩放、0.8 步长、256px 下限，下限仍超限则抛出 `ImageByteBudgetExceededError`）。`validateImage` 在微小图片填充之前应用该逻辑，使历史缓存存储的是可发送字节；无法压缩的图片抛出 `AttachmentImageTooLargeError`（文件名、原始字节数、上限），不再送往供应商。聊天路由（`attachmentRouting.ts`）将其降级为指明文件与上限的模型可见省略提示（`[image attachment "handle" omitted: "file" is X MiB, exceeding the Y MiB per-image limit]`）并继续本轮；Agent 运行时（`localContent.ts`、`ClaudeSdkConnection.ts`）回退到本地路径。
+在 `src/main/utils/image.ts` 中执行统一的 `MODEL_IMAGE_MAX_BYTES = 10_485_760`，通过 `clampImageToByteBudget()` 在一次动画感知的过程中同时强制 2000px 模型边长上限和单图字节上限（保持格式、每次从原图缩放、0.8 步长、256px 下限，下限仍超限则抛出 `ImageByteBudgetExceededError`）。`validateImage` 在微小图片填充之前应用该逻辑，使历史缓存存储的是可发送字节；无法压缩的图片抛出 `AttachmentImageTooLargeError`（文件名、原始字节数、上限），不再送往供应商。聊天路由（`attachmentRouting.ts`）将其降级为指明文件与上限的模型可见省略提示（`[image attachment "handle" omitted: "file" is X MiB, exceeding the Y MiB per-image limit]`）并继续本轮；Agent 运行时（`localContent.ts`、`ClaudeSdkConnection.ts`）回退到本地路径。字节上限内的动画 PNG（APNG）即使边长超限也原样通过，因为 sharp 缩放会丢弃第一帧之后的全部帧；只有超过字节上限的 APNG 才会被拒绝，因此其报错中的字节数确实超过所称上限。确定性的超限拒绝按内容摘要缓存（仅存大小），并在每次调用时按调用方文件名重建，避免重复的历史图片每轮重新解码。
 
 ## 备选方案
 
@@ -21,7 +21,7 @@ Status: implemented
 
 ## 后果
 
-超过字节上限但边长合规的图片会被缩小直到同时满足两个上限；字节合规但边长超限的图片也会被钳制。成功压缩的轮次正常发送。无法压缩的图片不再到达供应商：聊天以指明名称的省略提示继续，Agent 运行时以文件路径继续。微小图片填充行为不变（仅放大 15px 以下图片，远低于上限）。重复历史图片仍通过已有摘要缓存只解码一次。
+超过字节上限但边长合规的图片会被缩小直到同时满足两个上限；字节合规但边长超限的图片也会被钳制，唯独字节上限内的动画 PNG（APNG）保留原始字节与全部帧。成功压缩的轮次正常发送。无法压缩的图片不再到达供应商：聊天以指明名称的省略提示继续，Agent 运行时以文件路径继续。微小图片填充行为不变（仅放大 15px 以下图片，远低于上限）。重复历史图片仍通过已有摘要缓存只解码一次，超限拒绝亦然。已知局限：10 MiB 是某个 OpenAI 兼容端点观察到的原始字节上限，并非通用供应商上限——Anthropic/Bedrock 的 base64 编码上限更低，因此在按供应商拆分上限之前，这些传输方式仍可能拒绝接近上限的图片。
 
 ## 验证
 

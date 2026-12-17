@@ -200,16 +200,29 @@ describe('clampImageToByteBudget', () => {
     expect([1, undefined]).toContain(meta.orientation)
   })
 
-  it('fails closed for an animated PNG needing work instead of dropping frames', async () => {
-    // Sharp reports one page for APNG input, so without the guard the 8300px
-    // edge would resize to a single-frame PNG, silently losing the animation.
+  it('passes an animated PNG over the edge cap but within the byte cap through unchanged', async () => {
+    // Sharp reports one page for APNG input, so an edge resize would silently
+    // drop every frame after the first. Within the byte cap the original
+    // bytes are the sendable form (pre-clamp behavior), edge notwithstanding.
+    const base = await sharp({ create: { width: 3000, height: 3000, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    const apng = withAnimationHeader(base, 2)
+    expect(apng.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
+    expect((await sharp(apng).metadata()).pages ?? 1).toBe(1)
+
+    await expect(clampImageToByteBudget(apng)).resolves.toBeNull()
+  })
+
+  it('fails closed for an animated PNG over the byte cap instead of dropping frames', async () => {
     const base = await sharp({ create: { width: 8300, height: 20, channels: 3, background: '#00ff00' } })
       .png()
       .toBuffer()
     const apng = withAnimationHeader(base, 2)
-    expect((await sharp(apng).metadata()).pages ?? 1).toBe(1)
 
-    await expect(clampImageToByteBudget(apng)).rejects.toBeInstanceOf(ImageByteBudgetExceededError)
+    const error = await clampImageToByteBudget(apng, apng.length - 1).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ImageByteBudgetExceededError)
+    expect(error).toMatchObject({ originalBytes: apng.length, maxBytes: apng.length - 1 })
   })
 
   it('leaves a fitting animated PNG untouched so its frames survive', async () => {
