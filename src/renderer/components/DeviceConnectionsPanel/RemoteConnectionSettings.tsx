@@ -74,6 +74,7 @@ export function RemoteConnectionSettings({
   const relayChoice: RelayChoice = isConfiguringCustom ? 'custom' : persistedRelayChoice
   const isOfficialSelected = relayChoice === 'official'
 
+  const identityFailure = useSharedCacheValue('feature.remote_access.identity_failure')
   const runtime = useSharedCacheValue('feature.remote_access.relay_status')?.status
   const {
     status: account,
@@ -147,7 +148,7 @@ export function RemoteConnectionSettings({
         : null
 
   const relayInlineStatus = (() => {
-    if (relayChoice === 'off') return null
+    if (relayChoice === 'off' || (identityFailure && runtime === 'unavailable')) return null
     if (relayChoice === 'official') {
       if (isAccountLoading) {
         return <span className="text-xs text-muted-foreground">{t('common.loading')}</span>
@@ -318,7 +319,7 @@ export function RemoteConnectionSettings({
               <span id={lanExposureId} hidden>
                 {lanExposure}
               </span>
-              {isDirectReady ? (
+              {isDirectReady && !identityFailure ? (
                 <span aria-live="polite" className="min-w-0">
                   {discoveryUnavailable ? (
                     <span className="text-xs text-warning">{t('deviceConnections.discovery.unavailable')}</span>
@@ -331,7 +332,7 @@ export function RemoteConnectionSettings({
                     </span>
                   )}
                 </span>
-              ) : isGatewayAvailable && isLanEnabled ? (
+              ) : !isDirectReady && isGatewayAvailable && isLanEnabled ? (
                 <span aria-live="polite" className="inline-flex flex-wrap items-center gap-2">
                   <span className="text-xs text-warning">{t('deviceConnections.pairing.requiresRunning')}</span>
                   <Button

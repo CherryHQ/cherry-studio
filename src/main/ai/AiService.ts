@@ -107,6 +107,7 @@ import {
   buildApiKeyFallbackModels,
   buildFallbackModels,
   createRetryableWrap,
+  readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
   resolveModelRetryPolicy
@@ -116,6 +117,7 @@ import type { AiStreamSource } from './streamManager'
 import { type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
+import type { RequestContext } from './tools/adapters/aiSdk/context'
 import type {
   AiChatRequest,
   AiRequest,
@@ -968,6 +970,12 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        primaryToolChoice: { endpointType, model },
+        hasPersistedOutputs: () =>
+          Boolean(
+            request.retainedContext?.persistedOutputPaths.size ||
+            (options.context as RequestContext | undefined)?.persistedOutputPaths?.size
+          ),
         diagnosticContext: {
           chatId: request.conversation.topicId,
           messageId: request.messageId,
@@ -1198,6 +1206,8 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        primaryToolChoice: { endpointType, model },
+        hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
           request,
@@ -1490,7 +1500,9 @@ export class AiService extends BaseService {
       model: sdkConfig.modelId,
       prompt: callPrompt,
       n: structured.n ?? 1,
-      maxRetries: request.requestOptions?.maxRetries ?? 0,
+      // Single-shot image calls otherwise surface an upstream gateway 504 with
+      // no second chance; the SDK retries transient errors with backoff (abort-aware).
+      maxRetries: request.requestOptions?.maxRetries ?? readImageMaxRetries(),
       ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
       ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
       ...(structured.aspectRatio && !isNanoBanana3Upscale
@@ -1989,6 +2001,8 @@ export class AiService extends BaseService {
         } else {
           probe = this.generateImage({
             ...probeRequest,
+            // Health checks are single-shot: never spend billable retries on a probe.
+            requestOptions: { ...probeRequest.requestOptions, maxRetries: 0 },
             prompt: 'a red circle',
             ...(editOnly && { mode: probeMode, inputImages: [PROBE_INPUT_IMAGE_DATA_URL] }),
             paramValues: gatedProbeParams,

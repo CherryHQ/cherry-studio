@@ -115,6 +115,11 @@ export function buildPathRegistry() {
       process.platform === 'win32' ? 'terminal-scope.exe' : 'terminal-scope'
     ),
     'feature.terminal.ghostty': path.join(appRootResources, 'terminal', 'ghostty'),
+    'feature.terminal.integration': path.join(
+      app.isPackaged ? appExtraResources : appRootResources,
+      'terminal',
+      'shellIntegration'
+    ),
     'feature.external_app.native_file': path.join(
       appRootResources,
       'binaries',
@@ -130,6 +135,9 @@ export function buildPathRegistry() {
     ),
 
     'feature.remote_access.identity_file': path.join(appUserDataRuntime, 'remote-identity.enc'),
+    'feature.remote_access.staged_identity_file': path.join(appUserDataRuntime, 'remote-identity.enc.pending'),
+    'feature.remote_access.identity_backup_file': path.join(appUserDataRuntime, 'remote-identity.enc.bak'),
+    'feature.remote_access.identity_reset_file': path.join(appUserDataRuntime, 'remote-identity.reset'),
     // Plaintext fallback (0600) used only when no OS key store is available
     'feature.remote_access.plain_identity_file': path.join(appUserDataRuntime, 'remote-identity.key'),
 
@@ -307,6 +315,7 @@ export function buildPathRegistry() {
     'feature.plugins.data': path.join(appUserDataData, 'Plugins'),
     'feature.plugins.user_assets': path.join(appUserDataData, 'PluginAssets'),
     'feature.plugins.packages': path.join(appUserDataData, 'PluginsPackages'),
+    'feature.plugins.uninstalls': path.join(appUserDataData, '.plugin-uninstalls'),
     'feature.plugins.staging': path.join(appTemp, 'plugin-install'),
 
     // Files / Notes / Knowledgebase
@@ -563,6 +572,7 @@ const NO_ENSURE = [
   'feature.voice.helper_file',
   'feature.terminal.scope_helper_file',
   'feature.terminal.ghostty',
+  'feature.terminal.integration',
   'feature.external_app.native_file',
   'app.root.resources',
   'app.root.resources.scripts',
@@ -599,6 +609,7 @@ const NO_ENSURE = [
   'feature.plugins.data',
   'feature.plugins.user_assets',
   'feature.plugins.packages',
+  'feature.plugins.uninstalls',
   'feature.plugins.staging'
 ] as const satisfies readonly NoEnsureEntry[]
 

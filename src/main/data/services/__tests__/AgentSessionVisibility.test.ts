@@ -140,7 +140,8 @@ describe('background session isolation', () => {
     expect(agentSessionService.getById(unpinnedBackground.id).id).toBe(unpinnedBackground.id)
   })
 
-  it('excludes task conversations from DataApi pagination and latest restore, but keeps remote discovery and reads', async () => {
+  // AC10: the bound conversation joins DataApi pagination and latest restore; per-run conversations stay out of both.
+  it('excludes per-run task conversations from DataApi pagination and latest restore, but keeps remote discovery and reads', async () => {
     const ordinary = create('ordinary')
     const sticky = create('sticky task')
     const perRun = create('per-run task')
@@ -198,7 +199,7 @@ describe('background session isolation', () => {
       ids.push(...page.items.map((row) => row.id))
       cursor = page.nextCursor
     } while (cursor)
-    expect(ids).toEqual([ordinary.id])
+    expect(ids).toEqual([sticky.id, ordinary.id])
     const discovered: string[] = []
     cursor = undefined
     do {
@@ -208,16 +209,16 @@ describe('background session isolation', () => {
     } while (cursor)
     expect(discovered[0]).toBe(perRun.id)
     expect(new Set(discovered)).toEqual(new Set([ordinary.id, sticky.id, perRun.id, legacy.id]))
-    expect(agentSessionService.getLatestActive()?.id).toBe(ordinary.id)
-    expect(agentSessionService.getLatestActive({ agentId: 'agent' })?.id).toBe(ordinary.id)
+    expect(agentSessionService.getLatestActive()?.id).toBe(sticky.id)
+    expect(agentSessionService.getLatestActive({ agentId: 'agent' })?.id).toBe(sticky.id)
     for (const session of [sticky, perRun, legacy]) {
       expect(agentSessionService.getConversationById(session.id).id).toBe(session.id)
-      await expect(
-        agentSessionHandlers['/agent-sessions/:sessionId'].GET({
-          params: { sessionId: session.id },
-          query: { excludeTaskSessions: true }
-        })
-      ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+      const restored = agentSessionHandlers['/agent-sessions/:sessionId'].GET({
+        params: { sessionId: session.id },
+        query: { excludeTaskSessions: true }
+      })
+      if (session === sticky) await expect(restored).resolves.toMatchObject({ id: sticky.id })
+      else await expect(restored).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
       await expect(
         agentSessionHandlers['/agent-sessions/:sessionId'].GET({
           params: { sessionId: session.id }
@@ -281,12 +282,6 @@ describe('background session isolation', () => {
 
     await expectNotFound(
       sessionRoutes['/agent-sessions/:sessionId'].PATCH({ params: { sessionId: background.id }, body: { name: 'x' } })
-    )
-    await expectNotFound(
-      sessionRoutes['/agent-sessions/:sessionId/workspace'].PUT({
-        params: { sessionId: background.id },
-        body: { type: 'system' }
-      })
     )
     await expectNotFound(
       messageRoutes['/agent-sessions/:sessionId/messages'].GET({ params: { sessionId: background.id } })

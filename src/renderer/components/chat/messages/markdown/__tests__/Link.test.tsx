@@ -145,6 +145,13 @@ describe('Link', () => {
     })
   })
 
+  it('uses the localized Agents label for a link to a selected local agent', async () => {
+    render(<Link href="/app/local-agents?id=codex">Codex</Link>)
+
+    await userEvent.click(screen.getByRole('button', { name: /智能体|Agents/ }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
+  })
+
   it.each(['/app/api-gateway', '/app/phone-remote'])('navigates %s instead of opening it as a file', async (path) => {
     const openFilePath = vi.fn()
     expect(isKnownNavigationPath(path)).toBe(true)

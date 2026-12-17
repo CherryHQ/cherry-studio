@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTable } from '@data/db/schemas/agentChannel'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentTaskService } from '@data/services/AgentTaskService'
+import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
@@ -30,12 +31,12 @@ const FUTURE_TIME = Date.now() + 3_600_000
 type Result = { isError?: boolean; content: Array<{ type: string; text?: string }> }
 const clients: Client[] = []
 
-async function createTools(agentId = AGENT_ID, channelIds: string[] = []) {
+async function createTools(agentId = AGENT_ID, channelIds: string[] = [], sessionId = 'cron-session') {
   const client = await connectMcpTestClient(() => {
     const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
     registerAutonomyTools(server, {
       agentId,
-      sessionId: 'cron-session',
+      sessionId,
       workspaceSource: { type: 'system' },
       workspacePath: '/tmp/cherry-cron-test',
       trustedNotifyChannels: channelIds.map((id) => ({ id, type: 'telegram' })),
@@ -121,10 +122,10 @@ describe('cron tool persisted task contract', () => {
     })
   }
 
-  it('advertises update and reuse_session to the Agent', async () => {
+  it('advertises update, runs and reuse_session to the Agent', async () => {
     const { tools } = await (await createTools()).listTools()
     const schema = tools.find((tool) => tool.name === 'cron')!.inputSchema
-    expect(schema.properties?.action).toMatchObject({ enum: ['add', 'update', 'list', 'remove'] })
+    expect(schema.properties?.action).toMatchObject({ enum: ['add', 'update', 'list', 'remove', 'runs'] })
     expect(schema.properties?.reuse_session).toMatchObject({ type: 'boolean' })
   })
 
@@ -213,6 +214,28 @@ describe('cron tool persisted task contract', () => {
     ])
   })
 
+  // #21190: a task the Agent creates from a conversation reports back to that conversation.
+  it('binds the calling conversation on add, unless another task already uses it', async () => {
+    const add = async (sessionId: string, name: string) => {
+      const result = await (
+        await createTools(AGENT_ID, [], sessionId)
+      ).call('cron', { action: 'add', name, message: 'Run report', every: '1h', reuse_session: true })
+      expect(result.isError, resultText(result)).not.toBe(true)
+      return agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === name)!
+    }
+    const conversation = agentSessionService.create({
+      agentId: AGENT_ID,
+      name: 'Planning',
+      workspace: { type: 'system' }
+    })
+
+    expect(await add(conversation.id, 'first')).toMatchObject({ reuseSession: true, reuseSessionId: conversation.id })
+    expect(await add(conversation.id, 'second')).toMatchObject({ reuseSession: true, reuseSessionId: null })
+    expect(agentTaskService.listTasks(AGENT_ID).tasks.find((task) => task.name === 'first')?.reuseSessionId).toBe(
+      conversation.id
+    )
+  })
+
   it('can toggle reuse without replacing the task or changing its prompt', async () => {
     const task = createTask()
     for (const enabled of [false, true]) {
@@ -261,6 +284,41 @@ describe('cron tool persisted task contract', () => {
     const result = await (await createTools()).call('cron', { action: 'update', id: task.id, timeout_minutes: null })
     expect(result.isError, resultText(result)).not.toBe(true)
     expect(agentTaskService.getTask(AGENT_ID, task.id)?.timeoutMinutes).toBe(0)
+  })
+
+  // AC14: catches an Agent reading another Agent's runs, or a paused job that hides why it paused.
+  it("lets an Agent read its own job's runs and pause reason, and nothing of another Agent's", async () => {
+    const task = createTask()
+    jobScheduleService.update(task.id, {
+      enabled: false,
+      metadata: writeCircuitBreakerPaused(jobScheduleService.getById(task.id)!.metadata, true)
+    })
+    const run = { taskId: task.id, agentId: AGENT_ID, trigger: 'schedule' as const }
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        { ...run, id: 'failed-run', status: 'failed', reason: 'Model quota exhausted', scheduledAt: 3000 },
+        { ...run, id: 'missed-run', trigger: 'missed', status: 'missed', missedCount: 3, scheduledAt: 2000 },
+        { ...run, id: 'before-move', agentId: OTHER_AGENT_ID, status: 'completed', scheduledAt: 1000 }
+      ])
+      .run()
+    const owner = await createTools()
+    const read = async (args: Record<string, unknown>) => JSON.parse(resultText(await owner.call('cron', args)))
+
+    expect(await read({ action: 'list' })).toMatchObject([
+      { id: task.id, status: 'paused', pauseReason: 'circuit-breaker' }
+    ])
+    expect(await read({ action: 'runs', id: task.id })).toMatchObject({
+      runs: [
+        { id: 'failed-run', status: 'failed', reason: 'Model quota exhausted' },
+        { id: 'missed-run', status: 'missed', missedCount: 3 }
+      ],
+      next_cursor: null
+    })
+    expect((await read({ action: 'runs', id: task.id, status: ['missed'] })).runs).toMatchObject([{ id: 'missed-run' }])
+    const foreign = await (await createTools(OTHER_AGENT_ID)).call('cron', { action: 'runs', id: task.id })
+    expect(foreign.isError).toBe(true)
+    expect(resultText(foreign)).toContain('not found')
   })
 
   it('rejects foreign task ids without changing the task', async () => {

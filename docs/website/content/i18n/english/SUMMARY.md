@@ -72,7 +72,7 @@
       * [Connect Baizhi Cloud Browser](advanced-basic/extensions/mcp/baizhi-cloud-browser.md)
   * [Automation and External Triggers](advanced-basic/automation/README.md)
     * [Channels](advanced-basic/automation/channels.md)
-    * [Scheduled Tasks, Heartbeats, and Run History](advanced-basic/automation/scheduled-heartbeat.md)
+    * [Scheduled Tasks and Run History](advanced-basic/automation/scheduled-heartbeat.md)
   * [Agent services (Code CLI)](advanced-basic/developer-tools/code-cli.md)
 * **Configuration & Data**
   * [Model Service Configuration](pre-basic/providers/README.md)
@@ -115,6 +115,7 @@
         * [SearXNG Local Deployment and Configuration](pre-basic/websearch/searxng.md)
       * [Doc Parsing](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
+      * [Local Tools](pre-basic/settings/env-dependencies.md)
     * **Appearance & Productivity**
       * [Display Settings](pre-basic/settings/display.md)
         * [Custom CSS](pre-basic/personalization-settings/custom-css.md)
@@ -125,7 +126,6 @@
       * [Phone Remote](pre-basic/settings/device-connections.md)
     * **System**
       * [General Settings](pre-basic/settings/general.md)
-      * [Environment Dependencies](pre-basic/settings/env-dependencies.md)
   * [Data Settings](pre-basic/data-settings/README.md)
     * [WebDAV Backup](pre-basic/data-settings/webdav.md)
     * [S3 Compatible Storage Backup](pre-basic/data-settings/s3-compatible.md)

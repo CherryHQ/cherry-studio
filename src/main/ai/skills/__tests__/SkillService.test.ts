@@ -2586,5 +2586,60 @@ describe('SkillService', () => {
         '# Member One Sub'
       )
     })
+
+    it('reconciles multiple skills without O(S^2) listAll queries or size traversal and batches plugin enable notifications', async () => {
+      const folders = ['alpha', 'beta', 'gamma', 'delta']
+      for (const name of folders) {
+        await writeLibrarySkill(name, `# ${name}`)
+      }
+      vi.mocked(parseSkillMetadata).mockImplementation(async (_dir, folderName) =>
+        skillMeta(folderName, { name: folderName })
+      )
+
+      const listAllSpy = vi.spyOn(agentGlobalSkillService, 'listAll')
+      try {
+        await skillService.reconcileSkills()
+        // Once in reconcileLibraryToDb, once in reconcileMirror — never once per skill.
+        expect(listAllSpy.mock.calls.length).toBeLessThanOrEqual(2)
+        expect(vi.mocked(parseSkillMetadata)).toHaveBeenCalledWith(expect.any(String), 'alpha', 'skills', {
+          calculateSize: false
+        })
+      } finally {
+        listAllSpy.mockRestore()
+      }
+
+      seedPluginInstallation('batch-plugin')
+      const dir1 = path.join(packagesRoot, 'batch-plugin', 'skills', 's1')
+      const dir2 = path.join(packagesRoot, 'batch-plugin', 'skills', 's2')
+      await fs.promises.mkdir(dir1, { recursive: true })
+      await fs.promises.mkdir(dir2, { recursive: true })
+      await fs.promises.writeFile(path.join(dir1, 'SKILL.md'), '# S1')
+      await fs.promises.writeFile(path.join(dir2, 'SKILL.md'), '# S2')
+      vi.mocked(parseSkillMetadata).mockImplementation(async (_dir, folderName) =>
+        skillMeta(folderName, { name: folderName })
+      )
+      const prepared = await skillService.preparePluginSkillsSync(
+        'batch-plugin',
+        [
+          { folderName: 's1', relativeDir: 'skills/s1', sourceDir: dir1, sourceUrl: null },
+          { folderName: 's2', relativeDir: 'skills/s2', sourceDir: dir2, sourceUrl: null }
+        ],
+        true
+      )
+      await prepared.commit()
+
+      notifyDataApiDataChangeMock.mockClear()
+      await skillService.setPluginSkillsEnabled('batch-plugin', false)
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledTimes(1)
+      expect(notifyDataApiDataChangeMock.mock.calls[0]?.[0]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            endpoint: '/skills',
+            kind: 'projection',
+            entityIds: expect.arrayContaining(prepared.skills.map((s) => s.id))
+          })
+        ])
+      )
+    })
   })
 })

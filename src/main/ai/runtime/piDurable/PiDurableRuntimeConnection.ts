@@ -113,6 +113,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.input.sessionId
   }
 
+  ownsRecoveryUsage(id: string): boolean {
+    return this.access?.owner.ownsRecoveryUsage(id) ?? false
+  }
+
   get isClosing(): boolean {
     return this.closing
   }

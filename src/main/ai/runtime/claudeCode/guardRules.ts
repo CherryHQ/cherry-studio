@@ -33,6 +33,10 @@ import {
 } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import {
+  isAllowedInReadonlyEventTurn,
+  READONLY_EVENT_TURN_BLOCK_REASON
+} from '@main/ai/toolApproval/readonlyEventPolicy'
+import {
   type GuardHit,
   SANDBOX_ESCAPE_GUARD_RULE,
   type ToolGuardContext,
@@ -171,6 +175,16 @@ function commandDecision(ctx: ToolGuardContext): Promise<CommandCheck> | undefin
 }
 
 const CROSS_CUTTING_TOOL_GUARD_RULES: readonly ToolGuardRule[] = [
+  {
+    id: 'readonly-event-turn',
+    bypassBehavior: 'enforce',
+    match: {
+      when: (ctx) =>
+        ctx.interaction.readonlyEventTurn === true && !isAllowedInReadonlyEventTurn(ctx.toolName) ? {} : null
+    },
+    effect: 'deny',
+    reason: READONLY_EVENT_TURN_BLOCK_REASON
+  },
   // First so its reason wins ties with other asks: the card must say the command leaves the sandbox.
   SANDBOX_ESCAPE_GUARD_RULE,
   {

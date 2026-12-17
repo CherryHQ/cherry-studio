@@ -26,13 +26,12 @@ import {
   COMPOSER_BELOW_SELECTOR_BUTTON_CLASS,
   COMPOSER_ICON_ONLY_LABEL_CLASS,
   COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS,
-  COMPOSER_PROFILE_AVATAR_BUTTON_CLASS,
   COMPOSER_SELECTOR_BUTTON_CLASS,
   COMPOSER_TOP_BAR_SHRINK_CLASS
 } from '../shared/ComposerControlScaffolding'
 
 const COMPOSER_COMPACT_MODEL_BUTTON_CLASS =
-  'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground'
+  'h-7 shrink-0 gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:text-foreground'
 
 export interface ChatModelControlProps {
   model?: Model
@@ -235,13 +234,10 @@ export interface ChatConversationControlsProps {
   useMentionedModelSelector?: boolean
   showModelControl?: boolean
   shouldAutoSelectCreatedAssistant: boolean
-  assistantTriggerAction?: 'select' | 'edit'
+  assistantTriggerAction?: 'select' | 'edit' | 'hidden'
   side: 'top' | 'bottom'
   iconOnly?: boolean
   onDialogCloseAutoFocus?: () => void
-  /** When given, the avatar becomes its own button (the profile pane toggle); the name keeps its action. */
-  onAvatarClick?: () => void
-  avatarActive?: boolean
   onAssistantChange: (assistantId: string | null) => void | Promise<void>
   onModelSelect: (model: Model | undefined) => void
   onMentionedModelsSelect: (models: Model[]) => void
@@ -269,8 +265,6 @@ export function ChatConversationControls({
   side,
   iconOnly = false,
   onDialogCloseAutoFocus,
-  onAvatarClick,
-  avatarActive = false,
   onAssistantChange,
   onModelSelect,
   onMentionedModelsSelect,
@@ -297,24 +291,12 @@ export function ChatConversationControls({
       src={assistantAvatarSrc}
       alt=""
       size={20}
-      className="shrink-0 rounded-full object-cover"
+      className="max-w-none shrink-0 rounded-full object-cover"
       fallback={
         assistantIcon ? <EmojiIcon emoji={assistantIcon} size={20} /> : iconOnly ? <Bot size={16} aria-hidden /> : null
       }
     />
   )
-
-  const avatarButton =
-    onAvatarClick && assistantId && (assistantIcon || assistantAvatarSrc) ? (
-      <button
-        type="button"
-        aria-label={t('chat.profile_pane.open', { name: assistantName })}
-        aria-pressed={avatarActive}
-        onClick={onAvatarClick}
-        className={COMPOSER_PROFILE_AVATAR_BUTTON_CLASS}>
-        {assistantAvatar}
-      </button>
-    ) : null
 
   const assistantTrigger = (
     <Button
@@ -324,28 +306,18 @@ export function ChatConversationControls({
       disabled={assistantTriggerAction === 'edit' && !assistantId}
       aria-label={assistantTriggerAction === 'edit' ? `${t('assistants.edit.title')}: ${assistantName}` : undefined}
       onClick={assistantTriggerAction === 'edit' ? handleAssistantEdit : undefined}>
-      {avatarButton ? null : assistantAvatar}
+      {assistantAvatar}
       <span className={cn('max-w-40', labelClassName)}>{assistantName}</span>
-      {assistantTriggerAction === 'edit' ? null : (
-        // Beside the avatar, the chevron alone is the icon-only switch control.
-        <ChevronDown
-          size={14}
-          aria-hidden
-          className={cn('text-muted-foreground', iconOnly && !avatarButton && 'hidden')}
-        />
+      {assistantTriggerAction === 'select' && (
+        <ChevronDown size={14} aria-hidden className={cn('text-muted-foreground', iconOnly && 'hidden')} />
       )}
     </Button>
   )
 
   return (
     <>
-      {avatarButton}
-      {assistantTriggerAction === 'edit' ? (
-        // Icon-only, the avatar already stands for the Assistant and its pane opens the editor.
-        iconOnly && avatarButton ? null : (
-          assistantTrigger
-        )
-      ) : (
+      {assistantTriggerAction === 'edit' && assistantTrigger}
+      {assistantTriggerAction === 'select' && (
         <AssistantSelector
           multi={false}
           value={assistantId}

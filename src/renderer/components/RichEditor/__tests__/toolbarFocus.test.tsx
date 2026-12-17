@@ -155,7 +155,7 @@ describe('RichEditor toolbar focus', () => {
     await user.type(findInput, 'zephyr')
 
     await waitFor(() => expect(screen.getByRole('button', { name: t('common.next') })).toBeEnabled())
-    expect(screen.getByText((_, node) => node?.textContent === '1/1')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent(/^1\/1$/)
   })
 
   it('keeps non-leading YAML front-matter atoms inline instead of portaling to the top host', async () => {

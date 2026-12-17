@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest'
 import { projectToolCall } from '@renderer/components/chat/messages/tools/model/projectToolCall'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { getScheduledTaskResult, isScheduledTaskResultPart, parseScheduledTaskResult } from '../scheduledTaskResult'
+import {
+  getScheduledTaskResult,
+  isScheduledTaskResultPart,
+  parseScheduledTaskResult
+} from '../../model/scheduledTaskResult'
 
 const TASK_JSON = JSON.stringify({ id: 'task-1', agentId: 'agent-1', name: 'Gold price', status: 'active' }, null, 2)
 const CHERRY_TOOLS_METADATA = { type: 'mcp', name: 'cron', serverName: 'cherry-tools', serverId: 'cherry-tools' }

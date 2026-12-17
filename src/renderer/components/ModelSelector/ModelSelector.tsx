@@ -60,6 +60,7 @@ import type {
 import { useModelListKeyboardNav } from './useModelListKeyboardNav'
 import { useModelSelectorData } from './useModelSelectorData'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState } from './webSearchCapability'
 
 const logger = loggerService.withContext('ModelSelector')
 
@@ -255,6 +256,7 @@ function ModelRow({
   item,
   disabled,
   badge,
+  endBadge,
   description,
   tags,
   optionId,
@@ -265,11 +267,13 @@ function ModelRow({
   showPinActions,
   isPinActionDisabled,
   isSelected,
+  onNavigateToWebSearchSettings,
   t
 }: {
   item: ModelSelectorModelItem
   disabled: boolean
   badge?: ReactNode
+  endBadge?: ReactNode
   description?: ReactNode
   tags: readonly ModelSelectorTag[]
   optionId: string
@@ -280,6 +284,7 @@ function ModelRow({
   showPinActions: boolean
   isPinActionDisabled: boolean
   isSelected: boolean
+  onNavigateToWebSearchSettings?: () => void
   t: TFunction
 }) {
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
@@ -316,11 +321,13 @@ function ModelRow({
     />
   ) : null
 
+  // Free sits last, where a subscribed model shows its plan, so both line up at the row's end.
+  const orderedTags = tags.includes('free') ? [...tags.filter((tag) => tag !== 'free'), 'free' as const] : tags
   const trailing =
-    badge || tags.length > 0 ? (
+    badge || endBadge || tags.length > 0 ? (
       <div className="ml-2 flex h-[18px] max-w-[65%] shrink-0 items-center justify-end gap-1 overflow-hidden">
         {badge}
-        {tags.map((tag) => (
+        {orderedTags.map((tag) => (
           <ModelTag
             key={`${item.key}-${tag}`}
             tag={tag}
@@ -330,6 +337,7 @@ function ModelRow({
             className="h-full items-center"
           />
         ))}
+        {endBadge}
       </div>
     ) : null
 
@@ -344,10 +352,33 @@ function ModelRow({
       <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
+  // Keyboard-reachable shortcut for the external web-search path. The detail
+  // card's settings button lives inside a HoverCard portal whose Radix content
+  // sets tabindex="-1" on focusable descendants, so Tab skips it — this row
+  // button stays in the listbox tab order and opens the same settings tab.
+  const webSearchState = useMemo(
+    () => resolveWebSearchCapabilityState(item.model, item.provider),
+    [item.model, item.provider]
+  )
+  const webSearchSettingsAction =
+    webSearchState === 'external' && onNavigateToWebSearchSettings ? (
+      <ModelSelectorRowActionButton
+        aria-label={t('models.detail.web_search_open_settings')}
+        className="size-4 rounded-sm hover:bg-transparent"
+        pinned={false}
+        selected={isSelected}
+        onClick={(event) => {
+          event.stopPropagation()
+          onNavigateToWebSearchSettings()
+        }}>
+        <Settings2 className="size-3" />
+      </ModelSelectorRowActionButton>
+    ) : null
   const actions =
-    pinAction || hasDescription ? (
+    pinAction || webSearchSettingsAction || hasDescription ? (
       <>
         {pinAction}
+        {webSearchSettingsAction}
         {hasDescription ? (
           <span id={descriptionId} className="sr-only">
             {description}
@@ -1057,6 +1088,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     closeBeforeSettingsNavigation('/settings/provider')
   }, [closeBeforeSettingsNavigation])
 
+  const handleNavigateToWebSearchSettings = useCallback(() => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }, [closeBeforeSettingsNavigation])
+
   const handleSelectNone = useCallback(() => {
     emitSelection([])
     setOpen(false)
@@ -1435,6 +1470,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             item={item}
             disabled={isSelectionDisabled(item.model, item.provider)}
             badge={presentation.badge}
+            endBadge={presentation.endBadge}
             description={presentation.description}
             tags={presentation.tags}
             optionId={getModelSelectorOptionDomId(listboxId, item.key)}
@@ -1445,6 +1481,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             onSelect={handleSelectItem}
             showCheckbox={multiple && multiSelectMode}
             showPinActions={showPinActions}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
             t={t}
           />
         </div>
@@ -1454,6 +1491,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       focusedItemKey,
       getModelPresentation,
       handleNavigateToProviderSettings,
+      handleNavigateToWebSearchSettings,
       handleRowPointerEnter,
       handleRowPointerLeave,
       handleSelectItem,
@@ -1679,6 +1717,7 @@ export function ModelSelector(props: ModelSelectorProps) {
               onSelect: (effort) => handleSelectModelWithReasoning(activeDetailItem.model, effort)
             }
           : undefined
+      const webSearchState = resolveWebSearchCapabilityState(activeDetailItem.model, activeDetailItem.provider)
 
       return (
         <ModelSelectorDetailSidePanel
@@ -1698,6 +1737,8 @@ export function ModelSelector(props: ModelSelectorProps) {
             model={activeDetailItem.model}
             description={presentation.description}
             reasoningSelection={reasoningSelection}
+            webSearchState={webSearchState}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
           />
         </ModelSelectorDetailSidePanel>
       )
@@ -1706,6 +1747,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       activeDetailItem,
       getModelPresentation,
       handleCloseDetailSidePanel,
+      handleNavigateToWebSearchSettings,
       handleSelectModelWithReasoning,
       handleSidePanelPointerEnter,
       hoveredDetail,

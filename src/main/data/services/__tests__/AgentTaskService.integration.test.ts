@@ -1,14 +1,27 @@
 import { setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { agentHandlers } from '@data/api/handlers/agents'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import {
+  agentTaskRunFactsFromJob,
+  agentTaskRunOutcomeFromJob,
+  agentTaskRunService
+} from '@data/services/AgentTaskRunService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
+
+const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
+vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
 describe('AgentTaskService active-Agent read contract', () => {
   const dbh = setupTestDatabase()
@@ -35,27 +48,45 @@ describe('AgentTaskService active-Agent read contract', () => {
     }).id
   }
 
-  it('retains actual execution facts through queueing, cancellation request and terminal settlement', () => {
-    seedAgent('owner')
-    const taskId = seedTask('task', 'owner')
+  function seedJob(taskId: string, id: string, values: Partial<typeof jobTable.$inferInsert> = {}): void {
     dbh.db
       .insert(jobTable)
       .values({
-        id: 'run',
+        id,
         type: 'agent.task',
         scheduleId: taskId,
         queue: 'agent:owner',
-        status: 'pending',
+        status: 'completed',
         scheduledAt: 1000,
-        input: {},
-        createdAt: 1000
+        createdAt: 1000,
+        input: { agentId: 'owner', prompt: 'Run', timeoutMinutes: 2, reuseRevision: 0 },
+        ...values
       })
       .run()
+  }
+
+  /** Bring audit records in line with the seeded job rows, as startup reconciliation does. */
+  function reconcileRuns(): void {
+    dbh.db.transaction((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
+  }
+
+  function settleRun(id: string): void {
+    const job = jobService.getById(id)!
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordOutcomeTx(tx, agentTaskRunFactsFromJob(job)!, agentTaskRunOutcomeFromJob(job))
+    )
+  }
+
+  it('retains actual execution facts through queueing, cancellation request and terminal settlement', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'run', { status: 'pending' })
+    reconcileRuns()
     expect(agentTaskService.getTaskRun(taskId, 'run')).toMatchObject({
-      status: 'pending',
+      status: 'queued',
       startedAt: null,
       finishedAt: null,
-      outcome: 'unknown',
+      cancelRequested: false,
       resultLocation: { kind: 'none' }
     })
     dbh.db
@@ -63,6 +94,9 @@ describe('AgentTaskService active-Agent read contract', () => {
       .set({ status: 'running', startedAt: 2000, cancelRequested: true, cancelRequestedAt: 3000 })
       .where(eq(jobTable.id, 'run'))
       .run()
+    dbh.db.transaction((tx) =>
+      agentTaskRunService.recordStartedTx(tx, agentTaskRunFactsFromJob(jobService.getById('run')!)!, 2000)
+    )
     expect(agentTaskService.getTaskRun(taskId, 'run')).toMatchObject({
       status: 'running',
       cancelRequested: true,
@@ -71,32 +105,122 @@ describe('AgentTaskService active-Agent read contract', () => {
     })
     expect(agentTaskService.getTaskLogs(taskId).logs[0].status).toBe('cancelled')
     dbh.db.update(jobTable).set({ status: 'cancelled', finishedAt: 4000 }).where(eq(jobTable.id, 'run')).run()
+    settleRun('run')
+    // A cancelled run ends when its stop was requested; job recovery may settle the row only a launch later.
     expect(agentTaskService.getTaskRun(taskId, 'run')).toMatchObject({
       status: 'cancelled',
-      finishedAt: new Date(4000).toISOString()
+      cancelRequested: false,
+      finishedAt: new Date(3000).toISOString()
     })
+  })
+
+  // Catches a projection that drops the reason a run did not complete, shows queue-wait as duration,
+  // or dates a missed record by the run before it.
+  it('projects audit records into the desktop run log', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'queued', { status: 'pending', scheduledAt: 1 })
+    seedJob(taskId, 'in-flight', { status: 'running', startedAt: 1000, scheduledAt: 2 })
+    seedJob(taskId, 'stopping', {
+      status: 'running',
+      startedAt: 1000,
+      cancelRequested: true,
+      cancelRequestedAt: 11_000,
+      scheduledAt: 3
+    })
+    seedJob(taskId, 'stopping-unstarted', {
+      status: 'pending',
+      cancelRequested: true,
+      cancelRequestedAt: 3000,
+      scheduledAt: 4
+    })
+    seedJob(taskId, 'late-cancel', {
+      startedAt: 1000,
+      finishedAt: 5000,
+      cancelRequested: true,
+      output: { kind: 'executed' },
+      scheduledAt: 5
+    })
+    // Startup recovery stamped the terminal transition a day later.
+    seedJob(taskId, 'recovered-cancel', {
+      status: 'cancelled',
+      startedAt: 1000,
+      cancelRequested: true,
+      cancelRequestedAt: 9000,
+      finishedAt: 86_400_000,
+      scheduledAt: 6
+    })
+    seedJob(taskId, 'failed', {
+      status: 'failed',
+      startedAt: 1000,
+      finishedAt: 2000,
+      error: { code: 'X', message: 'boom', retryable: false },
+      scheduledAt: 7
+    })
+    seedJob(taskId, 'interrupted', {
+      status: 'failed',
+      startedAt: 1000,
+      finishedAt: 2000,
+      metadata: { taskResultStatus: 'interrupted' },
+      error: { code: 'X', message: 'Task interrupted', retryable: false },
+      scheduledAt: 8
+    })
+    reconcileRuns()
+    const missedId = dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'owner',
+        missedCount: 3,
+        lastFireAt: 40_000,
+        detectedAt: 50_000
+      })
+    )
+
+    const byId = new Map(agentTaskService.getTaskLogs(taskId).logs.map((log) => [log.id, log]))
+    expect(byId.get('queued')).toMatchObject({ status: 'running', durationMs: null, trigger: 'schedule' })
+    expect(byId.get('in-flight')).toMatchObject({ status: 'running', durationMs: null })
+    expect(byId.get('stopping')).toMatchObject({ status: 'cancelled', durationMs: 10_000 })
+    expect(byId.get('stopping-unstarted')).toMatchObject({ status: 'cancelled', durationMs: null })
+    expect(byId.get('late-cancel')).toMatchObject({ status: 'completed', durationMs: 4000 })
+    expect(byId.get('recovered-cancel')).toMatchObject({ status: 'cancelled', durationMs: 8000 })
+    expect(byId.get('failed')).toMatchObject({ status: 'failed', error: 'boom', result: null })
+    expect(byId.get('interrupted')).toMatchObject({ status: 'interrupted', error: 'Task interrupted' })
+    expect(byId.get(missedId)).toMatchObject({
+      status: 'missed',
+      trigger: 'missed',
+      reasonCode: 'app-not-running',
+      missedCount: 3,
+      startedAt: new Date(50_000).toISOString(),
+      durationMs: null
+    })
+  })
+
+  // Catches a missed fire reaching remote clients, whose published schema has no status for it.
+  it('keeps missed fires out of the remote run list but in the desktop log', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'ran', { finishedAt: 2000, output: { kind: 'executed' } })
+    reconcileRuns()
+    const missedId = dbh.db.transaction((tx) =>
+      agentTaskRunService.recordMissedTx(tx, {
+        taskId,
+        agentId: 'owner',
+        missedCount: 1,
+        lastFireAt: 4000,
+        detectedAt: 5000
+      })
+    )
+
+    expect(agentTaskService.getTaskLogs(taskId)).toMatchObject({ total: 2, logs: [{ id: missedId }, { id: 'ran' }] })
+    expect(agentTaskService.listTaskRuns(taskId, { limit: 10 })).toMatchObject({ total: 1, runs: [{ id: 'ran' }] })
+    expect(() => agentTaskService.getTaskRun(taskId, missedId)).toThrow()
   })
 
   it('orders equal-time run pages by identity and enforces task ownership and job type', () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')
     const otherTask = seedTask('other', 'owner')
-    for (const id of ['a', 'c', 'b'])
-      dbh.db
-        .insert(jobTable)
-        .values({
-          id,
-          type: 'agent.task',
-          scheduleId: taskId,
-          queue: 'agent:owner',
-          status: 'completed',
-          scheduledAt: 1000,
-          createdAt: 1000,
-          input: {},
-          output: { kind: 'skipped' },
-          finishedAt: 2000
-        })
-        .run()
+    for (const id of ['a', 'c', 'b']) seedJob(taskId, id, { output: { kind: 'skipped' }, finishedAt: 2000 })
     dbh.db
       .insert(jobTable)
       .values({
@@ -109,16 +233,12 @@ describe('AgentTaskService active-Agent read contract', () => {
         input: {}
       })
       .run()
+    reconcileRuns()
     expect(agentTaskService.listTaskRuns(taskId, { limit: 2 })).toMatchObject({
       total: 3,
-      runs: [{ id: 'c', outcome: 'skipped', startedAt: null }, { id: 'b' }]
+      runs: [{ id: 'c', status: 'skipped', startedAt: null }, { id: 'b' }]
     })
     expect(agentTaskService.listTaskRuns(taskId, { limit: 2, offset: 2 }).runs.map((run) => run.id)).toEqual(['a'])
-    expect(jobService.list({ type: 'agent.task', scheduleId: taskId, limit: 3 }).map((job) => job.id)).toEqual([
-      'c',
-      'b',
-      'a'
-    ])
     expect(() => agentTaskService.getTaskRun(otherTask, 'a')).toThrow()
     expect(() => agentTaskService.getTaskRun(taskId, 'foreign')).toThrow()
     dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, 'owner')).run()
@@ -126,19 +246,128 @@ describe('AgentTaskService active-Agent read contract', () => {
     expect(() => agentTaskService.getTaskRun(taskId, 'a')).toThrow()
   })
 
+  // Catches a run offering a report conversation that is archived, which the user cannot open from it.
+  it('links a run to its report conversation only while that conversation is not archived', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'reported')
+    reconcileRuns()
+    const report = agentSessionService.create({ agentId: 'owner', name: 'report', workspace: { type: 'system' } })
+    const other = agentSessionService.create({ agentId: 'owner', name: 'other', workspace: { type: 'system' } })
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: report.id })
+      .where(eq(agentTaskRunTable.id, 'reported'))
+      .run()
+    const linked = () => [
+      agentTaskService.getTaskLogs(taskId).logs[0].reportSessionId,
+      agentTaskService.listAllRuns({ limit: 10 }).runs[0].reportSessionId
+    ]
+    const refreshedRuns = () =>
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+    expect(linked()).toEqual([report.id, report.id])
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(other.id)
+    expect(refreshedRuns()).toEqual([])
+
+    agentSessionService.deleteWithImpact(report.id)
+    expect(linked()).toEqual([null, null])
+    expect(refreshedRuns()).toHaveLength(2)
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.restore(report.id)
+    expect(linked()).toEqual([report.id, report.id])
+    expect(refreshedRuns()).toHaveLength(2)
+  })
+
+  // Catches ON DELETE SET NULL erasing reportSessionId before post-commit notifyReadModelChange checks it.
+  it('refreshes run lists when a report conversation is physically deleted with its workspace', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'reported')
+    reconcileRuns()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-report', type: 'user', name: 'Workspace', path: '/tmp/report-workspace', orderKey: 'a0' })
+      .run()
+    const report = agentSessionService.create({
+      agentId: 'owner',
+      name: 'report',
+      workspace: { type: 'user', workspaceId: 'ws-report' }
+    })
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: report.id })
+      .where(eq(agentTaskRunTable.id, 'reported'))
+      .run()
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWorkspaceCascade('ws-report')
+
+    expect(agentTaskService.getTaskLogs(taskId).logs[0].reportSessionId).toBeNull()
+    expect(agentTaskService.listAllRuns({ limit: 10 }).runs[0].reportSessionId).toBeNull()
+    expect(
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+    ).toEqual([
+      { endpoint: '/agent-task-runs', kind: 'projection' },
+      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind: 'projection' }
+    ])
+  })
+
+  // Catches retained sessions failing an in-flight scheduled run relay without publishing a run refresh.
+  it('refreshes run lists when deleting an Agent fails a pending scheduled run report', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    seedJob(taskId, 'run-pending')
+    reconcileRuns()
+    const runSession = agentSessionService.create(
+      { agentId: 'owner', name: 'Run session', workspace: { type: 'system' } },
+      'background',
+      taskId
+    )
+    const scheduledRun = {
+      taskId,
+      taskName: 'task',
+      runId: 'run-pending',
+      firedAt: new Date(1000).toISOString()
+    }
+    agentSessionMessageService.createSessionWithDelivery({
+      senderAgentId: 'owner',
+      senderSessionId: runSession.id,
+      sessionName: 'task · 1970-01-01 08:00',
+      workspace: { type: 'system' },
+      parts: [createScheduledRunReportPart({ ...scheduledRun, report: 'PR ready' })],
+      replyPolicy: 'none',
+      scheduledRun
+    })
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentService.deleteAgent('owner', { deleteSessions: false })
+
+    expect(agentTaskRunService.getById('run-pending')?.report).toBe('relay-failed')
+    expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toEqual(
+      expect.arrayContaining([
+        { endpoint: '/agent-task-runs', kind: 'projection', entityIds: ['run-pending'] },
+        {
+          endpoint: '/agents/:agentId/tasks/:taskId/logs',
+          kind: 'projection',
+          routeParams: { taskId },
+          entityIds: ['run-pending']
+        }
+      ])
+    )
+  })
+
   it('shows a skipped run as skipped in the desktop summary and history', () => {
     seedAgent('owner')
     const taskId = seedTask('task', 'owner')
-    jobService.create({
-      type: 'agent.task',
-      scheduleId: taskId,
-      queue: 'agent:owner',
-      status: 'completed',
-      scheduledAt: 1000,
-      input: {},
-      finishedAt: 2000,
-      output: { kind: 'skipped', result: 'Skipped (session busy)' }
-    })
+    seedJob(taskId, 'skipped', { finishedAt: 2000, output: { kind: 'skipped', result: 'Skipped (session busy)' } })
+    reconcileRuns()
 
     expect(agentTaskService.getTaskDetail(taskId)?.runSummary).toMatchObject({ status: 'skipped' })
     expect(agentTaskService.getTaskLogs(taskId).logs[0]).toMatchObject({
@@ -376,38 +605,12 @@ describe('AgentTaskService active-Agent read contract', () => {
     seedAgent('owner')
     const taskId = seedTask('history', 'owner')
     const other = seedTask('other', 'owner')
-    for (let i = 0; i < 105; i++) {
-      dbh.db
-        .insert(jobTable)
-        .values({
-          id: `run-${i}`,
-          type: 'agent.task',
-          queue: 'agent:owner',
-          scheduleId: taskId,
-          status: 'completed',
-          scheduledAt: i,
-          createdAt: i,
-          input: {},
-          metadata: { sessionId: `session-${i}` }
-        })
-        .run()
-    }
-    dbh.db
-      .insert(jobTable)
-      .values({
-        id: 'other-run',
-        type: 'agent.task',
-        queue: 'agent:owner',
-        scheduleId: other,
-        status: 'completed',
-        scheduledAt: 1000,
-        input: {}
-      })
-      .run()
+    for (let i = 0; i < 105; i++) seedJob(taskId, `run-${i}`, { scheduledAt: i, createdAt: i })
+    seedJob(other, 'other-run')
+    reconcileRuns()
     const page = agentTaskService.getTaskLogs(taskId, { limit: 50, offset: 100 })
     expect(page.total).toBe(105)
     expect(page.logs.map((log) => log.id)).toEqual(['run-4', 'run-3', 'run-2', 'run-1', 'run-0'])
-    expect(page.logs[0].sessionId).toBe('session-4')
   })
 })
 
@@ -415,7 +618,7 @@ describe('AgentTaskService ownership mutation contract', () => {
   const dbh = setupTestDatabase()
 
   it.each(['targeted', 'reconciliation'] as const)(
-    '%s returns deleted schedules without deciding workspace ownership',
+    '%s deletes the schedules of a missing owner without deleting their workspace',
     (mode) => {
       dbh.db
         .insert(agentWorkspaceTable)
@@ -423,11 +626,11 @@ describe('AgentTaskService ownership mutation contract', () => {
         .run()
       const schedule = jobScheduleService.create({
         type: 'agent.task',
-        name: 'heartbeat_missing',
+        name: 'task_missing',
         trigger: { kind: 'interval', ms: 60_000 },
         jobInputTemplate: {
           agentId: 'missing',
-          prompt: '__heartbeat__',
+          prompt: 'Run task',
           workspace: { type: 'user', workspaceId: 'workspace' }
         },
         catchUpPolicy: { kind: 'skip-missed' }
@@ -441,7 +644,7 @@ describe('AgentTaskService ownership mutation contract', () => {
 
       expect(jobScheduleService.getById(schedule.id)).toBeNull()
       expect(dbh.db.select().from(agentWorkspaceTable).all()).toMatchObject([{ id: 'workspace' }])
-      expect(result).toEqual({ scheduleIds: [schedule.id], deletedSchedules: [schedule] })
+      expect(result).toEqual({ scheduleIds: [schedule.id] })
     }
   )
 })

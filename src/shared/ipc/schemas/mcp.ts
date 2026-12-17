@@ -11,6 +11,7 @@ import {
   McpServerInstructionsSchema
 } from '@shared/types/mcp'
 import { McpAppMessageReferenceSchema } from '@shared/types/mcpApp'
+import { McpEventCatalogItemSchema } from '@shared/types/mcpEvents'
 import { McpSkillEntrySchema } from '@shared/types/mcpSkills'
 
 import { defineRoute } from '../define'
@@ -30,6 +31,30 @@ const serverIdNonEmpty = z.object({ serverId: z.string().min(1) })
 const protocolInstallRequestId = z.object({ requestId: z.uuid() })
 const interactionDecision = z.enum(['accept', 'decline', 'cancel'])
 
+export const localMcpPlacementSchema = z.object({
+  sourceName: z.string(),
+  configPath: z.string()
+})
+
+export const localMcpCandidateSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().optional(),
+  type: z.enum(['stdio', 'sse', 'streamableHttp']),
+  command: z.string().optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  cwd: z.string().optional(),
+  baseUrl: z.string().optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  manualAuthEnvVars: z.array(z.string()).optional(),
+  status: z.enum(['available', 'installed']),
+  placements: z.array(localMcpPlacementSchema)
+})
+
+export type LocalMcpPlacement = z.infer<typeof localMcpPlacementSchema>
+export type LocalMcpCandidate = z.infer<typeof localMcpCandidateSchema>
+
 export const mcpRequestSchemas = {
   'mcp.app.open': defineRoute({
     input: McpAppMessageReferenceSchema.extend({ requestId: z.uuid() }),
@@ -45,6 +70,7 @@ export const mcpRequestSchemas = {
   'mcp.server.remove': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.restart': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.stop': defineRoute({ input: serverId, output: z.void() }),
+  'mcp.server.authorize': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.cancel_authorization': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.refresh_tools': defineRoute({ input: serverId, output: z.void() }),
   'mcp.server.list_skills': defineRoute({
@@ -95,6 +121,10 @@ export const mcpRequestSchemas = {
     output: z.string().nullable()
   }),
   'mcp.server.get_logs': defineRoute({ input: serverIdNonEmpty, output: z.custom<McpServerLogEntry[]>() }),
+  'mcp.server.discover_local': defineRoute({
+    input: z.void(),
+    output: z.array(localMcpCandidateSchema)
+  }),
   'mcp.protocol_install.list_pending': defineRoute({
     input: z.void(),
     output: ProtocolMcpInstallRequestSchema.array()
@@ -118,12 +148,66 @@ export const mcpRequestSchemas = {
     }),
     output: z.boolean()
   }),
-  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() })
+  'mcp.request.cancel': defineRoute({ input: z.object({ requestId: z.uuid() }), output: z.void() }),
+  'mcp.package.get_resolved_config': defineRoute({
+    input: serverIdNonEmpty,
+    output: z
+      .object({
+        command: z.string(),
+        args: z.array(z.string()),
+        env: z.record(z.string(), z.string())
+      })
+      .nullable()
+  }),
+  // Background MCP task control & input_required verification (persisted reads live on DataApi `/mcp-tasks`).
+  'mcp.task.cancel': defineRoute({
+    input: z.object({ taskId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.task.respond_input': defineRoute({
+    input: z.object({
+      taskId: z.string().min(1),
+      decision: interactionDecision,
+      value: z.unknown().optional(),
+      responses: z
+        .record(
+          z.string(),
+          z.object({
+            decision: interactionDecision,
+            value: z.unknown().optional()
+          })
+        )
+        .optional(),
+      questionDigest: z.string().optional()
+    }),
+    output: z.boolean()
+  }),
+  // MCP Events discovery and runner control (persisted subscriptions live on DataApi `/mcp-event-subscriptions`).
+  'mcp.events.list_catalog': defineRoute({
+    input: z.object({ serverId: z.string().optional() }),
+    output: McpEventCatalogItemSchema.array()
+  }),
+  'mcp.events.pause_subscription': defineRoute({
+    input: z.object({ subscriptionId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.events.resume_subscription': defineRoute({
+    input: z.object({ subscriptionId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.events.delete_subscription': defineRoute({
+    input: z.object({ subscriptionId: z.string().min(1) }),
+    output: z.boolean()
+  }),
+  'mcp.events.kill_all': defineRoute({
+    input: z.void(),
+    output: z.number().int().nonnegative()
+  })
 }
 
 export type McpEventSchemas = {
   'mcp.app.state_changed': { id: string; state: 'ready' | 'size' | 'closed' | 'error'; height?: number }
-  'mcp.catalog.changed': { serverId: string; kind: 'prompts' | 'resources' }
+  'mcp.catalog.changed': { serverId: string; kind: 'prompts' | 'resources' | 'events' }
   'mcp.resource.changed': {
     requestId: string
     serverId: string
@@ -140,6 +224,9 @@ export type McpEventSchemas = {
     topicId: string
     kind: 'elicitation' | 'sampling' | 'roots'
     payload: unknown
+    taskId?: string
+    toolName?: string
+    questionDigest?: string
   }
   'mcp.interaction.ended': { requestId: string }
 }

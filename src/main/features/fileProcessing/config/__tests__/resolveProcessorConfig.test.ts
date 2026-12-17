@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { LocalOcrModelNotDownloadedError } from '../../errors'
+
 const { isSupportedSystemMock, isLocalModelReadyMock } = vi.hoisted(() => ({
   isSupportedSystemMock: vi.fn(() => true),
   isLocalModelReadyMock: vi.fn(() => true)
@@ -205,19 +207,35 @@ describe('resolveProcessorConfig', () => {
   it('reports missing local document OCR guidance in the current app language', () => {
     isLocalModelReadyMock.mockReturnValue(false)
 
+    const resolve = () => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')
+    expect(resolve).toThrow(LocalOcrModelNotDownloadedError)
+    expect(resolve).toThrow(expect.objectContaining({ code: 'local_ocr_model_not_downloaded' }))
+
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'zh-CN')
-    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
-      new Error(
-        '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
-      )
+    expect(resolve).toThrowError(
+      expect.objectContaining({
+        message:
+          '尚未下载本地 OCR 模型。请前往「设置 → 本地模型 → 本地 OCR 模型」下载，完成后重新索引。本地文档解析使用 PaddleOCR 模型，不受系统 OCR 语言设置的影响。'
+      })
     )
 
     MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'en-US')
-    expect(() => resolveProcessorConfigByFeature('document_to_markdown', 'local-document')).toThrowError(
-      new Error(
-        'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
+    expect(resolve).toThrowError(
+      expect.objectContaining({
+        message:
+          'Local OCR model is not downloaded. Open Settings → Local Models → OCR to download it, then reindex. ' +
           'System OCR language settings do not affect local document parsing, which uses the PaddleOCR model.'
-      )
+      })
+    )
+
+    MockMainPreferenceServiceUtils.setPreferenceValue('app.language', 'pt-PT')
+    expect(resolve).toThrowError(
+      expect.objectContaining({
+        message:
+          'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, ' +
+          'clique em «Descarregar» e, em seguida, selecione «Reindexar». ' +
+          'As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
+      })
     )
     expect(isLocalModelReadyMock).toHaveBeenCalledWith('ocr')
   })
