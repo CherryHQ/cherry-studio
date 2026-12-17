@@ -782,7 +782,8 @@ vi.mock('@renderer/components/composer/composerDraft', async (importOriginal) =>
 
 // AgentComposer reads the quick panel to refresh an open skills submenu; drive it from the mock.
 vi.mock('@renderer/components/QuickPanel/useQuickPanel', () => ({
-  useOptionalQuickPanel: () => mocks.optionalQuickPanel,
+  useOptionalQuickPanelSession: () =>
+    mocks.optionalQuickPanel && { ...mocks.optionalQuickPanel, getSnapshot: () => mocks.optionalQuickPanel },
   useQuickPanel: () => mocks.optionalQuickPanel
 }))
 
@@ -3030,6 +3031,7 @@ describe('AgentComposer', () => {
       />
     )
 
+    expect(mocks.runtimeHostProps?.session).toMatchObject({ mcpServerIds: ['server-1'] })
     expect(within(screen.getByTestId('composer-left-controls')).getByRole('button', { name: 'MCP' })).toHaveAttribute(
       'data-active',
       'true'
