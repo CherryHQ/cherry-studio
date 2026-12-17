@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { asc, desc, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
@@ -48,14 +48,25 @@ export const agentSessionTable = sqliteTable(
   },
   (t) => [
     orderKeyIndex('agent_session')(t),
+    index('agent_session_agent_id_idx').on(t.agentId),
+    index('agent_session_model_idx').on(t.model),
+    index('agent_session_local_model_cherry_idx')
+      .on(sql`${t.localModel} ->> '$.modelId'`)
+      .where(
+        sql`${t.localModel} IS NOT NULL AND json_valid(${t.localModel}) AND ${t.localModel} ->> '$.kind' = 'cherry'`
+      ),
     index('agent_session_task_idx').on(t.taskId),
     check('agent_session_task_run_check', sql`${t.taskId} IS NULL OR ${t.type} = 'background'`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
     index('agent_session_environment_idx').on(t.environmentId),
     // Several root sessions can share one system workspace; deletion and archive look up its references.
     index('agent_session_workspace_idx').on(t.workspaceId),
-    index('agent_session_last_activity_at_idx').on(t.lastActivityAt),
-    index('agent_session_updated_at_idx').on(t.updatedAt),
+    index('agent_session_last_activity_at_id_idx').on(desc(t.lastActivityAt), asc(t.id)),
+    index('agent_session_updated_at_id_idx').on(desc(t.updatedAt), asc(t.id)),
+    index('agent_session_created_at_id_idx').on(desc(t.createdAt), asc(t.id)),
+    index('agent_session_deleted_at_id_idx')
+      .on(desc(t.deletedAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NOT NULL`),
     index('agent_session_group_id_idx').on(t.groupId)
   ]
 )

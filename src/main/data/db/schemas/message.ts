@@ -60,6 +60,7 @@ export const messageTable = sqliteTable(
     foreignKey({ columns: [t.parentId], foreignColumns: [t.id] }).onDelete('cascade'),
     // Indexes
     index('message_parent_id_idx').on(t.parentId),
+    index('message_topic_parent_idx').on(t.topicId, t.parentId),
     index('message_topic_created_idx').on(t.topicId, t.createdAt),
     index('message_created_at_id_idx').on(desc(t.createdAt), asc(t.id)),
     // Backs findPendingAssistantMessageIds (boot reconcile); without it that lookup full-SCANs.
@@ -116,39 +117,39 @@ export type InsertMessageRow = typeof messageTable.$inferInsert
  * All statements should be idempotent (IF NOT EXISTS / DROP IF EXISTS / rebuild-safe).
  */
 const searchableTextExpression = (dataExpression: string) => `COALESCE((
-  SELECT group_concat(text, ' ')
+  SELECT group_concat(part_text, ' ')
   FROM (
-    SELECT json_extract(value, '$.text') AS text
+    SELECT CASE
+      WHEN json_extract(value, '$.type') = 'text'
+        AND json_extract(value, '$.text') IS NOT NULL
+        AND trim(json_extract(value, '$.text')) != ''
+        THEN json_extract(value, '$.text')
+      WHEN json_extract(value, '$.type') IN ('data-code', 'data-translation')
+        AND json_extract(value, '$.data.content') IS NOT NULL
+        AND trim(json_extract(value, '$.data.content')) != ''
+        THEN json_extract(value, '$.data.content')
+      WHEN json_extract(value, '$.type') = 'data-compact' THEN
+        CASE
+          WHEN json_extract(value, '$.data.content') IS NOT NULL
+            AND trim(json_extract(value, '$.data.content')) != ''
+            AND json_extract(value, '$.data.compactedContent') IS NOT NULL
+            AND trim(json_extract(value, '$.data.compactedContent')) != ''
+            THEN json_extract(value, '$.data.content') || ' ' || json_extract(value, '$.data.compactedContent')
+          WHEN json_extract(value, '$.data.content') IS NOT NULL
+            AND trim(json_extract(value, '$.data.content')) != ''
+            THEN json_extract(value, '$.data.content')
+          WHEN json_extract(value, '$.data.compactedContent') IS NOT NULL
+            AND trim(json_extract(value, '$.data.compactedContent')) != ''
+            THEN json_extract(value, '$.data.compactedContent')
+        END
+      WHEN json_extract(value, '$.type') = 'data-error'
+        AND json_extract(value, '$.data.message') IS NOT NULL
+        AND trim(json_extract(value, '$.data.message')) != ''
+        THEN json_extract(value, '$.data.message')
+    END AS part_text
     FROM json_each(json_extract(${dataExpression}, '$.parts'))
-    WHERE json_extract(value, '$.type') = 'text'
-      AND json_extract(value, '$.text') IS NOT NULL
-      AND trim(json_extract(value, '$.text')) != ''
-
-    UNION ALL
-
-    SELECT json_extract(value, '$.data.content') AS text
-    FROM json_each(json_extract(${dataExpression}, '$.parts'))
-    WHERE json_extract(value, '$.type') IN ('data-code', 'data-translation', 'data-compact')
-      AND json_extract(value, '$.data.content') IS NOT NULL
-      AND trim(json_extract(value, '$.data.content')) != ''
-
-    UNION ALL
-
-    SELECT json_extract(value, '$.data.compactedContent') AS text
-    FROM json_each(json_extract(${dataExpression}, '$.parts'))
-    WHERE json_extract(value, '$.type') = 'data-compact'
-      AND json_extract(value, '$.data.compactedContent') IS NOT NULL
-      AND trim(json_extract(value, '$.data.compactedContent')) != ''
-
-    UNION ALL
-
-    SELECT json_extract(value, '$.data.message') AS text
-    FROM json_each(json_extract(${dataExpression}, '$.parts'))
-    WHERE json_extract(value, '$.type') = 'data-error'
-      AND json_extract(value, '$.data.message') IS NOT NULL
-      AND trim(json_extract(value, '$.data.message')) != ''
-
   )
+  WHERE part_text IS NOT NULL
 ), '')`
 
 export const MESSAGE_FTS_STATEMENTS: string[] = [
@@ -189,14 +190,15 @@ export const MESSAGE_FTS_STATEMENTS: string[] = [
   END`,
 
   // Trigger: update searchable_text and sync FTS on UPDATE OF data. fts_rowid is stable across
-  // data edits, so it is not reassigned here — only re-keyed delete + re-insert by fts_rowid.
-  // COALESCE: see message_ai above for rationale.
-  `CREATE TRIGGER message_au AFTER UPDATE OF data ON message BEGIN
-    INSERT INTO message_fts(message_fts, rowid, searchable_text)
-    VALUES ('delete', OLD.fts_rowid, OLD.searchable_text);
+  // data edits; skip FTS delete + re-insert when searchable_text did not change.
+  `CREATE TRIGGER message_au AFTER UPDATE OF data ON message WHEN OLD.data IS NOT NEW.data BEGIN
     UPDATE message SET searchable_text = ${searchableTextExpression('NEW.data')} WHERE id = NEW.id;
+    INSERT INTO message_fts(message_fts, rowid, searchable_text)
+    SELECT 'delete', OLD.fts_rowid, OLD.searchable_text
+    WHERE OLD.searchable_text IS NOT (SELECT searchable_text FROM message WHERE id = NEW.id);
     INSERT INTO message_fts(rowid, searchable_text)
-    SELECT fts_rowid, searchable_text FROM message WHERE id = NEW.id;
+    SELECT fts_rowid, searchable_text FROM message
+    WHERE id = NEW.id AND OLD.searchable_text IS NOT searchable_text;
   END`
 ]
 
