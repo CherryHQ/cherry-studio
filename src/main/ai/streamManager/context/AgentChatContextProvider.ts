@@ -22,6 +22,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
+import { assertMaterialReader } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { assertCoordinatorReceipt, assertSessionAccess } from '@main/ai/agentSession/paAccess'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
@@ -333,8 +334,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (validated.coordinatorInput)
       coordinatorService.assertInputTx(tx, validated.sessionId, validated.coordinatorInput)
     if (validated.coordinatorReceipt) assertCoordinatorReceipt(validated.sessionId, validated.userMessageId, tx)
-    else if (validated.deliveryMessage?.delivery?.coordinated)
+    else if (validated.deliveryMessage?.delivery?.coordinated) {
       personalAssistantService.assertWorkDeliveryTx(tx, validated.sessionId, validated.userMessageId)
+      if (validated.userMessageParts.some((part) => part.type === 'file'))
+        assertMaterialReader(validated.sessionId, validated.agentId)
+    }
     if (intent === 'append') this.assertAppendable(validated, tx)
     if (validated.coordinatorInput?.recover)
       agentSessionMessageService.prepareCoordinatorReplayTx(tx, validated.sessionId, validated.userMessageId)

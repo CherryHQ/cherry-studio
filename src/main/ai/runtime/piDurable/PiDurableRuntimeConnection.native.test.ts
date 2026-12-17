@@ -465,7 +465,15 @@ describe('desktop Pi Durable connection', () => {
 
     async function setupManagedWorker() {
       const workerInput = input
-      const workerSnapshot = { ...snapshot }
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { permission_mode: 'bypassPermissions', builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } })
+        .where(eq(agentTable.id, workerInput.agentId))
+        .run()
+      const workerSnapshot: PiConnectionSnapshot = {
+        ...snapshot,
+        agent: { ...agentService.getAgent(workerInput.agentId)!, model: modelId }
+      }
       const workspace = join(directory, 'worker')
       mkdirSync(workspace)
       dbh.db
@@ -515,7 +523,7 @@ describe('desktop Pi Durable connection', () => {
       runtimeDriverRegistry.clearForTest()
       const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
       mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
-        args[2] = new Set([...args[2], 'assistant-files'])
+        expect(args[2].has('assistant-files')).toBe(true)
         const servers = buildAgentMcpServers(...args)
         return { 'cherry-tools': servers['cherry-tools'], 'assistant-files': servers['assistant-files'] }
       })

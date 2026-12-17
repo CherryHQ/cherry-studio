@@ -1,12 +1,8 @@
 import type { Schema } from '@earendil-works/pi-schema'
 import * as z from 'zod'
 
-import {
-  AttachmentCapabilityError,
-  cancelWork,
-  dispatchWork,
-  listWorkTargets
-} from '@main/ai/agentSession/coordinatorDispatch'
+import { cancelWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
 export interface CoordinatorTool {

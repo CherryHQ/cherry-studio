@@ -526,17 +526,20 @@ A managed Pi delivery presents file handles for `read_file` and `to_markdown`.
 The active root tool call must still own the delivery. The host verifies each
 handle against that input, without scanning older attachments. Uploaded files
 retain their stored bytes. A directly referenced workspace file is read at
-its authorized path at execution time. A changed binding, escaping symlink,
+its authorized path at execution time without relying on cached text. A changed
+binding, escaping symlink,
 removed source or revoked grant prevents another authorized read. Saving a
-copy also rechecks the grant during publication. An executor without this
-material path cannot accept an attachment.
+copy also rechecks the grant during publication. Main checks mounted readers
+and disabled tools at acceptance and again when the executor claims the input.
 
 The worker reports files explicitly through `report_artifacts`. Only files
 under its execution workspace can become retained snapshots. A successful
 completion carries the authorized last response and registered outputs.
 Working notes, tool arguments and other file parts stay with the worker.
 The registration survives reopening the database and removing the original
-workspace copy. Revocation cannot retract bytes already read.
+workspace copy. Main verifies access before reading each output and discards
+unreferenced snapshots if registration fails. Revocation cannot retract bytes
+already read.
 
 ### Follow-up admission
 

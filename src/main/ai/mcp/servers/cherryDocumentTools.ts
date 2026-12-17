@@ -19,6 +19,7 @@ import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableC
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
 import type { FileAttachment } from '@main/utils/downloadAsBase64'
+import { isAbortError } from '@main/utils/error'
 import { isSameOrInside, realpath } from '@main/utils/file'
 import {
   extractPdfTextLayerMarkdown,
@@ -192,58 +193,66 @@ export function registerDocumentTools(
     async ({ path: sourcePath }, ctx) => {
       const signal = ctx.mcpReq.signal
       const scope = getLiveCoordinatorToolScope(context.sessionId)
-      const { source, selectedPath } = await resolveDocumentSource(context, sourcePath)
-      signal.throwIfAborted()
-
-      const assertCurrent = async () => {
-        if (scope && !scope.isCurrent()) throw new Error('Attachment is unavailable')
-        if (selectedPath) await assertDocumentMaterial(context.sessionId, selectedPath)
-      }
-      const writeOutput = async (markdownText: string, signal: AbortSignal) => {
-        const markdown = markdownText.trim()
-        if (!markdown) throw new Error('Document conversion produced no text')
+      const coordinated = Boolean(scope || liveCoordinatorDeliveryId(context.sessionId))
+      try {
+        const { source, selectedPath } = await resolveDocumentSource(context, sourcePath)
         signal.throwIfAborted()
 
-        const outputDirectory = path.join(context.agentDataPath, 'tmp', 'to-markdown')
-        await mkdir(outputDirectory, { recursive: true })
-        await cleanupStaleOutputs(outputDirectory).catch((error) => {
-          logger.warn('Failed to clean stale document conversion outputs', error as Error)
-        })
-
-        const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
-        await assertCurrent()
-        await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
-        try {
-          await assertCurrent()
-        } catch (error) {
-          await rm(outputPath, { force: true })
-          throw error
+        const assertCurrent = async () => {
+          if (scope && !scope.isCurrent()) throw new Error('Attachment is unavailable')
+          if (selectedPath) await assertDocumentMaterial(context.sessionId, selectedPath)
         }
-        const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
-        return { content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
-      }
+        const writeOutput = async (markdownText: string, signal: AbortSignal) => {
+          const markdown = markdownText.trim()
+          if (!markdown) throw new Error('Document conversion produced no text')
+          signal.throwIfAborted()
 
-      const bytes = Buffer.from(source.data, 'base64')
-      const converted = await convertWithAnydoc(bytes, path.extname(source.filename).toLowerCase())
-      if (converted !== null) {
-        return writeOutput(converted, signal)
-      }
+          const outputDirectory = path.join(context.agentDataPath, 'tmp', 'to-markdown')
+          await mkdir(outputDirectory, { recursive: true })
+          await cleanupStaleOutputs(outputDirectory).catch((error) => {
+            logger.warn('Failed to clean stale document conversion outputs', error as Error)
+          })
 
-      // Scanned PDF requires OCR via FileProcessingService; elevate to an MCP Task when supported.
-      if (tasks && !scope) {
-        return tasks.runAsTaskIfSupported(
-          ctx,
-          { pollIntervalMs: 2_000, ttlMs: 15 * 60_000, statusMessage: 'Running OCR on scanned PDF...' },
-          async (handle) => {
-            const taskSignal = handle?.signal ?? signal
-            const markdown = await processScannedPdf(source, bytes, taskSignal)
-            return writeOutput(markdown, taskSignal)
+          const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
+          await assertCurrent()
+          await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
+          try {
+            await assertCurrent()
+          } catch (error) {
+            await rm(outputPath, { force: true })
+            throw error
           }
-        )
-      }
+          const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
+          return { content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
+        }
 
-      const markdown = await processScannedPdf(source, bytes, signal)
-      return writeOutput(markdown, signal)
+        const bytes = Buffer.from(source.data, 'base64')
+        const converted = await convertWithAnydoc(bytes, path.extname(source.filename).toLowerCase())
+        if (converted !== null) {
+          return await writeOutput(converted, signal)
+        }
+
+        // Scanned PDF requires OCR via FileProcessingService; elevate to an MCP Task when supported.
+        if (tasks && !scope) {
+          return tasks.runAsTaskIfSupported(
+            ctx,
+            { pollIntervalMs: 2_000, ttlMs: 15 * 60_000, statusMessage: 'Running OCR on scanned PDF...' },
+            async (handle) => {
+              const taskSignal = handle?.signal ?? signal
+              const markdown = await processScannedPdf(source, bytes, taskSignal)
+              return writeOutput(markdown, taskSignal)
+            }
+          )
+        }
+
+        const markdown = await processScannedPdf(source, bytes, signal)
+        return await writeOutput(markdown, signal)
+      } catch (error) {
+        if (!coordinated || isAbortError(error)) throw error
+        signal.throwIfAborted()
+        logger.warn('Failed to convert coordinated material', { error })
+        throw new Error('Attachment is unavailable')
+      }
     }
   )
 }

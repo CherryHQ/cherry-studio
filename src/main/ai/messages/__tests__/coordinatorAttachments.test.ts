@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,8 @@ import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableC
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle'
 import { FileManager } from '@main/services/file/FileManager'
+import { MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
+import * as fileUtils from '@main/utils/file'
 import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/types/message'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -196,6 +198,36 @@ describe('coordinator attachment delivery', () => {
       return delivery
     })
   }
+
+  it('needs a mounted and enabled reader before accepting an attached file for a custom Pi agent', async () => {
+    const turn = host.next('custom', 'Compare prices')
+    const file = await managed('prices', 'current')
+    setSource(turn, [{ type: 'text', text: 'Compare prices' }, file], [readCherryMeta(file)!.fileEntryId!])
+    db.db
+      .insert(agentTable)
+      .values({
+        id: 'pi-without-files',
+        name: 'Text only',
+        type: 'pi-durable',
+        instructions: '',
+        disabledTools: ['mcp__cherry_tools__to_markdown'],
+        orderKey: 'a6'
+      })
+      .run()
+    const args = {
+      title: 'Prices',
+      message: 'Compare prices',
+      attachments: ['f1'],
+      target_agent_id: 'pi-without-files'
+    }
+    await expect(dispatchWork(turn, args)).rejects.toThrow('cannot read the selected attachments')
+    expect(host.kick).not.toHaveBeenCalled()
+    expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(0)
+    db.db.update(agentTable).set({ disabledTools: [] }).where(eq(agentTable.id, 'pi-without-files')).run()
+    const usable = await dispatchWork(turn, args)
+    expect(host.kick.mock.calls).toEqual([[usable.sessionId]])
+    expect(sessions.getById(usable.sessionId).agentId).toBe('pi-without-files')
+  })
 
   it('retains only the selected managed upload and sends only the selected authored words', async () => {
     const unrelated = await managed('quote', 'wrong bytes')
@@ -599,5 +631,199 @@ describe('coordinator attachment delivery', () => {
     expect(unavailable.isError).toBe(true)
     expect(unavailable.output).toContain('cannot read the selected attachments')
     expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)
+  })
+
+  it.each([false, true])('stops a revoked multi-file report and preserves concurrent refs (%s)', async (shared) => {
+    const turn = host.next('revoked-report', 'Publish the report')
+    const delivery = accept(turn, await prepareMaterials(turn, { source_excerpts: ['Publish the report'] }))
+    claim(delivery.id)
+    const first = path.join(target, 'first.csv')
+    const second = path.join(target, 'second.csv')
+    await Promise.all([writeFile(first, 'published bytes'), writeFile(second, 'private bytes')])
+    const storage = path.join(root, 'managed')
+    const beforeEntries = db.db.select({ id: fileEntryTable.id }).from(fileEntryTable).all()
+    const beforeFiles = await readdir(storage)
+
+    const open = vi.spyOn(fileUtils, 'openReadableFileSnapshot')
+    const create = files.createInternalEntry.bind(files)
+    let createdPath = ''
+    vi.spyOn(files, 'createInternalEntry').mockImplementationOnce(async (params) => {
+      const entry = await create(params)
+      createdPath = files.getPhysicalPath(entry.id)
+      if (shared) {
+        messages.saveMessage({
+          sessionId: targetId,
+          message: {
+            role: 'user',
+            status: 'success',
+            data: {
+              parts: [
+                withCherryMeta(
+                  { type: 'file', mediaType: 'text/csv', url: files.getUrl(entry.id) },
+                  { fileEntryId: entry.id }
+                )
+              ]
+            }
+          }
+        })
+      }
+      assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+      return entry
+    })
+    try {
+      await expect(
+        registerCoordinatorArtifacts(
+          { sessionId: targetId, agentId: 'worker-agent' },
+          { artifacts: [{ path: first }, { path: second }] },
+          new AbortController().signal,
+          { deliveryId: delivery.id, isCurrent: () => true }
+        )
+      ).rejects.toThrow()
+      expect(open.mock.calls).toEqual([[first]])
+      expect(createdPath).not.toBe('')
+      const entries = db.db.select({ id: fileEntryTable.id }).from(fileEntryTable).all()
+      if (shared) {
+        expect(entries).toHaveLength(beforeEntries.length + 1)
+        await expect(readFile(createdPath, 'utf-8')).resolves.toBe('published bytes')
+      } else {
+        expect(entries).toEqual(beforeEntries)
+        expect(await readdir(storage)).toEqual(beforeFiles)
+      }
+      expect(await readFile(first, 'utf-8')).toBe('published bytes')
+      expect(await readFile(second, 'utf-8')).toBe('private bytes')
+    } finally {
+      open.mockRestore()
+    }
+  })
+
+  it('refuses a substituted managed upload symlink in the file and document tools', async () => {
+    const attached = await managed('substituted', 'approved bytes')
+    const id = readCherryMeta(attached)!.fileEntryId!
+    const turn = host.next('substituted-upload')
+    setSource(turn, [{ type: 'text', text: 'Inspect these bytes' }, attached], [id])
+    const delivery = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    claim(delivery.id)
+    const unauthorized = path.join(root, 'private.csv')
+    await writeFile(unauthorized, 'private unrelated bytes')
+    const physical = files.getPhysicalPath(id)
+    await rm(physical)
+    await symlink(unauthorized, physical)
+
+    const client = await connectMcpTestClient(() => {
+      const server = createAssistantFileToolsServer({
+        sessionId: targetId,
+        workspacePath: target,
+        workspaceType: 'user'
+      })
+      registerDocumentTools(server, {
+        sessionId: targetId,
+        workspacePath: target,
+        agentDataPath: path.join(root, 'agent')
+      })
+      return server
+    })
+    const scoped = (tool: string, args: Record<string, unknown>) =>
+      runWithCoordinatorToolScope({ sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true }, () =>
+        client.callTool({ name: tool, arguments: args })
+      )
+    const handle = createAssistantFileAttachmentHandle(id)
+    try {
+      const copy = await scoped('save_attachment', { filename: handle, output_path: 'copied.csv' })
+      expect(copy.isError).toBe(true)
+      await expect(readFile(path.join(target, 'copied.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await scoped('read_file', { filename: handle })).isError).toBe(true)
+      expect((await scoped('to_markdown', { path: handle })).isError).toBe(true)
+      expect(await readFile(unauthorized, 'utf-8')).toBe('private unrelated bytes')
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('returns a controlled document error for an oversized selected direct path', async () => {
+    const original = path.join(source, 'oversized.csv')
+    await writeFile(original, 'large material')
+    await truncate(original, MAX_FILE_SIZE_BYTES + 1)
+    const turn = host.next('oversized-source')
+    setSource(turn, [textWithFile('Inspect this file', 'oversized'), direct(original, 'oversized')])
+    const delivery = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    claim(delivery.id)
+    const file = delivery.data.parts?.find((part): part is FileUIPart => part.type === 'file')
+    const id = readCherryMeta(file!)!.fileEntryId!
+    const client = await connectMcpTestClient(() => {
+      const server = new McpServer({ name: 'documents', version: '1.0.0' })
+      registerDocumentTools(server, {
+        sessionId: targetId,
+        workspacePath: target,
+        agentDataPath: path.join(root, 'agent')
+      })
+      return server
+    })
+    try {
+      const result = await runWithCoordinatorToolScope(
+        { sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true },
+        () => client.callTool({ name: 'to_markdown', arguments: { path: createAssistantFileAttachmentHandle(id) } })
+      )
+      expect(result).toMatchObject({ isError: true, content: [{ text: 'Attachment is unavailable' }] })
+      expect(JSON.stringify(result)).not.toContain(original)
+      expect(JSON.stringify(result)).not.toContain(id)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('keeps missing receipt paths private and refuses substituted receipt symlinks', async () => {
+    const turn = host.next('substituted-receipt', 'Publish a summary')
+    const delivery = accept(turn, await prepareMaterials(turn, { source_excerpts: ['Publish a summary'] }))
+    const turnRef = claim(delivery.id)
+    const original = path.join(target, 'summary.csv')
+    await writeFile(original, 'published bytes')
+    const [id] = (await registerCoordinatorArtifacts(
+      { sessionId: targetId, agentId: 'worker-agent' },
+      { artifacts: [{ path: original }] },
+      new AbortController().signal,
+      { deliveryId: delivery.id, isCurrent: () => true }
+    ))!
+    const receipt = messages.finalizeSessionDelivery({
+      requestSessionId: targetId,
+      requestMessageId: delivery.id,
+      assistantMessageId: turnRef,
+      outcome: 'success'
+    })!
+    const reading = host.receive(receipt.id)
+    host.setWorkerTurn(reading.turnRef)
+    const physical = files.getPhysicalPath(id)
+    await rm(physical)
+
+    const client = await connectMcpTestClient(() => {
+      const server = createAssistantFileToolsServer({
+        sessionId: turn.sessionId,
+        workspacePath: source,
+        workspaceType: 'system'
+      })
+      registerDocumentTools(server, {
+        sessionId: turn.sessionId,
+        workspacePath: source,
+        agentDataPath: path.join(root, 'agent')
+      })
+      return server
+    })
+    const scoped = (tool: string, args: Record<string, unknown>) =>
+      runWithCoordinatorToolScope({ sessionId: turn.sessionId, deliveryId: receipt.id, isCurrent: () => true }, () =>
+        client.callTool({ name: tool, arguments: args })
+      )
+    const handle = createAssistantFileAttachmentHandle(id)
+    try {
+      const missing = await scoped('to_markdown', { path: physical })
+      expect(missing).toMatchObject({ isError: true, content: [{ text: 'Attachment is unavailable' }] })
+      expect(JSON.stringify(missing)).not.toContain(id)
+      expect(JSON.stringify(missing)).not.toContain(physical)
+      await symlink(original, physical)
+      expect((await scoped('save_attachment', { filename: handle, output_path: 'copied.csv' })).isError).toBe(true)
+      await expect(readFile(path.join(source, 'copied.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect((await scoped('read_file', { filename: handle })).isError).toBe(true)
+      expect((await scoped('to_markdown', { path: handle })).isError).toBe(true)
+    } finally {
+      await client.close()
+    }
   })
 })

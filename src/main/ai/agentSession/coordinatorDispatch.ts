@@ -21,13 +21,8 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 
+import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
-
-export class AttachmentCapabilityError extends Error {
-  constructor() {
-    super('The selected executor cannot read the selected attachments. Ask before assigning a different executor.')
-  }
-}
 
 export type WorkInput = {
   message: string
@@ -187,7 +182,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
     )
       conflict()
 
-    if (input.attachments?.length && target.agentType !== 'pi-durable') throw new AttachmentCapabilityError()
+    if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
     const prior = previous && works.verifyTx(tx, previous, origin.sessionId, sessionId)
     const anchor = prior?.replyId ?? previous?.deliveryId ?? target.anchorId
     const request = messages.acceptCoordinatorDeliveryTx(tx, {

@@ -165,6 +165,14 @@ describe('extractDocumentText — dispatch on entry ext, bytes via FileManager.r
     expect(await extractDocumentText('e1')).toBeNull()
   })
 
+  it('reads current workspace bytes even if a prior version has the same metadata', async () => {
+    cacheGet.mockReturnValue('A,10')
+    getByIdMock.mockResolvedValueOnce({ ext: 'csv' })
+    readMock.mockResolvedValueOnce({ content: Buffer.from('A,20') })
+    expect(await extractDocumentText('live-source', { readCurrent: true })).toBe('A,20')
+    expect(cacheSet).not.toHaveBeenCalled()
+  })
+
   it('caches by entry version and skips re-extraction on hit', async () => {
     cacheGet.mockReturnValueOnce('cached text')
     expect(await extractDocumentText('e1')).toBe('cached text')
