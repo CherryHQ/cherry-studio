@@ -2,7 +2,7 @@ import { globSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { parse } from '@typescript-eslint/parser'
+import { parseSync } from 'oxc-parser'
 
 const root = fileURLToPath(new URL('../..', import.meta.url))
 let owners
@@ -21,7 +21,7 @@ function protocolOwners() {
   if (owners) return owners
   owners = new Map()
   for (const file of globSync('packages/protocol/src/**/*.ts', { cwd: root })) {
-    const { body } = parse(readFileSync(path.join(root, file), 'utf8'))
+    const { body } = parseSync(file, readFileSync(path.join(root, file), 'utf8')).program
     for (const statement of body) {
       const declaration = statement.declaration
       if (!declaration?.id) continue
