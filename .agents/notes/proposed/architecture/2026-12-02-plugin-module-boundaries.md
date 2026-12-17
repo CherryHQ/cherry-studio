@@ -78,7 +78,7 @@ plugins/vcs/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```
 
-The host and SDK share values through type imports from `protocol`. Agent owns session navigation and deletion requests. Files owns directory selection. Both runtimes share command logic, with adapters for local calls and IPC. React components, bindings and visual extension points belong in `ui/`. Client contracts must never import components, private host services or Electron IPC.
+The host and SDK share values through type imports from `protocol`. Agent owns session navigation and deletion requests. Files owns directory selection. Both runtimes run the same client in `plugin-sdk/src/api`. The host maps protocol values to local calls or IPC. React components, bindings and visual extension points belong in `ui/`. Client contracts must never import components, private host services or Electron IPC.
 
 Another implementation registers against an existing extension point. Another page composes existing capabilities. Grow the SDK when the host offers new reusable behavior. See [client and boundary acceptance](2026-12-17-agent-plugin-client.md) and [Git and GitHub collaboration](../feature/2026-12-03-git-github-plugins.md).
 

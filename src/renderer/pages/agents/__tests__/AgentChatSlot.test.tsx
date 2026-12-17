@@ -1,8 +1,10 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 
-import { AgentChatSlot, AgentClientProvider } from '@cherrystudio/plugin-sdk/ui/agent'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import { AgentChatSlot, AgentSurfaceProvider } from '@cherrystudio/plugin-sdk/ui/agent'
+import { dataApiService } from '@data/DataApiService'
 
 import ChatSlot from '../AgentChatSlot'
 
@@ -11,28 +13,38 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
 }))
 vi.mock('../AgentConversation', () => ({ default: ({ sessionId }: { sessionId: string }) => <div>{sessionId}</div> }))
 
+afterEach(() => vi.restoreAllMocks())
+
 it('keeps a created session on the same resource and resets it when the page switches resources', async () => {
-  const create = vi.fn().mockResolvedValue({ id: 'session-one' })
-  const client = {
-    sessions: { create, get: vi.fn() },
-    agents: { list: vi.fn() },
-    turns: { submit: vi.fn(), cancel: vi.fn() },
-    workspaces: { list: vi.fn(), register: vi.fn() },
-    ui: { pickDirectory: vi.fn(), openSession: vi.fn(), confirmSessionDeletion: vi.fn() }
-  }
+  const create = vi
+    .spyOn(dataApiService, 'post')
+    .mockResolvedValue({ id: 'session-one', agentId: 'a', name: 'Review', workspace: { path: '/repo' } })
   const page = (resourceId: string) => (
-    <AgentClientProvider value={{ client, ChatSlot, Conversation: () => null }}>
+    <AgentSurfaceProvider value={{ ChatSlot, Conversation: () => null }}>
       <AgentChatSlot resourceId={resourceId} name="Review" />
-    </AgentClientProvider>
+    </AgentSurfaceProvider>
   )
   const user = userEvent.setup()
   const view = render(page('note-1'))
   await user.click(screen.getByRole('button', { name: /Writer/ }))
-  expect(create).toHaveBeenCalledWith({ agentId: 'a', name: 'Review' })
+  expect(create).toHaveBeenCalledWith('/agent-sessions', {
+    body: expect.objectContaining({ agentId: 'a', name: 'Review' })
+  })
   await screen.findByText('session-one')
   view.rerender(page('note-1'))
   expect(screen.getByText('session-one')).toBeInTheDocument()
   view.rerender(page('note-2'))
   expect(screen.queryByText('session-one')).toBeNull()
   expect(screen.getByRole('button', { name: /Writer/ })).toBeEnabled()
+})
+
+it('does not grant host commands to a plugin scope without an activation', () => {
+  render(
+    <PluginScopeProvider pluginId="fixture.disabled">
+      <AgentSurfaceProvider value={{ ChatSlot, Conversation: () => null }}>
+        <AgentChatSlot resourceId="note" name="Review" />
+      </AgentSurfaceProvider>
+    </PluginScopeProvider>
+  )
+  expect(screen.queryByRole('button', { name: /Writer/ })).toBeNull()
 })

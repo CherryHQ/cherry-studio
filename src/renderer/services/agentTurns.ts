@@ -1,5 +1,5 @@
 import { cacheService } from '@renderer/data/CacheService'
-import { resolveSessionStream } from '@shared/ai/pluginCommands'
+import { resolveSessionStream } from '@shared/ai/agentSessionStreamTopic'
 import { classifyTurn } from '@shared/ai/transport'
 
 export function isAgentSessionBusy(sessionId: string): boolean {

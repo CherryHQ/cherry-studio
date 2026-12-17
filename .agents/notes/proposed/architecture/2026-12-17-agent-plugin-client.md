@@ -18,7 +18,7 @@ Apply the [unified plugin model](2026-12-02-plugin-module-boundaries.md). All th
 |---|---|---|
 | `AgentChatSlot`, for example a Notes sidebar | Stable `resourceId`, name, current context and optional existing session | Mount full chat, create a session on demand and notify the page through `onSessionCreated` |
 | `AgentConversation`, for example a PR drawer | Selected `sessionId`, context and optional toolbar | Render messages, input and streaming updates for that session |
-| `AgentClient`, for example a custom translation page | Pick an agent, create or look up a session, submit or cancel work | Validate requests and reuse approval, execution and cancellation flows |
+| `api.agent`, for example a custom translation page | Pick an agent, create or look up a session, submit or cancel work | Validate requests and reuse approval, execution and cancellation flows |
 
 The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightPanelSlot` and plugins register content there to extend host UI. Notes and translation are illustrative consumers.
 
@@ -26,23 +26,23 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. The renderer adds window commands to the owning domains. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
 
-Both runtimes share input validation, result mapping, turn submission semantics and provisioning cancellation. The main process calls services directly. The renderer uses DataApi and IPC and refreshes window caches. The legacy `AgentClient` adapts the domain contracts.
+The shared client lives in `plugin-sdk/src/api`. Both runtimes pass `PluginHost` operations and an activation signal to `createPluginApi`. The SDK chooses plain or provisioned session creation, forwards progress, handles cancellation, copies page context at submission and reports turn acceptance. The host validates inputs, maps database rows and resolves stream topics. The main process calls services directly. The renderer uses DataApi and IPC and refreshes window caches.
 
 Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
 
-Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope. The `useAgentClient` hook in `@cherrystudio/plugin-sdk/ui/agent` retains its original call shape.
+Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope.
 
-The target groups clients by owner under `packages/plugin-sdk/src/api/`. These paths describe source ownership. The package export map determines public imports.
+Client implementations are grouped by domain under `packages/plugin-sdk/src/api/`. The package export map determines public imports.
 
 | Target directory | Operations and boundaries |
 |---|---|
 | `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references. Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
 | `api/workspace` | `workspace.list`, `workspace.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
 | `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
-| `ui/agent` | React bindings, conversation components and workbench extension points. A host adapter supplies the client |
+| `ui/agent` | `AgentSurfaceProvider` supplies chat components only. A slot in an inactive plugin scope cannot fall back to host page permissions |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
 
-Move shared values into `protocol` first and re-export the same client types through the old entry. Configure package exports, runtime checks and consumer tests for the new entry before migrating callers. Both entries must share one contract and runtime.
+Define values in `protocol` and expose them through `@cherrystudio/plugin-sdk/api`. Before publishing the SDK, migrate all in-repository callers with each contract change. Exercise the client against a fake host without React, Electron or a database.
 
 ### How a review runs
 
@@ -54,7 +54,7 @@ Move shared values into `protocol` first and re-export the same client types thr
 
 ### Custom page example
 
-The example uses the type entry available in the implementation stack. The caller checks client availability and reads the selection on submission. The result reports submission success. It says nothing about whether the model has finished answering.
+Read the current selection when submitting. The returned boolean reports acceptance. Completion is asynchronous.
 
 ```ts
 import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
@@ -66,7 +66,7 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### Enforce boundaries
 
-Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer and resource cleanup.
+Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer and resource cleanup. `plugin-contract/client-owner` checks for client factories outside the SDK API, inline copies of the domain client and retired SDK aliases.
 
 ## Alternatives considered
 

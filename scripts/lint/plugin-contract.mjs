@@ -32,7 +32,31 @@ function protocolOwners() {
   return owners
 }
 
+const legacyClients = new Set(['AgentClient', 'useAgentClient', 'asAgentClient', 'AgentClientProvider', 'UiApi'])
+const clientFactories = new Set([
+  'createPluginCommands',
+  'createPluginApi',
+  'createAgentApi',
+  'createWorkspaceApi',
+  'createFilesApi'
+])
+
+function propertyValue(object, key) {
+  return object?.properties?.find((prop) => prop.type === 'Property' && (prop.key.name ?? prop.key.value) === key)
+    ?.value
+}
+
 export const overrides = [
+  {
+    files: [
+      'src/shared/**/*.{ts,tsx}',
+      'src/{main,renderer}/services/plugins/**/*.{ts,tsx}',
+      'packages/plugin-sdk/src/**/*.{ts,tsx}',
+      'plugins/*/src/**/*.{ts,tsx}'
+    ],
+    excludeFiles: ['**/__tests__/**', '**/*.test.*'],
+    rules: { 'plugin-contract/client-owner': 'error' }
+  },
   {
     files: ['plugins/*/src/**/*.{ts,tsx}', 'packages/plugin-sdk/src/**/*.{ts,tsx}'],
     excludeFiles: ['**/__tests__/**', '**/*.test.*'],
@@ -43,6 +67,59 @@ export const overrides = [
 export default {
   meta: { name: 'plugin-contract' },
   rules: {
+    'client-owner': {
+      meta: { type: 'problem', schema: [] },
+      create(context) {
+        const file = path.relative(root, context.filename).split(path.sep).join('/')
+        const api = file.startsWith('packages/plugin-sdk/src/api/')
+        const sdk = file.startsWith('packages/plugin-sdk/src/')
+        function checkName(id) {
+          if (!id) return
+          if (sdk && legacyClients.has(id.name))
+            context.report({
+              node: id,
+              message: 'Use the scoped domain API. Keep client compatibility aliases out of the SDK.'
+            })
+          if (
+            !api &&
+            (clientFactories.has(id.name) || id.name === 'PluginCommandTransport' || id.name === 'PluginCommands')
+          )
+            context.report({
+              node: id,
+              message:
+                'Implement domain clients in plugin-sdk/src/api. Host adapters supply operations to createPluginApi.'
+            })
+        }
+        return {
+          FunctionDeclaration(node) {
+            checkName(node.id)
+          },
+          VariableDeclarator(node) {
+            checkName(node.id)
+          },
+          TSInterfaceDeclaration(node) {
+            checkName(node.id)
+          },
+          TSTypeAliasDeclaration(node) {
+            checkName(node.id)
+          },
+          ExportSpecifier(node) {
+            checkName(node.exported)
+          },
+          ObjectExpression(node) {
+            if (api) return
+            const agent = propertyValue(node, 'agent')
+            if (propertyValue(node, 'workspace') && propertyValue(agent, 'sessions') && propertyValue(agent, 'turns')) {
+              context.report({
+                node,
+                message:
+                  'Assemble agent and workspace clients in plugin-sdk/src/api. Pass host operations to createPluginApi.'
+              })
+            }
+          }
+        }
+      }
+    },
     'contract-owner': {
       meta: { type: 'problem', schema: [] },
       create(context) {

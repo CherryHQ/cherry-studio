@@ -114,3 +114,12 @@ lint directives requires checking their intended scope.
 
 Run `pnpm test:scripts scripts/lint/__tests__/import-layout.test.ts` for rule and
 repository configuration coverage.
+
+## Plugin client ownership
+
+`plugin-contract/client-owner` reserves client factories for `packages/plugin-sdk/src/api`.
+Host adapters supply operations to `createPluginApi`. The rule flags known factory
+declarations, inline client objects combining Agent sessions and turns with Workspace,
+and retired client aliases in SDK declarations and exports. It cannot infer the
+behavior of arbitrary wrappers. Run the [boundary fixtures](__tests__/plugin-isolation-boundary.test.ts)
+and [SDK command tests](../../packages/plugin-sdk/tests/unit/api.test.ts) together.

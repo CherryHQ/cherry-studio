@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
+import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import ts from 'typescript'
@@ -99,7 +100,10 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   it('keeps the callable host API independent of external runtime imports', () => {
     for (const file of apiFiles)
       expect(
-        collectRuntimeImports(file).filter((spec) => spec !== '../shared'),
+        collectRuntimeImports(file).filter((spec) => {
+          const target = posix.join(posix.dirname(file), spec)
+          return !spec.startsWith('.') || !(target.startsWith('../../src/api/') || target === '../../src/shared')
+        }),
         file
       ).toEqual([])
   })
