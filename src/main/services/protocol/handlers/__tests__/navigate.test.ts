@@ -51,6 +51,12 @@ describe('navigate protocol handler', () => {
     expect(openSettingsInMainWindowMock).not.toHaveBeenCalled()
   })
 
+  it('delivers the Personal Assistant deep link and preserves the opaque card reference', () => {
+    handleNavigateProtocolUrl(new URL('cherrystudio://navigate/app/personal-assistant?workRef=public%2Fcard'))
+
+    expect(openRouteInMainWindowMock).toHaveBeenCalledExactlyOnceWith('/app/personal-assistant?workRef=public%2Fcard')
+  })
+
   it('blocks internal MCP install parameters', () => {
     handleNavigateProtocolUrl(
       new URL('cherrystudio://navigate/settings/mcp/servers?protocolInstall=forged&protocolInstallRequestId=1')

@@ -11,6 +11,8 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -109,6 +111,28 @@ describe('coordinator work dispatch', () => {
     ).rejects.toThrow()
     expect(rows()).toHaveLength(1)
   })
+  it('uses the coordinator model only for a default worker without a model, leaving ordinary defaults alone', async () => {
+    dbh.db.insert(userProviderTable).values({ providerId: 'provider', name: 'Provider', orderKey: 'p0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: 'provider::model',
+        providerId: 'provider',
+        modelId: 'model',
+        name: 'Model',
+        orderKey: 'a0',
+        capabilities: [],
+        supportsStreaming: true
+      })
+      .run()
+    dbh.db.update(agentTable).set({ model: 'provider::model' }).where(eq(agentTable.id, host.agentId)).run()
+    const receipt = await dispatchWork(host.next('source'), { message: 'Draft a report' })
+    expect(sessions.getById(receipt.sessionId).model).toBe('provider::model')
+    expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'assistant')).get()?.model).toBeNull()
+    const ordinary = sessions.create({ agentId: 'assistant', name: 'Existing', workspace: { type: 'system' } })
+    expect(ordinary.model).toBeNull()
+  })
+
   it('keeps the owner and original branch for a revision and refuses a second writer or re-target', async () => {
     const first = await dispatchWork(host.next('first'), { message: 'Write report' })
     const { result, reply } = finish(first)

@@ -1,0 +1,141 @@
+import { ShieldCheck } from 'lucide-react'
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
+
+import { Button } from '@cherrystudio/ui'
+import {
+  PermissionRiskSummary,
+  ShellCommandPreview
+} from '@renderer/components/composer/variants/PermissionRequestComposer'
+import { ipcApi, useIpcOn } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+
+const shellScopeKeys = {
+  sandbox: 'personal_assistant.approval.shell_scope.sandbox',
+  host: 'personal_assistant.approval.shell_scope.host'
+} as const
+const effectKeys = {
+  create: 'personal_assistant.approval.work_effect.create',
+  revise: 'personal_assistant.approval.work_effect.revise',
+  'linked-conversation': 'personal_assistant.approval.work_effect.linked-conversation'
+} as const
+const workScopeKeys = {
+  private: 'personal_assistant.approval.work_scope.private',
+  linked: 'personal_assistant.approval.work_scope.linked',
+  workspace: 'personal_assistant.approval.work_scope.workspace'
+} as const
+
+function Preview({ preview }: { preview: PersonalAssistantApprovalPreview }) {
+  const { t } = useTranslation()
+  if (preview.kind === 'preview-unavailable') return <p>{t('personal_assistant.approval.preview_unavailable')}</p>
+  if (preview.kind === 'shell')
+    return (
+      <>
+        <p>
+          {t(shellScopeKeys[preview.scope], {
+            shell: preview.shell,
+            timeout: preview.timeoutSeconds
+          })}
+        </p>
+        <ShellCommandPreview command={preview.command} cwd={preview.cwd} />
+        <PermissionRiskSummary effects={preview.risks} />
+      </>
+    )
+  return (
+    <>
+      <p className="break-words">
+        {t(effectKeys[preview.effect], {
+          name: preview.workTitle,
+          agent: preview.agentName,
+          revision: preview.revision
+        })}
+      </p>
+      <p className="text-xs text-muted-foreground">{t(workScopeKeys[preview.scope])}</p>
+      {preview.conversationName ? <p className="break-all">{preview.conversationName}</p> : null}
+      {preview.workingDirectory ? <p className="font-mono text-xs break-all">{preview.workingDirectory}</p> : null}
+      {preview.excerpts.length ? (
+        <div className="border-l-2 pl-3">
+          {preview.excerpts.map((text, index) => (
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere]" dir="auto" key={index}>
+              {text}
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {preview.attachments.length ? (
+        <ul aria-label={t('personal_assistant.attachments')} className="list-inside list-disc">
+          {preview.attachments.map((name, index) => (
+            <li className="break-all" key={index}>
+              {name}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  )
+}
+
+export function PersonalAssistantApprovals() {
+  const { t } = useTranslation()
+  const [pending, setPending] = useState<string>()
+  const { data, error, mutate } = useSWR(
+    'ai.personal_assistant.approvals.list',
+    () => ipcApi.request('ai.personal_assistant.approvals.list'),
+    { dedupingInterval: 0 }
+  )
+  useIpcOn('ai.personal_assistant.approvals.changed', () => void mutate())
+  const respond = async (approvalId: string, approved: boolean) => {
+    setPending(approvalId)
+    try {
+      const result = await ipcApi.request('ai.personal_assistant.approvals.respond', { approvalId, approved })
+      if (!result.ok || (approved && result.approved === false))
+        toast.error(t('personal_assistant.approval.unavailable'))
+    } catch {
+      toast.error(t('agent.toolPermission.error.sendFailed'))
+    } finally {
+      setPending(undefined)
+      void mutate()
+    }
+  }
+  if (error)
+    return (
+      <div role="alert" className="flex items-center gap-2 text-sm text-muted-foreground">
+        {t('personal_assistant.approval.load_error')}
+        <Button size="sm" variant="ghost" onClick={() => void mutate()}>
+          {t('common.retry')}
+        </Button>
+      </div>
+    )
+  if (!data?.length) return null
+  return (
+    <div className="mx-auto mb-3 flex max-h-[40vh] w-full max-w-3xl flex-col gap-2 overflow-y-auto p-1">
+      {data.map(({ approvalId, preview }) => (
+        <section
+          key={approvalId}
+          data-ui="personal-assistant.approval"
+          className="rounded-xl border border-border-strong bg-card px-4 py-3 text-sm"
+          aria-label={t('personal_assistant.approval.title')}>
+          <h3 className="mb-2 flex items-center gap-2 font-medium">
+            <ShieldCheck aria-hidden size={16} className="text-muted-foreground" />
+            {t('personal_assistant.approval.title')}
+          </h3>
+          <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
+            <Preview preview={preview} />
+          </div>
+          <div className="mt-3 flex justify-end gap-2">
+            <Button variant="outline" disabled={!!pending} onClick={() => void respond(approvalId, false)}>
+              {t('agent.toolPermission.button.deny')}
+            </Button>
+            {preview.kind !== 'preview-unavailable' ? (
+              <Button disabled={!!pending} onClick={() => void respond(approvalId, true)}>
+                {t('personal_assistant.approval.accept')}
+              </Button>
+            ) : null}
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}

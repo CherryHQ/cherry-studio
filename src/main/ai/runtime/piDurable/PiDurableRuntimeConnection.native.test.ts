@@ -423,6 +423,7 @@ describe('desktop Pi Durable connection', () => {
         drainRuntimeReply: async () => {},
         pauseRuntimeTurn: () => {},
         retireToolApproval: () => {},
+        resolveToolApproval: () => true,
         getInteractionWindow: () => undefined
       })
       onTestFinished(async () => {
@@ -752,85 +753,151 @@ describe('desktop Pi Durable connection', () => {
       )
     })
 
-    it('dispatches real work from the Pi model call and produces its completion receipt', async () => {
-      await selectCoordinator()
-      mocks.useActualCoordinatorTools = true
-      const kick = vi.fn()
-      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
-      const worker = uuid()
-      dbh.db
-        .insert(agentTable)
-        .values({
-          id: worker,
-          name: 'Cherry Assistant',
-          type: 'pi-durable',
-          instructions: '',
-          orderKey: 'a2',
-          configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+    it.each([
+      { permissionMode: 'default', revoked: false },
+      { permissionMode: 'default', revoked: true },
+      { permissionMode: 'bypassPermissions', revoked: false }
+    ] as const)(
+      'dispatches real work through desktop approval ($permissionMode, revoked=$revoked)',
+      async ({ permissionMode, revoked }) => {
+        await selectCoordinator()
+        mocks.useActualCoordinatorTools = true
+        const kick = vi.fn()
+        MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+        const worker = uuid()
+        dbh.db
+          .insert(agentTable)
+          .values({
+            id: worker,
+            name: 'Cherry Assistant',
+            type: 'pi-durable',
+            instructions: '',
+            orderKey: 'a2',
+            configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+          })
+          .run()
+        const user = message('Write an independent figures report')
+        setScript([
+          assistantReply(
+            [
+              toolCallPart('dispatch-real-work', dispatch, {
+                message: 'Check the figures',
+                title: 'Figures report',
+                item: 1
+              })
+            ],
+            'toolUse'
+          ),
+          assistantReply('I assigned the figures report.')
+        ])
+        const existing = application.get('WindowManager')
+        MockApplicationUtils.setService('WindowManager', {
+          ...existing,
+          getWindow: (windowId: string) =>
+            windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
+          getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
         })
-        .run()
-      const user = message('Write an independent figures report')
-      setScript([
-        assistantReply(
-          [
-            toolCallPart('dispatch-real-work', dispatch, {
-              message: 'Check the figures',
-              title: 'Figures report',
-              item: 1
-            })
-          ],
-          'toolUse'
-        ),
-        assistantReply('I assigned the figures report.')
-      ])
-      const { assistant, settled } = await mainTurn(user, 'bypassPermissions')
-      expect((await settled).threw).toBeUndefined()
-      const toolResult = script.calls[1].messages.find(
-        (part) => part.role === 'toolResult' && part.toolName === dispatch
-      )
-      if (toolResult?.role !== 'toolResult' || toolResult.isError)
-        throw new Error('The Pi tool did not accept the work')
-      const output = toolResult.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
-      expect(JSON.parse(output)).toEqual({ accepted: true, work: expect.stringMatching(/^w[\w-]+$/) })
-      const work = dbh.db.select().from(assistantWorkTable).all()
-      expect(work).toMatchObject([{ ownerSessionId: input.sessionId, sourceId: user.id, agentId: worker, revision: 1 }])
-      const [{ sessionId, deliveryId, workRef }] = work
-      expect(kick.mock.calls).toEqual([[sessionId]])
-      expect(personalAssistantService.getPurpose(sessionId)).toBe('worker')
-      expect(messages.getSessionMessage(sessionId, deliveryId).delivery).toMatchObject({
-        status: 'accepted',
-        replyPolicy: 'completion',
-        coordinated: true,
-        sourceMessageId: null
-      })
-      const request = dbh.db
-        .select({ data: agentSessionMessageTable.data })
-        .from(agentSessionMessageTable)
-        .where(eq(agentSessionMessageTable.id, deliveryId))
-        .get()
-      expect(request?.data).toMatchObject({ deliveryReplyAnchor: assistant.id })
-      const answer = messages.saveMessage({
-        sessionId,
-        parentId: deliveryId,
-        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Figures verified' }] } }
-      })
-      messages.linkReply(sessionId, [deliveryId], answer.id)
-      expect(
-        dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, answer.id))
-      ).toMatchObject({ delivery: { status: 'delivering' } })
-      const receipt = messages.finalizeSessionDelivery({
-        requestSessionId: sessionId,
-        requestMessageId: deliveryId,
-        assistantMessageId: answer.id,
-        outcome: 'success'
-      })
-      const { readCoordinatorFacts } = await vi.importActual<typeof PaAccess>('@main/ai/agentSession/paAccess')
-      if (!receipt) throw new Error('The completion receipt was not committed')
-      expect(receipt.sessionId).toBe(input.sessionId)
-      const facts = readCoordinatorFacts(input.sessionId, receipt.id)
-      expect(facts).toEqual([{ kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }])
-      expect(facts[0].ref).not.toBe(workRef)
-    })
+        const { assistant, settled } = await mainTurn(user, permissionMode)
+        const { IpcRouter } = await import('@main/ipc/IpcRouter')
+        const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
+        const { aiHandlers } = await import('@main/ipc/handlers/ai')
+        const router = new IpcRouter(aiRequestSchemas, aiHandlers)
+        const context = { senderId: 'pa-window' }
+        const list = () => router.dispatch('ai.personal_assistant.approvals.list', undefined, context)
+        if (permissionMode === 'default') {
+          await expect.poll(list, APPROVAL_WAIT).toMatchObject([
+            {
+              approvalId: expect.any(String),
+              preview: {
+                kind: 'dispatch-work',
+                effect: 'create',
+                scope: 'private',
+                agentName: 'Cherry Assistant',
+                workTitle: 'Figures report',
+                excerpts: [],
+                attachments: []
+              }
+            }
+          ])
+          expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+          expect(kick).not.toHaveBeenCalled()
+          const [{ approvalId }] = (await list()) as Array<{ approvalId: string }>
+          const respond = (approved: boolean) =>
+            router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved }, context)
+          if (revoked) {
+            dbh.db
+              .update(agentSessionMessageTable)
+              .set({ replyId: null })
+              .where(eq(agentSessionMessageTable.id, user.id))
+              .run()
+            await expect(respond(true)).resolves.toEqual({ ok: false, reason: 'rejected' })
+            await expect(respond(false)).resolves.toEqual({ ok: true })
+          } else {
+            await expect(respond(true)).resolves.toEqual({ ok: true })
+          }
+        }
+        await expect(list()).resolves.toEqual([])
+        if (revoked) {
+          expect((await settled).threw).toBeUndefined()
+          expect(findToolOutput('dispatch-real-work')).toMatchObject({ isError: true })
+          expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+          expect(kick).not.toHaveBeenCalled()
+          return
+        }
+        expect((await settled).threw).toBeUndefined()
+        const toolResult = script.calls[1].messages.find(
+          (part) => part.role === 'toolResult' && part.toolName === dispatch
+        )
+        if (toolResult?.role !== 'toolResult' || toolResult.isError)
+          throw new Error('The Pi tool did not accept the work')
+        const output = toolResult.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+        expect(JSON.parse(output)).toEqual({ accepted: true, work: expect.stringMatching(/^w[\w-]+$/) })
+        const work = dbh.db.select().from(assistantWorkTable).all()
+        expect(work).toMatchObject([
+          { ownerSessionId: input.sessionId, sourceId: user.id, agentId: worker, revision: 1 }
+        ])
+        const [{ sessionId, deliveryId, workRef }] = work
+        expect(kick.mock.calls).toEqual([[sessionId]])
+        expect(personalAssistantService.getPurpose(sessionId)).toBe('worker')
+        expect(messages.getSessionMessage(sessionId, deliveryId).delivery).toMatchObject({
+          status: 'accepted',
+          replyPolicy: 'completion',
+          coordinated: true,
+          sourceMessageId: null
+        })
+        const request = dbh.db
+          .select({ data: agentSessionMessageTable.data })
+          .from(agentSessionMessageTable)
+          .where(eq(agentSessionMessageTable.id, deliveryId))
+          .get()
+        expect(request?.data).toMatchObject({ deliveryReplyAnchor: assistant.id })
+        const answer = messages.saveMessage({
+          sessionId,
+          parentId: deliveryId,
+          message: {
+            role: 'assistant',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Figures verified' }] }
+          }
+        })
+        messages.linkReply(sessionId, [deliveryId], answer.id)
+        expect(
+          dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, answer.id))
+        ).toMatchObject({ delivery: { status: 'delivering' } })
+        const receipt = messages.finalizeSessionDelivery({
+          requestSessionId: sessionId,
+          requestMessageId: deliveryId,
+          assistantMessageId: answer.id,
+          outcome: 'success'
+        })
+        const { readCoordinatorFacts } = await vi.importActual<typeof PaAccess>('@main/ai/agentSession/paAccess')
+        if (!receipt) throw new Error('The completion receipt was not committed')
+        expect(receipt.sessionId).toBe(input.sessionId)
+        const facts = readCoordinatorFacts(input.sessionId, receipt.id)
+        expect(facts).toEqual([{ kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }])
+        expect(facts[0].ref).not.toBe(workRef)
+      }
+    )
 
     it('gives a placed Steer its own work item and rejects missing or unplaced input references', async () => {
       await selectCoordinator()

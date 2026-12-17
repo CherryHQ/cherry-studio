@@ -34,6 +34,7 @@ export const ROUTE_ICONS: Record<string, IconComponent> = {
   '/app/chat': MessageCircle,
   '/app/browser': Globe,
   '/app/agents': MousePointerClick,
+  '/app/personal-assistant': SIDEBAR_ICON_COMPONENTS.personal_assistant,
   '/app/scheduled-tasks': Clock,
   '/app/paintings': Palette,
   '/app/marketplace': Blocks,

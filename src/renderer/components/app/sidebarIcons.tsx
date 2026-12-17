@@ -37,6 +37,7 @@ const CodeMateIcon: SidebarIconComponent = (props) => <Code {...props} viewBox="
 export const SIDEBAR_ICON_COMPONENTS = {
   assistants: MessageSquare,
   agents: MousePointerClick,
+  personal_assistant: BotMessageSquare,
   scheduled_tasks: Clock,
   paintings: Palette,
   marketplace: Blocks,
@@ -64,7 +65,12 @@ const NAVIGATION_ICON_COMPONENTS = { ...SIDEBAR_ICON_COMPONENTS, ...RESOURCE_ICO
 type SidebarGlyph = keyof typeof NAVIGATION_ICON_COMPONENTS
 
 // Interior details are transparent cutouts so filled glyphs work on translucent sidebars too.
+const BOT_MESSAGE_SQUARE_FILL =
+  'M8 1h5v5h5a2 2 0 0 1 2 2v3h2v2h-2v3a2 2 0 0 1-2 2H8l-4 4v-9H2v-2h2V8a2 2 0 0 1 2-2h5V3H8Z M8 10v4h2v-4Z M14 10v4h2v-4Z'
+
 const FILLED_PATHS: Partial<Record<SidebarGlyph, string>> = {
+  personal_assistant: BOT_MESSAGE_SQUARE_FILL,
+  agentSession: BOT_MESSAGE_SQUARE_FILL,
   // Blocks' open L-path closes diagonally when filled; render the four blocks with transparent seams.
   marketplace:
     'M4 6h4.2a1 1 0 0 1 1 1v6.2H2V8a2 2 0 0 1 2-2Z M2 14.8h7.2V22H4a2 2 0 0 1-2-2Z M10.8 14.8H17a1 1 0 0 1 1 1V20a2 2 0 0 1-2 2h-5.2Z M15 2h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z',
@@ -85,8 +91,6 @@ const FILLED_PATHS: Partial<Record<SidebarGlyph, string>> = {
     'M21 5a9 3 0 1 1-18 0 9 3 0 1 1 18 0Z M3 8c4 2.4 14 2.4 18 0v4c0 4-18 4-18 0Z M3 15c4 2.4 14 2.4 18 0v4c0 4-18 4-18 0Z',
   topic:
     'M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2Z M16 9h4a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-3h2a4 4 0 0 0 4-4Z',
-  agentSession:
-    'M8 1h5v5h5a2 2 0 0 1 2 2v3h2v2h-2v3a2 2 0 0 1-2 2H8l-4 4v-9H2v-2h2V8a2 2 0 0 1 2-2h5V3H8Z M8 10v4h2v-4Z M14 10v4h2v-4Z',
   fileEntry:
     'M6 2h7v5a2 2 0 0 0 2 2h5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z M15 2l5 5h-5Z M8 8v2h3V8Z M8 12v2h8v-2Z M8 16v2h8v-2Z',
   miniApp:

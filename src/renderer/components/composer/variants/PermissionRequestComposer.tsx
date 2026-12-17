@@ -435,7 +435,7 @@ function getShellPreview(
   return { command, ...(cwd && { cwd }) }
 }
 
-function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
+export function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }) {
   const { t } = useTranslation()
   const tailStart = cwd ? Math.max(cwd.lastIndexOf('/'), cwd.lastIndexOf('\\')) + 1 : 0
   return (
@@ -592,9 +592,8 @@ const RISK_EFFECT_TONE: Record<PermissionRiskEffect, string> = {
   network: 'text-warning'
 }
 
-function PermissionRiskSummary({ toolName, args }: { toolName: string; args: unknown }) {
+export function PermissionRiskSummary({ effects }: { effects: readonly PermissionRiskEffect[] }) {
   const { t } = useTranslation()
-  const effects = getPermissionRiskEffects(toolName, args)
   if (effects.length === 0) return null
   const effectLabels: Record<PermissionRiskEffect, string> = {
     destructive: t('agent.toolPermission.risk.destructive'),
@@ -844,15 +843,10 @@ export default function PermissionRequestComposer({
         </div>
         {request.commandPolicy ? null : (
           <PermissionRiskSummary
-            toolName={request.toolCall.identity.displayName}
-            args={
-              shellPreview
-                ? {
-                    ...(isPlainRecord(request.toolCall.input) ? request.toolCall.input : {}),
-                    command: shellPreview.command
-                  }
-                : request.toolCall.input
-            }
+            effects={getPermissionRiskEffects(
+              request.toolCall.identity.displayName,
+              shellPreview ? { command: shellPreview.command } : request.toolCall.input
+            )}
           />
         )}
         {shellPreview ? (

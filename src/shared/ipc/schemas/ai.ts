@@ -62,7 +62,7 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
+import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
@@ -226,6 +226,55 @@ const aiImagePayloadSchema = z.strictObject({
 
 // Keep the public output named so declaration emit does not expose FileEntry's private path brand.
 const aiImageOutputSchema: z.ZodType<{ files: FileEntry[] }> = z.object({ files: z.array(FileEntrySchema) })
+
+const personalAssistantSubmitInputSchema = z
+  .strictObject({
+    userMessageParts: z
+      .array(
+        z.discriminatedUnion('type', [
+          z.strictObject({ type: z.literal('text'), text: z.string() }),
+          z.strictObject({
+            type: z.literal('file'),
+            fileEntryId: FileEntryIdSchema,
+            composerFileKind: z.literal('pasted-text').optional()
+          })
+        ])
+      )
+      .refine((parts) => parts.some((part) => part.type === 'file' || part.text.trim()), {
+        message: 'Expected text or an attachment'
+      }),
+    workRef: z.string().min(1).optional(),
+    expectedRevision: z.int().positive().optional()
+  })
+  .refine((value) => (value.workRef === undefined) === (value.expectedRevision === undefined), {
+    message: 'Work reference and expected revision must be supplied together'
+  })
+
+const personalAssistantApprovalPreviewSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('shell'),
+    shell: z.enum(['bash', 'powershell']),
+    command: z.string(),
+    cwd: z.string(),
+    scope: z.enum(['sandbox', 'host']),
+    timeoutSeconds: z.number().positive(),
+    risks: z.array(z.enum(['destructive', 'irreversible', 'network']))
+  }),
+  z.strictObject({
+    kind: z.literal('dispatch-work'),
+    effect: z.enum(['create', 'linked-conversation', 'revise']),
+    scope: z.enum(['private', 'workspace', 'linked']),
+    agentName: z.string(),
+    workTitle: z.string(),
+    revision: z.int().positive().optional(),
+    conversationName: z.string().optional(),
+    workingDirectory: z.string().optional(),
+    excerpts: z.array(z.string()),
+    attachments: z.array(z.string())
+  }),
+  z.strictObject({ kind: z.literal('preview-unavailable') })
+])
+export type PersonalAssistantApprovalPreview = z.infer<typeof personalAssistantApprovalPreviewSchema>
 
 const aiStreamRegenerateShape = {
   trigger: z.literal('regenerate-message'),
@@ -462,6 +511,34 @@ export const aiRequestSchemas = {
 
   // ── Streaming chat (AiStreamManager) ──
   // Requests are R→M; the produced chunk/done/error events ride the AiEventSchemas block below.
+  'ai.personal_assistant.submit': defineRoute({
+    input: personalAssistantSubmitInputSchema,
+    output: z.discriminatedUnion('mode', [
+      z.strictObject({ mode: z.literal('accepted') }),
+      z.strictObject({
+        mode: z.literal('blocked'),
+        reason: z.enum([
+          'paused',
+          'agent-session-workspace',
+          'binding-unavailable',
+          'work-unavailable',
+          'attachment-unavailable'
+        ])
+      })
+    ])
+  }),
+  'ai.personal_assistant.approvals.list': defineRoute({
+    input: z.void(),
+    output: z.array(z.strictObject({ approvalId: z.string(), preview: personalAssistantApprovalPreviewSchema }))
+  }),
+  'ai.personal_assistant.approvals.respond': defineRoute({
+    input: z.strictObject({
+      approvalId: z.string().min(1),
+      approved: z.boolean(),
+      reason: z.string().optional()
+    }),
+    output: z.custom<AiToolApprovalRespondResponse>()
+  }),
   'ai.stream.open': defineRoute({
     // Variant union mirrors AiStreamOpenRequest. `userMessageParts` is opaque pass-through
     // (main persists it), so its items are `z.custom<CherryMessagePart>()`.
@@ -1008,6 +1085,7 @@ export const aiRequestSchemas = {
  * its coalescing/liveness intact — it does not `broadcast`.
  */
 export type AiEventSchemas = {
+  'ai.personal_assistant.approvals.changed': undefined
   'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
   'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
   'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }

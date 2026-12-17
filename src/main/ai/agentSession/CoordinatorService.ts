@@ -6,11 +6,14 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import type { StreamListener } from '@main/ai/streamManager'
+import { assertPersonalAssistantUploadTx, consumePersonalAssistantUploads } from '@main/services/file'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
+import type { FileEntryId } from '@shared/data/types/file'
+import { readCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 
 import { publishCoordinatorEvent } from './coordinatorEvents'
@@ -23,7 +26,7 @@ type Input = Pick<
   Partial<WorkSelection>
 export type CoordinatorAdmission = Readonly<
   { sessionId: string; ref: string; readyAt: number } & (
-    | { recover: false; selection?: WorkSelection }
+    | { recover: false; selection?: WorkSelection; uploadIds: readonly FileEntryId[]; interactionWindowId?: WindowId }
     | { recover: true; updatedAt: number }
   )
 >
@@ -45,7 +48,7 @@ class CoordinatorService {
   // A waiting caller owns its request. Track only its place while the topic lock is contested.
   private readonly waiting = new Set<CoordinatorAdmission>()
 
-  submit(input: Input, subscriber: StreamListener, interactionWindowId?: WindowId) {
+  async submit(input: Input, subscriber: StreamListener, interactionWindowId?: WindowId) {
     const binding = pa.getGlobalBinding()
     if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant', 'global')
     const { mainSessionId } = binding
@@ -54,12 +57,29 @@ class CoordinatorService {
       throw DataApiErrorFactory.notFound('Work selection')
     const selection =
       workRef !== undefined && expectedRevision !== undefined ? { workRef, expectedRevision } : undefined
-    return this.dispatch(
-      { sessionId: mainSessionId, ref: uuidv7(), readyAt: Date.now(), recover: false, selection },
+    const uploadIds = input.userMessageParts.flatMap((part) => {
+      if (part.type !== 'file') return []
+      const id = readCherryMeta(part)?.fileEntryId
+      if (!id) throw DataApiErrorFactory.notFound('Personal Assistant upload')
+      return [id]
+    })
+    const result = await this.dispatch(
+      {
+        sessionId: mainSessionId,
+        ref: uuidv7(),
+        readyAt: Date.now(),
+        recover: false,
+        selection,
+        uploadIds,
+        interactionWindowId
+      },
       input,
       subscriber,
       interactionWindowId
     )
+    if (result.mode !== 'blocked' && interactionWindowId && uploadIds.length)
+      consumePersonalAssistantUploads(interactionWindowId, uploadIds)
+    return result
   }
 
   private async dispatch(
@@ -100,7 +120,9 @@ class CoordinatorService {
     const binding = pa.getGlobalBindingTx(tx)
     if (!this.waiting.has(admission) || admission.sessionId !== sessionId || binding?.mainSessionId !== sessionId)
       throw DataApiErrorFactory.notFound('Session', sessionId)
-    if (admission.recover) {
+    if (!admission.recover) {
+      for (const id of admission.uploadIds) assertPersonalAssistantUploadTx(tx, admission.interactionWindowId, id)
+    } else {
       const pending = messages.getPendingCoordinatorInputTx(tx, sessionId)
       if (pending?.id !== admission.ref || pending.updatedAt !== admission.updatedAt)
         throw DataApiErrorFactory.resourceLocked('Message', admission.ref, 'a changed input')

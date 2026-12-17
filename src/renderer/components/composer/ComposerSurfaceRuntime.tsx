@@ -342,6 +342,7 @@ export interface ComposerSurfaceProps {
   managedTokenKinds: readonly ComposerDraftToken['kind'][]
   onTokensChange: (tokens: readonly ComposerSerializedToken[]) => void
   placeholder: string
+  inputAriaLabel?: string
   promptSuggestion?: string
   onDismissPromptSuggestion?: () => void
   sendMessageShortcut?: ComposerShortcut
@@ -685,6 +686,7 @@ export default function ComposerSurfaceRuntime({
   managedTokenKinds,
   onTokensChange,
   placeholder,
+  inputAriaLabel,
   promptSuggestion,
   onDismissPromptSuggestion,
   sendMessageShortcut: _sendMessageShortcut,
@@ -1737,6 +1739,7 @@ export default function ComposerSurfaceRuntime({
     () => ({
       attributes: {
         dir: 'auto',
+        ...(inputAriaLabel && { role: 'textbox', 'aria-label': inputAriaLabel, 'aria-multiline': 'true' }),
         // Keep the input focusable while a send temporarily makes it read-only.
         tabindex: '0',
         class:
@@ -1981,7 +1984,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
+    [getQuickPanel, inputAriaLabel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(

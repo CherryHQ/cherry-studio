@@ -1,5 +1,6 @@
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
+import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 const logger = loggerService.withContext('ToolApprovalRegistry')
 
@@ -20,6 +21,13 @@ export type DispatchDecision = {
   updatedInput?: Record<string, unknown>
 }
 
+type CoordinatorApproval = {
+  contextId: string
+  turnRef: string
+  preview: PersonalAssistantApprovalPreview
+  canApprove: () => boolean
+}
+
 type PendingApproval = {
   contextId?: string
   approvalId: string
@@ -32,6 +40,7 @@ type PendingApproval = {
   reevaluate?: () => Promise<DispatchDecision | undefined>
   signal?: AbortSignal
   abortListener?: () => void
+  coordinator?: CoordinatorApproval
 }
 
 type ApprovalRegistration = Pick<PendingApproval, 'sessionId' | 'contextId' | 'toolCallId' | 'presentation'>
@@ -123,6 +132,18 @@ class ToolApprovalRegistry {
       toolCallId: entry.toolCallId,
       presentation: entry.presentation
     }
+  }
+
+  peekCoordinatorApproval(approvalId: string): (CoordinatorApproval & { sessionId: string }) | undefined {
+    const pending = this.pending.get(approvalId)
+    if (!pending?.coordinator || pending.presentation !== 'stream') return
+    return { ...pending.coordinator, sessionId: pending.sessionId }
+  }
+
+  listCoordinatorApprovalIds(sessionId: string): string[] {
+    return [...this.pending.values()]
+      .filter((pending) => pending.sessionId === sessionId && pending.coordinator !== undefined)
+      .map(({ approvalId }) => approvalId)
   }
 
   listForSession(sessionId: string) {

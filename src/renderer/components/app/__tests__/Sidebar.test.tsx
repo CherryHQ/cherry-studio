@@ -6,6 +6,8 @@ import type { ReactElement, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as UIModule from '@cherrystudio/ui'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import i18n from '@renderer/i18n/resolver'
 import { createSidebarShortcutId, type SidebarShortcutItem } from '@shared/data/preference/preferenceTypes'
 
 import { createSidebarShortcutTarget } from '../../../utils/sidebar'
@@ -575,6 +577,28 @@ describe('app Sidebar', () => {
       isLaunchpad ? expect.objectContaining({ label: 'title.launchpad' }) : resource,
       'new-tab'
     )
+  })
+
+  it.each([170, 50])('wires the Personal Assistant shortcut in the sidebar at width %s', async (width) => {
+    const user = userEvent.setup()
+    await i18n.init({ lng: 'en-US', resources: { 'en-US': { translation: enUs } }, keySeparator: false })
+    const item = shortcut('core.app', 'personal_assistant')
+    const provider = CORE_SIDEBAR_SHORTCUT_PROVIDERS.find((candidate) => candidate.id === 'core.app')!
+    const resource = (await provider.resolveMany([item.target])).get(item.id)
+    expect(resource?.label).toBe('Personal Assistant')
+
+    mocks.sidebarWidth = width
+    mocks.registryResolve.mockReturnValue(provider)
+    mocks.shortcuts = [item]
+    mocks.resolutions = [{ status: 'resolved', shortcut: item, resource }]
+    render(<Sidebar />)
+
+    const shortcuts = within(screen.getByRole('list', { name: 'shortcuts' }))
+    await user.click(shortcuts.getByRole('button', { name: 'Personal Assistant' }))
+    expect(mocks.activate).toHaveBeenCalledWith(provider, item.target, resource, 'current')
+
+    await user.click(shortcuts.getByRole('button', { name: 'tab.open_in_new_window' }))
+    expect(mocks.activate).toHaveBeenLastCalledWith(provider, item.target, resource, 'new-window')
   })
 
   it('keeps a missing resource in place, disables activation, and allows removal', () => {

@@ -1,20 +1,27 @@
 import type { Schema } from '@earendil-works/pi-schema'
 import * as z from 'zod'
 
-import { cancelWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import {
+  cancelWork,
+  describeDispatchWork,
+  dispatchWork,
+  listWorkTargets
+} from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
 export interface CoordinatorTool {
   requiresInputRef?: boolean
+  describeApproval?: (origin: TrustedTurn, args: Record<string, unknown>) => ReturnType<typeof describeDispatchWork>
   name: string
   description: string
   parameters: Schema<Record<string, unknown>>
   execute(
     origin: TrustedTurn,
     args: Record<string, unknown>,
-    signal: AbortSignal
+    signal: AbortSignal,
+    approvedIdentity?: string
   ): Promise<{ output: string; isError?: boolean }>
 }
 
@@ -22,20 +29,25 @@ function tool<S extends z.ZodObject>(
   name: string,
   description: string,
   input: S,
-  execute: (origin: TrustedTurn, args: z.output<S>, signal: AbortSignal) => Promise<unknown> | unknown
+  execute: (
+    origin: TrustedTurn,
+    args: z.output<S>,
+    signal: AbortSignal,
+    approvedIdentity?: string
+  ) => Promise<unknown> | unknown
 ): CoordinatorTool {
   return {
     name,
     requiresInputRef: name !== 'list_work',
     description,
     parameters: z.toJSONSchema(input, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
-    async execute(origin, args, signal) {
+    async execute(origin, args, signal, approvedIdentity) {
       signal.throwIfAborted()
       const parsed = input.safeParse(args)
       if (!parsed.success)
         return { isError: true, output: 'Invalid arguments. Use only the listed fields and current references.' }
       try {
-        return { output: JSON.stringify(await execute(origin, parsed.data, signal)) }
+        return { output: JSON.stringify(await execute(origin, parsed.data, signal, approvedIdentity)) }
       } catch (error) {
         signal.throwIfAborted()
         if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
@@ -88,6 +100,26 @@ const dispatch = z.strictObject({
   environment: ref.optional().describe('Requested active worktree in this workspace.')
 })
 
+function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatch>) {
+  const targets = listWorkTargets(origin)
+  const work = targets.work(args.work, args.item)
+  return {
+    input: {
+      message: args.message,
+      title: args.title,
+      item: args.item,
+      attachments: args.attachments,
+      source_excerpts: args.source_excerpts,
+      target_agent_id: targets.agent(args.agent),
+      target_session_id: targets.session(args.session),
+      workspace_id: targets.workspace(args.workspace),
+      environment: targets.environment(args.environment),
+      workRef: work?.workRef,
+      expectedRevision: work?.revision
+    }
+  }
+}
+
 export function createCoordinatorTools(): CoordinatorTool[] {
   return [
     tool(
@@ -96,34 +128,21 @@ export function createCoordinatorTools(): CoordinatorTool[] {
       z.strictObject({ request }),
       (origin) => listWorkTargets(origin).visible
     ),
-    tool(
-      'dispatch_work',
-      'Assign one independent deliverable asynchronously or revise existing work. Use current list_work references. Acceptance does not mean completion.',
-      dispatch,
-      async (origin, args, signal) => {
-        const targets = listWorkTargets(origin)
-        const work = targets.work(args.work, args.item)
-        const receipt = await dispatchWork(
-          origin,
-          {
-            message: args.message,
-            title: args.title,
-            item: args.item,
-            attachments: args.attachments,
-            source_excerpts: args.source_excerpts,
-            target_agent_id: targets.agent(args.agent),
-            target_session_id: targets.session(args.session),
-            workspace_id: targets.workspace(args.workspace),
-            environment: targets.environment(args.environment),
-            workRef: work?.workRef,
-            expectedRevision: work?.revision
-          },
-          signal
-        )
-        const entry = listWorkTargets(origin).referenceFor(receipt.workRef)
-        return { accepted: true, work: entry }
+    {
+      ...tool(
+        'dispatch_work',
+        'Assign one independent deliverable asynchronously or revise existing work. Use current list_work references. Acceptance does not mean completion.',
+        dispatch,
+        async (origin, args, signal, approvedIdentity) => {
+          const { input } = resolveDispatchInput(origin, args)
+          const receipt = await dispatchWork(origin, input, signal, approvedIdentity)
+          return { accepted: true, work: listWorkTargets(origin).referenceFor(receipt.workRef) }
+        }
+      ),
+      describeApproval(origin, args) {
+        return describeDispatchWork(origin, resolveDispatchInput(origin, dispatch.parse(args)).input)
       }
-    ),
+    },
     tool(
       'send_to_user',
       'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. To attach completed results supply the work and its file references from list_work. This never contacts a third party.',

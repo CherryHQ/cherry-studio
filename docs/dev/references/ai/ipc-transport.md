@@ -10,6 +10,9 @@ sources:
   - src/shared/ai/transport/stream.ts
   - src/shared/ipc/schemas/ai.ts
   - src/main/ipc/handlers/ai.ts
+  - src/renderer/pages/personalAssistant
+  - src/renderer/routes/app/personal-assistant.tsx
+  - src/main/services/file/personalAssistantUploads.ts
 ---
 
 # IPC Transport
@@ -44,6 +47,29 @@ Detach only removes a delivery lease. It never aborts a model or releases a nati
 `streamDispatchService` returns and broadcasts the admission result, including reserved messages, active executions and branch-preservation facts. Existing optimistic-message consumers keep this result path. Blocked admission uses the existing localized toast; request failures reach the command caller. The service does not serialize submissions: Main arbitrates concurrent input, chat steering and Agent follow-ups.
 
 Quick Assistant keeps submitted inputs in its temporary conversation. Home and Agent Chat read inputs from their history queries. `useStreamCommands` sends commands, fences late failures after a topic switch, and reports runtime errors from the shared projection.
+
+## Personal Assistant
+
+The desktop route `/app/personal-assistant` calls `POST /pa/scopes/ensure`
+and reads `GET /pa/conversation`. Both the main window and detached windows
+resolve the same binding. A `workRef` opens a read-only preview. Continuing
+work attaches the current reference and revision to the next input. A
+change in another window requires a fresh selection. Existing linked chats
+still open normally. Opening a managed session link goes through
+`GET /pa/entry/:sessionId` before any chat surface mounts.
+
+The composer calls `ai.personal_assistant.submit` with text and current
+[upload IDs](../file/file-manager-architecture.md#personal-assistant-uploads).
+Main resolves the session, checks the work selection, and returns a small
+admission result. Accepted inputs, replies and work cards update through
+[committed DataApi reads](./agent-session-runtime.md#public-responses-and-work-cards).
+A blocked input keeps the draft. A lost response calls for checking the
+conversation before resending.
+
+`ai.personal_assistant.approvals.changed` carries no arguments. Windows
+read pending previews through `ai.personal_assistant.approvals.list` and
+respond through `ai.personal_assistant.approvals.respond`. Only the live
+root may receive the decision. See [Tool approval](./tool-approval.md#personal-assistant-approvals).
 
 ## Tool result reads
 

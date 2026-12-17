@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 
 import { v4 as uuidv4 } from 'uuid'
 
@@ -8,6 +9,8 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
@@ -15,12 +18,15 @@ import {
   bindMaterialsTx,
   coordinatorAttachmentLabels,
   coordinatorMaterialPayload,
+  describeSelectedMaterials,
   prepareMaterials
 } from '@main/ai/messages/coordinatorAttachments'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
+import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
+import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
@@ -74,7 +80,107 @@ function currentWork(tx: DbOrTx, owner: string, ref: string, revision?: number) 
   return work
 }
 
-export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal?: AbortSignal): Promise<WorkReceipt> {
+function directoryIdentity(path: string) {
+  const canonical = realpathSync(path)
+  const info = statSync(canonical, { bigint: true })
+  if (!info.isDirectory()) conflict()
+  return [canonical, String(info.dev), String(info.ino)]
+}
+
+/** Read the exact recipient and selected material using the original native input's authority. */
+export function describeDispatchWork(origin: TrustedTurn, input: WorkInput) {
+  assertAvailable(origin)
+  const tx = application.get('DbService').getDb()
+  assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
+  const prior = input.workRef ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision) : undefined
+  const sessionId = prior?.sessionId ?? input.target_session_id
+  const target = sessionId ? works.resolveTargetTx(tx, origin.sessionId, sessionId, prior) : undefined
+  if (
+    (!prior && sessionId && !target?.grantId) ||
+    (prior && input.target_session_id && sessionId !== input.target_session_id)
+  )
+    conflict()
+  if (
+    (target && input.target_agent_id && target.agentId !== input.target_agent_id) ||
+    (target && input.workspace_id && target.workspaceId !== input.workspace_id) ||
+    (target && input.environment && target.environmentId !== input.environment)
+  )
+    conflict()
+
+  if (prior) works.verifyTx(tx, prior, origin.sessionId, prior.sessionId)
+  const agentId = target?.agentId ?? input.target_agent_id
+  const agent = agentId
+    ? agentService.getAgent(agentId)
+    : agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)
+  if ((agentId && !agent) || (agent && !runtimeDriverRegistry.getAgentSessionDriver(agent.type))) conflict()
+  const workspace = input.workspace_id && !sessionId ? agentWorkspaceService.getById(input.workspace_id) : undefined
+  const environment =
+    input.environment && !sessionId ? agentWorkspaceEnvironmentService.getById(input.environment) : undefined
+  if (environment && (environment.releasedAt || environment.workspaceId !== workspace?.id)) conflict()
+  const session = sessionId && sessions.getById(sessionId)
+  const scopedTarget =
+    input.target_session_id ||
+    input.target_agent_id ||
+    input.workspace_id ||
+    prior?.grantId ||
+    (prior && !works.isDefaultPrivateTargetTx(tx, prior))
+  const hasFiles = messages
+    .getSessionMessage(origin.sessionId, origin.sourceRef)
+    .data.parts?.some((part) => part.type === 'file')
+  const material =
+    scopedTarget || input.attachments?.length || input.source_excerpts?.length || hasFiles
+      ? describeSelectedMaterials(origin, {
+          attachments: input.attachments,
+          source_excerpts: input.source_excerpts?.length ? input.source_excerpts : [input.message.trim()]
+        })
+      : undefined
+  const preview: Extract<PersonalAssistantApprovalPreview, { kind: 'dispatch-work' }> = {
+    kind: 'dispatch-work',
+    effect: prior ? 'revise' : target ? 'linked-conversation' : 'create',
+    scope:
+      target?.purpose === 'ordinary'
+        ? 'linked'
+        : workspace || environment || (session && session.workspace.type !== 'system')
+          ? 'workspace'
+          : 'private',
+    agentName: agent?.name ?? 'Cherry Assistant',
+    workTitle: prior?.title ?? (input.title ?? input.message.slice(0, 140)).trim(),
+    ...(prior && { revision: prior.revision }),
+    ...(target?.purpose === 'ordinary' && { conversationName: target.name }),
+    ...(session && (session.workspace.type !== 'system' || session.environment)
+      ? { workingDirectory: getSessionWorkingDirectory(session) }
+      : environment || workspace
+        ? { workingDirectory: environment?.path ?? workspace!.path }
+        : {}),
+    excerpts: material?.excerpts ?? [],
+    attachments: material?.attachments ?? []
+  }
+  return {
+    preview,
+    identity: digest([
+      preview,
+      preview.workingDirectory && directoryIdentity(preview.workingDirectory),
+      origin.sourceRef,
+      origin.turnRef,
+      input,
+      prior?.deliveryId,
+      target?.sessionId,
+      target?.grantId,
+      target?.anchorId,
+      agent?.id,
+      workspace?.id,
+      environment?.id,
+      material?.materialIdentity
+    ])
+  }
+}
+
+export async function dispatchWork(
+  origin: TrustedTurn,
+  input: WorkInput,
+  signal?: AbortSignal,
+  approvedIdentity?: string
+): Promise<WorkReceipt> {
   assertAvailable(origin)
   signal?.throwIfAborted()
   const item = input.item ?? 1
@@ -150,6 +256,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
     assertAvailable(origin)
     const replay = existing(tx)
     if (replay) return { row: replay }
+    if (approvedIdentity && describeDispatchWork(origin, input).identity !== approvedIdentity) conflict()
     assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
     const previous = input.workRef
       ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
@@ -163,12 +270,18 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
         seeded?.agent.id ??
         agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
       if (!agentId) throw DataApiErrorFactory.notFound('Agent')
+      // A fresh profile can have a seeded Assistant with no model. Keep the fallback local to this worker.
+      const fallbackModel =
+        !input.target_agent_id && !agentService.getAgent(agentId)?.model
+          ? (sessions.getById(origin.sessionId).model ?? agentService.getAgent(origin.agentId)?.model)
+          : undefined
       sessions.createTx(
         tx,
         sessionId,
         {
           agentId,
           name: materials.length ? '' : title,
+          ...(fallbackModel && { model: fallbackModel }),
           workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
         },
         { type: 'conversation', purpose: 'worker' },
