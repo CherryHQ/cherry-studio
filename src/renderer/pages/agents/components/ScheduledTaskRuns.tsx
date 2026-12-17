@@ -386,12 +386,12 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
           </DialogDescription>
         </DialogHeader>
         {data ? (
-          <ol className="flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">
+          <ol className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">
             {lines.map((line, index) => (
               <li
                 key={index}
                 className={cn(
-                  'break-words whitespace-pre-wrap',
+                  'min-w-0 shrink-0 wrap-anywhere whitespace-pre-wrap',
                   line.tone === 'mono' && 'font-mono',
                   line.tone === 'error' && 'font-mono text-error'
                 )}>
