@@ -24,9 +24,11 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 ### Separate client contracts from React bindings
 
-Trusted renderer plugins receive `ctx.api` in `setup`. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
+Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. Only renderer plugins receive `api.ui`. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
 
-Scoped plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope. The `useAgentClient` hook in `@cherrystudio/plugin-sdk/ui/agent` retains its original call shape.
+Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
+
+Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope. The `useAgentClient` hook in `@cherrystudio/plugin-sdk/ui/agent` retains its original call shape.
 
 The target groups clients by owner under `packages/plugin-sdk/src/api/`. These paths describe source ownership. The package export map determines public imports.
 
