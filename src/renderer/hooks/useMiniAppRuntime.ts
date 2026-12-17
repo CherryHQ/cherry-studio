@@ -135,7 +135,11 @@ export function useMiniAppRuntimeBinding(): void {
           {
             key: miniAppResourceKey(appId),
             source: app
-              ? { src: app.url, partition: app.kind === 'app' ? `persist:miniapp:${appId}` : 'persist:webview' }
+              ? {
+                  // Catalog region changes apply at launch, preserving an open guest's session.
+                  src: (app.kind === 'site' && app.regionalUrls ? existing?.source.src : undefined) ?? app.url,
+                  partition: app.kind === 'app' ? `persist:miniapp:${appId}` : 'persist:webview'
+                }
               : undefined,
             visible,
             protected: owners.some((tab) => !!tab.isPinned),

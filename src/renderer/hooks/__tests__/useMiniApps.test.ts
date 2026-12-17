@@ -32,7 +32,7 @@ vi.mock('@renderer/hooks/tab', () => ({
 }))
 
 import { __resetRegionDetectionForTesting, useMiniApps } from '../useMiniApps'
-import { appFixtures, createCnOnlyApp, createGlobalApp, createMiniApp } from './fixtures/miniApp'
+import { appFixtures, createCnOnlyApp, createGlobalApp, createMiniApp, createPresetMiniApp } from './fixtures/miniApp'
 
 /** Helper: return the array directly since list() now returns a bare MiniApp[] */
 const paginated = (items: MiniApp[]) => items
@@ -158,7 +158,7 @@ describe('useMiniApps', () => {
       ['Global', 'https://kling.ai/app/'],
       ['CN', 'https://app.klingai.com/']
     ] as const)('keeps a single pinned Kling entry with the %s URL', (region, url) => {
-      const kling = createGlobalApp('kling', { url: 'https://app.klingai.com/', status: 'pinned', orderKey: 'a1' })
+      const kling = createPresetMiniApp('kling', { status: 'pinned', orderKey: 'a1' })
       const custom = createMiniApp('custom', { name: 'Kling AI', presetMiniAppId: null })
       MockUseDataApiUtils.mockQueryData('/mini-apps', [kling, custom])
       MockUsePreferenceUtils.setPreferenceValue('feature.mini_app.region', region)

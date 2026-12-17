@@ -1,13 +1,10 @@
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
-import { PRESETS_MINI_APPS } from '@shared/data/presets/miniApps'
 import type { MiniApp, MiniAppRegion } from '@shared/data/types/miniApp'
-
-const presetsById = new Map(PRESETS_MINI_APPS.map((preset) => [preset.id, preset]))
 
 export function resolveMiniAppForRegion(app: MiniApp, region: MiniAppRegion): MiniApp {
   if (app.kind !== 'site' || !app.presetMiniAppId) return app
-  const url = presetsById.get(app.presetMiniAppId)?.regionalUrls?.[region]
+  const url = app.regionalUrls?.[region]
   return url ? { ...app, url } : app
 }
 
