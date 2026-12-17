@@ -65,8 +65,9 @@ function getClaudeCodeExitMessage(error: Props['error'], t: TFunction): string |
 const ErrorMessage: React.FC<{
   error: Props['error']
   category: ErrorCategory
+  providerId?: string
   headingUsesAppOwnedKey?: boolean
-}> = ({ error, category, headingUsesAppOwnedKey }) => {
+}> = ({ error, category, providerId, headingUsesAppOwnedKey }) => {
   const { t, i18n } = useTranslation()
   const { navigateToRoute } = useMessageListActions()
 
@@ -97,9 +98,7 @@ const ErrorMessage: React.FC<{
       return hasDetailKey ? t(detailFullKey, detailValues) : null
     }
 
-    const providerId =
-      error && 'providerId' in error ? ((error as Record<string, unknown>).providerId as string | undefined) : undefined
-    if (providerId && typeof providerId === 'string') {
+    if (providerId && (error?.providerId || t(i18nKey).includes('<provider>'))) {
       return (
         <Trans
           i18nKey={i18nKey}
@@ -179,7 +178,8 @@ const MessageErrorInfo: React.FC<{
   const [isDiagnosing, setIsDiagnosing] = useState(false)
 
   const errorMessage = error?.message ?? undefined
-  const errorProviderId = (error as Record<string, unknown> | undefined)?.providerId as string | undefined
+  const rawErrorProviderId = error?.providerId
+  const errorProviderId = typeof rawErrorProviderId === 'string' && rawErrorProviderId ? rawErrorProviderId : undefined
   const errorI18nKey = (error as Record<string, unknown> | undefined)?.i18nKey
   const claudeCodeExitCategory = getClaudeCodeExitCategory(error)
   const isOutputTruncation =
@@ -199,13 +199,15 @@ const MessageErrorInfo: React.FC<{
   const authentication = getProviderAuthenticationFailure(error)
   const executionFailure = error?.executionFailure as { failure?: { context?: { providerId?: unknown } } } | undefined
   const failureProviderId = executionFailure?.failure?.context?.providerId
+  const attributedFailureProviderId =
+    typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
+      ? failureProviderId
+      : undefined
   const providerId =
     authentication?.providerId ??
-    getMessageListItemModel(message)?.provider ??
     errorProviderId ??
-    (typeof failureProviderId === 'string' && failureProviderId && !failureProviderId.startsWith('runtime:')
-      ? failureProviderId
-      : undefined)
+    attributedFailureProviderId ??
+    getMessageListItemModel(message)?.provider
   const classification = useMemo(() => classifyError(error, providerId), [error, providerId])
   // A numbered 402 names the affordable budget, unlike a bare exhausted-quota
   // rejection; surface both numbers in the heading instead of the generic text.
@@ -374,6 +376,7 @@ const MessageErrorInfo: React.FC<{
           {cherryCloudQuotaText || (
             <ErrorMessage
               error={error}
+              providerId={providerId}
               category={classification.category}
               headingUsesAppOwnedKey={useAppOwnedHeading}
             />

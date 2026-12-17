@@ -2,6 +2,7 @@ import { APICallError, JSONParseError, RetryError, TypeValidationError } from 'a
 
 import {
   classifyProviderErrorCodes,
+  getAttachedErrorProviderId,
   getProviderErrorCodes,
   getSafeProviderErrorMessage,
   serializeNestedProviderError
@@ -70,6 +71,7 @@ export function serializeError(error: unknown): SerializedError {
   if (APICallError.isInstance(error) || JSONParseError.isInstance(error) || TypeValidationError.isInstance(error)) {
     return { ...(serializeNestedProviderError(error) as SerializedError), ...ownership }
   }
+  const attachedProviderId = getAttachedErrorProviderId(error)
   const sqliteError = findSqliteError(error)
   if (sqliteError) {
     return {
@@ -159,6 +161,14 @@ export function serializeError(error: unknown): SerializedError {
       serialized.processExitSignal = e.processExitSignal
     }
 
+    if (
+      attachedProviderId &&
+      serialized.providerId === undefined &&
+      serialized.errorSource !== 'local' &&
+      serialized.i18nKey === undefined
+    ) {
+      serialized.providerId = attachedProviderId
+    }
     return serialized
   }
   const safeMessage = getSafeProviderErrorMessage({ data: error })
@@ -167,6 +177,7 @@ export function serializeError(error: unknown): SerializedError {
   let providerErrorCodeCategory: ErrorCategory | undefined
   if (typeof error === 'object' && error !== null && !Array.isArray(error)) {
     const record = error as Record<string, unknown>
+    if (record.errorSource !== 'local' && attachedProviderId) ownership.providerId = attachedProviderId
     if (record.errorSource !== 'local' && typeof record.message === 'string') {
       statusCode =
         readHttpStatus(record.statusCode, 100) ?? readHttpStatus(record.status, 100) ?? readHttpStatus(record.code, 400)

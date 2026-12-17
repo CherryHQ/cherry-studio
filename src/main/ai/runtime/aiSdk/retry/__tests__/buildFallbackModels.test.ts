@@ -151,6 +151,7 @@ describe('buildFallbackModels', () => {
 
     const buildOptions = buildAgentParams.mock.calls[0][0]
     expect(buildOptions.getRepairUsagePlugins()).toEqual([usagePlugin])
+    expect(fallback).toMatchObject({ providerId: 'anthropic', modelId: 'claude-x' })
     expect(fallback?.model).toMatchObject({ modelId: 'claude-x' })
     expect(fallback?.repairToolCall).toBe(repairToolCall)
   })

@@ -1771,31 +1771,91 @@ required service tier.`
     expect(screen.getByText(/this model cannot preserve/)).toBeVisible()
   })
 
-  it('explains server tool configuration, keeps the rejection and opens provider settings', async () => {
+  it.each([
+    ['primary', {}, 'custom'],
+    ['fallback', { providerId: 'backup' }, 'backup'],
+    ['persisted fallback', { executionFailure: { failure: { context: { providerId: 'backup' } } } }, 'backup']
+  ] as const)(
+    'explains server tool configuration and opens the %s provider settings',
+    async (_, attribution, target) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations = new Map(Object.entries(enUS))
+      const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+      const error = serializeError(
+        new APICallError({
+          message: detail,
+          statusCode: 400,
+          url: 'https://local.test/v1/chat/completions',
+          requestBodyValues: {},
+          responseBody: JSON.stringify({ error: { message: detail } })
+        })
+      )
+      render(
+        <ErrorBlock
+          partId="part-1"
+          error={{ ...error, ...attribution }}
+          message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+        />
+      )
+      expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(`/settings/provider?id=${target}`)
+    }
+  )
+
+  it('uses the persisted provider for both the API key link and settings action', async () => {
+    const navigateToRoute = vi.fn()
     const navigateErrorTarget = vi.fn()
-    mocks.actions = { navigateErrorTarget }
-    mocks.translations = new Map(Object.entries(enUS))
-    const detail = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
-    const error = serializeError(
-      new APICallError({
-        message: detail,
-        statusCode: 400,
-        url: 'https://local.test/v1/chat/completions',
-        requestBodyValues: {},
-        responseBody: JSON.stringify({ error: { message: detail } })
-      })
-    )
+    mocks.actions = { navigateToRoute, navigateErrorTarget }
+    mocks.i18nKeys.add('error.chat.no_api_key')
+    mocks.translations.set('error.chat.no_api_key', enUS['error.chat.no_api_key'])
     render(
       <ErrorBlock
         partId="part-1"
-        error={error}
-        message={{ ...message, model: { id: 'custom::model', name: 'Model', provider: 'custom' } }}
+        message={message}
+        error={{
+          name: 'Error',
+          stack: null,
+          message: 'Invalid API key',
+          statusCode: 401,
+          i18nKey: 'chat.no_api_key',
+          executionFailure: { failure: { context: { providerId: 'backup' } } }
+        }}
       />
     )
-    expect(screen.getByText(/turn off “Tool”/i)).toBeVisible()
-    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'backup' }))
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/provider', query: { id: 'backup' } })
+    await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+    expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=backup')
+  })
+
+  it.each([
+    ['network', '/settings/general'],
+    ['proxy', '/settings/general'],
+    ['region', '/settings/general'],
+    ['mcp', '/app/marketplace/mcp'],
+    ['knowledge', '/app/knowledge'],
+    ['content', null],
+    ['unknown', null]
+  ] as const)('preserves %s recovery on fallback failures', async (providerErrorCategory, target) => {
+    const navigateErrorTarget = vi.fn()
+    mocks.actions = { navigateErrorTarget }
+    render(
+      <ErrorBlock
+        partId="part-1"
+        message={message}
+        error={{ ...unknownError, providerErrorCategory, providerId: 'backup' }}
+      />
+    )
+    if (!target) {
+      expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
+      return
+    }
     await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=custom')
+    expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith(target)
   })
 
   it('explains a disabled Chat Completions endpoint and opens the rejected model provider settings', async () => {

@@ -10,6 +10,8 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
+import { getTerminalModelError } from '../../../../utils/retryError'
+import { serializeError } from '../../../../utils/serializeError'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
 import { providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
 import { applyChatTokenFieldRetry, observeChatBudgetPlugin } from '../chatTokenFieldRetry'
@@ -90,6 +92,37 @@ function budgetError(message: string, body: unknown, statusCode = 400, responseB
   return new APICallError({ message, url: 'https://api.test/v1', requestBodyValues: body, statusCode, responseBody })
 }
 
+function signedContinuation(origin: string): LanguageModelV3CallOptions {
+  return {
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: 'Look up cedar' }] },
+      {
+        role: 'assistant',
+        content: [
+          {
+            type: 'tool-call',
+            toolCallId: 'lookup-1',
+            toolName: 'lookup',
+            input: {},
+            providerOptions: { cherry: { replayRouteId: origin }, google: { thoughtSignature: 'tool-signature' } }
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        content: [
+          {
+            type: 'tool-result',
+            toolCallId: 'lookup-1',
+            toolName: 'lookup',
+            output: { type: 'text', value: 'Cedar' }
+          }
+        ]
+      }
+    ]
+  }
+}
+
 describe('createRetryableWrap', () => {
   const toolChoiceMessage = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
   const toolRequest: LanguageModelV3CallOptions = {
@@ -103,33 +136,42 @@ describe('createRetryableWrap', () => {
     requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
   })
 
-  it('preserves an explicit auto choice injected by the fallback fetch', async () => {
-    const bodies: Record<string, unknown>[] = []
-    const provider = createOpenAICompatible({
-      name: 'local',
-      baseURL: 'https://local.test/v1',
-      fetch: createCustomParamsFetch(
-        async (_url, init) => {
-          bodies.push(JSON.parse(String(init?.body)))
-          return Response.json({ error: { message: toolChoiceMessage } }, { status: 400 })
-        },
-        { tool_choice: 'auto' },
-        true
-      )
-    })
-    const wrap = createRetryableWrap({
-      fallbacks: [async () => ({ model: provider.chatModel('local'), repairUnsupportedAutoToolChoice: false })],
-      retryPolicy: policy(),
-      requestRepairRetries: 3,
-      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
-    })!
-    const model = wrap(makeFakeLanguageModel('primary', vi.fn().mockRejectedValue(makeApiError(500))))
-    await expect(model.doGenerate(toolRequest)).rejects.toMatchObject({
-      lastError: { statusCode: 400, message: toolChoiceMessage }
-    })
-    expect(bodies).toHaveLength(1)
-    expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
-  })
+  it.each(['doGenerate', 'doStream'] as const)(
+    'attributes an explicit auto choice rejection to the fallback in %s',
+    async (operation) => {
+      const bodies: Record<string, unknown>[] = []
+      const provider = createOpenAICompatible({
+        name: 'local',
+        baseURL: 'https://local.test/v1',
+        fetch: createCustomParamsFetch(
+          async (_url, init) => {
+            bodies.push(JSON.parse(String(init?.body)))
+            return Response.json({ error: { message: toolChoiceMessage } }, { status: 400 })
+          },
+          { tool_choice: 'auto' },
+          true
+        )
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [
+          async () => ({
+            model: provider.chatModel('local'),
+            providerId: 'backup',
+            repairUnsupportedAutoToolChoice: false
+          })
+        ],
+        retryPolicy: policy(),
+        requestRepairRetries: 3,
+        primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+      })!
+      const fail = vi.fn().mockRejectedValue(makeApiError(400))
+      const model = wrap(makeFakeLanguageModel('primary', fail, fail))
+      const error = await Promise.resolve(model[operation](toolRequest)).catch(getTerminalModelError)
+      expect(serializeError(error)).toMatchObject({ statusCode: 400, message: toolChoiceMessage, providerId: 'backup' })
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
+    }
+  )
 
   it.each(['ineligible primary', 'repaired primary', 'replacement key'])(
     'allows one tool repair after switching from %s',
@@ -228,6 +270,83 @@ describe('createRetryableWrap', () => {
     expect(events).toEqual(['retrying'])
     await reader.cancel()
     expect(events).toEqual(['retrying', 'settled'])
+  })
+
+  it('attributes frozen stream errors without trusting provider IDs in remote payloads', async () => {
+    const error = Object.freeze({ message: 'Invalid parameter', status: 400 })
+    const backup = makeFakeLanguageModel(
+      'local',
+      vi.fn(),
+      vi.fn().mockResolvedValue(
+        streamResult([
+          { type: 'text-delta', id: '1', delta: 'partial' },
+          { type: 'error', error }
+        ])
+      )
+    )
+    const wrap = createRetryableWrap({
+      fallbacks: [async () => ({ model: backup, providerId: 'backup' })],
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn(), vi.fn().mockRejectedValue(makeApiError(400))))
+    const { stream } = await model.doStream({ prompt: [] })
+    const parts = await collectStream(stream)
+    expect(serializeError((parts.at(-1) as { error: unknown }).error)).toMatchObject({
+      statusCode: 400,
+      providerId: 'backup'
+    })
+    expect(serializeError({ ...error, providerId: 'spoof' })).not.toHaveProperty('providerId')
+  })
+
+  it('attributes a rejected stream read to the pinned fallback', async () => {
+    const failure = Object.freeze(new Error('Connection interrupted'))
+    const backup = makeFakeLanguageModel(
+      'local',
+      vi.fn(),
+      vi.fn().mockResolvedValue({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.error(failure)
+          }
+        })
+      })
+    )
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary',
+      fallbacks: [async () => ({ model: backup, providerId: 'backup', replayRouteId: 'original' })],
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn()))
+    const { stream } = await model.doStream(signedContinuation('original'))
+    await expect(collectStream(stream)).rejects.toBe(failure)
+    expect(serializeError(failure)).toMatchObject({ message: 'Connection interrupted', providerId: 'backup' })
+  })
+
+  it('propagates cancellation to the pinned fallback stream', async () => {
+    const cancel = vi.fn()
+    const backup = makeFakeLanguageModel(
+      'local',
+      vi.fn(),
+      vi.fn().mockResolvedValue({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'text-delta', id: '1', delta: 'partial' })
+          },
+          cancel
+        })
+      })
+    )
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'primary',
+      fallbacks: [async () => ({ model: backup, providerId: 'backup', replayRouteId: 'original' })],
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn(), vi.fn().mockRejectedValue(makeApiError(400))))
+    const { stream } = await model.doStream(signedContinuation('original'))
+    const reader = stream.getReader()
+    expect(await reader.read()).toMatchObject({ value: { delta: 'partial' } })
+    await reader.cancel()
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
   })
 
   it('only activates a fallback when the selected model is dispatched', async () => {
@@ -597,34 +716,7 @@ describe('createRetryableWrap', () => {
       ]
     })!
     const wrapped = wrap(makeFakeLanguageModel('primary', record('primary')))
-    const params: LanguageModelV3CallOptions = {
-      prompt: [
-        { role: 'user', content: [{ type: 'text', text: 'Look up cedar' }] },
-        {
-          role: 'assistant',
-          content: [
-            {
-              type: 'tool-call',
-              toolCallId: 'lookup-1',
-              toolName: 'lookup',
-              input: {},
-              providerOptions: { cherry: { replayRouteId: origin }, google: { thoughtSignature: 'tool-signature' } }
-            }
-          ]
-        },
-        {
-          role: 'tool',
-          content: [
-            {
-              type: 'tool-result',
-              toolCallId: 'lookup-1',
-              toolName: 'lookup',
-              output: { type: 'text', value: 'Cedar' }
-            }
-          ]
-        }
-      ]
-    }
+    const params = signedContinuation(origin)
     if (origin === 'missing') {
       await expect(wrapped.doGenerate(params)).rejects.toThrow('tool results were retained')
       expect(calls).toEqual([])
@@ -847,6 +939,25 @@ describe('createRetryableWrap', () => {
     await wrapped.doGenerate({ prompt: [] })
 
     expect(activations).toEqual(['primary', 'fallback', 'primary'])
+  })
+
+  it('restores primary attribution before reusing a key pool failure on the next step', async () => {
+    const denied = vi.fn().mockRejectedValue(makeApiError(401))
+    const backup = makeFakeLanguageModel('local', vi.fn().mockResolvedValue(okResult))
+    const activations: string[] = []
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [async () => ({ model: makeFakeLanguageModel('primary', denied), providerId: 'primary' })],
+      fallbacks: [async () => ({ model: backup, providerId: 'backup' })],
+      onPrimaryActivated: () => activations.push('primary'),
+      onFallbackActivated: ({ providerId }) => activations.push(providerId!),
+      retryPolicy: policy()
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', denied))
+    await model.doGenerate({ prompt: [] })
+    expect(activations.at(-1)).toBe('backup')
+    activations.length = 0
+    await model.doGenerate({ prompt: [] })
+    expect(activations).toEqual(['primary', 'backup'])
   })
 
   it('resolves fallbacks lazily — never invoked on the happy path', async () => {

@@ -2548,6 +2548,8 @@ export class AiStreamManager extends BaseService {
           ? errorFromStreamChunk(result.streamErrorText)
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
+      if (typeof fromThrow.providerId === 'string' && !serialized.providerId)
+        serialized.providerId = fromThrow.providerId
       if (!abortShaped) serialized.streamStage = 'response-stream'
       await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
       return
