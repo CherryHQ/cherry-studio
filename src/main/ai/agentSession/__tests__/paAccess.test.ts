@@ -1,0 +1,397 @@
+import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import type { DbType } from '@data/db/types'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import type { AgentSessionDeliveryEnvelope } from '@shared/ai/agentSessionDelivery'
+import { ErrorCode } from '@shared/data/api/errors'
+
+import { assertCoordinatorReceipt, assertSessionAccess, createTrustedTurn, readCoordinatorFacts } from '../paAccess'
+
+const requestId = 'worker-request'
+const sourceId = 'worker-answer'
+const callPermission = { getMode: () => 'default' }
+
+describe('PA Main access', () => {
+  const dbh = setupTestDatabase()
+  let db: DbType
+  let activeTurn: { sessionId: string; contextId: string; turnRef: string; headless: boolean } | undefined
+  beforeEach(() => {
+    db = dbh.db
+    activeTurn = undefined
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      inspect(sessionId: string) {
+        if (activeTurn?.sessionId === sessionId) return { status: 'active', assistantMessageId: activeTurn.turnRef }
+        return undefined
+      },
+      getInteractionState(sessionId: string, contextId: string) {
+        return {
+          currentTurn:
+            activeTurn?.sessionId === sessionId && activeTurn.contextId === contextId
+              ? activeTurn.headless
+                ? 'headless'
+                : 'interactive'
+              : 'none'
+        }
+      }
+    })
+  })
+  afterEach(() => MockApplicationUtils.resetServices())
+
+  function seedRequest() {
+    const binding = personalAssistantService.ensureGlobal()
+    db.insert(agentTable)
+      .values({ id: 'worker-agent', type: 'pi-durable', name: 'Worker Agent', instructions: '', orderKey: 'a1' })
+      .run()
+    const worker = agentSessionService.create({
+      agentId: 'worker-agent',
+      name: 'Worker',
+      workspace: { type: 'system' }
+    })
+    db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, worker.id)).run()
+    const anchor = 'dispatch-anchor'
+    insertAgentSessionMessages(db, {
+      id: anchor,
+      sessionId: binding.mainSessionId,
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Work source' }] }
+    })
+    const envelope: AgentSessionDeliveryEnvelope = {
+      version: 1,
+      sender: { sessionId: binding.mainSessionId, agentId: binding.agentId },
+      receiver: { sessionId: worker.id, agentId: 'worker-agent' },
+      replyPolicy: 'completion',
+      sourceMessageId: null,
+      outcome: null,
+      error: null,
+      statusAt: new Date(0).toISOString()
+    }
+    insertAgentSessionMessages(db, {
+      id: requestId,
+      sessionId: worker.id,
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'private work' }], deliveryReplyAnchor: anchor },
+      delivery: envelope,
+      deliveryStatus: 'accepted',
+      deliverySenderSessionId: binding.mainSessionId
+    })
+    return { binding, worker, envelope }
+  }
+
+  function completeRequest(outcome: 'success' | 'failed' | 'interrupted' = 'success') {
+    const fixture = seedRequest()
+    const { worker } = fixture
+    insertAgentSessionMessages(db, {
+      sessionId: worker.id,
+      id: sourceId,
+      parentId: requestId,
+      role: 'assistant',
+      status: outcome === 'success' ? 'success' : outcome === 'failed' ? 'error' : 'paused',
+      data: { parts: [{ type: 'text', text: 'private result body' }] }
+    })
+    agentSessionMessageService.linkReply(worker.id, [requestId], sourceId)
+    db.transaction((tx) => agentSessionMessageService.claimSessionDeliveryTx(tx, worker.id, requestId, sourceId))
+    const receipt = agentSessionMessageService.finalizeSessionDelivery({
+      requestSessionId: worker.id,
+      requestMessageId: requestId,
+      assistantMessageId: sourceId,
+      outcome
+    })!
+    return { ...fixture, receipt }
+  }
+
+  function setEnvelope(id: string, change: Partial<AgentSessionDeliveryEnvelope>) {
+    const message = db
+      .select({ envelope: agentSessionMessageTable.delivery })
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, id))
+      .get()!
+    db.update(agentSessionMessageTable)
+      .set({ delivery: { ...message.envelope!, ...change } })
+      .where(eq(agentSessionMessageTable.id, id))
+      .run()
+  }
+
+  function expectRejected(sessionId: string, inputId: string) {
+    expect(readCoordinatorFacts(sessionId, inputId)).toEqual([])
+    expect(() => assertCoordinatorReceipt(sessionId, inputId)).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+  }
+
+  it.each([
+    ['success', 'completed'],
+    ['failed', 'failed'],
+    ['interrupted', 'cancelled']
+  ] as const)('admits a committed %s worker result and extracts its original reference', (outcome, status) => {
+    const { binding, worker, receipt } = completeRequest(outcome)
+    expect(() => assertCoordinatorReceipt(binding.mainSessionId, receipt.id)).not.toThrow()
+    expect(readCoordinatorFacts(binding.mainSessionId, receipt.id)).toEqual([
+      { kind: 'result', ref: requestId, status }
+    ])
+    expectRejected(worker.id, receipt.id)
+    expectRejected(binding.mainSessionId, requestId)
+  })
+
+  it('admits a failure produced before the worker starts a reply', () => {
+    const { binding, worker } = seedRequest()
+    const receipt = agentSessionMessageService.failSessionDelivery(
+      agentSessionMessageService.getSessionMessage(worker.id, requestId),
+      { code: 'TARGET_UNAVAILABLE', message: 'Worker could not start' }
+    )!
+    expect(() => assertCoordinatorReceipt(binding.mainSessionId, receipt.id)).not.toThrow()
+    expect(readCoordinatorFacts(binding.mainSessionId, receipt.id)).toEqual([
+      { kind: 'result', ref: requestId, status: 'failed' }
+    ])
+  })
+
+  it.each([
+    'original still accepted',
+    'original unauthorized sender',
+    'original receiver mismatch',
+    'original requests no completion',
+    'completion claims event permissions',
+    'original has a forged event source',
+    'outcome disagrees with original',
+    'linked worker reply is unfinished',
+    'linked worker reply belongs to a different turn',
+    'receipt has no original request reference',
+    'receipt is on a branch unrelated to dispatch',
+    'worker is archived',
+    'worker agent was deleted',
+    'worker is an ordinary session'
+  ] as const)('rejects a purported completion when %s', (fault) => {
+    const { binding, worker, receipt, envelope } = completeRequest()
+    switch (fault) {
+      case 'original still accepted':
+        db.update(agentSessionMessageTable)
+          .set({ deliveryStatus: 'accepted' })
+          .where(eq(agentSessionMessageTable.id, requestId))
+          .run()
+        break
+      case 'original unauthorized sender':
+        setEnvelope(requestId, { sender: { ...envelope.sender, sessionId: worker.id } })
+        db.update(agentSessionMessageTable)
+          .set({ deliverySenderSessionId: worker.id })
+          .where(eq(agentSessionMessageTable.id, requestId))
+          .run()
+        break
+      case 'original receiver mismatch':
+        setEnvelope(requestId, { receiver: { ...envelope.receiver, agentId: 'other-agent' } })
+        break
+      case 'original requests no completion':
+        setEnvelope(requestId, { replyPolicy: 'none' })
+        break
+      case 'completion claims event permissions':
+        setEnvelope(receipt.id, { autoApproveHeadlessTools: true, wakeupKind: 'mcp-events' })
+        break
+      case 'original has a forged event source':
+        setEnvelope(requestId, { wakeupKind: 'mcp-events' })
+        break
+      case 'outcome disagrees with original':
+        setEnvelope(receipt.id, { outcome: 'failed' })
+        break
+      case 'linked worker reply is unfinished':
+        db.update(agentSessionMessageTable)
+          .set({ status: 'pending' })
+          .where(eq(agentSessionMessageTable.id, sourceId))
+          .run()
+        break
+      case 'linked worker reply belongs to a different turn':
+        insertAgentSessionMessages(db, {
+          id: 'other-reply',
+          sessionId: worker.id,
+          role: 'assistant',
+          status: 'success',
+          data: { parts: [{ type: 'text', text: 'Unrelated worker result' }] }
+        })
+        setEnvelope(receipt.id, { sourceMessageId: 'other-reply' })
+        break
+      case 'receipt has no original request reference':
+        db.update(agentSessionMessageTable)
+          .set({ deliveryInReplyTo: null })
+          .where(eq(agentSessionMessageTable.id, receipt.id))
+          .run()
+        break
+      case 'receipt is on a branch unrelated to dispatch':
+        db.update(agentSessionMessageTable)
+          .set({ parentId: seedSessionRoot(db, binding.mainSessionId) })
+          .where(eq(agentSessionMessageTable.id, receipt.id))
+          .run()
+        break
+      case 'worker is archived':
+        db.update(agentSessionTable).set({ deletedAt: 1 }).where(eq(agentSessionTable.id, worker.id)).run()
+        break
+      case 'worker agent was deleted':
+        db.update(agentTable).set({ deletedAt: 1 }).where(eq(agentTable.id, envelope.receiver.agentId)).run()
+        break
+      case 'worker is an ordinary session':
+        db.update(agentSessionTable).set({ purpose: 'ordinary' }).where(eq(agentSessionTable.id, worker.id)).run()
+        break
+    }
+    expectRejected(binding.mainSessionId, receipt.id)
+  })
+
+  it('reads a claimed receipt for the prompt and refuses to claim it again in the write transaction', () => {
+    const { binding, receipt } = completeRequest()
+    const { mainSessionId } = binding
+    insertAgentSessionMessages(db, {
+      sessionId: mainSessionId,
+      id: 'main-reply',
+      parentId: receipt.id,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] }
+    })
+    agentSessionMessageService.linkReply(mainSessionId, [receipt.id], 'main-reply')
+    db.transaction((tx) => {
+      assertCoordinatorReceipt(mainSessionId, receipt.id, tx)
+      agentSessionMessageService.claimSessionDeliveryTx(tx, mainSessionId, receipt.id, 'main-reply')
+      expect(() => assertCoordinatorReceipt(mainSessionId, receipt.id, tx)).toThrow(
+        expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+      )
+    })
+    expect(readCoordinatorFacts(mainSessionId, receipt.id)).toEqual([
+      { kind: 'result', ref: requestId, status: 'completed' }
+    ])
+    expect(() => assertCoordinatorReceipt(mainSessionId, receipt.id)).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+  })
+
+  it('keeps the original worker outcome when the coordinator successfully consumes its historical result', () => {
+    const { binding, receipt, worker } = completeRequest('failed')
+    const { mainSessionId } = binding
+    insertAgentSessionMessages(db, {
+      sessionId: mainSessionId,
+      id: 'main-reply',
+      parentId: receipt.id,
+      role: 'assistant',
+      status: 'success',
+      data: { parts: [] }
+    })
+    agentSessionMessageService.linkReply(mainSessionId, [receipt.id], 'main-reply')
+    db.transaction((tx) =>
+      agentSessionMessageService.claimSessionDeliveryTx(tx, mainSessionId, receipt.id, 'main-reply')
+    )
+    agentSessionMessageService.finalizeSessionDelivery({
+      requestSessionId: mainSessionId,
+      requestMessageId: receipt.id,
+      assistantMessageId: 'main-reply',
+      outcome: 'success'
+    })
+    expect(readCoordinatorFacts(mainSessionId, receipt.id)).toEqual([
+      { kind: 'result', ref: requestId, status: 'failed' }
+    ])
+    expect(() => assertCoordinatorReceipt(mainSessionId, receipt.id)).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+    db.update(agentSessionTable).set({ deletedAt: 1 }).where(eq(agentSessionTable.id, worker.id)).run()
+    expect(readCoordinatorFacts(mainSessionId, receipt.id)).toEqual([])
+  })
+
+  it('refuses a completion if the global binding was archived after initial validation', () => {
+    const { binding, receipt } = completeRequest()
+    expect(() => assertCoordinatorReceipt(binding.mainSessionId, receipt.id)).not.toThrow()
+    db.transaction((tx) => {
+      tx.update(agentSessionTable).set({ deletedAt: 1 }).where(eq(agentSessionTable.id, binding.mainSessionId)).run()
+      expect(() => assertCoordinatorReceipt(binding.mainSessionId, receipt.id, tx)).toThrow()
+    })
+    expect(readCoordinatorFacts(binding.mainSessionId, receipt.id)).toEqual([])
+  })
+
+  function seedNativeTurn(sessionId: string, agentId: string, sourceRef: string, headless: boolean) {
+    const contextId = 'pi-context'
+    const nativeRoot = '4123'
+    const turnRef = 'live-reply'
+    db.insert(agentDurableStoreTable).values({ id: 'native-store', fileName: 'fixture.sqlite', state: 'bound' }).run()
+    db.insert(agentSessionContextTable)
+      .values({
+        id: contextId,
+        sessionId,
+        runtimeKind: 'pi-durable',
+        status: 'active',
+        nativeThreadId: nativeRoot,
+        durableStoreId: 'native-store'
+      })
+      .run()
+    insertAgentSessionMessages(db, {
+      sessionId,
+      id: turnRef,
+      parentId: sourceRef,
+      role: 'assistant',
+      status: 'pending',
+      data: { parts: [] }
+    })
+    db.update(agentSessionMessageTable)
+      .set({ contextId, inputContextId: contextId, replyId: turnRef })
+      .where(eq(agentSessionMessageTable.id, sourceRef))
+      .run()
+    activeTurn = { sessionId, contextId, turnRef, headless }
+    return { ...activeTurn, agentId, nativeRoot, sourceRef, permission: callPermission }
+  }
+
+  it('binds foreground PA authority to the active native root, original input and live reply', () => {
+    const { binding } = seedRequest()
+    insertAgentSessionMessages(db, {
+      sessionId: binding.mainSessionId,
+      id: 'user-input',
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'User request' }] }
+    })
+    const live = seedNativeTurn(binding.mainSessionId, binding.agentId, 'user-input', false)
+    expect(createTrustedTurn(live)?.permission).toBe(callPermission)
+    expect(createTrustedTurn({ ...live, nativeRoot: 'other-native-thread' })).toBeUndefined()
+    expect(createTrustedTurn({ ...live, contextId: 'other-product-context' })).toBeUndefined()
+    expect(createTrustedTurn({ ...live, sourceRef: requestId })).toBeUndefined()
+    expect(createTrustedTurn({ ...live, headless: true })).toBeUndefined()
+    activeTurn = undefined
+    expect(createTrustedTurn(live)).toBeUndefined()
+
+    activeTurn = live
+    db.update(agentSessionMessageTable)
+      .set({ status: 'success' })
+      .where(eq(agentSessionMessageTable.id, live.turnRef))
+      .run()
+    expect(createTrustedTurn(live)).toBeUndefined()
+  })
+
+  it('keeps worker delivery access and binds an in-flight worker turn only to its claimed request', () => {
+    const { worker } = seedRequest()
+    const access = { kind: 'authorized-delivery', deliveryId: requestId } as const
+    const live = seedNativeTurn(worker.id, 'worker-agent', requestId, true)
+    expect(() => assertSessionAccess(worker.id, access)).not.toThrow()
+    expect(createTrustedTurn(live)).toBeUndefined()
+    db.transaction((tx) => agentSessionMessageService.claimSessionDeliveryTx(tx, worker.id, requestId, live.turnRef))
+    expect(() => assertSessionAccess(worker.id, { ...access, turnRef: live.turnRef })).not.toThrow()
+    expect(createTrustedTurn(live)?.permission).toBe(callPermission)
+    expect(createTrustedTurn({ ...live, headless: false })).toBeUndefined()
+    setEnvelope(requestId, { wakeupKind: 'mcp-events', autoApproveHeadlessTools: true })
+    expect(createTrustedTurn(live)).toBeUndefined()
+  })
+
+  it('binds headless PA authority to the current coordinator turn consuming a validated receipt', () => {
+    const { binding, worker, receipt } = completeRequest()
+    const live = seedNativeTurn(binding.mainSessionId, binding.agentId, receipt.id, true)
+    expect(createTrustedTurn(live)).toBeUndefined()
+    db.transaction((tx) =>
+      agentSessionMessageService.claimSessionDeliveryTx(tx, binding.mainSessionId, receipt.id, live.turnRef)
+    )
+    expect(createTrustedTurn(live)?.permission).toBe(callPermission)
+    expect(createTrustedTurn({ ...live, headless: false })).toBeUndefined()
+    db.update(agentSessionTable).set({ deletedAt: 1 }).where(eq(agentSessionTable.id, worker.id)).run()
+    expect(createTrustedTurn(live)).toBeUndefined()
+  })
+})

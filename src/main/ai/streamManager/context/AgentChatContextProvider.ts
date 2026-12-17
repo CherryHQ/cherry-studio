@@ -21,7 +21,9 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { assertSessionAccess } from '@main/ai/agentSession/paAccess'
+import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
+import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
+import { assertCoordinatorReceipt, assertSessionAccess } from '@main/ai/agentSession/paAccess'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import { reserveClaudeBranchTx } from '@main/ai/runtime/claudeCode'
 import { reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
@@ -63,6 +65,8 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
 }
 
 export type ValidatedAgentDispatch = {
+  coordinatorInput?: CoordinatorAdmission
+  coordinatorReceipt?: true
   sessionId: string
   topicId: string
   agentId: string
@@ -101,6 +105,7 @@ export type PersistedAgentDispatch = {
 }
 
 export interface AgentSessionTurnAuthority {
+  coordinatorInput?: CoordinatorAdmission
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
@@ -126,12 +131,24 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const sessionId = extractAgentSessionId(req.topicId)
+    const { coordinatorInput } = authority
+    let coordinatorReceipt = false
     let session
     try {
-      if (req.agentDeliveryMessage && personalAssistantService.getPurpose(sessionId) !== 'ordinary') {
-        assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: req.agentDeliveryMessage.id })
+      if (coordinatorInput) {
+        if (req.trigger !== 'submit-message' || req.agentDeliveryMessage || req.headless || req.resendUnsentMessageId)
+          throw DataApiErrorFactory.notFound('Session', sessionId)
+        coordinatorService.assertInput(sessionId, coordinatorInput)
+      } else if (req.agentDeliveryMessage) {
+        const purpose = personalAssistantService.getPurpose(sessionId)
+        if (purpose === 'coordinator') {
+          assertCoordinatorReceipt(sessionId, req.agentDeliveryMessage.id)
+          coordinatorReceipt = true
+        } else if (purpose !== 'ordinary') {
+          assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: req.agentDeliveryMessage.id })
+        }
       }
-      session = agentSessionService.getById(sessionId, { ordinaryOnly: !req.agentDeliveryMessage })
+      session = agentSessionService.getById(sessionId, { ordinaryOnly: !req.agentDeliveryMessage && !coordinatorInput })
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Target Session is unavailable: ${sessionId}`)
@@ -151,7 +168,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Agent not found for Session ${sessionId}`)
     }
 
-    const isHeadless = req.headless === true
+    const isHeadless = coordinatorReceipt || req.headless === true
     const deliveryMessage = req.agentDeliveryMessage
     if (
       deliveryMessage &&
@@ -172,15 +189,17 @@ export class AgentChatContextProvider implements ChatContextProvider {
       )
     }
     const deliveryModeOverride = deliveryMessage?.delivery?.permissionModeOverride
-    const permissionModeOverride = isHeadless
-      ? (authority.permissionModeOverride ??
-        (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
-          ? deliveryModeOverride
-          : undefined))
-      : undefined
+    const permissionModeOverride =
+      isHeadless && !coordinatorReceipt
+        ? (authority.permissionModeOverride ??
+          (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
+            ? deliveryModeOverride
+            : undefined))
+        : undefined
 
     const autoApproveHeadlessTools =
       isHeadless &&
+      !coordinatorReceipt &&
       (authority.autoApproveHeadlessTools === true ||
         (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
     const readonlyEventTurn =
@@ -263,9 +282,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
       ...(autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
       ...(readonlyEventTurn ? { readonlyEventTurn: true } : {}),
       ...(permissionModeOverride ? { permissionModeOverride } : {}),
-      ...(authority.trustedNotifyChannels !== undefined
-        ? { trustedNotifyChannels: authority.trustedNotifyChannels }
-        : {}),
+      ...(coordinatorInput ? { coordinatorInput } : {}),
+      ...(coordinatorReceipt
+        ? { coordinatorReceipt: true, trustedNotifyChannels: [] }
+        : authority.trustedNotifyChannels !== undefined
+          ? { trustedNotifyChannels: authority.trustedNotifyChannels }
+          : {}),
       ...(authority.wakeupKind ? { wakeupKind: authority.wakeupKind } : {}),
       messageSnapshot: {
         id: agent.id,
@@ -283,11 +305,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: deliveryMessage?.id ?? uuidv7(),
+      userMessageId: coordinatorInput?.ref ?? deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
-      shouldAutoNameInitialTurn
+      shouldAutoNameInitialTurn: !coordinatorInput && !coordinatorReceipt && shouldAutoNameInitialTurn
     }
   }
 
@@ -298,7 +320,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
     intent: 'append' | 'edit' = 'append',
     contextId?: string
   ): PersistedAgentDispatch {
+    if (validated.coordinatorInput)
+      coordinatorService.assertInputTx(tx, validated.sessionId, validated.coordinatorInput)
+    if (validated.coordinatorReceipt) assertCoordinatorReceipt(validated.sessionId, validated.userMessageId, tx)
     if (intent === 'append') this.assertAppendable(validated, tx)
+    if (validated.coordinatorInput?.recover)
+      agentSessionMessageService.prepareCoordinatorReplayTx(tx, validated.sessionId, validated.userMessageId)
     const assistantMessageId = uuidv7()
     const savedMessages = agentSessionMessageService.saveMessagesTx(
       tx,
@@ -328,6 +355,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
       },
       expectedAgent
     )
+    if (validated.coordinatorInput?.recover)
+      agentSessionMessageService.claimCoordinatorInputTx(
+        tx,
+        validated.sessionId,
+        validated.userMessageId,
+        assistantMessageId
+      )
     if (validated.resendUnsent)
       agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, validated.resendUnsent)
     return {
@@ -510,6 +544,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
 
+    const input = validated.coordinatorInput
+    if (input) {
+      coordinatorService.assertInput(validated.sessionId, input)
+      if (application.get('AiStreamManager').isWriteQuiesced)
+        throw DataApiErrorFactory.resourceLocked('Session', validated.sessionId, 'paused writes')
+    }
     // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
     // are gated by AgentSessionDeliveryService and never enter this branch.
     if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
@@ -523,6 +563,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
         ...(stageFollowup && { stageFollowup: true }),
+        ...(input && {
+          coordinatorInput: {
+            followUp,
+            reasoningEffort: validated.reasoningEffort,
+            serviceTier: validated.serviceTier,
+            fastMode: validated.fastMode
+          }
+        }),
         message: {
           id: validated.userMessageId,
           role: 'user',
@@ -540,7 +588,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
         : agentSessionMessageService.saveMessage(params, { publishDataChange: true })
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
+      if (input) publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: savedUserMessage.id })
       application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
+        ...(input && { coordinatorInput: true }),
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
         ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
@@ -568,6 +618,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       return reserved
     })
     this.notifyReservedMessages(persisted)
+    if (input && !input.recover)
+      publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: validated.userMessageId })
     return this.activateDispatch(persisted, subscriber)
   }
 

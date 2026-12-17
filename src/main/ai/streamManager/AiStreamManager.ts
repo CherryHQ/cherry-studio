@@ -59,6 +59,8 @@ import type { SerializedError } from '@shared/types/error'
 import { KeyedMutex } from '@shared/utils/async'
 import { extractProviderRequestStatus } from '@shared/utils/errorCategory'
 
+import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
+import type { CoordinatorAdmission } from '../agentSession/CoordinatorService'
 import type { AiRequestOptions, AsInProcess } from '../AiService'
 import {
   applyTurnOutputAttributes,
@@ -593,7 +595,11 @@ export class AiStreamManager extends BaseService {
    * entry points, a concurrent open and approval-continue on the same topic could
    * both see "no live stream" and orphan a row.
    */
-  async dispatch(subscriber: StreamListener, req: MainDispatchRequest): Promise<AiStreamOpenResponse> {
+  async dispatch(
+    subscriber: StreamListener,
+    req: MainDispatchRequest,
+    coordinatorInput?: CoordinatorAdmission
+  ): Promise<AiStreamOpenResponse> {
     // Gate on the boot reconcile so a placeholder written here is never clobbered by it.
     // No-op after boot (resolved promise); the only caller it can actually block is a
     // stream opened in the boot window before reconcile finished.
@@ -615,7 +621,7 @@ export class AiStreamManager extends BaseService {
           reason: 'paused' as const
         }
       }
-      const admission = dispatchStreamRequest(this, subscriber, req)
+      const admission = dispatchStreamRequest(this, subscriber, req, coordinatorInput)
       this.inFlightDispatches.set(admission, req.topicId)
       try {
         return await admission
@@ -671,6 +677,7 @@ export class AiStreamManager extends BaseService {
         // Shutdown wins: onStop owns the teardown; a compensation kick would only race it.
         if (this.isShuttingDown) return
         this.runReleaseCompensation()
+        publishCoordinatorEvent({ kind: 'resumed' })
       }
     }
   }

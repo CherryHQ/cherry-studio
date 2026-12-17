@@ -1,0 +1,148 @@
+import { v7 as uuidv7 } from 'uuid'
+
+import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import type { StreamListener } from '@main/ai/streamManager'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import type { AiStreamOpenRequest } from '@shared/ai/transport'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import type { WindowId } from '@shared/ipc/types'
+
+import { publishCoordinatorEvent } from './coordinatorEvents'
+import { type Candidate, pickNext } from './coordinatorScheduler'
+
+type Input = Pick<
+  Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
+  'userMessageParts' | 'reasoningEffort' | 'fastMode' | 'serviceTier' | 'followUp'
+>
+export type CoordinatorAdmission = Readonly<
+  { sessionId: string; ref: string; readyAt: number } & ({ recover: false } | { recover: true; updatedAt: number })
+>
+
+// Only the relative deadlines matter. Scheduled inputs are not admitted in M1.
+const waitMs = { user_work: 5000, schedule: 30000 }
+
+/** Acquire once, from outside dispatch. Callers inside the topic lock only recheck eligibility. */
+export function withCoordinatorAdmission<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
+  const manager = application.get('AiStreamManager')
+  const topicId = buildAgentSessionTopicId(sessionId)
+  return manager.withDispatchLock(topicId, async () => {
+    await manager.whenTerminalDispatchSettled(topicId)
+    return operation()
+  })
+}
+
+class CoordinatorService {
+  // A waiting caller owns its request. Track only its place while the topic lock is contested.
+  private readonly waiting = new Set<CoordinatorAdmission>()
+
+  submit(input: Input, subscriber: StreamListener, interactionWindowId?: WindowId) {
+    const binding = pa.getGlobalBinding()
+    if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant', 'global')
+    const { mainSessionId } = binding
+    return this.dispatch(
+      { sessionId: mainSessionId, ref: uuidv7(), readyAt: Date.now(), recover: false },
+      input,
+      subscriber,
+      interactionWindowId
+    )
+  }
+
+  private async dispatch(
+    admission: CoordinatorAdmission,
+    input: Input,
+    subscriber: StreamListener,
+    interactionWindowId?: WindowId
+  ) {
+    this.waiting.add(admission)
+    const { sessionId } = admission
+    try {
+      const { userMessageParts, reasoningEffort, serviceTier, fastMode, followUp } = input
+      return await application.get('AiStreamManager').dispatch(
+        subscriber,
+        {
+          topicId: buildAgentSessionTopicId(sessionId),
+          trigger: 'submit-message',
+          userMessageParts,
+          reasoningEffort,
+          serviceTier,
+          fastMode,
+          followUp,
+          interactionWindowId
+        },
+        admission
+      )
+    } finally {
+      this.waiting.delete(admission)
+      if (!admission.recover) publishCoordinatorEvent({ kind: 'released', sessionId })
+    }
+  }
+
+  assertInput(sessionId: string, admission: CoordinatorAdmission) {
+    this.assertInputTx(application.get('DbService').getDb(), sessionId, admission)
+  }
+
+  assertInputTx(tx: DbOrTx, sessionId: string, admission: CoordinatorAdmission) {
+    const binding = pa.getGlobalBindingTx(tx)
+    if (!this.waiting.has(admission) || admission.sessionId !== sessionId || binding?.mainSessionId !== sessionId)
+      throw DataApiErrorFactory.notFound('Session', sessionId)
+    if (admission.recover) {
+      const pending = messages.getPendingCoordinatorInputTx(tx, sessionId)
+      if (pending?.id !== admission.ref || pending.updatedAt !== admission.updatedAt)
+        throw DataApiErrorFactory.resourceLocked('Message', admission.ref, 'a changed input')
+    }
+  }
+
+  /** No subscriber or window survives a restart. Reuse the original input and its unchanged branch. */
+  async recover(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+    const runtime = application.get('AgentSessionRuntimeService')
+    runtime.resumeCoordinatorInput(sessionId)
+    if (runtime.isSessionBusy(sessionId) || this.hasWaitingUser(sessionId)) return false
+    const pending = messages.getPendingCoordinatorInput(sessionId)
+    if (!pending) return false
+    const message = messages.getSessionMessage(sessionId, pending.id)
+    await this.dispatch(
+      { sessionId, ref: pending.id, readyAt: pending.createdAt, recover: true, updatedAt: pending.updatedAt },
+      {
+        ...pending.options,
+        userMessageParts: message.data.parts ?? []
+      },
+      subscriber
+    )
+    return true
+  }
+
+  hasWaitingUser(sessionId: string) {
+    return Array.from(this.waiting).some((item) => item.sessionId === sessionId)
+  }
+
+  /** The delivery owner calls this inside its existing lock, including after any awaited validation. */
+  allowsReceipt(receipt: AgentSessionMessageEntity, head: string): boolean {
+    const { sessionId } = receipt
+    const runtime = application.get('AgentSessionRuntimeService')
+    if (runtime.hasPendingCoordinatorInput(sessionId)) return false
+    const db = application.get('DbService').getDb()
+    if (getAgentSessionHead(db, sessionId) !== head || messages.branchTip(sessionId, receipt.id, db) !== head)
+      return false
+    const candidates: Candidate[] = [
+      { ref: receipt.id, source: 'user_work', readyAt: Date.parse(receipt.createdAt), order: 0 }
+    ]
+    const user =
+      Array.from(this.waiting).find((item) => item.sessionId === sessionId) ??
+      messages.getPendingCoordinatorInput(sessionId)
+    if (user)
+      candidates.push({
+        ref: 'ref' in user ? user.ref : user.id,
+        source: 'user',
+        readyAt: 'readyAt' in user ? user.readyAt : user.createdAt,
+        order: 1
+      })
+    return pickNext(candidates, waitMs)?.source === 'user_work'
+  }
+}
+
+export const coordinatorService = new CoordinatorService()

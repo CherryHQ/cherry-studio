@@ -24,9 +24,10 @@ import { buildAgentMcpServers, warmAgentMcpToolCatalogs } from '../agentMcpServe
 import { prepareAgentSessionWorkspaceDirectory } from '../agentSessionWorkspace'
 import { TerminalTools, terminalToolSchemas } from '../terminal/TerminalTools'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import { coordinatorReminderHooks } from './coordinatorReminderHooks'
 import { createDurableMcp } from './durableMcp'
 import { createDurableMediaExtension, resolvePiDurableMediaPolicy } from './durableMediaExtension'
-import { buildDurablePrompt } from './durablePrompt'
+import { buildDurablePrompt, isGlobalCoordinatorSession } from './durablePrompt'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
@@ -38,7 +39,7 @@ import { taskRunResultHooks } from './taskRunResultHooks'
 export async function prepareDurableDesktop(
   input: AgentRuntimeConnectInput,
   emit: (event: AgentRuntimeEvent) => void,
-  root?: { contextId: string; namespace: string }
+  root?: { contextId: string; namespace: string; getNativeRootThreadId?: () => string | undefined }
 ) {
   const namespace = root?.namespace
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
@@ -56,6 +57,10 @@ export async function prepareDurableDesktop(
     input.knowledgeBaseIds
   )
   const { session, agent } = snapshot
+  const getCoordinatorRootThreadId =
+    root?.getNativeRootThreadId && isGlobalCoordinatorSession(agent, session.id)
+      ? root.getNativeRootThreadId
+      : undefined
   const cwd = getSessionWorkingDirectory(session)
   await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
@@ -104,6 +109,7 @@ export async function prepareDurableDesktop(
   ])
   const prompt = await buildDurablePrompt(pi, {
     agent,
+    coordinatorRoot: Boolean(getCoordinatorRootThreadId),
     cwd,
     workspaceType: session.workspace?.type,
     agentDataPath,
@@ -237,7 +243,15 @@ export async function prepareDurableDesktop(
         }
       })
     )
-    registry.install(native.defineExtension({ name: desktopExtensionName, sections: prompt.sections }))
+    registry.install(
+      native.defineExtension({
+        name: desktopExtensionName,
+        sections: prompt.sections,
+        ...(getCoordinatorRootThreadId && {
+          hooks: [native.hook(native.GenerationTask, coordinatorReminderHooks(session.id, getCoordinatorRootThreadId))]
+        })
+      })
+    )
     registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     const taskResultExtensionName = 'cherry.task-result'
     if (snapshot.taskRunResult) {
@@ -277,6 +291,7 @@ export async function prepareDurableDesktop(
     // A child that inherits the parent's context answers its parent, not the task run.
     const inheritAgentConfig: AgentChange = {
       ...agentConfig,
+      instructions: prompt.inheritedInstructions,
       extensions: rootExtensions.filter((extension) => extension.name !== taskResultName)
     }
     const isGenUiTool = (name: string) => {
@@ -298,6 +313,7 @@ export async function prepareDurableDesktop(
       instructions: null
     }
     return {
+      coordinatorRoot: Boolean(getCoordinatorRootThreadId),
       snapshot,
       registry,
       agentConfig,
