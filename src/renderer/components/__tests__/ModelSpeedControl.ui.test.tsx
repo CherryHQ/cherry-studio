@@ -321,6 +321,55 @@ describe('ModelSpeedControl UI', () => {
     )
   })
 
+  it('hides unavailable grades from clicks and keyboard navigation, then restores the saved selection', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const model: Model = { ...codexModel, reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] } }
+    const panel = (unavailableReasoningEfforts: ThinkingOption[]) => (
+      <ModelSpeedControlPanel
+        model={model}
+        reasoningEffort="minimal"
+        unavailableReasoningEfforts={unavailableReasoningEfforts}
+        onReasoningEffortChange={onChange}
+      />
+    )
+    const { rerender } = render(panel(['minimal']))
+    expect(screen.queryByRole('button', { name: /reasoning_effort.minimal/ })).not.toBeInTheDocument()
+    const slider = screen.getByRole('slider', { name: 'agent.speed.effort' })
+    expect(slider).toHaveAttribute('aria-valuetext', 'assistants.settings.reasoning_effort.medium')
+    expect(onChange).not.toHaveBeenCalled()
+    slider.focus()
+    await user.keyboard('{Home}')
+    expect(onChange).toHaveBeenLastCalledWith('low')
+    await user.keyboard('{End}')
+    expect(onChange).toHaveBeenLastCalledWith('high')
+    await user.click(screen.getByRole('button', { name: /reasoning_effort.medium/ }))
+    expect(onChange).toHaveBeenLastCalledWith('medium')
+
+    onChange.mockClear()
+    rerender(panel([]))
+    expect(screen.getByRole('button', { name: /reasoning_effort.minimal/ })).toBeInTheDocument()
+    expect(slider).toHaveAttribute('aria-valuetext', 'assistants.settings.reasoning_effort.minimal')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps a filtered range with one grade inline and selects its concrete default', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(
+      <ModelSpeedControlPanel
+        model={{ ...codexModel, reasoning: { selectableEfforts: ['minimal', 'high'], defaultEffort: 'minimal' } }}
+        reasoningEffort="default"
+        unavailableReasoningEfforts={['minimal']}
+        onReasoningEffortChange={onChange}
+      />
+    )
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'assistants.settings.reasoning_effort.high')
+    await user.click(screen.getByRole('button', { name: /reasoning_effort.high/ }))
+    expect(onChange).toHaveBeenCalledWith('high')
+  })
+
   it('uses a regular option menu for a toggle-only model', async () => {
     render(
       <ControlledSpeedControl

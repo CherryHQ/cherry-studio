@@ -31,21 +31,33 @@ export function deriveThinkingOptions(model: Model): ReasoningEffortOption[] | u
 }
 
 /** Locate a declared default, or the middle application tier for an adjustable effort range. */
-export function getDefaultReasoningEffort(model: Model): Exclude<ReasoningEffortOption, 'default'> | undefined {
+export function getDefaultReasoningEffort(
+  model: Model,
+  unavailableEfforts: readonly ReasoningEffortOption[] = []
+): Exclude<ReasoningEffortOption, 'default'> | undefined {
   const selectable = new Set(deriveThinkingOptions(model) ?? [])
-  const options = REASONING_EFFORT_ORDER.filter((effort) => selectable.has(effort))
+  const originalOptions = REASONING_EFFORT_ORDER.filter((effort) => selectable.has(effort))
+  const options = originalOptions.filter((effort) => !unavailableEfforts.includes(effort))
   const declared = model.reasoning?.defaultEffort
   if (declared && options.includes(declared)) return declared
+  const originalGraded = originalOptions.filter((effort) => effort !== 'none' && effort !== 'auto')
   const graded = options.filter((effort) => effort !== 'none' && effort !== 'auto')
-  return graded.length > 1 ? graded[Math.floor((graded.length - 1) / 2)] : undefined
+  const hiddenDeclaredDefault = declared !== undefined && unavailableEfforts.includes(declared)
+  return originalGraded.length > 1 || hiddenDeclaredDefault
+    ? (graded[Math.floor((graded.length - 1) / 2)] ?? options[0])
+    : undefined
 }
 
 /** Resolve request/display defaults without mutating the user's saved selection. */
-export function resolveSupportedReasoningEffort(model: Model, effort: ReasoningEffortOption): ReasoningEffortOption {
-  const reasoningOptions = deriveThinkingOptions(model) ?? []
+export function resolveSupportedReasoningEffort(
+  model: Model,
+  effort: ReasoningEffortOption,
+  unavailableEfforts: readonly ReasoningEffortOption[] = []
+): ReasoningEffortOption {
+  const reasoningOptions = (deriveThinkingOptions(model) ?? []).filter((option) => !unavailableEfforts.includes(option))
   const supported = reasoningOptions.includes(effort) ? effort : 'default'
   if (supported !== 'default') return supported
-  const defaultEffort = getDefaultReasoningEffort(model)
+  const defaultEffort = getDefaultReasoningEffort(model, unavailableEfforts)
   return defaultEffort && defaultEffort !== model.reasoning?.defaultEffort ? defaultEffort : 'default'
 }
 

@@ -87,6 +87,42 @@ describe('application reasoning defaults', () => {
     expect(resolveSupportedReasoningEffort(declared, 'default')).toBe('default')
   })
 
+  it('uses the available middle grade without rewriting a temporarily unavailable saved choice', () => {
+    const adjustable = model({ selectableEfforts: ['minimal', 'low', 'medium', 'high'] })
+
+    expect(getDefaultReasoningEffort(adjustable, ['minimal'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort(adjustable, 'default', ['minimal'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort(adjustable, 'minimal', ['minimal'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort(adjustable, 'low', ['minimal'])).toBe('low')
+    expect(resolveSupportedReasoningEffort(adjustable, 'minimal')).toBe('minimal')
+  })
+
+  it('retains an available declared default while other grades are hidden', () => {
+    const declared = model({ selectableEfforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'low' })
+
+    expect(getDefaultReasoningEffort(declared, ['minimal'])).toBe('low')
+    expect(resolveSupportedReasoningEffort(declared, 'default', ['minimal'])).toBe('default')
+  })
+
+  it('submits an explicit available grade when the provider default is hidden', () => {
+    const declared = model({ selectableEfforts: ['minimal', 'low', 'medium', 'high'], defaultEffort: 'minimal' })
+
+    expect(getDefaultReasoningEffort(declared, ['minimal'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort(declared, 'default', ['minimal'])).toBe('medium')
+    expect(resolveSupportedReasoningEffort(declared, 'minimal', ['minimal'])).toBe('medium')
+  })
+
+  it.each([undefined, 'minimal'] as const)(
+    'uses the last available grade of a filtered range instead of restoring default %s',
+    (defaultEffort) => {
+      const adjustable = model({ selectableEfforts: ['minimal', 'high'], defaultEffort })
+
+      expect(getDefaultReasoningEffort(adjustable, ['minimal'])).toBe('high')
+      expect(resolveSupportedReasoningEffort(adjustable, 'default', ['minimal'])).toBe('high')
+      expect(resolveSupportedReasoningEffort(adjustable, 'minimal', ['minimal'])).toBe('high')
+    }
+  )
+
   it('leaves models with no reasoning vocabulary at Default', () => {
     expect(getDefaultReasoningEffort(model(undefined, []))).toBeUndefined()
     expect(resolveSupportedReasoningEffort(model(undefined, []), 'default')).toBe('default')

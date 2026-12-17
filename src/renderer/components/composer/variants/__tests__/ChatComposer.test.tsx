@@ -27,10 +27,11 @@ import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
-import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
+import type { ContextUsageDisplayFormat, WebSearchProvider } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
+import { PRESETS_WEB_SEARCH_PROVIDERS } from '@shared/data/presets/webSearchProviders'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
-import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE } from '@shared/data/types/model'
+import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE, SERVER_TOOL } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type * as SharedModelUtils from '@shared/utils/model'
 
@@ -50,6 +51,8 @@ const wireFollowupQueueToChatSend = (send: (text: string, payload: any) => unkno
 const mocks = vi.hoisted(() => ({
   contextUsageFormat: undefined as ContextUsageDisplayFormat | undefined,
   contextWindow: 100,
+  webSearchProviders: [] as WebSearchProvider[],
+  webSearchProvidersLoading: false,
   quotaExhaustion: null as CherryCloudQuotaExhaustion | null,
   exhaustedTargets: new Set<string>(),
   availabilityRevision: 1,
@@ -562,6 +565,7 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
       'app.spell_check.enabled': true,
       'chat.message.font_size': 14,
       'chat.narrow_mode': false,
+      'chat.web_search.model_tools_preferred': true,
       'chat.input.send_message_shortcut': 'Enter',
       'chat.input.context_usage_format': mocks.contextUsageFormat,
       'chat.input.toolbar.pinned_tools': mocks.pinnedToolIds,
@@ -574,6 +578,15 @@ vi.mock('@renderer/data/hooks/usePreference', () => ({
 
 vi.mock('@renderer/hooks/chat/ChatWriteContext', () => ({
   useChatWrite: () => mocks.chatWrite ?? { pause: vi.fn(), startNewContext: vi.fn() }
+}))
+
+vi.mock('@renderer/hooks/useWebSearch', () => ({
+  useWebSearchProviders: () => ({
+    providers: mocks.webSearchProviders,
+    defaultSearchKeywordsProvider: mocks.webSearchProviders[0],
+    defaultFetchUrlsProvider: undefined,
+    isLoading: mocks.webSearchProvidersLoading
+  })
 }))
 
 vi.mock('@renderer/hooks/useAssistant', () => ({
@@ -639,6 +652,10 @@ vi.mock('@renderer/hooks/useProvider', async (importOriginal) => {
                   id: 'provider',
                   name: 'Provider',
                   presetProviderId: mocks.providerPreset,
+                  serverTools:
+                    mocks.providerPreset === 'openai'
+                      ? [{ id: SERVER_TOOL.WEB_SEARCH, modelScope: 'model-dependent' }]
+                      : [],
                   defaultChatEndpoint:
                     mocks.providerPreset === 'aihubmix'
                       ? ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
@@ -707,6 +724,7 @@ vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
 vi.mock('@shared/utils/model', async (importOriginal) => {
   const actual = await importOriginal<typeof SharedModelUtils>()
   return {
+    ...actual,
     isAudioModel: actual.isAudioModel,
     isFunctionCallingModel: (currentModel?: Model) =>
       currentModel?.capabilities.includes(MODEL_CAPABILITY.FUNCTION_CALL) ?? false,
@@ -799,6 +817,8 @@ const originalFetch = globalThis.fetch
 
 describe('ChatComposer', () => {
   beforeEach(() => {
+    mocks.webSearchProvidersLoading = false
+    mocks.webSearchProviders = []
     mocks.providerPreset = undefined
     mocks.historicalModel = undefined
     mocks.contextUsageFormat = getDefaultValue('chat.input.context_usage_format')
@@ -1388,26 +1408,70 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenCalledWith('compare', expect.not.objectContaining({ fastMode: true }))
   })
 
-  it('rejects minimal reasoning while OpenAI web search is enabled', () => {
+  it('sends the visible available default without persisting it, and restores the range when search is off', async () => {
+    mocks.providerPreset = 'openai'
     mocks.model = {
       ...model,
-      id: 'openai::gpt-5',
-      providerId: 'openai',
       apiModelId: 'gpt-5',
-      capabilities: [MODEL_CAPABILITY.REASONING],
-      reasoning: {
-        controls: [{ kind: 'effort' as const, values: ['minimal' as const, 'high' as const] }],
-        selectableEfforts: ['minimal' as const, 'high' as const]
-      }
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] }
     }
-
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    act(() => mocks.speedControlProps?.onReasoningEffortChange('minimal'))
-
-    expect(toast.warning).toHaveBeenCalledWith('chat.web_search.warning.openai')
+    const onSend = vi.fn()
+    const { rerender } = render(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'search on', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('search on', expect.objectContaining({ reasoningEffort: 'medium' }))
     expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
-    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+
+    mocks.assistant = { ...mocks.assistant, settings: { enableWebSearch: false } }
+    rerender(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'search off', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('search off', expect.objectContaining({ reasoningEffort: 'low' }))
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+  })
+
+  it('restores a hidden saved Minimal when client search becomes available, and accepts selecting it', async () => {
+    mocks.providerPreset = 'openai'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-5',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] }
+    }
+    mocks.webSearchProvidersLoading = true
+    mocks.assistant.settings.reasoning_effort = 'minimal'
+    const onSend = vi.fn()
+    const { rerender } = render(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'native only', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('native only', expect.objectContaining({ reasoningEffort: 'medium' }))
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+
+    mocks.webSearchProvidersLoading = false
+    const searchProvider = PRESETS_WEB_SEARCH_PROVIDERS.find((provider) => provider.id === 'tavily')!
+    mocks.webSearchProviders = [
+      {
+        ...searchProvider,
+        capabilities: [...searchProvider.capabilities],
+        apiKeys: ['test-key'],
+        engines: [],
+        basicAuthUsername: '',
+        basicAuthPassword: ''
+      }
+    ]
+    rerender(<ChatComposer topic={topic} onSend={onSend} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'client fallback', tokens: [] })
+    })
+    expect(onSend).toHaveBeenLastCalledWith('client fallback', expect.objectContaining({ reasoningEffort: 'minimal' }))
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
+    act(() => mocks.speedControlProps?.onReasoningEffortChange('minimal'))
+    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'minimal' })
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 
   it('rolls back a local reasoning selection when its assistant PATCH fails', async () => {
@@ -2060,14 +2124,15 @@ describe('ChatComposer', () => {
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase])
   })
 
-  it('keeps the saved Default choice when editing a queued middle-effort request', async () => {
+  it('keeps the saved Default choice when editing a queued request whose available range is filtered', async () => {
     mocks.topicPending = true
+    mocks.providerPreset = 'openai'
     mocks.model = {
       ...model,
-      capabilities: [MODEL_CAPABILITY.REASONING],
+      apiModelId: 'gpt-5',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
       reasoning: {
-        controls: [{ kind: 'effort', values: ['none', 'low', 'high'] }],
-        selectableEfforts: ['none', 'low', 'high']
+        selectableEfforts: ['minimal', 'low', 'medium', 'high']
       }
     }
     render(<ChatComposer topic={topic} onSend={vi.fn()} />)
@@ -2076,7 +2141,7 @@ describe('ChatComposer', () => {
     })
 
     const dock = getFollowupsDock()!
-    expect(dock.props.items[0].payload.reasoningEffort).toBe('low')
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('medium')
     mocks.updateAssistantSettings.mockClear()
     await act(async () => dock.props.onEdit(dock.props.items[0].id))
 
@@ -2086,7 +2151,7 @@ describe('ChatComposer', () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
     })
     expect(getFollowupsDock()!.props.items[0].payload).toMatchObject({
-      reasoningEffort: 'low',
+      reasoningEffort: 'medium',
       reasoningEffortSelection: 'default'
     })
   })
@@ -4694,6 +4759,42 @@ describe('ChatComposer', () => {
     expect(editedParts[1]).toEqual({ type: 'data-knowledge-scope', data: { baseIds: ['kb-1'] } })
     expect(editMessage).not.toHaveBeenCalled()
     expect(resend).not.toHaveBeenCalled()
+  })
+
+  it('resends edited messages with the available default while retaining a hidden saved effort', async () => {
+    const forkAndResend = vi.fn().mockResolvedValue(undefined)
+    mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
+    mocks.providerPreset = 'openai'
+    mocks.model = {
+      ...model,
+      apiModelId: 'gpt-5',
+      capabilities: [MODEL_CAPABILITY.REASONING, MODEL_CAPABILITY.FUNCTION_CALL],
+      reasoning: { selectableEfforts: ['minimal', 'low', 'medium', 'high'] }
+    }
+    mocks.assistant.settings.reasoning_effort = 'minimal'
+    const message = {
+      id: 'message-1',
+      role: 'user',
+      topicId: topic.id,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      status: 'success'
+    }
+    render(
+      <MessageEditingProvider>
+        <StartEditingOnMount message={message as any} parts={[{ type: 'text', text: 'old' }] as any} />
+        <ChatComposer topic={topic} onSend={vi.fn()} />
+      </MessageEditingProvider>
+    )
+    await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('message-1'))
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited', tokens: [] })
+    })
+    expect(forkAndResend).toHaveBeenCalledWith(
+      'message-1',
+      [{ type: 'text', text: 'edited' }],
+      expect.objectContaining({ reasoningEffort: 'medium' })
+    )
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalled()
   })
 
   it('forks and resends the edited message with current turn controls and without boundary blank lines', async () => {

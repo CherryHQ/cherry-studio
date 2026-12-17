@@ -54,8 +54,8 @@ void main() {
   float fill = 1.0 - smoothstep(end - 1.0, end + 1.0, p.x);
   color = mix(track, color, fill);
   float tickX = (p.x - resolution.y * 0.5) / (resolution.x - resolution.y) * steps;
-  float tickDistance = abs(tickX - floor(tickX + 0.5)) * (resolution.x - resolution.y) / steps;
-  float dots = 1.0 - smoothstep(resolution.y * 0.028, resolution.y * 0.045, length(vec2(tickDistance, p.y - center.y)));
+  float tickDistance = abs(tickX - floor(tickX + 0.5)) * (resolution.x - resolution.y) / max(1.0, steps);
+  float dots = step(1.0, steps) * (1.0 - smoothstep(resolution.y * 0.028, resolution.y * 0.045, length(vec2(tickDistance, p.y - center.y))));
   color = mix(color, mix(marker, vec3(1.0), fill), dots * 0.5);
   gl_FragColor = vec4(color * mask, mask);
 }
@@ -209,7 +209,7 @@ export function ReasoningSliderVisual({
       gl.uniform1f(uniforms.burst, burstPhase <= 1 ? burstPhase : -1)
       gl.uniform1f(uniforms.progress, currentProgress)
       gl.uniform1f(uniforms.time, motion.matches ? 0 : timestamp / 1000)
-      gl.uniform1f(uniforms.steps, Math.max(1, steps))
+      gl.uniform1f(uniforms.steps, Math.max(0, steps))
       gl.uniform2f(uniforms.resolution, canvas.width, canvas.height)
       gl.drawArrays(gl.TRIANGLES, 0, 6)
       if (!motion.matches) frame = requestAnimationFrame(draw)

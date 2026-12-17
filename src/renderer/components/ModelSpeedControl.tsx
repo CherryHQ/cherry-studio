@@ -56,6 +56,8 @@ const SPEED_TRIGGER_CLASS =
 export interface ModelSpeedControlProps {
   model: Model
   reasoningEffort: ThinkingOption
+  /** Efforts unavailable for the active request tools; stored selection is retained. */
+  unavailableReasoningEfforts?: readonly ThinkingOption[]
   serviceTier?: ServiceTierSelection
   fastMode?: boolean
   /** Which way the popover opens; defaults to 'top', but a top bar wants 'bottom'. */
@@ -395,17 +397,25 @@ function computeModelSpeedState(
   {
     model,
     reasoningEffort,
+    unavailableReasoningEfforts,
     serviceTier = 'standard',
     fastMode = false,
     onServiceTierChange,
     onFastModeChange
   }: Pick<
     ModelSpeedControlProps,
-    'model' | 'reasoningEffort' | 'serviceTier' | 'fastMode' | 'onServiceTierChange' | 'onFastModeChange'
+    | 'model'
+    | 'reasoningEffort'
+    | 'unavailableReasoningEfforts'
+    | 'serviceTier'
+    | 'fastMode'
+    | 'onServiceTierChange'
+    | 'onFastModeChange'
   >,
   t: TFunction
 ) {
-  const reasoningOptions = getOrderedThinkingOptions(model)
+  const declaredReasoningOptions = getOrderedThinkingOptions(model)
+  const reasoningOptions = declaredReasoningOptions.filter((effort) => !unavailableReasoningEfforts?.includes(effort))
   const supportsReasoning = reasoningOptions.length > 1
   const supportsFast = onFastModeChange !== undefined && model.supportsFastMode === true
   const serviceTierOptions = onServiceTierChange ? (model.requestControls?.serviceTier?.options ?? []) : []
@@ -417,13 +427,16 @@ function computeModelSpeedState(
     : SERVICE_TIER_ORDER.filter((tier) => serviceTierOptions.includes(tier) || tier === storedServiceTier)
 
   const sliderEfforts = reasoningOptions.filter((effort) => effort !== 'default')
-  const showEffortSlider = sliderEfforts.filter((effort) => effort !== 'none' && effort !== 'auto').length > 1
+  const showEffortSlider =
+    sliderEfforts.length > 0 &&
+    declaredReasoningOptions.filter((effort) => effort !== 'default' && effort !== 'none' && effort !== 'auto').length >
+      1
 
   // A model swap reconciles in an effect owned by the caller. During that one render, preserve
   // provider Default rather than displaying an explicit value the new model rejects.
-  const effectiveReasoningEffort = resolveSupportedReasoningEffort(model, reasoningEffort)
+  const effectiveReasoningEffort = resolveSupportedReasoningEffort(model, reasoningEffort, unavailableReasoningEfforts)
   const selectedOption = supportsReasoning ? effectiveReasoningEffort : undefined
-  const defaultSliderEffort = getDefaultReasoningEffort(model)
+  const defaultSliderEffort = getDefaultReasoningEffort(model, unavailableReasoningEfforts)
   const sliderSelection =
     effectiveReasoningEffort === 'default' &&
     defaultSliderEffort !== undefined &&
@@ -492,7 +505,13 @@ function computeModelSpeedState(
 export function getModelSpeedSummary(
   params: Pick<
     ModelSpeedControlProps,
-    'model' | 'reasoningEffort' | 'serviceTier' | 'fastMode' | 'onServiceTierChange' | 'onFastModeChange'
+    | 'model'
+    | 'reasoningEffort'
+    | 'unavailableReasoningEfforts'
+    | 'serviceTier'
+    | 'fastMode'
+    | 'onServiceTierChange'
+    | 'onFastModeChange'
   >,
   t: TFunction
 ): ModelSpeedSummary {
@@ -511,6 +530,7 @@ export function getModelSpeedSummary(
 export function ModelSpeedControlPanel({
   model,
   reasoningEffort,
+  unavailableReasoningEfforts,
   reasoningSummary,
   serviceTier = 'standard',
   fastMode = false,
@@ -538,6 +558,7 @@ export function ModelSpeedControlPanel({
         {
           model,
           reasoningEffort,
+          unavailableReasoningEfforts,
           serviceTier,
           fastMode,
           onServiceTierChange,
@@ -545,7 +566,16 @@ export function ModelSpeedControlPanel({
         },
         t
       ),
-    [fastMode, model, onFastModeChange, onServiceTierChange, reasoningEffort, serviceTier, t]
+    [
+      fastMode,
+      model,
+      onFastModeChange,
+      onServiceTierChange,
+      reasoningEffort,
+      unavailableReasoningEfforts,
+      serviceTier,
+      t
+    ]
   )
   // Only endpoints whose wire carries a summary knob project these; the wire's own default is 'auto'.
   const summaryOptions = onReasoningSummaryChange ? (model.reasoning?.summaryOptions ?? []) : []
@@ -749,6 +779,7 @@ export function ModelSpeedControlPanel({
 export function ModelSpeedControl({
   model,
   reasoningEffort,
+  unavailableReasoningEfforts,
   reasoningSummary,
   serviceTier = 'standard',
   fastMode = false,
@@ -768,6 +799,7 @@ export function ModelSpeedControl({
         {
           model,
           reasoningEffort,
+          unavailableReasoningEfforts,
           serviceTier,
           fastMode,
           onServiceTierChange,
@@ -775,7 +807,16 @@ export function ModelSpeedControl({
         },
         t
       ),
-    [fastMode, model, onFastModeChange, onServiceTierChange, reasoningEffort, serviceTier, t]
+    [
+      fastMode,
+      model,
+      onFastModeChange,
+      onServiceTierChange,
+      reasoningEffort,
+      unavailableReasoningEfforts,
+      serviceTier,
+      t
+    ]
   )
 
   if (!summary.hasControls) return null
@@ -823,6 +864,7 @@ export function ModelSpeedControl({
         <ModelSpeedControlPanel
           model={model}
           reasoningEffort={reasoningEffort}
+          unavailableReasoningEfforts={unavailableReasoningEfforts}
           reasoningSummary={reasoningSummary}
           serviceTier={serviceTier}
           fastMode={fastMode}
