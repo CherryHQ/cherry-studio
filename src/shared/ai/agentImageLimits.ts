@@ -567,10 +567,11 @@ export function assertRuntimeAgentImageLimit(
 }
 
 /** Extract the limit from an upstream rejection such as
- *  `At most 1 image(s) may be provided in one prompt`. */
+ *  `At most 1 image(s) may be provided in one prompt` or the documented
+ *  `Exceeded maximum number of images (50) allowed in the request` (#24270). */
 export function parseUpstreamImageLimit(message: string | undefined | null): number | undefined {
   if (!message) return undefined
-  const match = /at most (\d+) image/i.exec(message)
+  const match = /at most (\d+) images?/i.exec(message) ?? /maximum number of images\s*\(?(\d+)\)?/i.exec(message)
   if (!match) return undefined
   const limit = Number.parseInt(match[1], 10)
   return Number.isSafeInteger(limit) && limit >= 0 ? limit : undefined

@@ -1973,8 +1973,15 @@ export class AgentSessionRuntimeService extends BaseService {
     // Capability-driven multi-image guard (#20030): reject before any paid
     // provider request when the turn's model accepts fewer images than
     // attached. The message is never queued, so retry keeps the full draft.
-    this.assertTurnImageLimit(entry.modelId, message.data.parts, entry.agentType)
-    const admittedMaxImages = this.resolveTurnImageLimit(entry.modelId)
+    // Manual `/compact` on Pi-Durable never queues as an image turn — dispatch
+    // and `beginTurn` exempt it, so enqueue must too: the busy-resend path has
+    // already replaced (and removed) the paused original by the time it calls
+    // here, and a rejection would delete the saved input with it.
+    const isManualCompact =
+      entry.agentType === 'pi-durable' &&
+      isManualCompactParts(message.data.parts, { hasDelivery: message.delivery !== undefined })
+    if (!isManualCompact) this.assertTurnImageLimit(entry.modelId, message.data.parts, entry.agentType)
+    const admittedMaxImages = isManualCompact ? undefined : this.resolveTurnImageLimit(entry.modelId)
     // A changed model/reasoning/service-tier/Fast/knowledge scope must queue as the next turn.
     const configuredKnowledgeBaseIds = agentService.getAgent(entry.agentId)?.knowledgeBaseIds
     const canUseCurrentTurnConfig =

@@ -282,6 +282,16 @@ describe('parseUpstreamImageLimit', () => {
     expect(parseUpstreamImageLimit('At most 10 image(s) may be provided in one prompt.')).toBe(10)
   })
 
+  it('parses the documented exceeded-maximum wording (#24270)', () => {
+    expect(parseUpstreamImageLimit('Exceeded maximum number of images (50) allowed in the request')).toBe(50)
+    const error = normalizeAgentImageLimitFailure(
+      new Error('Exceeded maximum number of images (50) allowed in the request'),
+      51,
+      { runtime: 'claude-code', sent: true }
+    )
+    expect(error).toMatchObject({ limit: 50, count: 51, sent: true })
+  })
+
   it('returns undefined for unrelated failures', () => {
     expect(parseUpstreamImageLimit('Request failed with status 400')).toBeUndefined()
     expect(parseUpstreamImageLimit(undefined)).toBeUndefined()

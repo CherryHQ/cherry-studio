@@ -738,6 +738,40 @@ describe('Claude image-limit result boundary (#20030)', () => {
     expect(normalizeResultImageLimitFailure({ message: 'At most 2 image(s) may be provided' }, 2)).toBeUndefined()
   })
 
+  it('emits the typed sent error at the production result boundary for a submitted two-image request', async () => {
+    // Regression for inv_5b88c9c2a4d8dcec: `ClaudeSdkConnection` records the
+    // submitted native-block count per input and calls `toClaudeResultError`
+    // for a failed `result`. A two-image submission rejected with a one-image
+    // upstream cap must arrive typed (limit/count/sent), not generic.
+    const { toClaudeResultError } = await import('../imageLimitAttribution')
+    const { AgentImageLimitError } = await import('@shared/ai/agentImageLimits')
+    const pending = [{ inputId: 'a', count: 2 }]
+    const error = toClaudeResultError(
+      { message: 'At most 1 image(s) may be provided in one prompt', subtype: 'error_during_execution', errors: [] },
+      pending,
+      new Set()
+    )
+    expect(error).toBeInstanceOf(AgentImageLimitError)
+    expect(error).toMatchObject({ limit: 1, count: 2, sent: true })
+    expect(pending).toEqual([])
+  })
+
+  it('keeps the generic result error and preserves an unplaced steer on unrelated failures', async () => {
+    const { toClaudeResultError } = await import('../imageLimitAttribution')
+    const { ClaudeCodeResultError } = await import('../ClaudeRuntimeState')
+    const pending = [
+      { inputId: 'a', count: 2 },
+      { inputId: 'b', count: 5 }
+    ]
+    const error = toClaudeResultError(
+      { message: 'boom', subtype: 'error_during_execution', errors: [] },
+      pending,
+      new Set(['a'])
+    )
+    expect(error).toBeInstanceOf(ClaudeCodeResultError)
+    expect(pending).toEqual([{ inputId: 'b', count: 5 }])
+  })
+
   it('reports the earliest over-limit submission and preserves an unplaced steer', async () => {
     // Regression for inv_480b14d837e86406: a two-image request fails with a
     // one-image limit while a five-image steer is queued but unplaced. The

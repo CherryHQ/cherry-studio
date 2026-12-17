@@ -355,6 +355,20 @@ it('collects history file parts for pre-send image validation without the new ro
   expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', withFile.id)).toBeUndefined()
 })
 
+it('excludes history files before the last /clear boundary from image validation', () => {
+  const file = {
+    type: 'file',
+    url: 'file:///workspace/before-clear.png',
+    filename: 'before-clear.png',
+    mediaType: 'image/png'
+  } as unknown as CherryMessagePart
+  save('user', [file])
+  const cleared = save('user', [{ type: 'data-clear' } as unknown as CherryMessagePart])
+  const after = save('user', [{ type: 'text', text: 'fresh start' }])
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', after.id)).toEqual([])
+  expect(readHistoryFilePartsForImageLimit(dbh.db, 'session', cleared.id)).toEqual([])
+})
+
 it.each(['pi-durable', 'claude-code'] as const)(
   'isolates unbound %s branches without changing their source messages or creating history checkpoints',
   (runtime) => {

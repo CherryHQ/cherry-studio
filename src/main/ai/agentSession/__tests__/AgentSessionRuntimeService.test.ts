@@ -839,6 +839,35 @@ describe('AgentSessionRuntimeService', () => {
       expect(getEntry(service).runtimeState.queue).toEqual([])
     })
 
+    it('accepts a paused manual /compact resend over the cap on busy Pi-Durable enqueue (inv_1bffc887f28874eb)', () => {
+      // Regression: dispatch (`assertDispatchImageLimit`) and `beginTurn`
+      // exempt genuine manual `/compact`, but enqueue validated
+      // unconditionally. On the busy-resend path the paused original has
+      // already been replaced/removed when enqueue rejects, so the saved
+      // input (and its attachment references) was lost. Enqueue must exempt
+      // manual compact like the other gates and queue the input.
+      vi.mocked(modelService.getByKey).mockReturnValue(singleImageModel as never)
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn({
+        ...baseTurnInput,
+        agentType: 'pi-durable',
+        userMessage: {
+          ...userMessage('user-1'),
+          data: { parts: [{ type: 'text', text: 'first' }] }
+        }
+      })
+      const compact = {
+        ...userMessage('user-compact'),
+        data: { parts: [{ type: 'text', text: '/compact keep facts' }, imagePart('a.png'), imagePart('b.png')] }
+      }
+      expect(() => service.enqueueUserMessage('session-1', compact)).not.toThrow()
+      const entry = getEntry(service)
+      const queued =
+        entry.runtimeState.queue.some((turn: any) => turn.message?.id === 'user-compact') ||
+        entry.pendingInputs?.has('user-compact') === true
+      expect(queued).toBe(true)
+    })
+
     it('blocks a second image through the production model contract before the provider call', () => {
       // The cap travels on the runtime `Model` (ModelSchema-validated), so a
       // mocked `getByKey` returning a schema-valid model proves the normal
@@ -7076,8 +7105,12 @@ describe('AgentSessionRuntimeService', () => {
     const reader = stream.getReader()
 
     await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    // `objectContaining`: admitted image cap is PR-added send metadata whose
+    // value depends on the mocked catalog, not this test's subject.
     await vi.waitFor(() =>
-      expect(connection.send).toHaveBeenCalledWith({ message: userMessage('user-1'), systemReminder: false })
+      expect(connection.send).toHaveBeenCalledWith(
+        expect.objectContaining({ message: userMessage('user-1'), systemReminder: false })
+      )
     )
     mocks.cacheSetShared.mockClear()
     connection.getContextUsage.mockClear()

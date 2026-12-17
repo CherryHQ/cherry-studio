@@ -124,8 +124,11 @@ export function readHistoryFilePartsForImageLimit(
   try {
     const path = readAgentSessionPath(db, sessionId, parentMessageId)
     if (!path.length) return []
+    // Mirror `readSessionHistory`: replay starts after the last `/clear`
+    // boundary, so files from before it must not count toward the cap.
+    const boundary = path.findLastIndex((row) => row.data.parts?.some((part) => part.type === 'data-clear'))
     let locallyHandled = false
-    const prefix = path.filter((row) => {
+    const prefix = path.slice(boundary + 1).filter((row) => {
       if (row.role === 'user') locallyHandled = (row.data as { locallyHandled?: unknown }).locallyHandled === true
       return !locallyHandled
     })
