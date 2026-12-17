@@ -36,7 +36,7 @@ The target groups clients by owner under `packages/plugin-sdk/src/api/`. These p
 
 | Target directory | Operations and boundaries |
 |---|---|
-| `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
+| `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references. Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
 | `api/workspace` | `workspace.list`, `workspace.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
 | `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
 | `ui/agent` | React bindings, conversation components and workbench extension points. A host adapter supplies the client |
