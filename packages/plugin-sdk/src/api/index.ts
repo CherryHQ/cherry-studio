@@ -2,30 +2,52 @@ import type { AbortSignalLike } from '../shared'
 import { createActivation } from './activation'
 import {
   createAgentApi,
-  type AgentHost,
   type AgentApi,
-  type AgentSessionInteractions,
+  type AgentHostContract,
+  type AgentWindowCommands,
   type RendererAgentApi
 } from './agent'
+import type { HostApiTransport } from './contract'
 import { createFilesApi, type FilesApi } from './files'
-import { createWorkspaceApi, type WorkspaceApi, type WorkspaceHost } from './workspace'
+import { createWorkspaceApi, type WorkspaceApi, type WorkspaceHostContract } from './workspace'
 
 export type {
+  AnyHostOperation,
+  HostApiTransport,
+  HostCallOptions,
+  HostOperation,
+  HostOperationAt,
+  HostOperationHandler,
+  HostOperationInput,
+  HostOperationOutput,
+  HostOperationPath,
+  HostOperationProgress,
+  HostOperationTree
+} from './contract'
+export type {
   AgentApi,
-  AgentSessionInteractions,
-  RendererAgentApi,
+  AgentHostContract,
   AgentPageContext,
+  AgentSessionInteractions,
   AgentSessionSummary,
   AgentSummary,
-  CreateAgentSessionInput
+  AgentWindowCommands,
+  CreateAgentSessionInput,
+  RendererAgentApi
 } from './agent'
 export type { FilesApi } from './files'
 export type {
   WorkspaceApi,
   WorkspaceEnvironmentProgress,
+  WorkspaceHostContract,
   WorkspaceOperationOptions,
   WorkspaceSummary
 } from './workspace'
+
+export type HostApiContract = {
+  readonly agent: AgentHostContract
+  readonly workspace: WorkspaceHostContract
+}
 
 export interface ServerPluginApi {
   readonly agent: AgentApi
@@ -37,26 +59,31 @@ export interface PluginApi extends ServerPluginApi {
   readonly files: FilesApi
 }
 
-interface WindowCommands {
-  sessions: AgentSessionInteractions
-  files: FilesApi
+export interface PluginWindowCommands {
+  readonly agent: AgentWindowCommands
+  readonly files: FilesApi
 }
 
-export type PluginHost = AgentHost & WorkspaceHost
-
-/** The window adapter grants interaction commands only to renderer activations. */
-export function createPluginApi(host: PluginHost, lifetime: AbortSignalLike): ServerPluginApi
-export function createPluginApi(host: PluginHost, lifetime: AbortSignalLike, window: WindowCommands): PluginApi
+/** The window adapter grants domain interaction commands only to renderer activations. */
 export function createPluginApi(
-  host: PluginHost,
+  transport: HostApiTransport<HostApiContract>,
+  lifetime: AbortSignalLike
+): ServerPluginApi
+export function createPluginApi(
+  transport: HostApiTransport<HostApiContract>,
   lifetime: AbortSignalLike,
-  window?: WindowCommands
+  window: PluginWindowCommands
+): PluginApi
+export function createPluginApi(
+  transport: HostApiTransport<HostApiContract>,
+  lifetime: AbortSignalLike,
+  window?: PluginWindowCommands
 ): ServerPluginApi | PluginApi {
   const activation = createActivation(lifetime)
-  const workspace = createWorkspaceApi(host, activation)
-  if (!window) return { agent: createAgentApi(host, activation), workspace }
+  const workspace = createWorkspaceApi(transport, activation)
+  if (!window) return { agent: createAgentApi(transport, activation), workspace }
   return {
-    agent: createAgentApi(host, activation, window.sessions),
+    agent: createAgentApi(transport, activation, window.agent),
     workspace,
     files: createFilesApi(window.files, activation)
   }

@@ -6,9 +6,25 @@ import type {
 } from '@cherrystudio/protocol/domain/agent-session'
 
 import type { Activation } from '../activation'
-import type { WorkspaceOperationOptions, WorkspaceEnvironmentProgress } from '../workspace'
+import type { HostApiTransport, HostOperation } from '../contract'
+import type { WorkspaceEnvironmentProgress, WorkspaceOperationOptions } from '../workspace'
 
 export type { AgentPageContext, AgentSessionSummary, AgentSummary, CreateAgentSessionInput }
+
+export type AgentHostContract = {
+  readonly list: HostOperation<void, readonly AgentSummary[]>
+  readonly sessions: {
+    readonly get: HostOperation<{ readonly sessionId: string }, AgentSessionSummary | null>
+    readonly create: HostOperation<CreateAgentSessionInput, AgentSessionSummary, WorkspaceEnvironmentProgress>
+  }
+  readonly turns: {
+    readonly submit: HostOperation<
+      { readonly sessionId: string; readonly text: string; readonly context?: readonly AgentPageContext[] },
+      boolean
+    >
+    readonly cancel: HostOperation<{ readonly sessionId: string }, void>
+  }
+}
 
 export interface AgentApi {
   list(): Promise<readonly AgentSummary[]>
@@ -29,100 +45,62 @@ export interface AgentSessionInteractions {
   requestDeletion(sessionId: string): Promise<boolean>
 }
 
+export interface AgentWindowCommands {
+  readonly sessions: AgentSessionInteractions
+}
+
 export interface RendererAgentApi extends AgentApi {
   readonly sessions: AgentApi['sessions'] & AgentSessionInteractions
 }
 
-type ProvisionInput = Extract<CreateAgentSessionInput, { workspaceId: string }>
-type ProvisionRequest = Omit<ProvisionInput, 'provisioner'> & NonNullable<ProvisionInput['provisioner']>
-
-export interface AgentHost {
-  listAgents: AgentApi['list']
-  getSession: AgentApi['sessions']['get']
-  createSession(input: Omit<CreateAgentSessionInput, 'provisioner'>): Promise<AgentSessionSummary>
-  provision(
-    input: ProvisionRequest,
-    progress: (value: WorkspaceEnvironmentProgress) => void
-  ): {
-    result: Promise<AgentSessionSummary>
-    cancel(): void
-  }
-  submit(
-    id: string,
-    text: string,
-    context?: readonly AgentPageContext[]
-  ): Promise<{ mode: 'started' | 'injected' | 'blocked' }>
-  cancel: AgentApi['turns']['cancel']
-}
-
-export function createAgentApi(host: AgentHost, activation: Activation): AgentApi
 export function createAgentApi(
-  host: AgentHost,
+  host: HostApiTransport<{ readonly agent: AgentHostContract }>,
+  activation: Activation
+): AgentApi
+export function createAgentApi(
+  host: HostApiTransport<{ readonly agent: AgentHostContract }>,
   activation: Activation,
-  actions: AgentSessionInteractions
+  window: AgentWindowCommands
 ): RendererAgentApi
 export function createAgentApi(
-  host: AgentHost,
-  { lifetime, assertActive, bind }: Activation,
-  actions?: AgentSessionInteractions
+  host: HostApiTransport<{ readonly agent: AgentHostContract }>,
+  { assertActive, invoke, bind }: Activation,
+  window?: AgentWindowCommands
 ): AgentApi | RendererAgentApi {
   const sessions: AgentApi['sessions'] = {
-    get: bind((id) => host.getSession(id)),
-    async create(input, options) {
-      assertActive()
-      const signal = options?.signal
-      signal?.throwIfAborted()
-      const { agentId, name, workspaceId, provisioner } = input
-      if (!provisioner) return host.createSession({ agentId, name, workspaceId })
-      const { pluginId, provisionerId, options: config } = provisioner
-      let finished = false
-      const operation = host.provision(
-        { agentId, name, workspaceId, pluginId, provisionerId, options: config },
-        (progress) => {
-          if (!finished && !lifetime.aborted && !signal?.aborted) options?.onProgress?.(progress)
-        }
+    get: bind((signal, sessionId) => host.call(['agent', 'sessions', 'get'], { sessionId }, { signal })),
+    create(input, options) {
+      return invoke(
+        (signal, onProgress) => host.call(['agent', 'sessions', 'create'], input, { signal, onProgress }),
+        options
       )
-      const cleanup = () => {
-        finished = true
-        lifetime.removeEventListener('abort', cancel)
-        signal?.removeEventListener('abort', cancel)
-      }
-      const cancel = () => {
-        cleanup()
-        operation.cancel()
-      }
-      lifetime.addEventListener('abort', cancel, { once: true })
-      signal?.addEventListener('abort', cancel, { once: true })
-      if (lifetime.aborted || signal?.aborted) cancel()
-      try {
-        return await operation.result
-      } finally {
-        cleanup()
-      }
     }
   }
   const agent: AgentApi = {
-    list: bind(() => host.listAgents()),
+    list: bind((signal) => host.call(['agent', 'list'], undefined, { signal })),
     sessions,
     turns: {
-      submit: bind(async (id, text, context) => {
+      submit: bind((signal, sessionId, text, context) => {
         const snapshot = context?.map(({ id, content }) => ({ id, content }))
-        const result = await host.submit(id, text, snapshot)
-        return result.mode !== 'blocked'
+        return host.call(
+          ['agent', 'turns', 'submit'],
+          snapshot !== undefined ? { sessionId, text, context: snapshot } : { sessionId, text },
+          { signal }
+        )
       }),
-      cancel: bind((id) => host.cancel(id))
+      cancel: bind((signal, sessionId) => host.call(['agent', 'turns', 'cancel'], { sessionId }, { signal }))
     }
   }
-  if (!actions) return agent
+  if (!window) return agent
   return {
     ...agent,
     sessions: {
       ...sessions,
-      open(id) {
+      open(sessionId) {
         assertActive()
-        actions.open(id)
+        window.sessions.open(sessionId)
       },
-      requestDeletion: bind((id) => actions.requestDeletion(id))
+      requestDeletion: bind((_signal, sessionId) => window.sessions.requestDeletion(sessionId))
     }
   }
 }

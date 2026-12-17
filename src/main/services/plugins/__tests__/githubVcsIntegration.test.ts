@@ -186,7 +186,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
 
     const makeCtx = (pluginId: string): ServerPluginContext => ({
       pluginId,
-      api: createServerPluginApi(new AbortController().signal),
+      api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
       version: '0.0.1',
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
       memoryCache: { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} },

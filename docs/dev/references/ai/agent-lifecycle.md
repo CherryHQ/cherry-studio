@@ -234,8 +234,8 @@ from the warm-query map. Failed disposal remains tracked and blocks conversion u
 
 Workspace registration and storage reclamation share `AgentWorkspaceStorageService`
 in the AI domain. Both trusted plugin runtimes use `ctx.api.workspace.register`.
-The renderer calls `ai.agent.workspace.register` over IPC. The server adapter
-calls the same service directly. Selecting a directory with
+The main process registers the workspace through one handler for local and IPC plugin calls.
+Native renderer commands still use `ai.agent.workspace.register`. Selecting a directory with
 `ctx.api.files.pickDirectory` only returns a path or `null` and requires a window.
 DataApi retains workspace queries, metadata updates, and ordering. The domain service
 owns the process-local reservations, resolves filesystem identities, and combines
@@ -301,11 +301,13 @@ Plugins contribute an `AgentWorkspaceProvisioner` through
 `agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
 host never interprets the directory.
 
-`WorkspaceEnvironmentService` owns creation, binding, and release. Renderer
-callers use the `agent.workspace.environment.*` IPC routes and receive progress
-through `agent.workspace.environment.progress`. Trusted server plugins call
-`ctx.api.agent.sessions.create` with a provisioner. The host delivers progress
-directly to the caller and cancels pending creation when that plugin is disabled.
+`WorkspaceEnvironmentService` owns creation, binding, and release. Native renderer
+commands use `agent.workspace.environment.*` and receive progress through
+`agent.workspace.environment.progress`. Trusted plugins in both processes call
+`ctx.api.agent.sessions.create` with a provisioner. Server callers receive progress
+locally. Renderer callers receive `plugin.host.progress` only in the originating
+window, matched by call ID. Disabling the caller cancels pending creation. Closing
+or pooling its window also cancels the request.
 
 - **Create** validates the provisioner options, runs `provision` outside any
   transaction, then

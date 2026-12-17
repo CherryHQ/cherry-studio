@@ -26,7 +26,13 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。渲染进程按领域增加窗口交互命令。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
 
-`plugin-sdk/src/api` 实现共享客户端。两端向 `createPluginApi` 传入 `PluginHost` 操作和激活信号。SDK 选择普通会话或隔离环境创建流程，转发进度，处理取消，在提交时复制页面上下文，并把回合的受理结果返回调用方。宿主负责参数校验、数据库记录转换和流主题解析。主进程直接调用服务，渲染进程通过 DataApi 和 IPC 调用，并维护窗口缓存。
+`plugin-sdk/src/api` 只依赖 ES。每个领域声明一份操作契约（如 `AgentHostContract`），在 `HostApiContract` 中显式组合。操作路径是类型受限的元组，决定参数、返回值和进度类型。SDK 在提交时复制页面上下文，绑定取消信号，隔离进度回调异常。窗口方法由各领域组合。
+
+### 宿主调用与扩展边界
+
+- 服务端插件在主进程内调用，交互方式为 `headless`。可信渲染进程使用 `plugin.host.*`，主进程根据发送窗口确定交互对象，并检查内置插件的 ID 和激活代次。插件重启后旧请求失效。宿主页面使用独立绑定。当前隔离插件没有调用入口。
+- 两端共享主进程的 Agent 和 Workspace 实现。`sessions.create` 接收完整的 `CreateAgentSessionInput`，由主进程决定是否创建隔离环境。主进程校验会话资格、筛选公开字段、转换错误并解析实时流主题。提交结果只表示回合是否受理。数据变更由 DataApi 通知各窗口。
+- 增加操作时只改领域契约、客户端及其处理器。新增领域时在 SDK 和主进程显式装配。传输层负责请求、取消和进度。新增传输方式不会改动领域操作。插件间调用继续走 `plugin.rpc.*`。
 
 服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
 
@@ -66,7 +72,7 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### 检查边界
 
-依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。 `plugin-contract/client-owner` 检查 SDK 之外重复声明的客户端工厂、手写的领域 API 组合和 SDK 中已移除的兼容别名。
+依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、扩展新领域、保持两端等价以及正确释放资源，交给集成测试验证。`plugin-contract/client-owner` 检查 SDK 之外重复声明的客户端工厂与领域契约、已移除的扁平宿主接口、手写的领域 API 组合和 SDK 中已移除的兼容别名。`plugin-contract/host-boundary` 阻止宿主运行时、传输层、注册表与 IPC 通道依赖具体业务领域，禁止从 IPC schema 派生领域契约，并拦截绕过类型传输的 `plugin.host.*`、`invokeWire` 与 `any` 逃逸口。
 
 ## Alternatives considered
 
