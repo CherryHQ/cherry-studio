@@ -49,7 +49,7 @@ Client implementations are grouped by domain under `packages/plugin-sdk/src/api/
 | `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references. Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
 | `api/workspace` | `workspace.list` and `workspace.register`. Request an environment through `agent.sessions.create`. Progress and cancellation belong to that call |
 | `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
-| `api/window` | Renderer plugins call `window.notify` and `window.openExternalUrl` (validated with Zod in `PluginApiService`) through `useWindow()`, replacing `useHostActions()` |
+| `api/window` | Renderer plugins call `window.notify` and `window.openExternalUrl` (validated in `rendererPluginApi`) through `useWindow()`, replacing `useHostActions()` |
 | `host` | Host-only assembly entry (`@cherrystudio/plugin-sdk/host` under `cherry-host`): `PluginUiHostProvider`, `PluginScopeProvider`, `AgentSessionPluginProvider`, `AgentSurfaceProvider`, `createPluginRpcClient`, `useOptionalPluginUiHostBridge`, and `usePluginScopeId` |
 | `ui/agent` | Consumes the bound context from `host` (`AgentSurfaceProvider` supplies chat components only); inactive plugin scopes cannot fall back to host page permissions |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |

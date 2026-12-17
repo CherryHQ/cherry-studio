@@ -223,7 +223,7 @@ it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain
       "import { hostApiRuntime } from './host'\nexport const bad = () => hostApiRuntime.invokeWire({})",
     'src/main/ai/agents/agentPluginApi.ts':
       "import { agentRequestSchemas } from '@shared/ipc/schemas/agent'\nexport const schema = agentRequestSchemas",
-    'src/renderer/services/plugins/PluginApiService.ts': [
+    'src/renderer/services/plugins/rendererPluginApi.ts': [
       "import { dataApiService } from '@data/DataApiService'",
       "import { ipcApi } from '@renderer/ipc'",
       "export const bad = () => [dataApiService, ipcApi.request('plugin.host.call', {})]"
@@ -252,8 +252,8 @@ it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain
       'src/main/services/plugins/host/runtime.ts',
       'src/main/services/plugins/serverPluginApi.ts',
       'src/renderer/pages/agents/BypassProbe.ts',
-      'src/renderer/services/plugins/PluginApiService.ts',
-      'src/renderer/services/plugins/PluginApiService.ts'
+      'src/renderer/services/plugins/rendererPluginApi.ts',
+      'src/renderer/services/plugins/rendererPluginApi.ts'
     ].sort()
   )
   expect(clientOwner).toEqual(['packages/plugin-sdk/src/api/agent/flat.ts'])

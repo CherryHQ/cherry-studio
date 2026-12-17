@@ -20,9 +20,9 @@ import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { compileMenu, compileBinding, type CommandBatch } from '@renderer/services/command'
 
-import { pluginApiService } from './PluginApiService'
 import { createAtomFactory } from './pluginAtom'
 import type { Extension, parseUiManifest } from './pluginManifest'
+import { activatePluginApi, type RendererWindowCommandOverrides } from './rendererPluginApi'
 
 export type Activate = (event: string) => Promise<{
   run(command: string, target: CommandTarget, args?: unknown, signal?: AbortSignal): Promise<void>
@@ -142,7 +142,13 @@ function workerActions(
   }
 }
 
-export function activateUiPlugin(mod: UiModule, nextSequence: () => number, changed: () => void, generation: number) {
+export function activateUiPlugin(
+  mod: UiModule,
+  nextSequence: () => number,
+  changed: () => void,
+  generation: number,
+  windowOverrides?: RendererWindowCommandOverrides
+) {
   const pluginId = mod.id
   const store = new DisposableStore()
   const entries = new Set<Contribution>()
@@ -185,7 +191,7 @@ export function activateUiPlugin(mod: UiModule, nextSequence: () => number, chan
   try {
     let api: UiPluginContext['api'] | undefined
     if ('setup' in mod) {
-      api = pluginApiService.activate(pluginId, generation, store)
+      api = activatePluginApi(pluginId, generation, store, windowOverrides)
       mod.setup({
         api,
         pluginId,

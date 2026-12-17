@@ -14,7 +14,7 @@ import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
 import { createIpcHostApiTransport } from '../hostApiTransport'
-import { pluginApiService } from '../PluginApiService'
+import { createHostPluginApi } from '../rendererPluginApi'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
 afterEach(() => vi.restoreAllMocks())
@@ -167,9 +167,10 @@ it('cancels only its own pending host call, scopes progress by callId, and isola
 it('keeps session interactions in the renderer domain and revokes captured window methods', async () => {
   const open = vi.fn()
   const requestDeletion = vi.fn().mockResolvedValue(false)
-  const detach = pluginApiService.attach({ sessions: { open, requestDeletion } })
   let api!: PluginApi
-  const registration = new UiPluginRegistry().registerPlugin(
+  const registration = new UiPluginRegistry(undefined, {
+    agent: { sessions: { open, requestDeletion } }
+  }).registerPlugin(
     defineUiPlugin({
       id: 'fixture.interactions',
       setup(ctx) {
@@ -182,6 +183,8 @@ it('keeps session interactions in the renderer domain and revokes captured windo
     const sessions = api.agent.sessions
     sessions.open('s')
     expect(open).toHaveBeenCalledWith('s')
+    expect(() => sessions.open('')).toThrowError(expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT }))
+    expect(open).toHaveBeenCalledTimes(1)
     expect(await sessions.requestDeletion('s')).toBe(false)
     registration.dispose()
     expect(() => sessions.open('s')).toThrow()
@@ -189,7 +192,38 @@ it('keeps session interactions in the renderer domain and revokes captured windo
     expect(requestDeletion).toHaveBeenCalledTimes(1)
   } finally {
     registration.dispose()
-    detach()
+  }
+})
+
+it('routes default sessions.open through navigation IPC and rejects default requestDeletion', async () => {
+  const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
+  let api!: PluginApi
+  const registration = new UiPluginRegistry().registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.default-sessions',
+      setup(ctx) {
+        api = ctx.api
+      }
+    })
+  )
+
+  try {
+    api.agent.sessions.open('session-42')
+    expect(request).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
+      target: { conversationType: 'agent', conversationId: 'session-42' },
+      title: ''
+    })
+    expect(() => api.agent.sessions.open('   ')).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+    await expect(api.agent.sessions.requestDeletion('')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    await expect(api.agent.sessions.requestDeletion('session-42')).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+  } finally {
+    registration.dispose()
   }
 })
 
@@ -208,7 +242,7 @@ it('detaches progress on completion so later disposal does not emit cancel', asy
   }
   const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: session })
   const controller = new AbortController()
-  const created = await pluginApiService.host(controller.signal).agent.sessions.create(
+  const created = await createHostPluginApi(controller.signal).agent.sessions.create(
     {
       agentId: 'a',
       name: 'Review',
@@ -350,6 +384,11 @@ it('validates window.notify and window.openExternalUrl inputs and revokes them o
     expect(() => api.window.notify({ level: 'info', title: '' })).toThrowError(
       expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
     )
+    expect(() =>
+      api.window.notify({ level: 'info', title: 'Hi', extra: true } as unknown as Parameters<
+        PluginApi['window']['notify']
+      >[0])
+    ).toThrowError(expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT }))
 
     await expect(api.window.openExternalUrl('https://example.org/docs')).resolves.toBeUndefined()
     expect(openWebsiteSpy).toHaveBeenCalledWith('https://example.org/docs')
@@ -358,6 +397,9 @@ it('validates window.notify and window.openExternalUrl inputs and revokes them o
       code: PluginErrorCode.INVALID_ARGUMENT
     })
     await expect(api.window.openExternalUrl('file:///etc/passwd')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    await expect(api.window.openExternalUrl(' https://example.org/docs')).rejects.toMatchObject({
       code: PluginErrorCode.INVALID_ARGUMENT
     })
     expect(openWebsiteSpy).toHaveBeenCalledTimes(1)

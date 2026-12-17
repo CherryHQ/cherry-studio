@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { usePluginScopeId } from '@cherrystudio/plugin-sdk/host'
@@ -6,7 +6,7 @@ import { useAgent } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentChatSlotProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
-import { pluginApiService } from '@renderer/services/plugins/PluginApiService'
+import { createHostPluginApi } from '@renderer/services/plugins/rendererPluginApi'
 import { toast } from '@renderer/services/toast'
 
 import AgentConversation from './AgentConversation'
@@ -24,6 +24,14 @@ export default function AgentChatSlot({
   const { t } = useTranslation()
   const [created, setCreated] = useState<string>()
   const [pending, setPending] = useState(false)
+  const hostAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    hostAbortRef.current = controller
+    return () => {
+      controller.abort()
+    }
+  }, [])
   const current = sessionId ?? created
   const unavailable = scope !== null && !scopedAgent
   const { agents, isLoading } = useAgents({ enabled: !current && !unavailable })
@@ -41,7 +49,7 @@ export default function AgentChatSlot({
   async function start(agentId: string) {
     setPending(true)
     try {
-      const agent = scopedAgent ?? pluginApiService.host().agent
+      const agent = scopedAgent ?? createHostPluginApi((hostAbortRef.current ??= new AbortController()).signal).agent
       const session = await agent.sessions.create({ agentId, name })
       setCreated(session.id)
       onSessionCreated?.(session)

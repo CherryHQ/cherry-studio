@@ -205,7 +205,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '../../../../src/main/services/plugins/host/ipcTransport.ts',
       '../../../../src/main/ipc/handlers/plugin.ts',
       '../../../../src/shared/ipc/schemas/plugin.ts',
-      '../../../../src/renderer/services/plugins/PluginApiService.ts',
+      '../../../../src/renderer/services/plugins/rendererPluginApi.ts',
       '../../../../src/renderer/services/plugins/hostApiTransport.ts',
       '../../../../src/renderer/services/plugins/uiPluginRegistry.ts',
       '../../../../src/renderer/services/plugins/pluginActivation.ts',

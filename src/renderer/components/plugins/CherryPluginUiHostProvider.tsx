@@ -14,6 +14,8 @@ import {
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
 
+import { cherryPluginWindowCommands } from './cherryPluginWindowCommands'
+
 function readPluginUiCacheBucket(
   cacheMap: Record<string, Record<string, unknown>>,
   pluginId: string
@@ -118,7 +120,7 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
-    bootstrapBuiltinUiPlugins()
+    bootstrapBuiltinUiPlugins(cherryPluginWindowCommands)
     let active = true
     void ipcApi
       .request('plugin.list')

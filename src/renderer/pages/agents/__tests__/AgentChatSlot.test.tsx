@@ -64,3 +64,28 @@ it('does not grant host commands to a plugin scope without an activation', () =>
   )
   expect(screen.queryByRole('button', { name: /Writer/ })).toBeNull()
 })
+
+it('aborts an in-flight host session creation when the slot unmounts', async () => {
+  const pending = Promise.withResolvers<{ ok: false; error: { code: string; message: string } }>()
+  const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel) => {
+    if (channel === 'plugin.host.call') return pending.promise
+    if (channel === 'plugin.host.cancel') return { cancelled: true }
+    throw new Error(`Unexpected IPC channel: ${channel}`)
+  })
+
+  const user = userEvent.setup()
+  const view = render(
+    <AgentSurfaceProvider value={{ ChatSlot, Conversation: () => null }}>
+      <AgentChatSlot resourceId="note-abort" name="Review" />
+    </AgentSurfaceProvider>
+  )
+
+  await user.click(screen.getByRole('button', { name: /Writer/ }))
+  const callPayload = request.mock.calls[0][1] as { callId: string }
+
+  view.unmount()
+
+  expect(request).toHaveBeenCalledWith('plugin.host.cancel', { callId: callPayload.callId })
+  pending.resolve({ ok: false, error: { code: 'CANCELLED', message: 'cancelled' } })
+  await Promise.resolve()
+})

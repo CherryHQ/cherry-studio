@@ -49,7 +49,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 | `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用。渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
 | `api/workspace` | `workspace.list` 和 `workspace.register`。通过 `agent.sessions.create` 请求环境，进度和取消只作用于该次操作 |
 | `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
-| `api/window` | 渲染进程通过 `useWindow()` 调用经 `PluginApiService` Zod 校验的 `window.notify` 与 `window.openExternalUrl`，替代 `useHostActions()` |
+| `api/window` | 渲染进程通过 `useWindow()` 调用经 `rendererPluginApi` 校验的 `window.notify` 与 `window.openExternalUrl`，替代 `useHostActions()` |
 | `host` | 仅宿主使用的装配入口（受 `cherry-host` 条件保护的 `@cherrystudio/plugin-sdk/host`）：包含 `PluginUiHostProvider`、`PluginScopeProvider`、`AgentSessionPluginProvider`、`AgentSurfaceProvider`、`createPluginRpcClient`、`useOptionalPluginUiHostBridge` 与 `usePluginScopeId` |
 | `ui/agent` | 消费由 `host` 提供的上下文（`AgentSurfaceProvider` 只提供聊天组件）；插件作用域失效时，组件不能改用宿主页面权限 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |

@@ -69,7 +69,7 @@ const domainAgnosticHostInfra = new Set([
   'src/main/services/plugins/PluginRegistryService.ts',
   'src/main/services/plugins/serverPluginApi.ts',
   'src/main/ipc/handlers/plugin.ts',
-  'src/renderer/services/plugins/PluginApiService.ts',
+  'src/renderer/services/plugins/rendererPluginApi.ts',
   'src/renderer/services/plugins/hostApiTransport.ts'
 ])
 
@@ -90,7 +90,7 @@ function isStrictTypedHostApiFile(file) {
     file.startsWith('packages/plugin-sdk/src/api/') ||
     file.startsWith('src/main/services/plugins/host/') ||
     /^src\/main\/(?:ai|features|services)\/.*PluginApi\.ts$/.test(file) ||
-    file === 'src/renderer/services/plugins/PluginApiService.ts' ||
+    file === 'src/renderer/services/plugins/rendererPluginApi.ts' ||
     file === 'src/renderer/services/plugins/hostApiTransport.ts'
   )
 }
