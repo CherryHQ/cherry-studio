@@ -125,3 +125,51 @@ it('supersedes an incompatible active Claude configDir context even on an empty 
   expect(contexts.context(original.id).status).toBe('reclaimable')
   expect(contexts.isNativeThreadClaimed('claude-code', 'cc-original')).toBe(false)
 })
+
+it('selects the newly forked Claude context when an edit-and-resend turn has a pending assistant placeholder (#28533)', () => {
+  const original = contexts.activateContext(prepareClaudeBranch(sessionId, '/test/claude', 'cc-old').id, 'cc-old', {
+    supersedeSession: false
+  }).activated
+  const u1 = messages.saveMessage({
+    sessionId,
+    contextId: original.id,
+    message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 1' }] } }
+  })
+  const a1 = messages.saveMessage({
+    sessionId,
+    parentId: u1.id,
+    contextId: original.id,
+    message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Reply 1' }] } }
+  })
+  const forkedId = randomUUID()
+  const { pendingReply, forkedBranch } = application.get('DbService').withWriteTx((tx) => {
+    const edited = messages.saveMessage(
+      {
+        sessionId,
+        parentId: a1.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Turn 2 edited' }] } }
+      },
+      { db: tx }
+    )
+    const pendingReply = messages.saveMessage(
+      {
+        sessionId,
+        parentId: edited.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      },
+      { db: tx }
+    )
+    const reserved = reserveClaudeBranchTx(tx, sessionId, edited.id, forkedId)
+    messages.stampMessageContextTx(tx, sessionId, [edited.id, pendingReply.id], reserved.id)
+    const forkedBranch = contexts.activateContextTx(tx, reserved.id, forkedId, {
+      supersedeSession: false
+    }).activated
+    return { pendingReply, forkedBranch }
+  })
+
+  expect(prepareClaudeBranch(sessionId, '/test/claude', forkedId, pendingReply.id, true)).toMatchObject({
+    id: forkedBranch.id,
+    nativeThreadId: forkedId,
+    status: 'active'
+  })
+})

@@ -1,8 +1,8 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 
 import { application } from '@application'
 import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
-import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
@@ -224,13 +224,16 @@ export interface BranchOwnershipResolution {
 /**
  * Step back past a newly dispatched unsubmitted turn (pending assistant reply over an unbound user
  * input) so branch ownership and handoff cutoff inspect pre-turn settled history only.
+ * Keep `branchHeadId` when the pending turn already carries an explicit non-reclaimable context
+ * reservation (e.g. an edit-and-resend branch stamped with its newly forked context).
  */
 export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branchHeadId: string): string {
   const head = tx
     .select({
       role: agentSessionMessageTable.role,
       status: agentSessionMessageTable.status,
-      parentId: agentSessionMessageTable.parentId
+      parentId: agentSessionMessageTable.parentId,
+      contextId: agentSessionMessageTable.contextId
     })
     .from(agentSessionMessageTable)
     .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, branchHeadId)))
@@ -243,6 +246,7 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     .select({
       role: agentSessionMessageTable.role,
       parentId: agentSessionMessageTable.parentId,
+      contextId: agentSessionMessageTable.contextId,
       inputContextId: agentSessionMessageTable.inputContextId,
       nativeInputId: agentSessionMessageTable.nativeInputId,
       pos: agentSessionMessageTable.pos
@@ -258,6 +262,24 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     parent.pos !== null
   ) {
     return branchHeadId
+  }
+  const stampedContextIds = [...new Set([head.contextId, parent.contextId].filter((id): id is string => id !== null))]
+  if (stampedContextIds.length > 0) {
+    const hasLiveReservation = Boolean(
+      tx
+        .select({ id: agentSessionContextTable.id })
+        .from(agentSessionContextTable)
+        .where(
+          and(
+            eq(agentSessionContextTable.sessionId, sessionId),
+            inArray(agentSessionContextTable.id, stampedContextIds),
+            ne(agentSessionContextTable.status, 'reclaimable')
+          )
+        )
+        .limit(1)
+        .get()
+    )
+    if (hasLiveReservation) return branchHeadId
   }
   return parent.parentId ?? branchHeadId
 }
