@@ -3226,6 +3226,7 @@
   "marketplace.category.web_development": "Phát triển web",
   "marketplace.configure": "Cấu hình",
   "marketplace.copy_description": "Sao chép mô tả",
+  "marketplace.copy_instructions": "Sao chép chỉ dẫn",
   "marketplace.curated": "Tuyển chọn",
   "marketplace.downloads": "Lượt tải",
   "marketplace.included_skills": "Kỹ năng đi kèm ({{total}})",
