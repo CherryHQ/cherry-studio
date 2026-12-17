@@ -17,6 +17,7 @@ const {
   agentSessionMessageService,
   agentSessionService,
   getPurpose,
+  isCoordinatedMessage,
   fileEntryService,
   messageService,
   createAgent,
@@ -34,6 +35,7 @@ const {
   },
   agentSessionService: { getById: vi.fn() },
   getPurpose: vi.fn(),
+  isCoordinatedMessage: vi.fn(),
   fileEntryService: { findById: vi.fn() },
   messageService: { getById: vi.fn() },
   createAgent: vi.fn(),
@@ -50,6 +52,7 @@ const {
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
+vi.mock('@data/services/coordinatedMessageVisibility', () => ({ isCoordinatedMessage }))
 vi.mock('@data/services/PersonalAssistantService', () => ({ personalAssistantService: { getPurpose } }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
@@ -134,6 +137,7 @@ const ipcApiService = { send: vi.fn() }
 beforeEach(() => {
   vi.clearAllMocks()
   getPurpose.mockReturnValue('ordinary')
+  isCoordinatedMessage.mockReturnValue(false)
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
   createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
@@ -764,6 +768,16 @@ describe('aiHandlers — streaming', () => {
 
     finishDrain()
     await expect(aborting).resolves.toBeUndefined()
+  })
+
+  it('get_tool_result hides a private reply even if its ordinary session has a live result', async () => {
+    isCoordinatedMessage.mockImplementation((sessionId, id) => sessionId === 'session-1' && id === 'private-reply')
+    aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: true, output: 'private text' })
+    const result = await aiHandlers['ai.tool.get_result'](
+      { topicId: 'agent-session:session-1', messageId: 'private-reply', toolCallId: 'call-1', purpose: 'full' },
+      { senderId: null }
+    )
+    expect(result).toEqual({ status: 'unavailable' })
   })
 
   it('get_tool_result prefers the active stream over the persisted copy', async () => {

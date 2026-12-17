@@ -203,7 +203,11 @@ class AssistantPublicationService {
     const work = target.work ?? response.work
     if (work) {
       if (response.work && response.work.deliveryId !== work.deliveryId) unavailable()
-      if (!target.work && target.input.workRef && target.input.workRef !== work.workRef) unavailable()
+      if (!target.work && target.input.workRef) {
+        const { workRef, revision } = target.input
+        const ownRevision = work.sourceId === sourceId && revision !== null && work.revision === revision + 1
+        if (workRef !== work.workRef || (revision !== work.revision && !ownRevision)) unavailable()
+      }
       works.verifyTx(tx, work, sessionId, work.sessionId)
     }
     const files: string[] = []

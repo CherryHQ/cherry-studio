@@ -488,10 +488,10 @@ Only the live Pi root of a bound coordinator receives `list_work`,
 `dispatch_work`, `cancel_work` and `send_to_user`. Main checks the native conversation, input,
 tool call, pending reply and permission policy at execution. A model uses short
 references from the current turn to select an authorized target. A turn can
-contain multiple user messages. Each keeps its own request reference, so
-dispatching the first item for a second request cannot reuse the first
-request's receipt. A fork,
-a script or a guessed tool name cannot grant that access. The host rejects a
+contain multiple user messages. Each keeps its own request reference.
+Dispatch, cancellation and publication require that reference when several
+requests are active. A read-only listing can recover missing references.
+A fork, a script or a guessed tool name cannot grant access. The host rejects a
 call when its approval policy changes before execution. Work dispatch and
 cancellation require an interactive coordinator turn.
 
@@ -552,8 +552,11 @@ already read.
 Main registers a user input in `assistant_publication` when it accepts the
 original message, including a queued Steer or Follow-up. Recovery reuses the
 same entry. A card selection pins a work reference and revision. Main checks
-the selection before accepting the input and again before dispatch. An
-internal delivery with a user role cannot create a public input.
+the selection before accepting the input and again before dispatch,
+cancellation and publication. A request can publish progress on its own
+successor revision. A newer revision from another request requires a new
+selection. An internal delivery with a user role cannot create a public
+input.
 
 `send_to_user` publishes locally. The live request identifies the recipient.
 The publication and selected output references commit in a single write.
@@ -574,6 +577,13 @@ eligible work receipt. An accepted work card already covers the initial
 request. A queued input or a crash may prevent a claimed correction from
 running. If the reply settles without a valid outlet, the public view exposes
 a retry state. It never substitutes the model's private final text.
+
+A linked ordinary conversation keeps its local questions. Desktop history
+can show the authorized handoff in its original session. A copy in a fork
+does not authorize the attachment tools. External history, diagnostics and
+exports exclude private work. For a mixed session, Doctor retains ordinary
+user questions and status evidence but cannot send raw logs, provider
+errors, requests or the native transcript to its model.
 
 ### Follow-up admission
 

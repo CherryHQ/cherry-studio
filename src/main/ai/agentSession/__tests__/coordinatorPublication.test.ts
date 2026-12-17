@@ -15,9 +15,9 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
-import { cancelWork, dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
+import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
-import { coordinatorInputRef, readCoordinatorFacts } from '../paAccess'
+import { coordinatorInputRef, createTrustedTurn, readCoordinatorFacts } from '../paAccess'
 
 describe('Personal Assistant public conversation', () => {
   const dbh = setupTestDatabase()
@@ -167,6 +167,26 @@ describe('Personal Assistant public conversation', () => {
     expect(await dispatchWork(turn, { message: 'Translate', ...selection })).toEqual(changed)
     expect(() => input('stale', 'Ignore stale selection', selection)).toThrow()
     expect(publications.conversation().work).toMatchObject([{ workRef: work.workRef, revision: 2, status: 'accepted' }])
+  })
+  it('rejects another input’s revised result even with a fresh reference but keeps its owner and clarification available', async () => {
+    const work = await dispatchWork(input('original'), { message: 'Report' })
+    finish(work)
+    const selection = { workRef: work.workRef, expectedRevision: work.revision }
+    const first = input('edit', 'Revise it', selection)
+    const second = input('also', 'Show the previous report', selection)
+    messages.linkReply(host.sessionId, [first.sourceRef], second.turnRef)
+    const edit = createTrustedTurn({ ...second, headless: false, sourceRef: first.sourceRef, permission: {} })!
+    const revision = await dispatchWork(edit, { message: 'Revise it', ...selection })
+    const updated = listWorkTargets(second).referenceFor(revision.workRef)!
+    expect(updated).toBeTruthy()
+    await expect(publishToUser(second, { work: updated, message: 'Here is the new version.' })).rejects.toThrow()
+    await publishToUser(second, { message: 'Which version did you mean?' })
+    await publishToUser(edit, {
+      message: 'I started the revision.',
+      work: listWorkTargets(edit).referenceFor(work.workRef),
+      kind: 'progress'
+    })
+    expect(publications.conversation().entries.at(-1)).toMatchObject({ kind: 'progress', revision: 2 })
   })
   it('cannot cancel a different item while a work card is selected', async () => {
     const source = input('source', 'Write reports A and B')

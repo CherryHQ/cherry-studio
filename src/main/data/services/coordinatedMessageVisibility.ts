@@ -3,6 +3,7 @@ import { and, eq, inArray, ne, type SQLWrapper, sql } from 'drizzle-orm'
 import { application } from '@application'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 
 import { agentSessionPathIds } from './agentSessionMessageTree'
@@ -35,6 +36,23 @@ export function isCoordinatedMessage(sessionId: string, messageId: string): bool
       .select({ id: messages.id })
       .from(messages)
       .where(and(eq(messages.sessionId, sessionId), eq(messages.id, messageId), coordinatedMessageSql()))
+      .get()
+  )
+}
+
+/** Raw session evidence can outlive both the delivery and its assistant row. */
+export function hasCoordinatedHistoryTx(tx: DbOrTx, sessionId: string): boolean {
+  const work = tx
+    .select({ id: assistantWorkTable.deliveryId })
+    .from(assistantWorkTable)
+    .where(eq(assistantWorkTable.sessionId, sessionId))
+    .get()
+  return Boolean(
+    work ??
+    tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.sessionId, sessionId), coordinatedMessageSql()))
       .get()
   )
 }

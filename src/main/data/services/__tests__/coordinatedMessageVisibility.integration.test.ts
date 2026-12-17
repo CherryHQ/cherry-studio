@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -14,10 +17,13 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { artifactTable } from '@data/db/schemas/artifact'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { artifactService } from '@data/services/ArtifactService'
+import { DOCTOR_TOOLS } from '@main/ai/agents/doctor/doctorTools'
 import { readAllConversationMessages, readConversation } from '@main/ai/messages/readConversation'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager, type StreamListener } from '@main/ai/streamManager'
 import { ConversationNotificationService } from '@main/services/ConversationNotificationService'
 import { collectChatRecords } from '@main/services/diagnostics/chatRecordCollector'
@@ -232,6 +238,125 @@ describe('personal assistant publication boundaries', () => {
     expect(
       listMessages('ordinary', revisionOf(getSession('ordinary').updatedAt)).items.map(({ messageId }) => messageId)
     ).toEqual([ordinary.id])
+  })
+
+  function bindDoctorFailure(sessionId: string) {
+    const failure = messages.saveMessage({
+      sessionId,
+      message: {
+        role: 'assistant',
+        status: 'error',
+        data: {
+          parts: [
+            {
+              type: 'data-error',
+              data: {
+                message: 'Ordinary provider failure',
+                statusCode: 400,
+                responseBody: marker.tool,
+                requestBodyValues: { opaqueProviderField: marker.tool }
+              }
+            }
+          ]
+        }
+      }
+    })
+    MockApplicationUtils.setService('DoctorAgentService', {
+      incidentForSession: () => ({ topicId: buildAgentSessionTopicId(sessionId), messageId: failure.id })
+    })
+    return failure
+  }
+
+  async function doctorSession(action: string): Promise<Record<string, unknown>> {
+    const tool = DOCTOR_TOOLS.find(({ name }) => name === 'session')!
+    const response = await tool.handler({ action }, { sessionId: 'doctor-analysis' })
+    const body = response.content[0]
+    if (body?.type !== 'text') throw new Error('Expected Doctor session evidence')
+    return JSON.parse(body.text)
+  }
+
+  it('keeps a normal failure and its public question while excluding private Doctor history', async () => {
+    const before = saveText('ordinary', 'Original public question')
+    finishWork(startWork())
+    const question = saveText('ordinary', 'Ordinary follow-up question')
+    const failure = bindDoctorFailure('ordinary')
+    expect(await doctorSession('messages')).toMatchObject({
+      messages: [{ id: before.id }, { id: question.id }, { id: failure.id, status: 'error' }]
+    })
+    expect(JSON.stringify(await doctorSession('messages'))).not.toContain(marker.tool)
+  })
+
+  it.each(['logs', 'transcript', 'overview', 'request'] as const)(
+    'withholds mixed-session private evidence from Doctor %s',
+    async (action) => {
+      finishWork(startWork())
+      saveText('ordinary', 'Visible follow-up')
+      const failure = bindDoctorFailure('ordinary')
+      const logs = mkdtempSync(path.join(tmpdir(), 'doctor-boundary-'))
+      vi.spyOn(application, 'getPath').mockReturnValue(logs)
+      const at = new Date(failure.createdAt)
+      const day = [at.getFullYear(), at.getMonth() + 1, at.getDate()]
+        .map((value) => String(value).padStart(2, '0'))
+        .join('-')
+      writeFileSync(path.join(logs, `app.${day}.log`), JSON.stringify({ sessionId: 'ordinary', message: marker.tool }))
+      const transcript = vi.fn().mockResolvedValue([
+        { kind: 'api_error_message', text: marker.internal },
+        { kind: 'tool_error', content: marker.tool }
+      ])
+      vi.spyOn(runtimeDriverRegistry, 'getAgentSessionDriver').mockReturnValue({
+        type: 'claude-code',
+        connect: vi.fn(),
+        validateSession: vi.fn(),
+        readTranscriptEvidence: transcript
+      })
+      vi.spyOn(messages, 'getNativeSessionId').mockReturnValue('native-thread')
+      try {
+        const evidence = JSON.stringify(await doctorSession(action))
+        expect(evidence).not.toContain(marker.internal)
+        expect(evidence).not.toContain(marker.tool)
+        expect(transcript).not.toHaveBeenCalled()
+      } finally {
+        rmSync(logs, { recursive: true, force: true })
+      }
+    }
+  )
+
+  it('retains the Doctor raw-evidence boundary after the private messages are deleted', async () => {
+    const work = startWork()
+    const result = finishWork(work)
+    dbh.db
+      .insert(assistantWorkTable)
+      .values({
+        deliveryId: work.request.id,
+        workRef: 'tracked-work',
+        revision: 1,
+        ownerSessionId: 'coordinator',
+        sourceId: 'origin',
+        item: 1,
+        fingerprint: 'fingerprint',
+        title: 'Private work',
+        sessionId: 'ordinary',
+        agentId: 'shared-agent',
+        workspaceId: 'workspace'
+      })
+      .run()
+    messages.deleteSessionMessage('ordinary', result.id)
+    messages.deleteSessionMessage('ordinary', work.request.id)
+    const failure = bindDoctorFailure('ordinary')
+    expect(await doctorSession('overview')).toMatchObject({
+      message: { id: failure.id, status: 'error', parts: [] },
+      errors: []
+    })
+    expect(await doctorSession('logs')).toHaveProperty('unavailable')
+  })
+
+  it('treats direct Doctor access to a managed failure as unavailable', async () => {
+    bindDoctorFailure('coordinator')
+    expect(await doctorSession('overview')).toEqual({ missing: true })
+    expect(await doctorSession('messages')).toEqual({ messages: [], missing: true })
+    expect(await doctorSession('request')).toEqual({ missing: true })
+    expect(await doctorSession('logs')).toHaveProperty('unavailable')
+    expect(await doctorSession('transcript')).toHaveProperty('unavailable')
   })
 
   it('keeps diagnostic chat archives within the same public history boundary', async () => {

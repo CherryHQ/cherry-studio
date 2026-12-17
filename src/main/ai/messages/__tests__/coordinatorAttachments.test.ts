@@ -47,6 +47,7 @@ import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
 
+import { listAgentSessionAttachments } from '../agentSessionAttachments'
 import { createAssistantFileAttachmentHandle } from '../assistantFileAttachments'
 import {
   bindMaterialsTx,
@@ -200,6 +201,47 @@ describe('coordinator attachment delivery', () => {
       return delivery
     })
   }
+
+  it('never re-authorizes copied work files when a fork clears the delivery envelope', async () => {
+    const turn = host.next('fork', 'Read the restricted file')
+    const hidden = await managed('restricted', 'private bytes')
+    setSource(
+      turn,
+      [{ type: 'text', text: 'Read the restricted file' }, hidden],
+      [readCherryMeta(hidden)!.fileEntryId!]
+    )
+    const request = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+    const fork = sessions.create({
+      agentId: 'worker-agent',
+      name: 'Ordinary fork',
+      workspace: { type: 'user', workspaceId: 'target' }
+    })
+    const ordinary = await managed('ordinary', 'ordinary bytes')
+    insertAgentSessionMessages(db.db, [
+      {
+        sessionId: fork.id,
+        id: 'copied-input',
+        role: 'user',
+        status: 'success',
+        data: { coordinatedWork: true, parts: request.data.parts }
+      },
+      {
+        sessionId: fork.id,
+        id: 'normal-input',
+        parentId: 'copied-input',
+        role: 'user',
+        status: 'success',
+        data: { parts: [ordinary] }
+      }
+    ])
+    db.db.update(agentSessionTable).set({ activeNodeId: 'normal-input' }).where(eq(agentSessionTable.id, fork.id)).run()
+    expect(messages.getSessionMessage(fork.id, 'copied-input').data.parts?.some((p) => p.type === 'file')).toBe(true)
+    expect(messages.listSessionMessages(fork.id, { visibility: 'desktop' }).items.map((message) => message.id)).toEqual(
+      ['normal-input']
+    )
+    expect(listAgentSessionAttachments(fork.id).map((a) => a.displayName)).toEqual(['ordinary.csv'])
+  })
 
   it('needs a mounted and enabled reader before accepting an attached file for a custom Pi agent', async () => {
     const turn = host.next('custom', 'Compare prices')

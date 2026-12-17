@@ -419,6 +419,7 @@ describe('desktop Pi Durable connection', () => {
       MockApplicationUtils.setService('AiStreamManager', {
         hasLiveStream: () => false,
         hasUnsettledTopicWork: () => false,
+        withDispatchLock: (_topic: string, action: () => Promise<void>) => action(),
         drainRuntimeReply: async () => {},
         pauseRuntimeTurn: () => {},
         retireToolApproval: () => {},
@@ -873,10 +874,18 @@ describe('desktop Pi Durable connection', () => {
           const steer = modelRequest.messages.find(
             (part) => part.role === 'user' && messageText(part).includes(steerText)
           )
+          const accepted = modelRequest.messages.find(
+            (part) => part.role === 'toolResult' && part.toolCallId === 'first-work'
+          )
+          if (!accepted || accepted.role !== 'toolResult' || accepted.isError)
+            throw new Error('Expected the original work receipt')
           request = steer && messageText(steer).match(/<request ref="([^"]+)"\s*\/>/)?.[1]
           return assistantReply(
             [
               work('missing-ref', 'Unattributed report'),
+              toolCallPart('cancel-without-source', 'mcp__cherry_tools__cancel_work', {
+                work: JSON.parse(messageText(accepted)).work
+              }),
               work('unplaced-ref', 'Forged report', coordinatorInputRef(input.sessionId, unrelated.id)),
               work('steer-work', 'Labels report', request),
               toolCallPart('list-current-inputs', 'mcp__cherry_tools__list_work', request ? { request } : {})
@@ -927,6 +936,15 @@ describe('desktop Pi Durable connection', () => {
         content: [expect.objectContaining({ text: expect.stringContaining('request reference is unavailable') })]
       })
       expect(results?.[3]?.content).toEqual(results?.[4]?.content)
+      const rejectedCancel = script.calls
+        .at(-1)
+        ?.messages.find((part) => part.role === 'toolResult' && part.toolCallId === 'cancel-without-source')
+      const original = dbh.db.select().from(assistantWorkTable).where(eq(assistantWorkTable.sourceId, first.id)).get()!
+      expect(messages.getSessionMessage(original.sessionId, original.deliveryId).delivery?.status).toBe('accepted')
+      expect(rejectedCancel).toMatchObject({
+        isError: true,
+        content: [expect.objectContaining({ text: expect.stringContaining('Multiple requests are active') })]
+      })
       const listed = script.calls
         .at(-1)
         ?.messages.find((part) => part.role === 'toolResult' && part.toolCallId === 'list-current-inputs')

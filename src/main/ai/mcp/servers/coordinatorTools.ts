@@ -26,7 +26,7 @@ function tool<S extends z.ZodObject>(
 ): CoordinatorTool {
   return {
     name,
-    requiresInputRef: name === 'dispatch_work' || name === 'send_to_user',
+    requiresInputRef: name !== 'list_work',
     description,
     parameters: z.toJSONSchema(input, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     async execute(origin, args, signal) {
