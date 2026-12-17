@@ -4,6 +4,12 @@ import { UniqueModelIdSchema } from '@shared/data/types/model'
 
 import { defineRoute } from '../define'
 
+const cherryCloudDefaultModelAdoptionSchema = z.array(
+  z.enum(['chat.default_model_id', 'feature.quick_assistant.model_id', 'feature.translate.model_id'])
+)
+
+export type CherryCloudDefaultModelAdoption = z.infer<typeof cherryCloudDefaultModelAdoptionSchema>
+
 export const cherryCloudStatusSchema = z.strictObject({
   scopeId: z.string(),
   revision: z.number().int().nonnegative(),
@@ -218,10 +224,10 @@ export const cherryCloudRequestSchemas = {
   'cherry_cloud.public_plans.get': defineRoute({ input: z.void(), output: cherryCloudPublicPlanCatalogSchema }),
   'cherry_cloud.amd_status.get': defineRoute({ input: z.void(), output: cherryCloudAmdStatusSchema.nullable() }),
   'cherry_cloud.notifications.active.get': defineRoute({ input: z.void(), output: z.boolean() }),
-  /** Moves defaults still on Cherry-provided models to the catalog default; resolves whether any changed. */
+  /** Moves defaults still on Cherry-provided models to the catalog default; reports the defaults actually changed. */
   'cherry_cloud.default_model.adopt': defineRoute({
     input: z.strictObject({ modelId: UniqueModelIdSchema }),
-    output: z.boolean()
+    output: cherryCloudDefaultModelAdoptionSchema
   })
 }
 

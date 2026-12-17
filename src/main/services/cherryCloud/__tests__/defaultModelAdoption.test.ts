@@ -22,7 +22,10 @@ describe('adoptCloudDefaultModel', () => {
       'feature.translate.model_id': 'openai::gpt-4o'
     })
 
-    await expect(adoptCloudDefaultModel(AUTO)).resolves.toBe(true)
+    await expect(adoptCloudDefaultModel(AUTO)).resolves.toEqual([
+      'chat.default_model_id',
+      'feature.quick_assistant.model_id'
+    ])
     expect(read()).toEqual({ chat: AUTO, quickAssistant: AUTO, translate: 'openai::gpt-4o' })
   })
 
@@ -33,7 +36,7 @@ describe('adoptCloudDefaultModel', () => {
       'feature.translate.model_id': null
     })
 
-    await expect(adoptCloudDefaultModel(AUTO)).resolves.toBe(true)
+    await expect(adoptCloudDefaultModel(AUTO)).resolves.toEqual(['chat.default_model_id', 'feature.translate.model_id'])
     expect(read()).toEqual({ chat: AUTO, quickAssistant: null, translate: AUTO })
   })
 
@@ -46,7 +49,17 @@ describe('adoptCloudDefaultModel', () => {
     // The user's Translate choice reaches main before the activation request does.
     MockMainPreferenceServiceUtils.setPreferenceValue('feature.translate.model_id', 'openai::gpt-4o')
 
-    await expect(adoptCloudDefaultModel(AUTO)).resolves.toBe(false)
+    await expect(adoptCloudDefaultModel(AUTO)).resolves.toEqual([])
     expect(read().translate).toBe('openai::gpt-4o')
+  })
+  it('reports only the changed translation default when chat already uses the catalog model', async () => {
+    MockMainPreferenceServiceUtils.setMultiplePreferenceValues({
+      'chat.default_model_id': AUTO,
+      'feature.quick_assistant.model_id': null,
+      'feature.translate.model_id': 'cherryai::qwen'
+    })
+
+    await expect(adoptCloudDefaultModel(AUTO)).resolves.toEqual(['feature.translate.model_id'])
+    expect(read()).toEqual({ chat: AUTO, quickAssistant: null, translate: AUTO })
   })
 })

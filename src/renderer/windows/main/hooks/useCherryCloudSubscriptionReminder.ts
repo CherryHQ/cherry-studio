@@ -44,16 +44,11 @@ export function useCherryCloudSubscriptionReminder(): void {
     if (defaultModelId) {
       void ipcApi
         .request('cherry_cloud.default_model.adopt', { modelId: defaultModelId })
-        .then(async (adopted) => {
-          if (!adopted) return
+        .then(async (changedKeys) => {
+          if (changedKeys.length === 0) return
           const model = await dataApiService.get(`/models/${defaultModelId}`).catch(() => undefined)
           // The user may have replaced every adopted default while the model name was loading.
-          if (
-            preferenceService.getCachedValue('chat.default_model_id') !== defaultModelId &&
-            preferenceService.getCachedValue('feature.translate.model_id') !== defaultModelId &&
-            preferenceService.getCachedValue('feature.quick_assistant.model_id') !== defaultModelId
-          )
-            return
+          if (!changedKeys.some((key) => preferenceService.getCachedValue(key) === defaultModelId)) return
           toast.info(
             t('settings.subscription.default_model_switched', {
               model: model?.name?.trim() ? model.name : parseUniqueModelId(defaultModelId).modelId

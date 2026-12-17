@@ -10,6 +10,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import type {
   CherryCloudAccountPlans,
   CherryCloudAccountReceipt,
+  CherryCloudDefaultModelAdoption,
   CherryCloudStatus
 } from '@shared/ipc/schemas/cherryCloud'
 
@@ -191,10 +192,16 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await act(async () => Promise.resolve())
     expect(toast.success).not.toHaveBeenCalled()
   })
-  async function activateWithAdoption(adopted: boolean, name = 'Auto Router') {
+  async function activateWithAdoption(
+    adopted: boolean,
+    name = 'Auto Router',
+    changedKeys: CherryCloudDefaultModelAdoption = adopted
+      ? ['chat.default_model_id', 'feature.translate.model_id']
+      : []
+  ) {
     const fallback = request.getMockImplementation()!
     request.mockImplementation(async (route, input) =>
-      route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: adopted } : fallback(route, input)
+      route === 'cherry_cloud.default_model.adopt' ? { ok: true, data: changedKeys } : fallback(route, input)
     )
     vi.mocked(dataApiService.get).mockImplementation(async (path: string) =>
       path === '/models/cherryai-subscription::auto' ? { name } : undefined
@@ -207,7 +214,10 @@ describe('useCherryCloudSubscriptionReminder', () => {
     defaultModelId = 'cherryai-subscription::auto'
     mockPreferenceState.set('chat.default_model_id', adopted ? defaultModelId : null)
     mockPreferenceState.set('feature.translate.model_id', adopted ? defaultModelId : null)
-    mockPreferenceState.set('feature.quick_assistant.model_id', null)
+    mockPreferenceState.set(
+      'feature.quick_assistant.model_id',
+      changedKeys.includes('feature.quick_assistant.model_id') ? defaultModelId : null
+    )
     plans = paid('Plus')
     await returnFromBrowser()
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
@@ -231,10 +241,15 @@ describe('useCherryCloudSubscriptionReminder', () => {
     async (remaining) => {
       const lookup = Promise.withResolvers<{ name: string }>()
       vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
-      await activateWithAdoption(true)
+      await activateWithAdoption(true, 'Auto Router', [
+        'chat.default_model_id',
+        'feature.translate.model_id',
+        'feature.quick_assistant.model_id'
+      ])
       expect(dataApiService.get).toHaveBeenCalledWith('/models/cherryai-subscription::auto')
       mockPreferenceState.set('chat.default_model_id', 'openai::gpt-4o-mini')
       mockPreferenceState.set('feature.translate.model_id', 'openai::gpt-4o-mini')
+      mockPreferenceState.set('feature.quick_assistant.model_id', 'openai::gpt-4o-mini')
       if (remaining) mockPreferenceState.set(remaining, defaultModelId)
       await act(async () => {
         lookup.resolve({ name: 'Auto Router' })
@@ -244,6 +259,27 @@ describe('useCherryCloudSubscriptionReminder', () => {
       if (remaining) expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router')
       else expect(toast.info).not.toHaveBeenCalled()
       expect(mockPreferenceState.get('chat.default_model_id')).toBe('openai::gpt-4o-mini')
+    }
+  )
+  it.each([false, true])(
+    'only counts defaults changed by this adoption (translation retained: %s)',
+    async (retained) => {
+      const lookup = Promise.withResolvers<{ name: string }>()
+      vi.mocked(dataApiService.get).mockImplementationOnce(() => lookup.promise)
+      await activateWithAdoption(true, 'Auto Router', ['feature.translate.model_id'])
+      // Chat already used Auto Router before activation; only translation was adopted.
+      if (!retained) mockPreferenceState.set('feature.translate.model_id', 'openai::gpt-4o-mini')
+      await act(async () => {
+        lookup.resolve({ name: 'Auto Router' })
+        await lookup.promise
+      })
+
+      expect(mockPreferenceState.get('chat.default_model_id')).toBe(defaultModelId)
+      expect(mockPreferenceState.get('feature.translate.model_id')).toBe(
+        retained ? defaultModelId : 'openai::gpt-4o-mini'
+      )
+      if (retained) expect(toast.info).toHaveBeenCalledWith('默认模型已切换为 Auto Router')
+      else expect(toast.info).not.toHaveBeenCalled()
     }
   )
   it('leaves defaults alone when the account was already paid at sign-in', async () => {
