@@ -11,6 +11,7 @@ import { and, createRetryableModel, finishReason, result } from 'ai-retry/langua
 
 import { type AiPlugin, createExecutor } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import { isGenUiToolName, repairGenUiInput } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
 
 import type { AppProviderSettingsMap } from '../../../types'
@@ -78,7 +79,9 @@ export function createAiRepair<T extends AppProviderId>(ctx: AiRepairContext<T>)
       }
 
       for (const candidate of candidates) {
-        const direct = await validate(candidate)
+        const direct = await validate(
+          isGenUiToolName(toolCall.toolName) ? (repairGenUiInput(candidate) ?? candidate) : candidate
+        )
         if (direct !== undefined) return direct
         if (
           typeof candidate === 'object' &&

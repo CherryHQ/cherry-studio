@@ -14,6 +14,9 @@ enter through the package exports.
   its props. Props expose design tokens only. `.default()` marks a token's default value.
 - `genUiInputSchema` is the strict tool input schema. It admits only the current catalog and leaves
   defaults out, so a stored input is exactly what the model sent.
+- `repairGenUiInput` decodes a JSON-encoded `elements` array once, returning a repaired input only if
+  it satisfies the strict write schema. Tool adapters use it before validation. `buildGenUiView` uses
+  it when reading encoded input without changing the stored original.
 - `findGenUiIssues` reports what the schema cannot express: duplicate element IDs or field names,
   missing children, an element listed as a child twice or nested inside itself, misplaced Tabs and
   Tab elements, Button placeholders that name no field, field defaults outside their options, Chart
