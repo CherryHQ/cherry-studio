@@ -57,7 +57,8 @@ export function isPluginManagedSkill(
 }
 
 export function resolveEffectiveSkillSource(
-  skill: Pick<InstalledSkill, 'source' | 'sourceUrl' | 'sourcePluginId'>
+  skill: Pick<InstalledSkill, 'source' | 'sourceUrl' | 'sourcePluginId'>,
+  localStandaloneSkillWrapperIds?: ReadonlySet<string>
 ): InstalledSkill['source'] {
   const pluginId = skill.sourcePluginId
   if (pluginId && isStandaloneSkillWrapperId(pluginId)) {
@@ -65,5 +66,6 @@ export function resolveEffectiveSkillSource(
     if (pluginId.startsWith('skill-local-') || pluginId.startsWith('skill-zip-')) return 'local'
     return 'marketplace'
   }
+  if (pluginId && localStandaloneSkillWrapperIds?.has(pluginId)) return 'local'
   return skill.source
 }

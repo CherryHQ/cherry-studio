@@ -253,8 +253,12 @@ credential from the internal loopback gateway that authorizes only the chat
 routes and that model, attributed to the session. The preset's binding then
 hands the connection to the CLI without touching the user's files:
 
-- Claude Code receives SDK flag settings in sessions and a private
-  `--settings` file in terminals.
+- Claude Code receives the model credential through SDK initialization in
+  sessions and a private `--settings` file in terminals. For sessions, Cherry
+  checks the selected executable with `--version` before sending credentials.
+  Browser MCP requires 2.1.326 or later and a Cherry model requires 2.1.327
+  or later. An older or unrecognized version stops the launch with the
+  minimum version shown. Sessions using neither feature skip this check.
 - Codex receives `-c` overrides that select a Cherry provider and read its key
   from the child environment.
 - OpenCode and Kilo receive generated configuration through

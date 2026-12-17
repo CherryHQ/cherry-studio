@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path, { basename, resolve as resolvePath } from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
@@ -415,6 +416,7 @@ describe('KnowledgeService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     createdItemBaseIds.clear()
     knowledgeBaseCreateMock.mockReturnValue(createBase())
     knowledgeBaseDeleteMock.mockReturnValue(undefined)
@@ -1409,6 +1411,40 @@ describe('KnowledgeService', () => {
       }),
       { awaitingCopy: true }
     )
+  })
+
+  describe.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('processed file conflicts in %s', (language, prefix) => {
+    beforeEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+      knowledgeItemGetByIdMock.mockReturnValueOnce(
+        createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+      )
+    })
+
+    it('reports the relative path reserved by another item', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+        createFileItem('file-2', 'kb-1', resolvePath('/docs/source.md'), 'completed')
+      ])
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + 'source.md'
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('reports the full path of an existing file on disk', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
+      fsLstatMock.mockResolvedValueOnce({})
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + knowledgeDataPath('kb-1', 'raw', 'source.md')
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
   })
 
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {

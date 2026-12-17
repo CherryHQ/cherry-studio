@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -35,6 +35,7 @@ import PermissionRequestComposer, {
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
+import { PluginSessionHost, useRegisterPluginSender } from '@renderer/components/plugins/PluginSessionHost'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
@@ -75,7 +76,8 @@ import {
   type AgentFileNavigationRequest,
   AgentRightPane,
   AgentTaskProgressCapsule,
-  useAgentRightPaneActions
+  useAgentRightPaneActions,
+  useOptionalAgentWorkbench
 } from './components/AgentRightPane'
 import {
   getUserWorkspaceId,
@@ -182,6 +184,7 @@ interface AgentChatProps {
 
 interface AgentChatLayoutProps {
   activeAgent?: GetAgentResponse
+  browserEnabled?: boolean
   subscriptionUsageRevision?: string
   /** Active model — the right pane needs it for the context-usage denominator. */
   model?: Model
@@ -614,15 +617,14 @@ const AgentChat = ({
     runtimeUiMessages,
     sessionTopicId
   ])
+  const browserEnabled = !!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)
   const rightPaneTools =
     !centerSurface && (sessionSnapshot || resourcePane) ? (
-      <>
+      <div className="flex items-center gap-2">
         <AgentSessionHeaderSlots />
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
-        <AgentRightPane.Shortcuts
-          browserEnabled={!!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)}
-        />
-      </>
+        <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
+      </div>
     ) : undefined
   let topBar: ReactNode
   let center: ReactNode
@@ -759,6 +761,7 @@ const AgentChat = ({
 
   const layoutProps: AgentChatLayoutProps = {
     activeAgent,
+    browserEnabled,
     subscriptionUsageRevision,
     model: activeModel,
     onModelChange: handleAgentModelChange,
@@ -793,9 +796,23 @@ const AgentChat = ({
     topRightTool: rightPaneTools
   }
 
+  const pluginTabId = useCurrentTabId()
+  const pluginTabActive = useIsActiveTab()
+  const renameForPlugin = useCallback(
+    async (id: string, name: string) => {
+      if (!(await updateSession({ id, name, isNameManuallyEdited: true }, { showSuccessToast: false })))
+        throw new Error('Failed to rename session')
+    },
+    [updateSession]
+  )
+
   return (
     <>
-      <AgentChatLayout {...layoutProps} />
+      <PluginSessionHost
+        session={(!pluginTabId || pluginTabActive) && !sessionSnapshot?.deletedAt ? sessionSnapshot : null}
+        rename={renameForPlugin}>
+        <AgentChatLayout {...layoutProps} />
+      </PluginSessionHost>
       <ResourceEditDialogEventHost />
       <ConfirmDialog
         open={modelSwitchConfirmOpen}
@@ -928,6 +945,18 @@ const AgentChatSessionCenter = ({
   const tabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
+  const allowPluginSend =
+    (!tabId || isActiveTab) &&
+    !session.deletedAt &&
+    !composerPending &&
+    !environmentBusy &&
+    !historyOnly &&
+    !checkingRestore &&
+    !runtime.editing &&
+    !runtime.editBusy &&
+    !runtime.isLoading &&
+    !runtime.isPending
+  useRegisterPluginSender(sessionId, allowPluginSend ? sendMessageWithProvision : undefined)
   const workspacePath = getSessionWorkingDirectory(session)
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
@@ -1100,8 +1129,20 @@ const AgentChatSessionCenter = ({
   return <ConversationStageCenter placement="docked" main={main} composer={composer} />
 }
 
+function AgentConversationShell(props: ComponentProps<typeof ConversationShell>) {
+  const bottomMaximized = useOptionalAgentWorkbench()?.dockState.maximizedGroup === 'bottom'
+  return (
+    <ConversationShell
+      {...props}
+      bottomPane={<AgentRightPane.BottomViewport />}
+      bottomPaneMaximized={bottomMaximized}
+    />
+  )
+}
+
 function AgentChatLayout({
   activeAgent,
+  browserEnabled = true,
   subscriptionUsageRevision,
   model,
   onModelChange,
@@ -1135,6 +1176,7 @@ function AgentChatLayout({
 }: AgentChatLayoutProps) {
   return (
     <AgentRightPane.Scope
+      browserEnabled={browserEnabled}
       model={model}
       onModelChange={onModelChange}
       onSendAgentPrompt={onSendAgentPrompt}
@@ -1165,7 +1207,7 @@ function AgentChatLayout({
       }
       present={!centerSurface}
       revealRequest={resourcePaneRevealRequest}>
-      <ConversationShell
+      <AgentConversationShell
         className={className}
         pane={pane}
         paneOpen={paneOpen}

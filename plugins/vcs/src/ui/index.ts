@@ -1,9 +1,17 @@
 import { GitBranch } from 'lucide-react'
 
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  agentDiffSourcePoint,
+  agentSessionDetailsSlot,
+  agentWorkspaceInlineStatusSlot,
+  agentWorkspaceProvisionerOptionsSlot
+} from '@cherrystudio/plugin-sdk/ui/agent'
 
+import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
+import { GitChangesSection } from './GitChangesSection'
+import { vcsDiffSource } from './vcsDiffSource'
 import { WorktreeBaseRefPicker } from './WorktreeBaseRefPicker'
 
 const localeLoaders = Object.fromEntries(
@@ -15,6 +23,8 @@ const localeLoaders = Object.fromEntries(
 
 export const vcsUiPlugin = defineUiPlugin({
   id: 'builtin.vcs',
+  icon: GitBranch,
+  svgIcon: vcsPluginSvg,
   i18n: {
     loaders: localeLoaders
   },
@@ -22,6 +32,7 @@ export const vcsUiPlugin = defineUiPlugin({
     titleKey: 'plugin.title',
     descriptionKey: 'plugin.description',
     icon: GitBranch,
+    svgIcon: vcsPluginSvg,
     schema: [
       {
         key: 'worktree.branchPrefix',
@@ -78,5 +89,10 @@ export const vcsUiPlugin = defineUiPlugin({
       id: 'git-branch-status',
       component: GitBranchStatusPill
     })
+    ctx.slots.register(agentSessionDetailsSlot, {
+      id: 'git-changes',
+      component: GitChangesSection
+    })
+    ctx.contribute(agentDiffSourcePoint, vcsDiffSource)
   }
 })

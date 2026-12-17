@@ -1,5 +1,8 @@
 import type {
   SDKMessage,
+  SDKSystemMessage,
+  SDKStartupFailureReason,
+  SDKPermissionDenial,
   SDKResultMessage,
   SDKAPIRetryMessage,
   SDKBackgroundTasksChangedMessage,
@@ -26,13 +29,15 @@ export interface ClaudeResultFailure {
   readonly message: string
   readonly subtype: SDKResultMessage['subtype']
   readonly errors: readonly string[]
+  readonly startupReason?: SDKStartupFailureReason
+  readonly unchecked?: SDKPermissionDenial['auto_mode_unchecked']
   readonly terminalReason?: SDKResultMessage['terminal_reason']
   readonly statusCode?: number | null
 }
 
 type BackgroundTask = SDKBackgroundTasksChangedMessage['tasks'][number] & { toolCallId?: string }
 export type ClaudeControl =
-  | { type: 'session'; sessionId: string }
+  | { type: 'session'; sessionId: string; permissionMode?: SDKSystemMessage['permissionMode'] }
   | { type: 'response-start'; responseId: string; messageUuid?: string }
   | { type: 'input-boundary'; inputIds: readonly string[] }
   | {
@@ -83,13 +88,31 @@ function resultFailure(message: SDKResultMessage): ClaudeResultFailure | undefin
     apiErrorStatus != null
   if (!isErrorResult) return undefined
 
-  const errors = message.subtype === 'success' ? (message.result ? [message.result] : []) : message.errors
+  const startupReason = message.subtype !== 'success' ? message.startup_failure_reason : undefined
+  const unchecked =
+    message.subtype === 'success' &&
+    apiErrorStatus == null &&
+    (!message.terminal_reason || message.terminal_reason === 'completed')
+      ? message.permission_denials?.find((entry) => entry.auto_mode_unchecked)?.auto_mode_unchecked
+      : undefined
+  let errors: string[]
+  if (message.subtype !== 'success') {
+    if (startupReason === 'config_file_invalid') {
+      const config = message.invalid_config_file
+      const backup = config?.backup_path ? 'available' : config?.backup_searched ? 'not found' : 'unknown'
+      errors = [`Claude Code configuration is invalid (backup: ${backup})`]
+    } else errors = message.errors
+  } else if (unchecked) {
+    errors = [`Claude Code auto mode could not check a tool call (${unchecked})`]
+  } else errors = message.result ? [message.result] : []
   const errorMessage = errors.join('; ') || `Claude Code error: ${message.terminal_reason ?? message.subtype}`
   return {
     message: errorMessage,
     subtype: message.subtype,
     errors,
     terminalReason: message.terminal_reason,
+    startupReason,
+    unchecked,
     statusCode: apiErrorStatus
   }
 }
@@ -215,7 +238,7 @@ export class ClaudeControlState {
         }
       }
       this.publishBackgroundResults('if-unknown')
-      this.emit({ type: 'session', sessionId: message.session_id })
+      if (!failure?.startupReason) this.emit({ type: 'session', sessionId: message.session_id })
       this.emit({
         type: 'result',
         sessionId: message.session_id,
@@ -244,8 +267,7 @@ export class ClaudeControlState {
     }
     if (message.type === 'user' && message.origin?.kind === 'task-notification' && message.origin.runId)
       this.notificationRuns.add(message.origin.runId)
-    if (message.type === 'system' && message.subtype === 'init')
-      this.emit({ type: 'session', sessionId: message.session_id })
+
     if (message.type === 'stream_event' && message.event.type === 'message_start')
       this.emit({ type: 'response-start', responseId: message.event.message.id })
     if (message.type === 'assistant') {
@@ -282,7 +304,44 @@ export class ClaudeControlState {
     if (message.type === 'tool_progress') this.handleToolProgressMessage(message)
     if (message.type !== 'system') return
     switch (message.subtype) {
+      case 'plugin_install':
+        if (message.status === 'failed')
+          this.emit({
+            type: 'diagnostic',
+            message: 'Claude Code plugin installation failed',
+            detail: { tag: message.subtype }
+          })
+        return
+      case 'informational':
+        if (message.level === 'warning' || message.prevent_continuation)
+          this.emit({
+            type: 'diagnostic',
+            message: 'Claude Code warning',
+            detail: { tag: message.tag, level: message.level }
+          })
+        return
+      case 'session_writes_lost':
+        this.emit({
+          type: 'diagnostic',
+          message: message.lost.includes('transcript')
+            ? 'Claude Code session history may be incomplete'
+            : 'Claude Code configuration changes were not saved',
+          detail: {
+            tag: message.subtype,
+            code: message.error_code,
+            lost: message.lost,
+            sessionIds: message.transcript_session_ids
+          }
+        })
+        return
       case 'init': {
+        this.emit({ type: 'session', sessionId: message.session_id, permissionMode: message.permissionMode })
+        if (message.plugin_errors?.length)
+          this.emit({
+            type: 'diagnostic',
+            message: 'Claude Code plugin load issues',
+            detail: message.plugin_errors.map(({ type, managed_lock }) => ({ type, managed: !!managed_lock }))
+          })
         const failed = message.mcp_servers.filter(
           (server) => server.status === 'failed' || server.status === 'needs-auth'
         )
