@@ -7683,7 +7683,7 @@ describe('AgentComposer', () => {
           }
           return undefined
         })
-        const { rerender } = render(
+        const composer = () => (
           <AgentComposer
             agentId="agent-grok"
             sessionId="session-grok"
@@ -7700,13 +7700,23 @@ describe('AgentComposer', () => {
             resolvedModel={undefined}
           />
         )
+        const { rerender } = render(composer())
         await waitFor(() =>
           expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
             'ai.agent.session.predict_prompt',
             expect.objectContaining({ sessionId: 'session-grok', replyId: 'reply-1', localModelId: 'grok-4' })
           )
         )
+        // The shared test double for useCache stores writes without subscribing the component.
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests'))
+        act(() => mocks.surfaceProps?.onTextChange('x'))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('')
+        act(() => mocks.surfaceProps?.onTextChange(''))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests')
+        expect(
+          mocks.ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.predict_prompt')
+        ).toHaveLength(1)
 
         MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-grok', {
           generation: 'gen-1',
@@ -7715,23 +7725,7 @@ describe('AgentComposer', () => {
           promptSuggestion: { source: 'unavailable', reason: 'No predictPrompt' },
           durableFollowUp: false
         })
-        rerender(
-          <AgentComposer
-            agentId="agent-grok"
-            sessionId="session-grok"
-            sendMessage={mocks.sendMessage}
-            stop={mocks.stop}
-            isStreaming={false}
-            messages={[completedReply]}
-            resolvedAgent={{
-              ...createControlledAgent(),
-              id: 'agent-grok',
-              type: 'local',
-              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
-            }}
-            resolvedModel={undefined}
-          />
-        )
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe(''))
       } finally {
         mocks.promptSuggestionsEnabled = false
