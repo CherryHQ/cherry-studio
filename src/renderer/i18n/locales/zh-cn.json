@@ -4616,6 +4616,7 @@
   "scheduledTasks.recent.unread": "{{count}} 条未读",
   "scheduledTasks.recent.upcoming": "即将运行",
   "scheduledTasks.resume": "继续",
+  "scheduledTasks.run.coalescedReason": "已跳过（另一运行仍在进行）",
   "scheduledTasks.run.elapsed": "已 {{minutes}} 分钟",
   "scheduledTasks.run.missedTimes": "错过 {{count}} 次",
   "scheduledTasks.run.relayFailed": "智能体未能回复",

@@ -4688,6 +4688,7 @@
   "scheduledTasks.recent.unread": "Непрочитанных: {{count}}",
   "scheduledTasks.recent.upcoming": "Скоро",
   "scheduledTasks.resume": "Продолжить",
+  "scheduledTasks.run.coalescedReason": "Пропущено (другой запуск ещё не завершён)",
   "scheduledTasks.run.elapsed": "{{minutes}} мин",
   "scheduledTasks.run.missedTimes": "Пропущено ({{count}})",
   "scheduledTasks.run.relayFailed": "Агент не смог ответить",

@@ -4616,6 +4616,7 @@
   "scheduledTasks.recent.unread": "{{count}} non letti",
   "scheduledTasks.recent.upcoming": "In arrivo",
   "scheduledTasks.resume": "Continua",
+  "scheduledTasks.run.coalescedReason": "Esecuzione ignorata (un’altra è ancora in corso)",
   "scheduledTasks.run.elapsed": "da {{minutes}} min",
   "scheduledTasks.run.missedTimes": "Saltata ({{count}})",
   "scheduledTasks.run.relayFailed": "L'agente non ha potuto rispondere",

@@ -4620,6 +4620,7 @@
   "scheduledTasks.recent.unread": "Necitite: {{count}}",
   "scheduledTasks.recent.upcoming": "Urmează",
   "scheduledTasks.resume": "Continuă",
+  "scheduledTasks.run.coalescedReason": "Omisă (o altă rulare este încă în curs)",
   "scheduledTasks.run.elapsed": "de {{minutes}} min",
   "scheduledTasks.run.missedTimes": "Ratată ({{count}})",
   "scheduledTasks.run.relayFailed": "Agentul nu a putut răspunde",

@@ -4688,6 +4688,7 @@
   "scheduledTasks.recent.unread": "Nieprzeczytane: {{count}}",
   "scheduledTasks.recent.upcoming": "Następne",
   "scheduledTasks.resume": "Kontynuuj",
+  "scheduledTasks.run.coalescedReason": "Pominięto (inne wykonanie nadal trwa)",
   "scheduledTasks.run.elapsed": "{{minutes}} min",
   "scheduledTasks.run.missedTimes": "Pominięto ({{count}})",
   "scheduledTasks.run.relayFailed": "Agent nie mógł odpowiedzieć",

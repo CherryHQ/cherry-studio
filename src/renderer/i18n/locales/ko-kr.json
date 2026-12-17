@@ -4616,6 +4616,7 @@
   "scheduledTasks.recent.unread": "읽지 않음 {{count}}개",
   "scheduledTasks.recent.upcoming": "다음 실행",
   "scheduledTasks.resume": "계속",
+  "scheduledTasks.run.coalescedReason": "건너뜀(다른 실행이 아직 진행 중입니다)",
   "scheduledTasks.run.elapsed": "{{minutes}}분 경과",
   "scheduledTasks.run.missedTimes": "놓침 ({{count}}회)",
   "scheduledTasks.run.relayFailed": "에이전트가 응답하지 못함",
