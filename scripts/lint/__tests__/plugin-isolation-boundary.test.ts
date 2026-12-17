@@ -168,3 +168,22 @@ it('rejects copied protocol shapes, private provider identities and host impleme
     Object.keys(files)[2]
   ])
 })
+
+it('keeps host client contracts independent of React and host implementations', () => {
+  const dir = 'packages/plugin-sdk/src/api/agent'
+  const { diagnostics } = lintSources({
+    [`${dir}/client.ts`]:
+      "export type { AgentSummary } from '@cherrystudio/protocol/domain/agent-session'\nexport type { Options } from '../workspace'",
+    [`${dir}/component.ts`]: "import type { ReactNode } from 'react'",
+    [`${dir}/bridge.ts`]: "export type { AgentClient } from '../../ui/agent'",
+    [`${dir}/private.ts`]: "export const load = () => import('@renderer/ipc')",
+    [`${dir}/inline.ts`]: "export type Element = import('react').ReactNode",
+    [`${dir}/server.ts`]: "export type { Context } from '@cherrystudio/plugin-sdk/server'"
+  })
+  expect(
+    diagnostics
+      .filter((d) => d.code.includes('contract-owner'))
+      .map((d) => d.filename)
+      .sort()
+  ).toEqual(['bridge', 'component', 'inline', 'private', 'server'].map((file) => `${dir}/${file}.ts`))
+})

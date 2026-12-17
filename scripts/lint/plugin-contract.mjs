@@ -48,6 +48,7 @@ export default {
       create(context) {
         const file = path.relative(root, context.filename).split(path.sep).join('/')
         const plugin = file.match(/^plugins\/([^/]+)\/src\//)?.[1]
+        const api = file.startsWith('packages/plugin-sdk/src/api/')
         function checkType(node) {
           const key = signature(node)
           const owner = key && protocolOwners().get(key)
@@ -59,7 +60,21 @@ export default {
         }
         function checkSource({ source }) {
           const spec = source?.value
-          if (!plugin || typeof spec !== 'string') return
+          if (typeof spec !== 'string') return
+          if (api) {
+            const target = spec.startsWith('.') ? path.posix.join(path.posix.dirname(file), spec) : ''
+            if (
+              !/^packages\/plugin-sdk\/src\/(api|shared)(?:\/|$)/.test(target) &&
+              !spec.startsWith('@cherrystudio/protocol/domain/')
+            ) {
+              context.report({
+                node: source,
+                message: 'Host API contracts may only depend on API, shared primitives and protocol domain types.'
+              })
+            }
+            return
+          }
+          if (!plugin) return
           const outside =
             spec.startsWith('.') &&
             !path.resolve(root, path.dirname(file), spec).startsWith(path.join(root, 'plugins', plugin) + path.sep)
@@ -82,6 +97,9 @@ export default {
           ExportNamedDeclaration: checkSource,
           ExportAllDeclaration: checkSource,
           ImportExpression: checkSource,
+          TSImportType(node) {
+            checkSource({ source: node.source ?? node.parameter ?? node.argument?.literal })
+          },
           Literal(node) {
             if (
               plugin &&

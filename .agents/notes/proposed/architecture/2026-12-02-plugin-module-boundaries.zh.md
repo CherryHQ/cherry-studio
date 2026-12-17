@@ -55,7 +55,7 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 | 能力 | 谁决定行为 | 开发者从哪里接入 |
 |---|---|---|
 | 平台基础能力 | 插件平台管理注册、权限、通信和资源释放 | SDK 的注册原语、RPC、事件、存储与缓存 |
-| 宿主业务 API | Agent、工作区等业务域处理请求 | 目标入口为 `api/agent`、`api/workspace` 和 `api/ui`，分别负责会话、环境和交互操作 |
+| 宿主业务 API | Agent、工作区等业务域处理请求 | 源码目录为 `api/agent`、`api/workspace` 和 `api/ui`，分别负责会话、环境和交互操作 |
 | 宿主 UI | 宿主控制组件渲染与交互 | 页面挂载 `AgentChatSlot`、`AgentConversation` 或 `PluginDiffView` |
 | 宿主扩展点 | 宿主声明何时、在何处调用插件 | 插件注册 Slot、Hook、环境供应器或 Diff 数据源 |
 | 插件领域 API | 提供能力的插件维护兼容性 | 其他插件通过 `@cherrystudio/plugin-vcs/contract` 等公开入口依赖它 |
@@ -323,7 +323,7 @@ Pi Durable extension 是内置执行的深度扩展 API。同步事务折叠保�
 | `@cherrystudio/plugin-sdk/server` | Bucket 0、Bucket 1 `Worker`、Bucket 2..k 沙盒 | `defineServerPlugin`、`ServerPluginContext`、`CallContext`、强类型 Hook Token 工厂（`define*Hook`）、oRPC 路由注册与宿主能力客户端 |
 | `@cherrystudio/plugin-sdk/server/session` | 同 `/server` | 会话生命周期 Hook Token（`sessionBeforeCreateHook`、`sessionCreatedHook`） |
 | `@cherrystudio/plugin-sdk/server/provider` | 同 `/server` | `llm`、`memory`、`ocr`、`web-search`、`local-agent` SPI 与 `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/api` | 提议的公开入口，客户端类型与 React 绑定分离 | Agent、工作区、UI 命令，详见[客户端设计](2026-12-17-agent-plugin-client.md) |
+| `@cherrystudio/plugin-sdk/api` | 纯类型入口，客户端类型与 React 绑定分离 | Agent、工作区、UI 命令，详见[客户端设计](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | 同 `/server` | `AgentToolDefinition`、领域 Hook Token（`agentTurnBeforeHook`、`agentTurnAfterHook`、`agentContextProviderHook`、策略钩子）、`PolicyHookDecision`、斜杠命令 |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | 同 `/server` | 官方 ACP 协议适配辅助层 |
 | `@cherrystudio/plugin-sdk/server/usage` | 同 `/server` | 账号配额与计费窗口 `UsageSourceDefinition` |

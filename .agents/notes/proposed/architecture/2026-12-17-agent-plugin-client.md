@@ -24,7 +24,7 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 ### Separate client contracts from React bindings
 
-The implementation stack currently places `AgentClient` and `useAgentClient` together in `@cherrystudio/plugin-sdk/ui/agent`. Trusted pages need a host React context. Without a provider the hook returns `null`, so pages should hide or disable dependent actions. Submitting without mounted chat does not make the hook available to a background process.
+`@cherrystudio/plugin-sdk/api` exports types including `AgentClient`. The `useAgentClient` hook stays in `@cherrystudio/plugin-sdk/ui/agent`. Trusted pages need a host React context. Without a provider the hook returns `null`, so pages should hide or disable dependent actions. Submitting without mounted chat does not make the hook available to a background process.
 
 The target groups clients by owner under `packages/plugin-sdk/src/api/`. These paths describe source ownership. The package export map determines public imports.
 
@@ -51,16 +51,16 @@ Move shared values into `protocol` first and re-export the same client types thr
 The example uses the type entry available in the implementation stack. The caller checks client availability and reads the selection on submission. The result reports submission success. It says nothing about whether the model has finished answering.
 
 ```ts
-import type { AgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { AgentApi } from '@cherrystudio/plugin-sdk/api'
 
-function reviewSelection(client: AgentClient, sessionId: string, id: string, content: string) {
+function reviewSelection(client: AgentApi, sessionId: string, id: string, content: string) {
   return client.turns.submit(sessionId, 'Review this selection', [{ id, content }])
 }
 ```
 
 ### Enforce boundaries
 
-Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. When introducing the directory, also prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer and resource cleanup.
+Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer and resource cleanup.
 
 ## Alternatives considered
 

@@ -13,7 +13,17 @@ Contract-only host platform SDK defining Cherry Studio's plugin runtime boundari
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
 
-Check [package exports](package.json) before importing. The [proposed API layout](../../.agents/notes/proposed/architecture/2026-12-02-plugin-module-boundaries.md) reserves `src/api/` for host business clients. `@cherrystudio/plugin-sdk/api` is not exported yet. See the [Agent client proposal](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for session submission, component choices and migration. Importing a type never grants permission to call the host.
+Check [package exports](package.json) before importing. Use `@cherrystudio/plugin-sdk/api` for [host business contracts](../../.agents/notes/proposed/architecture/2026-12-02-plugin-module-boundaries.md). The entry exports types only. A trusted React page obtains the host client with `useAgentClient()` from `@cherrystudio/plugin-sdk/ui/agent`. If the hook returns `null`, disable dependent actions. Pass the required capability to plain TypeScript code. See the [Agent client proposal](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for session submission, component choices and migration. Importing a type never grants permission to call the host.
+
+```ts
+import type { AgentApi, AgentPageContext } from '@cherrystudio/plugin-sdk/api'
+
+export function review(turns: AgentApi['turns'], sessionId: string, selection: AgentPageContext) {
+  return turns.submit(sessionId, 'Review this selection', [selection])
+}
+```
+
+The hook returns an `AgentClient` with Agent operations plus `workspaces` (`WorkspaceApi`) and `ui` (`UiApi`). The existing `./ui/agent` type exports forward to the same definitions. A successful submission indicates acceptance. Use the host conversation for live output.
 
 A component can render a diff in a plugin page. A source registered with `agentDiffSourcePoint` lets the host request diff data. A plugin can use either path without exposing its private adapter. Follow the [renderer bridge rules](../../src/renderer/components/plugins/README.md) and the [main host lifecycle](../../src/main/services/plugins/README.md).
 
