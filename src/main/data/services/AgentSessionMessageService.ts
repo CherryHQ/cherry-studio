@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import { isDataUIPart, isToolUIPart } from 'ai'
 import {
@@ -1573,9 +1574,8 @@ export class AgentSessionMessageService {
     expectedContextId?: string | null
     expectedHeadId?: string | null
     message: SaveAgentSessionMessageDto
-    supportsReferenceContext: (kind: string) => boolean
-    sync: boolean
     publish: boolean
+    upsert?: boolean
   }) {
     const { sessionId, expectedContextId, expectedHeadId, message } = input
     const result = application.get('DbService').withWriteTx((tx) => {
@@ -1601,50 +1601,49 @@ export class AgentSessionMessageService {
         )
       )
         return null
-      const native =
-        context &&
-        input.supportsReferenceContext(context.runtimeKind) &&
-        (this.hasContextModelInputTx(tx, sessionId, context.id) || context.handoffStatus === 'delivered')
-          ? context
-          : undefined
       const existing = message.id && this.findExistingMessageRow(tx, sessionId, message.id)
       if (existing) {
-        if (existing.contextId && existing.contextId !== native?.id) return null
-        return {
-          id: existing.id,
-          native: existing.contextId ? native : undefined,
-          status: existing.status,
-          previousParts: existing.data.parts,
-          saved: undefined
+        if (input.upsert && message.data.parts && !isDeepStrictEqual(existing.data.parts, message.data.parts)) {
+          const updatedAt = Date.now()
+          const body = MessagePartBody.fromFreshParts(message.data.parts)
+          const stored = splitAgentSessionMessageData({ ...existing.data, parts: [...body.parts()] })
+          tx.update(sessionMessagesTable)
+            .set({ data: stored.data, updatedAt })
+            .where(and(eq(sessionMessagesTable.id, existing.id), eq(sessionMessagesTable.sessionId, sessionId)))
+            .run()
+          replaceAgentSessionMessagePartsTx(tx, {
+            sessionId,
+            messageId: existing.id,
+            body,
+            timestampMs: updatedAt
+          })
+          agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
+          return { id: existing.id, status: existing.status, saved: undefined, updated: true }
         }
+        return { id: existing.id, status: existing.status, saved: undefined, updated: false }
       }
+      // Timeline-only reference messages (e.g. realtime voice turns/markers) are never bound to a native context.
       const saved = this.saveMessageTx(tx, {
         sessionId,
         parentId: head,
-        contextId: native?.id,
-        message: { ...message, status: input.sync && native ? 'pending' : 'success' }
+        contextId: undefined,
+        message: { ...message, status: 'success' }
       })
-      return { id: saved.entity.id, native, status: saved.entity.status, saved }
+      return { id: saved.entity.id, parentId: head, status: saved.entity.status, saved, updated: false }
     })
     if (result?.saved) this.publishSavedMessage(sessionId, result.saved, input.publish)
+    else if (result?.updated && input.publish) {
+      notifyDataApiDataChange([
+        {
+          endpoint: '/agent-sessions/:sessionId/messages',
+          kind: 'projection',
+          routeParams: { sessionId },
+          entityIds: [result.id]
+        }
+      ])
+      agentSessionService.notifySessionUpdated(sessionId)
+    }
     return result
-  }
-
-  finishReferenceSync(sessionId: string, messageId: string, status: 'success' | 'error') {
-    const changed = application
-      .get('DbService')
-      .getDb()
-      .update(sessionMessagesTable)
-      .set({ status, updatedAt: Date.now() })
-      .where(
-        and(
-          eq(sessionMessagesTable.sessionId, sessionId),
-          eq(sessionMessagesTable.id, messageId),
-          ne(sessionMessagesTable.status, 'success')
-        )
-      )
-      .run()
-    if (changed.changes) this.publishDeliveryChange(sessionId, messageId, 'projection')
   }
 
   persistContextBoundary<T>(sessionId: string, parentId: string, bind: (tx: DbOrTx, anchor: string) => T) {

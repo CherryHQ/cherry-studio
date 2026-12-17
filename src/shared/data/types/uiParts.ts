@@ -200,6 +200,14 @@ export interface CherrySubagentMessageMeta {
   recipientTitle?: string
 }
 
+/** Metadata attached to text parts created by realtime voice turns (excluded from pi-durable history). */
+export interface CherryVoiceTurnMeta {
+  callId: string
+  turnId: string
+  modelName?: string
+  interrupted?: boolean
+}
+
 /** Cherry metadata on a TextUIPart. */
 export interface CherryTextMeta {
   /** Content references (citations, mentions). */
@@ -210,6 +218,8 @@ export interface CherryTextMeta {
   parentToolCallId?: string
   /** Inter-session / subagent message envelope carried on standard text parts. */
   subagentMessage?: CherrySubagentMessageMeta
+  /** Marks a realtime voice user/assistant turn persisted in the timeline (never fed to pi-durable). */
+  voiceTurn?: CherryVoiceTurnMeta
   /** Half-open UTF-16 offsets into this part's text, excluding speaker labels (legacy voice rows). */
   voiceTranscript?: {
     durationMs: number
@@ -218,7 +228,7 @@ export interface CherryTextMeta {
   }
   /** Hidden from UI message rendering while remaining available for model context. */
   hidden?: boolean
-  /** Marks a silent external-context record (e.g. realtime voice) readable by session history. */
+  /** Marks a silent external-context record readable by session history. */
   externalContext?: boolean
 }
 
@@ -382,11 +392,19 @@ export const CherrySubagentMessageMetaSchema: z.ZodType<CherrySubagentMessageMet
   recipientTitle: z.string().optional()
 })
 
+export const CherryVoiceTurnMetaSchema: z.ZodType<CherryVoiceTurnMeta> = z.object({
+  callId: z.string().min(1),
+  turnId: z.string().min(1),
+  modelName: z.string().optional(),
+  interrupted: z.boolean().optional()
+})
+
 export const CherryTextMetaSchema: z.ZodType<CherryTextMeta> = z.object({
   references: z.array(z.unknown()).optional(),
   composer: ComposerMessageSnapshotSchema.optional(),
   parentToolCallId: z.string().optional(),
   subagentMessage: CherrySubagentMessageMetaSchema.optional(),
+  voiceTurn: CherryVoiceTurnMetaSchema.optional(),
   voiceTranscript: z
     .object({
       durationMs: z.number().nonnegative(),
@@ -639,4 +657,27 @@ export function buildCherryProviderMetadata(
     ...base,
     cherry: { ...existingCherry, ...(patch as unknown as JSONObject) }
   }
+}
+
+export function readVoiceTurnMeta(part: CherryMessagePart): CherryVoiceTurnMeta | undefined {
+  if (part.type !== 'text') return undefined
+  const raw = (part.providerMetadata?.cherry as Record<string, unknown> | undefined)?.voiceTurn
+  if (!raw || typeof raw !== 'object') return undefined
+  const parsed = CherryVoiceTurnMetaSchema.safeParse(raw)
+  return parsed.success ? parsed.data : undefined
+}
+
+export function isVoiceTurnPart(part: CherryMessagePart): boolean {
+  return readVoiceTurnMeta(part) !== undefined
+}
+
+export function isVoiceOnlyMessageParts(parts: readonly CherryMessagePart[] | undefined): boolean {
+  if (!parts?.length) return false
+  return parts.every(
+    (part) =>
+      part.type === 'data-voice-session' ||
+      isVoiceTurnPart(part) ||
+      (part.type === 'text' &&
+        Boolean((part.providerMetadata?.cherry as Record<string, unknown> | undefined)?.voiceTranscript))
+  )
 }

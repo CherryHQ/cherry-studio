@@ -939,8 +939,9 @@ describe('RealtimeVoiceController', () => {
     expect(mocks.request).toHaveBeenCalledWith('ai.voice.realtime.end', { sessionId })
   })
 
-  it('checkpoints partial WebRTC assistant captions to Main before final arrives', async () => {
+  it('flushes WebRTC voice turns to Main before dispatching submit_work to pi-durable', async () => {
     getUserMedia.mockResolvedValueOnce(new Stream('audio'))
+    const order: string[] = []
     mocks.request.mockImplementation(async (name, input) => {
       if (name === 'ai.voice.realtime.start') {
         sessionId = input.sessionId
@@ -948,8 +949,17 @@ describe('RealtimeVoiceController', () => {
           sessionId,
           transport: 'webrtc',
           callsUrl: 'https://api.openai.com/v1/realtime/calls',
-          clientSecret: 'k'
+          clientSecret: 'k',
+          supportsWork: true
         }
+      }
+      if (name === 'ai.voice.realtime.turn') {
+        order.push(`turn:${input.turn.role}:${input.turn.text}`)
+        return undefined
+      }
+      if (name === 'ai.voice.realtime.work') {
+        order.push(`work:${input.action}:${input.instruction}`)
+        return { ok: true, status: 'started' }
       }
       return undefined
     })
@@ -959,24 +969,41 @@ describe('RealtimeVoiceController', () => {
     )
 
     await controller.start({ modelId })
+    Peer.latest.channel.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-1',
+      transcript: 'Check the repo status'
+    })
     Peer.latest.channel.receive({ type: 'response.created', response: { id: 'resp-1' } })
     Peer.latest.channel.receive({
       type: 'response.output_audio_transcript.delta',
       response_id: 'resp-1',
       item_id: 'item-1',
-      delta: 'Checking the repo'
+      delta: 'Sure, checking the repo now.'
+    })
+    Peer.latest.channel.receive({
+      type: 'response.done',
+      response: {
+        id: 'resp-1',
+        status: 'completed',
+        output: [
+          {
+            type: 'function_call',
+            status: 'completed',
+            call_id: 'call-1',
+            name: 'submit_work',
+            arguments: JSON.stringify({ instruction: 'Run git status in workspace' })
+          }
+        ]
+      }
     })
 
     await vi.waitFor(() =>
-      expect(mocks.request).toHaveBeenCalledWith(
-        'ai.voice.realtime.turn',
-        expect.objectContaining({
-          sessionId,
-          turn: expect.objectContaining({ id: 'resp-1', role: 'assistant', text: 'Checking the repo' })
-        })
-      )
+      expect(order).toEqual([
+        'turn:user:Check the repo status',
+        'turn:assistant:Sure, checking the repo now.',
+        'work:submit:Run git status in workspace'
+      ])
     )
-    expect(controller.getSnapshot().turns).toHaveLength(0)
-    expect(controller.getSnapshot().assistantTranscript).toBe('Checking the repo')
   })
 })

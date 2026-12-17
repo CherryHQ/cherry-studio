@@ -106,7 +106,14 @@ export function createRealtimeSession(
   let resumeHandle: string | undefined
   let previousBaseUrl: string | undefined
   if (!supportsCloudRealtime(target.model, target.vendorId)) throw new VoiceRuntimeError('unsupported')
-  const transcript = createRealtimeTranscript()
+  const transcript = createRealtimeTranscript((turn) => {
+    if (!bridge || connectedAt === undefined) return
+    try {
+      bridge.recordVoiceTurn(turn, target.model.id, target.model.name)
+    } catch (error) {
+      logger.warn('Failed to persist realtime voice turn', { sessionId: bridge.binding.sessionId, error })
+    }
+  })
   const startedAt = Date.now()
   let connectedAt: number | undefined
   let archive: RealtimeArchive | undefined
@@ -128,7 +135,8 @@ export function createRealtimeSession(
       if (!adapter) throw new VoiceRuntimeError('aborted')
       adapter.sendText(text, 'system')
     },
-    interactionWindowId
+    interactionWindowId,
+    (acknowledgment) => transcript.flushBeforeWork(acknowledgment)
   )
 
   async function work(command: WorkInput | RealtimeWorkCommand): Promise<WorkOutput> {
@@ -154,12 +162,18 @@ export function createRealtimeSession(
 
   function finalize(turns?: readonly VoiceRealtimeTurn[]) {
     if (!bridge || connectedAt === undefined) return
-    return (archive ??= {
-      ...bridge.binding,
-      requestId: `cherry.voice:${input.sessionId}`,
-      modelId: target.model.id,
-      voiceSession: transcript.archive(connectedAt, target.model.name, bridge.submittedInstructions, turns)
-    })
+    return (archive ??= (() => {
+      const archived = transcript.archive(connectedAt, turns)
+      return {
+        ...bridge.binding,
+        callId: input.sessionId,
+        requestId: `cherry.voice:${input.sessionId}`,
+        modelId: target.model.id,
+        modelName: target.model.name,
+        turns: archived.turns,
+        voiceSession: archived.voiceSession
+      }
+    })())
   }
 
   async function persist(turns?: readonly VoiceRealtimeTurn[]): Promise<EndOutput> {

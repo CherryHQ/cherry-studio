@@ -393,8 +393,6 @@ export interface AgentRuntimeConnection {
   getSupportedCommands?(refresh?: boolean): Promise<AgentSessionSlashCommand[] | null>
   /** Acknowledge local handling or runtime admission. Model replies arrive through `events`. */
   executeCommand?(command: RuntimeSlashCommand): Promise<LocalAgentNotice | void>
-  /** Append model-only reference context idempotently by requestId without triggering a model turn. */
-  appendReferenceContext?(requestId: string, text: string): Promise<void>
   stopTask?(taskId: string): Promise<boolean>
   messageChild?(contextId: string, text: string): Promise<void>
   /** Wait for admitted child execution and its archive writes; does not close the owner. */
@@ -434,7 +432,6 @@ export interface RuntimeCommandContext {
 }
 
 export interface AgentSessionRuntimeDriver {
-  readonly supportsReferenceContext?: boolean
   readonly type: string
   commands?(context: RuntimeCommandContext): RuntimeCommandCapabilities | Promise<RuntimeCommandCapabilities>
   readGoalStatus?(context: AgentSessionContextRow): Promise<AgentGoalStatus | null>

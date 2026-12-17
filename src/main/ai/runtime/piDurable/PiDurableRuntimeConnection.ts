@@ -774,11 +774,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
   }
 
-  async appendReferenceContext(requestId: string, text: string): Promise<void> {
-    if (!this.handle || this.closing) throw new Error('Durable runtime is unavailable')
-    await this.handle.durable.appendReferenceContext(requestId, text)
-  }
-
   async getContextUsage() {
     return this.handle
       ? this.handle.contextUsage()

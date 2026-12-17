@@ -122,7 +122,6 @@ import {
 } from '@shared/data/types/model'
 import {
   type AgentTaskEventPartData,
-  type CherryTextMeta,
   getKnowledgeBaseIdsFromParts,
   type VoiceSessionPartData,
   withCherryMeta
@@ -172,7 +171,6 @@ import {
   toolApprovalRegistry
 } from '../toolApproval/ToolApprovalRegistry'
 import type { ApprovalRequestedEvent, InProcessUsageContext } from '../types'
-import { formatVoiceModelContext } from '../voice/realtimeTranscript'
 import {
   type AgentSessionRuntimeConnectionTarget,
   type AgentSessionRuntimeLaunchTarget,
@@ -2278,21 +2276,18 @@ export class AgentSessionRuntimeService extends BaseService {
     )
   }
 
-  private saveReference(
-    input: Omit<Parameters<typeof agentSessionMessageService.saveReferenceMessage>[0], 'supportsReferenceContext'>
-  ) {
-    const saved = agentSessionMessageService.saveReferenceMessage({
-      ...input,
-      supportsReferenceContext: (kind) =>
-        runtimeDriverRegistry.getAgentSessionDriver(kind)?.supportsReferenceContext === true
-    })
+  private saveReference(input: Parameters<typeof agentSessionMessageService.saveReferenceMessage>[0]) {
+    const saved = agentSessionMessageService.saveReferenceMessage(input)
     const entry = this.entries.get(input.sessionId)
-    if (saved?.saved && entry && !this.currentTurn(entry)) entry.branchHead = saved.id
+    if (saved?.saved && entry && (!entry.branchHead || entry.branchHead === saved.parentId)) {
+      entry.branchHead = saved.id
+    }
     return saved
   }
 
   /**
    * Append a lightweight timeline divider marking when a realtime voice session started or stopped.
+   * Never enters pi-durable context.
    */
   recordVoiceSessionMarker(
     input: {
@@ -2313,7 +2308,6 @@ export class AgentSessionRuntimeService extends BaseService {
       sessionId,
       expectedContextId,
       expectedHeadId,
-      sync: false,
       publish: true,
       message: {
         ...(requestId && { id: uuidv5(JSON.stringify([sessionId, requestId, data.status]), uuidv5.URL) }),
@@ -2325,84 +2319,56 @@ export class AgentSessionRuntimeService extends BaseService {
     return saved ? { messageId: saved.id } : null
   }
 
-  /** Persist first. A retry reuses the product message and the native request ID. */
-  async recordExternalContext(input: {
+  /**
+   * Persist or update a single realtime voice turn directly in the timeline.
+   * Tagged with `voiceTurn` metadata and never bound or synced into pi-durable.
+   */
+  recordVoiceTurn(input: {
+    sessionId: string
     expectedContextId?: string | null
     expectedHeadId?: string | null
-    sessionId: string
-    requestId: string
-    displayText?: string
-    textMeta?: CherryTextMeta
-    hidden?: boolean
-    voiceSession?: Extract<VoiceSessionPartData, { status: 'stopped' }>
-    modelContext: string
+    callId: string
+    turnId: string
+    role: 'user' | 'assistant'
+    text: string
+    interrupted?: boolean
     modelId?: UniqueModelId | null
-    messageSnapshot?: MessageSnapshot | null
-  }): Promise<{ messageId: string; syncedToNative: boolean; syncFailed?: true } | null> {
+    modelName?: string
+  }): { messageId: string } | null {
     if (this.isWriteQuiesced || this.isShuttingDown) return null
+    const text = input.text.trim()
+    if (!text) return null
     try {
       this.assertSessionWritable(input.sessionId)
     } catch {
       return null
     }
-    const parts: CherryMessagePart[] = input.voiceSession
-      ? [{ type: 'data-voice-session', data: input.voiceSession }]
-      : (() => {
-          const textPart = {
-            type: 'text' as const,
-            text: input.hidden ? input.modelContext : (input.displayText ?? '')
-          }
-          const partMeta: CherryTextMeta | undefined = input.hidden
-            ? { ...input.textMeta, hidden: true, externalContext: true }
-            : input.textMeta
-          return [partMeta ? withCherryMeta(textPart, partMeta) : textPart]
-        })()
-    const { sessionId, requestId, expectedContextId, expectedHeadId } = input
+    const part = withCherryMeta(
+      { type: 'text' as const, text },
+      {
+        voiceTurn: {
+          callId: input.callId,
+          turnId: input.turnId,
+          ...(input.role === 'assistant' && input.modelName && { modelName: input.modelName }),
+          ...(input.interrupted && { interrupted: true })
+        }
+      }
+    )
     const saved = this.saveReference({
-      sessionId,
-      expectedContextId,
-      expectedHeadId,
-      sync: true,
-      publish: !input.hidden || Boolean(input.voiceSession),
+      sessionId: input.sessionId,
+      expectedContextId: input.expectedContextId,
+      expectedHeadId: input.expectedHeadId,
+      publish: true,
+      upsert: true,
       message: {
-        id: uuidv5(JSON.stringify([sessionId, requestId]), uuidv5.URL),
-        role: input.voiceSession || input.hidden ? 'system' : 'assistant',
+        id: uuidv5(JSON.stringify([input.sessionId, 'cherry.voice.turn', input.callId, input.turnId]), uuidv5.URL),
+        role: input.role,
         status: 'success',
-        data: { parts },
-        modelId: input.modelId,
-        messageSnapshot: input.messageSnapshot
+        data: { parts: [part] },
+        ...(input.role === 'assistant' && input.modelId && { modelId: input.modelId })
       }
     })
-    if (!saved) return null
-    const { id: messageId, native } = saved
-    if (!native || saved.status === 'success') return { messageId, syncedToNative: Boolean(native) }
-    return this.trackSessionWrite(
-      sessionId,
-      (async () => {
-        let syncedToNative = false
-        try {
-          const connection = await this.ensureSessionConnection(sessionId, native)
-          if (
-            connection?.contextId === native.id &&
-            connection.appendReferenceContext &&
-            this.isVoiceContextCurrent(sessionId, { expectedContextId: native.id, expectedHeadId: messageId })
-          ) {
-            // On retry the already committed transcript owns the content, even if the caller's snapshot changed.
-            const previous = saved.previousParts?.find((part) => part.type === 'data-voice-session')?.data
-            const modelContext =
-              previous?.status === 'stopped' && previous.turns?.length
-                ? formatVoiceModelContext(previous.turns, previous.durationMs, previous.modelName)
-                : input.modelContext
-            await connection.appendReferenceContext(requestId, modelContext)
-            syncedToNative = true
-          }
-        } catch (error) {
-          logger.warn('Failed to sync external context to native runtime', { sessionId, error })
-        }
-        agentSessionMessageService.finishReferenceSync(sessionId, messageId, syncedToNative ? 'success' : 'error')
-        return { messageId, syncedToNative, ...(!syncedToNative && { syncFailed: true as const }) }
-      })()
-    )
+    return saved ? { messageId: saved.id } : null
   }
 
   // ── Write quiesce (backup restore) ───────────────────────────────

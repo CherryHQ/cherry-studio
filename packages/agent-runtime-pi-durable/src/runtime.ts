@@ -7,7 +7,6 @@ import {
   ConversationBusy,
   CompactionEntry,
   InboxDoc,
-  LiveDoc,
   ProviderDoc,
   ToolTask,
   createRegistry,
@@ -147,8 +146,6 @@ export interface PiDurableThreadHandle extends ThreadHandle {
     configure(change: AgentChange): Promise<void>
     /** Admit reference text once without starting a run or displaying a product message. */
     initializeContext(text: string): Promise<void>
-    /** Append model-only reference text idempotently by requestId without starting a run or displaying a product message. */
-    appendReferenceContext(requestId: string, text: string): Promise<void>
     compact(instructions?: string): Promise<OperationResult<{ compacted: boolean; summary?: string }>>
     executeCommand(command: RuntimeCommandInvocation): Promise<GoalNotice>
     permissionModeChanged(): Promise<OperationResult<void>>
@@ -1117,40 +1114,19 @@ export async function createPiDurableRuntime(
           if (unavailable()) throw new Error('Durable access is closed')
           await native.commit((tx) => configure(tx, entry.conversation.id, withBehavior(change)), context)
         },
-        async appendReferenceContext(requestId, text) {
-          if (unavailable()) throw new Error('Durable access is closed')
-          const writeEntry = {
-            kind: 'cherry.reference-context',
-            model: [{ role: 'user' as const, content: text, timestamp: Date.now() }]
-          }
-          await native.commit(async (tx) => {
-            const existing = await tx.submissionByRequest(entry.conversation.id, requestId)
-            if (existing) return
-            const live = await tx.doc(LiveDoc, entry.conversation.id)
-            const inbox = await tx.doc(InboxDoc, entry.conversation.id)
-            if (live.run !== undefined) {
-              const submission = await tx.createSubmission({
-                conversationId: entry.conversation.id,
-                requestId,
-                type: 'write',
-                status: 'queued'
-              })
-              inbox.items.push({ id: submission.id, mode: 'write', entry: writeEntry })
-              return
-            }
-            // Append passively on idle conversations without running an inbox boundary so queued follow-ups stay paused.
-            const appended = await tx.appendEntry(entry.conversation.id, writeEntry)
-            await tx.createSubmission({
-              conversationId: entry.conversation.id,
-              requestId,
-              type: 'write',
-              status: 'done',
-              entry: appended.id
-            })
-          }, context)
-        },
         async initializeContext(text) {
-          await this.appendReferenceContext('cherry.reference-context', text)
+          if (unavailable()) throw new Error('Durable access is closed')
+          await entry.conversation.submit(
+            {
+              type: 'write',
+              requestId: 'cherry.reference-context',
+              entry: {
+                kind: 'cherry.reference-context',
+                model: [{ role: 'user', content: text, timestamp: Date.now() }]
+              }
+            },
+            context
+          )
         },
         compact,
         executeCommand({ name, args, inputId }) {

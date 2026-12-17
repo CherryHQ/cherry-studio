@@ -59,7 +59,7 @@ const boundary = vi.hoisted(() => {
     abortAndDrain: vi.fn(),
     inspectSession: vi.fn(),
     recordVoiceSessionMarker: vi.fn(),
-    recordExternalContext: vi.fn(),
+    recordVoiceTurn: vi.fn(),
     turnListeners,
     sockets: [] as FakeSocket[],
     FakeSocket
@@ -89,7 +89,7 @@ vi.mock('@application', async () => {
         isVoiceContextCurrent: () => true,
         inspect: boundary.inspectSession,
         recordVoiceSessionMarker: boundary.recordVoiceSessionMarker,
-        recordExternalContext: boundary.recordExternalContext,
+        recordVoiceTurn: boundary.recordVoiceTurn,
         onTurnTerminal: (listener: (event: Record<string, unknown>) => void) => {
           boundary.turnListeners.add(listener)
           return { dispose: () => boundary.turnListeners.delete(listener) }
@@ -150,8 +150,10 @@ describe('Realtime Main transport', () => {
     boundary.dispatchCommand.mockReset()
     boundary.abortAndDrain.mockReset()
     boundary.inspectSession.mockReset()
-    boundary.recordVoiceSessionMarker.mockReset()
-    boundary.recordExternalContext.mockReset()
+    boundary.recordVoiceSessionMarker.mockReset().mockReturnValue({ messageId: 'voice-marker' })
+    boundary.recordVoiceTurn.mockReset().mockImplementation((input: { turnId: string }) => ({
+      messageId: `voice-turn-${input.turnId}`
+    }))
     vi.mocked(customFetch).mockReset()
     vi.spyOn(providerService, 'getRotatedApiKey').mockReturnValue(secret)
     vi.spyOn(providerService, 'getByProviderId').mockReturnValue(
@@ -748,44 +750,39 @@ describe('Realtime Main transport', () => {
     })
     expect(boundary.abortAndDrain).toHaveBeenCalledWith(topicId, 'user-requested')
 
-    boundary.recordExternalContext.mockResolvedValue({ messageId: 'voice-msg-1', syncedToNative: true })
+    boundary.recordVoiceTurn.mockClear()
+    boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-1' })
     wsSession.sendText('Explain <script> & fix 👋中文')
     socket.receive({ type: 'response.audio_transcript.delta', item_id: 'reply', delta: 'Sure, checking it now' })
     socket.receive({ type: 'input_audio_buffer.speech_started' })
     const persisted = await wsSession.persist()
-    expect(persisted).toEqual({ persistedMessageId: 'voice-msg-1', syncedToNative: true })
-    expect(boundary.recordVoiceSessionMarker).toHaveBeenCalledTimes(2)
-    expect(boundary.recordVoiceSessionMarker).toHaveBeenLastCalledWith({
-      expectedContextId: null,
-      expectedHeadId: null,
-      requestId: `cherry.voice:${openai.sessionId}`,
-      sessionId,
-      status: 'started',
-      startedAt: expect.any(Number)
-    })
-    expect(boundary.recordExternalContext).toHaveBeenCalledTimes(1)
-    expect(boundary.recordExternalContext).toHaveBeenCalledWith(
+    expect(persisted).toEqual({ persistedMessageId: 'voice-msg-1' })
+    expect(boundary.recordVoiceTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId,
-        voiceSession: expect.objectContaining({
-          status: 'stopped',
-          modelName: 'GPT-4',
-          summary: 'Run pnpm test',
-          turns: [
-            { role: 'user', text: 'Explain <script> & fix 👋中文' },
-            { role: 'assistant', text: 'Sure, checking it now', interrupted: true }
-          ]
-        }),
-        modelContext: expect.stringContaining('User: Explain <script> & fix 👋中文'),
-        modelId: openai.modelId
+        role: 'user',
+        text: 'Explain <script> & fix 👋中文'
       })
     )
-    expect(boundary.recordExternalContext.mock.calls[0][0].modelContext).toContain(
-      'Assistant (interrupted): Sure, checking it now'
+    expect(boundary.recordVoiceTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId,
+        role: 'assistant',
+        text: 'Sure, checking it now',
+        interrupted: true,
+        modelId: openai.modelId,
+        modelName: 'GPT-4'
+      })
     )
-    expect(boundary.recordExternalContext.mock.calls[0][0].requestId).toMatch(/^cherry\.voice:/)
+    expect(boundary.recordVoiceSessionMarker).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId,
+        requestId: `cherry.voice:${openai.sessionId}`,
+        status: 'stopped'
+      })
+    )
     await expect(wsSession.persist()).resolves.toEqual({})
-    expect(boundary.recordExternalContext).toHaveBeenCalledTimes(1)
+    expect(boundary.recordVoiceSessionMarker).toHaveBeenCalledTimes(1)
 
     await wsSession.close()
     expect(boundary.turnListeners.size).toBe(0)
@@ -864,16 +861,16 @@ describe('Realtime Main transport', () => {
     socket.receive({ type: 'response.output_audio_transcript.done', transcript: 'Full reply' })
     const stale = { id: 'stale', role: 'assistant' as const, text: 'Partial', timestamp: 1 }
     session.recordTurn(stale)
-    boundary.recordExternalContext.mockResolvedValue({ messageId: 'm', syncedToNative: false })
+    boundary.recordVoiceTurn.mockClear()
     await session.persist([stale])
-    expect(boundary.recordExternalContext.mock.calls[0][0].voiceSession.turns).toEqual([
+    expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => ({ role: arg.role, text: arg.text }))).toEqual([
       { role: 'user', text: 'First question' },
       { role: 'assistant', text: 'Full reply' }
     ])
     await session.close()
   })
 
-  it('buffers WS transcripts and persists automatically when persist() runs without renderer turns', async () => {
+  it('persists WS turns incrementally and writes only a lightweight stop divider on persist()', async () => {
     const sessionId = 'agent-sess-ws'
     const wsSession = createRealtimeSession(
       { ...openai, sessionId: 'ws-persist-call', topicId: `agent-session:${sessionId}` },
@@ -903,26 +900,29 @@ describe('Realtime Main transport', () => {
       item_id: 'u-1',
       transcript: 'Check build status'
     })
-    boundary.recordExternalContext.mockResolvedValue({ messageId: 'voice-msg-2', syncedToNative: false })
-    await expect(wsSession.persist()).resolves.toEqual({ persistedMessageId: 'voice-msg-2', syncedToNative: false })
-    expect(boundary.recordExternalContext).toHaveBeenCalledWith(
+    boundary.recordVoiceTurn.mockClear()
+    boundary.recordVoiceSessionMarker.mockClear().mockReturnValue({ messageId: 'voice-msg-2' })
+    await expect(wsSession.persist()).resolves.toEqual({ persistedMessageId: 'voice-msg-2' })
+    expect(
+      boundary.recordVoiceTurn.mock.calls.map(([arg]) => ({
+        role: arg.role,
+        text: arg.text,
+        ...(arg.interrupted && { interrupted: true })
+      }))
+    ).toEqual([
+      { role: 'user', text: 'Check build status' },
+      { role: 'assistant', text: 'Working on it now' },
+      { role: 'assistant', text: 'One moment', interrupted: true },
+      { role: 'assistant', text: 'Almost done', interrupted: true }
+    ])
+    expect(boundary.recordVoiceSessionMarker).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId,
         requestId: 'cherry.voice:ws-persist-call',
-        voiceSession: expect.objectContaining({
-          status: 'stopped',
-          turns: [
-            { role: 'user', text: 'Check build status' },
-            { role: 'assistant', text: 'Working on it now' },
-            { role: 'assistant', text: 'One moment', interrupted: true },
-            { role: 'assistant', text: 'Almost done', interrupted: true }
-          ]
-        }),
-        modelContext: expect.stringContaining(
-          'User: Check build status\nAssistant: Working on it now\nAssistant (interrupted): One moment\nAssistant (interrupted): Almost done'
-        )
+        status: 'stopped'
       })
     )
+    expect(boundary.recordVoiceSessionMarker.mock.calls[0][0]).not.toHaveProperty('turns')
     await wsSession.close()
   })
 
@@ -948,11 +948,48 @@ describe('Realtime Main transport', () => {
     })
     await closing
     expect(boundary.abortAndDrain).not.toHaveBeenCalled()
-    boundary.recordExternalContext.mockResolvedValue({ messageId: 'm', syncedToNative: true })
+    boundary.recordVoiceTurn.mockClear()
     await session.persist()
-    expect(boundary.recordExternalContext.mock.calls[0][0].modelContext).toContain(
-      'User: First question\nAssistant: First reply\nUser: Typed follow-up\nAssistant: Second reply'
-    )
+    expect(boundary.recordVoiceTurn.mock.calls.map(([arg]) => `${arg.role}: ${arg.text}`)).toEqual([
+      'user: First question',
+      'assistant: First reply',
+      'user: Typed follow-up',
+      'assistant: Second reply'
+    ])
+  })
+
+  it('flushes user voice and realtime acknowledgment block before dispatching extracted task to pi-durable', async () => {
+    const order: string[] = []
+    boundary.recordVoiceTurn.mockImplementation((input: { role: string; text: string; turnId: string }) => {
+      order.push(`voice:${input.role}:${input.text}`)
+      return { messageId: `vt-${input.turnId}` }
+    })
+    boundary.dispatchCommand.mockImplementation(async (input: { userMessageParts: Array<{ text: string }> }) => {
+      order.push(`task:${input.userMessageParts[0].text}`)
+      return { mode: 'started', reservedMessages: [{ id: 'assistant-run-1', role: 'assistant' }] }
+    })
+
+    const session = createRealtimeSession({ ...openai, topicId: 'agent-session:order-check' }, vi.fn())
+    const [, socket] = await Promise.all([session.connect(false), readySocket()])
+    socket.receive({
+      type: 'conversation.item.input_audio_transcription.completed',
+      item_id: 'u-1',
+      transcript: '帮我查一下登录页报错'
+    })
+
+    await session.work({
+      action: 'submit',
+      instruction: 'Inspect the login page error logs and fix the failing handler.',
+      acknowledgment: '好的，我马上安排后台智能体去排查登录页报错。',
+      mode: 'follow-up'
+    })
+
+    expect(order).toEqual([
+      'voice:user:帮我查一下登录页报错',
+      'voice:assistant:好的，我马上安排后台智能体去排查登录页报错。',
+      'task:Inspect the login page error logs and fix the failing handler.'
+    ])
+    await session.close()
   })
 
   it('persists WebRTC synced turns on unexpected teardown and merges >200 turns cleanly without swallowing failures', async () => {
@@ -982,24 +1019,28 @@ describe('Realtime Main transport', () => {
 
     rtcSession.recordTurn({ id: 'rtc-206', role: 'user', text: 'Final question', timestamp: 206 })
     // Writer unavailable returns persistFailed instead of masking failure as success, allowing retry.
-    boundary.recordExternalContext.mockResolvedValueOnce(null)
+    boundary.recordVoiceSessionMarker.mockReturnValueOnce(null)
     await expect(rtcSession.persist()).resolves.toEqual({ persistFailed: true })
 
     // Writer rejection also returns persistFailed and keeps transcript retryable.
-    boundary.recordExternalContext.mockRejectedValueOnce(new Error('SQLite busy'))
+    boundary.recordVoiceSessionMarker.mockImplementationOnce(() => {
+      throw new Error('SQLite busy')
+    })
     await expect(rtcSession.persist()).resolves.toEqual({ persistFailed: true })
 
     // Retry uses the frozen archive, including the final turn.
-    boundary.recordExternalContext.mockResolvedValueOnce({ messageId: 'voice-msg-206', syncedToNative: true })
-    await expect(rtcSession.persist()).resolves.toEqual({ persistedMessageId: 'voice-msg-206', syncedToNative: true })
+    boundary.recordVoiceTurn.mockClear()
+    boundary.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'voice-msg-206' })
+    await expect(rtcSession.persist()).resolves.toEqual({ persistedMessageId: 'voice-msg-206' })
 
-    const callArg = boundary.recordExternalContext.mock.calls.at(-1)?.[0]
-    expect(callArg).toEqual(boundary.recordExternalContext.mock.calls[0][0])
-    expect(callArg.voiceSession.turns).toHaveLength(206)
-    expect(callArg.voiceSession.turns[1]).toEqual({ role: 'assistant', text: 'Turn 2', interrupted: true })
-    expect(callArg?.modelContext).toContain('Assistant (interrupted): Turn 2')
-    expect(callArg?.modelContext).toContain('User: Turn 1')
-    expect(callArg?.modelContext).toContain('User: Final question')
+    expect(boundary.recordVoiceTurn).toHaveBeenCalledTimes(206)
+    expect(boundary.recordVoiceTurn.mock.calls[1][0]).toMatchObject({
+      role: 'assistant',
+      text: 'Turn 2',
+      interrupted: true
+    })
+    expect(boundary.recordVoiceTurn.mock.calls[0][0]).toMatchObject({ role: 'user', text: 'Turn 1' })
+    expect(boundary.recordVoiceTurn.mock.calls[205][0]).toMatchObject({ role: 'user', text: 'Final question' })
     await rtcSession.close()
   })
 
@@ -1016,7 +1057,6 @@ describe('Realtime Main transport', () => {
       mode: 'started',
       reservedMessages: [{ id: 'assistant-run-1', role: 'assistant' }]
     })
-    boundary.recordExternalContext.mockResolvedValueOnce({ messageId: 'voice-msg-continue', syncedToNative: true })
 
     const session = createRealtimeSession({ ...openai, sessionId: 'call-continue', topicId }, vi.fn())
     vi.mocked(customFetch).mockResolvedValueOnce(new Response(JSON.stringify({ value: 'ek_live' }), { status: 200 }))
@@ -1030,10 +1070,16 @@ describe('Realtime Main transport', () => {
     expect(submitted).toEqual({ ok: true, status: 'started' })
 
     await session.close()
+    boundary.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'voice-msg-continue' })
     await session.persist([{ id: 't1', role: 'user', text: 'Clean up stale processes', timestamp: 1 }])
 
-    expect(boundary.recordExternalContext).toHaveBeenCalledWith(
-      expect.objectContaining({ expectedContextId: 'first-context', expectedHeadId: 'assistant-run-1' })
+    expect(boundary.recordVoiceTurn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedContextId: 'first-context',
+        expectedHeadId: 'assistant-run-1',
+        role: 'user',
+        text: 'Clean up stale processes'
+      })
     )
     // Ending the voice call must NOT abort the delegated pi-durable Agent execution.
     expect(boundary.abortAndDrain).not.toHaveBeenCalled()

@@ -7,9 +7,9 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
 import { matchImportedToolText } from '@data/services/importedHistoryText'
 import { spliceTextAtKey } from '@main/ai/contextBuild/toolOutputStore'
-import { formatVoiceModelContext } from '@main/ai/voice/realtimeTranscript'
 import { isPersistedToolOutput, PERSIST_HEAD_CHARS, PERSIST_TAIL_CHARS } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { isVoiceOnlyMessageParts } from '@shared/data/types/uiParts'
 
 function formatToolExcerpt({ head, tail }: Pick<ReturnType<typeof computeHeadTailExcerpt>, 'head' | 'tail'>) {
   return `${head}\n[Historical tool output truncated; middle omitted]\n${tail}`
@@ -69,32 +69,14 @@ export async function readSessionHistory(
     )
       continue
     if (row.role !== 'user' && row.role !== 'assistant') {
-      if (row.role === 'system') {
-        if (row.provenance) {
-          const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
-          if (parts?.length) history.push(JSON.stringify({ role: 'tool', status: row.status, parts }))
-        } else {
-          const externalParts = (row.data.parts ?? []).flatMap((part) => {
-            if (part.type === 'text' && part.providerMetadata?.cherry?.externalContext === true && part.text.trim()) {
-              return [{ type: 'text' as const, text: part.text }]
-            }
-            if (part.type === 'data-voice-session' && part.data.status === 'stopped' && part.data.turns?.length) {
-              return [
-                {
-                  type: 'text' as const,
-                  text: formatVoiceModelContext(part.data.turns, part.data.durationMs, part.data.modelName)
-                }
-              ]
-            }
-            return []
-          })
-          if (externalParts.length) {
-            history.push(JSON.stringify({ role: 'assistant', status: row.status, parts: externalParts }))
-          }
-        }
+      if (row.role === 'system' && row.provenance) {
+        const parts = row.data.parts?.filter((part) => part.type === 'text' && matchImportedToolText(part.text))
+        if (parts?.length) history.push(JSON.stringify({ role: 'tool', status: row.status, parts }))
       }
       continue
     }
+    // Realtime voice turns are timeline-only and must never enter pi-durable model history.
+    if (isVoiceOnlyMessageParts(row.data.parts)) continue
     const parts = (row.data.parts ?? []).map((part) => {
       if (part.type === 'file') files.push(part)
       if (!isToolUIPart(part)) return part

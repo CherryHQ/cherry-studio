@@ -24,7 +24,8 @@ function bindOpenAiChannel(
   signal: AbortSignal,
   sessionId: string,
   receive: Receive,
-  generation: () => number
+  generation: () => number,
+  beforeSubmitWork?: () => Promise<void>
 ) {
   const driver = createOpenAiRealtimeProtocolDriver(
     {},
@@ -53,11 +54,17 @@ function bindOpenAiChannel(
           }
           break
         }
-        void voiceService
-          .controlRealtimeWork({
-            sessionId: sessionId,
-            ...parsed.command
-          })
+        const prepare =
+          parsed.command.action === 'submit' && beforeSubmitWork
+            ? beforeSubmitWork().catch(() => undefined)
+            : Promise.resolve()
+        void prepare
+          .then(() =>
+            voiceService.controlRealtimeWork({
+              sessionId: sessionId,
+              ...parsed.command
+            })
+          )
           .then((result) => {
             if (!signal.aborted) driver.submitToolResult(event.call.callId, JSON.stringify(result))
           })
@@ -117,12 +124,13 @@ export class WebRtcLink {
     parent: AbortSignal,
     receive: Receive,
     generation: () => number,
-    recover: () => void
+    recover: () => void,
+    beforeSubmitWork?: () => Promise<void>
   ) {
     const { peer, output } = this
     const { signal } = this.abort
     const channel = peer.createDataChannel('oai-events')
-    const driver = bindOpenAiChannel(channel, signal, setup.sessionId, receive, generation)
+    const driver = bindOpenAiChannel(channel, signal, setup.sessionId, receive, generation, beforeSubmitWork)
     const sender = peer.addTrack(track, stream)
     peer.addEventListener('track', (event) => output.attachRemoteTrack(event.track), { signal })
     const negotiationTimeout = createTimeoutAbort(AbortSignal.any([parent, signal]), 12_000)

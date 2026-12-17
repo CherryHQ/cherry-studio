@@ -12,6 +12,7 @@ import { formatRealtimeWorkUpdate, type RealtimeWorkCommand, type VoiceRealtimeE
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import type { UniqueModelId } from '@shared/data/types/model'
 import type { InputFor, OutputFor, WindowId } from '@shared/ipc/types'
 
 import { formatWorkspaceSnapshot, readWorkspaceSnapshot, type WorkspaceSnapshot } from './realtimeWorkspaceSnapshot'
@@ -22,7 +23,8 @@ export const REALTIME_WORK_TOOLS: readonly RealtimeToolDefinition[] = [
   {
     name: 'submit_work',
     description:
-      'Delegate a task to the background Agent (pi-durable) session so it enters the conversation timeline and executes with tools. ' +
+      'Delegate a task to the background Agent (pi-durable) session so it executes with tools. ' +
+      'The background Agent does NOT receive the realtime voice conversation history, so you MUST extract a complete, self-contained task instruction (including concrete goals, file paths, decisions, and constraints agreed by voice) before calling this tool. ' +
       'ONLY call this when the user genuinely needs tools, reading/inspecting/editing workspace files, running terminal commands or tests, live web/external lookups, MCP/skills, writing structured code/reports into the session, or explicitly asks the Agent to perform work. ' +
       'Do NOT call this for quick conversational Q&A, general knowledge, simple explanations, or brainstorming that you can answer directly by voice.',
     parameters: {
@@ -30,7 +32,13 @@ export const REALTIME_WORK_TOOLS: readonly RealtimeToolDefinition[] = [
       properties: {
         instruction: {
           type: 'string',
-          description: 'Clear, complete task instruction or follow-up guidance for the Agent session.'
+          description:
+            'Complete, self-contained task instruction extracted from the voice discussion for the background Agent.'
+        },
+        acknowledgment: {
+          type: 'string',
+          description:
+            'Brief 1-sentence realtime voice reply acknowledging delegation (shown before the extracted task in the timeline if you have not already spoken a reply).'
         },
         mode: {
           type: 'string',
@@ -65,11 +73,12 @@ export const REALTIME_WORK_TOOLS: readonly RealtimeToolDefinition[] = [
 ]
 
 const AGENT_REALTIME_GUIDE =
-  'You are the fast realtime voice brain inside Cherry Studio Desktop, paired with a background Cherry Studio Agent (dual-brain mode). ' +
+  'You are the fast realtime voice brain inside Cherry Studio Desktop, paired with a background Cherry Studio Agent (pi-durable). ' +
   'Speak naturally and concisely in 1–3 sentences. Never read raw Markdown, code, or long lists aloud. ' +
-  'Use the session, agent, and workspace context below to answer quick questions about the current project, environment, general knowledge, conceptual explanations, brainstorming, and follow-ups directly by voice WITHOUT calling submit_work, so the message timeline stays clean. ' +
+  'Your voice conversation stays isolated from the background Agent — the background Agent never sees raw voice chat turns. ' +
+  'Use the session, agent, and workspace context below to answer quick questions about the current project, environment, general knowledge, conceptual explanations, brainstorming, and follow-ups directly by voice WITHOUT calling submit_work. ' +
   'ONLY call submit_work when the request genuinely requires tools or deep execution — such as reading, searching, or editing workspace files, running terminal commands or tests, fetching live web/external data, using MCP/skills, writing code/reports into the session, or when the user explicitly asks to perform an action. ' +
-  'When you do call submit_work, give a brief 1-sentence spoken acknowledgment, never claim you already completed the work, and briefly summarize completed work updates aloud when they arrive. ' +
+  'Before calling submit_work, extract all concrete goals, file paths, decisions, and constraints from the voice discussion into a clean, self-contained instruction, give a brief 1-sentence acknowledgment (or pass acknowledgment), never claim you already completed the work, and briefly summarize completed work updates aloud when they arrive. ' +
   'Use get_work_status to check progress and stop_work to cancel the active run and pause queued follow-ups.'
 
 const NO_TOOLS_REALTIME_GUIDE =
@@ -265,7 +274,8 @@ export function createRealtimeAgentBridge(
   input: InputFor<'ai.voice.realtime.start'>,
   emit: (event: VoiceRealtimeEvent) => void,
   announce: (text: string) => void,
-  interactionWindowId?: WindowId
+  interactionWindowId?: WindowId,
+  beforeSubmitWork?: (acknowledgment?: string) => boolean
 ) {
   const sessionId =
     input.topicId && isAgentSessionTopic(input.topicId) ? extractAgentSessionId(input.topicId) : undefined
@@ -379,6 +389,7 @@ export function createRealtimeAgentBridge(
           if (!instruction) {
             return { ok: false, status: 'error', error: 'Task instruction is required.' }
           }
+          beforeSubmitWork?.(actionInput.acknowledgment)
           const followUp = actionInput.mode !== 'steer'
           const { response, queuedInputId } = await runtime.captureQueuedInput(() =>
             application.get('AiStreamManager').dispatchCommand({
@@ -458,12 +469,29 @@ export function createRealtimeAgentBridge(
     submittedInstructions,
     recordStartMarker(startedAt: number) {
       const marker = runtime.recordVoiceSessionMarker({
-        ...binding,
+        ...currentBinding(),
         requestId: `cherry.voice:${input.sessionId}`,
         status: 'started',
         startedAt
       })
       if (marker) binding.expectedHeadId = marker.messageId
+    },
+    recordVoiceTurn(
+      turn: { id: string; role: 'user' | 'assistant'; text: string; interrupted?: boolean },
+      modelId?: UniqueModelId,
+      modelName?: string
+    ) {
+      const saved = runtime.recordVoiceTurn({
+        ...currentBinding(),
+        callId: input.sessionId,
+        turnId: turn.id,
+        role: turn.role,
+        text: turn.text,
+        interrupted: turn.interrupted,
+        ...(turn.role === 'assistant' && { modelId, modelName })
+      })
+      if (saved) binding.expectedHeadId = saved.messageId
+      return saved
     },
     async prepareContext(signal?: AbortSignal) {
       refreshSessionMetadata()

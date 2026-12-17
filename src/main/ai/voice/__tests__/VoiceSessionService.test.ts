@@ -80,7 +80,8 @@ const runtime = {
   broadcastToType: vi.fn(),
   send: vi.fn(),
   preventSleepDispose: vi.fn(),
-  recordExternalContext: vi.fn(),
+  recordVoiceTurn: vi.fn(),
+  recordVoiceSessionMarker: vi.fn(),
   sleepHolds: new Set<symbol>(),
   permissionCheck: undefined as ((...args: any[]) => boolean) | null | undefined,
   permissionRequest: undefined as ((...args: any[]) => void) | null | undefined
@@ -233,8 +234,8 @@ describe('VoiceSessionService file and admission contract', () => {
           readVoiceContext: () => ({ expectedContextId: null, expectedHeadId: null }),
           isVoiceContextCurrent: () => true,
           onTurnTerminal: () => ({ dispose: vi.fn() }),
-          recordVoiceSessionMarker: () => ({ messageId: 'start' }),
-          recordExternalContext: runtime.recordExternalContext
+          recordVoiceSessionMarker: runtime.recordVoiceSessionMarker,
+          recordVoiceTurn: runtime.recordVoiceTurn
         }
       }
       return defaultServiceInstances[name as keyof typeof defaultServiceInstances]
@@ -902,7 +903,11 @@ describe('VoiceSessionService file and admission contract', () => {
 
   it('persists passed turns once via endRealtime without double-persisting on session close', async () => {
     mockRealtimeProvider()
-    runtime.recordExternalContext.mockReset().mockResolvedValue({ messageId: 'msg-voice-1', syncedToNative: true })
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    runtime.recordVoiceSessionMarker
+      .mockReset()
+      .mockReturnValueOnce({ messageId: 'msg-start' })
+      .mockReturnValue({ messageId: 'msg-voice-1' })
     const sessionId = randomUUID()
     await startRealtime(a, sessionId, `agent-session:${sessionId}`)
     await expect(
@@ -910,37 +915,51 @@ describe('VoiceSessionService file and admission contract', () => {
         sessionId,
         turns: [{ id: 'turn-1', role: 'user', text: 'Summarize changes', timestamp: 1 }]
       })
-    ).resolves.toEqual({ persistedMessageId: 'msg-voice-1', syncedToNative: true })
-    expect(runtime.recordExternalContext).toHaveBeenCalledTimes(1)
+    ).resolves.toEqual({ persistedMessageId: 'msg-voice-1' })
+    expect(runtime.recordVoiceTurn).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId, callId: sessionId, turnId: 'turn-1', text: 'Summarize changes' })
+    )
+    expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId, status: 'stopped' })
+    )
   })
 
-  it('revokes the call before awaiting storage and reports a failed native write', async () => {
+  it('revokes the call before awaiting storage and retries a failed archive cleanly', async () => {
     mockRealtimeProvider()
-    const save = Promise.withResolvers<{ messageId: string; syncedToNative: boolean; syncFailed: boolean }>()
-    runtime.recordExternalContext.mockReturnValueOnce(save.promise)
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    runtime.recordVoiceSessionMarker
+      .mockReset()
+      .mockReturnValueOnce({ messageId: 'msg-start' })
+      .mockReturnValueOnce(null)
     const sessionId = randomUUID()
     await startRealtime(a, sessionId, `agent-session:${sessionId}`)
     const ending = service.endRealtime(a, {
       sessionId,
       turns: [{ id: 'u', role: 'user', text: 'hello', timestamp: 1 }]
     })
-    await vi.waitFor(() => expect(runtime.recordExternalContext).toHaveBeenCalled())
-    save.resolve({ messageId: 'failed', syncedToNative: false, syncFailed: true })
-    expect(() => service.controlRealtimeWork(a, { sessionId, action: 'stop' })).toThrow()
     await expect(ending).resolves.toMatchObject({ persistFailed: true })
-    const original = runtime.recordExternalContext.mock.lastCall![0]
+    expect(() => service.controlRealtimeWork(a, { sessionId, action: 'stop' })).toThrow()
+    const original = runtime.recordVoiceSessionMarker.mock.lastCall![0]
     await expect(service.endRealtime(owner(), { sessionId })).rejects.toMatchObject({ reason: 'forbidden_owner' })
-    runtime.recordExternalContext.mockResolvedValueOnce({ messageId: 'failed', syncedToNative: true })
+    runtime.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'msg-saved' })
     await expect(service.endRealtime(a, { sessionId })).resolves.toEqual({
-      persistedMessageId: 'failed',
-      syncedToNative: true
+      persistedMessageId: 'msg-saved'
     })
-    expect(runtime.recordExternalContext.mock.lastCall![0]).toEqual(original)
+    expect(runtime.recordVoiceSessionMarker.mock.lastCall![0]).toMatchObject({
+      sessionId: original.sessionId,
+      requestId: original.requestId,
+      status: 'stopped'
+    })
   })
 
   it('keeps just five failed archives, coalesces retries and never reacquires a capture lease', async () => {
     mockRealtimeProvider()
-    runtime.recordExternalContext.mockReset().mockResolvedValue(null)
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn' })
+    runtime.recordVoiceSessionMarker
+      .mockReset()
+      .mockImplementation((input: { status: string }) =>
+        input.status === 'started' ? { messageId: 'msg-start' } : null
+      )
     const ids = Array.from({ length: 6 }, () => randomUUID())
     for (const sessionId of ids) {
       await startRealtime(a, sessionId, `agent-session:${sessionId}`)
@@ -953,21 +972,17 @@ describe('VoiceSessionService file and admission contract', () => {
     }
     await expect(service.endRealtime(a, { sessionId: ids[0] })).rejects.toThrow()
     const sessionId = ids[1]
-    const saving = Promise.withResolvers<{ messageId: string; syncedToNative: boolean }>()
-    runtime.recordExternalContext.mockReturnValueOnce(saving.promise)
+    runtime.recordVoiceSessionMarker.mockReturnValueOnce({ messageId: 'saved' })
     const retries = [service.endRealtime(a, { sessionId }), service.endRealtime(a, { sessionId })]
-    saving.resolve({ messageId: 'saved', syncedToNative: false })
     const results = await Promise.allSettled(retries)
-    expect(results).toEqual(
-      Array(2).fill({ status: 'fulfilled', value: { persistedMessageId: 'saved', syncedToNative: false } })
-    )
-    expect(runtime.recordExternalContext).toHaveBeenCalledTimes(7)
+    expect(results).toEqual(Array(2).fill({ status: 'fulfilled', value: { persistedMessageId: 'saved' } }))
     expect(runtime.sleepHolds.size).toBe(0)
   })
 
   it('persists incrementally recorded turns on unexpected teardown', async () => {
     mockRealtimeProvider()
-    runtime.recordExternalContext.mockReset().mockResolvedValue({ messageId: 'msg-crash-1', syncedToNative: true })
+    runtime.recordVoiceTurn.mockReset().mockReturnValue({ messageId: 'msg-turn-1' })
+    runtime.recordVoiceSessionMarker.mockReset().mockReturnValue({ messageId: 'msg-crash-1' })
     const sessionId = randomUUID()
     await startRealtime(a, sessionId, `agent-session:${sessionId}`)
     service.recordRealtimeTurn(a, {
@@ -975,11 +990,16 @@ describe('VoiceSessionService file and admission contract', () => {
       turn: { id: 'turn-rtc-1', role: 'user', text: 'Remember this before closing', timestamp: 1 }
     })
     ;(a.webContents as unknown as EventEmitter).emit('destroyed')
-    await vi.waitFor(() => expect(runtime.recordExternalContext).toHaveBeenCalledTimes(1))
-    expect(runtime.recordExternalContext).toHaveBeenCalledWith(
+    await vi.waitFor(() =>
+      expect(runtime.recordVoiceSessionMarker).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId, status: 'stopped' })
+      )
+    )
+    expect(runtime.recordVoiceTurn).toHaveBeenCalledWith(
       expect.objectContaining({
         sessionId,
-        modelContext: expect.stringContaining('User: Remember this before closing')
+        turnId: 'turn-rtc-1',
+        text: 'Remember this before closing'
       })
     )
   })

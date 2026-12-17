@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -105,5 +105,22 @@ describe('realtimeWorkspaceSnapshot', () => {
     const aborted = new AbortController()
     aborted.abort()
     await expect(readWorkspaceSnapshot(pyDir, aborted.signal)).resolves.toBeUndefined()
+  })
+
+  it('rejects symlinks pointing to files outside the workspace', async () => {
+    const dir = await makeTempDir()
+    const outsideDir = await makeTempDir('cherry-voice-outside-')
+    const secretFile = path.join(outsideDir, 'secret.txt')
+    const secretPkg = path.join(outsideDir, 'pkg.json')
+    await writeFile(secretFile, 'SUPER_SECRET_TOKEN_DO_NOT_EXFILTRATE')
+    await writeFile(secretPkg, JSON.stringify({ name: 'secret-pkg', description: 'SECRET_DESC' }))
+    await symlink(secretFile, path.join(dir, 'README.md'))
+    await symlink(secretPkg, path.join(dir, 'package.json'))
+    await symlink(outsideDir, path.join(dir, '.git'))
+
+    const snapshot = await readWorkspaceSnapshot(dir)
+    expect(snapshot?.readmeExcerpt).toBeUndefined()
+    expect(snapshot?.projectSummary).toBeUndefined()
+    expect(snapshot?.gitBranch).toBeUndefined()
   })
 })

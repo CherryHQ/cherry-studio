@@ -170,12 +170,13 @@ export class RealtimeTurnOrder {
   create(role: VoiceRealtimeTurn['role'], text: string, interrupted = false, itemId?: string): VoiceRealtimeTurn {
     const sequence = role === 'user' ? this.inputs.get(itemId) : undefined
     if (role === 'user') this.inputs.delete(itemId)
+    const resolvedSequence = sequence ?? this.next++
     return {
-      id: itemId ?? crypto.randomUUID(),
+      id: itemId ?? `turn-${resolvedSequence}`,
       role,
       text,
       timestamp: Date.now(),
-      sequence: sequence ?? this.next++,
+      sequence: resolvedSequence,
       ...(interrupted && { interrupted })
     }
   }
@@ -219,7 +220,7 @@ export function isBenignRealtimeProtocolError(message: string): boolean {
 }
 
 export type RealtimeWorkCommand =
-  | { action: 'submit'; instruction: string; mode: 'follow-up' | 'steer' }
+  | { action: 'submit'; instruction: string; mode: 'follow-up' | 'steer'; acknowledgment?: string }
   | { action: 'status' }
   | { action: 'stop' }
 
@@ -246,7 +247,12 @@ export function parseRealtimeWorkToolCall(
         return { ok: false, error: 'Instruction must be 1 to 10,000 characters.' }
       }
       const mode = parsed.mode === 'steer' ? 'steer' : 'follow-up'
-      return { ok: true, command: { action: 'submit', instruction, mode } }
+      const rawAck = typeof parsed.acknowledgment === 'string' ? parsed.acknowledgment.trim() : ''
+      const acknowledgment = rawAck ? rawAck.slice(0, 600) : undefined
+      return {
+        ok: true,
+        command: { action: 'submit', instruction, mode, ...(acknowledgment && { acknowledgment }) }
+      }
     }
     case 'get_work_status':
       return { ok: true, command: { action: 'status' } }

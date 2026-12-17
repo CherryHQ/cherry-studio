@@ -252,7 +252,8 @@ export const voiceRequestSchemas = {
       session.extend({
         action: z.enum(['submit', 'status', 'stop']),
         instruction: z.string().trim().min(1).max(10_000).optional(),
-        mode: z.enum(['follow-up', 'steer']).optional()
+        mode: z.enum(['follow-up', 'steer']).optional(),
+        acknowledgment: z.string().trim().min(1).max(600).optional()
       }),
       session.extend({
         action: z.literal('announce'),

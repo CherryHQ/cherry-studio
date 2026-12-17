@@ -30,6 +30,7 @@ export type RealtimeVoiceOptions = Omit<StartInput, 'sessionId' | 'reconnect'> &
 }
 
 export interface RealtimeVoiceSnapshot {
+  sessionId?: string
   phase: VoiceRealtimePhase
   transport?: 'ws' | 'webrtc'
   supportsWork: boolean
@@ -72,12 +73,7 @@ type Call = {
   pendingAnnouncement?: WorkAnnouncement
   pendingTurns: Map<string, VoiceRealtimeTurn>
   pendingTurnSyncs: Set<Promise<void>>
-  lastDraftId?: string
-  lastDraftSyncedAt: number
-  draftSyncTimer?: ReturnType<typeof setTimeout>
 }
-
-const DRAFT_CHECKPOINT_INTERVAL_MS = 350
 
 function splitTurnForIpc(turn: VoiceRealtimeTurn): VoiceRealtimeTurn[] {
   const trimmed = turn.text.trim()
@@ -144,12 +140,11 @@ export class RealtimeVoiceController {
       userSpeaking: false,
       chimePlayed: false,
       pendingTurns: new Map(),
-      pendingTurnSyncs: new Set(),
-      lastDraftSyncedAt: 0
+      pendingTurnSyncs: new Set()
     }
     this.call = call
     this.snapshot = initialSnapshot
-    this.publish({ phase: 'connecting', outputDeviceId: outputDeviceId ?? null })
+    this.publish({ sessionId, phase: 'connecting', outputDeviceId: outputDeviceId ?? null })
     call.unsubscribe = voiceService.subscribeRealtime((payload) => {
       if (payload.sessionId === sessionId && this.call === call) this.receive(call, payload.event)
     })
@@ -346,39 +341,6 @@ export class RealtimeVoiceController {
     }
   }
 
-  private clearDraftSyncTimer(call: Call): void {
-    if (call.draftSyncTimer) {
-      clearTimeout(call.draftSyncTimer)
-      call.draftSyncTimer = undefined
-    }
-  }
-
-  // Checkpoint partial WebRTC captions to Main so unexpected sleep/window-close preserves displayed text.
-  private checkpointAssistantDraft(call: Call, draft?: VoiceRealtimeTurn): void {
-    if (!draft || !call.admitted || this.snapshot.transport !== 'webrtc') return
-    const now = Date.now()
-    const isNewDraft = call.lastDraftId !== draft.id
-    if (isNewDraft || now - call.lastDraftSyncedAt >= DRAFT_CHECKPOINT_INTERVAL_MS) {
-      this.clearDraftSyncTimer(call)
-      call.lastDraftId = draft.id
-      call.lastDraftSyncedAt = now
-      this.syncTurnToMain(call, draft)
-      return
-    }
-    if (!call.draftSyncTimer) {
-      const waitMs = Math.max(0, DRAFT_CHECKPOINT_INTERVAL_MS - (now - call.lastDraftSyncedAt))
-      call.draftSyncTimer = setTimeout(() => {
-        call.draftSyncTimer = undefined
-        if (this.call !== call) return
-        const latest = call.order.currentAssistant()
-        if (!latest) return
-        call.lastDraftId = latest.id
-        call.lastDraftSyncedAt = Date.now()
-        this.syncTurnToMain(call, latest)
-      }, waitMs)
-    }
-  }
-
   private async flushPendingTurns(call: Call, keep: number) {
     await Promise.allSettled([...call.pendingTurnSyncs])
     for (const turn of call.pendingTurns.values()) {
@@ -408,8 +370,6 @@ export class RealtimeVoiceController {
   }
 
   private finishAssistant(call: Call, interrupted = false, turnId?: string): void {
-    this.clearDraftSyncTimer(call)
-    call.lastDraftId = undefined
     this.addTurn(call.order.finishAssistant(interrupted, turnId))
     if (this.snapshot.assistantTranscript) this.publish({ assistantTranscript: '' })
   }
@@ -518,7 +478,13 @@ export class RealtimeVoiceController {
       call.abort.signal,
       (event) => this.receive(call, event),
       () => call.generation,
-      () => this.recover(call)
+      () => this.recover(call),
+      async () => {
+        if (this.call !== call) return
+        this.commitUser()
+        this.finishAssistant(call)
+        await this.flushPendingTurns(call, 0)
+      }
     )
     call.abort.signal.throwIfAborted()
     this.publish({
@@ -623,13 +589,7 @@ export class RealtimeVoiceController {
           ...(this.snapshot.error && { error: undefined })
         })
         const finalTurn = call.order.updateAssistant(event)
-        if (finalTurn) {
-          this.clearDraftSyncTimer(call)
-          call.lastDraftId = undefined
-          this.addTurn(finalTurn)
-        } else {
-          this.checkpointAssistantDraft(call, call.order.currentAssistant())
-        }
+        if (finalTurn) this.addTurn(finalTurn)
         break
       }
       case 'work_update': {
@@ -719,7 +679,6 @@ export class RealtimeVoiceController {
   }
 
   private release(call: Call): void {
-    this.clearDraftSyncTimer(call)
     this.call = undefined
     call.unsubscribe?.()
     call.abort.abort(new VoiceDomainError('aborted'))

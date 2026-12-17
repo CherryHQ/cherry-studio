@@ -1,4 +1,5 @@
-import { open, readdir, stat } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 
 const SNAPSHOT_TIMEOUT_MS = 150
@@ -46,10 +47,25 @@ function truncateText(value: string, maxChars: number): string {
   return `${clean.slice(0, maxChars - 3).trimEnd()}...`
 }
 
-async function readBoundedText(filePath: string, maxBytes: number): Promise<string | undefined> {
+const OPEN_NOFOLLOW_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
+
+function isPathWithinRoot(rootRealPath: string, candidateRealPath: string): boolean {
+  const relative = path.relative(rootRealPath, candidateRealPath)
+  return relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
+}
+
+async function readBoundedText(filePath: string, maxBytes: number, rootRealPath?: string): Promise<string | undefined> {
   let handle: Awaited<ReturnType<typeof open>> | undefined
   try {
-    handle = await open(filePath, 'r')
+    const info = await lstat(filePath)
+    if (info.isSymbolicLink() || !info.isFile()) return undefined
+    if (rootRealPath) {
+      const resolved = await realpath(filePath)
+      if (!isPathWithinRoot(rootRealPath, resolved)) return undefined
+    }
+    handle = await open(filePath, OPEN_NOFOLLOW_FLAGS)
+    const fdStat = await handle.stat()
+    if (!fdStat.isFile()) return undefined
     const buffer = Buffer.allocUnsafe(maxBytes)
     const { bytesRead } = await handle.read(buffer, 0, maxBytes, 0)
     if (bytesRead <= 0) return undefined
@@ -61,19 +77,23 @@ async function readBoundedText(filePath: string, maxBytes: number): Promise<stri
   }
 }
 
-async function readGitBranch(workspacePath: string): Promise<string | undefined> {
+async function readGitBranch(workspacePath: string, rootRealPath: string): Promise<string | undefined> {
   const dotGitPath = path.join(workspacePath, '.git')
   let headPath: string
+  let headRoot: string | undefined = rootRealPath
   try {
-    const info = await stat(dotGitPath)
+    const info = await lstat(dotGitPath)
+    if (info.isSymbolicLink()) return undefined
     if (info.isDirectory()) {
       headPath = path.join(dotGitPath, 'HEAD')
     } else if (info.isFile()) {
-      const pointer = await readBoundedText(dotGitPath, MAX_GIT_BYTES)
+      const pointer = await readBoundedText(dotGitPath, MAX_GIT_BYTES, rootRealPath)
       const match = pointer?.match(/^gitdir:\s*(.+)$/im)
       if (!match?.[1]) return undefined
       const gitDir = path.resolve(workspacePath, match[1].trim())
       headPath = path.join(gitDir, 'HEAD')
+      // Worktree gitdir lives outside the worktree root; still reject symlinks via lstat + O_NOFOLLOW.
+      headRoot = undefined
     } else {
       return undefined
     }
@@ -81,7 +101,7 @@ async function readGitBranch(workspacePath: string): Promise<string | undefined>
     return undefined
   }
 
-  const head = (await readBoundedText(headPath, MAX_GIT_BYTES))?.trim()
+  const head = (await readBoundedText(headPath, MAX_GIT_BYTES, headRoot))?.trim()
   if (!head) return undefined
   if (head.startsWith('ref:')) {
     const ref = head.slice(4).trim()
@@ -112,8 +132,8 @@ async function readTopLevelEntries(workspacePath: string): Promise<string[]> {
   }
 }
 
-async function readProjectSummary(workspacePath: string): Promise<string | undefined> {
-  const pkgRaw = await readBoundedText(path.join(workspacePath, 'package.json'), MAX_MANIFEST_BYTES)
+async function readProjectSummary(workspacePath: string, rootRealPath: string): Promise<string | undefined> {
+  const pkgRaw = await readBoundedText(path.join(workspacePath, 'package.json'), MAX_MANIFEST_BYTES, rootRealPath)
   if (pkgRaw) {
     try {
       const pkg = JSON.parse(pkgRaw) as { name?: unknown; description?: unknown; workspaces?: unknown }
@@ -134,7 +154,7 @@ async function readProjectSummary(workspacePath: string): Promise<string | undef
     ['pyproject.toml', 'project'],
     ['Cargo.toml', 'package']
   ] as const) {
-    const raw = await readBoundedText(path.join(workspacePath, filename), MAX_MANIFEST_BYTES)
+    const raw = await readBoundedText(path.join(workspacePath, filename), MAX_MANIFEST_BYTES, rootRealPath)
     if (!raw) continue
     const sectionMatch = raw.match(new RegExp(`\\[${section}\\]([\\s\\S]*?)(?:\\n\\[|$)`))
     const block = sectionMatch?.[1] ?? raw
@@ -146,7 +166,7 @@ async function readProjectSummary(workspacePath: string): Promise<string | undef
     }
   }
 
-  const goMod = await readBoundedText(path.join(workspacePath, 'go.mod'), MAX_MANIFEST_BYTES)
+  const goMod = await readBoundedText(path.join(workspacePath, 'go.mod'), MAX_MANIFEST_BYTES, rootRealPath)
   const goModule = goMod?.match(/^\s*module\s+(\S+)/m)?.[1]?.trim()
   if (goModule) return `Go module ${goModule}`
 
@@ -167,9 +187,9 @@ function cleanReadmeExcerpt(raw: string): string | undefined {
   return truncateText(stripped, MAX_README_CHARS)
 }
 
-async function readReadmeExcerpt(workspacePath: string): Promise<string | undefined> {
+async function readReadmeExcerpt(workspacePath: string, rootRealPath: string): Promise<string | undefined> {
   for (const name of ['README.md', 'README.zh-CN.md', 'README.zh.md', 'readme.md']) {
-    const raw = await readBoundedText(path.join(workspacePath, name), MAX_README_BYTES)
+    const raw = await readBoundedText(path.join(workspacePath, name), MAX_README_BYTES, rootRealPath)
     if (!raw) continue
     const cleaned = cleanReadmeExcerpt(raw)
     if (cleaned) return cleaned
@@ -178,11 +198,17 @@ async function readReadmeExcerpt(workspacePath: string): Promise<string | undefi
 }
 
 async function collectSnapshot(workspacePath: string): Promise<WorkspaceSnapshot | undefined> {
+  let rootRealPath: string
+  try {
+    rootRealPath = await realpath(workspacePath)
+  } catch {
+    return undefined
+  }
   const [gitBranch, entries, projectSummary, readmeExcerpt] = await Promise.all([
-    readGitBranch(workspacePath),
+    readGitBranch(workspacePath, rootRealPath),
     readTopLevelEntries(workspacePath),
-    readProjectSummary(workspacePath),
-    readReadmeExcerpt(workspacePath)
+    readProjectSummary(workspacePath, rootRealPath),
+    readReadmeExcerpt(workspacePath, rootRealPath)
   ])
   if (!gitBranch && !entries.length && !projectSummary && !readmeExcerpt) return undefined
   return {
