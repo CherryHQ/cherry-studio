@@ -183,6 +183,12 @@ Its audit row records `contextSource: 'fresh'` with the reason; a forked run
 records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
+The bound conversation is the Agent's conversation chosen in the task form
+(`reuseSessionId`), or the conversation where the Agent created the task with
+`cron add` and `reuse_session`. Without one, the first run creates and binds it.
+A conversation serves at most one task, and a task bound to a chosen
+conversation uses that conversation's workspace.
+
 A run of a task does not start while another run of that task is running: the start
 write in `agent_task_run` marks it `coalesced` instead, in the same transaction
 that checks for a running record whose job still runs. The job output stays

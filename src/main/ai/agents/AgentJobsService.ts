@@ -1,4 +1,5 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -185,8 +186,12 @@ export class AgentJobsService extends BaseService {
     const channelIds = form.channelIds ?? []
     this.assertChannelsBelongToAgent(agentId, channelIds)
 
+    const chosenSessionId = form.reuseSession === true ? form.reuseSessionId : undefined
     const jobManager = application.get('JobManager')
     const { id } = application.get('DbService').withWriteTx((tx) => {
+      const workspace = chosenSessionId
+        ? this.chosenConversationWorkspaceTx(tx, agentId, chosenSessionId, null)
+        : form.workspace
       const created = jobManager.registerJobScheduleTx(tx, {
         type: AGENT_TASK_TYPE,
         name: form.name,
@@ -196,7 +201,7 @@ export class AgentJobsService extends BaseService {
           prompt: form.prompt,
           timeoutMinutes:
             form.timeoutMinutes === null ? 0 : (form.timeoutMinutes ?? DEFAULT_AGENT_TASK_TIMEOUT_MINUTES),
-          workspace: form.workspace,
+          workspace,
           reuseRevision: 0
         },
         // Reuse configuration lives in metadata; the sticky session itself is
@@ -207,6 +212,7 @@ export class AgentJobsService extends BaseService {
         }),
         catchUpPolicy: { kind: 'skip-missed' }
       })
+      if (chosenSessionId) this.bindChosenConversationTx(tx, agentId, created.id, chosenSessionId)
       if (channelIds.length > 0) {
         agentChannelService.replaceTaskSubscriptionsTx(tx, created.id, channelIds)
       }
@@ -244,13 +250,20 @@ export class AgentJobsService extends BaseService {
 
     const nextReuseEnabled = patch.reuseSession ?? existing.reuseSession
     const reuseChanged = patch.reuseSession !== undefined && patch.reuseSession !== existing.reuseSession
+    // A chosen conversation brings its own workspace; `null` asks the next run to create one.
+    const chosenSessionId = nextReuseEnabled && patch.reuseSessionId ? patch.reuseSessionId : undefined
+    const bindingChanged =
+      nextReuseEnabled && patch.reuseSessionId !== undefined && patch.reuseSessionId !== existing.reuseSessionId
     // A bound session keeps its OWN workspace, so re-pointing the task at a
     // different workspace would otherwise be silently ignored while the form
     // still displays the new one. Drop the pointer instead: the next fire
     // creates a session in the workspace the user actually picked.
     const workspaceChanged =
-      nextReuseEnabled && patch.workspace !== undefined && !workspacesEqual(patch.workspace, existing.workspace)
-    const reuseConfigChanged = reuseChanged || workspaceChanged
+      nextReuseEnabled &&
+      !chosenSessionId &&
+      patch.workspace !== undefined &&
+      !workspacesEqual(patch.workspace, existing.workspace)
+    const reuseConfigChanged = reuseChanged || workspaceChanged || bindingChanged
 
     const jobManager = application.get('JobManager')
     application.get('DbService').withWriteTx((tx) => {
@@ -266,6 +279,10 @@ export class AgentJobsService extends BaseService {
         })
         agentSessionService.clearTaskScheduleTx(tx, taskId)
       }
+      const workspace =
+        reuseConfigChanged && chosenSessionId
+          ? this.bindChosenConversationTx(tx, agentId, taskId, chosenSessionId)
+          : (patch.workspace ?? existing.workspace)
       if (
         snapshot &&
         isMissedTask(snapshot.metadata) &&
@@ -282,7 +299,7 @@ export class AgentJobsService extends BaseService {
           agentId,
           prompt: patch.prompt ?? existing.prompt,
           timeoutMinutes: nextTimeoutMinutes,
-          workspace: patch.workspace ?? existing.workspace,
+          workspace,
           reuseRevision
         }
       }
@@ -439,6 +456,42 @@ export class AgentJobsService extends BaseService {
     })
     if (bound) agentTaskService.notifyReadModelChange([params.scheduleId])
     return bound
+  }
+
+  /**
+   * The workspace of a conversation chosen as a task's bound conversation (#21190). It must be a live
+   * conversation of the task's Agent that no other task uses; the task shares its workspace.
+   */
+  private chosenConversationWorkspaceTx(
+    tx: DbOrTx,
+    agentId: string,
+    sessionId: string,
+    taskId: string | null
+  ): AgentSessionWorkspaceSource {
+    const facts = agentSessionService.getTaskBindingFactsTx(tx, sessionId)
+    if (!facts || facts.type !== 'conversation' || facts.agentId !== agentId) {
+      throw new Error(`Conversation not found: ${sessionId}`)
+    }
+    if (facts.taskId !== null && facts.taskId !== taskId) {
+      const owner = jobScheduleService.getByIdTx(tx, facts.taskId)
+      throw new Error(`The conversation is already used by the scheduled task "${owner?.name ?? facts.taskId}"`)
+    }
+    return facts.workspace
+  }
+
+  /** Make a chosen conversation the task's bound conversation in place of any current one. */
+  private bindChosenConversationTx(
+    tx: DbOrTx,
+    agentId: string,
+    taskId: string,
+    sessionId: string
+  ): AgentSessionWorkspaceSource {
+    const workspace = this.chosenConversationWorkspaceTx(tx, agentId, sessionId, taskId)
+    agentSessionService.clearTaskScheduleTx(tx, taskId)
+    if (!agentSessionService.bindTaskScheduleTx(tx, { sessionId, taskScheduleId: taskId, expectedAgentId: agentId })) {
+      throw new Error(`Conversation not found: ${sessionId}`)
+    }
+    return workspace
   }
 
   // Plain Errors on purpose: no renderer branch consumes an agent/channel

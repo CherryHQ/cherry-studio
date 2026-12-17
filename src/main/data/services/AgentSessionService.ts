@@ -762,6 +762,44 @@ export class AgentSessionService {
   }
 
   /**
+   * What a task needs to know before binding a live session as its conversation:
+   * owner, kind, current task link and the workspace a task would share with it.
+   */
+  getTaskBindingFactsTx(
+    tx: DbOrTx,
+    sessionId: string
+  ): {
+    agentId: string | null
+    type: 'conversation' | 'background'
+    taskId: string | null
+    workspace: AgentSessionWorkspaceSource
+  } | null {
+    const [row] = tx
+      .select({
+        agentId: sessionsTable.agentId,
+        type: sessionsTable.type,
+        taskId: sessionsTable.taskId,
+        workspaceId: sessionsTable.workspaceId,
+        workspaceType: agentWorkspaceTable.type
+      })
+      .from(sessionsTable)
+      .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (!row) return null
+    return {
+      agentId: row.agentId,
+      type: row.type,
+      taskId: row.taskId,
+      workspace:
+        row.workspaceType === AGENT_WORKSPACE_TYPE.USER
+          ? { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: row.workspaceId }
+          : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+    }
+  }
+
+  /**
    * Bind an unbound session to an unbound task schedule. The task command owner
    * validates schedule type/configuration; this table owner validates session ownership.
    */
