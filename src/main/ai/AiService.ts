@@ -46,6 +46,7 @@ import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import {
   isNanoBanana3ModelId,
@@ -84,6 +85,12 @@ import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
+import {
+  compactOutboundMedia,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia,
+  upstreamBodyLimit
+} from './messages/outboundMediaBudget'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
@@ -107,6 +114,7 @@ import {
   buildApiKeyFallbackModels,
   buildFallbackModels,
   createRetryableWrap,
+  readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
   resolveModelRetryPolicy
@@ -921,6 +929,37 @@ export class AiService extends BaseService {
       signal
     })
 
+    let effectiveMessages = preparedMessages
+    let chatMediaBudget: { bodyLimit: number; budget: ReturnType<typeof outboundMediaBudgetFor> } | undefined
+    if (request.contextOwner !== 'caller') {
+      const bodyLimit = upstreamBodyLimit(provider)
+      const budget = outboundMediaBudgetFor(bodyLimit, model)
+      chatMediaBudget = { bodyLimit, budget }
+      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
+      if (compacted.reencodedCount > 0) {
+        logger.info('Compacted oversized outbound images for Chat request', {
+          reencodedCount: compacted.reencodedCount,
+          savedBytes: compacted.savedBytes
+        })
+      }
+      const readFileHandles =
+        tools &&
+        READ_FILE_TOOL_NAME in tools &&
+        (!options.activeTools || options.activeTools.includes(READ_FILE_TOOL_NAME))
+          ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
+          : new Map<string, string>()
+      const budgeted = pruneOutboundMedia(compacted.messages, budget, {
+        readFileHandles
+      })
+      if (budgeted.omittedCount > 0) {
+        logger.info('Omitted historical outbound media over Chat request budget', {
+          omittedCount: budgeted.omittedCount,
+          omittedBytes: budgeted.omittedBytes
+        })
+      }
+      effectiveMessages = budgeted.messages
+    }
+
     // An explicit per-request `maxRetries: 0` means "no retries for this request"
     // — honor it (like embedding/rerank), overriding the global retry preference.
     const retryDisabledForRequest = request.contextOwner === 'caller' || request.requestOptions?.maxRetries === 0
@@ -1060,11 +1099,12 @@ export class AiService extends BaseService {
       toolResultMediaCapabilities: resolveToolResultMediaCapabilities(
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
-      )
+      ),
+      ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(preparedMessages, signal) }
+    return { kind: 'chunks', stream: agent.stream(effectiveMessages, signal) }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {
@@ -1499,7 +1539,9 @@ export class AiService extends BaseService {
       model: sdkConfig.modelId,
       prompt: callPrompt,
       n: structured.n ?? 1,
-      maxRetries: request.requestOptions?.maxRetries ?? 0,
+      // Single-shot image calls otherwise surface an upstream gateway 504 with
+      // no second chance; the SDK retries transient errors with backoff (abort-aware).
+      maxRetries: request.requestOptions?.maxRetries ?? readImageMaxRetries(),
       ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
       ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
       ...(structured.aspectRatio && !isNanoBanana3Upscale
@@ -1998,6 +2040,8 @@ export class AiService extends BaseService {
         } else {
           probe = this.generateImage({
             ...probeRequest,
+            // Health checks are single-shot: never spend billable retries on a probe.
+            requestOptions: { ...probeRequest.requestOptions, maxRetries: 0 },
             prompt: 'a red circle',
             ...(editOnly && { mode: probeMode, inputImages: [PROBE_INPUT_IMAGE_DATA_URL] }),
             paramValues: gatedProbeParams,

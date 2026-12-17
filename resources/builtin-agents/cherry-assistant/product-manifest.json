@@ -1057,8 +1057,8 @@
     }
   ],
   "providers": {
-    "version": "62fc3b9b203e6d18",
-    "count": 69,
+    "version": "4a5c189a267b8c77",
+    "count": 70,
     "entries": [
       {
         "id": "cherryin",
@@ -1139,6 +1139,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "amd-tokenlab",
+        "name": "AMD GPU Cloud (Global)"
       },
       {
         "id": "tokendance",

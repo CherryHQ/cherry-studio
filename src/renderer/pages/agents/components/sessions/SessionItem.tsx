@@ -28,6 +28,7 @@ import {
 } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreview } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
+import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
@@ -39,6 +40,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
 import { useForkTargets } from '../../contributions/forkTargets'
+import { TaskConversationStatus } from '../ScheduledTaskConversation'
 
 interface SessionItemProps {
   shortcutHint?: string
@@ -64,6 +66,8 @@ interface SessionItemProps {
   sidebarPinned?: boolean
   session: AgentSessionEntity
   sessionMenuActions: SessionItemMenuActions
+  /** The scheduled task bound to this conversation, if any. */
+  taskConversation?: TaskConversation
 }
 
 export type { SessionItemMenuActions }
@@ -91,7 +95,8 @@ const SessionItem = ({
   sidebarPinned = false,
   session,
   sessionMenuActions,
-  shortcutHint
+  shortcutHint,
+  taskConversation
 }: SessionItemProps) => {
   const { t } = useTranslation()
   const rightPanelState = useOptionalRightPanelState()
@@ -155,7 +160,11 @@ const SessionItem = ({
         : !isActive && isStreamFulfilled
           ? 'done'
           : null
-  const showStreamIndicator = !shortcutHint && conversationRowStatus !== null && conversationRowStatus !== 'approval'
+  // A bound task's status keeps the row end while the conversation is merely unread; it shows the unread dot.
+  const showTaskStatus =
+    !shortcutHint && !!taskConversation && (conversationRowStatus === null || conversationRowStatus === 'done')
+  const showStreamIndicator =
+    !shortcutHint && !showTaskStatus && conversationRowStatus !== null && conversationRowStatus !== 'approval'
   const showPinAction = !rowState.renaming && !!onTogglePin
   const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
@@ -348,6 +357,10 @@ const SessionItem = ({
               : 'agent-session-stream-indicator'
           }
         />
+      )}
+
+      {!rowState.renaming && showTaskStatus && taskConversation && (
+        <TaskConversationStatus binding={taskConversation} unread={conversationRowStatus === 'done'} />
       )}
 
       {!rowState.renaming && shortcutHint && (

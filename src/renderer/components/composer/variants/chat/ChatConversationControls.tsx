@@ -9,8 +9,7 @@ import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/
 import {
   getProviderDisplayName,
   type ModelSelectorAlign,
-  type ModelSelectorFilter,
-  type ModelSelectorReasoningConfig
+  type ModelSelectorFilter
 } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
@@ -47,7 +46,6 @@ export interface ChatModelControlProps {
   align?: ModelSelectorAlign
   compact?: boolean
   iconOnly?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
   onModelSelect: (model: Model | undefined) => void
   onMentionedModelsSelect: (models: Model[]) => void
@@ -69,7 +67,6 @@ export function ChatModelControl({
   align = 'start',
   compact = false,
   iconOnly = false,
-  reasoning,
   speedControl,
   onModelSelect,
   onMentionedModelsSelect,
@@ -157,7 +154,6 @@ export function ChatModelControl({
           multiSelectMode={mentionedModelMultiSelectMode}
           onMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
           filter={chatModelFilter}
-          reasoning={reasoning}
           shortcut="chat.model.select"
           side={side}
           align={align}
@@ -193,7 +189,6 @@ export function ChatModelControl({
         value={model}
         onSelect={onModelSelect}
         filter={chatModelFilter}
-        reasoning={reasoning}
         shortcut="chat.model.select"
         side={side}
         align={align}

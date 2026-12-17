@@ -420,6 +420,13 @@
       "when": 1797370594179,
       "tag": "0059_agent_session_workspace_index",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "6",
+      "when": 1797461183844,
+      "tag": "0060_absent_boom_boom",
+      "breakpoints": true
     }
   ],
   "version": "7"

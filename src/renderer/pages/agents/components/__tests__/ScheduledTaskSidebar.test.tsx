@@ -163,7 +163,9 @@ it('requires delete confirmation and keeps a failed deletion available for retry
   await user.click(screen.getByRole('button', { name: 'More Daily report' }))
   await user.click(screen.getByRole('menuitem', { name: 'Delete' }))
   const dialog = screen.getByRole('dialog', { name: 'Delete this task?' })
-  expect(dialog).toHaveAccessibleDescription('All associated conversations will also be moved to the Recycle Bin.')
+  expect(dialog).toHaveAccessibleDescription(
+    'Its run history will be deleted. Conversations it reports to are kept, and its older per-run conversations move to the Recycle Bin.'
+  )
   expect(request).not.toHaveBeenCalled()
   await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(request).toHaveBeenCalledTimes(1))

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -9,7 +9,6 @@ import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
@@ -27,9 +26,7 @@ describe('scheduled session visibility', () => {
   let root: string
 
   beforeEach(async () => {
-    root = await mkdtemp(path.join(tmpdir(), 'heartbeat-execution-'))
-    await mkdir(path.join(root, 'agent'))
-    await writeFile(path.join(root, 'agent', 'heartbeat.md'), 'check the inbox')
+    root = await mkdtemp(path.join(tmpdir(), 'task-execution-'))
     vi.spyOn(application, 'getPath').mockReturnValue(root)
     dbh.db
       .insert(agentTable)
@@ -38,8 +35,7 @@ describe('scheduled session visibility', () => {
         type: 'claude-code',
         name: 'Agent',
         instructions: '',
-        orderKey: 'a0',
-        configuration: { heartbeat_enabled: true }
+        orderKey: 'a0'
       })
       .run()
     const container = application.getContainer()
@@ -69,8 +65,7 @@ describe('scheduled session visibility', () => {
           name: 'scheduled-check',
           trigger: { kind: 'interval', ms: 60_000 },
           jobInputTemplate: input,
-          catchUpPolicy: { kind: 'skip-missed' },
-          metadata: { reuse: { enabled: true, revision: 0 } }
+          catchUpPolicy: { kind: 'skip-missed' }
         })
     const job = jobService.create({
       type: 'agent.task',
@@ -91,55 +86,10 @@ describe('scheduled session visibility', () => {
       reportProgress: () => {},
       logger: loggerService.withContext('test')
     }
-    // Ordinary tasks in this test use a fresh session; heartbeat must ignore stale reuse settings.
-    if (prompt !== '__heartbeat__') jobScheduleService.update(schedule.id, { metadata: {} })
     // The start stub never starts a turn, so every run that opens a session fails to start.
     await runAgentTask(context).catch((error: Error) => expect(error.message).toContain('could not start'))
     return dbh.db.select().from(agentSessionTable).all()
   }
-
-  it.each([undefined, { type: 'system' }, { type: 'user', workspaceId: 'deleted-workspace' }] as const)(
-    'creates hidden system sessions regardless of the queued workspace source: %j',
-    async (workspace) => {
-      const sessions = await run('__heartbeat__', workspace)
-      expect(sessions.map((row) => row.type)).toEqual(['background'])
-      expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items).toEqual([])
-      expect(agentSessionService.getLatestActive()).toBeNull()
-      expect(sessions.map((row) => agentSessionService.getById(row.id).workspace.type)).toEqual(['system'])
-      expect(agentWorkspaceService.list()).toEqual([])
-      expect(startRun).toHaveBeenCalledWith(
-        expect.objectContaining({
-          userParts: [{ type: 'text', text: expect.stringContaining('check the inbox') }]
-        })
-      )
-    }
-  )
-
-  it('ignores an old heartbeat workspace binding and reads instructions from the agent directory', async () => {
-    const project = path.join(root, 'project')
-    await mkdir(project)
-    await writeFile(path.join(project, 'heartbeat.md'), 'wrong project instructions')
-    const workspace = agentWorkspaceService.findOrCreateByPath(project)
-
-    const sessions = await run('__heartbeat__', { type: 'user', workspaceId: workspace.id })
-
-    expect(sessions).toHaveLength(1)
-    expect(agentSessionService.getById(sessions[0].id).workspace.type).toBe('system')
-    expect(agentWorkspaceService.getById(workspace.id).path).toBe(project)
-    expect(startRun).toHaveBeenCalledWith(
-      expect.objectContaining({
-        userParts: [{ type: 'text', text: expect.stringContaining('check the inbox') }]
-      })
-    )
-    expect(startRun.mock.calls[0][0].userParts[0].text).not.toContain('wrong project instructions')
-  })
-
-  it('does not create a session or workspace for an empty heartbeat', async () => {
-    await writeFile(path.join(root, 'agent', 'heartbeat.md'), '<!-- no tasks -->')
-
-    expect(await run('__heartbeat__')).toEqual([])
-    expect(agentWorkspaceService.list({ includeSystem: true })).toEqual([])
-  })
 
   // AC1: catches a task run surfacing as a conversation of any list.
   it('runs every fire of a task in its own background session of the task', async () => {

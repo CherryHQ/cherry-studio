@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import type { ModelInfo, Options } from '@anthropic-ai/claude-agent-sdk'
+import { lt, valid } from 'semver'
 
 import { application } from '@application'
 import {
@@ -24,7 +25,9 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { t } from '@main/i18n'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
+import { executeCommand } from '@main/utils/processRunner'
 import type { AgentSessionSlashCommand } from '@shared/ai/agentSessionSlashCommands'
 import type { LocalAgentConfiguration, LocalAgentRuntime, LocalAgentSessionInfo } from '@shared/ai/localAgent'
 import { LocalAgentTurnUsageSchema } from '@shared/ai/localAgentUsage'
@@ -233,6 +236,23 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     })
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
+    const settingsEnv = launch.modelBinding?.settingsEnv
+    if (settingsEnv || this.browserLease) {
+      // The bundled installation reports the SDK package version. Check the selected executable itself.
+      const minimum = settingsEnv ? '2.1.327' : '2.1.326'
+      const version = await executeCommand(launch.installation.path, ['--version'], {
+        env: launch.env,
+        timeout: 3000,
+        maxOutputBytes: 4096
+      }).then(
+        (output) => valid(output.trim().split(/\s+/)[0]),
+        () => null
+      )
+      signal.throwIfAborted()
+      if (!version || lt(version, minimum)) {
+        throw new Error(t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum }))
+      }
+    }
     const model = launch.modelBinding?.model ?? this.config.nativeModel ?? (headless ? launch.nativeModel : undefined)
     const promptSuggestions =
       !headless && Boolean(application.get('PreferenceService').get('agent.input.suggestions.enabled'))
@@ -254,7 +274,9 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
           schema: TASK_RUN_RESULT_JSON_SCHEMA as Record<string, unknown>
         }
       }),
+      ...(settingsEnv && { settings: { env: settingsEnv }, settingsDelivery: 'initialize' }),
       ...(this.browserLease && {
+        mcpServersDelivery: 'initialize',
         mcpServers: {
           [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
             type: 'http',
@@ -322,7 +344,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         return { behavior: 'allow' as const, updatedInput: input }
       }
     }
-    if (launch.modelBinding?.settingsEnv) options.settings = { env: launch.modelBinding.settingsEnv }
     const traceEnv = await this.prepareTraceEnv()
     options.env = { ...options.env, ...traceEnv, CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
     const context = this.prepareContext(options.env, this.resumeToken, branchHead)

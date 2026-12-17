@@ -620,4 +620,75 @@ describe('createGitVcsProvider', () => {
     expect(localTracking.upstream).toBe('main')
     expect(localTracking.pushTarget).toBeNull()
   })
+
+  it('keeps text diffs mentioning binary patch markers non-binary while still classifying real binary patches', async () => {
+    const existingText = await readFile(path.join(repo, 'a.txt'), 'utf8')
+    await writeFile(
+      path.join(repo, 'a.txt'),
+      `${existingText}const marker = 'GIT binary patch'\nGIT binary patch\nBinary files a/a.txt and b/a.txt differ\n`
+    )
+    await writeFile(path.join(repo, 'notes.txt'), 'mentions GIT binary patch\n')
+    await writeFile(path.join(repo, 'bin.dat'), Buffer.from([0x00, 0x01, 0x02, 0xff]))
+
+    const untrackedBinary = await provider.getFileDiff(repo, { kind: 'working' }, 'bin.dat')
+    expect(untrackedBinary).toEqual({
+      path: 'bin.dat',
+      previousPath: null,
+      kind: 'untracked',
+      binary: true,
+      patch: '',
+      truncated: false
+    })
+
+    sh(repo, 'add', 'bin.dat')
+    sh(repo, 'commit', '-m', 'add binary fixture')
+    await writeFile(path.join(repo, 'bin.dat'), Buffer.from([0x00, 0x03, 0x04, 0xfe]))
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'working' })
+    expect(summary.find((entry) => entry.path === 'a.txt')?.binary).toBe(false)
+    expect(summary.find((entry) => entry.path === 'notes.txt')?.binary).toBe(false)
+    expect(summary.find((entry) => entry.path === 'bin.dat')?.binary).toBe(true)
+
+    const textDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
+    expect(textDiff).toMatchObject({ path: 'a.txt', kind: 'modified', binary: false, truncated: false })
+    expect(textDiff.patch).toContain("+const marker = 'GIT binary patch'")
+    expect(textDiff.patch).toContain('+GIT binary patch')
+
+    const untrackedTextDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'notes.txt')
+    expect(untrackedTextDiff).toMatchObject({ path: 'notes.txt', kind: 'untracked', binary: false, truncated: false })
+    expect(untrackedTextDiff.patch).toContain('+mentions GIT binary patch')
+
+    const trackedBinary = await provider.getFileDiff(repo, { kind: 'working' }, 'bin.dat')
+    expect(trackedBinary).toEqual({
+      path: 'bin.dat',
+      previousPath: null,
+      kind: 'modified',
+      binary: true,
+      patch: '',
+      truncated: false
+    })
+
+    // Also verify real `GIT binary patch` headers (emitted with `--binary`) remain classified as binary.
+    const binaryPatchGit: typeof git = {
+      ...git,
+      run: (args, opts) => {
+        const patchIdx = args.indexOf('--patch')
+        const nextArgs =
+          patchIdx >= 0 ? [...args.slice(0, patchIdx + 1), '--binary', ...args.slice(patchIdx + 1)] : args
+        return git.run(nextArgs, opts)
+      }
+    }
+    const binaryPatchProvider = createGitVcsProvider(binaryPatchGit, { tempDir: path.join(tmp, 'tmp-bin') })
+    expect(await binaryPatchProvider.getFileDiff(repo, { kind: 'working' }, 'bin.dat')).toEqual({
+      path: 'bin.dat',
+      previousPath: null,
+      kind: 'modified',
+      binary: true,
+      patch: '',
+      truncated: false
+    })
+    const binaryModeTextDiff = await binaryPatchProvider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
+    expect(binaryModeTextDiff.binary).toBe(false)
+    expect(binaryModeTextDiff.patch).toContain('+GIT binary patch')
+  })
 })

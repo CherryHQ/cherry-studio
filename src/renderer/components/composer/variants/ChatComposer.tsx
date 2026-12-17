@@ -47,7 +47,6 @@ import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { removeFileExtension, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { buildFilePartsForAttachments, withComposerFilePartMeta } from '@renderer/utils/file/buildFileParts'
@@ -641,14 +640,11 @@ const ChatComposerInner = ({
   }, [selectedAssistantId])
 
   const handleModelSelect = useCallback(
-    (nextModel: Model | undefined, explicitReasoningEffort?: ThinkingOption) => {
+    (nextModel: Model | undefined) => {
       if (!nextModel) return
       if (!assistant) return
 
-      const nextReasoningEffort =
-        explicitReasoningEffort !== undefined
-          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : resolveReasoningEffortForModel(nextModel, reasoningEffort)
+      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: assistant.id,
@@ -661,7 +657,7 @@ const ChatComposerInner = ({
       const extraSettings: {
         reasoning_effort?: ReasoningEffortOption
       } = {}
-      if (explicitReasoningEffort !== undefined || reasoningOverride?.assistantId === assistant.id) {
+      if (reasoningOverride?.assistantId === assistant.id) {
         extraSettings.reasoning_effort = nextReasoningEffort
       }
       const update = setModel(nextModel, extraSettings)
@@ -782,9 +778,9 @@ const ChatComposerInner = ({
     })
   }, [actionsRef, draftCacheScopeKey, exitInputHistoryPreview, filesRef, knowledgeBaseIdsRef])
   const handleMentionedModelsSelect = useCallback(
-    (nextModels: Model[], options?: { reasoningEffort?: ThinkingOption }) => {
+    (nextModels: Model[]) => {
       exitInputHistoryPreviewForModelChange()
-      selectMentionedModels(nextModels, options)
+      selectMentionedModels(nextModels)
     },
     [exitInputHistoryPreviewForModelChange, selectMentionedModels]
   )
@@ -890,44 +886,6 @@ const ChatComposerInner = ({
     },
     [assistant?.settings.enableWebSearch, effectiveSubmittedModel, selectedAssistantId, t, updateAssistantSettings]
   )
-  const handleModelReasoningSelect = useCallback(
-    (nextModel: Model, nextEffort: ThinkingOption) => {
-      if (
-        nextEffort === 'minimal' &&
-        isOpenAIWebSearchModel(nextModel) &&
-        isGPT5SeriesReasoningModel(nextModel) &&
-        assistant?.settings.enableWebSearch
-      ) {
-        toast.warning(t('chat.web_search.warning.openai'))
-        return
-      }
-      if (
-        nextModel.id === effectiveSubmittedModel?.id &&
-        (!useMentionedModelSelector || mentionedModelSelectorValue.length === 1)
-      ) {
-        handleReasoningEffortChange(nextEffort)
-        return
-      }
-      if (useMentionedModelSelector) {
-        exitInputHistoryPreviewForModelChange()
-        selectMentionedModels([nextModel], { reasoningEffort: nextEffort })
-        return
-      }
-      void handleModelSelect(nextModel, nextEffort)
-    },
-    [
-      assistant?.settings.enableWebSearch,
-      effectiveSubmittedModel?.id,
-      exitInputHistoryPreviewForModelChange,
-      handleModelSelect,
-      handleReasoningEffortChange,
-      mentionedModelSelectorValue.length,
-      selectMentionedModels,
-      t,
-      useMentionedModelSelector
-    ]
-  )
-
   const handleReasoningSummaryChange = useCallback(
     (summary: ReasoningSummary) => {
       void updateAssistantSettings({ reasoning_summary: summary }).catch((error) => {
@@ -2090,17 +2048,6 @@ const ChatComposerInner = ({
     ]
   )
 
-  const modelReasoningConfig = useMemo(
-    () =>
-      selectedAssistantId
-        ? {
-            value: reasoningEffort,
-            onSelect: handleModelReasoningSelect
-          }
-        : undefined,
-    [handleModelReasoningSelect, reasoningEffort, selectedAssistantId]
-  )
-
   const speedControlConfig = useMemo(
     () =>
       speedControlModel
@@ -2144,7 +2091,6 @@ const ChatComposerInner = ({
           side="top"
           align="end"
           compact
-          reasoning={modelReasoningConfig}
           speedControl={speedControlConfig}
           onModelSelect={handleModelSelect}
           onMentionedModelsSelect={handleMentionedModelsSelect}
@@ -2165,7 +2111,6 @@ const ChatComposerInner = ({
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
       mentionedModels,
-      modelReasoningConfig,
       providers,
       runtimeModel,
       runtimeModelPending,

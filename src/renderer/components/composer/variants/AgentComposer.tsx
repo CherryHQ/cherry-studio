@@ -248,7 +248,7 @@ type Props = {
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   workspaceChanging?: boolean
   canChangeModel?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
@@ -1586,24 +1586,16 @@ const AgentComposerInner = ({
     [agent, canonicalReasoningEffort, model?.id, updateAgent]
   )
   const handleModelSelect = useCallback(
-    async (nextModel?: Model, explicitReasoningEffort?: ThinkingOption) => {
+    async (nextModel?: Model) => {
       if (!agent || !canChangeModel || !nextModel) return
-      if (nextModel.id === model?.id) {
-        if (explicitReasoningEffort !== undefined) {
-          handleReasoningEffortChange(explicitReasoningEffort)
-        }
-        return
-      }
+      if (nextModel.id === model?.id) return
 
       if (onModelSelectProp) {
-        await onModelSelectProp(nextModel, explicitReasoningEffort)
+        await onModelSelectProp(nextModel)
         return
       }
 
-      const nextReasoningEffort =
-        explicitReasoningEffort !== undefined
-          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
+      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default'
       const pendingReasoningEdit =
         pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
       const previousReasoningOverride = activeReasoningOverride
@@ -1631,16 +1623,6 @@ const AgentComposerInner = ({
         })
         return
       }
-      if (explicitReasoningEffort !== undefined && reasoningMutationVersionRef.current === version) {
-        await updateAgent(
-          {
-            id: agent.id,
-            configuration: { reasoning_effort: nextReasoningEffort },
-            reasoningValidationModelId: nextModel.id
-          },
-          { showSuccessToast: false }
-        )
-      }
       // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
       // the agents API provides no conditional write to make that replay safe.
       if (
@@ -1657,12 +1639,10 @@ const AgentComposerInner = ({
       agent,
       canChangeModel,
       canonicalReasoningEffort,
-      handleReasoningEffortChange,
       model?.id,
       onModelSelectProp,
       reasoningEffort,
       sessionId,
-      updateAgent,
       updateSession
     ]
   )
@@ -2377,19 +2357,6 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
-  const modelReasoningConfig = useMemo(
-    () =>
-      agent && agent.type !== 'local' && canChangeModel
-        ? {
-            value: reasoningEffort,
-            onSelect: (nextModel: Model, nextEffort: ThinkingOption) => {
-              void handleModelSelect(nextModel, nextEffort)
-            }
-          }
-        : undefined,
-    [agent, canChangeModel, handleModelSelect, reasoningEffort]
-  )
-
   const modelSpeedControl = useMemo(
     () =>
       model
@@ -2433,7 +2400,6 @@ const AgentComposerInner = ({
           compact
           onModelSelect={handleModelSelect}
           modelFilter={agentModelFilter}
-          reasoning={modelReasoningConfig}
           speedControl={modelSpeedControl}
           thoughtControl={localThoughtControl}
         />
@@ -2449,7 +2415,6 @@ const AgentComposerInner = ({
       localThoughtControl,
       localView,
       model,
-      modelReasoningConfig,
       modelSpeedControl,
       sessionId,
       t
