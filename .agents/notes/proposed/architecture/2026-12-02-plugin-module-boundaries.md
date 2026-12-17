@@ -55,7 +55,7 @@ Choose an entry point by identifying who defines the behavior and who initiates 
 | Capability | Who defines behavior | How developers use it |
 |---|---|---|
 | Platform primitives | The platform manages registration, permissions, communication and disposal | SDK registration primitives, RPC, events, storage and caches |
-| Host business APIs | Domains such as Agent and Workspace handle requests | The proposed `api/agent`, `api/workspace` and `api/ui` cover sessions, environments and interaction commands respectively |
+| Host business APIs | Domains own commands. The runtime determines availability | `api/agent`, `api/workspace` and `api/files` cover sessions, workspaces and file selection |
 | Host UI | The host controls rendering and interaction | A page mounts `AgentChatSlot`, `AgentConversation` or `PluginDiffView` |
 | Host extension points | The host decides when and where to call plugins | Plugins register slots, hooks, environment provisioners or diff sources |
 | Plugin domain APIs | The providing plugin maintains compatibility | Peers depend on public entries such as `@cherrystudio/plugin-vcs/contract` |
@@ -78,7 +78,7 @@ plugins/vcs/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```
 
-The host and SDK share value shapes through type imports from `protocol`. Plugins obtain those types through the SDK. Domains implement operations and the SDK describes calls. Put directory selection, navigation and confirmation commands under `api/ui`. Keep React components, bindings and visual extension points under `ui/`. Client contracts must never import components, private host services or Electron IPC.
+The host and SDK share values through type imports from `protocol`. Agent owns session navigation and deletion requests. Files owns directory selection. Both runtimes share command logic, with adapters for local calls and IPC. React components, bindings and visual extension points belong in `ui/`. Client contracts must never import components, private host services or Electron IPC.
 
 Another implementation registers against an existing extension point. Another page composes existing capabilities. Grow the SDK when the host offers new reusable behavior. See [client and boundary acceptance](2026-12-17-agent-plugin-client.md) and [Git and GitHub collaboration](../feature/2026-12-03-git-github-plugins.md).
 
@@ -323,7 +323,7 @@ The host supplies clients. Every third-party call still requires authorization. 
 | `@cherrystudio/plugin-sdk/server` | Bucket 0, Bucket 1 `Worker`, Bucket 2..k sandbox | `defineServerPlugin`, `ServerPluginContext`, `CallContext`, typed Hook Token factories (`define*Hook`), oRPC router registration, host capability clients |
 | `@cherrystudio/plugin-sdk/server/session` | Same as `/server` | Session lifecycle Hook Tokens (`sessionBeforeCreateHook`, `sessionCreatedHook`) |
 | `@cherrystudio/plugin-sdk/server/provider` | Same as `/server` | `llm`, `memory`, `ocr`, `web-search`, `local-agent` SPIs, `ProviderAuthHook` |
-| `@cherrystudio/plugin-sdk/api` | Proposed public entry with client types independent of React bindings | Agent, Workspace and UI commands in the [client design](2026-12-17-agent-plugin-client.md) |
+| `@cherrystudio/plugin-sdk/api` | Activation-scoped clients and types independent of React bindings | Agent, Workspace and Files commands in the [client design](2026-12-17-agent-plugin-client.md) |
 | `@cherrystudio/plugin-sdk/server/agent` | Same as `/server` | `AgentToolDefinition`, domain Hook Tokens (`agentTurnBeforeHook`, `agentTurnAfterHook`, `agentContextProviderHook`, policy hooks), `PolicyHookDecision`, slash commands |
 | `@cherrystudio/plugin-sdk/server/agent/acp` | Same as `/server` | Official ACP protocol adapter helper |
 | `@cherrystudio/plugin-sdk/server/usage` | Same as `/server` | `UsageSourceDefinition` for account quota and billing windows |
