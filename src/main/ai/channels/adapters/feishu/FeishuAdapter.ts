@@ -111,6 +111,7 @@ class FeishuStreamSession {
 class FeishuAdapter extends ChannelAdapter {
   private channel: Lark.LarkChannel | null = null
   private readonly channelSubscriptions = new Map<Lark.LarkChannel, () => void>()
+  private readonly channelDisconnects = new Map<Lark.LarkChannel, Promise<void>>()
   private appId: string
   private appSecret: string
   private readonly encryptKey: string
@@ -130,6 +131,7 @@ class FeishuAdapter extends ChannelAdapter {
   private reconnectAttempts = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectAbort: AbortController | null = null
+  private activeConnectAbort: AbortController | null = null
   private isConnecting = false
   // Bumped on disconnect/abort/new attempt so unsettled handshakes cannot hijack a newer session.
   private connectAttemptId = 0
@@ -163,6 +165,8 @@ class FeishuAdapter extends ChannelAdapter {
     this.reconnectAttempts = 0
     this.clearReconnectTimer()
     this.abortReconnect()
+    this.activeConnectAbort?.abort()
+    this.activeConnectAbort = null
 
     if (!this.appId || !this.appSecret) {
       this.startRegistrationInBackground(signal)
@@ -178,20 +182,43 @@ class FeishuAdapter extends ChannelAdapter {
     this.isConnecting = false
     this.clearReconnectTimer()
     this.abortReconnect()
+    this.activeConnectAbort?.abort()
+    this.activeConnectAbort = null
+    if (this.channel) {
+      const channel = this.channel
+      this.channel = null
+      void this.disconnectChannel(channel)
+    }
   }
 
   private async startChannel(signal: AbortSignal): Promise<void> {
     if (this.isConnecting || this.shouldStop || signal.aborted) return
     this.isConnecting = true
     const attemptId = ++this.connectAttemptId
+    let createdChannel: Lark.LarkChannel | undefined
+    let attemptAbort: AbortController | undefined
+    let detachSignalListener: (() => void) | undefined
 
     try {
       if (this.channel) {
         const previousChannel = this.channel
         this.channel = null
         await this.disconnectChannel(previousChannel)
-        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
       }
+      if (this.channelDisconnects.size > 0) {
+        await Promise.all([...this.channelDisconnects.values()])
+      }
+      if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+
+      attemptAbort = new AbortController()
+      this.activeConnectAbort = attemptAbort
+      const onSignalAbort = () => attemptAbort?.abort()
+      if (signal.aborted) {
+        attemptAbort.abort()
+      } else {
+        signal.addEventListener('abort', onSignalAbort, { once: true })
+      }
+      detachSignalListener = () => signal.removeEventListener('abort', onSignalAbort)
 
       const sdkLogger: Lark.Logger = {
         error: (...args) => this.log.error('Feishu SDK error', { detail: args.map(String).join(' ') }),
@@ -215,7 +242,7 @@ class FeishuAdapter extends ChannelAdapter {
         source: 'cherry-studio',
         logger: sdkLogger,
         loggerLevel: Lark.LoggerLevel.info,
-        httpInstance: createFeishuHttpInstance(),
+        httpInstance: createFeishuHttpInstance({ signal: attemptAbort.signal }),
         policy: {
           dmMode: 'open',
           requireMention: this.mentionOnly,
@@ -225,12 +252,19 @@ class FeishuAdapter extends ChannelAdapter {
         outbound: { textChunkLimit: FEISHU_MAX_LENGTH },
         wsConfig: { pingTimeout: FEISHU_PING_TIMEOUT_SECONDS }
       })
+      createdChannel = channel
       this.channel = channel
       this.channelAttemptId = attemptId
 
       let active = true
+      const currentAttemptAbort = attemptAbort
       const isCurrent = () =>
-        active && this.channel === channel && this.channelAttemptId === attemptId && !signal.aborted && !this.shouldStop
+        active &&
+        this.channel === channel &&
+        this.channelAttemptId === attemptId &&
+        !currentAttemptAbort.signal.aborted &&
+        !signal.aborted &&
+        !this.shouldStop
       const unsubscribe = channel.on({
         message: (message) => {
           if (!isCurrent()) return
@@ -265,18 +299,29 @@ class FeishuAdapter extends ChannelAdapter {
 
       this.channelSubscriptions.set(channel, () => {
         active = false
+        detachSignalListener?.()
         unsubscribe()
       })
 
+      let aborted = false
       try {
-        await channel.connect()
+        aborted = await this.awaitChannelConnect(channel, attemptAbort.signal)
       } catch (error) {
         const wasCurrent = this.channel === channel && this.channelAttemptId === attemptId
-        if (wasCurrent) this.channel = null
-        if (this.channel !== channel || this.channelAttemptId === attemptId) {
+        if (wasCurrent) {
+          this.channel = null
           await this.disconnectChannel(channel)
+        } else if (this.channel !== channel) {
+          await this.channelDisconnects.get(channel)
         }
-        if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId || !wasCurrent || this.channel) {
+        if (
+          attemptAbort.signal.aborted ||
+          signal.aborted ||
+          this.shouldStop ||
+          this.connectAttemptId !== attemptId ||
+          !wasCurrent ||
+          this.channel
+        ) {
           return
         }
         const message = `Feishu WebSocket connection failed: ${error instanceof Error ? error.message : String(error)}`
@@ -287,6 +332,8 @@ class FeishuAdapter extends ChannelAdapter {
       }
 
       if (
+        aborted ||
+        attemptAbort.signal.aborted ||
         signal.aborted ||
         this.shouldStop ||
         this.connectAttemptId !== attemptId ||
@@ -294,8 +341,12 @@ class FeishuAdapter extends ChannelAdapter {
         this.channelAttemptId !== attemptId
       ) {
         if (this.channel === channel && this.channelAttemptId !== attemptId) return
-        if (this.channel === channel) this.channel = null
-        await this.disconnectChannel(channel)
+        if (this.channel === channel) {
+          this.channel = null
+          await this.disconnectChannel(channel)
+        } else {
+          await this.channelDisconnects.get(channel)
+        }
         return
       }
 
@@ -303,12 +354,20 @@ class FeishuAdapter extends ChannelAdapter {
       this.markConnected()
       this.log.info('Feishu bot connected (WebSocket)')
     } catch (error) {
-      if (signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) return
+      if (attemptAbort?.signal.aborted || signal.aborted || this.shouldStop || this.connectAttemptId !== attemptId) {
+        return
+      }
       const message = `Feishu WebSocket connection failed: ${error instanceof Error ? error.message : String(error)}`
       this.log.error(message)
       this.markDisconnected(message)
       this.scheduleReconnect()
     } finally {
+      if (attemptAbort && this.activeConnectAbort === attemptAbort) {
+        this.activeConnectAbort = null
+      }
+      if (!createdChannel || !this.channelSubscriptions.has(createdChannel)) {
+        detachSignalListener?.()
+      }
       if (this.connectAttemptId === attemptId) {
         this.isConnecting = false
         if (this.reconnectAbort?.signal === signal) {
@@ -316,6 +375,24 @@ class FeishuAdapter extends ChannelAdapter {
         }
       }
     }
+  }
+
+  private async awaitChannelConnect(channel: Lark.LarkChannel, signal: AbortSignal): Promise<boolean> {
+    const connectPromise = channel.connect()
+    // Observe late SDK settlement so an aborted handshake cannot surface an unhandled rejection.
+    void connectPromise.catch(() => undefined)
+    if (signal.aborted) return true
+
+    let onAbort: (() => void) | undefined
+    return await Promise.race([
+      connectPromise.then(() => false),
+      new Promise<boolean>((resolve) => {
+        onAbort = () => resolve(true)
+        signal.addEventListener('abort', onAbort, { once: true })
+      })
+    ]).finally(() => {
+      if (onAbort) signal.removeEventListener('abort', onAbort)
+    })
   }
 
   private scheduleReconnect(): void {
@@ -401,6 +478,8 @@ class FeishuAdapter extends ChannelAdapter {
     this.reconnectAttempts = 0
     this.clearReconnectTimer()
     this.abortReconnect()
+    this.activeConnectAbort?.abort()
+    this.activeConnectAbort = null
 
     for (const stream of this.streams.values()) stream.dispose()
     this.streams.clear()
@@ -410,6 +489,9 @@ class FeishuAdapter extends ChannelAdapter {
     this.channel = null
     if (channel) {
       await this.disconnectChannel(channel)
+    }
+    if (this.channelDisconnects.size > 0) {
+      await Promise.all([...this.channelDisconnects.values()])
     }
     this.emitQrLogin('', 'disconnected')
     this.log.info('Feishu bot stopped')
@@ -686,11 +768,23 @@ class FeishuAdapter extends ChannelAdapter {
     return this.channel
   }
 
-  private async disconnectChannel(channel: Lark.LarkChannel): Promise<void> {
-    this.channelSubscriptions.get(channel)?.()
-    this.channelSubscriptions.delete(channel)
-    channel.rawWsClient?.close({ force: true })
-    await channel.disconnect().catch(() => undefined)
+  private disconnectChannel(channel: Lark.LarkChannel): Promise<void> {
+    const existing = this.channelDisconnects.get(channel)
+    if (existing) return existing
+
+    const cleanup = (async () => {
+      this.channelSubscriptions.get(channel)?.()
+      this.channelSubscriptions.delete(channel)
+      channel.rawWsClient?.close({ force: true })
+      await channel.disconnect().catch(() => undefined)
+    })().finally(() => {
+      if (this.channelDisconnects.get(channel) === cleanup) {
+        this.channelDisconnects.delete(channel)
+      }
+    })
+
+    this.channelDisconnects.set(channel, cleanup)
+    return cleanup
   }
 }
 
