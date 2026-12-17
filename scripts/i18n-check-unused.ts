@@ -327,8 +327,8 @@ export function collectUsedMainI18nKeysFromSource(sourceFile: SourceFile, locale
 
   if (!tImport && !storesLocalizableMessages) return usedKeys
 
-  const insideLocalizableConstruction = (start: Node<string>): boolean => {
-    let child: Node<string> = start
+  const insideLocalizableConstruction = (start: Node): boolean => {
+    let child: Node = start
     let parent = child.getParent()
     while (parent && !Node.isSourceFile(parent)) {
       if (
