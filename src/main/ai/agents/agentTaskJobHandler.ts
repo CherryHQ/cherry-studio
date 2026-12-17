@@ -34,7 +34,7 @@ import { isPaPlanMetadata } from '@shared/data/api/schemas/paSchedules'
 import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { publishScheduledTaskResult } from './agentTaskNotification'
 import { handoffRun } from './paScheduleAdmission'
-import { accountBlockedPaFire, recoverPaSchedule } from './paScheduleRecovery'
+import { accountBlockedPaFire, reconcilePaHandoffs, recoverPaSchedule } from './paScheduleRecovery'
 import { isPaScheduleJobInput, type PaScheduleJobInput, registerDuePaRun } from './paScheduleRuns'
 import { type AgentTaskInput, runAgentTask } from './runAgentTask'
 
@@ -128,7 +128,7 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
   defaultConcurrency: 3,
 
   /**
-   * Schedule-driven tasks do not retry inside the Job runtime — failure
+   * Ordinary model tasks do not retry inside the Job runtime — failure
    * surfaces to `onSettled` and the circuit breaker decides whether to pause.
    * Re-attempting an LLM call automatically is rarely helpful and can rack
    * up token spend without diagnostic value.
@@ -164,7 +164,7 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
       if (!isPaSchedulingEnabled()) throw new Error('Managed schedules are unavailable in this profile')
       if (typeof ctx.input.paPlanId !== 'string' || ctx.input.paPlanId !== job?.scheduleId)
         throw new Error('Managed schedule job has a mismatched plan')
-      await handoffRun(ctx.jobId)
+      await handoffRun(ctx.jobId, ctx.input.paPlanId)
       return
     }
     if (isManagedScheduleId(job?.scheduleId)) throw new Error('Managed schedule job has no plan reference')
@@ -193,6 +193,8 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
     if (isPaScheduleJobInput(event.input) || isManagedScheduleId(event.scheduleId)) {
       if (!isPaSchedulingEnabled()) return
       const run = agentTaskRunService.getManagedRunTx(application.get('DbService').getDb(), event.jobId)
+      if (run?.handoffAt === null && (event.status === 'failed' || event.status === 'cancelled'))
+        reconcilePaHandoffs(event.jobId)
       if (run?.handoffAt !== null && run?.targetSessionId)
         publishCoordinatorEvent({ kind: 'schedule', sessionId: run.targetSessionId, ref: run.id })
       return

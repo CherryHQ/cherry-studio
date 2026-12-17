@@ -150,6 +150,8 @@ export function registerRunTx(tx: DbOrTx, planId: string, revision: number, fire
     { paPlanId: planId },
     {
       scheduleId: planId,
+      // Only the local handoff is retryable. A session owns execution once the receipt commits.
+      maxAttempts: 2,
       scheduledAt
     }
   )

@@ -23,6 +23,7 @@ import { hasScheduledWorkTx } from './paScheduledWork'
 import { notifyPaPlanCards } from './paScheduleNotifications'
 import { completePaObservationTx, priorPaObservationTx } from './paScheduleObservation'
 import { verifyPaPlanTx } from './paSchedulePolicy'
+import { pausePaScheduleTx } from './paScheduleRecovery'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
 
 const logger = loggerService.withContext('paScheduleSettlement')
@@ -164,8 +165,7 @@ function updateFailureStateTx(
     return
   }
   schedules.setMetadataTx(tx, schedule.id, writeCircuitBreakerPaused(metadata, true))
-  schedules.setEnabledTx(tx, schedule.id, false)
-  if (schedule.nextRun !== null) schedules.setNextRunTx(tx, schedule.id, Date.parse(schedule.nextRun))
+  pausePaScheduleTx(tx, schedule.id, Date.now())
 }
 
 /** Only the originally claimed reply and its persisted terminal state may settle a managed model run. */

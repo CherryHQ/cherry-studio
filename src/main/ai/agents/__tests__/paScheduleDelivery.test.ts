@@ -275,6 +275,7 @@ describe('managed schedule settlement', () => {
   })
 
   it('counts only actual failures, resets on successful empty work, and preserves the cursor on the third failure', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW)
     const first = seedRun('failed')
     expect(settle(first.id, 'failed')).toBe(true)
     expect(settle(first.id, 'failed')).toBe(false)
@@ -295,6 +296,15 @@ describe('managed schedule settlement', () => {
     expect(dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, taskId)).get()?.nextRun).toBe(
       NOW + 60_000
     )
+  })
+
+  it('closes earlier overdue occurrences before the circuit breaker pauses the plan', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW + 60_001)
+    for (let attempt = 1; attempt <= 3; attempt++) settle(seedRun('failed').id, 'failed')
+    expect(schedules.getById(taskId)).toMatchObject({ enabled: false, nextRun: new Date(NOW + 120_000).toISOString() })
+    expect(dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.status, 'missed')).all()).toMatchObject([
+      { scheduledAt: NOW + 60_000, reasonCode: null, missedCount: 1 }
+    ])
   })
 
   it.each(['missing current read', 'missing baseline', 'complete evidence'] as const)(

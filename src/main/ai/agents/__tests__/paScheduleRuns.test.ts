@@ -66,6 +66,7 @@ describe('managed schedule fire registration', () => {
     vi.spyOn(manager, 'dispatch').mockResolvedValue(undefined)
     MockApplicationUtils.setService('JobManager', manager)
     MockApplicationUtils.setService('SchedulerService', {
+      has: (id: string) => timers.has(id),
       registerSchedule(id: string, trigger: TimeTrigger, fire: ScheduleCallback) {
         timers.set(id, { trigger, fire })
         return { dispose: () => timers.delete(id) }

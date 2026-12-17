@@ -146,6 +146,25 @@ describe('managed schedule recovery', () => {
     expect(dbh.db.select().from(jobTable).all()).toHaveLength(1)
   })
 
+  it('does not relabel overdue cron batches when the plan pauses before recovery catches up', () => {
+    const { make, find, audit, clock } = managedFixture()
+    const plan = make('minutes', { kind: 'cron', expr: '* * * * *', timezone: 'Asia/Shanghai' }, saturday)
+    const pause = saturday + 2050 * 60_000
+    const resume = pause + 2 * 60_000
+    const change = (action: 'pause' | 'resume', now: number) =>
+      dbh.db.transaction((tx) => changePaScheduleTx(tx, { id: plan.id, expectedRevision: 1, action }, () => true, now))
+    clock.mockReturnValue(pause)
+    change('pause', pause)
+    clock.mockReturnValue(resume)
+    change('resume', resume)
+    for (let i = 0; i < 3; i++) recoverPaSchedule(find(plan.id), resume)
+    expect(find(plan.id).nextRun).toEqual(new Date(resume).toISOString())
+    const rows = audit(plan.id)
+    expect(rows.reduce((n, row) => n + row.missedCount!, 0)).toBe(2052)
+    expect(rows.filter((row) => row.scheduledAt < pause).every((row) => row.reasonCode === null)).toBe(true)
+    expect(dbh.db.select().from(jobTable).all()).toEqual([])
+  })
+
   it('keeps an accepted run and original sessions but expires a once never handed off', () => {
     const { clock, local, make, find, audit } = managedFixture()
     const once = make('once', { kind: 'once', at: saturdayNoon }, saturdayNoon)

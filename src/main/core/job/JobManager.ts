@@ -2258,15 +2258,12 @@ export class JobManager extends BaseService {
    * re-armed — see the guard below.
    */
   private armSchedule(schedule: JobScheduleSnapshot): void {
-    if (!schedule.enabled || schedule.trigger.kind === 'external') return
-    // Dispose any prior registration BEFORE the spent-once guard below: an
-    // update that turns an armed one-shot spent (e.g. rescheduling it onto a
-    // moment already covered by a manual fire) must cancel the pending timer,
-    // or it would later fire with its stale closure snapshot.
+    // External and spent once triggers have no replacement timer, but the old registration can still fire.
     if (this.scheduleDisposables.has(schedule.id)) {
       this.scheduleDisposables.get(schedule.id)?.dispose()
       this.scheduleDisposables.delete(schedule.id)
     }
+    if (!schedule.enabled || schedule.trigger.kind === 'external') return
     const handler = this.handlers.get(schedule.type)
     if (handler?.ownsScheduleFires?.(schedule)) {
       this.armOwnedSchedule(schedule, handler)
@@ -2378,7 +2375,7 @@ export class JobManager extends BaseService {
   }
 
   isOwnedScheduleArmed(id: string): boolean {
-    return this.scheduleDisposables.has(id)
+    return application.get('SchedulerService').has(`schedule:${id}`)
   }
 
   setOwnedSchedulePowerSuspended(suspended: boolean): void {
@@ -2399,13 +2396,20 @@ export class JobManager extends BaseService {
 
   /** Recheck the due fire for one schedule already armed by this JobManager. */
   tryRegisterOwnedScheduleFireById(id: string, now = Date.now()): boolean {
-    if (this.isOwnedScheduleRecoverySuspended || !this.scheduleDisposables.has(id)) return false
+    if (this._isShuttingDown || !this.isOwnedScheduleArmed(id)) return false
     const snapshot = jobScheduleService.getById(id)
-    if (!snapshot?.enabled || snapshot.trigger.kind === 'external' || snapshot.nextRun === null) return false
+    return snapshot ? this.tryRegisterOwnedScheduleFire(snapshot, now) : false
+  }
+
+  // A once timer unregisters itself before invoking its callback. Only an external recheck needs a live timer.
+  private tryRegisterOwnedScheduleFire(snapshot: JobScheduleSnapshot, now: number): boolean {
+    if (this.isOwnedScheduleRecoverySuspended) return false
+    if (!snapshot.enabled || snapshot.trigger.kind === 'external' || snapshot.nextRun === null) return false
     if (Date.parse(snapshot.nextRun) > now) return false
     const handler = this.handlers.get(snapshot.type)
     if (!handler?.ownsScheduleFires?.(snapshot) || !handler.tryRegisterFire?.(snapshot, now)) return false
-    if (jobScheduleService.getById(id)?.nextRun !== snapshot.nextRun) this.syncJobScheduleTimerById(id)
+    if (jobScheduleService.getById(snapshot.id)?.nextRun !== snapshot.nextRun)
+      this.syncJobScheduleTimerById(snapshot.id)
     return true
   }
 
@@ -2436,7 +2440,7 @@ export class JobManager extends BaseService {
         this.armSchedule(current)
         return
       }
-      this.tryRegisterOwnedScheduleFireById(schedule.id, now)
+      this.tryRegisterOwnedScheduleFire(current, now)
     }
 
     // Distant calendar occurrences must stay under Node's timeout limit.

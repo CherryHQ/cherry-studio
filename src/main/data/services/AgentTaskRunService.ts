@@ -377,6 +377,35 @@ export class AgentTaskRunService {
     )
   }
 
+  /** A terminal job proves handoff failure only when it matches the still-unaccepted run. */
+  reconcileManagedHandoffsTx(tx: DbOrTx, jobId?: string): string[] {
+    const run = agentTaskRunTable
+    const candidates = tx
+      .select({ run, status: jobTable.status })
+      .from(run)
+      .innerJoin(jobTable, eq(jobTable.id, run.jobId))
+      .where(
+        and(
+          jobId === undefined ? undefined : eq(run.id, jobId),
+          eq(run.id, run.jobId),
+          eq(jobTable.type, AGENT_TASK_TYPE),
+          eq(jobTable.scheduleId, run.taskId),
+          sql`json_extract(${jobTable.input}, '$.paPlanId') = ${run.taskId}`,
+          inArray(jobTable.status, ['failed', 'cancelled']),
+          isNotNull(run.planRevision),
+          eq(run.status, 'queued'),
+          isNull(run.handoffAt)
+        )
+      )
+      .all()
+    const changed = new Set<string>()
+    for (const { run, status } of candidates) {
+      if (status !== 'failed' && status !== 'cancelled') continue
+      if (this.finishManagedRunTx(tx, run, status, `handoff-${status}`)) changed.add(run.taskId)
+    }
+    return [...changed]
+  }
+
   listManagedRunsForTargetTx(tx: DbOrTx, sessionId: string, status: 'queued' | 'running'): AgentTaskRunRow[] {
     return tx
       .select()
@@ -396,7 +425,7 @@ export class AgentTaskRunService {
   listDueManagedSchedulesByTargetTx(tx: DbOrTx, sessionId: string, now: number) {
     const schedule = jobScheduleTable
     return tx
-      .select({ id: schedule.id, metadata: schedule.metadata, nextRun: schedule.nextRun })
+      .select({ id: schedule.id })
       .from(schedule)
       .where(
         and(

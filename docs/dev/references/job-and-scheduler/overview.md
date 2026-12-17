@@ -29,11 +29,11 @@ For chained intervals, SchedulerService installs the next timeout after the call
 
 ### Handler-owned schedules
 
-A handler can own a subset of schedules of its job type. JobManager uses the committed next occurrence to arm a one-shot timer. An idle target can check the same occurrence. Both paths use the same [registration contract](handler-authoring.md#handler-owned-fires). Only the business handler advances that automatic calendar.
+A handler can own a subset of schedules of its job type. JobManager uses the committed next occurrence to arm a one-shot timer. An idle target can request registration of the same occurrence while SchedulerService still holds the timer. The target waits for queue admission even if it discovered the occurrence itself. Both paths use the same [registration contract](handler-authoring.md#handler-owned-fires). Only the business handler advances that automatic calendar.
 
 Personal Assistant uses this path for `agent.task` schedules carrying `metadata.paPlan`. A natural occurrence is unique by plan, configuration revision and planned UTC time. Manual requests and the initial observation use separate operation IDs and leave the automatic calendar unchanged.
 
-A queued job carries only the plan ID. Run receipts survive job cleanup. The task owner checks the actual execution outcome separately from the job that handed it off.
+A queued job carries only the plan ID. Run receipts survive job cleanup. The task owner checks the actual execution outcome separately from the job that handed it off. Pause and resume account for elapsed occurrences using the previous state. If recovery cannot establish a single cause, the missed count is kept with no reason.
 
 ## DB-driven dispatch
 

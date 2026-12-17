@@ -43,7 +43,12 @@ import {
 import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
 import { listPaPlans } from './paScheduleManagement'
 import { savePaPlan } from './paSchedulePlans'
-import { recoverPaPlans, syncRecoveredProjectPlans, updateProjectPlanTimersTx } from './paScheduleRecovery'
+import {
+  reconcilePaHandoffs,
+  recoverPaPlans,
+  syncRecoveredProjectPlans,
+  updateProjectPlanTimersTx
+} from './paScheduleRecovery'
 import { readManagedScheduleTx, requireScheduledScopeTx } from './paScheduleRuns'
 
 const logger = loggerService.withContext('AgentJobsService')
@@ -174,6 +179,7 @@ export class AgentJobsService extends BaseService {
     try {
       const changed = application.get('DbService').withWriteTx((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
       if (changed > 0) logger.info('Reconciled task run audit records', { changed })
+      if (isPaSchedulingEnabled()) reconcilePaHandoffs()
     } catch (error) {
       logger.warn('Task run audit reconciliation failed', { error })
     }
