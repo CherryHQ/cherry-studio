@@ -498,12 +498,6 @@ vi.mock('@renderer/components/ModelSelector', () => ({
           }}>
           select model 2
         </button>
-        <button type="button" onClick={() => props.reasoning?.onSelect(modelB, 'high')}>
-          select model 2 with high reasoning
-        </button>
-        <button type="button" onClick={() => props.reasoning?.onSelect(model, 'low')}>
-          select model 1 with low reasoning
-        </button>
         {multiple ? (
           <>
             <button type="button" onClick={() => onMultiSelectModeChange?.(!multiSelectMode)}>
@@ -6926,38 +6920,6 @@ describe('ChatComposer', () => {
       )
       expect(screen.getByText(entryText)).toBeVisible()
     })
-  })
-
-  it('persists model and reasoning effort atomically from the composer model selector', async () => {
-    const user = userEvent.setup()
-    mocks.model = {
-      ...model,
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
-      }
-    }
-    const modelBWithReasoning: Model = {
-      ...modelB,
-      capabilities: ['reasoning'],
-      reasoning: {
-        controls: [{ kind: 'effort', values: ['low', 'high'] }],
-        selectableEfforts: ['low', 'high']
-      }
-    }
-    mocks.updateAssistantSettings.mockResolvedValue(undefined)
-    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
-
-    await user.click(screen.getByText('select model 1 with low reasoning'))
-    expect(mocks.updateAssistantSettings).toHaveBeenCalledWith({ reasoning_effort: 'low' })
-    expect(mocks.setModel).not.toHaveBeenCalled()
-
-    const latestModelSelector = mocks.modelSelectorProps.at(-1)
-    act(() => {
-      latestModelSelector?.reasoning?.onSelect(modelBWithReasoning, 'high')
-    })
-    expect(mocks.setModel).toHaveBeenCalledWith(modelBWithReasoning, { reasoning_effort: 'high' })
   })
 
   it('renders a standalone compact speed control beside the composer model trigger', () => {

@@ -56,7 +56,6 @@ import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { cn } from '@renderer/utils/style'
@@ -118,7 +117,6 @@ interface ModelSwitchTarget {
   agentId: string
   model: Model
   updateAgentDefault: boolean
-  reasoningEffort?: ThinkingOption
 }
 
 interface CitationPanelState {
@@ -400,56 +398,16 @@ const AgentChat = ({
     [reassignSessionAgent, sessionAgentChanging, sessionSnapshot]
   )
   const applyModelSwitch = useCallback(
-    async ({ sessionId, agentId, model, updateAgentDefault, reasoningEffort }: ModelSwitchTarget) => {
-      if (updateAgentDefault) {
-        return updateAgent(
-          {
-            id: agentId,
-            model: model.id,
-            modelSessionId: sessionId,
-            ...(reasoningEffort !== undefined ? { configuration: { reasoning_effort: reasoningEffort } } : {})
-          },
-          { showSuccessToast: false }
-        )
-      }
-      const updatedSession = await updateSession({ id: sessionId, model: model.id }, { showSuccessToast: false })
-      if (updatedSession && reasoningEffort !== undefined) {
-        await updateAgent(
-          {
-            id: agentId,
-            configuration: { reasoning_effort: reasoningEffort },
-            reasoningValidationModelId: model.id
-          },
-          { showSuccessToast: false }
-        )
-      }
-      return updatedSession
-    },
+    ({ sessionId, agentId, model, updateAgentDefault }: ModelSwitchTarget) =>
+      updateAgentDefault
+        ? updateAgent({ id: agentId, model: model.id, modelSessionId: sessionId }, { showSuccessToast: false })
+        : updateSession({ id: sessionId, model: model.id }, { showSuccessToast: false }),
     [updateAgent, updateSession]
   )
   const handleAgentModelChange = useCallback(
-    async (nextModel?: Model, updateAgentDefault = false, nextReasoningEffort?: ThinkingOption) => {
-      if (!sessionSnapshot || !activeAgent || !nextModel) return
-      if (nextModel.id === activeModel?.id) {
-        if (nextReasoningEffort !== undefined) {
-          await updateAgent(
-            {
-              id: activeAgent.id,
-              configuration: { reasoning_effort: nextReasoningEffort },
-              reasoningValidationModelId: nextModel.id
-            },
-            { showSuccessToast: false }
-          )
-        }
-        return
-      }
-      const target: ModelSwitchTarget = {
-        sessionId: sessionSnapshot.id,
-        agentId: activeAgent.id,
-        model: nextModel,
-        updateAgentDefault,
-        reasoningEffort: nextReasoningEffort
-      }
+    async (nextModel?: Model, updateAgentDefault = false) => {
+      if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModel?.id) return
+      const target = { sessionId: sessionSnapshot.id, agentId: activeAgent.id, model: nextModel, updateAgentDefault }
       if (!isEmptyConversation && !skipModelSwitchConfirmationsForAppRun) {
         setModelSwitchTarget(target)
         setSkipModelSwitchConfirmation(false)
@@ -464,8 +422,7 @@ const AgentChat = ({
       applyModelSwitch,
       isEmptyConversation,
       sessionSnapshot,
-      skipModelSwitchConfirmationsForAppRun,
-      updateAgent
+      skipModelSwitchConfirmationsForAppRun
     ]
   )
   const handleSessionWorkspaceChange = useCallback(
@@ -740,7 +697,7 @@ const AgentChat = ({
         sessionMessagesEnabled={sessionMessagesEnabled}
         onAgentChange={handleSessionAgentChange}
         agentChanging={sessionAgentChanging}
-        onModelSelect={(nextModel, nextReasoningEffort) => handleAgentModelChange(nextModel, true, nextReasoningEffort)}
+        onModelSelect={(nextModel) => handleAgentModelChange(nextModel, true)}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onCreateEmptySession={sessionAgentId && onCreateEmptySession ? handleCreateEmptySession : undefined}
         onStartNewTaskConversation={onStartNewTaskConversation}
@@ -875,7 +832,7 @@ interface AgentChatSessionCenterProps {
   sessionMessagesEnabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   onOpenCitationsPanel: (payload: { citations: Citation[] }) => void
   onCreateEmptySession?: () => void | Promise<unknown>
   onStartNewTaskConversation?: (agentId: string) => void
