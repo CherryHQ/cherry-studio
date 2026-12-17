@@ -81,6 +81,7 @@
   "agent.session.workspace_status.unsupported_type": "Type d’espace de travail non pris en charge : {{type}}",
   "agent.task.converted_heartbeat_name": "Battement de cœur de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown n’est pas pris en charge sur Windows ARM64, car le convertisseur de documents intégré ne dispose pas de version native pour cette plateforme. Réinstaller les dépendances ne résoudra pas cette limitation.",
+  "ai.tool_schema.depth_skipped_message": "Le fournisseur a refusé les paramètres de {{tool}} car ils sont trop imbriqués. La conversation se poursuivra sans cet outil.",
   "ai.tool_schema.skipped_message": "Gemini ne peut pas utiliser les références de schéma de ces outils : {{tools}}. La conversation continuera sans eux.",
   "ai.tool_schema.skipped_title": "Certains outils sont indisponibles",
   "apiGateway.docs.description": "API HTTP de Cherry Studio compatible OpenAI, Anthropic et Gemini, ainsi que les endpoints propres à Cherry (modèles, bases de connaissances)",

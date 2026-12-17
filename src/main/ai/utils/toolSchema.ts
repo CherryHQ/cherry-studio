@@ -354,3 +354,119 @@ export function stripIncompatibleSchemaPatterns<T>(schema: T): T {
 
   return (changed ? result : schema) as T
 }
+
+/** Count JSON containers from one, tracking only ancestors so shared branches count independently. */
+export function measureJsonContainerDepth(value: unknown): number {
+  const ancestors = new WeakSet<object>()
+  function visit(node: unknown): number {
+    if (!Array.isArray(node) && !isPlainObject(node)) return 0
+    if (ancestors.has(node)) return Infinity
+    ancestors.add(node)
+    let depth = 0
+    for (const child of Object.values(node)) depth = Math.max(depth, visit(child))
+    ancestors.delete(node)
+    return depth + 1
+  }
+  return visit(value)
+}
+
+function simplifiedType(node: Record<string, unknown>): string {
+  const type = Array.isArray(node.type) ? node.type.find((t) => t !== 'null') : node.type
+  if (typeof type === 'string') return type
+  if (node.items) return 'array'
+  if (node.properties || node.additionalProperties !== undefined || node.$ref) return 'object'
+  const branches = node.anyOf ?? node.oneOf ?? node.allOf
+  if (Array.isArray(branches) && branches.some((branch) => branch?.type === 'object' || branch?.properties))
+    return 'object'
+  return 'string'
+}
+
+function pruneDefinitions(root: Record<string, unknown>) {
+  const { definitions, $defs, ...body } = root
+  if (!definitions && !$defs) return
+  const used = new Set<string>()
+  function visit(value: unknown) {
+    if (!value || typeof value !== 'object') return
+    if (isPlainObject(value) && typeof value.$ref === 'string') {
+      const match = /^#\/(definitions|\$defs)\/([^/]+)/.exec(value.$ref)
+      if (match) {
+        const key = match[1] + '/' + decodePointerSegment(match[2])
+        if (!used.has(key)) {
+          used.add(key)
+          visit(resolveLocalPointer(root, match[0]))
+        }
+      }
+    }
+    for (const child of Object.values(value)) visit(child)
+  }
+  visit(body)
+  for (const key of ['definitions', '$defs']) {
+    const map = root[key]
+    if (!isPlainObject(map)) continue
+    for (const name of Object.keys(map)) {
+      if (!used.has(key + '/' + name)) delete map[name]
+    }
+    if (!Object.keys(map).length) delete root[key]
+  }
+}
+
+/** Relax only the outbound schema after a provider rejects its nesting depth. */
+export function boundToolSchemaDepth(
+  schema: JSONSchema7,
+  maxDepth: number
+): { schema: JSONSchema7; collapsed: boolean } {
+  if (measureJsonContainerDepth(schema) <= maxDepth) return { schema, collapsed: false }
+  const ancestors = new WeakSet<object>()
+  const references: Record<string, unknown>[] = []
+  function fold(node: unknown, remaining: number): unknown {
+    if (!isPlainObject(node)) return node
+    if (ancestors.has(node)) return { type: simplifiedType(node) }
+    ancestors.add(node)
+    const result: Record<string, unknown> = { ...node }
+    if (typeof node.$ref === 'string' && node.$ref.startsWith('#/')) references.push(result)
+    const hints: string[] = []
+    for (const [key, value] of Object.entries(node)) {
+      if (!value || typeof value !== 'object') continue
+      if (remaining >= 3 && SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+        result[key] = Object.fromEntries(
+          Object.entries(value).map(([name, child]) => [name, fold(child, remaining - 2)])
+        )
+      } else if (remaining >= 3 && Array.isArray(value) && (SCHEMA_LISTS.has(key) || key === 'items')) {
+        result[key] = value.map((child) => fold(child, remaining - 2))
+      } else if (remaining >= 2 && SCHEMA_VALUES.has(key) && isPlainObject(value)) {
+        result[key] = fold(value, remaining - 1)
+      } else if (measureJsonContainerDepth(value) >= remaining) {
+        delete result[key]
+        if (key === 'properties' || key === 'additionalProperties') {
+          result.type = 'object'
+          if (key === 'properties') hints.push('Fields: ' + Object.keys(value).slice(0, 12).join(', '))
+        } else if (key === 'items') {
+          result.type = 'array'
+          if (remaining >= 2) result.items = { type: simplifiedType(Array.isArray(value) ? (value[0] ?? {}) : value) }
+        } else if (key === 'enum' && Array.isArray(value)) {
+          hints.push('Allowed values: ' + value.filter((v) => v === null || typeof v !== 'object').join(', '))
+        } else if (key === 'type' || SCHEMA_LISTS.has(key)) {
+          result.type = simplifiedType(node)
+          if (key === 'type' && Array.isArray(value) && value.includes('null')) hints.push('Nullable.')
+        }
+      }
+    }
+    if (node.properties && !result.properties) delete result.required
+    if (hints.length) result.description = [node.description, ...hints].filter(Boolean).join(' ')
+    ancestors.delete(node)
+    return result
+  }
+  const bounded = fold(schema, maxDepth) as Record<string, unknown>
+  // Folding a parent can remove a local pointer's target while leaving the reference itself shallow.
+  for (const node of references) {
+    const ref = node.$ref as string
+    if (resolveLocalPointer(bounded, ref) !== undefined) continue
+    const original = resolveLocalPointer(schema, ref)
+    if (!isPlainObject(original)) continue
+    delete node.$ref
+    node.type ??= simplifiedType(original)
+    if (typeof original.description === 'string') node.description ??= original.description
+  }
+  pruneDefinitions(bounded)
+  return { schema: bounded, collapsed: true }
+}

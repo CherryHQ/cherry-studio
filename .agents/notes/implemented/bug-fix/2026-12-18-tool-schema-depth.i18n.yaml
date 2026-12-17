@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-18-tool-schema-depth.md
+2026-12-18-tool-schema-depth.md: 09ccaecbc3c9c4e1b1d20840756dd3392473118d
+2026-12-18-tool-schema-depth.zh.md: 8125ed780cb7f0a81913a1efe2d0a0b3693b6094

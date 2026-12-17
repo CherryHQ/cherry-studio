@@ -1,8 +1,15 @@
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type LanguageModelMiddleware } from 'ai'
+import { isPlainObject } from 'es-toolkit'
 
 import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
-import { getSafeProviderErrorMessage, ProviderContextOverflowError } from '@shared/ai/providerError'
+import { mcpServerService } from '@data/services/McpServerService'
+import {
+  getSafeProviderErrorMessage,
+  ProviderContextOverflowError,
+  ProviderToolSchemaError
+} from '@shared/ai/providerError'
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 
 export function isCloudGenerationConflict(error: unknown): error is APICallError {
   if (!APICallError.isInstance(error) || error.statusCode !== 409) return false
@@ -10,10 +17,59 @@ export function isCloudGenerationConflict(error: unknown): error is APICallError
   return code === 'REQUEST_ALREADY_COMPLETED' || code === 'REQUEST_OUTCOME_UNKNOWN' || code === 'REQUEST_IN_PROGRESS'
 }
 
+export function toolRejectionText(error: APICallError): string {
+  return error.message.slice(0, 16384) + '\n' + (error.responseBody ?? '').slice(0, 16384)
+}
+
+export function rejectedToolName(error: APICallError): string | undefined {
+  const body = error.requestBodyValues
+  if (!isPlainObject(body) || !Array.isArray(body.tools)) return
+  const text = toolRejectionText(error)
+  const indices = new Set(Array.from(text.matchAll(/tools\[(\d+)\]/gi), (match) => Number(match[1])))
+  const declarations = new Set(
+    Array.from(text.matchAll(/functionDeclarations\[(\d+)\]/gi), (match) => Number(match[1]))
+  )
+  if (indices.size > 1 || declarations.size > 1 || (!indices.size && !declarations.size)) return
+  const [index = 0] = indices
+  const [declaration] = declarations
+  const tool = body.tools[index]
+  const name =
+    declaration !== undefined ? tool?.functionDeclarations?.[declaration]?.name : (tool?.function?.name ?? tool?.name)
+  return typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(name) ? name : undefined
+}
+
+function enrichToolSchemaError(error: APICallError) {
+  if (error instanceof ProviderToolSchemaError || !/(schema|parameters|depth|nest)/i.test(toolRejectionText(error)))
+    return error
+  const name = rejectedToolName(error)
+  if (!name) return error
+  const parts = parseFunctionCallToolName(name)
+  if (!parts) return new ProviderToolSchemaError(error, name)
+  const toolName = parts.toolPart.replace(/_[0-9a-f]{20}$/, '')
+  if (/^cherry[-_]tools$/.test(parts.serverPart)) return new ProviderToolSchemaError(error, toolName)
+  let server = parts.serverPart
+  if (toolName === parts.toolPart) {
+    try {
+      const id = server.replace(
+        /^([a-f0-9]{8})_([a-f0-9]{4})_([a-f0-9]{4})_([a-f0-9]{4})_([a-f0-9]{12})$/i,
+        '$1-$2-$3-$4-$5'
+      )
+      server = getSafeProviderErrorMessage({ message: mcpServerService.getById(id).name }) || server
+    } catch {
+      // The wire segment is still useful for remote or no longer configured servers.
+    }
+  }
+  return new ProviderToolSchemaError(error, toolName, server)
+}
+
 export function normalizeProviderError(error: unknown): unknown {
   // The SDK retries 409 by default, but another generation could duplicate work already accepted.
   if (isCloudGenerationConflict(error)) {
     return new APICallError({ ...error, message: error.message, isRetryable: false })
+  }
+  if (APICallError.isInstance(error) && (error.statusCode === 400 || error.statusCode === 422)) {
+    const enriched = enrichToolSchemaError(error)
+    if (enriched instanceof ProviderToolSchemaError) return enriched
   }
   if (error instanceof ProviderContextOverflowError || !isContextOverflowError(error)) return error
 

@@ -46,6 +46,15 @@ the model attempt budget. Usage reporting can be absent on the repaired
 response. If the endpoint explicitly sets `streamOptions: false`, the first
 request already omits the field.
 
+When a provider reports excessive tool schema nesting with HTTP 400 or 422,
+Chat and trusted desktop Work can retry with shallower input schemas. The
+first repair uses the reported limit (default 12) or reduces the measured
+depth if it already fits. A second repair can lower the limit further.
+Only collapsed schemas lose strict mode. Local validation stays unchanged.
+Within the shared attempt budget, a third repair can omit one uniquely
+identified function and warn the user. It preserves tools used in the prompt
+history and the sole tool when a tool call is mandatory.
+
 Authenticated Claude Code Responses requests can repair an explicit HTTP 400
 rejection of the `developer` role once on the same model and credential. See
 [the gateway's instruction placement rules](../api-gateway/README.md#streaming-response-commitment).

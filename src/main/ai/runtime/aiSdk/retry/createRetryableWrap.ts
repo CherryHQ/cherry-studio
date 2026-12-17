@@ -42,6 +42,7 @@ import { MAX_REACTIVE_MEDIA_RETRIES, reactiveMediaRetry } from './reactiveMediaR
 import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
+import { toolSchemaDepthRetry } from './toolSchemaDepthRetry'
 
 const logger = loggerService.withContext('ModelRetry')
 
@@ -153,6 +154,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             ]
           : []),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
+        toolSchemaDepthRetry(options.requestRepairRetries),
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
