@@ -303,6 +303,28 @@ describe('coordinator admission through Main', () => {
     expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('accepted')
   })
 
+  it('retires a confirmed original input without releasing its binding, then starts the next pending input', async () => {
+    const prior = messages.saveMessage({
+      sessionId,
+      coordinatorInput: {},
+      message: { role: 'user', data: parts('Already complete') }
+    })
+    const context = prepareDurableBranch(sessionId)
+    dbh.db.transaction((tx) => messages.bindInputContextTx(tx, sessionId, prior.id, context.id))
+    const next = messages.saveMessage({
+      sessionId,
+      coordinatorInput: {},
+      message: { role: 'user', data: parts('Continue here') }
+    })
+    expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(prior.id)
+    dbh.db.transaction((tx) => messages.confirmCoordinatorInputTx(tx, sessionId, prior.id, context.id, '47'))
+    expect(messages.inputBinding(sessionId, prior.id)).toEqual({ contextId: context.id, nativeInputId: '47' })
+    expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(next.id)
+    await coordinatorService.recover(sessionId, subscriber)
+    expect(launched.map((t) => t.userMessage?.id)).toEqual([next.id])
+    expect(dbh.db.transaction((tx) => messages.releaseInputBindingTx(tx, sessionId, prior.id, context.id))).toBe(false)
+  })
+
   it('never replays a user-looking row without a Main admission, even across two startup checks', async () => {
     const manual = messages.saveMessage({
       sessionId,

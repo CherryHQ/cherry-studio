@@ -461,8 +461,9 @@ On restart, an older unclaimed input on the selected branch takes precedence
 over a fresh submission. Pi leaves later Main-owned Follow-ups staged. If a
 binding survived a crash, Main checks the original store, thread and input ID.
 It releases the binding only when that store proves the input was never
-accepted and the binding still matches under the topic lock. An inconclusive
-check keeps later work waiting. Main rechecks the input version and links the
+accepted and the binding still matches under the topic lock. A verified
+terminal input keeps its binding and native ID but no longer blocks the next
+message. An inconclusive check keeps later work waiting. Main rechecks the input version and links the
 reply placeholder in the same transaction as the claim. Paused or answered
 inputs are excluded from this fallback.
 
@@ -1016,7 +1017,7 @@ The user row ID identifies the input. Main records the dispatch target in `input
 the reply it opened in `replyId`. A steer can be saved before its reply. Native `placed` evidence
 assigns its timeline position once. Pi Durable accepts the product ID as its request key.
 For child commands, the original parent records which child submission key it selected.
-Stop and recovery query that submission on its original conversation. Older rows may supply
+Stop and recovery query that submission on its original conversation. A legacy row or a coordinator input reconciled after interruption may supply
 a saved `nativeInputId` for lookup on the same conversation. Explicit non-admission releases
 the attempted target. Uncertain inputs retain their target. Native snapshots establish the content
 baseline. Only pending product replies need their native outcomes at attachment.

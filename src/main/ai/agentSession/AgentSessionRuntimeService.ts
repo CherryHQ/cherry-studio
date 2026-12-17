@@ -219,7 +219,7 @@ import {
 } from './nativeSubmission'
 import { assertSessionAccess } from './paAccess'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
-import { isDurableCoordinatorInputAbsent } from './recoverCoordinatorInput'
+import { readDurableCoordinatorInputResult } from './recoverCoordinatorInput'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
@@ -2386,7 +2386,9 @@ export class AgentSessionRuntimeService extends BaseService {
       const input = agentSessionMessageService.getCoordinatorInputOwner(sessionId)
       if (!input?.contextId) return
       const context = childContexts.context(input.contextId)
-      if (context.sessionId !== sessionId || !(await isDurableCoordinatorInputAbsent(context, input.id))) return
+      if (context.sessionId !== sessionId) return
+      const result = await readDurableCoordinatorInputResult(context, input.id)
+      if (!result) return
 
       await withCoordinatorAdmission(sessionId, async () => {
         if (
@@ -2407,7 +2409,17 @@ export class AgentSessionRuntimeService extends BaseService {
             current.updatedAt !== context.updatedAt
           )
             return
-          agentSessionMessageService.releaseInputBindingTx(tx, sessionId, input.id, context.id)
+          if (result.kind === 'settled') {
+            agentSessionMessageService.confirmCoordinatorInputTx(
+              tx,
+              sessionId,
+              input.id,
+              context.id,
+              result.nativeInputId
+            )
+          } else {
+            agentSessionMessageService.releaseInputBindingTx(tx, sessionId, input.id, context.id)
+          }
         })
       })
     } catch (error) {

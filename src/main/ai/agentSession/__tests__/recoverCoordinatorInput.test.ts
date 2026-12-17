@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai'
-import { createRegistry } from '@earendil-works/pi-durable'
+import { type ConversationId, createRegistry } from '@earendil-works/pi-durable'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
@@ -18,13 +19,18 @@ import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
+import { createUniqueModelId } from '@shared/data/types/model'
 
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { coordinatorService } from '../CoordinatorService'
 import { prepareDurableRoot } from '../durableNativeContext'
 import { prepareNativeSubmission } from '../nativeSubmission'
 
@@ -37,6 +43,7 @@ describe('recoverCoordinatorInput', () => {
   const dbh = setupTestDatabase()
   const getPath = vi.mocked(application.getPath)
   const defaultPath = getPath.getMockImplementation()!
+  let manager: AiStreamManager
   let whenTerminalDispatchSettled: MockInstance<AiStreamManager['whenTerminalDispatchSettled']>
   let directory: string
   let sessionId: string
@@ -45,12 +52,26 @@ describe('recoverCoordinatorInput', () => {
     BaseService.resetInstances()
     directory = mkdtempSync(join(tmpdir(), 'cherry-coordinator-recovery-'))
     getPath.mockImplementation((key, filename) => join(directory, key, filename ?? ''))
-    const manager = new AiStreamManager()
+    manager = new AiStreamManager()
     whenTerminalDispatchSettled = vi.spyOn(manager, 'whenTerminalDispatchSettled')
     MockApplicationUtils.setService('AiStreamManager', manager)
     sessionId = uuid()
     const workspaceId = uuid()
     const agentId = uuid()
+    const model = createUniqueModelId('pa-provider', 'model')
+    dbh.db.insert(userProviderTable).values({ providerId: 'pa-provider', name: 'PA', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: model,
+        providerId: 'pa-provider',
+        modelId: 'model',
+        name: 'model',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
     dbh.db
       .insert(agentWorkspaceTable)
       .values({ id: workspaceId, name: 'Work', path: directory, type: 'user', orderKey: 'a0' })
@@ -62,6 +83,7 @@ describe('recoverCoordinatorInput', () => {
         type: 'pi-durable',
         name: 'Personal Assistant',
         instructions: '',
+        model,
         configuration: { builtin_role: 'personal-assistant' },
         orderKey: 'a0'
       })
@@ -74,13 +96,16 @@ describe('recoverCoordinatorInput', () => {
   })
 
   afterEach(() => {
+    runtimeDriverRegistry.clearForTest()
     getPath.mockImplementation(defaultPath)
     MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
     rmSync(directory, { recursive: true, force: true })
   })
 
-  async function bindInput(state: 'before-submit' | 'accepted' | 'foreign-thread' | 'missing-store') {
+  async function bindInput(
+    state: 'before-submit' | 'accepted' | 'queued' | 'aborted' | 'foreign-thread' | 'missing-store'
+  ) {
     const original = prepareDurableBranch(sessionId)
     const root = await prepareDurableRoot(original.id)
     if ('status' in root) throw new Error(root.reason)
@@ -111,12 +136,29 @@ describe('recoverCoordinatorInput', () => {
         coordinatorInput: { followUp: false }
       })
       const draft = prepareNativeSubmission(sessionId, id, context.id)
+      let nativeInputId: string | undefined
       if (state === 'accepted') {
         faux.setResponses([fauxAssistantMessage('Already delivered')])
         expect(await handle.input.submit!(draft)).toMatchObject({ status: 'acknowledged', inputId: id })
         await expect
           .poll(() => runtime.lookupInput(handle.thread, draft.inputId))
           .toMatchObject({ inputId: id, outcome: 'completed' })
+        nativeInputId = (await runtime.lookupInput(handle.thread, draft.inputId))?.nativeInput?.id
+      } else if (state === 'queued' || state === 'aborted') {
+        const native = await runtime.durable.commit(
+          (tx) =>
+            tx.createSubmission({
+              conversationId: Number(handle.thread.id) as ConversationId,
+              type: 'input',
+              requestId: draft.inputId,
+              ...(state === 'aborted' ? { status: 'unanswered', reason: 'aborted' } : { status: 'queued' })
+            }),
+          BACKGROUND_CONTEXT
+        )
+        nativeInputId = String(native.id)
+        const observed = await runtime.lookupInput(handle.thread, draft.inputId)
+        expect(observed?.outcome).toBe(state === 'aborted' ? 'aborted' : undefined)
+        expect(observed?.nativeInput?.id).toBe(nativeInputId)
       } else if (state === 'foreign-thread') {
         const other = confirmed(await runtime.create({ ownership: { kind: 'ownerless' } }))
         dbh.db
@@ -125,7 +167,7 @@ describe('recoverCoordinatorInput', () => {
           .where(eq(agentSessionContextTable.id, context.id))
           .run()
       }
-      return { contextId: context.id, inputId: id }
+      return { contextId: context.id, inputId: id, nativeInputId }
     } finally {
       await runtime.shutdown()
       if (state === 'missing-store') {
@@ -191,16 +233,65 @@ describe('recoverCoordinatorInput', () => {
     expect(messages.inputBinding(sessionId, inputId)?.contextId).toBe(contextId)
   })
 
-  it.each(['accepted', 'foreign-thread', 'missing-store'] as const)(
-    'keeps a %s input bound after recovery',
+  it('keeps a completed Pi input bound and starts the next P0 without replaying it', async () => {
+    const { contextId, inputId, nativeInputId } = await bindInput('accepted')
+    expect(nativeInputId).toBeDefined()
+    const next = messages.saveMessage({
+      sessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Next input' }] } },
+      coordinatorInput: { followUp: false }
+    })
+    const service = new AgentSessionRuntimeService()
+    MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+    runtimeDriverRegistry.register({
+      type: 'pi-durable',
+      validateSession: async () => {},
+      connect: async () => {
+        throw new Error('Unexpected native connection')
+      }
+    })
+    const launch = vi.spyOn(service, 'beginTurn')
+    vi.spyOn(manager, 'send').mockReturnValue({ mode: 'started', activeExecutions: [] })
+    const subscriber = { id: 'owner', isAlive: () => true, onChunk() {}, onError() {}, onDone() {}, onPaused() {} }
+    await manager._doInit()
+    try {
+      expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(inputId)
+      await service.reconcileCoordinatorInput(sessionId)
+
+      expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(next.id)
+      expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId })
+      await expect(coordinatorService.recover(sessionId, subscriber)).resolves.toBe(true)
+      expect(launch).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ userMessage: expect.objectContaining({ id: next.id }) })
+      )
+      expect(messages.replyTo(sessionId, next.id)?.status).toBe('pending')
+      expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
+      expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId })
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('settles a confirmed native abort while preserving its original input binding', async () => {
+    const { contextId, inputId, nativeInputId } = await bindInput('aborted')
+    const service = new AgentSessionRuntimeService()
+
+    await service.reconcileCoordinatorInput(sessionId)
+
+    expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId })
+    expect(messages.getCoordinatorInputOwner(sessionId)).toBeUndefined()
+  })
+
+  it.each(['queued', 'foreign-thread', 'missing-store'] as const)(
+    'keeps the original input pending for %s',
     async (state) => {
       const { contextId, inputId } = await bindInput(state)
       const service = new AgentSessionRuntimeService()
 
       await service.reconcileCoordinatorInput(sessionId)
 
-      expect(messages.inputBinding(sessionId, inputId)?.contextId).toBe(contextId)
-      expect(messages.getPendingCoordinatorInput(sessionId)).toBeUndefined()
+      expect(messages.inputBinding(sessionId, inputId)).toEqual({ contextId, nativeInputId: null })
+      expect(messages.getCoordinatorInputOwner(sessionId)?.id).toBe(inputId)
     }
   )
 })

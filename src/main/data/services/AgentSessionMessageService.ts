@@ -4272,6 +4272,24 @@ export class AgentSessionMessageService {
     this.publishStagedFollowupTx(tx, sessionId, inputId)
   }
 
+  /** Keep a verified terminal submission bound to Pi without holding the next coordinator turn. */
+  confirmCoordinatorInputTx(
+    tx: DbOrTx,
+    sessionId: string,
+    inputId: string,
+    contextId: string,
+    nativeInputId: string
+  ): void {
+    const owner = this.getCoordinatorInputOwnerTx(tx, sessionId)
+    if (!nativeInputId || owner?.id !== inputId || owner.contextId !== contextId)
+      throw DataApiErrorFactory.resourceLocked('Message', inputId, 'a changed input binding')
+    const m = sessionMessagesTable
+    tx.update(m)
+      .set({ nativeInputId, data: sql`json_remove(${m.data}, '$.coordinatorInput')` })
+      .where(and(eq(m.sessionId, sessionId), eq(m.id, inputId), eq(m.inputContextId, contextId)))
+      .run()
+  }
+
   /** Link a queued coordinator input atomically with creation of its reply placeholder. */
   claimCoordinatorInputTx(tx: DbOrTx, sessionId: string, inputId: string, replyId: string): void {
     if (!this.getPendingCoordinatorInputTx(tx, sessionId, inputId))

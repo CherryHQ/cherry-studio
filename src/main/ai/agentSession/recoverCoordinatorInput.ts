@@ -6,11 +6,13 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 
 import { matchesDurableContext, openDurableStorage } from './durableNativeContext'
 
-/** A missing or mismatched store cannot prove that a bound input was never admitted. */
-export async function isDurableCoordinatorInputAbsent(
+type DurableCoordinatorInputResult = { kind: 'absent' } | { kind: 'settled'; nativeInputId: string }
+
+/** Read conclusive evidence for the original input on its authenticated native root. */
+export async function readDurableCoordinatorInputResult(
   context: AgentSessionContextRow,
   inputId: string
-): Promise<boolean> {
+): Promise<DurableCoordinatorInputResult | undefined> {
   const { id, durableStoreId, nativeThreadId } = context
   if (
     context.status !== 'active' ||
@@ -19,21 +21,27 @@ export async function isDurableCoordinatorInputAbsent(
     !durableStoreId ||
     !nativeThreadId
   )
-    return false
+    return undefined
   const thread = Number(nativeThreadId)
-  if (!Number.isSafeInteger(thread) || thread <= 0) return false
+  if (!Number.isSafeInteger(thread) || thread <= 0) return undefined
   const store = contexts.durableStore(durableStoreId)
-  if (store.state !== 'bound') return false
-  const [{ areDurableInputsAbsent }, { BACKGROUND_CONTEXT }] = await Promise.all([
+  if (store.state !== 'bound') return undefined
+  const [{ areDurableInputsAbsent, readDurableInput }, { BACKGROUND_CONTEXT }] = await Promise.all([
     import('@cherrystudio/agent-runtime-pi-durable'),
     import('@earendil-works/chord/context')
   ])
   const storage = await openDurableStorage(store, 'ro')
   try {
-    return (
-      (await matchesDurableContext(storage, thread as ConversationId, id, BACKGROUND_CONTEXT)) &&
-      (await areDurableInputsAbsent(storage, runtimeId(nativeThreadId), new Set([inputId])))
-    )
+    if (!(await matchesDurableContext(storage, thread as ConversationId, id, BACKGROUND_CONTEXT))) return undefined
+    const root = await storage.conversation(thread as ConversationId, BACKGROUND_CONTEXT)
+    if (!root || root.owner) return undefined
+    const nativeThread = { id: runtimeId<'thread'>(nativeThreadId), backendId: runtimeId<'backend'>(durableStoreId) }
+    const input = await readDurableInput(storage, nativeThread, runtimeId<'input'>(inputId))
+    if (input) {
+      if (input.outcome && input.nativeInput) return { kind: 'settled', nativeInputId: input.nativeInput.id }
+      return undefined
+    }
+    return (await areDurableInputsAbsent(storage, nativeThread.id, new Set([inputId]))) ? { kind: 'absent' } : undefined
   } finally {
     await storage.close(BACKGROUND_CONTEXT)
   }
