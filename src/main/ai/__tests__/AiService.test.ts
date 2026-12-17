@@ -824,6 +824,138 @@ describe('AiService', () => {
     })
   })
 
+  describe('CherryIN imageCompression middleware wiring', () => {
+    afterEach(() => vi.restoreAllMocks())
+
+    async function makeTexturedPng(width: number, height: number) {
+      const raw = Buffer.allocUnsafe(width * height * 4)
+      let seed = 0x55aa55aa
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) | 0
+          const offset = (y * width + x) * 4
+          const noise = (seed >>> 24) & 0x3f
+          raw[offset] = ((x >> 2) * 5 + noise) & 0xff
+          raw[offset + 1] = ((y >> 2) * 3 + noise) & 0xff
+          raw[offset + 2] = (((x + y) >> 3) * 7 + noise) & 0xff
+          raw[offset + 3] = 255
+        }
+      }
+      return sharp(raw, { raw: { width, height, channels: 4 } })
+        .png({ compressionLevel: 1 })
+        .toBuffer()
+    }
+
+    async function runStreamAndInspectCompression(providerId: string, contextOwner?: 'caller') {
+      const service = createService()
+      const png = await makeTexturedPng(2880, 1800)
+      const originalDataUrl = `data:image/png;base64,${png.toString('base64')}`
+      const messages: NonNullable<AiStreamRequest['messages']> = [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [
+            { type: 'text', text: 'hi' },
+            { type: 'file', mediaType: 'image/png', filename: 'screen.png', url: originalDataUrl }
+          ]
+        }
+      ]
+      const { cherryInImageCompressionFeature } =
+        await import('../runtime/aiSdk/params/features/cherryInImageCompression')
+      const scope = {
+        provider: makeProvider({ id: providerId, presetProviderId: providerId }),
+        request: { contextOwner }
+      } as never
+      const plugins = cherryInImageCompressionFeature.applies?.(scope)
+        ? cherryInImageCompressionFeature.contributeModelAdapters!(scope)
+        : []
+
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId, providerSettings: {}, modelId: 'gpt-4o' },
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({
+          providerId,
+          apiModelId: 'gpt-4o',
+          capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+          endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+        }),
+        plugins,
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: true, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const prepareSpy = vi.spyOn(routing, 'prepareChatMessages')
+      const streamSpy = vi.spyOn(Agent.prototype, 'stream').mockReturnValue(new ReadableStream())
+
+      try {
+        await service.streamText({
+          conversation: { id: 'conversation-1', topicId: 'topic-1' },
+          trigger: 'submit-message',
+          messageId: 'placeholder',
+          messages,
+          contextOwner,
+          requestOptions: { signal: new AbortController().signal }
+        })
+
+        expect(prepareSpy.mock.calls[0]?.[1]).not.toHaveProperty('imageCompression')
+        const passedPart = streamSpy.mock.calls[0]?.[0]?.[0]?.parts?.[1] as { mediaType?: string; url?: string }
+        expect(passedPart.mediaType).toBe('image/png')
+        expect(passedPart.url).toBe(originalDataUrl)
+
+        const agent = streamSpy.mock.instances[0] as InstanceType<typeof Agent>
+        return { plugins: agent.params.plugins, png }
+      } finally {
+        prepareSpy.mockRestore()
+        streamSpy.mockRestore()
+      }
+    }
+
+    it('attaches cherryin-image-compression middleware for CherryIN only and preserves pre-dispatch prompt', async () => {
+      const chatRun = await runStreamAndInspectCompression('cherryin')
+      const chatPlugin = chatRun.plugins?.find((p) => p.name === 'cherryin-image-compression')
+      expect(chatPlugin).toBeDefined()
+
+      const chatCtx = { middlewares: [] as any[] }
+      await chatPlugin!.configureContext!(chatCtx as never)
+      const chatTransformed = await chatCtx.middlewares[0].transformParams({
+        params: {
+          prompt: [
+            {
+              role: 'user',
+              content: [{ type: 'file', mediaType: 'image/png', data: chatRun.png.toString('base64') }]
+            }
+          ]
+        }
+      })
+      const chatOut = chatTransformed.prompt[0].content[0]
+      expect(chatOut.mediaType).toBe('image/jpeg')
+      expect(await sharp(Buffer.from(chatOut.data, 'base64')).metadata()).toMatchObject({ width: 2000, height: 1250 })
+
+      const callerRun = await runStreamAndInspectCompression('cherryin', 'caller')
+      const callerPlugin = callerRun.plugins?.find((p) => p.name === 'cherryin-image-compression')
+      expect(callerPlugin).toBeDefined()
+      const callerCtx = { middlewares: [] as any[] }
+      await callerPlugin!.configureContext!(callerCtx as never)
+      const callerTransformed = await callerCtx.middlewares[0].transformParams({
+        params: {
+          prompt: [
+            {
+              role: 'user',
+              content: [{ type: 'file', mediaType: 'image/png', data: callerRun.png.toString('base64') }]
+            }
+          ]
+        }
+      })
+      const callerOut = callerTransformed.prompt[0].content[0]
+      expect(callerOut.mediaType).toBe('image/jpeg')
+      expect(await sharp(Buffer.from(callerOut.data, 'base64')).metadata()).toMatchObject({ width: 2880, height: 1800 })
+
+      const openAiRun = await runStreamAndInspectCompression('openai')
+      expect(openAiRun.plugins?.some((p) => p.name === 'cherryin-image-compression')).toBe(false)
+    })
+  })
+
   it('forwards the runtime message source without converting it into chunks', async () => {
     const service = createService()
     const source = {
