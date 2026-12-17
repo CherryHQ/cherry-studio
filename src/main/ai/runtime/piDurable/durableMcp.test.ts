@@ -68,7 +68,6 @@ describe('Durable desktop MCP', () => {
           isError: true,
           content: [{ type: 'text', text: expect.stringContaining('elements') }]
         })
-        expect(buildGenUiView(input)).toBeUndefined()
         return
       }
       expect(messages.find((message) => message.role === 'toolResult')).toMatchObject({

@@ -55,17 +55,22 @@ export const genUiInputSchema = z.strictObject({
     )
 })
 
+export function decodeGenUiElements(encoded: string): unknown[] | undefined {
+  try {
+    const elements: unknown = JSON.parse(encoded)
+    return Array.isArray(elements) ? elements : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** Decode a JSON-encoded elements array only when the complete input satisfies the strict write schema. */
 export function repairGenUiInput(input: unknown): GenUiInput | undefined {
   if (typeof input !== 'object' || input === null || !('elements' in input) || typeof input.elements !== 'string') {
     return undefined
   }
-  let elements: unknown
-  try {
-    elements = JSON.parse(input.elements)
-  } catch {
-    return undefined
-  }
+  const elements = decodeGenUiElements(input.elements)
+  if (!elements) return undefined
   const result = genUiInputSchema.safeParse({ ...input, elements })
   return result.success ? result.data : undefined
 }

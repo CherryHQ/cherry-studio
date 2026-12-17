@@ -13,7 +13,7 @@ import { createAiRepair } from '../repair'
 const elements = [{ id: 't1', type: 'Text', props: { text: 'test' } }]
 const input = { elements: JSON.stringify(elements) }
 
-async function callRepair(input: { elements: string }) {
+async function callRepair(input: { elements: string } | { arguments: { elements: string } }) {
   const repair = createAiRepair({ providerId: 'openai', providerSettings: { apiKey: 'test' }, modelId: 'test' })
   return repair({
     system: undefined,
@@ -36,7 +36,7 @@ describe('render_ui encoded input', () => {
     expect(buildGenUiView({ elements })?.elements.t1.props).toMatchObject({ text: 'test' })
   })
 
-  it('repairs the reported string array without relying on a model inventing a new payload', async () => {
+  it.each([input, { arguments: input }])('repairs encoded elements locally: %o', async (input) => {
     const repaired = await callRepair(input)
     expect(repaired).not.toBeNull()
     const canonical = JSON.parse(repaired!.input)
@@ -50,12 +50,10 @@ describe('render_ui encoded input', () => {
   })
 
   it.each(['not json', '{}', JSON.stringify([{ id: 't1', type: 'Text', props: { text: 'test', color: 'red' } }])])(
-    'keeps invalid serialized content out of execution and rendering: %s',
+    'rejects serialized input that does not fit the execution schema: %s',
     async (elements) => {
-      const input = { elements }
-      expect(await callRepair(input)).toBeNull()
-      expect((await safeValidateTypes({ value: input, schema: asSchema(genUiInputSchema) })).success).toBe(false)
-      expect(buildGenUiView(input)).toBeUndefined()
+      expect(await callRepair({ elements })).toBeNull()
+      expect(await callRepair({ arguments: { elements } })).toBeNull()
     }
   )
 

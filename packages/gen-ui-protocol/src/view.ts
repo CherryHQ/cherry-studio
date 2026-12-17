@@ -1,6 +1,6 @@
 import { type GenUiField, isGenUiField } from './form'
 import { type GenUiElement, readElement, type ReadElement } from './read'
-import { repairGenUiInput } from './schema'
+import { decodeGenUiElements } from './schema'
 
 export interface GenUiView {
   /** The element to render first: the single top-level element, or a synthetic Stack or Card around several. */
@@ -14,8 +14,8 @@ export interface GenUiView {
 }
 
 function storedElements(input: unknown): unknown[] {
-  input = repairGenUiInput(input) ?? input
   const elements = typeof input === 'object' && input !== null ? (input as { elements?: unknown }).elements : undefined
+  if (typeof elements === 'string') return decodeGenUiElements(elements) ?? []
   return Array.isArray(elements) ? elements : []
 }
 
