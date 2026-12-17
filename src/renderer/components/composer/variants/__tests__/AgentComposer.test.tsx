@@ -1606,7 +1606,8 @@ describe('AgentComposer', () => {
     try {
       expect(screen.getByRole('button', { name: /Claude Sonnet 4\.5/ })).toBeDisabled()
       await user.click(screen.getByRole('button', { name: 'agent.speed.title' }))
-      await user.click(screen.getByRole('radio', { name: 'assistants.settings.reasoning_effort.high' }))
+      await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.high' }))
+      await user.click(screen.getByRole('button', { name: 'agent.speed.service_tier.label' }))
       await user.click(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' }))
       // Publish the saved Agent configuration as the owning page would.
       view.rerender(<AgentComposer {...props} />)
@@ -1660,6 +1661,47 @@ describe('AgentComposer', () => {
     )
   })
 
+  it('keeps the saved Default choice when editing a queued middle-effort request', async () => {
+    mocks.modelResult = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high'] }],
+        selectableEfforts: ['none', 'low', 'high']
+      }
+    }
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+      />
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued with Default', tokens: [] })
+    })
+
+    const dock = getQueueDock()
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('low')
+    mocks.updateAgent.mockClear()
+    await act(async () => dock.props.onEdit(dock.props.items[0].id))
+
+    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+    expect(mocks.updateAgent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ configuration: expect.objectContaining({ reasoning_effort: expect.anything() }) }),
+      expect.anything()
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
+    })
+    expect(getQueueDock().props.items[0].payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+  })
+
   it('restores queued reasoning and Fast controls when editing the item', async () => {
     mocks.updateAgent.mockReturnValue(new Promise(() => undefined))
     mocks.modelResult = {
@@ -1706,7 +1748,7 @@ describe('AgentComposer', () => {
     expect(mocks.speedControlProps?.fastMode).toBe(true)
   })
 
-  it('preserves Default when a multi-tier model has no declared default effort', async () => {
+  it('submits the lower middle application tier when the model has no declared default', async () => {
     mocks.modelResult = {
       ...model,
       capabilities: [MODEL_CAPABILITY.REASONING],
@@ -1731,7 +1773,7 @@ describe('AgentComposer', () => {
 
     expect(mocks.sendMessage).toHaveBeenCalledWith(
       { text: 'match the UI' },
-      { body: expect.objectContaining({ reasoningEffort: 'default' }) }
+      { body: expect.objectContaining({ reasoningEffort: 'low' }) }
     )
   })
 
@@ -7641,7 +7683,7 @@ describe('AgentComposer', () => {
           }
           return undefined
         })
-        const { rerender } = render(
+        const composer = () => (
           <AgentComposer
             agentId="agent-grok"
             sessionId="session-grok"
@@ -7658,13 +7700,23 @@ describe('AgentComposer', () => {
             resolvedModel={undefined}
           />
         )
+        const { rerender } = render(composer())
         await waitFor(() =>
           expect(mocks.ipcApiRequest).toHaveBeenCalledWith(
             'ai.agent.session.predict_prompt',
             expect.objectContaining({ sessionId: 'session-grok', replyId: 'reply-1', localModelId: 'grok-4' })
           )
         )
+        // The shared test double for useCache stores writes without subscribing the component.
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests'))
+        act(() => mocks.surfaceProps?.onTextChange('x'))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('')
+        act(() => mocks.surfaceProps?.onTextChange(''))
+        expect(mocks.surfaceProps?.promptSuggestion).toBe('run the tests')
+        expect(
+          mocks.ipcApiRequest.mock.calls.filter(([route]) => route === 'ai.agent.session.predict_prompt')
+        ).toHaveLength(1)
 
         MockUseCacheUtils.setSharedCacheValue('agent.session.runtime_controls.session-grok', {
           generation: 'gen-1',
@@ -7673,23 +7725,7 @@ describe('AgentComposer', () => {
           promptSuggestion: { source: 'unavailable', reason: 'No predictPrompt' },
           durableFollowUp: false
         })
-        rerender(
-          <AgentComposer
-            agentId="agent-grok"
-            sessionId="session-grok"
-            sendMessage={mocks.sendMessage}
-            stop={mocks.stop}
-            isStreaming={false}
-            messages={[completedReply]}
-            resolvedAgent={{
-              ...createControlledAgent(),
-              id: 'agent-grok',
-              type: 'local',
-              localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'grok' }
-            }}
-            resolvedModel={undefined}
-          />
-        )
+        rerender(composer())
         await waitFor(() => expect(mocks.surfaceProps?.promptSuggestion).toBe(''))
       } finally {
         mocks.promptSuggestionsEnabled = false

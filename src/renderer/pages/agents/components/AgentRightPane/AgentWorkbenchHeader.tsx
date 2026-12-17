@@ -76,6 +76,7 @@ export function WorkbenchHeaderTrailing({
   const slot = use(HeaderSlotContext)
   const [menuOpen, setMenuOpen] = useState(false)
   const skipResourceCloseFocusRef = useRef(false)
+  const resourceCloseFocusRef = useRef<((event: Event) => void) | undefined>(undefined)
   const extraMenu = menuOpen && !showingLauncher ? (slot?.getActiveMoreMenu() ?? null) : null
   const cleanupWarning = Boolean(terminal?.cleanupWarning || hasCleanupWarning)
   const cleanup = useSWR(menuOpen && cleanupWarning ? 'terminal-cleanup-list' : null, () =>
@@ -88,7 +89,14 @@ export function WorkbenchHeaderTrailing({
 
   return (
     <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenu
+        open={menuOpen}
+        onOpenChange={(open) => {
+          if (open) {
+            resourceCloseFocusRef.current = showingLauncher ? undefined : slot?.getActiveMoreMenu()?.onCloseAutoFocus
+          }
+          setMenuOpen(open)
+        }}>
         <Tooltip content={t('agent.workbench.more_actions')} placement="bottom" delay={600} asChild>
           <DropdownMenuTrigger asChild>
             <Button
@@ -113,11 +121,13 @@ export function WorkbenchHeaderTrailing({
           align="end"
           className="max-h-[70vh] w-64 overflow-y-auto"
           onCloseAutoFocus={(event) => {
+            const restoreResourceFocus = resourceCloseFocusRef.current
+            resourceCloseFocusRef.current = undefined
             if (skipResourceCloseFocusRef.current) {
               skipResourceCloseFocusRef.current = false
               return
             }
-            extraMenu?.onCloseAutoFocus?.(event)
+            restoreResourceFocus?.(event)
           }}>
           {canMoveActiveTab && activeTabKey && (
             <>

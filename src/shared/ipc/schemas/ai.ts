@@ -297,6 +297,7 @@ const composerFollowupPayloadSchema = z.strictObject({
   attachments: z.array(composerQueuedAttachmentSchema).optional(),
   mentionedModels: mentionedModelIdsSchema,
   reasoningEffort: ReasoningEffortOptionSchema.optional(),
+  reasoningEffortSelection: ReasoningEffortOptionSchema.optional(),
   serviceTier: ServiceTierSelectionSchema.optional(),
   fastMode: z.boolean().optional(),
   chatTarget: z

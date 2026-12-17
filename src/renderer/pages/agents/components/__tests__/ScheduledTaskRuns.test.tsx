@@ -6,7 +6,9 @@ import { I18nextProvider } from 'react-i18next'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 import en from '@renderer/i18n/locales/en-us.json'
+import zh from '@renderer/i18n/locales/zh-cn.json'
 import type { AgentTaskRunListItem } from '@shared/data/api/schemas/agents'
+import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 
 import { RunProcessDialog, TaskRunList } from '../ScheduledTaskRuns'
 
@@ -48,12 +50,9 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
   }
 }
 
-it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
-  const at = (id: string, day: number, hour: number) =>
-    run(id, { startedAt: new Date(2026, 11, day, hour).toISOString() })
-  const runs = [at('morning', 16, 0), at('previous', 15, 12), at('delayed', 16, 23)]
-  const list = (items: AgentTaskRunListItem[]) => (
-    <I18nextProvider i18n={i18n}>
+function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i18n) {
+  return (
+    <I18nextProvider i18n={instance}>
       <TaskRunList
         runs={items}
         showTask={showTask}
@@ -68,13 +67,45 @@ it.each([true, false])('groups delayed runs by local start day as history grows 
       />
     </I18nextProvider>
   )
-  const view = render(list(runs))
+}
+
+it.each([
+  { lng: 'zh-CN', catalog: zh, result: 'Skipped (another run is running)' },
+  { lng: 'en-US', catalog: en, result: null }
+])('localizes overlapping manual runs in $lng and preserves other skip reasons', async ({ lng, catalog, result }) => {
+  const instance = createInstance()
+  await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+  const runs = [
+    run('overlap', {
+      trigger: 'manual',
+      status: 'coalesced',
+      reasonCode: AGENT_TASK_RUN_COALESCED_REASON,
+      durationMs: null,
+      result
+    }),
+    run('disabled', { status: 'skipped', reasonCode: 'owner-disabled', result: 'Skipped (disabled)' }),
+    run('retired', { status: 'skipped', reasonCode: 'retired-heartbeat', result: 'Skipped (retired heartbeat)' })
+  ]
+  render(runList(runs, false, instance))
+
+  expect(screen.getByText(catalog['agent.tasks.logs.coalesced'])).toBeInTheDocument()
+  if (lng === 'zh-CN') expect(screen.queryByText('Skipped (another run is running)')).not.toBeInTheDocument()
+  expect(screen.getByText(catalog['scheduledTasks.run.coalescedReason'])).toBeInTheDocument()
+  expect(screen.getByText('Skipped (disabled)')).toBeInTheDocument()
+  expect(screen.getByText('Skipped (retired heartbeat)')).toBeInTheDocument()
+})
+
+it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
+  const at = (id: string, day: number, hour: number) =>
+    run(id, { startedAt: new Date(2026, 11, day, hour).toISOString() })
+  const runs = [at('morning', 16, 0), at('previous', 15, 12), at('delayed', 16, 23)]
+  const view = render(runList(runs, showTask))
   expect(screen.getAllByRole('heading')).toHaveLength(2)
   const [latest, previous] = screen.getAllByRole('region')
   expect(latest).toHaveTextContent(/delayed.*morning/)
   expect(previous).toHaveTextContent('previous')
 
-  view.rerender(list([...runs, at('oldest', 14, 12), at('evening', 15, 20)]))
+  view.rerender(runList([...runs, at('oldest', 14, 12), at('evening', 15, 20)], showTask))
   const days = screen.getAllByRole('region')
   expect(days).toHaveLength(3)
   expect(days[0]).toHaveTextContent(/delayed.*morning/)
