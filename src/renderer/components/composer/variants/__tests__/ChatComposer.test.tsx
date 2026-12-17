@@ -1334,7 +1334,7 @@ describe('ChatComposer', () => {
     expect(onSend).toHaveBeenCalledWith('fast please', expect.objectContaining({ fastMode: true }))
   })
 
-  it('preserves Default when a multi-tier model has no declared default effort', async () => {
+  it('submits the lower middle application tier when the model has no declared default', async () => {
     mocks.model = {
       ...model,
       capabilities: [MODEL_CAPABILITY.REASONING],
@@ -1350,7 +1350,7 @@ describe('ChatComposer', () => {
       await mocks.surfaceProps?.onSendDraft({ text: 'match the UI', tokens: [] })
     })
 
-    expect(onSend).toHaveBeenCalledWith('match the UI', expect.objectContaining({ reasoningEffort: 'default' }))
+    expect(onSend).toHaveBeenCalledWith('match the UI', expect.objectContaining({ reasoningEffort: 'low' }))
   })
 
   it('derives Fast from the explicitly submitted unlinked-home model', async () => {

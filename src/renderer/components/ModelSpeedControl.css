@@ -1,46 +1,3 @@
-.model-speed-effort-slider [data-slot='slider-range']::before,
-.model-speed-effort-slider [data-slot='slider-range']::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 240ms ease-out;
-}
-
-.model-speed-effort-slider [data-slot='slider-range']::before {
-  background: linear-gradient(90deg, var(--primary), oklch(from var(--primary) l c 300));
-}
-
-.model-speed-effort-slider [data-slot='slider-range']::after {
-  background-image:
-    radial-gradient(circle, oklch(from var(--primary) 0.98 0.01 h) 0 0.7px, transparent 1.2px),
-    radial-gradient(circle, oklch(from var(--primary) 0.98 0.01 h) 0 0.5px, transparent 1px);
-  background-size:
-    43px 13px,
-    67px 17px;
-  background-position:
-    0 2px,
-    19px 8px;
-}
-
-.model-speed-effort-slider-peak [data-slot='slider-range']::before {
-  opacity: 1;
-}
-
-.model-speed-effort-slider-peak [data-slot='slider-range']::after {
-  opacity: 0.45;
-  animation: model-speed-effort-shimmer 8s linear infinite;
-}
-
-@keyframes model-speed-effort-shimmer {
-  to {
-    background-position:
-      86px 15px,
-      86px -9px;
-  }
-}
-
 .model-speed-effort-splash {
   position: absolute;
   top: 50%;
@@ -115,14 +72,29 @@
   .model-speed-effort-splash > span {
     animation: none;
   }
+}
 
-  .model-speed-effort-slider [data-slot='slider-range']::before,
-  .model-speed-effort-slider [data-slot='slider-range']::after {
-    transition: none;
-  }
+.model-speed-gpu-track {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+}
 
-  .model-speed-effort-slider-peak [data-slot='slider-range']::after {
-    animation: none;
-    opacity: 0;
-  }
+[data-gpu-track='true'] > .model-speed-gpu-track {
+  opacity: 1;
+}
+
+[data-gpu-track='true'] .model-speed-effort-slider [data-slot='slider-track'] {
+  opacity: 0;
+}
+
+.model-speed-effort-slider > span:has(> [data-slot='slider-thumb']) {
+  z-index: 2;
+}
+
+.model-speed-effort-slider [data-slot='slider-range'] {
+  background: linear-gradient(90deg, var(--chart-1), var(--chart-3), var(--chart-5));
 }

@@ -92,4 +92,81 @@ describe('Slider release snapping', () => {
     expect(thumb).toHaveAttribute('aria-valuenow', '2')
     expect(screen.getByLabelText('Selected effort')).toHaveTextContent('2')
   })
+  it('clicks the track and commits a snapped value exactly once', () => {
+    const onValueChange = vi.fn()
+    const onValueCommit = vi.fn()
+    render(
+      <Slider
+        aria-label="Track"
+        getThumbAriaLabel={() => 'Effort'}
+        defaultValue={[0]}
+        min={0}
+        max={5}
+        snapOnRelease
+        onValueChange={onValueChange}
+        onValueCommit={onValueCommit}
+      />
+    )
+    const track = screen.getByLabelText('Track')
+    fireEvent.pointerDown(track, { button: 0, clientX: 360 })
+    fireEvent.pointerUp(track, { clientX: 360 })
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '4')
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith([4])
+    expect(onValueCommit).toHaveBeenCalledExactlyOnceWith([4])
+  })
+
+  it.each([{ dir: 'rtl' as const }, { inverted: true }])('preserves reversed pointer direction: %j', (props) => {
+    const onValueChange = vi.fn()
+    render(
+      <Slider
+        {...props}
+        aria-label="Track"
+        defaultValue={[0]}
+        min={0}
+        max={5}
+        snapOnRelease
+        onValueChange={onValueChange}
+      />
+    )
+    const track = screen.getByLabelText('Track')
+    fireEvent.pointerDown(track, { button: 0, clientX: 100 })
+    fireEvent.pointerUp(track)
+    expect(onValueChange).toHaveBeenLastCalledWith([4])
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '4')
+  })
+
+  it('preserves vertical pointer direction and ignores disabled input', () => {
+    const onValueChange = vi.fn()
+    const { rerender } = render(
+      <Slider
+        aria-label="Track"
+        orientation="vertical"
+        defaultValue={[0]}
+        min={0}
+        max={5}
+        snapOnRelease
+        onValueChange={onValueChange}
+      />
+    )
+    fireEvent.pointerDown(screen.getByLabelText('Track'), { button: 0, clientY: 4 })
+    fireEvent.pointerUp(screen.getByLabelText('Track'))
+    expect(onValueChange).toHaveBeenLastCalledWith([4])
+    rerender(
+      <Slider
+        aria-label="Track"
+        orientation="vertical"
+        value={[4]}
+        disabled
+        min={0}
+        max={5}
+        snapOnRelease
+        onValueChange={onValueChange}
+      />
+    )
+    onValueChange.mockClear()
+    fireEvent.pointerDown(screen.getByLabelText('Track'), { button: 0, clientY: 18 })
+    fireEvent.pointerMove(screen.getByLabelText('Track'), { clientY: 20 })
+    fireEvent.pointerUp(screen.getByLabelText('Track'))
+    expect(onValueChange).not.toHaveBeenCalled()
+  })
 })

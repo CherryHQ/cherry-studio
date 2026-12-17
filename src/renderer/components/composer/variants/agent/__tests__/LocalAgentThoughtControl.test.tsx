@@ -33,7 +33,7 @@ const claudeSelection: RuntimeEffortControl = {
 }
 
 describe('LocalAgentThoughtControl', () => {
-  it('reuses the speed slider popover for thoughtLevel and resets cleanly to default', async () => {
+  it('selects the middle application default through the slider marker', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue(null)
 
@@ -57,18 +57,18 @@ describe('LocalAgentThoughtControl', () => {
         sessionId: 'session-claude',
         configId: 'claude-effort',
         modelId: 'sonnet',
-        value: 'medium'
+        value: 'high'
       })
     )
-    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('中')
+    expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent('高')
 
-    await user.click(screen.getByRole('button', { name: '默认' }))
+    await user.click(screen.getByRole('button', { name: '中 默认' }))
     await waitFor(() =>
       expect(ipcApi.request).toHaveBeenCalledWith('ai.local_agents.set_thought_level', {
         sessionId: 'session-claude',
         configId: 'claude-effort',
         modelId: 'sonnet',
-        value: 'default'
+        value: 'medium'
       })
     )
   })
