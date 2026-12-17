@@ -30,8 +30,11 @@ export interface AgentSessionRuntimeConnectionTarget {
  * path can forget it.
  */
 export interface AgentSessionRuntimeConnectionOccupancy {
-  /** Detached tasks keep the connection alive. Deliberately not "busy": user turns may still start. */
-  background?: { responder: 'interactive' | 'headless' }
+  /**
+   * Detached tasks keep the connection alive. Deliberately not "busy": user turns may still start.
+   * `awaitsReply` is false when their results never wake the main agent (detached commands).
+   */
+  background?: { responder: 'interactive' | 'headless'; awaitsReply: boolean }
   /** A context rewrite is in flight; it holds the session busy and the topic stream alive. */
   compaction?: true
   /** A user Stop awaits native confirmation; later input queues behind it. */
@@ -75,6 +78,11 @@ export type AgentSessionRuntimeExecution<TTurn> =
       ownership: 'active' | 'released'
     }
 
+/** The only turn fact the reducer reads: whether a person is watching the reply. */
+export interface AgentSessionRuntimeTurn {
+  readonly headless?: boolean
+}
+
 export interface AgentSessionRuntimeState<TTurn, TPendingTurn> {
   execution: AgentSessionRuntimeExecution<TTurn>
   queue: TPendingTurn[]
@@ -113,6 +121,7 @@ export type AgentSessionRuntimeStateEvent<TTurn, TPendingTurn> =
       occupancy: 'background' | 'compaction' | 'stopping'
       active: boolean
       responder?: 'interactive' | 'headless'
+      awaitsReply?: boolean
     }
   | { type: 'connection-started'; attemptId: string }
   | { type: 'connection-connected'; attemptId: string; connection: AgentRuntimeConnection }
@@ -201,6 +210,19 @@ function replaceReply<TTurn, TPendingTurn>(
   return state
 }
 
+/**
+ * Only a headless reply waits for its background results. An interactive reply settles when the
+ * main agent's turn ends, and a later result opens its own row.
+ */
+function isHeldForBackgroundResults<TTurn extends AgentSessionRuntimeTurn>(
+  current: AgentSessionRuntimeReply<TTurn>,
+  terminal = current.terminal
+): boolean {
+  return (
+    current.turn.headless === true && terminal?.status === 'success' && current.pendingResultToolCallIds?.length !== 0
+  )
+}
+
 function advance<TTurn, TPendingTurn>(
   transition: AgentSessionRuntimeTransition<TTurn, TPendingTurn>
 ): AgentSessionRuntimeTransition<TTurn, TPendingTurn> {
@@ -248,14 +270,14 @@ function advance<TTurn, TPendingTurn>(
   return { state, effects }
 }
 
-export function transitionAgentSessionRuntime<TTurn, TPendingTurn>(
+export function transitionAgentSessionRuntime<TTurn extends AgentSessionRuntimeTurn, TPendingTurn>(
   state: AgentSessionRuntimeState<TTurn, TPendingTurn>,
   event: AgentSessionRuntimeStateEvent<TTurn, TPendingTurn>
 ): AgentSessionRuntimeTransition<TTurn, TPendingTurn> {
   return advance(reduce(state, event))
 }
 
-function reduce<TTurn, TPendingTurn>(
+function reduce<TTurn extends AgentSessionRuntimeTurn, TPendingTurn>(
   state: AgentSessionRuntimeState<TTurn, TPendingTurn>,
   event: AgentSessionRuntimeStateEvent<TTurn, TPendingTurn>
 ): AgentSessionRuntimeTransition<TTurn, TPendingTurn> {
@@ -438,8 +460,7 @@ function reduce<TTurn, TPendingTurn>(
           effects: []
         }
       }
-      const held = terminal.status === 'success' && current.pendingResultToolCallIds?.length !== 0
-      const settle = current.delivery.kind === 'open' && !held
+      const settle = current.delivery.kind === 'open' && !isHeldForBackgroundResults(current, terminal)
       return {
         state: replaceReply(state, {
           ...current,
@@ -460,7 +481,7 @@ function reduce<TTurn, TPendingTurn>(
     case 'flush-transition': {
       const current = getAgentSessionRuntimeReply(state, event.turn)
       if (current?.delivery.kind !== 'open') return { state, effects: [] }
-      const held = current.terminal?.status === 'success' && current.pendingResultToolCallIds?.length !== 0
+      const held = isHeldForBackgroundResults(current)
       const terminal =
         !held && current.terminal
           ? current.deliveryFailure
@@ -535,7 +556,8 @@ function reduce<TTurn, TPendingTurn>(
             occupancy: {
               ...connection.occupancy,
               background: {
-                responder: connection.occupancy.background?.responder ?? event.responder ?? 'headless'
+                responder: connection.occupancy.background?.responder ?? event.responder ?? 'headless',
+                awaitsReply: event.awaitsReply ?? true
               }
             }
           }
@@ -742,13 +764,12 @@ export function willAgentSessionRuntimeContinue<TTurn, TPendingTurn>(
   )
 }
 
-export function isAgentSessionRuntimeAwaitingBackground<TTurn, TPendingTurn>(
+export function isAgentSessionRuntimeAwaitingBackground<TTurn extends AgentSessionRuntimeTurn, TPendingTurn>(
   state: AgentSessionRuntimeState<TTurn, TPendingTurn>
 ): boolean {
   return (
     (state.execution.kind === 'turn' || state.execution.kind === 'autonomous-turn') &&
     ['open', 'attaching', 'unopened'].includes(state.execution.reply.delivery.kind) &&
-    state.execution.reply.terminal?.status === 'success' &&
-    state.execution.reply.pendingResultToolCallIds?.length !== 0
+    isHeldForBackgroundResults(state.execution.reply)
   )
 }
