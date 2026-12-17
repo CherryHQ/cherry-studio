@@ -2049,3 +2049,163 @@ it('isolates schema validation failures in ordered interceptors without tearing 
     errorSpy.mockRestore()
   }
 })
+
+it('settles an active synthetic post-settle turn on releaseObserver, ignores later post-settle output, and preserves real native turns', async () => {
+  const nativeTurns: Array<{ state: string; id: string }> = []
+  const makeUpdates = () => {
+    const stubSession = {
+      id: 'synth-session',
+      prompt: async () => {
+        throw new Error('unused')
+      },
+      cancel: async () => {},
+      cancelSession: async () => {},
+      close: undefined,
+      setMode: async () => ({}),
+      setConfigOption: async () => ({ configOptions: [] }),
+      legacyModels: undefined,
+      bindHarness: () => ({
+        postSettleContinuation: { usageQuietMs: 40, idleQuietMs: 120 }
+      })
+    }
+    const controls = new AcpSessionControls()
+    controls.initialize({}, undefined)
+    const updates = bindDesktopUpdates(
+      stubSession,
+      controls,
+      {
+        opened() {},
+        nativeTurn(event) {
+          nativeTurns.push({ state: event.state, id: event.id })
+          return true
+        },
+        content() {},
+        tool() {},
+        plan() {},
+        title() {},
+        notice() {},
+        usage() {},
+        commands() {},
+        options() {},
+        compaction() {}
+      },
+      () => false
+    )
+    updates.ready()
+    return updates
+  }
+
+  // Synthetic post-settle turn must resolve its work promise and clear busy when the observer is released.
+  const synthetic = makeUpdates()
+  synthetic.receive({ sessionUpdate: 'tool_call', toolCallId: 'bg-1', title: 'Watch', status: 'in_progress' })
+  expect(synthetic.busy).toBe(true)
+  expect(synthetic.isSyntheticNativeTurn).toBe(true)
+  const syntheticWork = synthetic.work
+  expect(syntheticWork).toBeDefined()
+
+  synthetic.releaseObserver()
+  expect(synthetic.busy).toBe(false)
+  expect(synthetic.isSyntheticNativeTurn).toBe(false)
+  expect(synthetic.work).toBeUndefined()
+  await expect(
+    Promise.race([
+      syntheticWork!.then(() => 'resolved'),
+      new Promise<string>((resolve) => setTimeout(() => resolve('hung'), 100))
+    ])
+  ).resolves.toBe('resolved')
+  // No finished callback should fire on the released observer.
+  expect(nativeTurns).toEqual([{ state: 'started', id: 'post-settle:synth-session:1' }])
+
+  // Late post-settle updates arriving after releaseObserver must not open an observer-less synthetic turn.
+  synthetic.receive({ sessionUpdate: 'tool_call', toolCallId: 'bg-2', title: 'Late', status: 'in_progress' })
+  expect(synthetic.busy).toBe(false)
+  expect(synthetic.isSyntheticNativeTurn).toBe(false)
+  expect(synthetic.work).toBeUndefined()
+
+  // Real agent-owned native turns must still remain tracked until the remote finished event arrives.
+  const remote = makeUpdates()
+  remote.acceptNativeTurn({ state: 'started', sessionId: 'synth-session', id: 'remote-1' })
+  expect(remote.busy).toBe(true)
+  expect(remote.isSyntheticNativeTurn).toBe(false)
+  const remoteWork = remote.work
+  expect(remoteWork).toBeDefined()
+
+  remote.releaseObserver()
+  expect(remote.busy).toBe(true)
+  expect(remote.work).toBe(remoteWork)
+  remote.acceptNativeTurn({ state: 'finished', sessionId: 'synth-session', id: 'remote-1' })
+  expect(remote.busy).toBe(false)
+  expect(remote.work).toBeUndefined()
+  await expect(remoteWork).resolves.toBeUndefined()
+})
+
+it('does not stall client.shutdown() after session.release() during an active synthetic post-settle continuation', async () => {
+  const stdin = new PassThrough()
+  const stdout = new PassThrough()
+  const emit = (frame: object) => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...frame }) + '\n')
+  const notify = (update: object) => emit({ method: 'session/update', params: { sessionId: 'session', update } })
+  const reported: unknown[] = []
+
+  stdin.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().trim().split('\n')) {
+      if (!line) continue
+      const msg = JSON.parse(line) as { id?: number | string; method?: string }
+      if (msg.method === 'initialize' && msg.id != null) {
+        emit({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+      } else if (msg.method === 'session/new' && msg.id != null) {
+        emit({ id: msg.id, result: { sessionId: 'session' } })
+      }
+    }
+  })
+
+  const nativeTurns: Array<{ state: string }> = []
+  const client = connectAcpStdio(stdin, stdout, {
+    clientInfo: { name: 'fixture', version: '0.0.0' },
+    backendId: runtimeId<'backend'>('fixture'),
+    closeAndJoin: async () => {
+      stdin.destroy()
+      stdout.destroy()
+    },
+    report: (error) => {
+      reported.push(error)
+    },
+    callbacks: {},
+    events: {
+      opened() {},
+      nativeTurn(event) {
+        nativeTurns.push({ state: event.state })
+        return true
+      },
+      content() {},
+      tool() {},
+      plan() {},
+      title() {},
+      notice() {},
+      usage() {},
+      commands() {},
+      options() {},
+      compaction() {}
+    },
+    harness: {
+      bind: () => ({
+        postSettleContinuation: { usageQuietMs: 40, idleQuietMs: 120 }
+      })
+    }
+  })
+
+  const session = await (await client.initialize()).create({ cwd: '/fixture', mcpServers: [] }, async () => {})
+  notify({ sessionUpdate: 'tool_call', toolCallId: 'bg-open', title: 'Background work', status: 'in_progress' })
+  await vi.waitFor(() => expect(nativeTurns).toEqual([{ state: 'started' }]))
+
+  await session.release()
+  expect(nativeTurns).toEqual([{ state: 'started' }])
+
+  const shutdownResult = await Promise.race([
+    client.shutdown(),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('shutdown stalled on orphaned synthetic native turn')), 1500)
+    )
+  ])
+  expect(shutdownResult).toBeUndefined()
+  expect(reported).toEqual([])
+})

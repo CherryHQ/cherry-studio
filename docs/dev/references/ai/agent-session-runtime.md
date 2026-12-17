@@ -11,6 +11,8 @@ sources:
   - src/main/data/services/AgentSessionService.ts
   - src/main/data/db/schemas/agentSession.ts
   - src/main/ai/agents/runAgentTask.ts
+  - src/main/ai/agents/taskRunSession.ts
+  - src/main/ai/agents/taskRunResult.ts
   - src/main/ai/agents/heartbeatSchedule.ts
   - src/shared/ai/agentHeartbeat.ts
   - src/main/ai/runtime/types.ts
@@ -107,7 +109,7 @@ and history opening do not generate host predictions; a resident result can be r
 |---|---|
 | `AgentChatContextProvider` | Validates the agent session, persists the user row (plus a pending assistant row on a fresh turn), and either starts a turn or enqueues a follow-up through the runtime. |
 | `AgentSessionDeliveryService` | Owns durable cross-Session delivery admission, FIFO scheduling, recovery, finalization, and delivery quiescing. |
-| `AgentLifecycleService` | Coordinates archive, restore, purge, workspace deletion, and Agent-side backup quiescing; see [Agent Lifecycle](./agent-lifecycle.md). |
+| `AgentLifecycleService` | Coordinates archive, restore, purge, default-workspace changes, workspace deletion, and Agent-side backup quiescing; see [Agent Lifecycle](./agent-lifecycle.md). |
 | `AgentSessionRuntimeService` | Owns the selected runtime entry and any other Pi Durable roots recovering in the same session. Each entry owns its connection, event consumer, turns, input contexts, persistence and idle timeout. |
 | `AgentSessionRuntimeDriver` | Connects to one concrete agent implementation and exposes `send`, serialized `reconcile`, optional native input and slash-command operations, `close`, and an event stream. |
 | `AiStreamManager` | Keeps the normal topic stream contract: start a turn, attach a follow-up subscriber to a live turn, pause the current runtime turn, and start the next runtime turn. |
@@ -116,6 +118,12 @@ and history opening do not generate host predictions; a resident result can be r
 | Runtime drivers | Map typed native facts into product events, bind product/native identities, and own one access/projection resource record per child. |
 | Usage capture | Each driver exposes provider-invocation capture according to its transport. Pi uses native providers through the internal gateway and one gateway-owned billing path; native totals serve context/UI statistics only. Gateway-backed calls use AiService middleware. |
 | Runtime timing | `AiStreamManager` owns the message clock. Drivers contribute provider/tool timing when their SDK exposes it; approval waits are captured independently from approval request to decision/abort. |
+
+## Conversation terminals
+
+Pi and Pi Durable shell tools share `TerminalService` with the Agent terminal pane. Native Bash/PowerShell calls remain fresh pipe processes; persistent terminals use separate `terminal_*` tools. Agent Stop stops turn-owned pipe work. Explicit background tasks, yielded persistent programs and user-controlled terminals survive runtime release while the app and conversation remain alive. Opening or closing a terminal view changes no process ownership.
+
+Live terminal resources, uncertain cleanup and admitted launch preparation block workspace changes; an unchanged workspace remains allowed. UI-created terminals materialize deferred system workspaces before launch and recheck workspace identity afterward. Conversation archive/deletion closes terminal admission and managed process scopes. Workspace conversion waits for confirmed cleanup. Restore permits new terminal creation without restarting old executions. See the [terminal owner](../../../../src/main/services/terminal/README.md) for protocol and limits.
 
 ## Context usage
 
@@ -149,12 +157,63 @@ use the heartbeat toggle off/on to reset that pause explicitly.
 
 ## Background sessions and conversation navigation
 
-`agent_session.type` distinguishes `conversation` from `background`. Heartbeat
-runs create background sessions, including replacements after failed admission;
-owned child archives also use this classification and an `ownerSessionId` pointing
-to the root product session. Ordinary scheduled tasks retain their conversation
-behavior. The type is internal
+`agent_session.type` distinguishes `conversation` from `background`. Every
+scheduled run, heartbeat or task, runs in a new background session owned by its
+task (`taskId`); owned child archives also use this classification and an
+`ownerSessionId` pointing to the root product session. The type is internal
 to Main and is not a renderer-controlled visibility flag.
+
+## Scheduled task runs
+
+`taskRunSession.ts` opens each run's session. A new-session task starts from empty
+context in the task's workspace. An existing-session task (`reuseSession`) forks its
+bound conversation, the task's `isTaskReuseTarget` session, at the newest successful
+reply with a fork checkpoint. The fork is a background session of the task that
+references the bound conversation's workspace and environment instead of copying
+them. When the runtime has no desktop fork, the conversation has no forkable reply,
+or fork preparation fails, the run starts from empty context in the same workspace.
+Its audit row records `contextSource: 'fresh'` with the reason; a forked run
+records `fork`, and other runs record no context source. A lost bound
+conversation is replaced and bound as before.
+
+A run of a task does not start while another run of that task is running: the start
+write in `agent_task_run` marks it `coalesced` instead, in the same transaction
+that checks for a running record whose job still runs. The job output stays
+`skipped` with reason code `run-in-progress` for older readers.
+
+A run ends with a JSON result, `{summary, report}` (`taskRunResult.ts`). The summary
+is one sentence for the user and is stored in the audit row; the report is text for
+the Agent in the receiving conversation, or null. A run session's runtime enforces
+the schema: Claude Code through `outputFormat`, Codex through `outputSchema` on
+prompt turns, and Pi Durable through a root-only `onYield` hook that asks once more.
+A final reply that is still not a valid result keeps its text as the report and
+stores no summary.
+
+A completed run with a report delivers it as a [cross-session delivery](#cross-session-delivery)
+from the run session, with `replyPolicy: 'none'`, a `scheduledRun` envelope
+discriminator naming the task, the run and the fire time, and a structured
+`data-scheduled-run-report` part carrying the report text and run snapshot.
+Acceptance is idempotent per `runId` while the delivery row persists, so crash
+replay before job finalization returns the existing delivery without creating
+a second report or conversation. An existing-session run delivers to its bound
+conversation. A new-session run creates one ordinary conversation of the Agent,
+named after the task and the fire time, that references the run session's
+workspace and environment; the delivery is its first message. A null report or an
+empty final reply delivers nothing, and so does every run that did not complete.
+The receiving Agent relays the report in one turn. The renderer shows the delivery
+as a default-collapsed one-line marker linked to the run record that users can
+click to expand and inspect the raw report; global search and message exports leave
+reports out.
+
+The run's audit row links the delivery in the transaction that accepts it
+(`report: 'pending'`), settles with the relay turn (`relayed` when the turn succeeds
+or is stopped or interrupted, because the report already reached the conversation,
+and `relay-failed` when the turn fails, when the relay failed admission, or when the
+conversation or its Agent is deleted before the relay), and publishes run read-model
+invalidation when acceptance or settlement commits. A report whose delivery is not
+accepted is `undelivered` and stays only in the run session. Channels
+the task subscribes for its Agent receive the relay reply; the run's own stream
+reaches no channel. A run failure still sends the `[Task failed]` notice.
 
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
 `all-conversations` scope. Desktop DataApi chooses ordinary discovery; remote
@@ -582,6 +641,16 @@ reply policy, optional display snapshots, result provenance, outcome, error, and
 timestamp live in the Main-authored `delivery` JSON. Names are display-only snapshots and never
 participate in routing or authorization.
 
+Cross-session delivery accepts constrained `DeliveryPayload` inputs (plain `text`,
+`file`, or structured `data-scheduled-run-report` parts) while keeping envelope
+routing, role, and lifecycle columns main-authored. A scheduled task run's report
+carries `scheduledRun` (`taskId`, `taskName`, `runId`, `firedAt`) in the envelope
+and persists a `data-scheduled-run-report` part in `data.parts`. Main extracts its
+report text into the runtime prompt for the receiver while global search FTS and
+message exports naturally exclude non-`text` data parts, and the renderer keeps
+the raw report collapsed behind a clickable marker even after a fork strips
+live `delivery` metadata.
+
 Completion requests also retain a Main-private `deliveryReplyAnchor` in message
 data. Results and failure replies append to that sending branch's tip even if the
 caller later selects another branch. Public message reads omit this routing field.
@@ -741,12 +810,15 @@ execution is not exactly-once. There is no automatic replay after an ambiguous i
 there is no finite result-latency bound while the caller is blocked on interaction, and caller-side
 resubmission without a future idempotency key may create a distinct request.
 
-The Claude Code adapter prepends a versioned delivery envelope to the current SDK user input. Stable
+The Claude Code, Pi Durable and local runtime adapters (Codex, ACP and Cursor) prepend a versioned
+delivery envelope to the current user input. Stable
 delivery/content markers carry an unpredictable per-materialization boundary and an explicit notice
 that only the metadata is host-authored while the body is untrusted. Literal `system-reminder` tags
 are defanged without otherwise rewriting model-authored Unicode content. The envelope is
 informational context, not authority: database metadata remains the source of truth, and the random
-boundary prevents model text that imitates an envelope from changing trusted routing fields.
+boundary prevents model text that imitates an envelope from changing trusted routing fields. A
+scheduled run report adds a host-authored line telling the receiver that the raw
+report stays collapsed by default and asking it to tell the user what it means.
 
 ## Starting the next runtime turn
 
@@ -902,6 +974,12 @@ from `ClaudeCodeWarmQueryManager.consume(...)` to that owner with its captured
 credentials and process-exit barrier; otherwise the package starts it.
 The desktop reserves or restores a Claude backend/context before dispatch.
 It consumes paired native/common observations without a second Query iterator.
+Cold and warm launches deliver inline settings through the initialization request.
+Startup failures retain their SDK reason codes and cannot replace the resume target.
+The desktop logs warning tags, plugin problems and `session_writes_lost` separately
+from turn results. A late write failure can leave native history incomplete while
+the received answer remains available. An unchecked Auto action preserves the
+answer and reports the failed permission check separately.
 
 Cherry-managed models always use the internal gateway, including Anthropic
 models and same-provider background model slots. The subprocess receives only
@@ -1263,7 +1341,7 @@ For open Agents, Pi Durable renders the Pi SDK's global and workspace-ancestor c
 model request, so changes and removals replace the previously shown project instructions.
 
 `DurableBackend` installs two desktop prompt extensions per root namespace: `cherry.desktop` (full root
-sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, and `cwd`) and
+sections: `agent_identity`, `project_context`, `skills`, `mcp_instructions`, `cwd`, and `plugin_context`) and
 `cherry.desktop-child` (workspace-scoped sections only: `project_context` for open Agents and `cwd`).
 When `configureChild` configures a non-forked (`fork: false`) subagent, it uses `childAgentConfig` by
 default — selecting `cherry.desktop-child`, clearing `instructions` (`null`), and keeping coding,
@@ -1595,7 +1673,7 @@ observation and releases access last.
 the root as a straggler, and a later drain can retry. Retained root delivery failures and unsuccessful
 session closes also report the session as a straggler. The write-quiesce barrier operates independently
 of the BaseService lifecycle pause and leaves service state untouched.
-The repository's Claude Agent SDK 0.3.311 patch forwards the existing host-only native idle event
+The repository's Claude Agent SDK patch forwards the existing host-only native idle event
 after background work. The adapter needs that authoritative fact to release background occupancy;
 missing idle evidence remains a straggler instead of allowing backup. The patch changes only the
 JavaScript iterator filter, preserving SDK state bookkeeping and the CLI executable.

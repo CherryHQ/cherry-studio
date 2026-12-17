@@ -609,6 +609,7 @@ function AgentEditDialogContent({
                   ariaLabel={t('library.config.dialogs.create.avatar_aria')}
                   portalContainer={dialogContentElement}
                   size="lg"
+                  eyeTrackMouse
                 />
               ) : null
             }

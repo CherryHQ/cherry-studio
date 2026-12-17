@@ -747,3 +747,15 @@ export type McpResourceSavedBlob = z.infer<typeof mcpResourceSavedBlobSchema>
 export type McpResourceListOutput = z.infer<typeof mcpResourceListOutputSchema>
 export type McpResourceReadOutput = z.infer<typeof mcpResourceReadOutputSchema>
 export type McpResourceReadResult = z.infer<typeof mcpResourceReadResultSchema>
+
+// ── mcp_task_* ──────────────────────────────────────────────────
+
+export const MCP_TASK_LIST_TOOL_NAME = 'mcp_task_list'
+export const MCP_TASK_STATUS_TOOL_NAME = 'mcp_task_status'
+export const MCP_TASK_CANCEL_TOOL_NAME = 'mcp_task_cancel'
+
+// ── mcp_events_* ────────────────────────────────────────────────
+
+export const MCP_EVENTS_LIST_TOOL_NAME = 'mcp_events_list'
+export const MCP_EVENTS_WATCH_TOOL_NAME = 'mcp_events_watch'
+export const MCP_EVENTS_UNWATCH_TOOL_NAME = 'mcp_events_unwatch'

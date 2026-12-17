@@ -121,6 +121,29 @@ describe('showNativePopupMenu', () => {
     await expect(result).resolves.toEqual({ type: 'custom', id: 'tool:web-search' })
   })
 
+  it('preserves the disabled reason on native submenu entries', async () => {
+    const result = showNativePopupMenu(
+      windowMock,
+      {
+        location: 'topic.context',
+        items: [
+          {
+            type: 'submenu',
+            label: 'Share',
+            enabled: false,
+            disabledReason: 'Unavailable',
+            children: [{ type: 'custom', id: 'copy', label: 'Copy' }]
+          }
+        ]
+      },
+      undefined,
+      neverExecute
+    )
+    expect(latestTemplate()[0]).toMatchObject({ enabled: false, toolTip: 'Unavailable' })
+    popupMock.mock.calls.at(-1)?.[0].callback()
+    await expect(result).resolves.toBeUndefined()
+  })
+
   it('returns custom submenu item clicks to the caller', async () => {
     const result = showNativePopupMenu(
       windowMock,

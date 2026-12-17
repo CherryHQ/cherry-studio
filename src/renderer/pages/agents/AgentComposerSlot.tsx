@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react'
+import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useRightPanelPresentationMaximized } from '@renderer/components/chat/panes/Shell'
@@ -47,6 +47,8 @@ interface AgentComposerSlotProps {
   resendEditedMessage: AgentChatRuntimeState['sendMessage']
   steerWhileBusy?: boolean
   providerQuotaExhausted?: boolean
+  aboveControls?: ReactNode
+  belowControls?: ReactNode
 }
 
 function AgentComposerSlot({
@@ -73,7 +75,9 @@ function AgentComposerSlot({
   cancelEditing,
   resendEditedMessage,
   steerWhileBusy,
-  providerQuotaExhausted
+  providerQuotaExhausted,
+  aboveControls,
+  belowControls
 }: AgentComposerSlotProps) {
   const binary = useClaudeCodeBinary(activeAgent?.type === 'claude-code')
   const compactWhenSingleLine = useRightPanelPresentationMaximized()
@@ -187,6 +191,8 @@ function AgentComposerSlot({
         onEditQueuedFollowup={editing ? undefined : startQueuedEdit}
         steerWhileBusy={steerWhileBusy}
         providerQuotaExhausted={!isEditing && providerQuotaExhausted}
+        aboveControls={isEditing ? undefined : aboveControls}
+        belowControls={isEditing ? undefined : belowControls}
       />
     ) : (
       <MissingAgentHomeComposer onAgentChange={onAgentChange} agentChanging={agentChanging} />

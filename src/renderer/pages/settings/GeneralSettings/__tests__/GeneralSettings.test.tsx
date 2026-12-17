@@ -863,6 +863,8 @@ describe('GeneralSettings', () => {
     fireEvent.pointerDown(proxyModeTrigger)
     fireEvent.click(proxyModeTrigger)
     fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
+    // Radix restores focus asynchronously after the menu closes.
+    await waitFor(() => expect(proxyModeTrigger).toHaveFocus())
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

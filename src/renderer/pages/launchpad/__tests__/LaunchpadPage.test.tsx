@@ -6,6 +6,9 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -16,7 +19,7 @@ import type { SiteMiniApp } from '@shared/data/types/miniApp'
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
-  openSettingsTab: vi.fn(),
+  openWorkspace: vi.fn(),
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
   reorderMiniAppsByStatus: vi.fn(() => Promise.resolve()),
@@ -57,23 +60,27 @@ vi.mock('@renderer/components/icons/SvgIcon', () => ({
   OpenClawSidebarIcon: (props: React.ComponentProps<'svg'>) => <svg aria-hidden="true" {...props} />
 }))
 
+vi.mock('@renderer/components/app/sidebarShortcuts', () => ({
+  useSidebarActivationGateway: () => ({ openWorkspace: mocks.openWorkspace })
+}))
+
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems
+    contributions
   }: {
     children: ReactNode
-    extraItems?: Array<{ type: string; id: string; label: string; enabled?: boolean; onSelect?: () => void }>
+    contributions?: Array<{ type: string; id: string; label: string; enabled?: boolean; run?: () => void }>
   }) => (
     <div>
       {children}
-      {extraItems?.map((item) =>
-        item.type === 'item' ? (
+      {contributions?.map((item) =>
+        item.type === 'command' ? (
           <button
             data-testid={`menu-${item.id}`}
             disabled={item.enabled === false}
             key={item.id}
-            onClick={item.onSelect}
+            onClick={item.run}
             type="button">
             {item.label}
           </button>
@@ -119,8 +126,6 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   })
 }))
 
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
-
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     error: mocks.toastError
@@ -140,10 +145,10 @@ vi.mock('react-i18next', () => ({
           'title.chat': 'Chat',
           'title.work': 'Agent',
           'title.paintings': 'Paintings',
-          'title.marketplace': 'Marketplace',
+          'extensions.title': 'Extensions',
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
-          'code.title': 'Code',
+          'code.title': 'Agents',
           'launchpad.api_gateway': 'Unified Gateway',
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
@@ -212,6 +217,26 @@ describe('LaunchpadPage', () => {
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
   })
 
+  it('opens a Launchpad app in a new tab without navigating away from Launchpad', async () => {
+    const user = userEvent.setup()
+    render(<LaunchpadPage />)
+
+    await user.click(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway'))
+    expect(mocks.openWorkspace).toHaveBeenCalledWith({ url: '/app/api-gateway', title: 'Unified Gateway' }, 'new-tab')
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
+  it('disables new tabs but still allows new windows in a detached Launchpad', () => {
+    render(
+      <WindowFrameContext value={{ mode: 'window' }}>
+        <LaunchpadPage />
+      </WindowFrameContext>
+    )
+
+    expect(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway')).toBeDisabled()
+    expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
+  })
+
   it('opens the usage page from its launchpad tile', async () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Usage' }))
@@ -220,7 +245,7 @@ describe('LaunchpadPage', () => {
 
   it('opens the marketplace from its launchpad tile', async () => {
     render(<LaunchpadPage />)
-    await userEvent.click(screen.getByRole('button', { name: 'Marketplace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Extensions' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace' })
   })
 
@@ -245,7 +270,7 @@ describe('LaunchpadPage', () => {
           'Mini Apps',
           'Knowledge',
           'Files',
-          'Code',
+          'Agents',
           'Notes',
           'OpenClaw'
         ].includes(label ?? '')
@@ -278,14 +303,13 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).not.toHaveBeenCalled()
   })
 
-  it('opens Agent Services settings from CodeMate without replacing the launchpad tab', async () => {
+  it('opens the standalone Agent Services page in the current launchpad tab', async () => {
     const user = userEvent.setup()
     render(<LaunchpadPage />)
 
-    await user.click(screen.getByRole('button', { name: 'Code' }))
+    await user.click(screen.getByRole('button', { name: 'Agents' }))
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/local-agents')
-    expect(mocks.navigate).not.toHaveBeenCalled()
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: '/app/local-agents' })
   })
 
   it.each([
@@ -535,5 +559,84 @@ describe('LaunchpadPage', () => {
     await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.knowledge'))
 
     expect(mocks.setSidebarFavorites).toHaveBeenCalledWith([])
+  })
+
+  it('renders enabled plugin Launchpad pages with svgIcon tiles, navigates on click, pins to sidebar, and updates on disable', async () => {
+    const user = userEvent.setup()
+    const FallbackComponentIcon = () => <svg data-testid="plugin-component-tile-icon" />
+    const PageBody = () => null
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.launchpad',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'board',
+            titleKey: 'page.board',
+            svgIcon: '<svg viewBox="0 0 16 16"><rect width="16" height="16"/></svg>',
+            order: 10,
+            component: PageBody
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'fallback',
+            titleKey: 'page.fallback',
+            icon: FallbackComponentIcon,
+            order: 20,
+            component: PageBody
+          })
+        }
+      })
+    )
+
+    try {
+      const { rerender } = render(<LaunchpadPage />)
+
+      const sectionHeading = screen.getByRole('button', { name: 'settings.plugins.title' })
+      expect(sectionHeading).toBeInTheDocument()
+
+      const boardButton = screen.getByRole('button', { name: 'page.board' })
+      const boardImg = boardButton.querySelector('img')
+      expect(boardImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/svg\+xml;charset=utf-8,/))
+      expect(screen.getByTestId('plugin-component-tile-icon')).toBeInTheDocument()
+
+      await user.click(boardButton)
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/plugins/fixture.launchpad/board' })
+
+      await user.click(sectionHeading)
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+
+      await user.click(screen.getByTestId('menu-launchpad.pin-to-sidebar.plugin.fixture.launchpad.board'))
+      const expectedTarget = {
+        kind: 'resource' as const,
+        locator: { providerId: 'core.plugin-page', resourceId: 'fixture.launchpad/board' }
+      }
+      expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith([
+        appFavorite('assistants'),
+        {
+          type: 'shortcut',
+          id: createSidebarShortcutId(expectedTarget),
+          target: expectedTarget,
+          fallbackLabel: 'page.board'
+        }
+      ])
+
+      mocks.sidebarFavorites = [
+        {
+          type: 'shortcut',
+          id: createSidebarShortcutId(expectedTarget),
+          target: expectedTarget
+        }
+      ]
+      rerender(<LaunchpadPage />)
+      await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.plugin.fixture.launchpad.board'))
+      expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith([])
+
+      act(() => {
+        uiPluginRegistry.disablePlugin('fixture.launchpad')
+      })
+      expect(screen.queryByRole('button', { name: 'page.board' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'settings.plugins.title' })).not.toBeInTheDocument()
+    } finally {
+      registration.dispose()
+    }
   })
 })

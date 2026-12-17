@@ -65,6 +65,11 @@ export async function resolveCompressionModel(
     return null
   }
 
+  if (model.supportsChat === false) {
+    logger.warn('compression model does not support chat', { providerId, modelId })
+    return null
+  }
+
   try {
     const { sdkConfig } = await resolveSdkConfig(provider, model, resolveEffectiveEndpoint(provider, model))
     // App provider extensions are registered beyond the executor's built-in type union.

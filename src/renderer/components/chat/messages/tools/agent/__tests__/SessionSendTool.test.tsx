@@ -17,11 +17,11 @@ vi.mock('react-i18next', () => ({
 import { SessionSendTool } from '../SessionSendTool'
 
 function Harness(props: Parameters<typeof SessionSendTool>[0]) {
-  const item = SessionSendTool(props)
+  const presentation = SessionSendTool(props)
   return (
     <>
-      {item.label}
-      {item.children}
+      {presentation.header}
+      {presentation.renderBody?.()}
     </>
   )
 }

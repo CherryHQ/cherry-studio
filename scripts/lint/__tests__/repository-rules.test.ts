@@ -123,3 +123,26 @@ it('enforces shadcn/no-restyle vertical alignment guardrails on Checkbox, RadioG
   expect(good.status).toBe(0)
   expect(good.diagnostics).toEqual([])
 })
+
+it('rejects direct agentWorkspaceService.findOrCreateByPath calls outside AgentWorkspaceStorageService', () => {
+  const forbiddenFile = 'src/main/services/probe/directWorkspace.ts'
+  const allowedFile = 'src/main/ai/agents/AgentWorkspaceStorageService.ts'
+  const callSource =
+    'declare const agentWorkspaceService: { findOrCreateByPathTx(tx: unknown, p: string): void }; export function f(tx: unknown) { agentWorkspaceService.findOrCreateByPathTx(tx, "/tmp/x") }'
+
+  const bad = lintSources({ [forbiddenFile]: callSource }, { denyWarnings: true })
+  expect(bad.status).toBe(1)
+  expect(bad.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        filename: forbiddenFile,
+        code: 'syntax(no-direct-workspace-registration)',
+        severity: 'error'
+      })
+    ])
+  )
+
+  const good = lintSources({ [allowedFile]: callSource }, { denyWarnings: true })
+  expect(good.status).toBe(0)
+  expect(good.diagnostics).toEqual([])
+})

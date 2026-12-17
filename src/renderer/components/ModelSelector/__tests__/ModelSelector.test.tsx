@@ -996,6 +996,105 @@ describe('ModelSelector', () => {
     ).toBeInTheDocument()
   })
 
+  describe('provider rail and keyboard selection', () => {
+    function renderSelector(selectedId: 'aimock::alpha' | 'aimock::beta' = 'aimock::alpha') {
+      const user = userEvent.setup()
+      const onSelect = vi.fn()
+      const aimock = { ...provider, id: 'aimock', name: 'Aimock' }
+      const local = { ...provider, id: 'local', name: 'Local' }
+      const ids: UniqueModelId[] =
+        selectedId === 'aimock::beta'
+          ? ['aimock::alpha', 'aimock::beta', 'local::mcv-list-34']
+          : ['aimock::alpha', 'local::mcv-list-34', 'local::mcv-list-340']
+      const items = ids.map((id) => {
+        const owner = id.startsWith('aimock::') ? aimock : local
+        return makeModelItem(id, { provider: owner, model: { ...makeModel(id), providerId: owner.id } })
+      })
+      const selectableModelsById = new Map(items.map(({ modelId, model }) => [modelId, model]))
+      const sortedProviders = [aimock, local]
+      mocks.useModelSelectorData.mockImplementation(({ searchText }) => {
+        const modelItems = items.filter((item) => item.model.name.includes(searchText))
+        const listItems = sortedProviders.flatMap<FlatListItem>((provider) => {
+          const rows = modelItems.filter((item) => item.provider.id === provider.id)
+          return rows.length
+            ? [{ key: `provider-${provider.id}`, type: 'group', groupKind: 'provider', provider }, ...rows]
+            : []
+        })
+        return makeData({
+          listItems,
+          modelItems,
+          selectableModelsById,
+          sortedProviders,
+          resolvedSelectedModelIds: [selectedId],
+          visibleSelectedModelIdSet: new Set([selectedId])
+        })
+      })
+      render(
+        <ModelSelector
+          open
+          multiple={false}
+          value={selectableModelsById.get(selectedId)}
+          onSelect={onSelect}
+          trigger={<button type="button">open</button>}
+        />
+      )
+      return { user, onSelect, search: screen.getByRole('textbox', { name: 'models.search.placeholder' }) }
+    }
+
+    it.each([
+      { path: 'after re-clicking the active provider', reselect: true },
+      { path: 'when searching directly', reselect: false }
+    ])('selects the first search result with one Enter $path', async ({ reselect }) => {
+      const { user, search, onSelect } = renderSelector()
+      if (reselect) {
+        const active = screen.getByTestId('model-selector-group-provider-aimock')
+        expect(active).toHaveAttribute('aria-pressed', 'true')
+        await user.click(active)
+      } else {
+        await user.click(search)
+      }
+      expect(search).toHaveFocus()
+      await user.paste('mcv-list-34')
+      const first = await screen.findByRole('option', { name: /mcv-list-34$/ })
+      expect(screen.getByRole('option', { name: /mcv-list-340$/ })).toBeInTheDocument()
+      expect.soft(search).toHaveAttribute('aria-activedescendant', first.id)
+      await user.keyboard('{Enter}')
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'local::mcv-list-34' }))
+    })
+
+    it('focuses and selects the first row when returning to a provider with its second row selected', async () => {
+      const { user, search, onSelect } = renderSelector('aimock::beta')
+      await user.click(screen.getByTestId('model-selector-group-provider-local'))
+      expect(search).toHaveFocus()
+      mocks.scrollToIndex.mockClear()
+      await user.click(screen.getByTestId('model-selector-group-provider-aimock'))
+      expect(search).toHaveFocus()
+      expect(mocks.scrollToIndex).toHaveBeenCalledWith(0, { align: 'start' })
+      expect(search).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: /alpha$/ }).id)
+      await user.keyboard('{Enter}')
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'aimock::alpha' }))
+    })
+
+    it('selects the refined result after clicking the sole matching provider', async () => {
+      const { user, search, onSelect } = renderSelector()
+      await user.click(search)
+      await user.paste('mcv-list-34')
+      const first = await screen.findByRole('option', { name: /mcv-list-34$/ })
+      expect(screen.getByRole('option', { name: /mcv-list-340$/ })).toBeInTheDocument()
+      await user.click(screen.getByTestId('model-selector-group-provider-local'))
+      expect(search).toHaveFocus()
+      expect(search).toHaveAttribute('aria-activedescendant', first.id)
+      await user.paste('0')
+      expect(search).toHaveValue('mcv-list-340')
+      expect(first).not.toBeInTheDocument()
+      expect
+        .soft(search)
+        .toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: /mcv-list-340$/ }).id)
+      await user.keyboard('{Enter}')
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'local::mcv-list-340' }))
+    })
+  })
+
   it('returns focus to search input when clicking a group rail button so ArrowDown and Enter commit immediately', async () => {
     const user = userEvent.setup()
     const onSelect = vi.fn()

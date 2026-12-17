@@ -8,6 +8,7 @@ import {
 } from '@cherrystudio/agent-runtime-acp/tools'
 import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
 import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
+import { type CursorToolCall, projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
 import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import {
   CanonicalToolCallSchema,
@@ -144,6 +145,89 @@ function resolveExistingCanonicalTool(part: Record<string, unknown>): CanonicalT
   return parsed.success ? parsed.data : undefined
 }
 
+function buildCursorResult(state: string | undefined, output: unknown): CursorToolCall['result'] | undefined {
+  if (state === 'output-error') {
+    return { status: 'error', error: typeof output === 'string' ? output : JSON.stringify(output ?? 'Error') }
+  }
+  if (state === 'output-available' || output !== undefined) {
+    return { status: 'success', value: (output ?? {}) as never }
+  }
+  return undefined
+}
+
+function inferCursorCanonicalTool(
+  toolName: string,
+  input: unknown,
+  output: unknown,
+  state: string | undefined,
+  explicitCursorTransport: boolean
+): CanonicalToolCall | undefined {
+  if (!isPlainRecord(input)) return undefined
+  const result = buildCursorResult(state, output)
+  const makeCall = (type: CursorToolCall['type']) =>
+    ({ type, args: input, ...(result && { result }) }) as CursorToolCall
+
+  switch (toolName) {
+    case 'UpdateTodos':
+      return Array.isArray(input.todos) &&
+        input.todos.every((item) => isPlainRecord(item) && typeof item.content === 'string')
+        ? projectCursorToolCall(makeCall('updateTodos'))
+        : undefined
+    case 'CreatePlan':
+      return typeof input.plan === 'string' ? projectCursorToolCall(makeCall('createPlan')) : undefined
+    case 'Ls':
+      return typeof input.path === 'string' || explicitCursorTransport
+        ? projectCursorToolCall(makeCall('ls'))
+        : undefined
+    case 'ReadLints':
+      return Array.isArray(input.paths) && input.paths.every((p) => typeof p === 'string')
+        ? projectCursorToolCall(makeCall('readLints'))
+        : undefined
+    case 'SemSearch':
+      return typeof input.query === 'string' ? projectCursorToolCall(makeCall('semSearch')) : undefined
+    case 'Shell':
+      return typeof input.command === 'string' ? projectCursorToolCall(makeCall('shell')) : undefined
+    case 'Delete':
+      return typeof input.path === 'string' || explicitCursorTransport
+        ? projectCursorToolCall(makeCall('delete'))
+        : undefined
+    case 'GenerateImage':
+      return explicitCursorTransport || typeof input.description === 'string' || typeof input.filePath === 'string'
+        ? projectCursorToolCall(makeCall('generateImage'))
+        : undefined
+    case 'RecordScreen':
+      return typeof input.mode === 'string' ? projectCursorToolCall(makeCall('recordScreen')) : undefined
+    case 'ComputerUse':
+      return explicitCursorTransport || typeof input.description === 'string'
+        ? projectCursorToolCall(makeCall('computerUse'))
+        : undefined
+    case 'Write':
+      return explicitCursorTransport || typeof input.fileText === 'string'
+        ? projectCursorToolCall(makeCall('write'))
+        : undefined
+    case 'Glob':
+      return explicitCursorTransport ||
+        typeof input.globPattern === 'string' ||
+        typeof input.targetDirectory === 'string'
+        ? projectCursorToolCall(makeCall('glob'))
+        : undefined
+    case 'Read':
+      return explicitCursorTransport || (typeof input.path === 'string' && !('file_path' in input))
+        ? projectCursorToolCall(makeCall('read'))
+        : undefined
+    case 'Edit':
+      return explicitCursorTransport || (typeof input.path === 'string' && !('file_path' in input))
+        ? projectCursorToolCall(makeCall('edit'))
+        : undefined
+    case 'Grep':
+      return explicitCursorTransport ? projectCursorToolCall(makeCall('grep')) : undefined
+    case 'Task':
+      return explicitCursorTransport ? projectCursorToolCall(makeCall('task')) : undefined
+    default:
+      return undefined
+  }
+}
+
 function inferCanonicalTool(
   toolCallId: string,
   toolName: string,
@@ -170,16 +254,21 @@ function inferCanonicalTool(
     }
   }
 
-  const builtin = projectBuiltinToolCall(toolName, input, output)
-  if (builtin) return builtin
-
   const meta = isPlainRecord(callProviderMetadata) ? callProviderMetadata : undefined
   const cherry = meta && isPlainRecord(meta.cherry) ? meta.cherry : undefined
   const transport = typeof cherry?.transport === 'string' ? cherry.transport : undefined
 
   if (transport === 'pi-agent' || transport === 'dsh-agent' || (meta && 'pi' in meta)) {
-    return projectPiToolCall(toolName, input, output)
+    if (!toolName.startsWith('mcp__')) {
+      const piProjected = projectPiToolCall(toolName, input, output)
+      if (piProjected.kind !== 'generic') return piProjected
+      return projectBuiltinToolCall(toolName, input, output) ?? piProjected
+    }
+    return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
   }
+
+  const builtin = projectBuiltinToolCall(toolName, input, output)
+  if (builtin) return builtin
 
   const codex = projectCodexToolCall(toolCallId, toolName, input, {
     output,
@@ -187,6 +276,9 @@ function inferCanonicalTool(
     complete: state === 'output-available'
   })
   if (codex) return codex
+
+  const cursor = inferCursorCanonicalTool(toolName, input, output, state, transport === 'cursor')
+  if (cursor) return cursor
 
   if (transport === 'claude-agent' || (meta && 'anthropic' in meta) || (meta && 'claude-code' in meta)) {
     return projectClaudeToolCall(toolName, input, output)

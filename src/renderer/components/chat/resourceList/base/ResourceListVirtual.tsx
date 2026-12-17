@@ -1,5 +1,5 @@
 import type { Virtualizer } from '@tanstack/react-virtual'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
+import type { CSSProperties, FocusEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 
 import {
@@ -27,13 +27,7 @@ import {
   useResourceListUiStore,
   useResourceListView
 } from './ResourceListContext'
-import {
-  GroupEmpty,
-  GroupHeader,
-  GroupShowMore,
-  ResourceListGroupHeaderContextMenuOwner,
-  SectionHeader
-} from './ResourceListGroups'
+import { GroupEmpty, GroupHeader, GroupShowMore, SectionHeader } from './ResourceListGroups'
 import { estimateResourceListDefaultRowSize, RESOURCE_LIST_DEFAULT_ROW_LAYOUT } from './resourceListLayout'
 
 const ITEM_ROW_CLASS = `flex w-full items-center py-[2px] ${RESOURCE_LIST_DEFAULT_ROW_LAYOUT.className}`
@@ -323,6 +317,15 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     [actions, getItemId, scrollItemIntoView, virtualItems]
   )
 
+  const handleListboxFocus = useCallback(
+    (event: FocusEvent<HTMLDivElement>) => {
+      if (event.target !== event.currentTarget || !event.currentTarget.matches(':focus-visible')) return
+      const activeId = getActiveItemId()
+      if (activeId) scrollItemIntoView(activeId)
+    },
+    [getActiveItemId, scrollItemIntoView]
+  )
+
   const handleListboxKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLDivElement>) => {
       if (event.defaultPrevented || event.target !== event.currentTarget || event.nativeEvent.isComposing) return
@@ -358,7 +361,7 @@ function useResourceListListboxNavigation<T extends ResourceListItemBase>({
     [actions, getActiveItemId, getCurrentVirtualItemIndex, moveActiveItem, virtualItems.length]
   )
 
-  return { handleListboxKeyDown }
+  return { handleListboxFocus, handleListboxKeyDown }
 }
 
 function useRevealRequestScroll<T extends ResourceListItemBase>(
@@ -469,7 +472,7 @@ export function VirtualItems<T extends ResourceListItemBase>({
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
-  const { handleListboxKeyDown } = useResourceListListboxNavigation({
+  const { handleListboxFocus, handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
@@ -523,38 +526,37 @@ export function VirtualItems<T extends ResourceListItemBase>({
   useRevealRequestScroll(getItemId, groups, revealRequest, virtualListRef)
 
   return (
-    <ResourceListGroupHeaderContextMenuOwner>
-      <GroupedVirtualList
-        ref={virtualListRef}
-        scrollElementRef={setScrollElementRef}
-        role="listbox"
-        groups={groups}
-        className={getListViewportClassName()}
-        // Cancelled 3px side padding keeps row halos inside the viewport and the listbox halo inside the pane.
-        contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
-        scrollerProps={{
-          'aria-label': ariaLabel,
-          onKeyDown: handleListboxKeyDown,
-          tabIndex: 0
-        }}
-        scrollAreaClassName="-mx-[3px] min-h-0 flex-1"
-        // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-        scrollPaddingStart={3}
-        scrollPaddingEnd={3}
-        autoHideScrollbar
-        scrollHideDelay={1200}
-        getItemKey={getVirtualRowKey}
-        itemContainerStyle={itemContainerStyle}
-        onChange={handleVirtualizerChange}
-        overscan={6}
-        estimateGroupHeaderSize={estimateResourceListChromeSize}
-        estimateItemSize={estimateVirtualItemSize}
-        estimateGroupFooterSize={estimateResourceListChromeSize}
-        renderGroupHeader={renderResourceListGroupHeader}
-        renderItem={renderVirtualItem}
-        renderGroupFooter={renderGroupFooter}
-      />
-    </ResourceListGroupHeaderContextMenuOwner>
+    <GroupedVirtualList
+      ref={virtualListRef}
+      scrollElementRef={setScrollElementRef}
+      role="listbox"
+      groups={groups}
+      className={getListViewportClassName()}
+      // Cancelled 3px side padding keeps row halos inside the viewport and the listbox halo inside the pane.
+      contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
+      scrollerProps={{
+        'aria-label': ariaLabel,
+        onFocus: handleListboxFocus,
+        onKeyDown: handleListboxKeyDown,
+        tabIndex: 0
+      }}
+      scrollAreaClassName="-mx-[3px] min-h-0 flex-1"
+      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
+      scrollPaddingStart={3}
+      scrollPaddingEnd={3}
+      autoHideScrollbar
+      scrollHideDelay={1200}
+      getItemKey={getVirtualRowKey}
+      itemContainerStyle={itemContainerStyle}
+      onChange={handleVirtualizerChange}
+      overscan={6}
+      estimateGroupHeaderSize={estimateResourceListChromeSize}
+      estimateItemSize={estimateVirtualItemSize}
+      estimateGroupFooterSize={estimateResourceListChromeSize}
+      renderGroupHeader={renderResourceListGroupHeader}
+      renderItem={renderVirtualItem}
+      renderGroupFooter={renderGroupFooter}
+    />
   )
 }
 
@@ -595,7 +597,7 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   const virtualRows = useMemo(() => buildGroupedVirtualRows(groups, true, true), [groups])
   const virtualListRef = useRef<DynamicVirtualListRef>(null)
   const listboxRef = useRef<HTMLDivElement>(null)
-  const { handleListboxKeyDown } = useResourceListListboxNavigation({
+  const { handleListboxFocus, handleListboxKeyDown } = useResourceListListboxNavigation({
     getItemId,
     groups,
     listboxRef,
@@ -779,46 +781,45 @@ export function VirtualDraggableItems<T extends ResourceListItemBase>({
   useRevealRequestScroll(getItemId, groups, revealRequest, virtualListRef)
 
   return (
-    <ResourceListGroupHeaderContextMenuOwner>
-      <GroupedSortableVirtualList
-        ref={virtualListRef}
-        scrollElementRef={setScrollElementRef}
-        role="listbox"
-        groups={groups}
-        className={getListViewportClassName()}
-        // Cancelled 3px side padding keeps row halos inside the viewport and the listbox halo inside the pane.
-        contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
-        scrollerProps={{
-          'aria-label': ariaLabel,
-          onKeyDown: handleListboxKeyDown,
-          tabIndex: 0
-        }}
-        scrollAreaClassName="-mx-[3px] min-h-0 flex-1"
-        // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
-        scrollPaddingStart={3}
-        scrollPaddingEnd={3}
-        autoHideScrollbar
-        scrollHideDelay={1200}
-        getItemKey={getVirtualRowKey}
-        itemContainerStyle={itemContainerStyle}
-        onChange={handleVirtualizerChange}
-        overscan={6}
-        getGroupId={getGroupId}
-        getGroupBoundaryId={getGroupBoundaryId}
-        getItemId={getVirtualItemId}
-        dragCapabilities={dragCapabilities}
-        estimateGroupHeaderSize={estimateResourceListChromeSize}
-        estimateItemSize={estimateVirtualItemSize}
-        estimateGroupFooterSize={estimateResourceListChromeSize}
-        canDragGroup={canDragGroup}
-        canDragItem={canDragVirtualItem}
-        canDropGroup={canDropGroup}
-        canDropItem={canDropVirtualItem}
-        onDragEnd={handleGroupedDragEnd}
-        renderGroupHeader={renderResourceListGroupHeader}
-        renderItem={renderVirtualItem}
-        renderGroupFooter={renderGroupFooter}
-      />
-    </ResourceListGroupHeaderContextMenuOwner>
+    <GroupedSortableVirtualList
+      ref={virtualListRef}
+      scrollElementRef={setScrollElementRef}
+      role="listbox"
+      groups={groups}
+      className={getListViewportClassName()}
+      // Cancelled 3px side padding keeps row halos inside the viewport and the listbox halo inside the pane.
+      contentProps={{ className: cn('px-[3px] pt-0.5 pb-1.5', className) }}
+      scrollerProps={{
+        'aria-label': ariaLabel,
+        onFocus: handleListboxFocus,
+        onKeyDown: handleListboxKeyDown,
+        tabIndex: 0
+      }}
+      scrollAreaClassName="-mx-[3px] min-h-0 flex-1"
+      // The virtualizer ignores CSS scroll-padding, so arrow-key scrolling needs its own room for the halo.
+      scrollPaddingStart={3}
+      scrollPaddingEnd={3}
+      autoHideScrollbar
+      scrollHideDelay={1200}
+      getItemKey={getVirtualRowKey}
+      itemContainerStyle={itemContainerStyle}
+      onChange={handleVirtualizerChange}
+      overscan={6}
+      getGroupId={getGroupId}
+      getGroupBoundaryId={getGroupBoundaryId}
+      getItemId={getVirtualItemId}
+      dragCapabilities={dragCapabilities}
+      estimateGroupHeaderSize={estimateResourceListChromeSize}
+      estimateItemSize={estimateVirtualItemSize}
+      estimateGroupFooterSize={estimateResourceListChromeSize}
+      canDragGroup={canDragGroup}
+      canDragItem={canDragVirtualItem}
+      canDropGroup={canDropGroup}
+      canDropItem={canDropVirtualItem}
+      onDragEnd={handleGroupedDragEnd}
+      renderGroupHeader={renderResourceListGroupHeader}
+      renderItem={renderVirtualItem}
+      renderGroupFooter={renderGroupFooter}
+    />
   )
 }

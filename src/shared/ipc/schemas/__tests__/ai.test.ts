@@ -167,7 +167,7 @@ describe('ai.agent.create IPC schema', () => {
 })
 
 describe('ai.agent.session.fork IPC schema', () => {
-  it('accepts only the source session and checkpoint message, rejecting history reconstruction', () => {
+  it('accepts host-controlled fork targets but rejects injected paths and history reconstruction', () => {
     const forkSession = aiRequestSchemas['ai.agent.session.fork'].input
     const input = {
       sourceSessionId: '11111111-1111-4111-8111-111111111111',
@@ -175,6 +175,16 @@ describe('ai.agent.session.fork IPC schema', () => {
     }
 
     expect(forkSession.parse(input)).toEqual(input)
+    const targetEnvironment = {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'ref' }
+    }
+    expect(forkSession.parse({ ...input, targetEnvironment }).targetEnvironment).toEqual(targetEnvironment)
+    expect(forkSession.safeParse({ ...input, targetEnvironment: { ...targetEnvironment, path: '/tmp' } }).success).toBe(
+      false
+    )
     expect(forkSession.safeParse({ ...input, allowHistoryRebuild: true }).success).toBe(false)
   })
 })
@@ -190,6 +200,13 @@ describe('ai.agent.session.delete IPC schema', () => {
       deleteSessions.safeParse({ sessionIds: Array.from({ length: 201 }, (_, i) => `session-${i}`) }).success
     ).toBe(false)
   })
+})
+
+it('requires a valid workspace source and session for workspace switching', () => {
+  const schema = aiRequestSchemas['ai.agent.session.workspace.set'].input
+  expect(schema.safeParse({ sessionId: 'session', workspace: { type: 'system' } }).success).toBe(true)
+  expect(schema.safeParse({ sessionId: 'session', workspace: { type: 'user' } }).success).toBe(false)
+  expect(schema.safeParse({ sessionId: '', workspace: { type: 'system' } }).success).toBe(false)
 })
 
 describe('ai.agent.session.restore IPC schema', () => {
