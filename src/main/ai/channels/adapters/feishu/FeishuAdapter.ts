@@ -10,7 +10,6 @@ import {
   ChannelAdapter,
   type ChannelAdapterConfig,
   type ChannelQrLoginEvent,
-  type ChannelStreamErrorOptions,
   type SendMessageOptions
 } from '../../ChannelAdapter'
 import { isSlashCommand } from '../../constants'
@@ -458,19 +457,7 @@ class FeishuAdapter extends ChannelAdapter {
     }
   }
 
-  override async onStreamError(
-    chatId: string,
-    error: string,
-    opts?: SendMessageOptions,
-    options?: ChannelStreamErrorOptions
-  ): Promise<boolean> {
-    if (options?.suppressDelivery) {
-      const key = this.responseKey(chatId, opts)
-      this.streams.get(key)?.dispose()
-      this.streams.delete(key)
-      await this.clearChatReaction(key)
-      return true
-    }
+  override async onStreamError(chatId: string, error: string, opts?: SendMessageOptions): Promise<boolean> {
     const streamKey = this.responseKey(chatId, opts)
     if (opts?.replyToMessageId) {
       await this.transitionChatReaction(chatId, REACTION_ERROR, [REACTION_THINKING, REACTION_DONE], opts)

@@ -363,7 +363,7 @@ export function useAgentMessageListProviderValue({
           ...toMessageListItem(row.message, { assistantId: resolvedAgentId, topicId: topic.id }),
           id: row.id,
           partIds: row.partIds,
-          presentation: row.kind,
+          ...(row.kind !== undefined && { presentation: row.kind }),
           showHeader: row.showHeader,
           waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),

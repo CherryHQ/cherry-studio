@@ -623,6 +623,12 @@ async function buildToolPermissions(
       >,
       guard: Awaited<ReturnType<typeof evaluateToolGuards>> | undefined
     ) => {
+      if (snapshot.permissionModePending || snapshot.getPermissionMode() !== permissionMode) {
+        return {
+          kind: 'deny' as const,
+          result: { behavior: 'deny', message: commandContextChangedReason() } satisfies PermissionResult
+        }
+      }
       if (guard?.effect === 'deny') {
         return {
           kind: 'deny' as const,
@@ -718,6 +724,7 @@ async function buildToolPermissions(
       return {
         kind: 'ask' as const,
         snapshot,
+        permissionMode,
         commandPolicy,
         guard,
         checkShell,
@@ -729,8 +736,8 @@ async function buildToolPermissions(
       // Resolve the snapshot by id at fire-time — a warm-pooled query's baked `canUseTool` must read
       // the live session snapshot, not a per-build instance the running subprocess never sees.
       const snapshot = sessionState().getToolPolicySnapshot(session.id)
-      if (!snapshot) {
-        logger.warn('canUseTool fired with no live tool-policy snapshot — denying', { toolName })
+      if (!snapshot || snapshot.permissionModePending) {
+        logger.warn('Tool policy is not ready', { toolName })
         return {
           kind: 'deny' as const,
           result: { behavior: 'deny', message: 'Tool policy not ready' } satisfies PermissionResult
@@ -837,7 +844,7 @@ async function buildToolPermissions(
     const evaluated = initial instanceof Promise ? await initial : initial
     if (evaluated.kind !== 'ask') return evaluated.result
 
-    const { snapshot, commandPolicy, guard, checkShell, presentation } = evaluated
+    const { snapshot, permissionMode, commandPolicy, guard, checkShell, presentation } = evaluated
     const originalInput = JSON.stringify(input)
     const approvalId = randomUUID()
     const emit = sessionState().peekToolApprovalEmitter(session.id)?.emit
@@ -870,6 +877,14 @@ async function buildToolPermissions(
             }),
         resolve: (decision) => {
           const liveSnapshot = sessionState().getToolPolicySnapshot(session.id) ?? snapshot
+          const currentMode = liveSnapshot.getPermissionMode()
+          if (
+            decision.approved &&
+            (liveSnapshot.permissionModePending || (!decision.reevaluated && currentMode !== permissionMode))
+          ) {
+            resolve({ behavior: 'deny', message: commandContextChangedReason() })
+            return
+          }
           if (decision.approved && liveSnapshot.isDisabled(toolName)) {
             resolve({ behavior: 'deny', message: `The ${toolName} tool is disabled for this agent.` })
             return
@@ -879,15 +894,14 @@ async function buildToolPermissions(
             return
           }
           const updated = decision.updatedInput ?? input
-          void checkShell(
-            typeof updated.command === 'string' ? updated.command : '',
-            sessionState().getToolPolicySnapshot(session.id)?.getPermissionMode()
-          )
+          void checkShell(typeof updated.command === 'string' ? updated.command : '', currentMode)
             .then((checked) => {
               if (checked.effect === 'deny')
                 resolve({ behavior: 'deny', message: checked.reason ?? t('command_approval.configuration_error') })
               else if (
                 opts.signal.aborted ||
+                liveSnapshot.permissionModePending ||
+                liveSnapshot.getPermissionMode() !== currentMode ||
                 (!decision.reevaluated && checked.context !== commandPolicy.context) ||
                 snapshot.isDisabled(toolName) ||
                 JSON.stringify(input) !== originalInput
