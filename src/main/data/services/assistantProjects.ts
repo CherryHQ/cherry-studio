@@ -3,7 +3,7 @@ import { and, asc, eq, sql } from 'drizzle-orm'
 import { agentTable as agents } from '@data/db/schemas/agent'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable as workspaces } from '@data/db/schemas/agentWorkspace'
-import { assistantProjectTable as projects } from '@data/db/schemas/personalAssistant'
+import { assistantProjectTable as projects, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -14,6 +14,7 @@ function queryProjects(tx: DbOrTx) {
     .select({
       project: projects,
       name: workspaces.name,
+      globalOwner: personalAssistantTable.scope,
       agent: { type: agents.type, role: agents.configuration, deleted: agents.deletedAt },
       session: {
         agentId: sessions.agentId,
@@ -26,17 +27,19 @@ function queryProjects(tx: DbOrTx) {
     })
     .from(projects)
     .innerJoin(workspaces, and(eq(workspaces.id, projects.workspaceId), eq(workspaces.type, 'user')))
+    .leftJoin(personalAssistantTable, eq(personalAssistantTable.agentId, projects.agentId))
     .leftJoin(agents, eq(agents.id, projects.agentId))
     .leftJoin(sessions, eq(sessions.id, projects.mainSessionId))
 }
 
 type ProjectRecord = NonNullable<ReturnType<ReturnType<typeof queryProjects>['get']>>
 
-function describeProject({ project, name, agent, session }: ProjectRecord): ProjectScope {
+function describeProject({ project, name, agent, session, globalOwner }: ProjectRecord): ProjectScope {
   const { workspaceId, state, instructions, revision, agentId, mainSessionId, managed } = project
   const valid =
     agentId &&
     mainSessionId &&
+    !globalOwner &&
     agent?.role?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT &&
     agent.type === 'pi-durable' &&
     agent.deleted === null &&
@@ -61,10 +64,26 @@ export function listProjectsTx(tx: DbOrTx): ProjectScope[] {
   return queryProjects(tx).orderBy(asc(workspaces.orderKey), asc(workspaces.id)).all().map(describeProject)
 }
 
+export function findProjectTx(tx: DbOrTx, workspaceId: string) {
+  const row = queryProjects(tx).where(eq(projects.workspaceId, workspaceId)).get()
+  return row ? { ...row.project, scope: describeProject(row) } : undefined
+}
+
+export function assertProjectWorkAllowedTx(tx: DbOrTx, workspaceId: string) {
+  const record = findProjectTx(tx, workspaceId)
+  if (record && (record.state !== 'active' || record.scope.binding === 'needs_repair'))
+    throw DataApiErrorFactory.resourceLocked('Project', workspaceId, 'project unavailable')
+}
+
 export function readProjectTx(tx: DbOrTx, workspaceId: string) {
-  const record = queryProjects(tx).where(eq(projects.workspaceId, workspaceId)).get()
-  if (!record) throw DataApiErrorFactory.notFound('Project', workspaceId)
-  return { ...record.project, scope: describeProject(record) }
+  const project = findProjectTx(tx, workspaceId)
+  if (!project) throw DataApiErrorFactory.notFound('Project', workspaceId)
+  return project
+}
+
+export function projectForSessionTx(tx: DbOrTx, sessionId: string) {
+  const record = queryProjects(tx).where(eq(projects.mainSessionId, sessionId)).get()
+  return record ? { ...record.project, scope: describeProject(record) } : undefined
 }
 
 export function findProjectCreationTx(tx: DbOrTx, request: CreateManagedProject) {

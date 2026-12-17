@@ -373,7 +373,13 @@ export class AgentChatContextProvider implements ChatContextProvider {
       expectedAgent
     )
     if (validated.coordinatorInput && !validated.coordinatorInput.recover)
-      publications.recordInputTx(tx, validated.sessionId, validated.userMessageId, validated.coordinatorInput.selection)
+      publications.recordInputTx(
+        tx,
+        validated.sessionId,
+        validated.userMessageId,
+        validated.coordinatorInput.selection,
+        validated.coordinatorInput.workspaceId
+      )
     if (validated.coordinatorInput?.recover)
       agentSessionMessageService.claimCoordinatorInputTx(
         tx,
@@ -609,7 +615,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
               if (input) coordinatorService.assertInputTx(tx, validated.sessionId, input)
               const saved = agentSessionMessageService.saveMessage(params, { db: tx })
               if (input && !input.recover)
-                publications.recordInputTx(tx, validated.sessionId, saved.id, input.selection)
+                publications.recordInputTx(tx, validated.sessionId, saved.id, input.selection, input.workspaceId)
               if (resendUnsent)
                 agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
               return saved

@@ -1,0 +1,1 @@
+ALTER TABLE `assistant_publication` ADD `project` text;

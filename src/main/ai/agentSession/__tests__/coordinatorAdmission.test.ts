@@ -1,3 +1,5 @@
+import path from 'node:path'
+
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -7,6 +9,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
@@ -95,6 +98,29 @@ describe('coordinator admission through Main', () => {
   function parts(text: string) {
     return { parts: input(text).userMessageParts }
   }
+
+  it('preserves different project selections for both a fresh input and a Steer in the same coordinator', async () => {
+    const [a, b] = ['a', 'b'].map((name) => {
+      const ws = workspaces.findOrCreateByPath(path.resolve('test', name))
+      return pa.enableProject({ workspaceId: ws.id })
+    })
+    const enqueue = vi.spyOn(runtime, 'enqueueUserMessage').mockImplementation(() => {})
+    await coordinatorService.submit({ ...input('first'), workspaceId: a.workspaceId }, subscriber)
+    await coordinatorService.submit({ ...input('second'), workspaceId: b.workspaceId }, subscriber)
+    expect(launched).toHaveLength(1)
+    expect(enqueue).toHaveBeenCalledOnce()
+    expect(publications.conversation().entries.map((entry) => entry.workspaceId)).toEqual([
+      a.workspaceId,
+      b.workspaceId
+    ])
+    expect(pa.listProjects().map((scope) => scope.binding)).toEqual(['unbound', 'unbound'])
+    pa.updateProject(a.workspaceId, { expectedRevision: 1, state: 'archived' })
+    await expect(
+      coordinatorService.submit({ ...input('third'), workspaceId: a.workspaceId }, subscriber)
+    ).rejects.toThrow()
+    expect(publications.conversation().entries.map((entry) => entry.text)).toEqual(['first', 'second'])
+    expect(enqueue).toHaveBeenCalledOnce()
+  })
 
   it('gives two ordered user messages priority while terminal persistence blocks a receipt, then claims the receipt once', async () => {
     const receipt = workerResult()

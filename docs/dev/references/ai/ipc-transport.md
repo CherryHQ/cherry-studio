@@ -67,8 +67,9 @@ workspace](./agent-session-runtime.md#project-configuration), use its DataApi ID
 
 The composer calls `ai.personal_assistant.submit` with text and current
 [upload IDs](../file/file-manager-architecture.md#personal-assistant-uploads).
-Main resolves the session, checks the work selection, and returns a small
-admission result. Accepted inputs, replies and work cards update through
+An optional `workspaceId` limits this input to one project. The global
+session stays open. Main checks the project and work selection together,
+then returns a small admission result. Accepted inputs, replies and work cards update through
 [committed DataApi reads](./agent-session-runtime.md#public-responses-and-work-cards).
 A blocked input keeps the draft. A lost response calls for checking the
 conversation before resending.

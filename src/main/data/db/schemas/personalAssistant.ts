@@ -115,6 +115,7 @@ export const assistantPublicationTable = sqliteTable(
       .references(() => agentSessionMessageTable.id, { onDelete: 'cascade' }),
     kind: text({ enum: ['input', 'answer', 'progress', 'notice', 'correction'] }).notNull(),
     intent: text().notNull(),
+    project: text({ mode: 'json' }).$type<{ workspaceId: string; revision: number }>(),
     workRef: text(),
     revision: integer(),
     text: text().notNull().default(''),

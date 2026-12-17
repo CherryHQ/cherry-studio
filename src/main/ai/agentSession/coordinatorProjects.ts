@@ -1,8 +1,37 @@
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import type { DbOrTx } from '@data/db/types'
 import { findProjectCreationTx } from '@data/services/assistantProjects'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CreateManagedProject, ProjectScope } from '@shared/data/api/schemas/personalAssistant'
+
+import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
+
+/** A project selected for this one input never changes the global conversation's identity. */
+export function selectedProjectTx(tx: DbOrTx, origin: Pick<TrustedTurn, 'sessionId' | 'sourceRef'>) {
+  const binding = pa.getCoordinatorBinding(origin.sessionId, tx)
+  if (!binding) throw DataApiErrorFactory.notFound('Coordinator')
+  const selected = publications.inputProjectTx(tx, origin.sessionId, origin.sourceRef)
+  if (binding.workspaceId && selected && selected.workspaceId !== binding.workspaceId)
+    throw DataApiErrorFactory.notFound('Project')
+  return binding.workspaceId ?? selected?.workspaceId
+}
+
+/** Look up authorized work at the time of the decision, without copying other conversations. */
+export function readProjectBrief(origin: TrustedTurn, workspaceId: string) {
+  assertCoordinatorTurn(origin)
+  const selected = selectedProjectTx(application.get('DbService').getDb(), origin)
+  const scope = pa.resolveProject(workspaceId)
+  if (
+    (selected !== undefined && selected !== workspaceId) ||
+    scope.state !== 'active' ||
+    scope.binding === 'needs_repair'
+  )
+    throw DataApiErrorFactory.notFound('Project')
+  return publications.works(workspaceId)
+}
 
 /** The filesystem reservation stays outside the database write and cannot be supplied by the renderer. */
 export function createManagedProject(request: CreateManagedProject): ProjectScope {

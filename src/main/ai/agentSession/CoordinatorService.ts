@@ -23,10 +23,16 @@ type Input = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
   'userMessageParts' | 'reasoningEffort' | 'fastMode' | 'serviceTier' | 'followUp'
 > &
-  Partial<WorkSelection>
+  Partial<WorkSelection> & { workspaceId?: string }
 export type CoordinatorAdmission = Readonly<
   { sessionId: string; ref: string; readyAt: number } & (
-    | { recover: false; selection?: WorkSelection; uploadIds: readonly FileEntryId[]; interactionWindowId?: WindowId }
+    | {
+        recover: false
+        workspaceId?: string
+        selection?: WorkSelection
+        uploadIds: readonly FileEntryId[]
+        interactionWindowId?: WindowId
+      }
     | { recover: true; updatedAt: number }
   )
 >
@@ -70,6 +76,7 @@ class CoordinatorService {
         readyAt: Date.now(),
         recover: false,
         selection,
+        workspaceId: input.workspaceId,
         uploadIds,
         interactionWindowId
       },

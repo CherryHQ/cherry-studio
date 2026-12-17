@@ -8,6 +8,7 @@ sources:
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
   - src/main/ai/agentSession/coordinatorProjects.ts
   - src/main/data/services/assistantProjects.ts
+  - src/main/data/services/utils/coordinatorAgent.ts
   - src/main/data/api/handlers/personalAssistant.ts
   - src/main/ai/agentSession/coordinatorPublication.ts
   - src/main/data/services/AssistantPublicationService.ts
@@ -220,6 +221,21 @@ coordinator binding belong to `assistant_project`. A settings change through
 the ordinary workspace endpoint also advances that revision in the same transaction.
 Re-enabling an archived project keeps it archived. All windows can refresh their
 project list after the write commits.
+
+`POST /pa/scopes/ensure` with a `workspaceId` opens an enabled project's
+fixed coordinator. Missing or mismatched bindings are reported for repair.
+An unbound paused or archived project cannot start a coordinator. Each
+coordinator has a separate history and uses the same built-in role instructions.
+A new project coordinator takes the current global model when available.
+Subsequent model changes are local to that coordinator.
+
+A project selection in the global composer stays with that input. A Steer
+can carry another selection. The original project reference and revision
+remain stable in reminders. `list_work` returns current instructions and
+authorized destinations. Main rechecks the workspace on acceptance.
+`GET /pa/works` and `GET /pa/works/:id` accept a `workspaceId` query to
+read project-visible work, including direct global assignments. These
+reads do not start the coordinator or copy the global transcript.
 
 ## Scheduled task runs
 

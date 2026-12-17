@@ -24,7 +24,7 @@ import type {
 } from '@shared/ipc/schemas/agent'
 
 import { buildClaudeAgentPrompt } from './claudeCode'
-import { buildDurablePrompt, isGlobalCoordinatorSession } from './piDurable/durablePrompt'
+import { buildDurablePrompt, isCoordinatorSession } from './piDurable/durablePrompt'
 import { loadPiSdk } from './piDurable/piSdk'
 
 /** A new Agent has no ID yet; its data directory is shown with this placeholder. */
@@ -146,7 +146,7 @@ export async function previewAgentSystemPrompt(draft: AgentSystemPromptDraft): P
   )
   const prompt = await buildDurablePrompt(pi, {
     ...piOptions,
-    coordinatorRoot: !!stored && !!session && isGlobalCoordinatorSession(stored, session.id),
+    coordinatorRoot: !!stored && !!session && isCoordinatorSession(stored, session.id),
     cwd,
     workspaceType,
     skillPaths: [

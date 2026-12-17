@@ -58,13 +58,13 @@ import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { providerService } from '@data/services/ProviderService'
+import { notCoordinatorAgent } from '@data/services/utils/coordinatorAgent'
 import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
-import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
@@ -621,14 +621,18 @@ export class AgentSessionService {
 
   private assertAgentExistsTx(tx: DbOrTx, agentId: string, ordinaryOnly = false) {
     const [agent] = tx
-      .select({ type: agentsTable.type, configuration: agentsTable.configuration })
+      .select({ type: agentsTable.type })
       .from(agentsTable)
-      .where(and(eq(agentsTable.id, agentId), isNull(agentsTable.deletedAt)))
+      .where(
+        and(
+          eq(agentsTable.id, agentId),
+          isNull(agentsTable.deletedAt),
+          ordinaryOnly ? notCoordinatorAgent(tx) : undefined
+        )
+      )
       .limit(1)
       .all()
-    if (!agent || (ordinaryOnly && agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)) {
-      throw DataApiErrorFactory.notFound('Agent', agentId)
-    }
+    if (!agent) throw DataApiErrorFactory.notFound('Agent', agentId)
     return agent
   }
 

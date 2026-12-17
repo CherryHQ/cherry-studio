@@ -245,6 +245,7 @@ const personalAssistantSubmitInputSchema = z
         message: 'Expected text or an attachment'
       }),
     workRef: z.string().min(1).optional(),
+    workspaceId: z.string().min(1).optional(),
     expectedRevision: z.int().positive().optional()
   })
   .refine((value) => (value.workRef === undefined) === (value.expectedRevision === undefined), {

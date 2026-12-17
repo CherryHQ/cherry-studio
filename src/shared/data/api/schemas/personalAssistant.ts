@@ -27,6 +27,9 @@ export const UpdateProjectSchema = z
   .refine(({ name, instructions, state }) => name !== undefined || instructions !== undefined || state !== undefined)
 export type UpdateProject = z.infer<typeof UpdateProjectSchema>
 
+export const ProjectQuerySchema = EnableProjectSchema.partial()
+export type ProjectQuery = z.infer<typeof ProjectQuerySchema>
+
 export type PersonalAssistantBinding = {
   agentId: string
   mainSessionId: string
@@ -36,6 +39,7 @@ export type WorkSelection = { workRef: string; expectedRevision: number }
 export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
 export type WorkCardData = {
   workRef: string
+  workspaceId?: string
   revision: number
   title: string
   owner: string
@@ -51,6 +55,7 @@ export interface AssistantEntry {
   text: string
   createdAt: number
   attachments: WorkArtifact[]
+  workspaceId?: string
   workRef?: string
   revision?: number
   state?: 'processing' | 'retry'
@@ -76,16 +81,16 @@ export type PersonalAssistantSchemas = {
     PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
   }
   '/pa/scopes/ensure': {
-    POST: { response: PersonalAssistantBinding }
+    POST: { body: ProjectQuery | undefined; response: PersonalAssistantBinding }
   }
   '/pa/conversation': {
     GET: { response: AssistantConversation }
   }
   '/pa/works': {
-    GET: { response: WorkCardData[] }
+    GET: { query?: ProjectQuery; response: WorkCardData[] }
   }
   '/pa/works/:id': {
-    GET: { params: { id: string }; response: WorkCardData }
+    GET: { params: { id: string }; query?: ProjectQuery; response: WorkCardData }
   }
   '/pa/links': {
     GET: { response: Array<{ id: string; name: string }> }
