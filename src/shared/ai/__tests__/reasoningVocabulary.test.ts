@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import type { Model, RuntimeReasoning } from '@shared/data/types/model'
 
-import { deriveThinkingOptions, nearestThinkingOption } from '../reasoning'
+import {
+  deriveThinkingOptions,
+  getDefaultReasoningEffort,
+  nearestThinkingOption,
+  resolveSupportedReasoningEffort
+} from '../reasoning'
 
 const model = (reasoning?: RuntimeReasoning, capabilities: string[] = ['reasoning']): Model =>
   ({
@@ -53,5 +58,37 @@ describe('nearestThinkingOption', () => {
 
   it("never returns 'default'", () => {
     expect(nearestThinkingOption('high', ['default', 'high'])).toBe('high')
+  })
+})
+
+describe('application reasoning defaults', () => {
+  it('does not enable a toggle-only model when Default is selected', () => {
+    const toggle = model({ controls: [{ kind: 'toggle' }], selectableEfforts: ['none', 'high'] })
+
+    expect(getDefaultReasoningEffort(toggle)).toBeUndefined()
+    expect(resolveSupportedReasoningEffort(toggle, 'default')).toBe('default')
+    expect(resolveSupportedReasoningEffort(toggle, 'none')).toBe('none')
+    expect(resolveSupportedReasoningEffort(toggle, 'high')).toBe('high')
+  })
+
+  it('uses the lower middle of ordered graded efforts, excluding Off and Auto', () => {
+    const adjustable = model({ selectableEfforts: ['auto', 'high', 'none', 'medium', 'minimal', 'low'] })
+
+    expect(getDefaultReasoningEffort(adjustable)).toBe('low')
+    expect(resolveSupportedReasoningEffort(adjustable, 'default')).toBe('low')
+    expect(resolveSupportedReasoningEffort(adjustable, 'ultra')).toBe('low')
+    expect(resolveSupportedReasoningEffort(adjustable, 'high')).toBe('high')
+  })
+
+  it('preserves provider Default when the model declares a supported default', () => {
+    const declared = model({ selectableEfforts: ['none', 'low', 'medium', 'high'], defaultEffort: 'high' })
+
+    expect(getDefaultReasoningEffort(declared)).toBe('high')
+    expect(resolveSupportedReasoningEffort(declared, 'default')).toBe('default')
+  })
+
+  it('leaves models with no reasoning vocabulary at Default', () => {
+    expect(getDefaultReasoningEffort(model(undefined, []))).toBeUndefined()
+    expect(resolveSupportedReasoningEffort(model(undefined, []), 'default')).toBe('default')
   })
 })

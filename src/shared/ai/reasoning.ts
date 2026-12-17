@@ -30,6 +30,25 @@ export function deriveThinkingOptions(model: Model): ReasoningEffortOption[] | u
   return ['default', ...(vocabulary.includes('none') ? (['none'] as const) : []), ...rest]
 }
 
+/** Locate a declared default, or the middle application tier for an adjustable effort range. */
+export function getDefaultReasoningEffort(model: Model): Exclude<ReasoningEffortOption, 'default'> | undefined {
+  const selectable = new Set(deriveThinkingOptions(model) ?? [])
+  const options = REASONING_EFFORT_ORDER.filter((effort) => selectable.has(effort))
+  const declared = model.reasoning?.defaultEffort
+  if (declared && options.includes(declared)) return declared
+  const graded = options.filter((effort) => effort !== 'none' && effort !== 'auto')
+  return graded.length > 1 ? graded[Math.floor((graded.length - 1) / 2)] : undefined
+}
+
+/** Resolve request/display defaults without mutating the user's saved selection. */
+export function resolveSupportedReasoningEffort(model: Model, effort: ReasoningEffortOption): ReasoningEffortOption {
+  const reasoningOptions = deriveThinkingOptions(model) ?? []
+  const supported = reasoningOptions.includes(effort) ? effort : 'default'
+  if (supported !== 'default') return supported
+  const defaultEffort = getDefaultReasoningEffort(model)
+  return defaultEffort && defaultEffort !== model.reasoning?.defaultEffort ? defaultEffort : 'default'
+}
+
 /** Resolve a persisted selection to the nearest effort exposed by the next model. */
 export function nearestThinkingOption(
   target: ReasoningEffortOption,

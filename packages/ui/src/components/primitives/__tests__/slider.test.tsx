@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { Slider } from '../slider'
 
-function Controlled({ snapOnRelease = true }: { snapOnRelease?: boolean }) {
+function Controlled({
+  snapOnRelease = true,
+  onValueCommit
+}: {
+  snapOnRelease?: boolean
+  onValueCommit?: (value: number[]) => void
+}) {
   const [value, setValue] = useState([0])
   return (
     <>
@@ -19,6 +25,7 @@ function Controlled({ snapOnRelease = true }: { snapOnRelease?: boolean }) {
         value={value}
         snapOnRelease={snapOnRelease}
         onValueChange={setValue}
+        onValueCommit={onValueCommit}
       />
       <output aria-label="Selected effort">{value[0]}</output>
     </>
@@ -112,6 +119,51 @@ describe('Slider release snapping', () => {
     fireEvent.pointerUp(track, { clientX: 360 })
     expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '4')
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith([4])
+    expect(onValueCommit).toHaveBeenCalledExactlyOnceWith([4])
+  })
+
+  it.each(['pointerUp', 'pointerCancel', 'lostPointerCapture'] as const)(
+    'restores a rejected controlled selection after %s',
+    (finish) => {
+      const onValueChange = vi.fn()
+      const onValueCommit = vi.fn()
+      render(
+        <Slider value={[3]} min={0} max={5} snapOnRelease onValueChange={onValueChange} onValueCommit={onValueCommit} />
+      )
+      const thumb = screen.getByRole('slider')
+      fireEvent.pointerDown(thumb, { button: 0, clientX: 300 })
+      fireEvent.pointerMove(thumb, { clientX: 100 })
+      expect(onValueChange).toHaveBeenLastCalledWith([1])
+      fireEvent[finish](thumb)
+      expect(thumb).toHaveAttribute('aria-valuenow', '3')
+      expect(onValueCommit).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each([false, true])('does not commit without a net change (round trip: %s)', (roundTrip) => {
+    const onValueCommit = vi.fn()
+    render(<Slider defaultValue={[2]} min={0} max={5} snapOnRelease onValueCommit={onValueCommit} />)
+    const thumb = screen.getByRole('slider')
+    fireEvent.pointerDown(thumb, { button: 0, clientX: 200 })
+    if (roundTrip) {
+      fireEvent.pointerMove(thumb, { clientX: 450 })
+      fireEvent.pointerMove(thumb, { clientX: 200 })
+    }
+    fireEvent.pointerUp(thumb)
+    expect(thumb).toHaveAttribute('aria-valuenow', '2')
+    expect(onValueCommit).not.toHaveBeenCalled()
+  })
+
+  it('commits an accepted controlled click when pointer events share a render batch', () => {
+    const onValueCommit = vi.fn()
+    render(<Controlled onValueCommit={onValueCommit} />)
+    const track = screen.getByLabelText('Effort track')
+    act(() => {
+      fireEvent.pointerDown(track, { button: 0, clientX: 360 })
+      fireEvent.pointerUp(track)
+    })
+    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '4')
+    expect(screen.getByLabelText('Selected effort')).toHaveTextContent('4')
     expect(onValueCommit).toHaveBeenCalledExactlyOnceWith([4])
   })
 

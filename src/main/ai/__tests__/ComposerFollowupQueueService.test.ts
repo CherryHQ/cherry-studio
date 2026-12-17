@@ -136,6 +136,23 @@ describe('ComposerFollowupQueueService', () => {
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
   })
 
+  it('retains the composer Default choice for editing but dispatches its captured effective effort', async () => {
+    const item = service.enqueue({
+      topicId,
+      draft,
+      payload: payload({ reasoningEffort: 'low', reasoningEffortSelection: 'default' })
+    })
+    expect(service.beginEdit(topicId, item.id, 'window-1')?.payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+    expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
+    await expect(service.send(topicId, item.id)).resolves.toBe(true)
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.reasoningEffort).toBe('low')
+    expect(request).not.toHaveProperty('reasoningEffortSelection')
+  })
+
   it('steers a queued item through the normal stream dispatch path', async () => {
     const item = service.enqueue({ topicId, draft, payload: payload() })
 

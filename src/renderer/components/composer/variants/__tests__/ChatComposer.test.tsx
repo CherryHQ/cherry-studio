@@ -2060,6 +2060,37 @@ describe('ChatComposer', () => {
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBase])
   })
 
+  it('keeps the saved Default choice when editing a queued middle-effort request', async () => {
+    mocks.topicPending = true
+    mocks.model = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high'] }],
+        selectableEfforts: ['none', 'low', 'high']
+      }
+    }
+    render(<ChatComposer topic={topic} onSend={vi.fn()} />)
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued with Default', tokens: [] })
+    })
+
+    const dock = getFollowupsDock()!
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('low')
+    mocks.updateAssistantSettings.mockClear()
+    await act(async () => dock.props.onEdit(dock.props.items[0].id))
+
+    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+    expect(mocks.updateAssistantSettings).not.toHaveBeenCalledWith({ reasoning_effort: expect.anything() })
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
+    })
+    expect(getFollowupsDock()!.props.items[0].payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+  })
+
   it('restores queued model, reasoning, and Fast controls when editing the item', async () => {
     mocks.topicPending = true
     mocks.model = {

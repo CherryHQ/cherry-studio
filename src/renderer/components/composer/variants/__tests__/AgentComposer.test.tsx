@@ -1661,6 +1661,47 @@ describe('AgentComposer', () => {
     )
   })
 
+  it('keeps the saved Default choice when editing a queued middle-effort request', async () => {
+    mocks.modelResult = {
+      ...model,
+      capabilities: [MODEL_CAPABILITY.REASONING],
+      reasoning: {
+        controls: [{ kind: 'effort', values: ['none', 'low', 'high'] }],
+        selectableEfforts: ['none', 'low', 'high']
+      }
+    }
+    render(
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming
+      />
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'queued with Default', tokens: [] })
+    })
+
+    const dock = getQueueDock()
+    expect(dock.props.items[0].payload.reasoningEffort).toBe('low')
+    mocks.updateAgent.mockClear()
+    await act(async () => dock.props.onEdit(dock.props.items[0].id))
+
+    expect(mocks.speedControlProps?.reasoningEffort).toBe('default')
+    expect(mocks.updateAgent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ configuration: expect.objectContaining({ reasoning_effort: expect.anything() }) }),
+      expect.anything()
+    )
+    await act(async () => {
+      await mocks.surfaceProps?.onSendDraft({ text: 'edited text only', tokens: [] })
+    })
+    expect(getQueueDock().props.items[0].payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+  })
+
   it('restores queued reasoning and Fast controls when editing the item', async () => {
     mocks.updateAgent.mockReturnValue(new Promise(() => undefined))
     mocks.modelResult = {

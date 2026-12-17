@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-17-reasoning-slider.md
-2026-12-17-reasoning-slider.md: 95382ee748d12d0af0075530a3a89cd88928f2ba
-2026-12-17-reasoning-slider.zh.md: c011a8b60cc5ec4e069f534b0eeab8632f1b1c87
+2026-12-17-reasoning-slider.md: a63fc8b467ec1b8f0fdbd7b2cf5286c4ecd39baa
+2026-12-17-reasoning-slider.zh.md: 47bd9c383fba909890d783301fe7c9b83d214d5b

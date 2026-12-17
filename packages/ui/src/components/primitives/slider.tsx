@@ -120,7 +120,14 @@ function Slider({
   }, [value])
 
   const rootRef = React.useRef<HTMLSpanElement>(null)
-  const dragRef = React.useRef<{ pointerId: number; left: number; width: number; value: number } | null>(null)
+  const dragRef = React.useRef<{
+    pointerId: number
+    left: number
+    width: number
+    value: number
+    startValue: number
+  } | null>(null)
+  const pendingCommitRef = React.useRef<number | null>(null)
   const selectedRef = React.useRef(localValues[0])
   const canSnap = snapOnRelease && localValues.length === 1
   const reversedRef = React.useRef(false)
@@ -137,6 +144,7 @@ function Slider({
     const ratio = max === min ? 0 : (val - min) / (max - min)
     // Percentage transforms keep resizing independent of pointer-time layout reads.
     carrier.style.left = '0'
+    carrier.style.direction = 'ltr'
     const position = reversedRef.current ? 1 - ratio : ratio
     carrier.style.width = isVertical ? '' : '100%'
     carrier.style.height = isVertical ? '100%' : ''
@@ -168,6 +176,9 @@ function Slider({
       reversedRef.current = isVertical ? !props.inverted : rtl !== Boolean(props.inverted)
       if (props.disabled) finishPointer(false)
       paintPosition(dragRef.current?.value ?? selectedRef.current)
+      const startValue = pendingCommitRef.current
+      pendingCommitRef.current = null
+      if (startValue !== null && selectedRef.current !== startValue) onValueCommit?.([selectedRef.current])
     }
   })
 
@@ -190,8 +201,11 @@ function Slider({
     if (!drag) return
     dragRef.current = null
     rootRef.current?.removeAttribute('data-dragging')
-    paintPosition(snapValue(drag.value))
-    if (commit) onValueCommit?.([snapValue(drag.value)])
+    pendingCommitRef.current = commit ? drag.startValue : null
+    // Reconcile after the event batch so controlled parents can accept or reject the attempted value.
+    const settled = value?.[0] ?? snapValue(drag.value)
+    paintPosition(settled)
+    setLocalValues([settled])
   }
 
   const sliderElement = (
@@ -238,7 +252,8 @@ function Slider({
           pointerId: event.pointerId,
           left: isVertical ? rect.top : rect.left,
           width: isVertical ? rect.height : rect.width,
-          value: selectedRef.current
+          value: selectedRef.current,
+          startValue: selectedRef.current
         }
         event.currentTarget.setPointerCapture(event.pointerId)
         event.currentTarget.setAttribute('data-dragging', 'true')

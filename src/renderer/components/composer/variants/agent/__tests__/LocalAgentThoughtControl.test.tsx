@@ -33,7 +33,39 @@ const claudeSelection: RuntimeEffortControl = {
 }
 
 describe('LocalAgentThoughtControl', () => {
-  it('selects the middle application default through the slider marker', async () => {
+  it('clears a native override from the inline default marker while keeping the middle grade selectable', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockResolvedValue(null)
+    render(
+      <LocalAgentThoughtControl
+        sessionId="session-claude"
+        selection={{ ...claudeSelection, currentValue: 'high' }}
+        disabled={false}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: '响应设置' }))
+    await user.click(screen.getByRole('button', { name: '中 默认' }))
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenLastCalledWith('ai.local_agents.set_thought_level', {
+        sessionId: 'session-claude',
+        configId: 'claude-effort',
+        modelId: 'sonnet',
+        value: 'default'
+      })
+    )
+    screen.getByRole('slider', { name: '强度' }).focus()
+    await user.keyboard('{Home}{ArrowRight}')
+    await waitFor(() =>
+      expect(ipcApi.request).toHaveBeenLastCalledWith('ai.local_agents.set_thought_level', {
+        sessionId: 'session-claude',
+        configId: 'claude-effort',
+        modelId: 'sonnet',
+        value: 'medium'
+      })
+    )
+  })
+
+  it('restores the native default through the slider marker', async () => {
     const user = userEvent.setup()
     vi.mocked(ipcApi.request).mockResolvedValue(null)
 
@@ -68,7 +100,7 @@ describe('LocalAgentThoughtControl', () => {
         sessionId: 'session-claude',
         configId: 'claude-effort',
         modelId: 'sonnet',
-        value: 'medium'
+        value: 'default'
       })
     )
   })

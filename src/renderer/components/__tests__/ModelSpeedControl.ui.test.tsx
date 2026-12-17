@@ -80,11 +80,13 @@ vi.mock('@cherrystudio/ui', async () => ({
     size?: string
     disabled?: boolean
     'aria-label'?: string
+    'aria-describedby'?: string
   }) => (
     <button
       type="button"
       role="radio"
       aria-label={props['aria-label']}
+      aria-describedby={props['aria-describedby']}
       aria-disabled={disabled === true || undefined}
       data-reasoning-value={disabled === true ? undefined : value}
     />
@@ -513,7 +515,10 @@ describe('ModelSpeedControl service tiers', () => {
     )
     const savedRadio = screen.getByRole('radio', { name: 'agent.speed.service_tier.auto' })
     expect(savedRadio).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByTitle('agent.speed.service_tier.unsupported')).toBeInTheDocument()
+    expect(savedRadio).toHaveAccessibleDescription('agent.speed.service_tier.unsupported')
+    expect(screen.getByRole('button', { name: 'agent.speed.service_tier.label' })).toHaveTextContent(
+      'agent.speed.service_tier.auto → agent.speed.service_tier.standard'
+    )
     // The three declared tiers plus the disabled saved tier render; nothing else.
     expect(screen.getByRole('radio', { name: 'agent.speed.service_tier.flex' })).toBeInTheDocument()
     expect(screen.getAllByRole('radio')).toHaveLength(4)

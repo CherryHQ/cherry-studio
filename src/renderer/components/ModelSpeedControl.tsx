@@ -9,7 +9,7 @@
 import './ModelSpeedControl.css'
 import type { TFunction } from 'i18next'
 import { ChevronDown, Gauge, Zap } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -32,7 +32,7 @@ import {
   SERVICE_TIER_LABEL_KEYS
 } from '@renderer/utils/reasoning'
 import { cn } from '@renderer/utils/style'
-import { deriveThinkingOptions } from '@shared/ai/reasoning'
+import { getDefaultReasoningEffort, resolveSupportedReasoningEffort } from '@shared/ai/reasoning'
 import type { Model, ReasoningSummary, ServiceTierSelection } from '@shared/data/types/model'
 
 import { ReasoningSliderVisual } from './ReasoningSliderVisual'
@@ -227,22 +227,7 @@ function WheelStepControl({
   )
 }
 
-function getDefaultSliderEffort(model: Model): Exclude<ThinkingOption, 'default'> | undefined {
-  const options = getOrderedThinkingOptions(model).filter((effort) => effort !== 'default')
-  const declared = model.reasoning?.defaultEffort
-  if (declared && options.includes(declared)) return declared
-  const graded = options.filter((effort) => effort !== 'none' && effort !== 'auto')
-  return graded[Math.floor((graded.length - 1) / 2)]
-}
-
-/** Keep declared provider defaults; submit the middle application tier when a default is unknown. */
-export function resolveSupportedReasoningEffort(model: Model, effort: ThinkingOption): ThinkingOption {
-  const reasoningOptions = deriveThinkingOptions(model) ?? []
-  const supported = reasoningOptions.includes(effort) ? effort : 'default'
-  if (supported !== 'default') return supported
-  const defaultEffort = getDefaultSliderEffort(model)
-  return defaultEffort && defaultEffort !== model.reasoning?.defaultEffort ? defaultEffort : 'default'
-}
+export { resolveSupportedReasoningEffort } from '@shared/ai/reasoning'
 
 /** Coerce a selection to one this model's endpoint declares — its default tier, or Standard when it declares no tiers at all. */
 export function resolveSupportedServiceTier(model: Model, tier: ServiceTierSelection): ServiceTierSelection {
@@ -263,6 +248,7 @@ interface ReasoningEffortSectionProps {
   ultraActive: boolean
   ultraBurst: number
   onSliderValueChange: (index: number) => void
+  onRestoreDefault?: () => void
   radioValue?: string
   radioOptions: readonly { value: string; label: string }[]
   onRadioValueChange: (value: string) => void
@@ -282,6 +268,7 @@ function ReasoningEffortSection({
   ultraActive,
   ultraBurst,
   onSliderValueChange,
+  onRestoreDefault,
   radioValue,
   radioOptions,
   onRadioValueChange,
@@ -349,7 +336,7 @@ function ReasoningEffortSection({
                 '[&_[data-slot=slider-thumb]]:z-20 [&_[data-slot=slider-thumb]]:size-12 [&_[data-slot=slider-thumb]]:rounded-full',
                 '[&_[data-slot=slider-thumb]]:border-0 [&_[data-slot=slider-thumb]]:bg-popover [&_[data-slot=slider-thumb]]:shadow-xs dark:[&_[data-slot=slider-thumb]]:bg-foreground',
                 'not-dark:[&_[data-slot=slider-thumb]]:shadow-[0_0_3px] not-dark:[&_[data-slot=slider-thumb]]:shadow-foreground/25',
-                '[&_[data-slot=slider-thumb]:hover]:ring-0 [&_[data-slot=slider-thumb]:focus-visible]:ring-0 [&_[data-slot=slider-thumb]:focus-visible]:outline-none [&_[data-slot=slider-thumb]:focus-visible]:brightness-85 motion-safe:[&_[data-slot=slider-thumb]:hover]:scale-115'
+                '[&_[data-slot=slider-thumb]:hover]:ring-0 motion-safe:[&_[data-slot=slider-thumb]:hover]:scale-115'
               )}
               onValueChange={([index]) => onSliderValueChange(index)}
             />
@@ -366,7 +353,7 @@ function ReasoningEffortSection({
                 disabled={disabled}
                 aria-pressed={index === currentIndex}
                 title={option.label}
-                onClick={() => onSliderValueChange(index)}
+                onClick={() => (option.isDefault && onRestoreDefault ? onRestoreDefault() : onSliderValueChange(index))}
                 className={cn(
                   'h-auto min-h-8 min-w-0 flex-col gap-0.5 px-0.5 py-1 text-[10px]',
                   index === currentIndex ? 'text-primary' : 'text-muted-foreground'
@@ -436,7 +423,7 @@ function computeModelSpeedState(
   // provider Default rather than displaying an explicit value the new model rejects.
   const effectiveReasoningEffort = resolveSupportedReasoningEffort(model, reasoningEffort)
   const selectedOption = supportsReasoning ? effectiveReasoningEffort : undefined
-  const defaultSliderEffort = getDefaultSliderEffort(model)
+  const defaultSliderEffort = getDefaultReasoningEffort(model)
   const sliderSelection =
     effectiveReasoningEffort === 'default' &&
     defaultSliderEffort !== undefined &&
@@ -538,6 +525,7 @@ export function ModelSpeedControlPanel({
   resetSignal = 0
 }: ModelSpeedControlPanelProps) {
   const { t } = useTranslation()
+  const unsupportedTierDescriptionId = useId()
   const [ultraBurstState, setUltraBurstState] = useState<{ resetSignal: number; count: number }>({
     resetSignal,
     count: 0
@@ -685,7 +673,7 @@ export function ModelSpeedControlPanel({
           <Popover open={serviceTierOpen} onOpenChange={setServiceTierOpen}>
             <PopoverTrigger asChild>
               <Button variant="ghost" size="sm" aria-label={serviceTierControlLabel} className="h-8 gap-1 px-2 text-xs">
-                {t(SERVICE_TIER_LABEL_KEYS[storedServiceTier])}
+                {state.serviceTierLabel}
                 <ChevronDown size={13} />
               </Button>
             </PopoverTrigger>
@@ -720,9 +708,17 @@ export function ModelSpeedControlPanel({
                           size="sm"
                           disabled={isUnsupportedStoredTier}
                           aria-label={t(SERVICE_TIER_LABEL_KEYS[tier])}
+                          aria-describedby={isUnsupportedStoredTier ? unsupportedTierDescriptionId : undefined}
                         />
                       }>
-                      <span>{t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
+                      <span>{isUnsupportedStoredTier ? state.serviceTierLabel : t(SERVICE_TIER_LABEL_KEYS[tier])}</span>
+                      {isUnsupportedStoredTier ? (
+                        <span id={unsupportedTierDescriptionId} className="sr-only">
+                          {t('agent.speed.service_tier.unsupported', {
+                            effective: t(SERVICE_TIER_LABEL_KEYS[effectiveServiceTier])
+                          })}
+                        </span>
+                      ) : null}
                     </ControlRow>
                   )
                 })}
@@ -912,6 +908,7 @@ export function ReasoningEffortPanel({
         ultraActive={ultraActive}
         ultraBurst={ultraBurst}
         onSliderValueChange={handleSliderValueChange}
+        onRestoreDefault={defaultOption ? () => selectValue(defaultOption.value) : undefined}
         radioValue={currentValue}
         radioOptions={orderedOptions}
         onRadioValueChange={selectValue}
