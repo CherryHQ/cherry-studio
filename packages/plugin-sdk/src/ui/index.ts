@@ -12,6 +12,7 @@ import type {
 } from '@cherrystudio/protocol/ui/diff'
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
+import type { PluginApi } from '../api'
 import type { Disposable, ExecutionProfile } from '../shared'
 
 export type {
@@ -227,6 +228,7 @@ export function getPluginContextKey(pluginId: string, key: string): `plugin.${st
 }
 
 export interface UiPluginContext {
+  readonly api: PluginApi
   atom<T>(key: string, initial: T, options?: AtomOptions<T>): PluginAtom<T>
   contribute<T>(point: ExtensionPoint<T>, contribution: T): Disposable
   readonly pluginId: string
@@ -317,6 +319,7 @@ export interface PluginDiffViewProps<TAnnotation = unknown> {
 }
 
 export interface PluginUiHostBridge {
+  getApi?(pluginId: string): PluginApi | undefined
   useHostActions(pluginId: string | null): PluginHostActions
   invokeRpc(pluginId: string, path: readonly string[], input: unknown, signal?: AbortSignal): Promise<unknown>
   subscribeEvent<TPayload>(
@@ -365,8 +368,13 @@ export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
   return use(PluginUiHostContext)
 }
 
+/** A missing activation inside a plugin scope must never fall back to host authority. */
+export function usePluginScopeId(): string | null {
+  return use(PluginIdScopeContext)
+}
+
 export function useCurrentPluginId(explicitPluginId?: string): string {
-  const scoped = use(PluginIdScopeContext)
+  const scoped = usePluginScopeId()
   if (scoped && explicitPluginId && scoped !== explicitPluginId) throw new Error('Plugin ID does not match scope')
   const resolved = explicitPluginId ?? scoped
   if (!resolved) {
@@ -384,6 +392,20 @@ export function createPluginRpcClient<TContract extends AnyContractRouter>(
       invokeRpc(pluginId, path, input, options.signal)
   }
   return createORPCClient<ContractRouterClient<TContract>>(link)
+}
+
+export function usePluginApi(): PluginApi | null {
+  const bridge = use(PluginUiHostContext)
+  const id = usePluginScopeId()
+  return id ? (bridge?.getApi?.(id) ?? null) : null
+}
+
+export function useAgent() {
+  return usePluginApi()?.agent ?? null
+}
+
+export function useWorkspace() {
+  return usePluginApi()?.workspace ?? null
 }
 
 export function useHostActions(): PluginHostActions {

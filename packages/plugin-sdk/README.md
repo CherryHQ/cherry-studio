@@ -1,6 +1,6 @@
 # `@cherrystudio/plugin-sdk`
 
-Contract-only host platform SDK defining Cherry Studio's plugin runtime boundaries, typed Hook Tokens, typed Slot Tokens, typed Provider Tokens, oRPC helpers, and anchored host extension points.
+Host platform SDK providing domain clients and defining Cherry Studio's plugin runtime boundaries, typed Hook Tokens, typed Slot Tokens, typed Provider Tokens, oRPC helpers, and anchored host extension points.
 
 ## Choose the contract by who calls whom
 
@@ -13,9 +13,49 @@ Contract-only host platform SDK defining Cherry Studio's plugin runtime boundari
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
 
-Check [package exports](package.json) before importing. The [proposed API layout](../../.agents/notes/proposed/architecture/2026-12-02-plugin-module-boundaries.md) reserves `src/api/` for host business clients. `@cherrystudio/plugin-sdk/api` is not exported yet. See the [Agent client proposal](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for session submission, component choices and migration. Importing a type never grants permission to call the host.
+## Call the host from a trusted plugin
+
+The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. Both `defineServerPlugin` and `defineUiPlugin` receive `api.agent` and `api.workspace`. Renderer plugins also receive `api.files.pickDirectory()`, `api.agent.sessions.open(id)` and `api.agent.sessions.requestDeletion(id)`. Directory selection returns a path or `null`. The host asks for confirmation and completes permanent deletion before returning `true`. Server plugins have no window methods.
+
+[createPluginApi](src/api/index.ts) binds a [typed transport](src/api/contract.ts) and a lifetime to each activation. [Agent](src/api/agent/index.ts) snapshots page context at submission, forwards progress and isolates observer errors. [Workspace](src/api/workspace/index.ts) and [Files](src/api/files/index.ts) share the activation lifetime. After disposal, captured methods fail with `UNAVAILABLE`.
+
+Server and renderer calls reach the same [Main handlers](../../src/main/services/plugins/host/hostApi.ts). The server calls locally. The renderer uses `plugin.host.*` IPC. Main verifies the sending window and checks the plugin ID and activation generation against its trusted registry. A host page has a separate explicit binding. The [client tests](tests/unit/api.test.ts) run without Electron, React or a database.
+
+Clearing plugin data restarts an enabled plugin. Each open window receives the latest revision and activation generation. Use the new setup context after a restart. A command saved from a previous activation stays invalid, even if the plugin ID is unchanged.
+
+The [operation contract](src/api/contract.ts) ties the path, input and progress callback together. Narrow a choice of operations before calling the transport. [Consumer checks](tests/boundary/api.consumer.ts) compile with the workspace TypeScript version and reject mismatched argument combinations. The [VCS boundary tests](../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) check that both standalone consumers also compile.
+
+A trusted server plugin can call `api.agent.sessions.create({ agentId, name })` and then `api.agent.turns.submit(session.id, text)` without an open window. Submission reports acceptance. The session owns an accepted turn until completion or explicit cancellation. Disabling the plugin revokes captured methods and cancels pending workspace provisioning. Isolated plugins have no direct access.
+
+This renderer command uses the same operations without mounting a React page or chat.
+
+```ts
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+
+export const review = defineUiPlugin({
+  id: 'example.review',
+  setup({ api, commands }) {
+    commands.register({
+      id: 'review',
+      titleKey: 'review',
+      async run() {
+        const [agent] = await api.agent.list()
+        if (!agent) return
+        const session = await api.agent.sessions.create({ agentId: agent.id, name: 'Review' })
+        await api.agent.turns.submit(session.id, 'Describe what you can help review')
+      }
+    })
+  }
+})
+```
+
+Use `api.workspace.list()` or `api.workspace.register(path)` independently of Agent. In a scoped React page, `usePluginApi()`, `useAgent()` and `useWorkspace()` from `./ui` read the same activation. They return `null` outside a registered plugin scope. See [Agent integration](../../.agents/notes/proposed/architecture/2026-12-17-agent-plugin-client.md) for page context and chat components.
+
+Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns belong to the session. Cancel them explicitly with `api.agent.turns.cancel(sessionId)` while active. Navigation and deletion confirmation require an attached application window. External manifests and isolated workers receive no direct client. Importing `./api` grants no authority.
 
 A component can render a diff in a plugin page. A source registered with `agentDiffSourcePoint` lets the host request diff data. A plugin can use either path without exposing its private adapter. Follow the [renderer bridge rules](../../src/renderer/components/plugins/README.md) and the [main host lifecycle](../../src/main/services/plugins/README.md).
+
+The React surface supplies `AgentConversation` and `AgentChatSlot` components only. A scoped slot uses its own activation. An inactive plugin cannot fall back to the host page's authority.
 
 ## Architectural invariants (Second-Plugin Test & Zero Drift)
 

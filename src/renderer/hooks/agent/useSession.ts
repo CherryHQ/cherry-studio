@@ -235,6 +235,52 @@ export const useActiveSession = ({ activeSessionId, setActiveSessionId, initialS
   }
 }
 
+export function useDeleteSessionWithOutcome(invalidate: ReturnType<typeof useInvalidateCache>) {
+  const { t } = useTranslation()
+  const closeConversationTabs = useCloseConversationTabs()
+  return useCallback(
+    async (
+      id: string,
+      { showFeedback = true, permanent = false }: DeleteSessionOutcomeOptions = {}
+    ): Promise<SessionDeleteOutcome> => {
+      try {
+        const result = await ipcApi.request(
+          permanent ? 'ai.agent.session.delete_permanently' : 'ai.agent.session.delete',
+          { sessionIds: [id] }
+        )
+        const deleted = result.deletedIds.includes(id)
+        if (deleted) closeConversationTabs('agents', result.deletedIds)
+        try {
+          await invalidate(['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels'])
+        } catch (error) {
+          logger.warn('Failed to refresh after deleting Agent Session', error as Error, { sessionId: id })
+        }
+        if (!deleted) {
+          if (showFeedback) toast.info(t('recycle_bin.already_moved'))
+          return { status: 'stale' }
+        }
+        return { status: 'succeeded' }
+      } catch (error) {
+        try {
+          await invalidate(['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels'])
+        } catch (refreshError) {
+          logger.warn('Failed to refresh after Agent Session deletion failed', refreshError as Error, { sessionId: id })
+        }
+        const pinned = isAgentSessionPinnedError(error)
+        if (showFeedback) {
+          toast.error(
+            pinned
+              ? t('recycle_bin.delete.pinned')
+              : formatErrorMessageWithPrefix(error, t('agent.session.delete.error.failed'))
+          )
+        }
+        return { status: 'failed', error: pinned ? t('recycle_bin.delete.pinned') : getErrorMessage(error) }
+      }
+    },
+    [closeConversationTabs, invalidate, t]
+  )
+}
+
 /**
  * Cursor-paginated session list. With `agentId` undefined / null the result
  * spans every agent (the global session view); pass an id to scope the
@@ -374,48 +420,7 @@ export const useSessions = (
     [agentId, createTrigger, refresh, t]
   )
 
-  const deleteSessionWithOutcome = useCallback(
-    async (
-      id: string,
-      { showFeedback = true, permanent = false }: DeleteSessionOutcomeOptions = {}
-    ): Promise<SessionDeleteOutcome> => {
-      try {
-        const result = await ipcApi.request(
-          permanent ? 'ai.agent.session.delete_permanently' : 'ai.agent.session.delete',
-          { sessionIds: [id] }
-        )
-        const deleted = result.deletedIds.includes(id)
-        if (deleted) closeConversationTabs('agents', result.deletedIds)
-        try {
-          await invalidate(['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels'])
-        } catch (error) {
-          logger.warn('Failed to refresh after deleting Agent Session', error as Error, { sessionId: id })
-        }
-        if (!deleted) {
-          if (showFeedback) toast.info(t('recycle_bin.already_moved'))
-          return { status: 'stale' }
-        }
-        return { status: 'succeeded' }
-      } catch (error) {
-        try {
-          await invalidate(['/agent-sessions', '/agent-workspaces', '/pins', '/agent-channels'])
-        } catch (refreshError) {
-          logger.warn('Failed to refresh after Agent Session deletion failed', refreshError as Error, { sessionId: id })
-        }
-        const pinned = isAgentSessionPinnedError(error)
-        if (showFeedback) {
-          toast.error(
-            pinned
-              ? t('recycle_bin.delete.pinned')
-              : formatErrorMessageWithPrefix(error, t('agent.session.delete.error.failed'))
-          )
-        }
-        return { status: 'failed', error: pinned ? t('recycle_bin.delete.pinned') : getErrorMessage(error) }
-      }
-    },
-    [closeConversationTabs, invalidate, t]
-  )
-
+  const deleteSessionWithOutcome = useDeleteSessionWithOutcome(invalidate)
   const deleteSession = useCallback(
     async (id: string, options?: DeleteSessionOutcomeOptions): Promise<boolean> =>
       (await deleteSessionWithOutcome(id, options)).status === 'succeeded',

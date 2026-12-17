@@ -56,7 +56,7 @@ import {
 import {
   AgentSessionWorkspaceSourceSchema,
   AgentWorkspaceEntitySchema,
-  AgentWorkspaceNameSchema
+  RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
@@ -890,10 +890,7 @@ export const aiRequestSchemas = {
     output: z.custom<ReusableAgentSessionPlaceholdersResponse>()
   }),
   'ai.agent.workspace.register': defineRoute({
-    input: z.strictObject({
-      path: z.string().trim().pipe(AbsoluteFilePathSchema),
-      name: AgentWorkspaceNameSchema.optional()
-    }),
+    input: RegisterAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
   'ai.agent.workspace.delete': defineRoute({

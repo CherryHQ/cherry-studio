@@ -256,6 +256,10 @@ export default defineConfig({
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/ui/index.ts')
             },
             {
+              find: '@cherrystudio/plugin-sdk/api',
+              replacement: resolve(__dirname, 'packages/plugin-sdk/src/api/index.ts')
+            },
+            {
               find: '@cherrystudio/plugin-sdk',
               replacement: resolve(__dirname, 'packages/plugin-sdk/src/shared/index.ts')
             },
