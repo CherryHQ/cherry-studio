@@ -18,6 +18,9 @@ const shellScopeKeys = {
 } as const
 const effectKeys = {
   create: 'personal_assistant.approval.work_effect.create',
+  'coordinate-project': 'personal_assistant.approval.work_effect.coordinate-project',
+  transfer: 'personal_assistant.approval.work_effect.transfer',
+  'new-worktree': 'personal_assistant.approval.work_effect.new-worktree',
   revise: 'personal_assistant.approval.work_effect.revise',
   'linked-conversation': 'personal_assistant.approval.work_effect.linked-conversation'
 } as const

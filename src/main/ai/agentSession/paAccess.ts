@@ -178,7 +178,7 @@ export function createTrustedTurn<Permission extends object>(
         const binding = work && personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
         if (!work || !binding || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId)
           return undefined
-        assistantWorkService.verifyTx(tx, work, binding.mainSessionId, sessionId)
+        personalAssistantService.assertWorkDeliveryTx(tx, sessionId, sourceRef, 'delivering')
       } else assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
     } else {
       return undefined

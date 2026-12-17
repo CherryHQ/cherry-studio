@@ -301,6 +301,26 @@ it('matches duplicate attachment positions to the files a user can preview', asy
   expect(within(files).getAllByText('Report.pdf', { exact: true })).toHaveLength(2)
 })
 
+it.each([
+  ['new-worktree', 'Create an isolated Git worktree from this workspace and assign “Figures” to Reports there.'],
+  ['coordinate-project', 'Let project “Reports” coordinate “Figures” and assign work within this workspace.'],
+  ['transfer', 'Transfer “Figures” from version 2 to the selected conversation with Reports.']
+] as const)('makes the effect of %s explicit in the approval', async (effect, text) => {
+  await openPage({
+    approval: {
+      kind: 'dispatch-work',
+      effect,
+      scope: effect === 'transfer' ? 'linked' : 'workspace',
+      agentName: 'Reports',
+      workTitle: 'Figures',
+      revision: 2,
+      excerpts: [],
+      attachments: []
+    }
+  })
+  expect(await screen.findByText(text)).toBeInTheDocument()
+})
+
 it.each([undefined, 'Quarterly updates'])(
   'uses the same conversation marker on the approval and the conversation picker (%s)',
   async (conversationName) => {

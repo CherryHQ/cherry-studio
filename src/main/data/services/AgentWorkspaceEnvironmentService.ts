@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 import path from 'path'
 
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists } from 'drizzle-orm'
@@ -145,6 +147,22 @@ export class AgentWorkspaceEnvironmentService {
     }
     return environment
   }
+  /** Delivery binds the physical checkout. Reusing its path must not redirect queued work. */
+  checkoutIdentityTx(tx: DbOrTx, id: string, workspaceId: string) {
+    const environment = this.assertBindableTx(tx, id, workspaceId, 'dispatch work')
+    try {
+      const canonical = realpathSync(environment.path)
+      const info = statSync(canonical, { bigint: true })
+      if (info.isDirectory() && info.ino)
+        return createHash('sha256')
+          .update(JSON.stringify([canonical, String(info.dev), String(info.ino), String(info.birthtimeNs)]))
+          .digest('base64url')
+    } catch {
+      throw DataApiErrorFactory.notFound('Worktree directory')
+    }
+    throw DataApiErrorFactory.invalidOperation('dispatch work', 'worktree identity unavailable')
+  }
+
   createTx(
     tx: DbOrTx,
     input: {

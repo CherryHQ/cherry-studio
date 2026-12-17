@@ -113,7 +113,13 @@ const dispatch = z.strictObject({
   agent: ref.optional().describe('Explicitly requested agent. Omit to use Cherry Assistant.'),
   session: ref.optional().describe('Only a session explicitly linked by the user.'),
   workspace: ref.optional().describe('Requested working location. Omit for a separate private directory.'),
-  environment: ref.optional().describe('Requested active worktree in this workspace.')
+  environment: ref.optional().describe('Requested active worktree in this workspace.'),
+  new_worktree: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Create a new isolated Git worktree from the workspace HEAD for this new assignment. Requires a Git workspace. Never combine with session, environment or work. No automatic merge.'
+    )
 })
 
 function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatch>) {
@@ -132,6 +138,7 @@ function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatc
       target_session_id: targets.session(args.session),
       workspace_id: targets.workspace(args.workspace),
       environment: targets.environment(args.environment),
+      new_worktree: args.new_worktree,
       workRef: work?.workRef,
       expectedRevision: work?.revision
     }
@@ -139,7 +146,7 @@ function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatc
 }
 
 const projectRequest = dispatch
-  .omit({ transfer: true, session: true, agent: true, workspace: true, environment: true })
+  .omit({ new_worktree: true, transfer: true, session: true, agent: true, workspace: true, environment: true })
   .extend({
     project: ref.describe('An active project reference from list_work.'),
     acceptance: z

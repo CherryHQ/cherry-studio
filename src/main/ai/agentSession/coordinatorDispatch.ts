@@ -7,6 +7,7 @@ import { application } from '@application'
 import type { AssistantWorkRow } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
+import type { ProvisionedForkEnvironment } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
@@ -19,10 +20,11 @@ import {
   readJointWorkTx
 } from '@data/services/assistantAssignments'
 import { projectWorkTitleTx } from '@data/services/assistantMaterials'
-import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
+import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { isCoordinatorAgentTx } from '@data/services/utils/coordinatorAgent'
 import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
 import {
@@ -38,6 +40,7 @@ import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+import { KeyedMutex } from '@shared/utils/async'
 
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
@@ -56,6 +59,7 @@ export type WorkInput = {
   target_session_id?: string
   workspace_id?: string
   environment?: string
+  new_worktree?: boolean
   workRef?: string
   expectedRevision?: number
 }
@@ -120,6 +124,7 @@ function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInp
       input.target_session_id ||
       input.transfer ||
       input.environment ||
+      input.new_worktree ||
       (input.workRef && works.currentTx(tx, input.workRef)?.parentDeliveryId !== parent.deliveryId))
   )
     conflict()
@@ -140,6 +145,7 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     item < 1 ||
     item > MAX_WORK_ITEMS ||
     (input.transfer && (!input.workRef || !input.target_session_id)) ||
+    (input.new_worktree && (!input.workspace_id || input.workRef || input.environment || input.target_session_id)) ||
     (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
     (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
   )
@@ -155,7 +161,8 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     input.expectedRevision,
     input.attachments ?? [],
     input.source_excerpts ?? [],
-    ...(input.group || input.transfer ? [input.group?.items, input.transfer] : [])
+    ...(input.group || input.transfer ? [input.group?.items, input.transfer] : []),
+    ...(input.new_worktree ? ['new-worktree'] : [])
   ])
   function existing(tx: DbOrTx) {
     const parentId = input.workRef ? undefined : projectHandoffTx(tx, origin)?.deliveryId
@@ -238,7 +245,15 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
       : undefined
   const preview: Extract<PersonalAssistantApprovalPreview, { kind: 'dispatch-work' }> = {
     kind: 'dispatch-work',
-    effect: prior ? 'revise' : target ? 'linked-conversation' : 'create',
+    effect: input.new_worktree
+      ? 'new-worktree'
+      : input.transfer
+        ? 'transfer'
+        : prior
+          ? 'revise'
+          : target
+            ? 'linked-conversation'
+            : 'create',
     scope:
       target?.purpose === 'ordinary'
         ? 'linked'
@@ -276,11 +291,14 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
       agent?.id,
       workspace?.id,
       environment?.id,
-      material?.materialIdentity
+      material?.materialIdentity,
+      destination && findProjectTx(tx, destination)?.revision
     ])
   }
 }
 
+// The database protects the receipt. Serialize checkout creation before touching Git.
+const checkoutAdmissions = new KeyedMutex()
 export async function dispatchWork(
   origin: TrustedTurn,
   requested: WorkInput,
@@ -327,101 +345,154 @@ export async function dispatchWork(
       ? loadBuiltinAgentEnsureInput(BUILTIN_AGENT_ROLE.ASSISTANT)
       : undefined
 
-  const result = db.withWriteTx((tx) => {
-    assertAvailable(origin)
-    const replay = existing(tx)
-    if (replay) return { row: replay }
-    const parent = projectHandoffTx(tx, origin)
-    if (approvedIdentity && describeDispatchWork(origin, input).identity !== approvedIdentity) conflict()
-    assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
-    const previous = input.workRef
-      ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
-      : undefined
-    const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
-    const sessionId = existingId ?? uuidv4()
-    if (existingId && application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(existingId)) conflict()
-    const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
-    if (!existingId) {
-      const agentId =
-        input.target_agent_id ??
-        seeded?.agent.id ??
-        agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
-      if (!agentId) throw DataApiErrorFactory.notFound('Agent')
-      // A fresh profile can have a seeded Assistant with no model. Keep the fallback local to this worker.
-      const fallbackModel =
-        !input.target_agent_id && !agentService.getAgent(agentId)?.model
-          ? (sessions.getById(origin.sessionId).model ?? agentService.getAgent(origin.agentId)?.model)
+  const reservedId = uuidv4()
+  const approved = approvedIdentity ?? (input.new_worktree ? describeDispatchWork(origin, input).identity : undefined)
+  const accept = (prepared?: ProvisionedForkEnvironment) =>
+    db.withWriteTx((tx) => {
+      signal?.throwIfAborted()
+      assertAvailable(origin)
+      const replay = existing(tx)
+      if (replay) return { row: replay }
+      const parent = projectHandoffTx(tx, origin)
+      if (approved && describeDispatchWork(origin, input).identity !== approved) conflict()
+      assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
+      const previous = input.workRef
+        ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
+        : undefined
+      const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
+      const sessionId = existingId ?? reservedId
+      if (!!prepared !== !!input.new_worktree) conflict()
+      const created =
+        prepared && input.workspace_id
+          ? agentWorkspaceEnvironmentService.createTx(tx, {
+              workspaceId: input.workspace_id,
+              pluginId: prepared.pluginId,
+              provisionerId: prepared.provisionerId,
+              path: prepared.path,
+              name: prepared.name,
+              provisionerStateJson: prepared.provisionerStateJson
+            })
           : undefined
-      sessions.createTx(
-        tx,
-        sessionId,
-        {
-          agentId,
-          name: materials.length ? '' : title,
-          ...(fallbackModel && { model: fallbackModel }),
-          workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
-        },
-        { type: 'conversation', purpose: 'worker' },
-        Date.now(),
-        null,
-        null,
-        input.environment ?? null
+      if (existingId && application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(existingId))
+        conflict()
+      const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
+      if (!existingId) {
+        const agentId =
+          input.target_agent_id ??
+          seeded?.agent.id ??
+          agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
+        if (!agentId) throw DataApiErrorFactory.notFound('Agent')
+        // A fresh profile can have a seeded Assistant with no model. Keep the fallback local to this worker.
+        const fallbackModel =
+          !input.target_agent_id && !agentService.getAgent(agentId)?.model
+            ? (sessions.getById(origin.sessionId).model ?? agentService.getAgent(origin.agentId)?.model)
+            : undefined
+        sessions.createTx(
+          tx,
+          sessionId,
+          {
+            agentId,
+            name: materials.length ? '' : title,
+            ...(fallbackModel && { model: fallbackModel }),
+            workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
+          },
+          { type: 'conversation', purpose: 'worker' },
+          Date.now(),
+          null,
+          null,
+          created?.id ?? input.environment ?? null
+        )
+        if (created && prepared?.entityWrites?.length)
+          pluginStorageService.applyEntityWriteIntentsTx(
+            tx,
+            {
+              'created-session': sessionId,
+              'created-workspace': input.workspace_id,
+              'created-environment': created.id
+            },
+            prepared.entityWrites.map((intent) => ({ pluginId: created.pluginId, intent }))
+          )
+      }
+      const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : previous)
+      if (
+        input.transfer &&
+        (!previous ||
+          previous.sessionId === sessionId ||
+          previous.workspaceId !== target.workspaceId ||
+          readAssignmentTx(tx, previous.deliveryId))
       )
-    }
-    const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : previous)
-    if (
-      input.transfer &&
-      (!previous ||
-        previous.sessionId === sessionId ||
-        previous.workspaceId !== target.workspaceId ||
-        readAssignmentTx(tx, previous.deliveryId))
-    )
-      conflict()
-    if (
-      (existingId && (!previous || input.transfer) && (!target.grantId || linked?.grantId !== target.grantId)) ||
-      (input.target_session_id && input.target_session_id !== sessionId) ||
-      (input.target_agent_id && input.target_agent_id !== target.agentId) ||
-      (input.workspace_id && target.workspaceId !== input.workspace_id) ||
-      (input.environment && input.environment !== target.environmentId) ||
-      !runtimeDriverRegistry.getAgentSessionDriver(target.agentType)
-    )
-      conflict()
+        conflict()
+      if (
+        (existingId && (!previous || input.transfer) && (!target.grantId || linked?.grantId !== target.grantId)) ||
+        (input.target_session_id && input.target_session_id !== sessionId) ||
+        (input.target_agent_id && input.target_agent_id !== target.agentId) ||
+        (input.workspace_id && target.workspaceId !== input.workspace_id) ||
+        (input.environment && input.environment !== target.environmentId) ||
+        !runtimeDriverRegistry.getAgentSessionDriver(target.agentType)
+      )
+        conflict()
 
-    assertProjectWorkAllowedTx(tx, target.workspaceId)
-    if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
-    const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
-    const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
-    const request = messages.acceptCoordinatorDeliveryTx(tx, {
-      senderAgentId: origin.agentId,
-      senderSessionId: origin.sessionId,
-      senderMessageId: origin.turnRef,
-      receiverSessionId: sessionId,
-      receiverPurpose: target.purpose,
-      parentId: anchor,
-      ...payload
+      assertProjectWorkAllowedTx(tx, target.workspaceId)
+      if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
+      const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
+      const checkoutIdentity = target.environmentId
+        ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, target.environmentId, target.workspaceId)
+        : undefined
+      if (prior && !input.transfer && prior.envelope.checkoutIdentity !== checkoutIdentity) conflict()
+      const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
+      const request = messages.acceptCoordinatorDeliveryTx(tx, {
+        senderAgentId: origin.agentId,
+        senderSessionId: origin.sessionId,
+        senderMessageId: origin.turnRef,
+        receiverSessionId: sessionId,
+        receiverPurpose: target.purpose,
+        checkoutIdentity,
+        parentId: anchor,
+        ...payload
+      })
+      const row = works.recordTx(tx, {
+        deliveryId: request.id,
+        workRef: previous?.workRef ?? randomBytes(12).toString('base64url'),
+        revision: (previous?.revision ?? 0) + 1,
+        ownerSessionId: origin.sessionId,
+        sourceId: origin.sourceRef,
+        item,
+        fingerprint,
+        title,
+        sessionId,
+        agentId: target.agentId,
+        workspaceId: target.workspaceId,
+        environmentId: target.environmentId,
+        grantId: target.grantId,
+        parentDeliveryId: parent?.deliveryId,
+        jointItems: input.group?.items
+      })
+      if (materials.length) bindMaterialsTx(tx, request.id, materials)
+      return { row, request, seeded }
     })
-    const row = works.recordTx(tx, {
-      deliveryId: request.id,
-      workRef: previous?.workRef ?? randomBytes(12).toString('base64url'),
-      revision: (previous?.revision ?? 0) + 1,
-      ownerSessionId: origin.sessionId,
-      sourceId: origin.sourceRef,
-      item,
-      fingerprint,
-      title,
-      sessionId,
-      agentId: target.agentId,
-      workspaceId: target.workspaceId,
-      environmentId: target.environmentId,
-      grantId: target.grantId,
-      parentDeliveryId: parent?.deliveryId,
-      jointItems: input.group?.items
-    })
-    if (materials.length) bindMaterialsTx(tx, request.id, materials)
-    return { row, request, seeded }
-  })
 
+  const workspaceId = input.workspace_id
+  const result =
+    input.new_worktree && workspaceId
+      ? await checkoutAdmissions.runExclusive(
+          digest([origin.sessionId, origin.sourceRef, item]),
+          async (): Promise<ReturnType<typeof accept>> => {
+            signal?.throwIfAborted()
+            assertAvailable(origin)
+            const replay = existing(db.getDb())
+            if (replay) return { row: replay }
+            if (describeDispatchWork(origin, input).identity !== approved) conflict()
+            return application
+              .get('AgentSessionRuntimeService')
+              .withDispatchWorktree(origin.sessionId, workspaceId, reservedId, accept, signal)
+          }
+        )
+      : accept()
   if (result.request) {
+    if (input.new_worktree)
+      application
+        .get('IpcApiService')
+        .broadcast('agent.workspace.environment.changed', { workspaceId: result.row.workspaceId })
     if (result.seeded?.created || result.seeded?.restored) agentService.emitAgentCreated(result.seeded.agent)
     messages.publishDeliveryChanges([result.request])
     application.get('AgentSessionDeliveryService').kick(result.row.sessionId)

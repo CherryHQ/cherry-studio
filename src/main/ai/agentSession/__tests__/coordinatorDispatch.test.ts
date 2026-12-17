@@ -1,3 +1,5 @@
+import { tmpdir } from 'node:os'
+
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -85,7 +87,7 @@ describe('coordinator work dispatch', () => {
       .values({
         id: 'tree',
         name: 'Checkout',
-        path: '/tmp/sprint',
+        path: tmpdir(),
         workspaceId: 'A',
         pluginId: 'git',
         provisionerId: 'test'
@@ -99,7 +101,7 @@ describe('coordinator work dispatch', () => {
     const created = sessions.getById(first.sessionId)
     expect(created.agentId).toBe('assistant')
     expect(created.workspaceId).toBe('A')
-    expect(created.environment?.path).toBe('/tmp/sprint')
+    expect(created.environment?.path).toBe(tmpdir())
     expect(pa.getPurpose(first.sessionId)).toBe('worker')
     expect(() => sessions.getById(first.sessionId, { ordinaryOnly: true })).toThrow()
     expect(host.kick.mock.calls).toEqual([[first.sessionId]])

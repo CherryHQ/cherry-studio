@@ -25,6 +25,7 @@ export const AgentSessionForkResourcesSchema = z.object({
       provisionerId: z.string().min(1),
       path: AbsoluteFilePathSchema,
       identity: z.string().optional(),
+      protectedCheckout: z.literal(true).optional(),
       state: z.json()
     })
     .optional(),

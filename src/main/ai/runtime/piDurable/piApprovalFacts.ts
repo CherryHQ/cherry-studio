@@ -58,7 +58,7 @@ const BEHAVIOR_META_TOOLS = new Set([
 ])
 
 function disabledProjectTarget(input: Record<string, JsonValue>) {
-  return ['agent', 'session', 'environment', 'transfer'].some((key) => input[key] !== undefined)
+  return ['agent', 'session', 'environment', 'new_worktree', 'transfer'].some((key) => input[key] !== undefined)
 }
 
 /** Gather environment facts; the shared behavior gate decides whether the call may run. */

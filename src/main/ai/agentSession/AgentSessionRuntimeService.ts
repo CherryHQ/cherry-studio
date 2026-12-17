@@ -11,6 +11,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as childContexts } from '@data/services/AgentSessionContextService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
+import type { ProvisionedForkEnvironment } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -620,6 +621,20 @@ export class AgentSessionRuntimeService extends BaseService {
     const forking = this.forks.fork(sourceSessionId, messageId, ...args)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
+  }
+
+  withDispatchWorktree<T>(
+    sourceSessionId: string,
+    workspaceId: string,
+    targetSessionId: string,
+    publish: (prepared: ProvisionedForkEnvironment) => T,
+    signal?: AbortSignal
+  ): Promise<T> {
+    this.assertSessionWritable(sourceSessionId)
+    if (this.isShuttingDown || this.isWriteQuiesced) throw new AgentSessionEditError('busy')
+    const work = this.forks.withDispatchWorktree(sourceSessionId, workspaceId, targetSessionId, publish, signal)
+    this.syncRuntimeActivity()
+    return work.finally(() => this.syncRuntimeActivity())
   }
 
   cancelSessionFork(operationId: string): boolean {

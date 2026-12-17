@@ -12,6 +12,7 @@ import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import {
   AgentSessionForkSourceError,
   agentSessionForkService,
+  type ProvisionedForkEnvironment,
   type AgentSessionTaskRunForkTarget
 } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
@@ -107,6 +108,84 @@ export class AgentSessionForkOperations {
         this.pending.delete(key)
       })
     this.pending.set(key, { sourceSessionId, operationId, requestId, promise, controller })
+    return promise
+  }
+
+  /** Reuse the fork resource journal without creating a history fork or an ordinary session. */
+  withDispatchWorktree<T>(
+    sourceSessionId: string,
+    workspaceId: string,
+    targetSessionId: string,
+    publish: (prepared: ProvisionedForkEnvironment) => T,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const operationId = randomUUID()
+    const controller = new AbortController()
+    const cancellation = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+    const target = {
+      kind: 'provision',
+      pluginId: 'builtin.vcs',
+      provisionerId: 'worktree',
+      options: { preserveChangesOnRollback: true }
+    } as const
+    const promise = Promise.resolve()
+      .then(() =>
+        workspaceEnvironmentService.withForkProvisioner(
+          target,
+          async (operation) => {
+            cancellation.throwIfAborted()
+            const workspace = agentWorkspaceService.getById(workspaceId)
+            const resources: AgentSessionForkResources = {
+              version: 1,
+              operationId,
+              targetSessionId,
+              createdAt: Date.now(),
+              artifactDirectory: path.join(application.getPath('feature.agents.forks'), operationId),
+              published: []
+            }
+            using reservations = new DisposableStack()
+            await mkdir(application.getPath('feature.agents.forks'), { recursive: true })
+            try {
+              const environment = await provisionForkEnvironment(
+                { workspace, environment: null },
+                target,
+                operation,
+                resources,
+                operationId,
+                reservations,
+                true
+              )
+              cancellation.throwIfAborted()
+              operation.signal.throwIfAborted()
+              const result = publish(environment)
+              if (agentSessionForkService.hasPublishedSession(targetSessionId)) {
+                await removeForkResources(operationId).catch((error) =>
+                  logger.warn('Retained committed worktree journal', { operationId, error })
+                )
+              }
+              return result
+            } finally {
+              if (!agentSessionForkService.hasPublishedSession(targetSessionId)) {
+                await this.cleanup(resources, operation).catch((error) =>
+                  logger.warn('Retained uncommitted worktree for recovery', { operationId, error })
+                )
+              }
+            }
+          },
+          cancellation
+        )
+      )
+      .finally(() => this.pending.delete(operationId))
+    // Shutdown joins the operation even when its caller receives a failed or superseded dispatch.
+    this.pending.set(operationId, {
+      operationId,
+      sourceSessionId,
+      controller,
+      promise: promise.then(
+        () => targetSessionId,
+        () => targetSessionId
+      )
+    })
     return promise
   }
 
