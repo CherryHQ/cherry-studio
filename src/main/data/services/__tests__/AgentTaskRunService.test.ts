@@ -776,7 +776,7 @@ describe('AgentTaskRunService', () => {
       .map((row) => String((row as { detail: string }).detail))
     expect(details.some((d) => /SCAN .*agent_task_run/.test(d))).toBe(false)
     expect(details.some((d) => /CORRELATED/i.test(d))).toBe(false)
-    expect(details.some((d) => /notification_record_time_idx/.test(d))).toBe(true)
+    expect(details.some((d) => /notification_record_(?:unread_kind_time|unread_time|time)_idx/.test(d))).toBe(true)
     expect(
       details.some((d) => /SEARCH .*agent_task_run USING.*PRIMARY KEY|sqlite_autoindex_agent_task_run/.test(d))
     ).toBe(true)

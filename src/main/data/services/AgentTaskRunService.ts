@@ -492,13 +492,16 @@ export class AgentTaskRunService {
     retainedBefore: number,
     options: { afterRunId?: string; limit: number }
   ): Array<{ runId: string; taskId: string; sessionId: string }> {
-    const finishedAt = sql`coalesce(${agentTaskRunTable.finishedAt}, ${agentTaskRunTable.scheduledAt})`
     return this.selectRunSessions(application.get('DbService').getDb())
       .where(
         and(
           options.afterRunId ? gt(agentTaskRunTable.id, options.afterRunId) : undefined,
           notInArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]),
-          or(releasableRun(), lt(finishedAt, retainedBefore))
+          or(
+            releasableRun(),
+            lt(agentTaskRunTable.finishedAt, retainedBefore),
+            and(isNull(agentTaskRunTable.finishedAt), lt(agentTaskRunTable.scheduledAt, retainedBefore))
+          )
         )
       )
       .orderBy(asc(agentTaskRunTable.id))
@@ -760,17 +763,22 @@ export class AgentTaskRunService {
   }
 
   private findUnreadRunIds(db: DbOrTx, runIds: readonly string[]): Set<string> {
-    if (runIds.length === 0) return new Set()
-    const targetIds = new Set(runIds)
+    const uniqueIds = [...new Set(runIds)]
+    if (uniqueIds.length === 0) return new Set()
     const n = notificationRecordTable
-    const rows = db
-      .select({ runId: sql<string | null>`json_extract(${n.target}, '$.runId')` })
-      .from(n)
-      .where(unreadNotificationWhere(Date.now() - NOTIFICATION_RETENTION_MS))
-      .all()
+    const runIdExpr = sql<string | null>`json_extract(${n.target}, '$.runId')`
+    const cutoff = Date.now() - NOTIFICATION_RETENTION_MS
     const unread = new Set<string>()
-    for (const row of rows) {
-      if (row.runId && targetIds.has(row.runId)) unread.add(row.runId)
+    for (let i = 0; i < uniqueIds.length; i += 500) {
+      const chunk = uniqueIds.slice(i, i + 500)
+      const rows = db
+        .select({ runId: runIdExpr })
+        .from(n)
+        .where(and(unreadNotificationWhere(cutoff), inArray(runIdExpr, chunk)))
+        .all()
+      for (const row of rows) {
+        if (row.runId) unread.add(row.runId)
+      }
     }
     return unread
   }

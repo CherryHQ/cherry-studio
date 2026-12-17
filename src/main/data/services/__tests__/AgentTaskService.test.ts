@@ -12,7 +12,8 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
-    getSubscribedChannels: vi.fn()
+    getSubscribedChannels: vi.fn(),
+    getSubscribedChannelIdsByTaskIds: vi.fn()
   }
 }))
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -82,6 +83,8 @@ describe('AgentTaskService (read side)', () => {
     notifyDataApiDataChangeMock.mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValue([])
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReset()
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValue(new Map())
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReset()
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValue(null)
     vi.mocked(agentSessionService.getTaskSessionIdsByScheduleIds).mockReset()

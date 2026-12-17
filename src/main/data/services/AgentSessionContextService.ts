@@ -317,35 +317,27 @@ class AgentSessionContextService {
       .select()
       .from(contexts)
       .where(
-        and(eq(contexts.sessionId, sessionId), isNull(contexts.parentContextId), ne(contexts.status, 'reclaimable'))
+        and(
+          eq(contexts.sessionId, sessionId),
+          isNull(contexts.parentContextId),
+          ne(contexts.status, 'reclaimable'),
+          sql`NOT EXISTS (
+            SELECT 1 FROM ${messages}
+            WHERE ${messages.sessionId} = ${sessionId} AND ${messages.contextId} = ${contexts.id}
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM ${messages}
+            WHERE ${messages.sessionId} = ${sessionId} AND ${messages.inputContextId} = ${contexts.id}
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM agent_session_context child
+            WHERE child.parent_context_id = ${contexts.id} AND child.status != 'reclaimable'
+          )`
+        )
       )
       .all()
-    const orphaned: AgentSessionContextRow[] = []
-    for (const candidate of candidates) {
-      const hasMessages = tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sessionId, sessionId), eq(messages.contextId, candidate.id)))
-        .limit(1)
-        .get()
-      if (hasMessages) continue
-      const hasInputs = tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sessionId, sessionId), eq(messages.inputContextId, candidate.id)))
-        .limit(1)
-        .get()
-      if (hasInputs) continue
-      const hasActiveChild = tx
-        .select({ id: contexts.id })
-        .from(contexts)
-        .where(and(eq(contexts.parentContextId, candidate.id), ne(contexts.status, 'reclaimable')))
-        .limit(1)
-        .get()
-      if (hasActiveChild) continue
-      orphaned.push(this.markReclaimableTx(tx, candidate.id))
-    }
-    return orphaned
+    if (candidates.length === 0) return []
+    return candidates.map((candidate) => this.markReclaimableTx(tx, candidate.id))
   }
 
   isDurableStoreClaimed(durableStoreId: string): boolean {
@@ -540,6 +532,7 @@ class AgentSessionContextService {
   }
 
   removeRootMessagesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]): void {
+    if (messageIds.length === 0) return
     const removedMessages = new Set(messageIds)
     for (const context of tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()) {
       const root = context.projectionState?.root
@@ -868,9 +861,21 @@ class AgentSessionContextService {
             .map((row) => row.id)
         )
       : new Set<string>()
+    const existingCheckpoints = validIds.size
+      ? new Map(
+          tx
+            .select({ messageId: contextCheckpoints.messageId, checkpoint: contextCheckpoints.checkpoint })
+            .from(contextCheckpoints)
+            .where(
+              and(eq(contextCheckpoints.contextId, context.id), inArray(contextCheckpoints.messageId, [...validIds]))
+            )
+            .all()
+            .map((row) => [row.messageId, row.checkpoint])
+        )
+      : new Map<string, unknown>()
     for (const [msgId, value] of Object.entries(checkpointMapping)) {
       if (!validIds.has(msgId)) continue
-      const existing = RuntimeForkAnchorSchema.safeParse(this.readCheckpointTx(tx, context.id, msgId))
+      const existing = RuntimeForkAnchorSchema.safeParse(existingCheckpoints.get(msgId))
       const payload =
         typeof value === 'object' && value !== null && 'checkpoint' in value
           ? value
