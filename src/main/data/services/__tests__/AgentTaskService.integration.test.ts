@@ -493,7 +493,7 @@ describe('AgentTaskService ownership mutation contract', () => {
   const dbh = setupTestDatabase()
 
   it.each(['targeted', 'reconciliation'] as const)(
-    '%s returns deleted schedules without deciding workspace ownership',
+    '%s deletes the schedules of a missing owner without deleting their workspace',
     (mode) => {
       dbh.db
         .insert(agentWorkspaceTable)
@@ -501,11 +501,11 @@ describe('AgentTaskService ownership mutation contract', () => {
         .run()
       const schedule = jobScheduleService.create({
         type: 'agent.task',
-        name: 'heartbeat_missing',
+        name: 'task_missing',
         trigger: { kind: 'interval', ms: 60_000 },
         jobInputTemplate: {
           agentId: 'missing',
-          prompt: '__heartbeat__',
+          prompt: 'Run task',
           workspace: { type: 'user', workspaceId: 'workspace' }
         },
         catchUpPolicy: { kind: 'skip-missed' }
@@ -519,7 +519,7 @@ describe('AgentTaskService ownership mutation contract', () => {
 
       expect(jobScheduleService.getById(schedule.id)).toBeNull()
       expect(dbh.db.select().from(agentWorkspaceTable).all()).toMatchObject([{ id: 'workspace' }])
-      expect(result).toEqual({ scheduleIds: [schedule.id], deletedSchedules: [schedule] })
+      expect(result).toEqual({ scheduleIds: [schedule.id] })
     }
   )
 })

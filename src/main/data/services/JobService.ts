@@ -760,10 +760,10 @@ export class JobService {
   /**
    * Keep only the latest `keepPerSchedule` terminal jobs per schedule (jobs
    * without a schedule share one budget per type); delete the rest. Grouping
-   * per schedule is load-bearing: a chatty schedule (e.g. a default-on
-   * heartbeat ticking every 30 minutes) must not evict the run history of
-   * sibling schedules — `listRecentTerminalByScheduleId` circuit breakers and
-   * the run log both read that history. At Phase 1 scale (thousands of
+   * per schedule is load-bearing: a chatty schedule (e.g. one ticking every
+   * few minutes) must not evict the run history of sibling schedules —
+   * `listRecentTerminalByScheduleId` circuit breakers and the run log both
+   * read that history. At Phase 1 scale (thousands of
    * terminal rows total) this in-memory pass is cheaper than a
    * window-function SQL and portable across SQLite versions.
    */

@@ -5,29 +5,11 @@ import { defangSystemReminderTags } from '@main/ai/untrustedContent'
  *
  * Scheduled triggers are not user messages. Without framing, the agent reads the
  * stored instruction as a fresh user request and replies in the wrong perspective
- * (e.g. "Thanks for the reminder" for "Remind me to drink water"). Heartbeat and
- * regular scheduled tasks share this helper so the framing stays consistent.
+ * (e.g. "Thanks for the reminder" for "Remind me to drink water").
  */
 
-export type ScheduledTriggerKind = 'task' | 'heartbeat'
-
-export function frameScheduledTrigger(input: {
-  kind: ScheduledTriggerKind
-  taskName?: string | null
-  instruction: string
-}): string {
+export function frameScheduledTrigger(input: { taskName?: string | null; instruction: string }): string {
   const instruction = input.instruction.trim()
-
-  if (input.kind === 'heartbeat') {
-    return [
-      '[Heartbeat]',
-      'This is a periodic heartbeat. The instructions below are from your heartbeat.md file.',
-      'Process each item, take action where possible, and use the notify tool to alert the user of important results.',
-      '',
-      '---',
-      instruction
-    ].join('\n')
-  }
 
   const lines = [
     '[System: Scheduled task trigger]',

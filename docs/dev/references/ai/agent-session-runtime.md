@@ -15,8 +15,7 @@ sources:
   - src/main/ai/agents/taskRunResult.ts
   - src/main/ai/agents/agentTaskRunRetentionJobHandler.ts
   - src/main/data/services/AgentTaskRunService.ts
-  - src/main/ai/agents/heartbeatSchedule.ts
-  - src/shared/ai/agentHeartbeat.ts
+  - src/main/ai/agents/heartbeatConversion.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
   - src/main/ai/runtime/piDurable
