@@ -26,14 +26,23 @@ import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+import { decodeBmpToRgba } from './bmpDecoder'
+
 const logger = loggerService.withContext('ai:fileProcessor')
 // Ark documents edges >14 px; 15 also satisfies an inclusive 14 px floor.
 // This is an attachment compatibility target, not a universal provider minimum.
 const MIN_ATTACHMENT_IMAGE_EDGE = 15
 const MAX_IMAGE_VALIDATIONS = 512
-/** Decisions by data URL digest: `null` rejects, `url` replaces the image with its padded form. */
-const imageValidations = new Map<string, { url?: string } | null>()
+/** Decisions by data URL digest: `null` rejects; otherwise the replacement URL/media type, if any. */
+const imageValidations = new Map<string, { url?: string; mediaType?: string } | null>()
 const MAX_ATTACHMENT_IMAGE_PIXELS = 100_000_000
+/**
+ * Image formats every vision provider accepts without transcoding. Anything else
+ * that is locally decodable (BMP, TIFF, AVIF, …) is re-encoded below: providers
+ * reject those with a 400 at request time, which fails the whole turn and keeps
+ * failing while the attachment stays in history.
+ */
+const PROVIDER_IMAGE_MEDIA_TYPE_RE = /^image\/(?:png|jpeg|webp|gif)$/i
 
 // `type/subtype`, per RFC 6838; `*` in the subtype allows the `image/*`
 // placeholder the ai-sdk gateway converters emit for remote images with no
@@ -133,22 +142,93 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
   const materialized = await materializeInner(part)
   if (materialized === null) return null
   const normalized = sanitizeFilePartMediaType(materialized)
-  // Validate only locally available formats in this contract. Do not fetch
-  // remote URLs or reject other formats merely because this decoder lacks them.
-  if (!/^image\/(?:png|jpeg|webp|gif)$/i.test(normalized.mediaType) || !normalized.url.startsWith('data:'))
-    return normalized
-  // History images repeat on every native model call; validate each content once.
+  // Only local bytes are inspected. Remote URLs are left untouched: fetching
+  // them here would change request latency and trust boundaries, and this
+  // decoder's format support says nothing about the provider's.
+  if (!normalized.url.startsWith('data:')) return normalized
+  // Non-image files (PDF, text, audio) keep their own media type.
+  if (!/^image\//i.test(normalized.mediaType)) return normalized
+  // History images repeat on every native model call; prepare each content once.
   const key = hash('sha256', normalized.url)
   const known = imageValidations.get(key)
   if (known !== undefined) {
     imageValidations.delete(key)
     imageValidations.set(key, known)
-    return known && (known.url ? { ...normalized, url: known.url } : normalized)
+    return known === null
+      ? null
+      : { ...normalized, url: known.url ?? normalized.url, mediaType: known.mediaType ?? normalized.mediaType }
   }
-  const validated = await validateImage(normalized)
-  imageValidations.set(key, validated && (validated === normalized ? {} : { url: validated.url }))
+  const prepared = PROVIDER_IMAGE_MEDIA_TYPE_RE.test(normalized.mediaType)
+    ? await validateImage(normalized)
+    : await transcodeToProviderImage(normalized)
+  imageValidations.set(
+    key,
+    prepared === null ? null : prepared === normalized ? {} : { url: prepared.url, mediaType: prepared.mediaType }
+  )
   if (imageValidations.size > MAX_IMAGE_VALIDATIONS) imageValidations.delete(imageValidations.keys().next().value!)
-  return validated
+  return prepared
+}
+
+/**
+ * Re-encode a locally decodable image whose format providers reject into one
+ * they accept. PNG keeps transparency, JPEG keeps photographs small. Returns
+ * `null` when the bytes cannot be decoded, so the caller shows the existing
+ * "could not read this file" note instead of sending bytes that would fail
+ * every later turn of the conversation.
+ */
+async function transcodeToProviderImage(part: FileUIPart): Promise<FileUIPart | null> {
+  try {
+    const comma = part.url.indexOf(',')
+    if (comma < 0) return null
+    const header = part.url.slice(0, comma)
+    const payload = part.url.slice(comma + 1)
+    const bytes = /;base64$/i.test(header)
+      ? Buffer.from(payload, 'base64')
+      : Buffer.from(
+          payload.replace(/%([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))),
+          'binary'
+        )
+    const sharp = (await import('sharp')).default
+    if (/^image\/(?:bmp|x-ms-bmp)$/i.test(part.mediaType)) {
+      // sharp's bundled libvips has no BMP loader. Decode from the pixel offset
+      // and masks the header declares: `bmp-js` assumes a 40-byte header, so a
+      // V4/V5 file would lose its channel order and alpha. The budget is
+      // enforced before the bitmap is allocated, and layouts that cannot be
+      // decoded exactly return null, so the caller shows the existing
+      // "could not read this file" note rather than a colour-shifted image.
+      const decoded = decodeBmpToRgba(bytes, MAX_ATTACHMENT_IMAGE_PIXELS)
+      if (decoded === null) return null
+      const png = await sharp(decoded.data, {
+        raw: { width: decoded.width, height: decoded.height, channels: 4 },
+        limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS
+      })
+        .png()
+        .toBuffer()
+      logger.info('Re-encoded BMP attachment as PNG', { filename: part.filename })
+      return { ...part, mediaType: 'image/png', url: `data:image/png;base64,${png.toString('base64')}` }
+    }
+    const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
+    const metadata = await sharp(bytes, decodeOptions).metadata()
+    // `metadata()` alone accepts truncated pixel data, so decode a frame before encoding.
+    await sharp(bytes, decodeOptions).stats()
+    const mediaType = metadata.hasAlpha ? 'image/png' : 'image/jpeg'
+    const encoder = sharp(bytes, decodeOptions).autoOrient()
+    const encoded =
+      mediaType === 'image/png' ? await encoder.png().toBuffer() : await encoder.jpeg({ quality: 90 }).toBuffer()
+    logger.info('Re-encoded attachment image into a provider-supported format', {
+      filename: part.filename,
+      from: part.mediaType,
+      to: mediaType
+    })
+    return { ...part, mediaType, url: `data:${mediaType};base64,${encoded.toString('base64')}` }
+  } catch (error) {
+    logger.warn('Unreadable image attachment format; using the existing file failure note', {
+      filename: part.filename,
+      mediaType: part.mediaType,
+      reason: error instanceof Error ? error.message : String(error)
+    })
+    return null
+  }
 }
 
 async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null> {
