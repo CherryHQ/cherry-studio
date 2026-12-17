@@ -29,10 +29,11 @@ import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
 function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemplate; detail?: boolean }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useTemporaryValue(false)
-  const copyText = item.description.trim() ? item.description : item.prompt
+  const hasDescription = Boolean(item.description.trim())
+  const copyText = hasDescription ? item.description : item.prompt
   if (!copyText.trim()) return detail ? <span /> : null
 
-  const copyLabel = t('marketplace.copy_description')
+  const copyLabel = t(hasDescription ? 'marketplace.copy_description' : 'marketplace.copy_instructions')
   const title = copied ? t('common.copied') : copyLabel
   const icon = copied ? <Check className="lucide-custom size-4 text-success" /> : <Copy className="size-4" />
 
