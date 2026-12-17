@@ -389,4 +389,99 @@ describe('createSwrCache', () => {
     await expect(normalPromise).resolves.toBe('valid-fallback')
     expect(cache.get('k-force-err')?.value).toBe('valid-fallback')
   })
+
+  it('does not let a later ordinary cache hit suppress an earlier in-flight forced refresh while preserving mutation and newer-force fencing', async () => {
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 10 })
+
+    // 1. Forced refresh starts first, later ordinary fetch resolves first with cached old data,
+    // then the forced refresh resolves and updates the cache.
+    let resolveForced!: (val: string) => void
+    const forcedPromise = cache.fetch(
+      'auth',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveForced = resolve
+        }),
+      { force: true }
+    )
+
+    const ordinaryCachedPromise = cache.fetch('auth', async () => 'cached-old')
+    await expect(ordinaryCachedPromise).resolves.toBe('cached-old')
+    expect(cache.get('auth')?.value).toBe('cached-old')
+
+    resolveForced('forced-fresh')
+    await expect(forcedPromise).resolves.toBe('forced-fresh')
+    expect(cache.get('auth')?.value).toBe('forced-fresh')
+
+    // 2. Reverse settlement: forced refresh finishes first while an ordinary request is still in-flight;
+    // the lagging ordinary request must not overwrite the forced result.
+    cache.clear()
+    let resolveForcedFast!: (val: string) => void
+    const forcedFastPromise = cache.fetch(
+      'auth-reverse',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveForcedFast = resolve
+        }),
+      { force: true }
+    )
+    let resolveOrdinaryLagging!: (val: string) => void
+    const ordinaryLaggingPromise = cache.fetch(
+      'auth-reverse',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveOrdinaryLagging = resolve
+        })
+    )
+
+    resolveForcedFast('forced-fresh')
+    await expect(forcedFastPromise).resolves.toBe('forced-fresh')
+    resolveOrdinaryLagging('cached-old')
+    await expect(ordinaryLaggingPromise).resolves.toBe('cached-old')
+    expect(cache.get('auth-reverse')?.value).toBe('forced-fresh')
+
+    // 3. Newer forced refresh still fences an older forced refresh, and set()/delete() still fence forced refreshes.
+    let resolveOlderForced!: (val: string) => void
+    const olderForcedPromise = cache.fetch(
+      'k-forced-order',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveOlderForced = resolve
+        }),
+      { force: true }
+    )
+    const newerForced = await cache.fetch('k-forced-order', async () => 'newer-forced', { force: true })
+    expect(newerForced).toBe('newer-forced')
+    resolveOlderForced('older-forced')
+    await expect(olderForcedPromise).resolves.toBe('older-forced')
+    expect(cache.get('k-forced-order')?.value).toBe('newer-forced')
+
+    let resolveMutatedForced!: (val: string) => void
+    const mutatedForcedPromise = cache.fetch(
+      'k-forced-set',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveMutatedForced = resolve
+        }),
+      { force: true }
+    )
+    cache.set('k-forced-set', 'explicit-set')
+    resolveMutatedForced('stale-forced')
+    await expect(mutatedForcedPromise).resolves.toBe('stale-forced')
+    expect(cache.get('k-forced-set')?.value).toBe('explicit-set')
+
+    let resolveDeletedForced!: (val: string) => void
+    const deletedForcedPromise = cache.fetch(
+      'k-forced-del',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDeletedForced = resolve
+        }),
+      { force: true }
+    )
+    cache.delete('k-forced-del')
+    resolveDeletedForced('stale-forced')
+    await expect(deletedForcedPromise).resolves.toBe('stale-forced')
+    expect(cache.get('k-forced-del')).toBeNull()
+  })
 })

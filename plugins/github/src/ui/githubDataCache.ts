@@ -87,6 +87,7 @@ purgeLegacyGitHubLocalStorage()
 export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
   interface FlightToken {
     readonly seq: number
+    readonly force: boolean
     invalidated: boolean
   }
 
@@ -101,10 +102,21 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
   let generation = 0
   let flightSeq = 0
 
-  const invalidateKeyFlights = (key: string, beforeSeq?: number): void => {
+  const invalidateKeyFlights = (
+    key: string,
+    opts?: { readonly beforeSeq?: number; readonly includeForced?: boolean; readonly allOrdinary?: boolean }
+  ): void => {
     const flights = activeFlights.get(key)
     if (!flights) return
+    const beforeSeq = opts?.beforeSeq
+    const includeForced = opts?.includeForced ?? true
+    const allOrdinary = opts?.allOrdinary ?? false
     for (const token of flights) {
+      if (!token.force && allOrdinary) {
+        token.invalidated = true
+        continue
+      }
+      if (!includeForced && token.force) continue
       if (beforeSeq === undefined || token.seq < beforeSeq) {
         token.invalidated = true
       }
@@ -153,7 +165,7 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       }
 
       const flightGen = generation
-      const token: FlightToken = { seq: ++flightSeq, invalidated: false }
+      const token: FlightToken = { seq: ++flightSeq, force, invalidated: false }
       let flights = activeFlights.get(key)
       if (!flights) {
         flights = new Set()
@@ -179,10 +191,15 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       const promise = rawPromise
         .then((value) => {
           if (generation === flightGen && !token.invalidated && (opts?.shouldCache?.(value) ?? true)) {
-            // Fence older in-flight fetches so an earlier slow response cannot overwrite a newer forced one.
-            invalidateKeyFlights(key, token.seq)
+            // Forced reads supersede concurrent ordinary flights and older forced ones;
+            // ordinary reads only fence older ordinary flights so a cache hit cannot suppress a forced refresh.
+            invalidateKeyFlights(key, {
+              beforeSeq: token.seq,
+              includeForced: force,
+              allOrdinary: force
+            })
             const currentFlight = inFlight.get(key)
-            if (currentFlight && currentFlight.seq < token.seq) {
+            if (currentFlight && (force || currentFlight.seq < token.seq)) {
               inFlight.delete(key)
             }
             touchMemory(key, { value, updatedAt: Date.now() })
