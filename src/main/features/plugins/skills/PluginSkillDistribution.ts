@@ -675,8 +675,10 @@ async function resyncSystemSkill(
         skillOverrides: overrides,
         parseMode: 'skills-only',
         minProjectedSkills: 1,
+        allowUpgrade: true,
         expectExistingInstallation: true,
-        expectedSkillIds: [skill.id]
+        expectedSkillIds: [skill.id],
+        expectedSkillContentHashes: new Map([[skill.id, skill.contentHash]])
       })
       // Require the expected installation identity: accepting a fallback with a new id
       // would resurrect an uninstalled skill as a successful re-sync.
@@ -1399,7 +1401,8 @@ async function applySystemFileSkillUpdate(
     // Plugin-backed system skill: validate under the skill lock, then publish without
     // holding it. Holding it across installStagedDirectoryDirect deadlocks
     // (skill -> plugin -> skill, async-mutex is non-reentrant). Uninstall resurrection
-    // is still blocked inside the plugin commit lock via expectExistingInstallation.
+    // and overlapping-Apply regressions are blocked inside the plugin commit lock via
+    // expectExistingInstallation and the expected baseline content hash.
     const validated = await skillService.runSkillMutationExclusive(async () => {
       const lockedSkill = agentGlobalSkillService.getById(options.skillId)
       if (
@@ -1519,7 +1522,8 @@ async function applySystemFileSkillUpdate(
         minProjectedSkills: 1,
         allowUpgrade: true,
         expectExistingInstallation: true,
-        expectedSkillIds: [validated.skillId]
+        expectedSkillIds: [validated.skillId],
+        expectedSkillContentHashes: new Map([[validated.skillId, validated.contentHash]])
       })
       const updated = projectedSkills.find((entry) => entry.id === validated.skillId)
       if (!updated) {

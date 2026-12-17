@@ -596,6 +596,103 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const updatedDir = skillService.getInstalledSkillDirectory(updated)
       await expect(fs.promises.readFile(path.join(updatedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo v2\n')
     })
+
+    it('re-imports a plugin-backed system skill in place, preserving id, enablement, and applying an author-only change', async () => {
+      await seedAgent()
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'reimport-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Reimport Skill\ndescription: CLI skill\nauthor: Alice\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+      expect(installed.sourcePluginId).toMatch(/^skill-system-/)
+      agentGlobalSkillService.upsertJoin(AGENT_ID, installed.id, true)
+
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Reimport Skill\ndescription: CLI skill\nauthor: Bob\nversion: 1.1.0\n---\n# v2\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+
+      const resynced = await importSystemSkill(manager, {
+        directoryPath: codexSkill,
+        allowResync: true,
+        expectedSkillId: installed.id
+      })
+
+      expect(resynced.id).toBe(installed.id)
+      expect(resynced.sourcePluginId).toBe(installed.sourcePluginId)
+      expect(resynced).toMatchObject({ author: 'Bob', version: '1.1.0' })
+      expect(agentGlobalSkillService.listJoinByAgent(AGENT_ID)).toEqual([{ skillId: installed.id, isEnabled: true }])
+      const resyncedDir = skillService.getInstalledSkillDirectory(resynced)
+      await expect(fs.promises.readFile(path.join(resyncedDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe(
+        'echo v2\n'
+      )
+      expect(resynced.contentHash).toBe(await new SkillInstaller().computeContentHash(resyncedDir))
+      expect(resynced.contentHash).not.toBe(installed.contentHash)
+    })
+
+    it('rejects a stale overlapping Apply instead of regressing a newer committed baseline', async () => {
+      const codexSkill = path.join(tempRoot, 'home', '.codex', 'skills', 'concurrent-skill')
+      await fs.promises.mkdir(path.join(codexSkill, 'scripts'), { recursive: true })
+      await fs.promises.writeFile(
+        path.join(codexSkill, 'SKILL.md'),
+        '---\nname: Concurrent Skill\ndescription: CLI skill\nversion: 1.0.0\n---\n# v1\n'
+      )
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v1\n')
+      const installed = await importSystemSkill(manager, { directoryPath: codexSkill })
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v2\n')
+      const check2 = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check2).toMatchObject({ state: 'available', localChanges: false })
+      if (check2.state !== 'available') throw new Error('Expected an available v2 update')
+
+      // Hold the older Apply at the plugin publish step (snapshot already taken) while a
+      // newer checked revision for the same skill validates and commits first.
+      const originalInstall = manager.installStagedDirectoryDirect.bind(manager)
+      let releaseFirst!: () => void
+      let signalEntered!: () => void
+      const gate = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      const entered = new Promise<void>((resolve) => {
+        signalEntered = resolve
+      })
+      vi.spyOn(manager, 'installStagedDirectoryDirect').mockImplementationOnce(async (options) => {
+        signalEntered()
+        await gate
+        return originalInstall(options)
+      })
+      const staleApply = applyLegacySkillRemoteUpdate({
+        skillId: installed.id,
+        revision: check2.revision,
+        overwriteLocalChanges: false
+      })
+      void staleApply.catch(() => undefined)
+      await entered
+
+      await fs.promises.writeFile(path.join(codexSkill, 'scripts', 'run.sh'), 'echo v3\n')
+      const check3 = await checkLegacySkillRemoteUpdate(installed.id)
+      expect(check3).toMatchObject({ state: 'available', localChanges: false })
+      if (check3.state !== 'available') throw new Error('Expected an available v3 update')
+      const updated = await applyLegacySkillRemoteUpdate({
+        skillId: installed.id,
+        revision: check3.revision,
+        overwriteLocalChanges: false
+      })
+      expect(updated.id).toBe(installed.id)
+
+      releaseFirst()
+      await expect(staleApply).rejects.toThrow(/baseline changed/)
+
+      const finalDir = skillService.getInstalledSkillDirectory(updated)
+      await expect(fs.promises.readFile(path.join(finalDir, 'scripts', 'run.sh'), 'utf-8')).resolves.toBe('echo v3\n')
+      const finalRow = agentGlobalSkillService.getById(installed.id)
+      expect(finalRow?.contentHash).toBe(await new SkillInstaller().computeContentHash(finalDir))
+    })
   })
 
   describe('CherryIN marketplace and subscription distribution', () => {

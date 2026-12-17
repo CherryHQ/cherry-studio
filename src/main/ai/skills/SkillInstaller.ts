@@ -768,6 +768,14 @@ export class SkillInstaller {
     return hash.digest('hex')
   }
 
+  private isGitMetadataPath(relativePath: string): boolean {
+    // Exclude `.git` at any depth so a checked-out submodule (e.g. `vendor/helper/.git`)
+    // never enters the install baseline. Package staging strips every `.git` entry
+    // recursively, so the hash must use the same semantics or a clean install would
+    // report false local edits.
+    return relativePath.split('/').includes('.git')
+  }
+
   private async updateLegacyDirectoryHash(
     hash: ReturnType<typeof createHash>,
     directory: string,
@@ -779,7 +787,7 @@ export class SkillInstaller {
 
     for (const entry of entries) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
-      if (relativePath === '.git' || relativePath.startsWith('.git/')) continue
+      if (this.isGitMetadataPath(relativePath)) continue
       if (ignored.has(relativePath)) continue
 
       const fullPath = path.join(directory, entry.name)
@@ -845,7 +853,7 @@ export class SkillInstaller {
 
     for (const entry of entries) {
       const relativePath = relativeDirectory ? `${relativeDirectory}/${entry.name}` : entry.name
-      if (relativePath === '.git' || relativePath.startsWith('.git/')) continue
+      if (this.isGitMetadataPath(relativePath)) continue
       if (ignored.has(relativePath)) continue
 
       const fullPath = path.join(directory, entry.name)

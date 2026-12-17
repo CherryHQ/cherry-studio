@@ -656,6 +656,9 @@ export class PluginManagerService extends BaseService {
     readonly allowUpgrade?: boolean
     readonly initialEnabled?: boolean
     readonly initialMcpEnabled?: boolean
+    readonly expectExistingInstallation?: boolean
+    readonly expectedSkillIds?: readonly string[]
+    readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const parsed = await parsePluginPackage(options.fetched.packageRoot, {
       fallbackName: options.fetched.fallbackName,
@@ -682,7 +685,10 @@ export class PluginManagerService extends BaseService {
       minProjectedSkills: options.minProjectedSkills,
       allowUpgrade: options.allowUpgrade,
       initialEnabled: options.initialEnabled,
-      initialMcpEnabled: options.initialMcpEnabled
+      initialMcpEnabled: options.initialMcpEnabled,
+      expectExistingInstallation: options.expectExistingInstallation,
+      expectedSkillIds: options.expectedSkillIds,
+      expectedSkillContentHashes: options.expectedSkillContentHashes
     })
   }
 
@@ -701,6 +707,9 @@ export class PluginManagerService extends BaseService {
     readonly initialEnabled?: boolean
     readonly initialMcpEnabled?: boolean
     readonly senderId?: WindowId | null
+    readonly expectExistingInstallation?: boolean
+    readonly expectedSkillIds?: readonly string[]
+    readonly expectedSkillContentHashes?: ReadonlyMap<string, string>
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
@@ -727,6 +736,27 @@ export class PluginManagerService extends BaseService {
       const tmpDest = `${finalPackageDir}.tmp-${randomUUID()}`
       const backupDir = `${finalPackageDir}.bak-${randomUUID()}`
       const previousRow = pluginInstallationService.getById(pluginId)
+      // A staged refresh must not resurrect a concurrently uninstalled plugin: fail inside
+      // the plugin commit lock instead of creating a fresh installation.
+      if (!previousRow && params.expectExistingInstallation) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Plugin "${pluginId}" was uninstalled; refresh aborted instead of recreating it`
+        )
+      }
+      // Overlapping refreshes serialize on this lock, so re-check the checked baseline here:
+      // the loser must abort stale instead of overwriting the winner's committed tree.
+      if (params.expectedSkillContentHashes) {
+        for (const [expectedSkillId, expectedContentHash] of params.expectedSkillContentHashes) {
+          const currentSkill = agentGlobalSkillService.getById(expectedSkillId)
+          if (!currentSkill || currentSkill.contentHash !== expectedContentHash) {
+            throw new IpcError(
+              IpcErrorCode.VALIDATION_FAILED,
+              `Plugin "${pluginId}" refresh aborted: skill "${expectedSkillId}" baseline changed since it was checked`
+            )
+          }
+        }
+      }
       if (previousRow) {
         if (params.isUpgrade === false) {
           throw new IpcError(
@@ -814,6 +844,20 @@ export class PluginManagerService extends BaseService {
             IpcErrorCode.VALIDATION_FAILED,
             `Plugin "${pluginId}" expected at least ${params.minProjectedSkills} projected skill(s), but projected ${preparedSkills.skills.length}`
           )
+        }
+
+        // A staged refresh must preserve the expected skill identity inside this lock,
+        // before any DB commit, instead of leaving a recreated installation behind.
+        if (params.expectedSkillIds && params.expectedSkillIds.length > 0) {
+          const projectedIds = new Set(preparedSkills.skills.map((entry) => entry.id))
+          for (const expectedId of params.expectedSkillIds) {
+            if (!projectedIds.has(expectedId)) {
+              throw new IpcError(
+                IpcErrorCode.VALIDATION_FAILED,
+                `Plugin "${pluginId}" refresh changed skill identity; expected ${expectedId} to be preserved`
+              )
+            }
+          }
         }
 
         savedRow = application.get('DbService').withWriteTx((tx) => {
@@ -1425,7 +1469,11 @@ export class PluginManagerService extends BaseService {
         mismatch()
       }
     } else {
-      if (existingDev && incomingDev && existingDev !== incomingDev) {
+      // A bare SKILL.md package copies the mutable skill `author` frontmatter into
+      // developerName, so an author-only source update must not read as a different package.
+      const isBareSkillPackage =
+        existingParsed.manifestSource === 'SKILL.md' && incomingParsed.manifestSource === 'SKILL.md'
+      if (!isBareSkillPackage && existingDev && incomingDev && existingDev !== incomingDev) {
         mismatch()
       }
       if (existingRepo && incomingRepo && existingRepo !== incomingRepo) {
