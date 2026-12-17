@@ -9,6 +9,7 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentWorkspaceInlineStatusSlot, agentWorkspaceProvisionerOptionsSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as TabHooks from '@renderer/hooks/tab'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import AgentChat from '../AgentChat'
@@ -64,6 +65,8 @@ const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, acti
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
+const pluginStateListeners = vi.hoisted(() => new Set<(summary: unknown) => void>())
+
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
@@ -77,7 +80,12 @@ vi.mock('@renderer/ipc', () => ({
       }
       return Promise.resolve(route === 'ai.agent.attachment_selections.list' ? [] : undefined)
     },
-    on: () => () => {}
+    on: (route: string, listener: (summary: unknown) => void) => {
+      if (route === 'plugin.state_changed') pluginStateListeners.add(listener)
+      return () => {
+        pluginStateListeners.delete(listener)
+      }
+    }
   },
   useIpcOn: vi.fn()
 }))
@@ -300,6 +308,7 @@ vi.mock('../components/AgentRightPane', () => {
       Scope: MockAgentRightPaneScope,
       Shell: ({ children }: PropsWithChildren) => <>{children}</>,
       Viewport: () => <div data-testid="agent-right-pane-viewport" />,
+      BottomViewport: () => null,
       Shortcuts: () => <button type="button">Shortcuts</button>
     },
     AgentTaskProgressCapsule: () => null,
@@ -311,7 +320,8 @@ vi.mock('../components/AgentRightPane', () => {
       openArtifactFile: agentRightPanePropsMock.openArtifactFile,
       previewInputFileInRightPane: vi.fn()
     }),
-    useOptionalAgentRightPaneActions: () => undefined
+    useOptionalAgentRightPaneActions: () => undefined,
+    useOptionalAgentWorkbench: () => null
   }
 })
 
@@ -431,6 +441,7 @@ describe('AgentChat settings panel', () => {
     )
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -870,6 +881,7 @@ describe('AgentChat workspace environment', () => {
   })
 
   beforeEach(() => {
+    agentWorkspaceProvisioningService.reset()
     MockUseCacheUtils.resetMocks()
     partsByMessageIdMock.value = {}
     topicStreamStatusMock.isPending = false
@@ -996,6 +1008,15 @@ describe('AgentChat workspace environment', () => {
       provisioners = []
       act(() => {
         uiPluginRegistry.disablePlugin('vcs')
+        for (const listener of pluginStateListeners)
+          listener({
+            id: 'vcs',
+            version: '1',
+            builtin: true,
+            installState: 'installed-disabled',
+            runtimeState: 'dormant',
+            generation: 2
+          })
       })
 
       await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'New copy' })).not.toBeInTheDocument())

@@ -28,7 +28,7 @@ import {
   toolPolicyFactsEqual
 } from './agentSessionWarmup'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
-import { claudeBranchQueryIdentity } from './claudeContext'
+import { claudeBranchQueryIdentity, rebuildClaudeBranch } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
@@ -143,7 +143,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.sdkModelId = request.sdkModelId
     this.mcpToolMetadata = request.settings.mcpToolMetadata
     this.toolPolicySnapshot = request.settings.toolPolicySnapshot
-    this.toolPolicySnapshot?.setPermissionMode(request.connectionConfig?.live.toolPolicy.permissionMode ?? undefined)
+    if (this.toolPolicySnapshot) this.toolPolicySnapshot.permissionModePending = 'startup'
     registerMcpSessionCatalogSync(
       this.input.sessionId,
       this.input.agentId,
@@ -201,10 +201,14 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
         if (!agent) return 'invalid'
         const permissionMode = fresh.live.toolPolicy.permissionMode ?? 'default'
         if (baseline.live.toolPolicy.permissionMode !== fresh.live.toolPolicy.permissionMode) {
+          if (this.toolPolicySnapshot) this.toolPolicySnapshot.permissionModePending = 'switch'
           const changed = await this.handle.claude.setPermissionMode(permissionMode)
           if (changed.status !== 'confirmed') throw new Error(changed.error.message)
           // Approval must use the confirmed mode while the tool catalog is refreshing.
-          this.toolPolicySnapshot?.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
+          if (this.toolPolicySnapshot) {
+            this.toolPolicySnapshot.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
+            this.toolPolicySnapshot.permissionModePending = undefined
+          }
         }
         await this.toolPolicySnapshot?.update(agent)
         await toolApprovalRegistry.reevaluate(this.input.sessionId)
@@ -226,6 +230,24 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       return 'rebuild'
     }
     return patched ? 'patched' : 'current'
+  }
+
+  protected confirmPermissionMode(effective: string | undefined): Error | undefined {
+    if (this.toolPolicySnapshot?.permissionModePending !== 'startup') return
+    const requested = this.connectionConfig?.live.toolPolicy.permissionMode ?? 'default'
+    if (effective !== requested) {
+      const error = new Error(`Claude Code did not apply permission mode ${requested} (effective: ${effective})`)
+      logger.warn('Claude Code permission mode mismatch', {
+        sessionId: this.input.sessionId,
+        requested,
+        effective
+      })
+      this.abortController.abort(error)
+      return error
+    }
+    this.toolPolicySnapshot.setPermissionMode(this.connectionConfig?.live.toolPolicy.permissionMode ?? undefined)
+    this.toolPolicySnapshot.permissionModePending = undefined
+    return undefined
   }
 
   // Asks the running CLI each turn: only it knows the settings tiers it loaded, and they can change.
@@ -274,12 +296,14 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       // Transient `native-storage-unavailable` never reaches here as
       // confirmed-missing (start() throws), and other unavailable reasons skip
       // invalidation to preserve bindings (#23519 review inv_7965089eb0bef695).
+      // Other unavailable reasons use the branch-aware rebuild, which resolves
+      // the handoff cutoff from `input.branchHead` when present.
       const deadId = opened.context.nativeThreadId
       const isConfirmedMissing = opened.reason.includes('native-storage-missing')
       if (isConfirmedMissing && deadId) {
         contexts.rebuildFileBranchAfterConfirmedMissing(input.sessionId, opened.context, deadId, input.branchHead)
       } else {
-        contexts.rebuildFileBranch(opened.context)
+        rebuildClaudeBranch(opened.context, input.branchHead)
       }
       logger.warn('Rebuilding Claude context from session messages', {
         sessionId: input.sessionId,

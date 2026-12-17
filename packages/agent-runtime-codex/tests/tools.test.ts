@@ -97,6 +97,17 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       })
     ).toMatchObject({ kind: 'web_search', query: 'cherry studio acp' })
 
+    expect(
+      projectCodexToolCall('ws-fetch', 'webSearch', {
+        query: 'API docs',
+        action: { type: 'openPage', url: 'https://docs.example.test/api' }
+      })
+    ).toMatchObject({
+      kind: 'web_fetch',
+      url: 'https://docs.example.test/api',
+      prompt: 'API docs'
+    })
+
     expect(projectCodexToolCall('img-1', 'imageView', { path: 'docs/diagram.png' })).toMatchObject({
       kind: 'read',
       filePath: 'docs/diagram.png'

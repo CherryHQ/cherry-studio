@@ -211,6 +211,7 @@ vi.mock('electron', async () => {
     Notification: vi.fn(),
     net: {
       fetch: vi.fn(),
+      isOnline: vi.fn(() => true),
       request: vi.fn()
     }
   }

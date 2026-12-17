@@ -97,7 +97,7 @@ function Conversation({ onCommit, ...props }: ConversationProps) {
   )
 }
 
-const filesEntry = () => screen.queryByRole('button', { name: enUs['agent.right_pane.tabs.files'] })
+const filesEntry = () => screen.queryByTestId('agent-resource-header')
 
 async function expectMarkdownPreview() {
   const preview = await screen.findByTestId('artifact-file-preview-overlay')
@@ -180,6 +180,8 @@ describe('agent chat Markdown artifact in an empty SYSTEM workspace', () => {
     await user.click(screen.getByRole('button', { name: `${enUs['common.close']} brief.md` }))
     await waitFor(() => expect(filesEntry()).not.toBeInTheDocument())
     expect(screen.queryByTestId('artifact-file-preview-overlay')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    expect(screen.queryByTestId('workbench-tool-tile-files')).not.toBeInTheDocument()
   })
 
   it('waits for delayed metadata with an unloaded tree and a ready fallback panel', async () => {

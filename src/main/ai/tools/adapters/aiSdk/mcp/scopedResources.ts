@@ -6,7 +6,9 @@ import { isAbortError } from '@ai-sdk/provider-utils'
 import { UriTemplate } from '@modelcontextprotocol/client'
 
 import { application } from '@application'
+import { fileEntryService } from '@data/services/FileEntryService'
 import { loggerService } from '@logger'
+import { isToolOutputMediaEntry } from '@main/ai/contextBuild/toolMediaStore'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import { mcpToolResourceKey } from '@main/ai/messages/mcpToolResources'
 import { atomicWriteFile, decodeTextBufferIfText, mimeToExt } from '@main/utils/file'
@@ -54,8 +56,8 @@ export async function listScopedMcpResources(
   const results = await Promise.allSettled(
     servers.map(async (server) => {
       const [resources, resourceTemplates] = await Promise.all([
-        catalog.listResources(server.id),
-        catalog.listResourceTemplates(server.id)
+        signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id),
+        signal ? catalog.listResourceTemplates(server.id, signal) : catalog.listResourceTemplates(server.id)
       ])
       return { resources: resources.map(toResourceEntry), resourceTemplates }
     })
@@ -74,6 +76,18 @@ export async function listScopedMcpResources(
     resources: listings.flatMap((listing) => listing.resources),
     resourceTemplates: listings.flatMap((listing) => listing.resourceTemplates)
   }
+}
+
+async function hydrateResourceBlobRef(content: McpResource): Promise<McpResource> {
+  if (content.blob !== undefined || !content.blobRef) return content
+  const entry = fileEntryService.findById(content.blobRef.fileEntryId)
+  if (!entry || !isToolOutputMediaEntry(entry)) {
+    throw new Error(`Persisted resource blob ${content.uri} is unavailable.`)
+  }
+  const { content: bytes } = await application
+    .get('FileManager')
+    .read(content.blobRef.fileEntryId, { encoding: 'binary' })
+  return { ...content, blob: Buffer.from(bytes).toString('base64') }
 }
 
 async function persistResourceBlob(content: McpResource & { blob: string }): Promise<McpResourceSavedBlob> {
@@ -110,11 +124,13 @@ export async function readScopedMcpResource(
     let published = false
     try {
       const catalog = application.get('McpCatalogService')
-      const resources = await catalog.listResources(server.id)
+      const resources = await (signal ? catalog.listResources(server.id, signal) : catalog.listResources(server.id))
       signal?.throwIfAborted()
       published = resources.some((resource) => resource.uri === uri)
       if (!published) {
-        const templates = await catalog.listResourceTemplates(server.id)
+        const templates = await (signal
+          ? catalog.listResourceTemplates(server.id, signal)
+          : catalog.listResourceTemplates(server.id))
         signal?.throwIfAborted()
         published = templates.some(({ uriTemplate }) => {
           try {
@@ -136,7 +152,7 @@ export async function readScopedMcpResource(
 
   try {
     signal?.throwIfAborted()
-    const contents = embedded
+    const rawContents = embedded
       ? [embedded]
       : (
           await application
@@ -144,6 +160,7 @@ export async function readScopedMcpResource(
             .getResource({ serverId: server.id, uri, signal, interactionContext })
         ).contents
     signal?.throwIfAborted()
+    const contents = await Promise.all(rawContents.map(hydrateResourceBlobRef))
     const full = contents
       .map(
         (content: McpResource) =>

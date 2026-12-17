@@ -167,7 +167,7 @@ describe('ai.agent.create IPC schema', () => {
 })
 
 describe('ai.agent.session.fork IPC schema', () => {
-  it('accepts only the source session and checkpoint message, rejecting history reconstruction', () => {
+  it('accepts host-controlled fork targets but rejects injected paths and history reconstruction', () => {
     const forkSession = aiRequestSchemas['ai.agent.session.fork'].input
     const input = {
       sourceSessionId: '11111111-1111-4111-8111-111111111111',
@@ -175,6 +175,16 @@ describe('ai.agent.session.fork IPC schema', () => {
     }
 
     expect(forkSession.parse(input)).toEqual(input)
+    const targetEnvironment = {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'ref' }
+    }
+    expect(forkSession.parse({ ...input, targetEnvironment }).targetEnvironment).toEqual(targetEnvironment)
+    expect(forkSession.safeParse({ ...input, targetEnvironment: { ...targetEnvironment, path: '/tmp' } }).success).toBe(
+      false
+    )
     expect(forkSession.safeParse({ ...input, allowHistoryRebuild: true }).success).toBe(false)
   })
 })
@@ -295,6 +305,21 @@ describe('composer follow-up queue IPC schemas', () => {
     expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload, ...patch }).success).toBe(
       false
     )
+  })
+
+  it('preserves the original reasoning choice separately from the queued request effort', () => {
+    const input = {
+      topicId: 'topic-1',
+      draft: validDraft,
+      payload: { ...validPayload, reasoningEffort: 'low', reasoningEffortSelection: 'default' }
+    }
+    expect(enqueue.parse(input).payload).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningEffortSelection: 'default'
+    })
+    expect(
+      enqueue.safeParse({ ...input, payload: { ...input.payload, reasoningEffortSelection: 'turbo' } }).success
+    ).toBe(false)
   })
 
   it('rejects a malformed outgoing edit before main can change the queue', () => {

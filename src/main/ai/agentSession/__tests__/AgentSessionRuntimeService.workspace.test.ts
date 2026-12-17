@@ -21,6 +21,7 @@ import { agentSessionContextService } from '@data/services/AgentSessionContextSe
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { ensureAgentSessionRootTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { prepareClaudeBranch } from '@main/ai/runtime/claudeCode/claudeContext'
 import { LocalRuntimeDriver } from '@main/ai/runtime/LocalRuntimeDriver'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -258,11 +259,12 @@ it('saves permission for a scheduled ACP conversation before starting its runtim
       catchUpPolicy: { kind: 'skip-missed' }
     })
     .run()
-  const session = agentSessionService.create(
-    { agentId: 'agent', name: 'Scheduled conversation', workspace: { type: 'user', workspaceId: 'A' } },
-    'conversation',
-    'schedule'
-  )
+  const session = agentSessionService.create({
+    agentId: 'agent',
+    name: 'Scheduled conversation',
+    workspace: { type: 'user', workspaceId: 'A' }
+  })
+  dbh.db.transaction((tx) => agentTaskConversationService.bindTx(tx, 'schedule', session.id))
   agentService.updateAgent('agent', { configuration: { permission_mode: 'acceptEdits' } })
   expect(agentService.getAgent(session.agentId!)?.configuration?.permission_mode).toBe('acceptEdits')
   await expect(stat(path.join(directory, 'wire.jsonl'))).rejects.toHaveProperty('code', 'ENOENT')

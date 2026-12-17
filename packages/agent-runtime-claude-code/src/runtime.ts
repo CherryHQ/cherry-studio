@@ -213,7 +213,11 @@ export function createClaudeCodeRuntime(options: ClaudeCodeRuntimeOptions): Clau
           ((command) => commandInput.submit({ inputId: command.inputId, content: formatRuntimeCommand(command) })),
         supportedModels: () => control('supportedModels', (query) => query.supportedModels()),
         setEffort: (effort) => control('setEffort', (query) => query.applyFlagSettings({ effortLevel: effort })),
-        setPermissionMode: (mode) => control('setPermissionMode', (query) => query.setPermissionMode(mode)),
+        setPermissionMode: (mode) =>
+          control('setPermissionMode', async (query) => {
+            const applied = await query.setPermissionMode(mode)
+            if (applied?.mode !== mode) throw new Error(`Claude Code did not confirm permission mode ${mode}`)
+          }),
         settings: () => control('settings', (query) => (query as unknown as SettingsQuery).getSettings()),
         input: claudeInput,
         observe,

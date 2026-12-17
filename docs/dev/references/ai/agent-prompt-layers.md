@@ -78,8 +78,9 @@ open Agents on Cherry's managed Agent runtimes (`claude-code`, `pi`, and
 read-only `plugin_context` live block, one `<plugin_context id="…">` section
 per item ordered by id; sealed built-in Agents (`environment: 'sealed'`, such as
 Cherry Support and Cherry Doctor) skip collection across all runtimes. Each
-plugin waits at most 1.5 seconds; failing or timed-out plugins are skipped
-individually without dropping other plugins' context. On Pi Durable,
+plugin has a 1.5-second deadline. On failure or timeout, a hook declaring
+`onError: 'pass'` skips only its own contribution. A hook declaring
+`onError: 'deny'` rejects collection and stops prompt construction. On Pi Durable,
 `buildDurablePrompt` passes `pluginContext: null` to `buildAgentPrompt` and
 supplies `plugin_context` as an untagged live `PromptSection` (returning an
 empty string for open Agents when no plugin contributes so the section keeps a

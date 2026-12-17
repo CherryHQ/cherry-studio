@@ -59,6 +59,7 @@ export interface TerminalViewProps {
   takeControlOnAttach?: boolean
   onAttached?: () => void
   renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (menu: { items: ReactNode; onCloseAutoFocus?: (event: Event) => void }) => ReactNode
   onClose: () => void
   closing?: boolean
   presentation?: TerminalPresentation
