@@ -93,8 +93,7 @@ describe('session details presentation', () => {
     expect(screen.getByRole('dialog')).toHaveTextContent('Content a')
   })
 
-  // Catches remounting the composer during layout changes and stale session popup content.
-  it('keeps composer state while resizing and clears the popup on session or availability changes', () => {
+  it('keeps composer state across toggle and clears the popup on session or availability changes', () => {
     const view = render(<Fixture />)
     const input = screen.getByRole('textbox')
     fireEvent.change(input, { target: { value: 'Unsent message' } })
@@ -110,11 +109,11 @@ describe('session details presentation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(toggle())
     expect(screen.getByRole('dialog')).toHaveTextContent('Content b')
+
     view.rerender(<Fixture session="b" available={false} />)
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  // Real Radix verifies Escape and focus restoration, which the global UI stand-in cannot prove.
   it('opens by keyboard and returns focus on Escape', async () => {
     const user = userEvent.setup()
     render(<Fixture />)

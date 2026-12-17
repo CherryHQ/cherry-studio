@@ -114,6 +114,7 @@ Status: implemented
 
 - `cron` 工具有 `runs` 动作。给定任务 id、可选的状态列表和游标，它按计划时间从新到旧返回调用方智能体最多 20 条审计行，包括错过、跳过、失败和合并的运行，以及它们的原因、概要、上下文来源和原因、报告状态和会话 id。智能体不拥有的任务会被拒绝，任务属于其他智能体期间写入的行不会返回。游标是 `scheduledAt:id` 形式的键集游标。
 - `list` 为每个已暂停的任务带上 `pauseReason`：`user`、`circuit-breaker`、`owner-unavailable`（拥有者被归档或禁用），或 `missed`（一次性任务的时间在其智能体归档期间已过）。
+- `pause` 和 `resume` 让任务停止触发和重新开始，与任务卡片使用同一组命令，保留提示词、计划和绑定的对话。`resume` 拒绝已完成的一次性任务和已错过的任务。两者都会改动任务，因此约束 `add`、`update` 和 `remove` 的轮次规则同样适用。
 - 智能体通过 `session_read` 读取自己仍保留的运行会话，该工具可以解析 `background` 会话。
 - 这些工具只存在于挂载了 Cherry 工具的 runtime 中，即内置的 Claude Code 和 Pi Durable runtime。本地 runtime 不接收 Cherry 工具：CLI 拥有自己的 MCP 配置（[本地智能体 runtime](../../../../docs/dev/references/ai/local-agent-runtime.md)），而[本地智能体委托](../../proposed/feature/2026-11-09-local-agent-delegation.md) Spec 把本地智能体定位为目标而非调用方。本地智能体拥有的任务，其运行历史可在 UI 中查看。
 
@@ -193,7 +194,7 @@ Status: implemented
 | `src/main/data/services/AgentTaskConversationService.ts` | 任务对话关联与绑定标记 |
 | `src/main/data/services/AgentTaskService.ts` | 基于审计的运行读模型；最近运行结果；暂停原因；绑定了对话的任务；相关会话；运行过程 |
 | `src/main/data/services/AgentTaskRunService.ts` | 审计写入；可释放与已过期运行的查询；智能体的运行分页；跨任务运行与关注项的读取；保留期常量 |
-| `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` 的 `runs` 动作与暂停原因；`add` 和 `update` 的绑定 |
+| `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` 的 `runs`、`pause`、`resume` 动作与暂停原因；`add` 和 `update` 的绑定 |
 | `src/main/ai/agents/AgentJobsService.ts` | `releaseRunSession` 和 `discardRunSession`；注册每日保留期任务；绑定所选对话；初始化时转换心跳 |
 | `src/main/ai/agents/agentTaskRunRetentionJobHandler.ts` | 以有界批次执行保留期清理 |
 | `src/main/ai/agents/heartbeatConversion.ts` | 启动时把心跳计划转换为任务 |

@@ -245,6 +245,10 @@ const PLUGIN_COMMON_ISOLATION_PATTERNS = [
     message: PLUGIN_ISOLATION_MESSAGE
   },
   {
+    group: ['@cherrystudio/plugin-sdk/host', '@cherrystudio/plugin-sdk/host/**'],
+    message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of host assembly APIs.'
+  },
+  {
     regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX,
     message: PLUGIN_ISOLATION_MESSAGE
   },
@@ -1532,6 +1536,36 @@ export const overrides = [
     }
   },
   {
+    files: ['plugins/*/src/**/*.{ts,tsx}'],
+    excludeFiles: ['plugins/**/__tests__/**', 'plugins/**/*.test.*'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        ...structuredCloneProperties,
+        {
+          object: 'window',
+          property: 'api',
+          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.api.'
+        },
+        {
+          object: 'window',
+          property: 'electron',
+          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+        },
+        {
+          object: 'window',
+          property: 'dispatchEvent',
+          message: 'Plugins must use in-module listeners or typed plugin events instead of window.dispatchEvent.'
+        },
+        {
+          object: 'window',
+          property: 'localStorage',
+          message: 'Plugins must use usePersistCache or plugin storage instead of window.localStorage.'
+        }
+      ]
+    }
+  },
+  {
     files: ['packages/protocol/src/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
@@ -1620,6 +1654,20 @@ export const overrides = [
       browser: true
     },
     files: ['packages/plugin-sdk/src/ui/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...workspaceImportPatterns, PLUGIN_UI_BAN]
+        }
+      ]
+    }
+  },
+  {
+    env: {
+      browser: true
+    },
+    files: ['packages/plugin-sdk/src/host/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
         'error',

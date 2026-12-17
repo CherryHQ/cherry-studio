@@ -10,6 +10,7 @@ import { McpTaskRespondDialog } from '@renderer/components/mcp/McpTaskRespondDia
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
@@ -105,7 +106,7 @@ export function SessionMcpActivityProvider({
 }) {
   const { t } = useTranslation()
   const { agent } = useAgent(agentId ?? null)
-  const { mcpServers } = useMcpServers(undefined, { enabled: Boolean(agentId) })
+  const { mcpServers, isLoading: isMcpServersLoading } = useMcpServers(undefined, { enabled: Boolean(agentId) })
   const queryEnabled = Boolean(sessionId && agentId)
   const { data: activeTaskRows, refetch: refetchTasks } = useQuery('/mcp-tasks', {
     query: sessionId ? { sessionId, includeTerminal: false } : undefined,
@@ -199,6 +200,35 @@ export function SessionMcpActivityProvider({
       if (refresh) void refresh()
     } catch (error) {
       logger.warn(logContext, error as Error)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const resumeWatch = async (subscriptionId: string) => {
+    setBusyId(subscriptionId)
+    try {
+      const resumed = await ipcApi.request('mcp.events.resume_subscription', { subscriptionId })
+      void refetchWatches()
+      if (resumed) {
+        toast.success(t('settings.mcp.events.resume_success'))
+        return
+      }
+
+      const watch = watches.find((item) => item.id === subscriptionId)
+      const server = watch && mcpServers.find((item) => item.id === watch.serverId)
+      if (server && !server.isActive) {
+        toast.warning(
+          t('settings.mcp.events.resume_server_disabled', { serverName: server.name || watch?.serverName || '' })
+        )
+      } else if (watch && watch.serverId !== 'cherry-events' && !isMcpServersLoading && !server) {
+        toast.warning(t('settings.mcp.events.resume_server_unavailable', { serverName: watch.serverName }))
+      } else {
+        toast.warning(t('settings.mcp.events.resume_failed_check_server', { serverName: watch?.serverName ?? '' }))
+      }
+    } catch (error) {
+      logger.warn('Failed to resume session event watch', error as Error)
+      toast.error(t('settings.mcp.events.resume_failed'))
     } finally {
       setBusyId(null)
     }
@@ -307,13 +337,7 @@ export function SessionMcpActivityProvider({
             'Failed to pause session event watch',
             refetchWatches
           ),
-        resumeWatch: (subscriptionId) =>
-          runAction(
-            subscriptionId,
-            () => ipcApi.request('mcp.events.resume_subscription', { subscriptionId }),
-            'Failed to resume session event watch',
-            refetchWatches
-          ),
+        resumeWatch,
         deleteWatch: (subscriptionId) =>
           runAction(
             subscriptionId,

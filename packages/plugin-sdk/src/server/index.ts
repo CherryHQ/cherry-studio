@@ -6,6 +6,7 @@ import type { EntityType } from '@cherrystudio/protocol/domain/entity'
 
 import type { ServerPluginApi } from '../api'
 import {
+  defineEvent,
   defineProvider,
   type Disposable,
   type HookOnErrorMode,
@@ -13,12 +14,13 @@ import {
   DisposableStore,
   PluginError,
   PluginErrorCode,
+  type PluginEventToken,
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
 
-export { call, defineProvider, eventIterator, implement, oc, ORPCError, os }
-export type { AnyContractRouter, AnyRouter, ProviderToken }
+export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
+export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
 
 /**
  * Host-verified per-call control metadata. Business targets belong in typed
@@ -199,7 +201,11 @@ export interface ServerPluginContext {
     findExecutable(name: string, signal?: AbortSignal): Promise<string | null>
   }
   readonly events: {
-    emit<TPayload>(event: string, payload: TPayload, scope?: Readonly<Record<string, string>>): void
+    emit<TPayload>(
+      event: string | PluginEventToken<TPayload>,
+      payload: TPayload,
+      scope?: Readonly<Record<string, string>>
+    ): void
   }
   readonly hooks: {
     tap<TInput, TOutput, TMode extends HookMode>(

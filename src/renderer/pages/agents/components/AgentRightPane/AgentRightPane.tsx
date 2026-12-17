@@ -17,11 +17,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  type AgentSessionActions,
-  AgentSessionPluginProvider,
-  type AgentSessionScope
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
+import type { AgentSessionActions, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Badge,
@@ -87,6 +84,7 @@ import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/com
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
+import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -145,6 +143,7 @@ import {
 } from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
+import { AgentOverviewQuickNav } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import {
   type AgentPreviewUrlCandidate,
@@ -281,6 +280,7 @@ interface AgentRightPaneMeta {
   workspacePath?: string
   workspaceName?: string
   workspaceType?: AgentWorkspaceType
+  browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
   model?: Model
   /** Switches the session's model, asking first when the session already has messages. */
@@ -460,7 +460,6 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
   isStreaming?: boolean
@@ -547,7 +546,6 @@ interface AgentRightPaneActionsProviderProps {
   workspaceCurrent: boolean
   pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
 }
 
 function AgentRightPaneActionsProvider({
@@ -572,17 +570,16 @@ function AgentRightPaneActionsProvider({
   setFileTreeSearchKeyword,
   workspaceCurrent,
   pluginSessionScope,
-  requestDiffReviewTarget,
-  onSendAgentPrompt
+  requestDiffReviewTarget
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
   const [autoOpenPanel] = usePreference('app.browser.auto_open_panel')
   const [fileAutoSave] = usePreference('feature.agent.file_pane.auto_save')
   const panelActions = useRightPanelActions()
-  const { isActive } = useRightPanelState()
+  const { isActive, presentationEnabled } = useRightPanelState()
   const isAgentToolFlowActive = useCallback((toolCallId: string) => isActive(getFlowTabValue(toolCallId)), [isActive])
-  const canOpenBrowser = panelActions.canOpen(BROWSER_PANE_ID)
+  const canOpenBrowser = presentationEnabled && panelActions.canOpen(BROWSER_PANE_ID)
   const openBrowserPanel = useCallback(
     (url: string) => {
       openBrowserUrl(url)
@@ -607,7 +604,7 @@ function AgentRightPaneActionsProvider({
   useIpcOn('browser.pane.open_requested', (request) => {
     if (request.sessionId !== sessionId) return
     if (request.url) openBrowserUrl(request.url)
-    if (autoOpenPanel) panelActions.tryOpen(BROWSER_PANE_ID, { userInitiated: false })
+    if (autoOpenPanel && presentationEnabled) panelActions.tryOpen(BROWSER_PANE_ID, { userInitiated: false })
   })
 
   // Invalidate in-flight artifact-open requests when the session or workspace
@@ -618,10 +615,12 @@ function AgentRightPaneActionsProvider({
       artifactOpenRequestRef.current += 1
     }
   }, [artifactOpenRequestRef, sessionId, workspacePath])
-  const canOpenAgentToolFlow = conversationState === 'ready' && Boolean(sessionId)
-  const canOpenArtifactFile = workspaceCurrent && Boolean(workspacePath) && conversationState === 'ready'
-  const canOpenDiffReview = conversationState === 'ready' && Boolean(sessionId)
-  const canPreviewInputFileInRightPane = conversationState === 'ready'
+  // Right-pane targets require a presented viewport so embedded views fall back to openPath / previewFile.
+  const canOpenAgentToolFlow = presentationEnabled && conversationState === 'ready' && Boolean(sessionId)
+  const canOpenArtifactFile =
+    presentationEnabled && workspaceCurrent && Boolean(workspacePath) && conversationState === 'ready'
+  const canOpenDiffReview = presentationEnabled && conversationState === 'ready' && Boolean(sessionId)
+  const canPreviewInputFileInRightPane = presentationEnabled && conversationState === 'ready'
   const {
     clearReturnTarget,
     closeFilePreview,
@@ -847,11 +846,6 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
-  const onSendPromptRef = useRef(onSendAgentPrompt)
-  useLayoutEffect(() => {
-    onSendPromptRef.current = onSendAgentPrompt
-  })
-
   const pluginSessionActions = useMemo<AgentSessionActions>(
     () => ({
       openRightPanel: (panelId: string) => {
@@ -862,9 +856,7 @@ function AgentRightPaneActionsProvider({
       openDiffReview,
       openFileInEditor: (filePath: string, line?: number) => {
         openArtifactFile(filePath, line !== undefined ? { line } : undefined)
-      },
-      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) =>
-        (await onSendPromptRef.current?.(prompt, opts)) ?? false
+      }
     }),
     [openArtifactFile, openDiffReview, panelActions]
   )
@@ -903,7 +895,6 @@ function AgentRightPaneStateProvider({
   defaultOpen = false,
   onOpenChange,
   onFileNavigationRequestChange,
-  onSendAgentPrompt,
   userOpenIntentSeq,
   revealRequest,
   isStreaming = false,
@@ -1467,6 +1458,7 @@ function AgentRightPaneStateProvider({
       workspacePath,
       workspaceName,
       workspaceType,
+      browserEnabled,
       model,
       onModelChange
     }),
@@ -1476,6 +1468,7 @@ function AgentRightPaneStateProvider({
       subscriptionUsageRevision,
       agentId,
       agentName,
+      browserEnabled,
       conversationState,
       model,
       onModelChange,
@@ -1591,8 +1584,7 @@ function AgentRightPaneStateProvider({
                   setFileTreeSearchKeyword={setFileTreeSearchKeyword}
                   workspaceCurrent={fileWorkspace.key === workspaceKey}
                   pluginSessionScope={pluginSessionScope}
-                  requestDiffReviewTarget={requestDiffReviewTarget}
-                  onSendAgentPrompt={onSendAgentPrompt}>
+                  requestDiffReviewTarget={requestDiffReviewTarget}>
                   <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
                     {editableFileTabs.map((item) => (
                       <FileTabEditSessionBridge
@@ -2717,6 +2709,8 @@ function AgentDetailsContent() {
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
         workspaceType={meta.workspaceType}
+        quickNav={<AgentOverviewQuickNav browserEnabled={meta.browserEnabled ?? true} />}
+        headerActions={<AgentSessionHeaderSlots />}
         onOpenFlow={
           actions.canOpenAgentToolFlow
             ? (input) => {

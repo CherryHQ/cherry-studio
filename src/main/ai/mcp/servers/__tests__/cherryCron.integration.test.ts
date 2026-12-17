@@ -122,10 +122,12 @@ describe('cron tool persisted task contract', () => {
     })
   }
 
-  it('advertises update, runs and reuse_session to the Agent', async () => {
+  it('advertises update, pause, resume, runs and reuse_session to the Agent', async () => {
     const { tools } = await (await createTools()).listTools()
     const schema = tools.find((tool) => tool.name === 'cron')!.inputSchema
-    expect(schema.properties?.action).toMatchObject({ enum: ['add', 'update', 'list', 'remove', 'runs'] })
+    expect(schema.properties?.action).toMatchObject({
+      enum: ['add', 'update', 'list', 'remove', 'pause', 'resume', 'runs']
+    })
     expect(schema.properties?.reuse_session).toMatchObject({ type: 'boolean' })
   })
 
@@ -142,7 +144,7 @@ describe('cron tool persisted task contract', () => {
     ]) {
       const result = await call('cron', args)
       expect.soft(result.isError, args.action).toBe(true)
-      expect.soft(resultText(result)).toContain('cannot create, update, or remove scheduled tasks')
+      expect.soft(resultText(result)).toContain('cannot create, update, pause, resume, or remove scheduled tasks')
       expect.soft(dbh.db.select().from(jobScheduleTable).all()).toEqual(before)
     }
     const list = await call('cron', { action: 'list' })
@@ -395,6 +397,51 @@ describe('cron tool persisted task contract', () => {
     const foreign = await (await createTools(OTHER_AGENT_ID)).call('cron', { action: 'runs', id: task.id })
     expect(foreign.isError).toBe(true)
     expect(resultText(foreign)).toContain('not found')
+  })
+
+  it("pauses and resumes the Agent's own job in place, and not another Agent's", async () => {
+    const task = createTask()
+    const owner = await createTools()
+    const list = async () => JSON.parse(resultText(await owner.call('cron', { action: 'list' })))
+
+    expect(resultText(await owner.call('cron', { action: 'pause', id: task.id }))).toMatch(/^Job paused:/)
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(false)
+    expect(await list()).toMatchObject([{ id: task.id, status: 'paused', pauseReason: 'user' }])
+
+    const foreign = await createTools(OTHER_AGENT_ID)
+    const foreignResume = await foreign.call('cron', { action: 'resume', id: task.id })
+    expect(foreignResume.isError).toBe(true)
+    expect(resultText(foreignResume)).toContain('not found')
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(false)
+
+    expect(resultText(await owner.call('cron', { action: 'resume', id: task.id }))).toMatch(/^Job resumed:/)
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(true)
+    expect(await list()).toMatchObject([{ id: task.id, status: 'active', prompt: task.prompt }])
+
+    const foreignPause = await foreign.call('cron', { action: 'pause', id: task.id })
+    expect(foreignPause.isError).toBe(true)
+    expect(jobScheduleService.getById(task.id)?.enabled).toBe(true)
+  })
+
+  it('refuses to resume a job that has no schedule left to resume', async () => {
+    const missed = createTask()
+    jobScheduleService.update(missed.id, {
+      enabled: false,
+      metadata: { ...jobScheduleService.getById(missed.id)!.metadata, missed: { reason: 'agent_archived', at: 1 } }
+    })
+    const completed = createTask({ name: 'one-time', trigger: { kind: 'once', at: FUTURE_TIME } })
+    jobScheduleService.update(completed.id, { enabled: false, trigger: { kind: 'once', at: 1000 } })
+    jobScheduleService.markFired(completed.id, 2000, null)
+    const { call } = await createTools()
+
+    const resumeMissed = await call('cron', { action: 'resume', id: missed.id })
+    expect(resumeMissed.isError).toBe(true)
+    expect(resultText(resumeMissed)).toContain('Give it a new schedule with update')
+    const resumeCompleted = await call('cron', { action: 'resume', id: completed.id })
+    expect(resumeCompleted.isError).toBe(true)
+    expect(resultText(resumeCompleted)).toContain('cannot resume')
+    expect(jobScheduleService.getById(missed.id)?.enabled).toBe(false)
+    expect(jobScheduleService.getById(completed.id)?.enabled).toBe(false)
   })
 
   it('rejects foreign task ids without changing the task', async () => {

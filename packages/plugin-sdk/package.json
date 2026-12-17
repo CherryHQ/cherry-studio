@@ -13,6 +13,12 @@
       "types": "./src/api/index.ts",
       "default": "./src/api/index.ts"
     },
+    "./host": {
+      "cherry-host": {
+        "types": "./src/host/index.ts",
+        "default": "./src/host/index.ts"
+      }
+    },
     "./server": {
       "types": "./src/server/index.ts",
       "default": "./src/server/index.ts"

@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  sessionPrListCacheKey,
+  sessionPrListCache,
+  workspaceStatusCache,
+  invalidatePrCaches,
+  dedupeSessionOverviewPrEntries,
+  sessionOverviewPrKey,
+  workspaceStatusCacheKey,
   clearAllGitHubUiCaches,
   createSwrCache,
   prInboxCache,
@@ -180,5 +187,90 @@ describe('createSwrCache', () => {
 
     expect(listener).toHaveBeenCalledTimes(1)
     expect(reviewDraftStore.get('o/r#2').comments).toEqual([])
+  })
+
+  it('caches session PR entries and workspace status across remounts and clears on invalidation', () => {
+    const key = sessionPrListCacheKey('session-1', '/workspace')
+    sessionPrListCache.set(key, [
+      {
+        owner: 'CherryHQ',
+        repo: 'cherry-studio',
+        number: 26349,
+        title: 'feat(agent-workspace-environment): add host workspace environments',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 0,
+        reviewDecision: 'APPROVED'
+      }
+    ])
+    workspaceStatusCache.set('/workspace', {
+      isGitRepo: true,
+      isGitHubRepo: true,
+      owner: 'CherryHQ',
+      repo: 'cherry-studio',
+      branch: 'pr/26349-feat-derived-workspace',
+      defaultBranch: 'main',
+      isDefaultBranch: false,
+      hasUpstream: true,
+      ahead: 0,
+      behind: 0,
+      dirtyCount: 0,
+      workingTreeClean: true,
+      hasConflicts: false,
+      ghInstalled: true,
+      ghAuthenticated: true,
+      pr: null
+    })
+
+    expect(sessionPrListCache.get(key)?.value).toHaveLength(1)
+    expect(workspaceStatusCache.get('/workspace')?.value.branch).toBe('pr/26349-feat-derived-workspace')
+
+    invalidatePrCaches()
+    expect(sessionPrListCache.get(key)).toBeNull()
+    expect(workspaceStatusCache.get('/workspace')).toBeNull()
+  })
+
+  it('deduplicates overview PR entries by owner/repo#number without dropping cross-repo same-numbered PRs', () => {
+    const entries = dedupeSessionOverviewPrEntries([
+      {
+        owner: 'orgA',
+        repo: 'repoA',
+        number: 42,
+        title: 'Repo A PR',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 0,
+        reviewDecision: null
+      },
+      {
+        owner: 'orgB',
+        repo: 'repoB',
+        number: 42,
+        title: 'Repo B PR',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 1,
+        reviewDecision: null
+      },
+      {
+        owner: 'orgA',
+        repo: 'repoA',
+        number: 42,
+        title: 'Repo A PR duplicate',
+        state: 'OPEN',
+        isDraft: false,
+        checksFailed: 0,
+        reviewDecision: null
+      }
+    ])
+
+    expect(entries).toHaveLength(2)
+    expect(entries.map(sessionOverviewPrKey)).toEqual(['orgA/repoA#42', 'orgB/repoB#42'])
+  })
+
+  it('builds distinct workspaceStatusCacheKey values per session and defaults omitted sessionId cleanly', () => {
+    expect(workspaceStatusCacheKey('/workspace', 's1')).not.toBe(workspaceStatusCacheKey('/workspace', 's2'))
+    expect(workspaceStatusCacheKey('/workspace')).toBe('/workspace\0')
+    expect(workspaceStatusCacheKey('/workspace', null)).toBe('/workspace\0')
   })
 })

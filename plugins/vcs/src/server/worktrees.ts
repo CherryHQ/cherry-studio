@@ -4,7 +4,7 @@ import path from 'node:path'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 
 import type { VcsCreateWorktreeInput, VcsHead, VcsRemoveWorktreeInput, VcsWorktreeInfo } from '../contract'
-import type { Git } from './git'
+import { type Git, GitCommandError } from './git'
 
 interface RawWorktree {
   path: string
@@ -15,13 +15,19 @@ interface RawWorktree {
   prunable: boolean
 }
 
-function parseWorktreePorcelain(stdout: string): RawWorktree[] {
+function parseWorktreePorcelain(stdout: string, separator: '\0' | '\n'): RawWorktree[] {
   const entries: RawWorktree[] = []
   let current: RawWorktree | null = null
-  for (const line of stdout.split('\n')) {
+  for (const line of stdout.split(separator)) {
+    // Legacy Git emits the path verbatim until the HEAD or bare field.
+    if (separator === '\n' && current && current.head === null && !line.startsWith('HEAD ')) {
+      if (line === 'bare') current = null
+      else current.path += '\n' + line
+      continue
+    }
     if (line.startsWith('worktree ')) {
       current = {
-        path: line.slice('worktree '.length).trim(),
+        path: line.slice('worktree '.length),
         head: null,
         branch: null,
         detached: false,
@@ -33,7 +39,7 @@ function parseWorktreePorcelain(stdout: string): RawWorktree[] {
     }
     if (!current) continue
     if (line.startsWith('HEAD ')) current.head = line.slice('HEAD '.length).trim()
-    else if (line.startsWith('branch refs/heads/')) current.branch = line.slice('branch refs/heads/'.length).trim()
+    else if (line.startsWith('branch refs/heads/')) current.branch = line.slice('branch refs/heads/'.length)
     else if (line.trim() === 'detached') current.detached = true
     else if (line.startsWith('locked')) current.locked = true
     else if (line.startsWith('prunable')) current.prunable = true
@@ -47,8 +53,20 @@ function toWorktreeInfo(raw: RawWorktree, isMain: boolean): VcsWorktreeInfo {
 }
 
 export async function listWorktrees(git: Git, repoRoot: string, signal?: AbortSignal): Promise<VcsWorktreeInfo[]> {
-  const stdout = await git.run(['worktree', 'list', '--porcelain'], { cwd: repoRoot, signal })
-  return parseWorktreePorcelain(stdout).map((raw, index) => toWorktreeInfo(raw, index === 0))
+  const args = ['worktree', 'list', '--porcelain']
+  const options = { cwd: repoRoot, signal }
+  let records: RawWorktree[]
+  try {
+    // NUL records preserve newlines and trailing whitespace in worktree paths.
+    records = parseWorktreePorcelain(await git.run([...args, '-z'], options), '\0')
+  } catch (error) {
+    // Git before 2.36 lacks -z. Do not mask any other worktree failure.
+    if (!(error instanceof GitCommandError && error.exitCode === 129 && error.stderr.includes("unknown switch `z'"))) {
+      throw error
+    }
+    records = parseWorktreePorcelain(await git.run(args, options), '\n')
+  }
+  return records.map((raw, index) => toWorktreeInfo(raw, index === 0))
 }
 
 function assertSafeWorktreeRef(value: string, label: string): void {
@@ -76,10 +94,10 @@ export async function createWorktree(
   if (input.baseRef !== undefined) assertSafeWorktreeRef(input.baseRef, 'baseRef')
 
   const target = path.resolve(repoRoot, input.path)
-  const args = ['worktree', 'add']
+  const args = ['worktree', 'add', '--quiet']
   if (input.createBranch) args.push('-b', input.branch, '--', target, input.baseRef ?? 'HEAD')
   else args.push('--', target, input.branch)
-  await git.run(args, { cwd: repoRoot, signal, timeoutMs: 60_000 })
+  await git.run(args, { cwd: repoRoot, signal, timeoutMs: 60_000, skipHooks: true })
 
   const canonicalTarget = await realpath(target).catch(() => target)
   const worktrees = await listWorktrees(git, repoRoot, signal)
