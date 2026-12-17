@@ -2,9 +2,7 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const BUNDLE_CACHE_VERSION = 3
-
-const EDITION_ENV_KEY = 'CHERRY_EDITION'
+const BUNDLE_CACHE_VERSION = 2
 
 const EXTERNAL_ICON_EXCLUDE_PATHS = [
   'packages/ui/src/components/icons/models/loaders.ts',
@@ -47,7 +45,6 @@ const RENDERER_SHARED_INPUTS = [
 ]
 
 const RENDERER_ENV_KEYS = [
-  EDITION_ENV_KEY,
   'RENDERER_VITE_AIHUBMIX_SECRET',
   'RENDERER_VITE_PPIO_APP_SECRET',
   'SENTRY_SOURCE_MAP_UPLOAD',
@@ -105,7 +102,6 @@ const BUNDLE_UNITS = [
     ],
     excludeInputPaths: [],
     envKeys: [
-      EDITION_ENV_KEY,
       'MAIN_VITE_CHERRYAI_CLIENT_SECRET',
       'MAIN_VITE_CHERRY_CLOUD_CLIENT_SECRET',
       'MAIN_VITE_CHERRY_CLOUD_API_ORIGIN',

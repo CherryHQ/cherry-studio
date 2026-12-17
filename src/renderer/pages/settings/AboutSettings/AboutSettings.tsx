@@ -51,8 +51,8 @@ import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
+import { getEditionLabelKey } from '@renderer/utils/editionInfo'
 import { cn } from '@renderer/utils/style'
-import { getEditionLabelKey } from '@shared/data/editionInfo'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { DOCTOR_OPEN_QUERY_PARAM, type DoctorPanel } from '@shared/utils/doctor'
 
@@ -199,7 +199,11 @@ const AboutSettings: FC = () => {
   const onCompareEditions = () => {
     void ContentPopup.show({
       title: t('settings.about.edition.compare.title'),
-      content: <EditionComparisonTable />,
+      content: (
+        <div className="max-h-[calc(100dvh-10rem)] overflow-y-auto pr-1">
+          <EditionComparisonTable />
+        </div>
+      ),
       width: 720
     })
   }
@@ -382,7 +386,11 @@ const AboutSettings: FC = () => {
             </SettingRowTitle>
             <p className="text-[13px] leading-5 text-muted-foreground">{t('settings.about.edition.currentNote')}</p>
             <p className="text-[13px] leading-5 text-muted-foreground">
-              {t('settings.about.edition.switchCrossWarning')}
+              {t(
+                isPortable
+                  ? 'settings.about.edition.switchPortableWarning'
+                  : 'settings.about.edition.switchCrossWarning'
+              )}
             </p>
             <p className="text-[13px] leading-5 text-muted-foreground">
               {t('settings.about.edition.switchBackupHint')}

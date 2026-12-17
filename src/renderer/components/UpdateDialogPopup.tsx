@@ -17,7 +17,7 @@ import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import { ipcApi } from '@renderer/ipc'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
-import { getEditionLabelKey } from '@shared/data/editionInfo'
+import { getEditionLabelKey } from '@renderer/utils/editionInfo'
 import type { AppEdition } from '@shared/types/appEdition'
 
 import { EditionComparisonTable } from './EditionComparisonTable'

@@ -388,21 +388,6 @@ describe('unit cache key isolation', () => {
       expect(afterLock[unit]).not.toBe(afterIcon[unit])
     }
   })
-
-  it('invalidates main and renderer units when CHERRY_EDITION changes', () => {
-    const root = createBundleRepoFixture('2.2.6')
-    const baseEnv = { CHERRY_EDITION: 'global' }
-    const baseKeys = computeAllUnitCacheKeys({ rootDir: root, env: baseEnv })
-    const afterKeys = computeAllUnitCacheKeys({ rootDir: root, env: { CHERRY_EDITION: 'cn' } })
-
-    expect(afterKeys.main).not.toBe(baseKeys.main)
-    expect(afterKeys['renderer-main']).not.toBe(baseKeys['renderer-main'])
-    expect(afterKeys['renderer-aux']).not.toBe(baseKeys['renderer-aux'])
-    expect(afterKeys.preload).toBe(baseKeys.preload)
-    expect(afterKeys['ui-icons']).toBe(baseKeys['ui-icons'])
-    expect(afterKeys['utility-process']).toBe(baseKeys['utility-process'])
-    expect(afterKeys['pi-acp']).toBe(baseKeys['pi-acp'])
-  })
 })
 
 describe('mergeStagedUnits', () => {

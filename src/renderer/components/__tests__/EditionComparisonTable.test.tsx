@@ -31,5 +31,18 @@ describe('EditionComparisonTable', () => {
     expect(
       screen.getByText('Full provider catalog; reachability varies by network, stored providers are preserved')
     ).toBeInTheDocument()
+    // China visibility is the full catalog minus international Coze (replaced by
+    // Coze China); listing does not guarantee network reachability.
+    expect(
+      screen.getByText(
+        'Full mini-app catalog in the China region except international Coze, replaced by Coze (China); visibility does not guarantee mainland-China network access'
+      )
+    ).toBeInTheDocument()
+    // In-place assurance must not hide the portable next-to-executable data path.
+    expect(
+      screen.getAllByText(
+        'In-place install keeps chats, settings, and backups on this device; portable builds keep data next to the executable, so a different folder starts a fresh profile'
+      )
+    ).toHaveLength(2)
   })
 })

@@ -63,11 +63,6 @@ vi.mock('@main/utils/systemInfo', () => ({
   getClientId: vi.fn(() => 'test-client-id')
 }))
 
-vi.mock('@main/utils/appEdition', () => ({
-  getApplicationId: vi.fn(() => 'test-app-id'),
-  getPackageEdition: vi.fn(() => 'global')
-}))
-
 vi.mock('electron', () => ({
   app: {
     isPackaged: true,
@@ -125,7 +120,6 @@ import { autoUpdater } from 'electron-updater'
 
 import { application } from '@application'
 import { regionService } from '@main/services/RegionService'
-import { getPackageEdition } from '@main/utils/appEdition'
 import { UpgradeChannel } from '@shared/data/preference/preferenceTypes'
 import { APP_NAME } from '@shared/utils/constants'
 import { shouldReportFailure } from '@shared/utils/errorReporting'
@@ -250,17 +244,6 @@ describe('AppUpdaterService', () => {
         'X-Region': 'cn'
       })
       expect(autoUpdater.requestHeaders).not.toHaveProperty('X-Release-Channel')
-    })
-
-    it('sends the packaged edition so China builds use the China feed', async () => {
-      vi.mocked(getPackageEdition).mockReturnValueOnce('cn')
-
-      await (appUpdater as any).configureUpdaterForCheck()
-
-      expect(autoUpdater.requestHeaders).toMatchObject({
-        'X-Edition': 'cn',
-        'X-Region': 'global'
-      })
     })
 
     it('keeps existing updater request headers', async () => {

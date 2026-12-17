@@ -1,7 +1,7 @@
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { EDITION_COMPARISON_ROW_IDS, getEditionComparisonCellKey } from '@shared/data/editionInfo'
+import { EDITION_COMPARISON_ROW_IDS, getEditionComparisonCellKey } from '@renderer/utils/editionInfo'
 
 const ROWS = EDITION_COMPARISON_ROW_IDS.map((id) => ({
   id,

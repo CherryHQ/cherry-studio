@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   on: vi.fn(),
   search: {} as Record<string, unknown>,
-  showDoctor: vi.fn()
+  showDoctor: vi.fn(),
+  editionChangedHandler: null as ((edition: 'cn' | 'global') => void) | null
 }))
 
 vi.mock('@renderer/components/doctor', () => ({
@@ -80,6 +81,10 @@ import { AboutSettings } from '..'
 
 afterEach(() => {
   cleanup()
+  // The edition singleton caches its resolved edition and init promise. Restore
+  // the observable region through the production edition_changed event so test
+  // order cannot leak a China snapshot into the Global cases.
+  mocks.editionChangedHandler?.('global')
   MockUsePreferenceUtils.resetMocks()
 })
 
@@ -90,7 +95,12 @@ async function renderAboutSettings() {
 
 describe('AboutSettings edition section', () => {
   beforeEach(() => {
+    mocks.editionChangedHandler?.('global')
     vi.clearAllMocks()
+    mocks.on.mockImplementation((route: string, handler: (edition: 'cn' | 'global') => void) => {
+      if (route === 'app.edition_changed') mocks.editionChangedHandler = handler
+      return () => {}
+    })
     vi.stubGlobal('__APP_EDITION__', 'global')
     mocks.search = {}
     mocks.request.mockImplementation(async (route: string) => {
@@ -116,6 +126,18 @@ describe('AboutSettings edition section', () => {
     expect(screen.getByText('settings.about.edition.switchCrossWarning')).toBeInTheDocument()
     expect(screen.getByText('settings.about.edition.switchBackupHint')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'settings.about.edition.compare.action' })).toBeInTheDocument()
+  })
+
+  it('warns portable installs that a different folder starts a fresh profile', async () => {
+    mocks.request.mockImplementation(async (route: string) => {
+      if (route === 'app.get_info') return { isPortable: true, version: '2.0.0' }
+      if (route === 'app.edition.get') return 'global'
+      return undefined
+    })
+    await renderAboutSettings()
+
+    await waitFor(() => expect(screen.getByText('settings.about.edition.switchPortableWarning')).toBeInTheDocument())
+    expect(screen.queryByText('settings.about.edition.switchCrossWarning')).not.toBeInTheDocument()
   })
 
   it('reflects the China runtime region edition in the current label', async () => {
