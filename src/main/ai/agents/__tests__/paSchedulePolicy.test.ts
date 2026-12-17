@@ -192,46 +192,53 @@ describe('Personal Assistant schedule policy', () => {
     expect(toPlanCard(dbh.db, schedule, readPaPlan(schedule.metadata)!).state).not.toBe('active')
   })
 
-  it('refuses a fixed work reference after the same session switches to an unrelated branch', async () => {
-    const prompt = 'Prepare the weekly report.'
-    const work = await dispatchWork(host.next('assigned', prompt), {
-      message: prompt,
-      target_agent_id: AGENT_ID,
-      item: 1
-    })
-    const { sessionId, deliveryId } = work
-    const reply = messages.saveMessage({
-      sessionId,
-      parentId: deliveryId,
-      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Done' }] } }
-    })
-    messages.linkReply(sessionId, [deliveryId], reply.id)
-    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, reply.id))
-    messages.finalizeSessionDelivery({
-      requestSessionId: sessionId,
-      requestMessageId: deliveryId,
-      assistantMessageId: reply.id,
-      outcome: 'success'
-    })
-    const other = messages.saveMessage({
-      sessionId,
-      parentId: seedSessionRoot(dbh.db, sessionId),
-      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Other' }] } }
-    })
-    const choose = (id: string) =>
-      dbh.db.update(agentSessionTable).set({ activeNodeId: id }).where(eq(agentSessionTable.id, sessionId)).run()
-    const caller = host.next('bind', prompt)
-    const params: PlanInput = { ...planInput(), execution: 'work', target: { kind: 'work', ref: work.workRef } }
-    choose(other.id)
-    expect(() => service.savePlan(caller, params)).toThrow()
-    expect(jobScheduleService.listAll()).toEqual([])
-    choose(reply.id)
-    const receipt = service.savePlan(caller, params)
-    expect(receipt.state).toBe('active')
-    choose(other.id)
-    const current = jobScheduleService.getById(receipt.id)!
-    expect(toPlanCard(dbh.db, current, readPaPlan(current.metadata)!).state).toBe('blocked')
-  })
+  it.each(['accepted', 'completed'])(
+    'rejects the wrong branch for %s work before and after plan creation',
+    async (status) => {
+      const prompt = 'Prepare the weekly report.'
+      const work = await dispatchWork(host.next('assigned', prompt), {
+        message: prompt,
+        target_agent_id: AGENT_ID,
+        item: 1
+      })
+      const { sessionId, deliveryId } = work
+      let anchor = deliveryId
+      if (status === 'completed') {
+        const reply = messages.saveMessage({
+          sessionId,
+          parentId: deliveryId,
+          message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Done' }] } }
+        })
+        messages.linkReply(sessionId, [deliveryId], reply.id)
+        dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, reply.id))
+        messages.finalizeSessionDelivery({
+          requestSessionId: sessionId,
+          requestMessageId: deliveryId,
+          assistantMessageId: reply.id,
+          outcome: 'success'
+        })
+        anchor = reply.id
+      }
+      const other = messages.saveMessage({
+        sessionId,
+        parentId: seedSessionRoot(dbh.db, sessionId),
+        message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Other' }] } }
+      })
+      const choose = (id: string) =>
+        dbh.db.update(agentSessionTable).set({ activeNodeId: id }).where(eq(agentSessionTable.id, sessionId)).run()
+      const caller = host.next('bind', prompt)
+      const params: PlanInput = { ...planInput(), execution: 'work', target: { kind: 'work', ref: work.workRef } }
+      choose(other.id)
+      expect(() => service.savePlan(caller, params)).toThrow()
+      expect(jobScheduleService.listAll()).toEqual([])
+      choose(anchor)
+      const receipt = service.savePlan(caller, params)
+      expect(receipt.state).toBe('active')
+      choose(other.id)
+      const current = jobScheduleService.getById(receipt.id)!
+      expect(toPlanCard(dbh.db, current, readPaPlan(current.metadata)!).state).toBe('blocked')
+    }
+  )
 
   it('binds three plan owners and keeps fixed execution separate from a shared report destination', async () => {
     const request = host.next('two-work-items', 'Prepare the weekly report.')

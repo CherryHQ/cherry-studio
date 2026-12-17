@@ -29,9 +29,7 @@ function currentWork(tx: DbOrTx, ref: string, authority: string, workspaceId?: s
   const work = works.currentTx(tx, ref)
   if (!work || (workspaceId && work.workspaceId !== workspaceId)) unavailable()
   const request = works.verifyTx(tx, work, authority, work.sessionId)
-  // A queued delivery has not advanced the recipient's branch yet.
-  if (request.status !== 'accepted' && !branchContains(tx, work.sessionId, request.replyId ?? work.deliveryId))
-    unavailable()
+  if (!branchContains(tx, work.sessionId, request.replyId ?? work.deliveryId)) unavailable()
   if (
     work.environmentId &&
     agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
