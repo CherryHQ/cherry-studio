@@ -83,6 +83,9 @@ export class LocalModelService extends BaseService {
   private readonly bundleSweeps = new Map<LocalModelBundleId, Promise<void>>()
   private readonly artifactBundleSweeps = new Map<SharedArtifactId, Set<Promise<void>>>()
   private readonly installers = new Map<LocalModelBundleId, BundleInstaller>()
+  private catalogRefreshController: AbortController | null = null
+  private catalogRefreshInFlight: Promise<void> | null = null
+  private stopping = false
 
   private createInstaller(bundle: ModelBundle): BundleInstaller {
     return new BundleInstaller(
@@ -95,6 +98,7 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onInit(): Promise<void> {
+    this.stopping = false
     const tasks = getAllKnownModelBundles().map((bundle) => {
       const id = bundle.id
       const task = (async () => {
@@ -127,33 +131,55 @@ export class LocalModelService extends BaseService {
   }
 
   protected async onAllReady(): Promise<void> {
+    this.stopping = false
     // Files may have been added or deleted while the app was closed.
     await Promise.all(getAllKnownModelBundles().map((bundle) => this.installerFor(bundle.id).syncInstallState()))
+    try {
+      const { cloudHost } = await this.probeHostContext()
+      localModelCloudCatalog.setHostInfo(cloudHost)
+    } catch {
+      // Non-fatal: listModels() also sets host context before querying overrides.
+    }
     this.refreshCloudCatalogInBackground()
   }
 
   private refreshCloudCatalogInBackground(): void {
-    const beforeRevision = localModelCloudCatalog.getContentRevision()
-    void localModelCloudCatalog
-      .maybeRefresh()
+    if (this.stopping || this.catalogRefreshInFlight) return
+    const controller = new AbortController()
+    this.catalogRefreshController = controller
+    const task = localModelCloudCatalog
+      .maybeRefresh(controller.signal)
       .then((refreshed) => {
-        if (!refreshed || localModelCloudCatalog.getContentRevision() === beforeRevision) return
+        if (!refreshed || this.stopping || controller.signal.aborted) return
+        const rev = localModelCloudCatalog.getContentRevision()
         try {
           const cacheService = application.get('CacheService')
-          const prev = cacheService.getShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
-          cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, prev + 1)
+          const current = cacheService.getShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY) ?? 0
+          if (rev > current) {
+            cacheService.setShared(LOCAL_MODEL_CLOUD_CATALOG_REVISION_CACHE_KEY, rev)
+          }
         } catch {
           // CacheService may be unavailable during shutdown or isolated tests.
         }
       })
       .catch(() => {})
+      .finally(() => {
+        if (this.catalogRefreshInFlight === task) this.catalogRefreshInFlight = null
+        if (this.catalogRefreshController === controller) this.catalogRefreshController = null
+      })
+    this.catalogRefreshInFlight = task
   }
 
   protected async onStop(): Promise<void> {
-    await Promise.all([...this.installers.values()].map((installer) => installer.settle()))
+    this.stopping = true
+    this.catalogRefreshController?.abort()
+    await Promise.all([
+      ...[...this.installers.values()].map((installer) => installer.settle()),
+      this.catalogRefreshInFlight?.catch(() => {})
+    ])
   }
 
-  async listModels() {
+  private async probeHostContext() {
     const acceleration = await detectLlamaAcceleration()
     const [gpuMemory, gpu, npu, diskFreeBytes, metalWorkingSetBytes] = await Promise.all([
       readLlamaGpuMemory(acceleration),
@@ -179,9 +205,14 @@ export class LocalModelService extends BaseService {
         process.platform === 'darwin'
           ? (metalWorkingSetBytes ?? null)
           : host.gpuMemory?.kind === 'dedicated'
-            ? (host.gpuMemory.totalBytes ?? null)
-            : null
+            ? (host.gpuMemory.totalBytes ?? gpu?.dedicatedVramBytes ?? null)
+            : (gpu?.dedicatedVramBytes ?? null)
     }
+    return { host, gpu, npu, diskFreeBytes, cloudHost }
+  }
+
+  async listModels() {
+    const { host, gpu, npu, diskFreeBytes, cloudHost } = await this.probeHostContext()
     // Always read the persisted local cloud cache synchronously and refresh in the background.
     const cloudOverrides = localModelCloudCatalog.getCachedOverrides(cloudHost)
     const activeDynamic = localModelCloudCatalog.getDynamicModels(cloudHost)
@@ -287,7 +318,11 @@ export class LocalModelService extends BaseService {
   }
 
   async remove(id: LocalModelBundleId): Promise<Awaited<ReturnType<BundleInstaller['remove']>>> {
-    return this.installerFor(id).remove()
+    const result = await this.installerFor(id).remove()
+    if (result.removed) {
+      localModelCloudCatalog.pruneRetainedModel(id)
+    }
+    return result
   }
 
   isDefaultModelReady(capability: LocalModelCapability): boolean {
@@ -303,9 +338,14 @@ export class LocalModelService extends BaseService {
   }
 
   private installerFor(id: LocalModelBundleId): BundleInstaller {
+    const latestBundle = getModelBundle(id)
     const existing = this.installers.get(id)
-    if (existing) return existing
-    const installer = this.createInstaller(getModelBundle(id))
+    if (existing) {
+      if (existing.getBundle() === latestBundle || !existing.isIdle()) {
+        return existing
+      }
+    }
+    const installer = this.createInstaller(latestBundle)
     this.installers.set(id, installer)
     return installer
   }

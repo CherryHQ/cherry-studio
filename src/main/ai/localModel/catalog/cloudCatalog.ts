@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -41,6 +41,7 @@ export const CLOUD_CATALOG_FETCH_TIMEOUT_MS = 4000
 const CLOUD_CACHE_SCHEMA_VERSION = 2
 const BUILTIN_BUNDLE_ID_SET = new Set<string>(LOCAL_MODEL_BUNDLE_IDS)
 const SUPPORTED_SOURCES = new Set<ModelSourceId>(['huggingface', 'hf-mirror', 'modelscope'])
+const VALID_SHA256_RE = /^[a-f0-9]{64}$/i
 
 export function resolveRemoteCatalogUrl(country: string): string {
   return country.toLowerCase() === 'cn' ? CLOUD_CATALOG_URL_GITCODE : CLOUD_CATALOG_URL_GITHUB
@@ -246,6 +247,7 @@ const storedCacheSchema = z.object({
   etag: z.string().min(1).optional(),
   version: z.string().min(1),
   models: z.array(storedEntrySchema),
+  retainedModels: z.array(storedEntrySchema).optional().default([]),
   officialProfiles: z.array(officialProfileSchema)
 })
 
@@ -315,13 +317,25 @@ export function materializeDynamicChatModel(entry: CloudCatalogModelEntry): Dyna
   if (!isValidLocalModelBundleId(entry.id) || !entry.files?.length) return null
 
   const mappedFiles: BundleFile[] = []
+  const seenRelPaths = new Set<string>()
   let weightIndex = 0
 
   for (const rawFile of entry.files) {
     if (!isSafeRelativeFilePath(rawFile.relPath)) return null
-    const sha256 = rawFile.sha256?.trim()
+    const relPathKey = rawFile.relPath.toLowerCase()
+    if (seenRelPaths.has(relPathKey)) return null
+    seenRelPaths.add(relPathKey)
+
+    const sha256 = rawFile.sha256?.trim().toLowerCase()
     const sizeBytes = rawFile.sizeBytes
-    if (!sha256 || typeof sizeBytes !== 'number' || !Number.isFinite(sizeBytes) || sizeBytes <= 0) return null
+    if (
+      !sha256 ||
+      !VALID_SHA256_RE.test(sha256) ||
+      typeof sizeBytes !== 'number' ||
+      !Number.isFinite(sizeBytes) ||
+      sizeBytes <= 0
+    )
+      return null
 
     const validSources: BundleFileSource[] = []
     for (const src of rawFile.sources ?? []) {
@@ -517,15 +531,26 @@ export interface LocalModelCloudCatalogOptions {
   getCachePath?: () => string
   getEndpointUrl?: () => string | Promise<string>
   fetchFn?: (input: string, init?: RequestInit) => Promise<Response>
+  hasLocalFiles?: (bundle: ModelBundle) => boolean
   ttlMs?: number
   timeoutMs?: number
   now?: () => number
+}
+
+function defaultHasLocalFiles(bundle: ModelBundle): boolean {
+  if (!bundle.rootSubdir) return false
+  try {
+    return existsSync(path.join(application.getPath(bundle.installDirKey), bundle.rootSubdir))
+  } catch {
+    return false
+  }
 }
 
 export class LocalModelCloudCatalog {
   private readonly getCachePath: () => string
   private readonly getEndpointUrl: () => string | Promise<string>
   private readonly fetchFn: (input: string, init?: RequestInit) => Promise<Response>
+  private readonly hasLocalFiles: (bundle: ModelBundle) => boolean
   private readonly ttlMs: number
   private readonly timeoutMs: number
   private readonly now: () => number
@@ -533,6 +558,7 @@ export class LocalModelCloudCatalog {
   private loaded = false
   private cachedSnapshot: StoredCloudCatalogCache | null = null
   private dynamicById = new Map<string, DynamicCloudModelRecord>()
+  private lastHost: CloudCatalogHostInfo | null = null
   private lastResolvedOverrides: Map<string, CloudCatalogModelEntry> | null = null
   private contentRevision = 0
   private inflight: Promise<boolean> | undefined
@@ -546,24 +572,52 @@ export class LocalModelCloudCatalog {
     this.getCachePath = options.getCachePath ?? (() => application.getPath('feature.local_model.cloud_catalog_file'))
     this.getEndpointUrl = options.getEndpointUrl ?? resolveCloudCatalogUrl
     this.fetchFn = options.fetchFn ?? ((input, init) => net.fetch(input, init))
+    this.hasLocalFiles = options.hasLocalFiles ?? defaultHasLocalFiles
     this.ttlMs = options.ttlMs ?? DEFAULT_CLOUD_CATALOG_TTL_MS
     this.timeoutMs = options.timeoutMs ?? CLOUD_CATALOG_FETCH_TIMEOUT_MS
     this.now = options.now ?? (() => Date.now())
   }
 
+  /** Sets the host profile baseline so context overrides resolve even before Settings opens. */
+  setHostInfo(host: CloudCatalogHostInfo): void {
+    this.lastHost = host
+    this.lastResolvedOverrides = null
+  }
+
   /** Returns cached cloud overrides merged with any locally matched official profile, without network blocking. */
   getCachedOverrides(host: CloudCatalogHostInfo): ReadonlyMap<string, CloudCatalogModelEntry> {
+    this.lastHost = host
     const { overrides } = this.resolveForHost(host)
     this.lastResolvedOverrides = overrides
     return overrides
   }
 
-  /** Returns the cached cloud entry for one model, preferring the last host-resolved override if available. */
+  /** Returns the cached cloud entry for one model, resolving against the active host profile when known. */
   getCachedEntry(id: string): CloudCatalogModelEntry | undefined {
+    const snapshot = this.ensureLoaded()
+    if (!snapshot) return undefined
+    if (!this.lastResolvedOverrides && this.lastHost) {
+      this.lastResolvedOverrides = this.resolveForHost(this.lastHost).overrides
+    }
     const resolved = this.lastResolvedOverrides?.get(id)
     if (resolved) return resolved
+    return snapshot.models.find((entry) => entry.id === id) ?? snapshot.retainedModels.find((entry) => entry.id === id)
+  }
+
+  /** Removes a withdrawn dynamic model from retained storage once its local files have been deleted. */
+  pruneRetainedModel(id: string): void {
     const snapshot = this.ensureLoaded()
-    return snapshot?.models.find((entry) => entry.id === id)
+    if (!snapshot || !snapshot.retainedModels.some((entry) => entry.id === id)) return
+    const nextRetained = snapshot.retainedModels.filter((entry) => entry.id !== id)
+    const nextSnapshot: StoredCloudCatalogCache = { ...snapshot, retainedModels: nextRetained }
+    this.cachedSnapshot = nextSnapshot
+    this.lastResolvedOverrides = null
+    if (!snapshot.models.some((entry) => entry.id === id)) {
+      this.dynamicById.delete(id)
+    }
+    void this.persistAtomic(nextSnapshot).catch((error) => {
+      logger.warn('Failed to prune retained cloud local-model entry', { id, error: String(error) })
+    })
   }
 
   /** Returns materialized dynamic GGUF models; when host is provided, scopes to active/profile-matched entries. */
@@ -590,9 +644,8 @@ export class LocalModelCloudCatalog {
   }
 
   /** Refreshes the static remote catalog into the local disk cache when TTL has expired (with ETag/304 support). */
-  async maybeRefresh(): Promise<boolean> {
-    const url = (await this.getEndpointUrl()).trim()
-    if (!url) return false
+  async maybeRefresh(signal?: AbortSignal): Promise<boolean> {
+    if (signal?.aborted) return false
 
     const snapshot = this.ensureLoaded()
     if (snapshot && this.now() - snapshot.fetchedAt < this.ttlMs) {
@@ -603,7 +656,11 @@ export class LocalModelCloudCatalog {
       return this.inflight
     }
 
-    const promise = this.fetchAndPersist(url, snapshot).finally(() => {
+    const promise = (async () => {
+      const url = (await this.getEndpointUrl()).trim()
+      if (!url || signal?.aborted) return false
+      return this.fetchAndPersist(url, snapshot, signal)
+    })().finally(() => {
       if (this.inflight === promise) this.inflight = undefined
     })
     this.inflight = promise
@@ -627,6 +684,10 @@ export class LocalModelCloudCatalog {
     this.cachedSnapshot = snapshot
     this.lastResolvedOverrides = null
     const next = new Map<string, DynamicCloudModelRecord>()
+    for (const entry of snapshot?.retainedModels ?? []) {
+      const record = materializeDynamicChatModel(entry)
+      if (record) next.set(record.id, record)
+    }
     for (const entry of snapshot?.models ?? []) {
       const record = materializeDynamicChatModel(entry)
       if (record) next.set(record.id, record)
@@ -644,6 +705,9 @@ export class LocalModelCloudCatalog {
     if (!snapshot) return { overrides, activeDynamicIds }
 
     const hasProfiles = snapshot.officialProfiles.length > 0
+    for (const entry of snapshot.retainedModels) {
+      overrides.set(entry.id, entry)
+    }
     for (const entry of snapshot.models) {
       overrides.set(entry.id, entry)
       if (this.dynamicById.has(entry.id) && (!hasProfiles || entry.fit != null || entry.priority !== undefined)) {
@@ -685,9 +749,14 @@ export class LocalModelCloudCatalog {
     }
   }
 
-  private async fetchAndPersist(url: string, existingSnapshot: StoredCloudCatalogCache | null): Promise<boolean> {
+  private async fetchAndPersist(
+    url: string,
+    existingSnapshot: StoredCloudCatalogCache | null,
+    callerSignal?: AbortSignal
+  ): Promise<boolean> {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    const requestSignal = callerSignal ? AbortSignal.any([controller.signal, callerSignal]) : controller.signal
     const headers: Record<string, string> = {
       'User-Agent': safeUserAgent(),
       'Cache-Control': 'no-cache',
@@ -703,11 +772,12 @@ export class LocalModelCloudCatalog {
       const response = await this.fetchFn(url, {
         method: 'GET',
         headers,
-        signal: controller.signal
+        signal: requestSignal
       })
       nextEtag = response.headers.get('etag')?.trim() || undefined
 
       if (response.status === 304 && existingSnapshot) {
+        if (callerSignal?.aborted) return false
         const refreshed: StoredCloudCatalogCache = {
           ...existingSnapshot,
           fetchedAt: this.now(),
@@ -730,16 +800,33 @@ export class LocalModelCloudCatalog {
       }
       rawJson = await response.json()
     } catch (error) {
-      logger.warn('Failed to fetch cloud local-model catalog', { error: String(error) })
+      if (!callerSignal?.aborted) {
+        logger.warn('Failed to fetch cloud local-model catalog', { error: String(error) })
+      }
       return false
     } finally {
       clearTimeout(timer)
     }
 
+    if (callerSignal?.aborted) return false
+
     const parsed = parseCloudCatalogResponse(rawJson)
     if (!parsed) {
       logger.warn('Cloud local-model catalog returned an invalid payload')
       return false
+    }
+
+    const activeIds = new Set(parsed.models.map((m) => m.id))
+    const retainedModels: CloudCatalogModelEntry[] = []
+    const seenRetained = new Set<string>()
+    for (const prev of [...(existingSnapshot?.models ?? []), ...(existingSnapshot?.retainedModels ?? [])]) {
+      if (activeIds.has(prev.id) || seenRetained.has(prev.id)) continue
+      const record = materializeDynamicChatModel(prev)
+      if (!record) continue
+      if (this.hasLocalFiles(record.bundle)) {
+        seenRetained.add(prev.id)
+        retainedModels.push(prev)
+      }
     }
 
     const stored: StoredCloudCatalogCache = {
@@ -748,6 +835,7 @@ export class LocalModelCloudCatalog {
       ...(nextEtag && { etag: nextEtag }),
       version: parsed.version,
       models: parsed.models,
+      retainedModels,
       officialProfiles: parsed.officialProfiles
     }
 
@@ -756,7 +844,6 @@ export class LocalModelCloudCatalog {
       const changed =
         !existingSnapshot ||
         existingSnapshot.version !== stored.version ||
-        existingSnapshot.etag !== stored.etag ||
         JSON.stringify(existingSnapshot.models) !== JSON.stringify(stored.models) ||
         JSON.stringify(existingSnapshot.officialProfiles) !== JSON.stringify(stored.officialProfiles)
       this.applySnapshot(stored)

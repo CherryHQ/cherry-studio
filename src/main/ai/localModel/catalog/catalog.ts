@@ -993,8 +993,9 @@ export const LOCAL_MODEL_BUNDLES = {
 export const ALL_MODEL_BUNDLE_IDS = Object.keys(LOCAL_MODEL_BUNDLES) as readonly BuiltinLocalModelBundleId[]
 
 export function getModelBundle(id: LocalModelBundleId): ModelBundle {
-  const builtin = (LOCAL_MODEL_BUNDLES as Record<string, ModelBundle | undefined>)[id]
-  if (builtin) return builtin
+  if (Object.hasOwn(LOCAL_MODEL_BUNDLES, id)) {
+    return (LOCAL_MODEL_BUNDLES as Record<string, ModelBundle>)[id]
+  }
   const dynamic = localModelCloudCatalog.getDynamicBundle(id)
   if (dynamic) return dynamic
   throw new Error(`Unknown local model bundle: ${id}`)

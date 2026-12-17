@@ -27,6 +27,7 @@ export function llamaBackendState(): { usable: readonly LlamaAcceleration[]; fel
 export interface GpuInfo {
   name: string
   vendor?: LocalModelHardwareVendor
+  dedicatedVramBytes?: number
 }
 
 let gpu: Promise<GpuInfo | undefined> | undefined
@@ -39,7 +40,15 @@ export function readGpu(backend: LlamaAcceleration | undefined): Promise<GpuInfo
     .then(({ controllers }) => {
       const named = controllers
         .filter((controller) => controller.model?.trim())
-        .map((controller) => ({ name: controller.model.trim(), vendor: gpuVendor(controller.vendor) }))
+        .map((controller) => {
+          const totalMiB = !controller.vramDynamic ? (controller.memoryTotal ?? controller.vram ?? 0) : 0
+          const dedicatedVramBytes = Number.isFinite(totalMiB) && totalMiB > 0 ? totalMiB * 1024 ** 2 : undefined
+          return {
+            name: controller.model.trim(),
+            vendor: gpuVendor(controller.vendor),
+            ...(dedicatedVramBytes !== undefined && { dedicatedVramBytes })
+          }
+        })
       return named.find((info) => info.vendor && preferred.includes(info.vendor)) ?? named[0]
     })
     .catch(() => undefined))

@@ -321,7 +321,7 @@ type CategoryTab = 'all' | Category
 type BuiltinCard = (typeof MODEL_CARDS)[BuiltinLocalModelBundleId]
 
 function builtinCardFor(id: LocalModelBundleId): BuiltinCard | undefined {
-  return (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id]
+  return Object.hasOwn(MODEL_CARDS, id) ? (MODEL_CARDS as Partial<Record<string, BuiltinCard>>)[id] : undefined
 }
 
 function normalizeSearchText(value: string): string {

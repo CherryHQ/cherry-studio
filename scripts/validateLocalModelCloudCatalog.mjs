@@ -4,7 +4,7 @@ import path from 'node:path'
 import process from 'node:process'
 
 const VALID_BUNDLE_ID_RE = /^[a-z0-9][a-z0-9._-]{0,127}$/
-const VALID_SHA256_RE = /^[a-f0-9]{64}$/i
+const VALID_SHA256_RE = /^[a-f0-9]{64}$/
 const VALID_CAPABILITIES = new Set(['llm', 'embedding', 'ocr', 'asr', 'tts'])
 const VALID_FITS = new Set(['recommended', 'runnable', 'not_recommended', 'unverified'])
 const VALID_SOURCES = new Set(['huggingface', 'hf-mirror', 'modelscope'])
@@ -75,6 +75,10 @@ export function validateLocalModelCloudCatalog(payload) {
     if (model.capability !== undefined && !VALID_CAPABILITIES.has(model.capability)) {
       errors.push(`${label}.capability (${String(model.capability)}) is invalid`)
     }
+    const isBuiltinModel = typeof model.id === 'string' && BUILTIN_BUNDLE_IDS.has(model.id)
+    if (!isBuiltinModel && model.capability !== 'llm') {
+      errors.push(`${label}.capability must be "llm" for non-builtin dynamic model (${String(model.id)})`)
+    }
 
     if (model.fit !== undefined && model.fit !== null && !VALID_FITS.has(model.fit)) {
       errors.push(`${label}.fit (${String(model.fit)}) is invalid`)
@@ -84,21 +88,28 @@ export function validateLocalModelCloudCatalog(payload) {
       if (!Array.isArray(model.files) || model.files.length === 0) {
         errors.push(`${label}.files must be a non-empty array when provided`)
       } else {
-        const isBuiltin = BUILTIN_BUNDLE_IDS.has(model.id)
+        const seenRelPaths = new Set()
         model.files.forEach((file, fileIdx) => {
           const fileLabel = `${label}.files[${fileIdx}]`
           if (!isSafeRelativeFilePath(file?.relPath)) {
             errors.push(`${fileLabel}.relPath (${String(file?.relPath)}) is unsafe or empty`)
+          } else {
+            const relKey = file.relPath.toLowerCase()
+            if (seenRelPaths.has(relKey)) {
+              errors.push(`${fileLabel}.relPath (${file.relPath}) duplicates another file destination`)
+            } else {
+              seenRelPaths.add(relKey)
+            }
           }
-          if (typeof file?.sha256 !== 'string' || !VALID_SHA256_RE.test(file.sha256.trim())) {
-            errors.push(`${fileLabel}.sha256 must be a 64-char hex digest`)
+          if (typeof file?.sha256 !== 'string' || !VALID_SHA256_RE.test(file.sha256)) {
+            errors.push(`${fileLabel}.sha256 must be a lowercase 64-char hex digest`)
           }
           if (typeof file?.sizeBytes !== 'number' || !Number.isFinite(file.sizeBytes) || file.sizeBytes <= 0) {
             errors.push(`${fileLabel}.sizeBytes must be a positive finite number`)
           }
           const hasSources = Array.isArray(file?.sources) && file.sources.length > 0
           const hasLegacySource =
-            isBuiltin &&
+            isBuiltinModel &&
             ((typeof file?.repo === 'string' && file.repo.trim().length > 0) ||
               (file?.urls && typeof file.urls === 'object' && Object.keys(file.urls).length > 0))
           if (!hasSources && !hasLegacySource) {

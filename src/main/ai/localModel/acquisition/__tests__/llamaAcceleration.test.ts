@@ -99,6 +99,21 @@ it('checks CUDA_PATH/bin on Windows even when PATH omits the CUDA toolkit', asyn
   }
 })
 
+it('reports the vendor and dedicated VRAM capacity of an adapter even without llama backend selection', async () => {
+  const { readGpu } = await freshModule()
+  graphics.mockResolvedValueOnce({
+    controllers: [
+      { vendor: 'Intel Corporation', model: 'Intel Arc Pro B60', bus: 'PCIe', vram: 24576, vramDynamic: false }
+    ],
+    displays: []
+  })
+  expect(await readGpu(undefined)).toEqual({
+    name: 'Intel Arc Pro B60',
+    vendor: 'intel',
+    dedicatedVramBytes: 24576 * 1024 ** 2
+  })
+})
+
 it('reports the vendor of the only adapter on a CPU-only machine', async () => {
   const { readGpu } = await freshModule()
   graphics.mockResolvedValueOnce({ controllers: [INTEL_IGPU], displays: [] })

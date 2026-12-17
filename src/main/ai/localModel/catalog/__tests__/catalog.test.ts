@@ -245,6 +245,10 @@ describe('local model catalog', () => {
     expect(() => bundleFile(defaultBundleForCapability('ocr'), 'nope')).toThrow(/no file with key/)
   })
 
+  it('throws on Object.prototype property names like constructor instead of returning inherited values', () => {
+    expect(() => getModelBundle('constructor')).toThrow(/Unknown local model bundle: constructor/)
+  })
+
   it('throws when asked for a dtype the bundle does not declare', () => {
     // OCR runs through ppu-paddle-ocr, which has no transformers.js dtype; asking for one
     // means a caller confused the two runtimes.

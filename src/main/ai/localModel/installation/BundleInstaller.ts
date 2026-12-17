@@ -88,6 +88,14 @@ export class BundleInstaller {
     private readonly waitForStartupSweep?: (signal: AbortSignal) => Promise<void>
   ) {}
 
+  getBundle(): ModelBundle {
+    return this.bundle
+  }
+
+  isIdle(): boolean {
+    return this.attempt === null && this.removalInFlight === null
+  }
+
   getStatus(): LocalModelStatus {
     return this.getStatusInfo().status
   }

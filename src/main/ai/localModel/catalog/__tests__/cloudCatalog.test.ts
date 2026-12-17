@@ -376,6 +376,45 @@ describe('materializeDynamicChatModel', () => {
         ]
       })
     ).toBeNull()
+
+    // Duplicate file destinations (case-insensitive) are rejected so files cannot overwrite each other.
+    expect(
+      materializeDynamicChatModel({
+        id: 'dup-relpath-q4',
+        capability: 'llm',
+        fit: 'recommended',
+        files: [
+          {
+            relPath: 'Model.gguf',
+            sha256: 'a'.repeat(64),
+            sizeBytes: 1_000_000,
+            sources: [{ source: 'huggingface', repo: 'unsloth/Safe-GGUF' }]
+          },
+          {
+            relPath: 'model.gguf',
+            sha256: 'b'.repeat(64),
+            sizeBytes: 1_000_000,
+            sources: [{ source: 'huggingface', repo: 'unsloth/Safe-GGUF' }]
+          }
+        ]
+      })
+    ).toBeNull()
+
+    // Uppercase hex sha256 is normalized to lowercase for download verification.
+    const upperSha = materializeDynamicChatModel({
+      id: 'upper-sha-q4',
+      capability: 'llm',
+      fit: 'recommended',
+      files: [
+        {
+          relPath: 'Upper.gguf',
+          sha256: 'ABCDEF'.repeat(10) + '1234',
+          sizeBytes: 1_000_000,
+          sources: [{ source: 'huggingface', repo: 'unsloth/Safe-GGUF' }]
+        }
+      ]
+    })
+    expect(upperSha?.bundle.files[0]?.sha256).toBe('abcdef'.repeat(10) + '1234')
   })
 })
 
@@ -534,6 +573,119 @@ describe('LocalModelCloudCatalog', () => {
     })
     expect(broken.getCachedOverrides(BASE_HOST).size).toBe(0)
     expect(await broken.maybeRefresh()).toBe(false)
+  })
+
+  it('skips endpoint/region lookup while TTL is fresh and skips contentRevision bump on ETag-only 200 changes', async () => {
+    const getEndpointUrl = vi.fn(async () => CLOUD_CATALOG_URL_GITHUB)
+    const fetchFn = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(VALID_PAYLOAD), { status: 200, headers: { etag: '"e1"' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(VALID_PAYLOAD), { status: 200, headers: { etag: '"e2"' } }))
+
+    const catalog = new LocalModelCloudCatalog({
+      getCachePath: () => cachePath,
+      getEndpointUrl,
+      fetchFn,
+      ttlMs: 60_000,
+      now: () => currentTime
+    })
+
+    expect(await catalog.maybeRefresh()).toBe(true)
+    expect(catalog.getContentRevision()).toBe(1)
+    expect(getEndpointUrl).toHaveBeenCalledTimes(1)
+
+    // Within TTL: does not resolve endpoint / trigger RegionService geolocation.
+    currentTime += 10_000
+    expect(await catalog.maybeRefresh()).toBe(false)
+    expect(getEndpointUrl).toHaveBeenCalledTimes(1)
+
+    // Past TTL with ETag-only 200 change: persists new ETag without bumping contentRevision.
+    currentTime += 60_000
+    expect(await catalog.maybeRefresh()).toBe(true)
+    expect(getEndpointUrl).toHaveBeenCalledTimes(2)
+    expect(catalog.getContentRevision()).toBe(1)
+  })
+
+  it('retains withdrawn dynamic models while installed on disk, prunes them on removal, and resolves profile contextSize via setHostInfo', async () => {
+    const withdrawnModel = {
+      id: 'withdrawn-model-q4_k_m',
+      capability: 'llm',
+      name: 'Withdrawn Model',
+      files: [
+        {
+          relPath: 'Withdrawn.gguf',
+          sha256: 'c'.repeat(64),
+          sizeBytes: 2_000_000_000,
+          sources: [{ source: 'huggingface', repo: 'unsloth/Withdrawn-GGUF' }]
+        }
+      ]
+    }
+    const v1 = {
+      ...VALID_PAYLOAD,
+      version: '2026-12-16.1',
+      models: [...VALID_PAYLOAD.models, withdrawnModel]
+    }
+    const v2 = {
+      ...VALID_PAYLOAD,
+      version: '2026-12-16.2'
+    }
+
+    let installedOnDisk = true
+    const fetchFn = vi
+      .fn<() => Promise<Response>>()
+      .mockResolvedValueOnce(new Response(JSON.stringify(v1), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(v2), { status: 200 }))
+
+    const catalog = new LocalModelCloudCatalog({
+      getCachePath: () => cachePath,
+      getEndpointUrl: () => CLOUD_CATALOG_URL_GITHUB,
+      fetchFn,
+      hasLocalFiles: (bundle) => installedOnDisk && bundle.id === 'withdrawn-model-q4_k_m',
+      ttlMs: 1_000,
+      now: () => currentTime
+    })
+
+    catalog.setHostInfo(BASE_HOST)
+    await catalog.maybeRefresh()
+    // Even without calling getCachedOverrides, setHostInfo resolves profile-overridden contextSize for chatSettings.
+    expect(catalog.getCachedEntry('qwen3.5-4b-q4_k_m')?.contextSize).toBe(16384)
+    expect(catalog.getDynamicBundle('withdrawn-model-q4_k_m')?.id).toBe('withdrawn-model-q4_k_m')
+
+    // v2 drops withdrawn-model-q4_k_m, but local files are present -> retained on disk and across restarts.
+    currentTime += 5_000
+    await catalog.maybeRefresh()
+    expect(catalog.getDynamicBundle('withdrawn-model-q4_k_m')?.id).toBe('withdrawn-model-q4_k_m')
+    expect(catalog.getCachedEntry('qwen3.5-4b-q4_k_m')?.contextSize).toBe(16384)
+
+    const restarted = new LocalModelCloudCatalog({
+      getCachePath: () => cachePath,
+      getEndpointUrl: () => '',
+      now: () => currentTime
+    })
+    expect(restarted.getDynamicBundle('withdrawn-model-q4_k_m')?.id).toBe('withdrawn-model-q4_k_m')
+
+    // Removing the local files allows pruneRetainedModel to clean up the withdrawn entry.
+    installedOnDisk = false
+    restarted.pruneRetainedModel('withdrawn-model-q4_k_m')
+    expect(restarted.getDynamicBundle('withdrawn-model-q4_k_m')).toBeUndefined()
+  })
+
+  it('aborts cleanly without writing disk cache when AbortSignal cancels maybeRefresh', async () => {
+    const ac = new AbortController()
+    const fetchFn = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.signal).toBeDefined()
+      ac.abort()
+      return new Response(JSON.stringify(VALID_PAYLOAD), { status: 200 })
+    })
+    const catalog = new LocalModelCloudCatalog({
+      getCachePath: () => cachePath,
+      getEndpointUrl: () => CLOUD_CATALOG_URL_GITHUB,
+      fetchFn,
+      now: () => currentTime
+    })
+
+    expect(await catalog.maybeRefresh(ac.signal)).toBe(false)
+    expect(catalog.getCachedOverrides(BASE_HOST).size).toBe(0)
   })
 })
 
