@@ -1185,6 +1185,7 @@ export class AgentService {
     changeKind: 'membership' | 'projection'
     deliveryResults: ReturnType<typeof agentSessionService.prepareForAgentDeletionTx>['deliveryResults']
     purgedSystemWorkspacePaths: string[]
+    touchedRunReports?: boolean
   } {
     const permanent = options.permanent === true
     const deleteSessions = options.deleteSessions === true && (!permanent || options.targetState === 'active')
@@ -1281,7 +1282,11 @@ export class AgentService {
       purgedSystemWorkspacePaths:
         result.sessionImpact && 'purgedSystemWorkspacePaths' in result.sessionImpact
           ? result.sessionImpact.purgedSystemWorkspacePaths
-          : []
+          : [],
+      touchedRunReports:
+        result.sessionImpact && 'touchedRunReports' in result.sessionImpact
+          ? result.sessionImpact.touchedRunReports
+          : false
     }
   }
 
@@ -1289,7 +1294,9 @@ export class AgentService {
     if (!impact.deleted) return
     agentTaskService.notifyReadModelChange(impact.taskScheduleIds)
     getDataService('AgentSessionMessageService').publishDeliveryChanges(impact.deliveryResults)
-    agentSessionService.notifyReadModelChange(impact.affectedSessionIds, impact.changeKind)
+    agentSessionService.notifyReadModelChange(impact.affectedSessionIds, impact.changeKind, undefined, {
+      touchedRunReports: impact.touchedRunReports
+    })
     if (impact.affectedChannelIds.length > 0)
       notifyDataApiDataChange([
         { endpoint: '/agent-channels', kind: 'projection', entityIds: impact.affectedChannelIds },

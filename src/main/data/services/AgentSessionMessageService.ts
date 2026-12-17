@@ -4167,6 +4167,13 @@ export class AgentSessionMessageService {
       })),
       messages.map((message) => message.sessionId)
     )
+    const seenRunIds = new Set<string>()
+    for (const message of messages) {
+      const scheduledRun = message.delivery?.scheduledRun
+      if (!scheduledRun || seenRunIds.has(scheduledRun.runId)) continue
+      seenRunIds.add(scheduledRun.runId)
+      agentTaskRunService.notifyRunChange(scheduledRun.taskId, scheduledRun.runId, 'projection')
+    }
   }
 
   /** Publish a delivery claim's existing request projection and new assistant placeholder. */
