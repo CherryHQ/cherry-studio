@@ -161,6 +161,7 @@ function createMockWindow(overrides: Record<string, unknown> = {}) {
     isVisible: vi.fn(() => true),
     isMinimized: vi.fn(() => false),
     isFocused: vi.fn(() => true),
+    setAlwaysOnTop: vi.fn(),
     setOpacity: vi.fn(),
     minimize: vi.fn(),
     restore: vi.fn(),
@@ -197,15 +198,21 @@ describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
     return win
   }
 
-  it('hides with blur()+hide() on Windows so focus returns to the previous app', () => {
+  it('demotes from alwaysOnTop before blur()+hide() on Windows so the previous app regains focus', () => {
     const win = driveWith(createMockWindow())
 
     svc.hideQuickAssistant()
 
     expect(win.setOpacity).toHaveBeenCalledWith(0)
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(false)
     expect(win.blur).toHaveBeenCalledTimes(1)
     expect(win.hide).toHaveBeenCalledTimes(1)
     expect(win.minimize).not.toHaveBeenCalled()
+    // Demotion must precede blur(): Chromium's activation walk stays within the
+    // source window's z-order band, so blur() while still topmost cannot reach
+    // the previous non-topmost app.
+    expect(win.setAlwaysOnTop.mock.invocationCallOrder[0]).toBeLessThan(win.blur.mock.invocationCallOrder[0])
+    expect(win.blur.mock.invocationCallOrder[0]).toBeLessThan(win.hide.mock.invocationCallOrder[0])
   })
 
   it('skips blur() when the window is already blurred (blur auto-hide path)', () => {
@@ -213,6 +220,7 @@ describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
 
     svc.hideQuickAssistant()
 
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(false)
     expect(win.blur).not.toHaveBeenCalled()
     expect(win.hide).toHaveBeenCalledTimes(1)
     expect(win.minimize).not.toHaveBeenCalled()
@@ -226,10 +234,11 @@ describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
     expect(win.hide).toHaveBeenCalledTimes(1)
   })
 
-  it('toggle re-shows a minimized window instead of hiding again (isVisible stays true while minimized)', () => {
+  it('toggle re-shows a minimized window instead of hiding again', () => {
+    // Electron 45 contract: a minimized window reports isVisible() === false.
     const win = driveWith(
       createMockWindow({
-        isVisible: vi.fn(() => true),
+        isVisible: vi.fn(() => false),
         isMinimized: vi.fn(() => true)
       })
     )
@@ -244,7 +253,8 @@ describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
   })
 
   it('show recovers a legacy minimized window without restore() (multi-display scale bug)', () => {
-    const win = driveWith(createMockWindow({ isMinimized: vi.fn(() => true) }))
+    // Electron 45 contract: a minimized window reports isVisible() === false.
+    const win = driveWith(createMockWindow({ isVisible: vi.fn(() => false), isMinimized: vi.fn(() => true) }))
     ;(svc as any).mainWindowRef = null
 
     svc.showQuickAssistant()
@@ -261,6 +271,7 @@ describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
     svc.hideQuickAssistant()
 
     expect(win.setOpacity).not.toHaveBeenCalled()
+    expect(win.setAlwaysOnTop).not.toHaveBeenCalled()
     expect(win.blur).not.toHaveBeenCalled()
     expect(win.hide).not.toHaveBeenCalled()
   })
@@ -271,6 +282,7 @@ describe('QuickAssistantService Windows hide/toggle (#23292)', () => {
     svc.closeQuickAssistant()
 
     expect(win.setOpacity).toHaveBeenCalledWith(0)
+    expect(win.setAlwaysOnTop).toHaveBeenCalledWith(false)
     expect(win.blur).toHaveBeenCalledTimes(1)
     expect(win.hide).toHaveBeenCalledTimes(1)
     expect(win.minimize).not.toHaveBeenCalled()

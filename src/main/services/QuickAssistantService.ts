@@ -9,7 +9,7 @@
  *   - feature flag gate (`feature.quick_assistant.enabled`)
  *   - pin / blur auto-hide
  *   - cursor-aware repositioning across displays
- *   - platform-specific hide branch (Windows blur+hide+opacity, macOS app.hide)
+ *   - platform-specific hide branch (Windows demote+blur+hide+opacity, macOS app.hide)
  *   - mainWindow lifecycle coupling (auto-hide when main window appears)
  *   - strict navigation safety (block navigation outside the renderer origin)
  *   - bounds persistence (via WindowManager's rememberBounds capability)
@@ -327,9 +327,9 @@ export class QuickAssistantService extends BaseService implements Activatable {
 
     // Blur → hide is intentionally kept here (not downsunk to behavior.hideOnBlur)
     // because `hideQuickAssistant()` is a platform-specific business flow:
-    //   - Windows uses blur + hide + setOpacity(0): blur hands activation back to the
-    //     previous app (minimize() does not for this alwaysOnTop skipTaskbar tool window),
-    //     opacity keeps the hide/show visually clean
+    //   - Windows demotes from alwaysOnTop, then blur + hide + setOpacity(0) (see the
+    //     Windows branch below for why the demotion is load-bearing); opacity is
+    //     applied first so the demotion never becomes visible as a z-order flicker
     //   - macOS <26 additionally calls `app.hide()` to return focus to the previous app
     // A generic `window.hide()` dispatch in WM cannot express either path.
     const onBlur = () => {
@@ -410,11 +410,11 @@ export class QuickAssistantService extends BaseService implements Activatable {
     this.wasMainWindowFocused = this.mainWindowRef?.isFocused() ?? false
 
     // [Windows] Recovery from the legacy minimize-instead-of-hide branch in hideQuickAssistant
-    // (pre-#23292: setOpacity(0) + minimize()). Minimized windows still report isVisible()
-    // true, so an old minimized window must be shown again before repositioning.
-    // Note: do NOT use restore() — Electron has a bug across screens with different scale
-    // factors. Use show() then setPosition/setBounds. setOpacity(0) hides the visual
-    // glitch while we reposition.
+    // (pre-#23292: setOpacity(0) + minimize()). Electron 45 reports a minimized window as
+    // not visible (visible && !IsMinimized), so toggle routes it here; show it again
+    // before repositioning. Note: do NOT use restore() — Electron has a bug across
+    // screens with different scale factors. Use show() then setPosition/setBounds.
+    // setOpacity(0) hides the visual glitch while we reposition.
     if (window.isMinimized()) {
       window.setOpacity(0)
       window.show()
@@ -450,24 +450,24 @@ export class QuickAssistantService extends BaseService implements Activatable {
   public hideQuickAssistant() {
     const window = this.getQuickAssistant()
     if (!window) return
-    // Already hidden: hide() is idempotent, so skip redundant work.
-    // Minimized windows still report isVisible() true, so legacy minimized windows
-    // correctly fall through to the platform branches below.
-    // Note: re-entrancy from onBlur (hide → blur() → blur event → hide) is bounded by
-    // the isFocused() guard around blur() below, not by this check — if blur emits
-    // synchronously the inner call still sees isVisible() true and simply re-hides
-    // idempotently.
+    // Already hidden (a minimized window also reports not visible in Electron 45):
+    // nothing to hand back, and proceedShow() recovers a legacy minimized window on
+    // the next show. Re-entrancy from onBlur is bounded by the isFocused() guard
+    // around blur() below — once blur() has run, the window no longer reports
+    // focused, so a synchronous inner call skips blur() and simply re-hides.
     if (!window.isVisible()) return
 
     if (isWin) {
-      // Windows: blur + hide returns activation to the previously foreground app.
-      // The previous minimize()+setOpacity(0) trick (shared with MainWindowService for
-      // normal overlapped windows) does not hand focus back for this alwaysOnTop +
-      // skipTaskbar tool window, and a minimized window still reports isVisible() true,
-      // which broke the next toggle. setOpacity(0) keeps the hide visually clean and
-      // proceedShow() restores opacity 1 on next show. Guard blur() with isFocused()
-      // so the blur auto-hide path does not re-enter itself.
+      // Demote out of the topmost band before blur(): Chromium's Deactivate walks
+      // GW_HWNDNEXT within the source window's z-order band, so blurring while
+      // alwaysOnTop can only reach another topmost window (or none/taskbar), never
+      // the previous ordinary app. setAlwaysOnTop(false) (HWND_NOTOPMOST) puts this
+      // window at the top of the normal band, directly above that app, so the walk
+      // lands on it. The registry's reapplyAlwaysOnTop quirk re-promotes the window
+      // on the next show(), and setOpacity(0) first keeps the demotion invisible.
+      // Guard blur() with isFocused() so the blur auto-hide path does not re-enter.
       window.setOpacity(0)
+      window.setAlwaysOnTop(false)
       if (window.isFocused()) {
         window.blur()
       }
@@ -503,7 +503,7 @@ export class QuickAssistantService extends BaseService implements Activatable {
    * happens in onDeactivate() when the feature preference is turned off, and
    * as a final fallback in WindowManager.onDestroy() at app quit.
    *
-   * Windows delegates to hideQuickAssistant() for the blur()+hide focus hand-back.
+   * Windows delegates to hideQuickAssistant() for the demote+blur+hide focus hand-back.
    * macOS/Linux use a plain hide(): an explicit settings-initiated close must not
    * trigger the macOS <26 app.hide() path, which consults wasMainWindowFocused
    * captured at show time — by close time the user is interacting with the main
@@ -519,9 +519,9 @@ export class QuickAssistantService extends BaseService implements Activatable {
 
   public toggleQuickAssistant() {
     const window = this.getQuickAssistant()
-    // isVisible() stays true for a minimized window on Windows; focus() cannot restore
-    // it (and legacy minimize() left opacity 0) — treat minimized as hidden so the
-    // shortcut re-shows instead of hiding again. Mirrors MainWindowService.toggleMainWindow.
+    // Electron 45 already reports a minimized window as not visible; the explicit
+    // isMinimized() check (mirroring MainWindowService.toggleMainWindow) documents
+    // that a legacy minimized window re-shows via proceedShow() instead of hiding.
     if (window && window.isVisible() && !window.isMinimized()) {
       this.hideQuickAssistant()
       return
