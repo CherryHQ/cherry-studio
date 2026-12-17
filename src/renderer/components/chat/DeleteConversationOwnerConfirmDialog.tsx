@@ -75,6 +75,7 @@ export function DeleteConversationOwnerConfirmDialog({
 }: DeleteConversationOwnerConfirmDialogProps) {
   const { t } = useTranslation()
   const checkboxId = useId()
+  const [interfaceMode] = usePreference('ui.mode')
   const [archiveRelatedTopics, setArchiveRelatedTopics] = usePreference('assistant.archive.related_topics')
   const [deleteChildren, setDeleteChildren] = useState(false)
   const { runConfirm, handleOpenChange } = useDeletionConfirmGuard(open, pending, onOpenChange, () =>
@@ -82,9 +83,10 @@ export function DeleteConversationOwnerConfirmDialog({
   )
   const permanent = mode === 'permanent'
   const displayName = name?.trim() || t('common.unnamed')
-  // Permanent cascades stay unchecked and unsaved. Only assistant archive
-  // reuses the remembered related-topics choice.
-  const shouldDeleteChildren = type === 'assistant' && !permanent ? archiveRelatedTopics : deleteChildren
+  // Minimal mode has no separate entry for managing sessions without an agent.
+  const requireRelatedSessions = interfaceMode === 'minimal' && type === 'agent' && !permanent
+  const shouldDeleteChildren =
+    type === 'assistant' && !permanent ? archiveRelatedTopics : requireRelatedSessions || deleteChildren
   const checkboxLabel = t(
     permanent
       ? type === 'agent'
@@ -144,7 +146,7 @@ export function DeleteConversationOwnerConfirmDialog({
               <Checkbox
                 id={checkboxId}
                 checked={shouldDeleteChildren}
-                disabled={pending}
+                disabled={pending || requireRelatedSessions}
                 onCheckedChange={(checked) => {
                   const next = checked === true
                   if (type === 'agent' || permanent) {

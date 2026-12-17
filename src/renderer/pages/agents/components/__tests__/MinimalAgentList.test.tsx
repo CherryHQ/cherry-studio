@@ -1,6 +1,7 @@
 import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { cancelRowDrag, dropRow, hoverRow, startRowDrag, withManagerProbe } from '@test-mocks/dndDriver'
 import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as MotionReact from 'motion/react'
@@ -313,14 +314,15 @@ it('opens actions for the right-clicked agent without changing the current conve
   }
 })
 
-it.each([false, true])(
-  'archives the right-clicked Agent with the chosen conversation scope (archive conversations: %s)',
-  async (deleteSessions) => {
+it.each(['cancel', 'archive'] as const)(
+  'requires related sessions when archiving an agent in minimal mode (%s)',
+  async (action) => {
     const user = userEvent.setup()
     const { t } = getI18n()
+    MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const request = vi
       .spyOn(ipcApi, 'request')
-      .mockResolvedValue({ deleted: true, deletedSessionIds: deleteSessions ? ['latest'] : [] })
+      .mockResolvedValue({ deleted: true, deletedSessionIds: ['old', 'latest'] })
     try {
       render(
         <>
@@ -328,21 +330,30 @@ it.each([false, true])(
           <PopupHost />
         </>
       )
-      await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: 'Writer' }) })
+      await user.pointer({
+        keys: '[MouseRight]',
+        target: screen.getByRole('button', { name: 'Writer', pressed: true })
+      })
       expect(screen.queryByRole('menuitem', { name: t('agent.session.archive.trigger') })).not.toBeInTheDocument()
       await user.click(screen.getByRole('menuitem', { name: t('common.archive') }))
       const dialog = await screen.findByRole('dialog')
       expect(request).not.toHaveBeenCalled()
-      if (deleteSessions) {
-        await user.click(
-          within(dialog).getByRole('checkbox', { name: t('conversation_owner.archive.related_sessions') })
-        )
-      }
-      await user.click(within(dialog).getByRole('button', { name: t('common.archive') }))
+      const checkbox = within(dialog).getByRole('checkbox', { name: t('conversation_owner.archive.related_sessions') })
+      expect(checkbox).toBeChecked()
+      expect(checkbox).toBeDisabled()
+      await user.click(
+        within(dialog).getByRole('button', { name: t(action === 'cancel' ? 'common.cancel' : 'common.archive') })
+      )
       await waitFor(() => expect(dialog).not.toBeInTheDocument())
-      expect(request).toHaveBeenCalledExactlyOnceWith('ai.agent.delete', { agentId: 'a', deleteSessions })
-      expect(screen.getByLabelText('Current conversation')).toHaveTextContent(deleteSessions ? 'other' : 'latest')
+      if (action === 'cancel') {
+        expect(request).not.toHaveBeenCalled()
+        expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest')
+        return
+      }
+      expect(request).toHaveBeenCalledExactlyOnceWith('ai.agent.delete', { agentId: 'a', deleteSessions: true })
+      expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other')
     } finally {
+      MockUsePreferenceUtils.resetMocks()
       request.mockRestore()
     }
   }
