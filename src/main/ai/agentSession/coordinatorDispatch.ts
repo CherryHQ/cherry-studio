@@ -11,6 +11,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { projectWorkTitleTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
@@ -433,7 +434,15 @@ export function listWorkTargets(origin: TrustedTurn) {
             return { ref, name }
           })
         : []
-    return [{ ref, title: work.title, status, outcome: delivery?.outcome, ...(results.length ? { results } : {}) }]
+    return [
+      {
+        ref,
+        title: scope ? projectWorkTitleTx(db, work) : work.title,
+        status,
+        outcome: delivery?.outcome,
+        ...(results.length ? { results } : {})
+      }
+    ]
   })
   const agents = new Map<string, string>()
   const linked = new Map<string, string>()

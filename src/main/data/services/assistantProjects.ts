@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, or, sql } from 'drizzle-orm'
 
 import { agentTable as agents } from '@data/db/schemas/agent'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -27,7 +27,13 @@ function queryProjects(tx: DbOrTx) {
     })
     .from(projects)
     .innerJoin(workspaces, and(eq(workspaces.id, projects.workspaceId), eq(workspaces.type, 'user')))
-    .leftJoin(personalAssistantTable, eq(personalAssistantTable.agentId, projects.agentId))
+    .leftJoin(
+      personalAssistantTable,
+      or(
+        eq(personalAssistantTable.agentId, projects.agentId),
+        eq(personalAssistantTable.mainSessionId, projects.mainSessionId)
+      )
+    )
     .leftJoin(agents, eq(agents.id, projects.agentId))
     .leftJoin(sessions, eq(sessions.id, projects.mainSessionId))
 }

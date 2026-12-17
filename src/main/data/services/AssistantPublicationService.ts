@@ -27,7 +27,8 @@ import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
   readMaterialFileEntryTx,
-  readMaterialPartsTx
+  readMaterialPartsTx,
+  projectWorkTitleTx
 } from './assistantMaterials'
 import { readProjectTx, findProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
@@ -334,7 +335,9 @@ class AssistantPublicationService {
         owner
           ? works.listCurrent(owner, tx, workspaceId).flatMap(({ work }) => {
               const card = currentCardTx(tx, work)
-              return card.blocker === 'unavailable' ? [] : [{ ...card, workspaceId }]
+              return card.blocker === 'unavailable'
+                ? []
+                : [{ ...card, workspaceId, title: projectWorkTitleTx(tx, work) }]
             })
           : []
       )
@@ -359,7 +362,7 @@ class AssistantPublicationService {
       unavailable()
     const card = currentCardTx(tx, work)
     if (card.blocker === 'unavailable') unavailable()
-    return { ...card, workspaceId }
+    return { ...card, workspaceId, title: projectWorkTitleTx(tx, work) }
   }
 
   links() {
@@ -370,7 +373,7 @@ class AssistantPublicationService {
   destination(sessionId: string): AssistantDestination {
     const tx = application.get('DbService').getDb()
     try {
-      if (pa.getPurpose(sessionId) === 'ordinary') return { kind: 'ordinary' }
+      if (pa.isOrdinarySession(sessionId, tx)) return { kind: 'ordinary' }
       const owner = globalSession(tx)
       if (sessionId === owner) return { kind: 'personal-assistant' }
       const match = works.listCurrent(owner, tx).find(({ work }) => work.sessionId === sessionId)

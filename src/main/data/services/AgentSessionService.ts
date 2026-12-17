@@ -11,7 +11,7 @@ import {
   isNotNull,
   isNull,
   lt,
-  ne,
+  not,
   notInArray,
   or,
   type SQL,
@@ -40,7 +40,6 @@ import {
   agentWorkspaceEnvironmentTable
 } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { artifactTable } from '@data/db/schemas/artifact'
-import { assistantProjectTable, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
@@ -242,12 +241,7 @@ export function agentSessionReadModelEffects(
       db
         .select({ id: sessionsTable.id })
         .from(sessionsTable)
-        .where(
-          and(
-            inArray(sessionsTable.id, idChunk),
-            or(eq(sessionsTable.type, 'background'), ne(sessionsTable.purpose, 'ordinary'))
-          )
-        )
+        .where(and(inArray(sessionsTable.id, idChunk), not(visibleConversationFilter)))
         .all()
         .map((row) => row.id)
     )
@@ -649,18 +643,7 @@ export class AgentSessionService {
       const protectedSession = tx
         .select({ id: sessionsTable.id })
         .from(sessionsTable)
-        .leftJoin(personalAssistantTable, eq(personalAssistantTable.mainSessionId, sessionsTable.id))
-        .leftJoin(assistantProjectTable, eq(assistantProjectTable.mainSessionId, sessionsTable.id))
-        .where(
-          and(
-            inArray(sessionsTable.id, idChunk),
-            or(
-              ne(sessionsTable.purpose, 'ordinary'),
-              isNotNull(personalAssistantTable.mainSessionId),
-              isNotNull(assistantProjectTable.mainSessionId)
-            )
-          )
-        )
+        .where(and(inArray(sessionsTable.id, idChunk), not(ordinarySessionPurposeFilter)))
         .get()
       if (protectedSession) throw DataApiErrorFactory.notFound('Session', protectedSession.id)
     }
@@ -2554,7 +2537,7 @@ export class AgentSessionService {
       const [target] = tx
         .select({ id: sessionsTable.id })
         .from(sessionsTable)
-        .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
+        .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt), ordinarySessionPurposeFilter))
         .limit(1)
         .all()
       if (!target) throw DataApiErrorFactory.notFound('Session', id)
@@ -2573,7 +2556,7 @@ export class AgentSessionService {
         const [anchor] = tx
           .select({ groupId: sessionsTable.groupId })
           .from(sessionsTable)
-          .where(and(eq(sessionsTable.id, anchorId), isNull(sessionsTable.deletedAt)))
+          .where(and(eq(sessionsTable.id, anchorId), isNull(sessionsTable.deletedAt), ordinarySessionPurposeFilter))
           .limit(1)
           .all()
         if (!anchor) throw DataApiErrorFactory.notFound('Session', anchorId)
@@ -2631,6 +2614,7 @@ export class AgentSessionService {
       .all()
     if (!target) throw DataApiErrorFactory.notFound('Session', id)
 
+    this.assertUnmanagedOrderTx(tx, [{ id, anchor }])
     applyMoves(tx, sessionsTable, [{ id, anchor }], {
       pkColumn: sessionsTable.id,
       scope: isNull(sessionsTable.deletedAt)
@@ -2644,7 +2628,18 @@ export class AgentSessionService {
   }
 
   reorderBatchTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {
+    this.assertUnmanagedOrderTx(tx, moves)
     applyMoves(tx, sessionsTable, moves, { pkColumn: sessionsTable.id, scope: isNull(sessionsTable.deletedAt) })
+  }
+
+  private assertUnmanagedOrderTx(tx: DbOrTx, moves: Array<{ id: string; anchor: OrderRequest }>): void {
+    const effectiveMoves = new Map(moves.map(({ id, anchor }) => [id, anchor]))
+    const ids = Array.from(effectiveMoves, ([id, anchor]) => {
+      if ('before' in anchor) return [id, anchor.before]
+      if ('after' in anchor) return [id, anchor.after]
+      return [id]
+    }).flat()
+    this.assertUnmanagedSessionsTx(tx, ids)
   }
 }
 

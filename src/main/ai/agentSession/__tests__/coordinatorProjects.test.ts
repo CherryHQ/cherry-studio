@@ -17,18 +17,20 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { ErrorCode } from '@shared/data/api/errors'
 
 import { describeDispatchWork, dispatchWork, listWorkTargets } from '../coordinatorDispatch'
 import { createManagedProject, readProjectBrief } from '../coordinatorProjects'
-import { readCoordinatorFacts } from '../paAccess'
+import { assertSessionAccess, readCoordinatorFacts } from '../paAccess'
 
 describe('project scopes', () => {
   const dbh = setupTestDatabase({ wal: true })
@@ -146,6 +148,101 @@ describe('project scopes', () => {
     }
     expect(pa.ensureProjectCoordinator(workspaceId)).toBeDefined()
   })
+  it('derives project titles from the handoff for old and newly exposed work', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const workdir = workspaces.findOrCreateByPath(root)
+    const turn = host.next('before-enable', 'Write report. Private salary.')
+    const first = await dispatchWork(turn, {
+      message: 'Write report. Private salary.',
+      workspace_id: workdir.id,
+      source_excerpts: ['Write report.']
+    })
+    const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
+    const ref = listWorkTargets(turn).visible.workspaces.find(({ name }) => name === workdir.name)!.ref
+    const assigned = await tool.execute(
+      turn,
+      {
+        title: 'Report with private salary',
+        item: 2,
+        workspace: ref,
+        message: 'Write report.',
+        source_excerpts: ['Write report.']
+      },
+      new AbortController().signal
+    )
+    expect(assigned.isError).toBeFalsy()
+    expect(publications.work(first.workRef).workspaceId).toBeUndefined()
+    expect(publications.work(first.workRef).title).toContain('Private salary.')
+    pa.enableProject({ workspaceId: workdir.id })
+    const summary = readProjectBrief(turn, workdir.id)
+    expect(summary.map((card) => card.title)).toEqual(['Write report.', 'Write report.'])
+    expect(publications.work(first.workRef, workdir.id).title).toBe('Write report.')
+    const next = host.next('next', 'Show my work.')
+    publications.recordInputTx(dbh.db, next.sessionId, next.sourceRef, undefined, workdir.id)
+    expect(JSON.stringify(listWorkTargets(next).visible)).not.toMatch(/private salary/i)
+    expect(publications.work(first.workRef).title).toContain('Private salary.')
+    expect(publications.work(first.workRef).workspaceId).toBe(workdir.id)
+  })
+
+  it('refreshes existing global cards when project membership changes', () => {
+    const workspace = workspaces.findOrCreateByPath(root)
+    const changed = vi.spyOn(change, 'notifyDataApiDataChange')
+    pa.enableProject({ workspaceId: workspace.id })
+    expect(changed).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ endpoint: '/pa/scopes' }),
+        expect.objectContaining({ endpoint: '/pa/conversation' }),
+        expect.objectContaining({ endpoint: '/pa/works' }),
+        expect.objectContaining({ endpoint: '/pa/works/:id' })
+      ])
+    )
+  })
+
+  it('never opens a bound coordinator through the ordinary route after purpose corruption', () => {
+    const { workspaceId } = create()
+    const global = pa.ensureGlobal()
+    const local = pa.ensureProjectCoordinator(workspaceId)
+    for (const binding of [global, local]) {
+      dbh.db
+        .update(agentSessionTable)
+        .set({ purpose: 'ordinary' })
+        .where(eq(agentSessionTable.id, binding.mainSessionId))
+        .run()
+      expect(publications.destination(binding.mainSessionId)).toEqual({ kind: 'unavailable' })
+      expect(() => assertSessionAccess(binding.mainSessionId, { kind: 'ordinary' })).toThrow()
+      expect(pa.getCoordinatorBinding(binding.mainSessionId)).toBeUndefined()
+    }
+  })
+
+  it('keeps a corrupted coordinator out of ordinary message and session change signals', () => {
+    const binding = pa.ensureProjectCoordinator(create().workspaceId)
+    const sessionId = binding.mainSessionId
+    const input = messages.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Private note' }] } }
+    })
+    dbh.db.update(agentSessionTable).set({ purpose: 'ordinary' }).where(eq(agentSessionTable.id, sessionId)).run()
+    const notify = vi.spyOn(change, 'notifyDataApiDataChange')
+    const sessionUpdate = vi.spyOn(sessions, 'notifySessionUpdated')
+    messages.publishDeliveryChanges([messages.getSessionMessage(sessionId, input.id)])
+    expect(JSON.stringify(notify.mock.calls)).not.toContain(input.id)
+    expect(JSON.stringify(notify.mock.calls)).not.toContain(sessionId)
+    expect(sessionUpdate).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ endpoint: '/pa/conversation' })])
+    )
+  })
+
+  it('rejects both sides of a project and global session identity collision', () => {
+    const { workspaceId } = create()
+    pa.ensureGlobal()
+    const local = pa.ensureProjectCoordinator(workspaceId)
+    dbh.sqlite.prepare("UPDATE personal_assistant SET main_session_id=? WHERE scope='global'").run(local.mainSessionId)
+    expect(() => pa.ensureGlobal()).toThrow()
+    expect(pa.resolveProject(workspaceId).binding).toBe('needs_repair')
+    expect(() => pa.ensureProjectCoordinator(workspaceId)).toThrow()
+  })
+
   it('recovers only authorized direct work, without private input or lookalike project history', async () => {
     const host = seedCoordinatorTurn(dbh.db)
     const a = create()
@@ -161,7 +258,9 @@ describe('project scopes', () => {
     const aIdentity = pa.ensureProjectCoordinator(a.workspaceId)
     const origin = host.next('inspect', 'Summarize A.')
     const brief = readProjectBrief(origin, a.workspaceId)
-    expect(brief).toMatchObject([{ workRef: original.workRef, revision: 1, title: 'Report', status: 'accepted' }])
+    expect(brief).toMatchObject([
+      { workRef: original.workRef, revision: 1, title: 'Write the report.', status: 'accepted' }
+    ])
     expect(JSON.stringify(brief)).not.toContain('Confidential')
     expect(JSON.stringify(brief)).not.toContain(different.workRef)
     expect(JSON.stringify(brief)).not.toContain(original.sessionId)

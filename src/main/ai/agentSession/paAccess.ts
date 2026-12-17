@@ -22,7 +22,7 @@ export const ordinarySessionAccess = { kind: 'ordinary' } as const
 export function assertSessionAccess(sessionId: string, access: SessionAccess): void {
   switch (access.kind) {
     case 'ordinary':
-      if (personalAssistantService.getPurpose(sessionId) === 'ordinary') return
+      if (personalAssistantService.isOrdinarySession(sessionId)) return
       break
     case 'coordinator-input':
       if (personalAssistantService.getGlobalBinding()?.mainSessionId === sessionId) return

@@ -5,7 +5,11 @@ import { v4 as uuidv4 } from 'uuid'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { type AgentSessionPurpose, agentSessionTable } from '@data/db/schemas/agentSession'
+import {
+  type AgentSessionPurpose,
+  agentSessionTable,
+  ordinarySessionPurposeFilter
+} from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { assistantProjectTable as projects, personalAssistantTable } from '@data/db/schemas/personalAssistant'
@@ -115,7 +119,13 @@ class PersonalAssistantService {
           .changes > 0
       return { created, scope: readProjectTx(tx, workspaceId).scope }
     })
-    if (result.created) notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'membership' }])
+    if (result.created)
+      notifyDataApiDataChange([
+        { endpoint: '/pa/scopes', kind: 'membership' },
+        { endpoint: '/pa/conversation' },
+        { endpoint: '/pa/works', kind: 'membership' },
+        { endpoint: '/pa/works/:id' }
+      ])
     return result.scope
   }
 
@@ -494,6 +504,16 @@ class PersonalAssistantService {
     )
       return undefined
     return source
+  }
+
+  isOrdinarySession(sessionId: string, tx: DbOrTx = application.get('DbService').getDb()): boolean {
+    return !!tx
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
+      .where(
+        and(eq(agentSessionTable.id, sessionId), isNull(agentSessionTable.deletedAt), ordinarySessionPurposeFilter)
+      )
+      .get()
   }
 
   getPurpose(sessionId: string): AgentSessionPurpose {

@@ -5134,7 +5134,7 @@ export class AgentSessionMessageService {
           id: sessionMessagesTable.id,
           role: sessionMessagesTable.role,
           sessionId: sessionTable.id,
-          purpose: sessionTable.purpose,
+          ordinary: ordinarySessionPurposeFilter,
           coordinated: coordinatedMessageSql()
         })
         .from(sessionMessagesTable)
@@ -5142,7 +5142,7 @@ export class AgentSessionMessageService {
         .where(inArray(sessionMessagesTable.id, ids))
         .all()
     )
-    const hiddenSessions = new Set(rows.filter((r) => r.purpose !== 'ordinary').map((r) => r.sessionId))
+    const hiddenSessions = new Set(rows.filter((r) => !r.ordinary).map((r) => r.sessionId))
     const internalRows = new Set(rows.filter((r) => r.coordinated && r.role !== 'user').map((r) => r.id))
     const managed = hiddenSessions.size > 0 || rows.some((r) => r.coordinated)
     notifyDataApiDataChange([

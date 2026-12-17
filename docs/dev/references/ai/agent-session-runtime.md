@@ -235,7 +235,11 @@ remain stable in reminders. `list_work` returns current instructions and
 authorized destinations. Main rechecks the workspace on acceptance.
 `GET /pa/works` and `GET /pa/works/:id` accept a `workspaceId` query to
 read project-visible work, including direct global assignments. These
-reads do not start the coordinator or copy the global transcript.
+reads do not start the coordinator or copy the global transcript. A
+project sees a work title only if the text appears in its handoff.
+Otherwise, its card uses an excerpt of the delivered text, including for
+work that predates project activation. Ordinary session queries exclude
+both kinds of bound coordinator even if the purpose field is damaged.
 
 ## Scheduled task runs
 

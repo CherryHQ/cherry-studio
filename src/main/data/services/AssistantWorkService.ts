@@ -4,7 +4,7 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { agentTable as agents } from '@data/db/schemas/agent'
-import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
+import { agentSessionTable as sessions, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
@@ -228,7 +228,7 @@ class AssistantWorkService {
       .select({ id: links.sessionId, name: sessions.name, grantId: links.grantId, workspaceId: links.workspaceId })
       .from(links)
       .innerJoin(sessions, eq(sessions.id, links.sessionId))
-      .where(and(eq(links.coordinatorId, owner), eq(sessions.purpose, 'ordinary'), isNull(sessions.deletedAt)))
+      .where(and(eq(links.coordinatorId, owner), ordinarySessionPurposeFilter, isNull(sessions.deletedAt)))
       .all()
   }
 

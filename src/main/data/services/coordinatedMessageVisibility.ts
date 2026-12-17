@@ -1,7 +1,7 @@
-import { and, eq, inArray, ne, type SQLWrapper, sql } from 'drizzle-orm'
+import { and, eq, inArray, not, type SQLWrapper, sql } from 'drizzle-orm'
 
 import { application } from '@application'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
@@ -78,7 +78,7 @@ export function isManagedSessionTx(tx: DbOrTx, sessionId: string): boolean {
     tx
       .select({ id: agentSessionTable.id })
       .from(agentSessionTable)
-      .where(and(eq(agentSessionTable.id, sessionId), ne(agentSessionTable.purpose, 'ordinary')))
+      .where(and(eq(agentSessionTable.id, sessionId), not(ordinarySessionPurposeFilter)))
       .get()
   )
 }
