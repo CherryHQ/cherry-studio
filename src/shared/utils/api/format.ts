@@ -250,6 +250,10 @@ export function isBareVertexApiHost(host: string): boolean {
 }
 
 export function formatOpenAIChatBaseHost(host: string, appendApiVersion = true): string {
+  return formatGoogleOpenAICompatBaseHost(host, appendApiVersion) ?? formatApiHost(host, appendApiVersion)
+}
+
+export function formatGoogleOpenAICompatBaseHost(host: string, appendApiVersion: boolean): string | undefined {
   const trimmed = host.trim()
   if (
     appendApiVersion &&
@@ -258,14 +262,19 @@ export function formatOpenAIChatBaseHost(host: string, appendApiVersion = true):
   ) {
     return appendUrlPath(trimmed, '/openai')
   }
-  return formatApiHost(trimmed, appendApiVersion)
+  return undefined
 }
 
 // Ollama appends /chat itself, including for explicit # overrides.
 export function formatOllamaApiHost(host: string): string {
   const trimmed = host.trim()
   const base = replaceUrlPathEnd(withoutTrailingSharp(trimmed), /\/+$/)
-  return trimmed.endsWith('#')
-    ? replaceUrlPathEnd(base, /\/chat$/)
-    : replaceUrlPathEnd(base, /(?:\/(?:api\/chat|chat|api|v1))?$/, '/api')
+  if (trimmed.endsWith('#')) return replaceUrlPathEnd(base, /\/chat$/)
+  const { path } = splitUrlParts(base)
+  const stripped = path
+    .replace(/\/v1$/, '')
+    .replace(/\/chat$/, '')
+    .replace(/\/api$/, '')
+    .replace(/\/chat$/, '')
+  return `${stripped}/api${base.slice(path.length)}`
 }

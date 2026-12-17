@@ -21,8 +21,8 @@ import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import {
-  formatOpenAIChatBaseHost,
   formatApiHost,
+  formatGoogleOpenAICompatBaseHost,
   formatOllamaApiHost,
   isBareVertexApiHost,
   isWithTrailingSharp,
@@ -129,6 +129,11 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return formatApiHost(baseURL, appendApiVersion, 'v1beta')
   }
 
+  if (endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+    const googleCompatHost = formatGoogleOpenAICompatBaseHost(baseURL, appendApiVersion)
+    if (googleCompatHost) return googleCompatHost
+  }
+
   // Provider-driven formatting (for providers without endpoint type info)
   if (isOllamaProvider(provider)) return formatOllamaApiHost(baseURL)
   if (isGeminiProvider(provider)) return formatApiHost(baseURL, appendApiVersion, 'v1beta')
@@ -139,9 +144,7 @@ function formatBaseURL(baseURL: string, provider: Provider, endpointType?: Endpo
     return formatApiHost(baseURL, false)
   }
 
-  return endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-    ? formatOpenAIChatBaseHost(baseURL, appendApiVersion)
-    : formatApiHost(baseURL, appendApiVersion)
+  return formatApiHost(baseURL, appendApiVersion)
 }
 
 /** Presets whose IMAGE models route to the extension provider's own transport (see the builder). */
@@ -466,7 +469,12 @@ export async function resolveProviderAiSdkConfig(
   if ('imageBaseURL' in settings && typeof settings.imageBaseURL === 'string') {
     const imageTarget = stripUrlQuery(settings.imageBaseURL)
     settings.imageBaseURL = imageTarget.url
-    Object.assign(settings, { imageFetch: withBaseQueryParams(providerFetch, imageTarget.query, imageTarget.url) })
+    if (imageTarget.query) {
+      Object.assign(settings, {
+        imageFetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          withBaseQueryParams(settings.fetch ?? providerFetch, imageTarget.query, imageTarget.url)(input, init)
+      })
+    }
   }
 
   settings.fetch = providerFetch
@@ -476,15 +484,15 @@ export async function resolveProviderAiSdkConfig(
     if (baseQuery && 'baseURL' in settings) settings.baseURL = formatApiHost(baseUrl, false)
   } else if (config.endpointQueries && (baseQuery || Object.values(config.endpointQueries).some(Boolean))) {
     const queries = config.endpointQueries
-    const fetchForEndpoint = (type: EndpointType, url: string) =>
-      withBaseQueryParams(providerFetch, queries[type] ?? baseQuery, url)
+    const fetchForEndpoint = (type: EndpointType, url: string, baseFetch = settings.fetch ?? providerFetch) =>
+      withBaseQueryParams(baseFetch, queries[type] ?? baseQuery, url)
     if ('endpointBaseURLs' in settings) {
       settings.fetchForEndpoint = fetchForEndpoint
     } else if ('geminiBaseURL' in settings) {
-      settings.fetchForEndpoint = (family, url) => {
-        if (family === 'gemini') return fetchForEndpoint(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, url)
-        if (family === 'anthropic') return fetchForEndpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, url)
-        return withBaseQueryParams(providerFetch, baseQuery, url)
+      settings.fetchForEndpoint = (family, url, baseFetch = settings.fetch ?? providerFetch) => {
+        if (family === 'gemini') return fetchForEndpoint(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, url, baseFetch)
+        if (family === 'anthropic') return fetchForEndpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES, url, baseFetch)
+        return withBaseQueryParams(baseFetch, baseQuery, url)
       }
     }
   } else {

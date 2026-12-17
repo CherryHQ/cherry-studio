@@ -34,7 +34,7 @@ export interface DmxapiProviderSettings {
   endpointBaseURLs?: Partial<Record<EndpointType, string>>
   headers?: Record<string, string>
   fetch?: FetchFunction
-  fetchForEndpoint?: (type: EndpointType, baseURL: string) => FetchFunction
+  fetchForEndpoint?: (type: EndpointType, baseURL: string, baseFetch?: FetchFunction) => FetchFunction
 }
 
 export interface DmxapiProvider extends ProviderV3 {
@@ -73,7 +73,7 @@ export function buildDmxapiTransport(settings: DmxapiProviderSettings): ImageGen
   }
   const root = withoutTrailingApiVersion(chatBaseURL)
   return createDmxapiTransport({
-    fetch: settings.fetchForEndpoint?.(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, root),
+    fetch: settings.fetchForEndpoint?.(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, root, settings.fetch) ?? settings.fetch,
     apiKey: settings.apiKey ?? '',
     // The transport POSTs to host-root paths (`/v1/images/...`), so strip the
     // OpenAI-compat version suffix from the chat baseURL to avoid a double `/v1`.
@@ -107,7 +107,8 @@ export function createDmxapiProvider(settings: DmxapiProviderSettings = {}): Dmx
   const openaiBaseURL =
     settings.endpointBaseURLs?.[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS] ?? formatApiHost(nativeBaseURL, true)
 
-  const forEndpoint = settings.fetchForEndpoint ?? (() => customFetch)
+  const forEndpoint = (type: EndpointType, url: string) =>
+    settings.fetchForEndpoint?.(type, url, customFetch) ?? customFetch
   const chatFetch = forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, chatBaseURL)
   const googleFetch = forEndpoint(ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, geminiBaseURL)
   const googleProvider = () =>

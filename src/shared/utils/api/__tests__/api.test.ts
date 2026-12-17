@@ -409,6 +409,10 @@ it('retains template syntax, original query encoding and fragments when adding p
 })
 
 it.each([
+  ['/prefix/api/v1', '/prefix/api'],
+  ['/prefix/api/v1?qa=1', '/prefix/api?qa=1'],
+  ['/prefix/chat/api', '/prefix/api'],
+  ['/prefix/chat/v1', '/prefix/api'],
   ['/api/chat#', '/api'],
   ['/api/chat?qa=1#', '/api?qa=1'],
   ['/api/chat', '/api'],

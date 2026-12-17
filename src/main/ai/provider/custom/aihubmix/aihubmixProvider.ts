@@ -39,7 +39,7 @@ export interface AihubmixProviderSettings {
   endpointBaseURLs?: Partial<Record<EndpointType, string>>
   headers?: Record<string, string>
   fetch?: FetchFunction
-  fetchForEndpoint?: (type: EndpointType, baseURL: string) => FetchFunction
+  fetchForEndpoint?: (type: EndpointType, baseURL: string, baseFetch?: FetchFunction) => FetchFunction
 }
 
 export interface AihubmixProvider extends ProviderV3 {
@@ -103,7 +103,8 @@ export function createAihubmix(options: AihubmixProviderSettings = {}): Aihubmix
   const rootURL = (withoutTrailingSlash(baseURL) ?? baseURL).replace(/\/v1$/, '')
   const geminiBaseURL = options.endpointBaseURLs?.[ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT] ?? `${rootURL}/gemini/v1beta`
 
-  const forEndpoint = options.fetchForEndpoint ?? (() => customFetch)
+  const forEndpoint = (type: EndpointType, url: string) =>
+    options.fetchForEndpoint?.(type, url, customFetch) ?? customFetch
   const chatFetch = forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, chatBaseURL)
   const imageFetch = forEndpoint(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, chatBaseURL.replace(/\/v1\/?$/, ''))
   const responsesFetch = options.endpointBaseURLs?.[ENDPOINT_TYPE.OPENAI_RESPONSES]

@@ -2,6 +2,7 @@ export {
   appendUrlPath,
   formatApiHost,
   formatApiKeys,
+  formatGoogleOpenAICompatBaseHost,
   formatOllamaApiHost,
   formatOpenAIChatBaseHost,
   getTrailingApiVersion,

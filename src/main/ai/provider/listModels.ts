@@ -295,7 +295,8 @@ async function fetchOllamaContextWindow(
 const ollamaFetcher: ModelFetcher = {
   match: (p) => isOllamaProvider(p),
   fetch: async (provider, signal) => {
-    const baseUrl = replaceUrlPathEnd(formatOllamaApiHost(getBaseUrl(provider)), /\/(?:api|v1)$/)
+    const host = formatOllamaApiHost(getBaseUrl(provider))
+    const baseUrl = replaceUrlPathEnd(replaceUrlPathEnd(host, /\/v1$/), /\/api$/)
     const response = await getFromApi({
       url: appendUrlPath(baseUrl, '/api/tags'),
       headers: defaultHeaders(provider),

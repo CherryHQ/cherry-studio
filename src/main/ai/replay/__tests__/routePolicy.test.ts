@@ -89,3 +89,19 @@ it('uses the routed Gemini version instead of the gateway default for replay', (
   expect(route(base, 'api-version=google')).toBe(route(base + '?api-version=google'))
   expect(route(base, '')).not.toBe(route(base, 'api-version=google'))
 })
+
+it.each(['azure', 'azure-responses'] as const)('uses the outgoing %s version for replay', (providerId) => {
+  const route = (baseURL: string, apiVersion?: string) =>
+    getReplayRouteId('connection', ENDPOINT_TYPE.OPENAI_RESPONSES, {
+      providerId,
+      modelId: 'gpt-4o',
+      providerSettings: { baseURL, apiVersion }
+    })
+  const base = 'https://example.openai.azure.com/openai'
+  const stale = base + '?api-version=old'
+  expect.soft(route(stale, 'preview')).toBe(route(base, 'preview'))
+  expect.soft(route(stale)).toBe(route(base))
+  expect.soft(route(stale)).not.toBe(route(stale, 'old'))
+  const project = 'https://example.services.ai.azure.com/api/projects/demo'
+  expect(route(project + '?api-version=old')).not.toBe(route(project + '?api-version=new'))
+})

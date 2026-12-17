@@ -51,6 +51,13 @@ export function getReplayRouteId(
     ('url' in settings ? settings.url : undefined)
   const url = typeof configuredUrl === 'string' ? URL.parse(configuredUrl) : null
   const query = (endpointType && config.endpointQueries?.[endpointType]) ?? config.baseQuery
+  const settingsApiVersion = 'apiVersion' in settings ? settings.apiVersion : undefined
+  const queryApiVersion = url?.searchParams.get('api-version') ?? new URLSearchParams(query).get('api-version')
+  const overridesApiVersion =
+    (config.providerId === 'azure' || config.providerId === 'azure-responses') &&
+    !(url?.hostname.endsWith('.services.ai.azure.com') && url.pathname.startsWith('/api/projects/'))
+  // Omit the implicit Azure v1 default to keep existing unversioned replay IDs stable.
+  const apiVersion = overridesApiVersion ? settingsApiVersion || undefined : (queryApiVersion ?? settingsApiVersion)
   const route = [
     connectionId,
     endpointType,
@@ -58,9 +65,7 @@ export function getReplayRouteId(
     config.modelId,
     url?.origin,
     url?.pathname.replace(/\/+$/, ''),
-    url?.searchParams.get('api-version') ??
-      new URLSearchParams(query).get('api-version') ??
-      ('apiVersion' in settings ? settings.apiVersion : undefined),
+    apiVersion,
     'project' in settings ? settings.project : undefined,
     'location' in settings ? settings.location : undefined
   ]

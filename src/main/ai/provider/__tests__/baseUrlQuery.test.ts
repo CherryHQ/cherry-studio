@@ -46,6 +46,9 @@ it.each([
     '/query/v1beta/models/test:streamGenerateContent?alt=sse&qa=1',
     '/query/v1beta/models?qa=1'
   ],
+  [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama', '/prefix/api/v1', '/prefix/api/chat', '/prefix/api/tags'],
+  [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama', '/prefix/api/v1?qa=1', '/prefix/api/chat?qa=1', '/prefix/api/tags?qa=1'],
+  [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama', '/prefix/api/v1#', '/prefix/api/v1/chat', '/prefix/api/tags'],
   [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama', '/api/chat#', '/api/chat', '/api/tags'],
   [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama', '/api/chat?qa=1#', '/api/chat?qa=1', '/api/tags?qa=1'],
   [ENDPOINT_TYPE.OLLAMA_CHAT, 'ollama', '/query/v1?qa=1', '/query/api/chat?qa=1', '/query/api/tags?qa=1']

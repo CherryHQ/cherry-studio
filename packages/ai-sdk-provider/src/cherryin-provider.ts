@@ -54,7 +54,11 @@ export interface CherryInProviderSettings {
    * Optional custom fetch implementation.
    */
   fetch?: FetchFunction
-  fetchForEndpoint?: (family: 'openai' | 'anthropic' | 'gemini', baseURL: string) => FetchFunction
+  fetchForEndpoint?: (
+    family: 'openai' | 'anthropic' | 'gemini',
+    baseURL: string,
+    baseFetch?: FetchFunction
+  ) => FetchFunction
   /**
    * Base URL for OpenAI-compatible CherryIN endpoints.
    *
@@ -392,7 +396,8 @@ export const createCherryIn = (options: CherryInProviderSettings = {}): CherryIn
   const getAuthHeaders = createAuthHeadersGetter(options)
   const geminiApiRoot = geminiBaseURL.replace(/\/models\/?$|\/$/, '')
 
-  const forEndpoint = options.fetchForEndpoint ?? (() => customFetch)
+  const forEndpoint = (type: 'openai' | 'anthropic' | 'gemini', url: string) =>
+    options.fetchForEndpoint?.(type, url, customFetch) ?? customFetch
   const fetch = forEndpoint('openai', baseURL)
   const googleFetch = forEndpoint('gemini', geminiApiRoot)
   const geminiFetch = (apiModelId: string): FetchFunction | undefined => {
