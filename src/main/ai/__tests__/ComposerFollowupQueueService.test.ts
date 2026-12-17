@@ -136,15 +136,31 @@ describe('ComposerFollowupQueueService', () => {
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
   })
 
-  it('steers a queued item through the normal stream dispatch path', async () => {
-    const item = service.enqueue({ topicId, draft, payload: payload() })
+  it.each([
+    ['active-path', true],
+    ['reserved-branch', undefined]
+  ] as const)(
+    'dispatches queued %s submissions with the appropriate parent resolution',
+    async (mode, followActivePath) => {
+      const item = service.enqueue({
+        topicId,
+        draft,
+        payload: payload({ chatTarget: { mode, parentAnchorId: 'captured-node' } })
+      })
 
-    await expect(service.send(topicId, item.id)).resolves.toBe(true)
+      await expect(service.send(topicId, item.id)).resolves.toBe(true)
 
-    const [, request] = dispatch.mock.calls[0]
-    expect(request).toMatchObject({ trigger: 'submit-message', topicId })
-    expect(request.followUp).toBeUndefined()
-  })
+      const [, request] = dispatch.mock.calls[0]
+      expect(request).toMatchObject({
+        trigger: 'submit-message',
+        topicId,
+        parentAnchorId: 'captured-node',
+        targetMode: mode
+      })
+      expect(request.followActivePath).toBe(followActivePath)
+      expect(request.followUp).toBeUndefined()
+    }
+  )
 
   it.each(['close', 'release'] as const)(
     'drains a completed turn when the edit hold is released by %s without another status change',

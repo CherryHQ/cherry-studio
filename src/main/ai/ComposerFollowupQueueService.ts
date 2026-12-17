@@ -307,6 +307,7 @@ export class ComposerFollowupQueueService extends BaseService {
       topicId: record.topicId,
       parentAnchorId: payload.chatTarget?.parentAnchorId ?? undefined,
       targetMode: payload.chatTarget?.mode,
+      ...(payload.chatTarget?.mode === 'active-path' ? { followActivePath: true as const } : {}),
       userMessageParts: [...payload.userMessageParts, ...fileParts],
       mentionedModelIds: payload.mentionedModels,
       reasoningEffort: payload.reasoningEffort,
