@@ -179,6 +179,7 @@ import {
   deleteMessageProvenancesTx,
   refreshImportedHistoryMessageCountTx
 } from './importedSessionHistory'
+import { personalAssistantService } from './PersonalAssistantService'
 import { isAssistantActivityTransition, isConversationActivityRole } from './utils/activityTime'
 import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -4290,6 +4291,98 @@ export class AgentSessionMessageService {
     )
   }
 
+  /** Fixed coordinators share private notices. The caller owns assignment authorization. */
+  acceptCoordinatorNoticeTx(
+    tx: DbOrTx,
+    input: {
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId: string
+      receiverSessionId: string
+      parentId?: string
+      inReplyTo?: string
+      projectEvent?: AgentSessionDeliveryEnvelope['projectEvent']
+    } & DeliveryPayload
+  ): AgentSessionMessageEntity {
+    const { senderAgentId, senderSessionId, senderMessageId, receiverSessionId, parentId, inReplyTo, projectEvent } =
+      input
+    const sender = personalAssistantService.getCoordinatorBindingTx(tx, senderSessionId)
+    const receiver = personalAssistantService.getCoordinatorBindingTx(tx, receiverSessionId)
+    const fromGlobal = sender?.workspaceId === undefined
+    if (
+      !sender ||
+      !receiver ||
+      sender.agentId !== senderAgentId ||
+      fromGlobal === (receiver.workspaceId === undefined) ||
+      (!fromGlobal && !parentId) ||
+      (fromGlobal && projectEvent && projectEvent.kind !== 'review')
+    ) {
+      throw new AgentSessionDeliveryRoutingError(
+        AGENT_SESSION_DELIVERY_ERROR_CODES.SENDER_FORBIDDEN,
+        'The fixed coordinator route is unavailable'
+      )
+    }
+
+    if ((projectEvent?.kind === 'final' ? projectEvent.startId : undefined) !== inReplyTo) {
+      throw DataApiErrorFactory.validation({ inReplyTo: ['must identify the start of the final reply'] })
+    }
+    if (inReplyTo !== undefined) {
+      const start = this.findExistingMessageRow(tx, senderSessionId, inReplyTo)
+      const envelope = start?.delivery
+      if (
+        !start ||
+        start.role !== 'user' ||
+        start.status !== 'success' ||
+        !start.deliveryStatus ||
+        start.deliveryInReplyTo !== null ||
+        start.deliverySenderSessionId !== receiverSessionId ||
+        !envelope?.coordinated ||
+        envelope.projectEvent !== undefined ||
+        envelope.delegation !== undefined ||
+        envelope.scheduledRun !== undefined ||
+        envelope.wakeupKind !== undefined ||
+        envelope.autoApproveHeadlessTools !== undefined ||
+        envelope.readonlyEventTurn !== undefined ||
+        envelope.permissionModeOverride !== undefined ||
+        envelope.replyPolicy !== 'none' ||
+        envelope.sourceMessageId !== null ||
+        envelope.sender.sessionId !== receiverSessionId ||
+        envelope.sender.agentId !== receiver.agentId ||
+        envelope.receiver.sessionId !== senderSessionId ||
+        envelope.receiver.agentId !== senderAgentId ||
+        !parentId ||
+        !start.data.deliveryReplyAnchor ||
+        !readAgentSessionAncestry(tx, receiverSessionId, parentId).some(
+          (row) => row.id === start.data.deliveryReplyAnchor
+        )
+      ) {
+        throw DataApiErrorFactory.notFound('Delivery', inReplyTo)
+      }
+    }
+
+    const parts = this.normalizeDeliveryParts(input)
+    if (parts.some((part) => part.type === SCHEDULED_RUN_REPORT_PART_TYPE)) {
+      throw DataApiErrorFactory.validation({ parts: ['invalid coordinator notice part'] })
+    }
+    return this.acceptSessionDeliveryTx(
+      tx,
+      { senderAgentId, senderSessionId, senderMessageId, receiverSessionId, replyPolicy: 'none', parts },
+      {
+        purpose: 'coordinator',
+        parentId,
+        inReplyTo,
+        ...(projectEvent && {
+          projectEvent: {
+            kind: projectEvent.kind,
+            startId: projectEvent.startId,
+            sourceId: projectEvent.sourceId,
+            fingerprint: projectEvent.fingerprint
+          }
+        })
+      }
+    )
+  }
+
   private acceptSessionDeliveryTx(
     tx: DbOrTx,
     input: {
@@ -4306,7 +4399,10 @@ export class AgentSessionMessageService {
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
       scheduledRun?: AgentSessionScheduledRun
     },
-    coordinator?: { purpose: 'worker' | 'ordinary'; parentId?: string }
+    coordinator?: { parentId?: string } & (
+      | { purpose: 'worker' | 'ordinary' }
+      | { purpose: 'coordinator'; inReplyTo?: string; projectEvent?: AgentSessionDeliveryEnvelope['projectEvent'] }
+    )
   ): AgentSessionMessageEntity {
     const [sender] = tx
       .select({ agentId: sessionTable.agentId, agentName: agentTable.name, sessionName: sessionTable.name })
@@ -4371,9 +4467,11 @@ export class AgentSessionMessageService {
       agentId: input.senderAgentId,
       sessionId: input.senderSessionId
     }
+    const notice = coordinator?.purpose === 'coordinator' ? coordinator : undefined
     const delivery: AgentSessionDeliveryEnvelope = {
       version: 1,
       ...(coordinator && { coordinated: true as const }),
+      ...(notice?.projectEvent && { projectEvent: notice.projectEvent }),
       ...(input.delegation ? { delegation: true } : {}),
       ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
       sender: senderIdentity,
@@ -4418,7 +4516,7 @@ export class AgentSessionMessageService {
         data: { parts: input.parts },
         delivery,
         deliveryStatus: 'accepted',
-        deliveryInReplyTo: null,
+        deliveryInReplyTo: notice?.inReplyTo ?? null,
         deliverySenderSessionId: senderIdentity.sessionId
       }
     }).entity
@@ -4751,12 +4849,15 @@ export class AgentSessionMessageService {
       let error = request.delivery.delegation ? request.delivery.error : null
       const outcome = error?.code === 'TIMEOUT' ? 'failed' : input.outcome
 
-      const existingResult = tx
-        .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
-        .from(sessionMessagesTable)
-        .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
-        .limit(1)
-        .get()
+      const existingResult =
+        request.delivery.replyPolicy === 'completion'
+          ? tx
+              .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
+              .from(sessionMessagesTable)
+              .where(eq(sessionMessagesTable.deliveryInReplyTo, request.id))
+              .limit(1)
+              .get()
+          : undefined
       if (existingResult) {
         tx.update(sessionMessagesTable)
           .set({

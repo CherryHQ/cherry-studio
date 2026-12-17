@@ -173,6 +173,10 @@ class PersonalAssistantService {
     sessionId: string,
     tx: DbOrTx = application.get('DbService').getDb()
   ): CoordinatorBinding | undefined {
+    return this.getCoordinatorBindingTx(tx, sessionId)
+  }
+
+  getCoordinatorBindingTx(tx: DbOrTx, sessionId: string): CoordinatorBinding | undefined {
     const global = this.readGlobalBinding(tx, 'empty')
     if (global?.mainSessionId === sessionId) return global
     const project = projectForSessionTx(tx, sessionId)

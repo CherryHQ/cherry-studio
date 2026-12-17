@@ -47,6 +47,14 @@ export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   delegation: z.literal(true).optional(),
   /** Controls model-visible metadata. Main always rechecks the separate work record. */
   coordinated: z.literal(true).optional(),
+  projectEvent: z
+    .strictObject({
+      kind: z.enum(['progress', 'final', 'review']),
+      startId: z.string().min(1),
+      sourceId: z.string().min(1),
+      fingerprint: z.string().min(1)
+    })
+    .optional(),
   scheduledRun: AgentSessionScheduledRunSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,
   receiver: AgentSessionDeliveryIdentitySchema,

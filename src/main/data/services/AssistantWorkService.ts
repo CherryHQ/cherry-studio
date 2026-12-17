@@ -23,6 +23,7 @@ import { agentProviderService } from './AgentProviderService'
 import { getAgentSessionHead } from './agentSessionMessageTree'
 import { agentTaskConversationService } from './AgentTaskConversationService'
 import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
+import { admitItemTx, readAssignmentTx, verifyAssignmentHolderTx } from './assistantAssignments'
 
 const newer = alias(works, 'newer')
 
@@ -141,7 +142,7 @@ class AssistantWorkService {
   }
 
   recordTx(tx: DbOrTx, work: InsertAssistantWorkRow) {
-    return tx.insert(works).values(work).returning().get()
+    return tx.insert(works).values(admitItemTx(tx, work)).returning().get()
   }
 
   /** Check the original holder, target, grant and message link before a claim or reply. */
@@ -152,7 +153,8 @@ class AssistantWorkService {
       (requireCurrent && this.currentTx(tx, work.workRef)?.deliveryId !== work.deliveryId)
     )
       throw DataApiErrorFactory.notFound('Work revision')
-    const target = this.resolveTargetTx(tx, owner, sessionId, work)
+    const assignment = readAssignmentTx(tx, work.deliveryId)
+    const target = assignment ? verifyAssignmentHolderTx(tx, work) : this.resolveTargetTx(tx, owner, sessionId, work)
     const request = tx
       .select({
         envelope: messages.delivery,
@@ -177,7 +179,9 @@ class AssistantWorkService {
       request.envelope.sender.sessionId !== owner ||
       request.envelope.receiver.sessionId !== sessionId ||
       request.envelope.receiver.agentId !== target.agentId ||
-      request.envelope.replyPolicy !== 'completion' ||
+      request.envelope.replyPolicy !== (assignment ? 'none' : 'completion') ||
+      request.envelope.projectEvent ||
+      (assignment && request.replyAnchor.deliveryReplyAnchor !== assignment.replyAnchor) ||
       !request.replyAnchor.deliveryReplyAnchor ||
       !tx
         .select({ id: messages.id })

@@ -1,0 +1,261 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { applyMigrations } from '@data/db/applyMigrations'
+import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
+import {
+  assistantAssignmentTable as assignments,
+  assistantWorkTable as works
+} from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+import { coordinateProject, readJointWorkTx, transferWork } from '../coordinatorAssignments'
+import { dispatchWork, type WorkReceipt } from '../coordinatorDispatch'
+import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
+
+describe('project assignment admission', () => {
+  const dbh = setupTestDatabase()
+  let host: ReturnType<typeof seedCoordinatorTurn>
+  let root: string
+  let project: string
+  const text = 'Prepare the report. Verify risks.'
+  const reserve = (item = 1) => ({ project, item, title: 'Report', message: text, acceptance: 'Verify risks.' })
+  const group = { items: ['Report', 'Resume'] }
+  const all = () => dbh.db.select().from(works).all()
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'pa-assign-'))
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
+      key === 'feature.agents.builtin' ? path.resolve('resources/builtin-agents', file ?? '') : original(key, file)
+    )
+    host = seedCoordinatorTurn(dbh.db)
+    project = workspaces.findOrCreateByPath(root).id
+    pa.enableProject({ workspaceId: project })
+  })
+  afterEach(async () => {
+    runtimeDriverRegistry.clearForTest()
+    vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  function finish(work: WorkReceipt) {
+    const { sessionId, deliveryId } = work
+    const answer = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'ok' }] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], answer.id)
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, answer.id))
+    return messages.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: deliveryId,
+      assistantMessageId: answer.id,
+      outcome: 'success'
+    })
+  }
+
+  it('persists two distinct items for the same project and returns an exact receipt only once', async () => {
+    const origin = host.next('one', text + ' Private note.')
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
+    const [a, b, retry] = await Promise.all([
+      coordinateProject(origin, reserve()),
+      coordinateProject(origin, reserve(2)),
+      coordinateProject(origin, reserve())
+    ])
+    expect(retry).toEqual(a)
+    expect(a.assignmentRef).not.toEqual(b.assignmentRef)
+    expect(a.deliveryId).not.toEqual(b.deliveryId)
+    expect(host.kick).toHaveBeenCalledTimes(2)
+    expect(dbh.db.select().from(assignments).all()).toHaveLength(2)
+    const { mainSessionId } = pa.ensureProjectCoordinator(project)
+    const start = messages.getSessionMessage(mainSessionId, a.deliveryId)
+    expect(JSON.stringify(start.data)).not.toContain('Private note.')
+    expect(start.delivery).toMatchObject({
+      status: 'accepted',
+      replyPolicy: 'none',
+      coordinated: true,
+      sender: { sessionId: host.sessionId }
+    })
+    expect(publications.conversation().work).toHaveLength(2)
+    await expect(coordinateProject(origin, { ...reserve(), acceptance: 'Prepare the report.' })).rejects.toThrow()
+    await expect(dispatchWork(origin, { item: 1, message: text })).rejects.toThrow()
+    expect(all()).toHaveLength(2)
+  })
+
+  it('rolls back a rejected assignment, its delivery and first joint manifest together', async () => {
+    const origin = host.next('rollback', text)
+    const owner = pa.ensureProjectCoordinator(project)
+    dbh.sqlite.exec(
+      "CREATE TEMP TRIGGER refuse_assignment BEFORE INSERT ON assistant_assignment BEGIN SELECT RAISE(ABORT,'failed to save assignment'); END;"
+    )
+    try {
+      await expect(coordinateProject(origin, { ...reserve(), group })).rejects.toThrow()
+      expect(messages.listAcceptedSessionDeliveries(owner.mainSessionId)).toEqual([])
+      expect(host.kick).not.toHaveBeenCalled()
+      expect(all()).toHaveLength(0)
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER refuse_assignment')
+    }
+    const started = await coordinateProject(origin, { ...reserve(), group })
+    expect(readJointWorkTx(dbh.db, started.deliveryId)).toMatchObject({ missing: ['Resume'] })
+    await expect(coordinateProject(origin, { ...reserve(2), group: { items: ['Report', 'Other'] } })).rejects.toThrow()
+    expect(all()).toHaveLength(1)
+    await dispatchWork(origin, { title: 'Resume', item: 2, message: text, group })
+    expect(readJointWorkTx(dbh.db, started.deliveryId)).toMatchObject({ missing: [], ready: false })
+  })
+
+  it('publishes one joint answer across separate receipt turns', async () => {
+    const origin = host.next('joint', text)
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
+    const first = await dispatchWork(origin, { item: 1, message: text, group })
+    await expect(publishToUser(origin, { message: 'Done' })).rejects.toThrow()
+    const second = await dispatchWork(origin, { item: 2, message: text, group })
+    const a = finish(first)!
+    const b = finish(second)!
+    const receivedA = host.receive(a.id)
+    const sent = await publishToUser(receivedA, { message: 'Report and resume' })
+    expect(await publishToUser(receivedA, { message: 'Report and resume' })).toEqual(sent)
+    const receivedB = host.receive(b.id)
+    expect(claimMissingResponses([receivedB])).toEqual([])
+    await expect(publishToUser(receivedB, { message: 'Another joint answer' })).rejects.toThrow()
+    expect(publications.conversation().entries.filter((entry) => entry.kind === 'answer')).toHaveLength(1)
+  })
+
+  it('holds a terminal response for the missing partner and lets a new revision replace only its own item', async () => {
+    const origin = host.next('joint-revise', text)
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
+    const one = await dispatchWork(origin, { item: 1, message: text, group })
+    const two = await dispatchWork(origin, { item: 2, message: text, group })
+    const firstReceipt = host.receive(finish(one)!.id)
+    await publishToUser(firstReceipt, { message: 'One is done', kind: 'progress' })
+    expect(claimMissingResponses([firstReceipt])).toEqual([])
+    await expect(publishToUser(firstReceipt, { message: 'All done' })).rejects.toThrow()
+    finish(two)
+    expect(readJointWorkTx(dbh.db, one.deliveryId)?.ready).toBe(true)
+    const next = host.next('replacement', text)
+    const revision = await dispatchWork(next, { workRef: one.workRef, expectedRevision: one.revision, message: text })
+    expect(readJointWorkTx(dbh.db, two.deliveryId)).toMatchObject({
+      ready: false,
+      members: [
+        { revision: 2, deliveryId: revision.deliveryId },
+        { revision: 1, deliveryId: two.deliveryId }
+      ]
+    })
+    finish(revision)
+    expect(readJointWorkTx(dbh.db, revision.deliveryId)?.ready).toBe(true)
+  })
+
+  it('limits a root to 64 distinct accepted slots and charges neither replays nor rollbacks', async () => {
+    const origin = host.next('quota', text)
+    for (let item = 1; item <= 60; item++) await coordinateProject(origin, reserve(item))
+    const parent = all().find((row) => row.item === 1)!
+    // Persisted child work still costs a slot even after its executor is gone.
+    dbh.db
+      .insert(works)
+      .values({
+        ...parent,
+        ownerSessionId: parent.sessionId,
+        sourceId: parent.deliveryId,
+        parentDeliveryId: parent.deliveryId,
+        deliveryId: 'prior-child',
+        workRef: 'child-work',
+        agentId: 'former-executor',
+        sessionId: 'removed-session'
+      })
+      .run()
+    const last = await Promise.allSettled([61, 62, 63, 64].map((item) => coordinateProject(origin, reserve(item))))
+    expect(last.filter((r) => r.status === 'fulfilled')).toHaveLength(3)
+    expect(last[3]).toMatchObject({ status: 'rejected' })
+    const replay = await coordinateProject(origin, reserve(61))
+    expect(last[0]).toMatchObject({ status: 'fulfilled', value: replay })
+    expect(all()).toHaveLength(64)
+    expect(host.kick).toHaveBeenCalledTimes(63)
+    expect(messages.listAcceptedSessionDeliveries(parent.sessionId)).toHaveLength(63)
+  })
+
+  it('does not allocate for a paused target, leak unrelated context, or accept ungrounded criteria', async () => {
+    const origin = host.next('scope', text + ' Personal salary.')
+    const selected = pa.resolveProject(project)
+    await expect(coordinateProject(origin, { ...reserve(), acceptance: 'Call the broker.' })).rejects.toThrow()
+    pa.updateProject(project, { expectedRevision: selected.revision, state: 'paused' })
+    await expect(coordinateProject(origin, reserve())).rejects.toThrow()
+    expect(pa.resolveProject(project).binding).toBe('unbound')
+    expect(
+      dbh.db
+        .select()
+        .from(inputs)
+        .all()
+        .some((m) => m.delivery)
+    ).toBe(false)
+    expect(all()).toHaveLength(0)
+  })
+
+  it('preserves a stable work reference across a single winning explicit handover', async () => {
+    const owner = host.next('new', text)
+    const work = await dispatchWork(owner, { title: 'Report', message: text, workspace_id: project })
+    finish(work)
+    const agentId = sessions.getById(work.sessionId).agentId!
+    const target = () => sessions.create({ agentId, name: 'Other', workspace: { type: 'user', workspaceId: project } })
+    const a = target(),
+      b = target()
+    for (const session of [a, b]) pa.setLinkedSession(session.id, true)
+    const next = host.next('move', 'Take over this work.')
+    const moved = await Promise.allSettled([a, b].map(({ id }) => transferWork(next, work.workRef, 1, id)))
+    expect(moved.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const current = all().find((w) => w.revision === 2)!
+    expect(current.workRef).toBe(work.workRef)
+    expect([a.id, b.id]).toContain(current.sessionId)
+    expect(
+      messages.listAcceptedSessionDeliveries(a.id).length + messages.listAcceptedSessionDeliveries(b.id).length
+    ).toBe(1)
+    expect(await transferWork(next, work.workRef, 1, current.sessionId)).toMatchObject({
+      deliveryId: current.deliveryId,
+      revision: 2
+    })
+  })
+})
+
+describe('upgrading existing coordinator work', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0069_pa_project_assignments' })
+  it('preserves existing revisions without assigning a project or a joint manifest', () => {
+    dbh.sqlite.exec(`
+    INSERT INTO agent_workspace (id,name,type,path,order_key,created_at,updated_at) VALUES('legacy','Old','user','/old','a0',1,1);
+    INSERT INTO agent_session(id,workspace_id,name,order_key,last_activity_at,created_at,updated_at) VALUES ('kept','legacy','Ordinary','a0',1,1,1);
+    INSERT INTO assistant_work(delivery_id,work_ref,revision,owner_session_id,source_id,item,fingerprint,title,session_id,agent_id,workspace_id,created_at) VALUES ('r1','work',1,'kept','old-request',1,'hash','Report','worker','assistant','legacy',1)
+   `)
+    applyMigrations(dbh.db, path.resolve('migrations/sqlite-drizzle'))
+    expect(dbh.db.select().from(works).all()).toMatchObject([
+      { deliveryId: 'r1', title: 'Report', parentDeliveryId: null, jointItems: null }
+    ])
+    expect(dbh.db.select().from(assignments).all()).toEqual([])
+    expect(() =>
+      dbh.db
+        .insert(assignments)
+        .values({
+          deliveryId: 'r1',
+          replyAnchor: 'reply',
+          projectRevision: 1,
+          acceptance: 'ok',
+          outcome: 'success',
+          deadlineAt: 1
+        })
+        .run()
+    ).toThrow()
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+  })
+})

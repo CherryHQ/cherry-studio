@@ -11,6 +11,7 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { MAX_WORK_ITEMS, readAssignmentTx, readJointWorkTx } from '@data/services/assistantAssignments'
 import { projectWorkTitleTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -41,6 +42,8 @@ export type WorkInput = {
   source_excerpts?: readonly string[]
   title?: string
   item?: number
+  group?: { items: string[] }
+  transfer?: boolean
   target_agent_id?: string
   target_session_id?: string
   workspace_id?: string
@@ -51,7 +54,7 @@ export type WorkInput = {
 
 export type WorkReceipt = Pick<AssistantWorkRow, 'workRef' | 'revision' | 'sessionId' | 'deliveryId'>
 
-function digest(parts: readonly unknown[]) {
+export function digest(parts: readonly unknown[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url')
 }
 
@@ -72,7 +75,7 @@ function assertAvailable(origin: TrustedTurn) {
     throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
 }
 
-function assertSelectedWork(tx: DbOrTx, origin: TrustedTurn, ref?: string, revision?: number) {
+export function assertSelectedWork(tx: DbOrTx, origin: TrustedTurn, ref?: string, revision?: number) {
   const selected = publications.selectionTx(tx, origin.sessionId, origin.sourceRef)
   if (selected && (selected.workRef !== ref || selected.expectedRevision !== revision)) conflict()
 }
@@ -84,7 +87,7 @@ function currentWork(tx: DbOrTx, owner: string, ref: string, revision?: number) 
   return work
 }
 
-function directoryIdentity(path: string) {
+export function directoryIdentity(path: string) {
   const canonical = realpathSync(path)
   const info = statSync(canonical, { bigint: true })
   if (!info.isDirectory()) conflict()
@@ -108,7 +111,8 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     title.length > 140 ||
     !Number.isSafeInteger(item) ||
     item < 1 ||
-    item > 64 ||
+    item > MAX_WORK_ITEMS ||
+    (input.transfer && (!input.workRef || !input.target_session_id)) ||
     (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
     (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
   )
@@ -123,7 +127,8 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     input.workRef,
     input.expectedRevision,
     input.attachments ?? [],
-    input.source_excerpts ?? []
+    input.source_excerpts ?? [],
+    ...(input.group || input.transfer ? [input.group?.items, input.transfer] : [])
   ])
   function existing(tx: DbOrTx) {
     const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
@@ -149,8 +154,18 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
   }
   assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
   const prior = input.workRef ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision) : undefined
-  const sessionId = prior?.sessionId ?? input.target_session_id
-  const target = sessionId ? works.resolveTargetTx(tx, origin.sessionId, sessionId, prior) : undefined
+  const sessionId = input.transfer ? input.target_session_id : (prior?.sessionId ?? input.target_session_id)
+  const target = sessionId
+    ? works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : prior)
+    : undefined
+  if (
+    input.transfer &&
+    (!target?.grantId ||
+      prior?.workspaceId !== target.workspaceId ||
+      prior.sessionId === sessionId ||
+      readAssignmentTx(tx, prior.deliveryId))
+  )
+    conflict()
   if (
     (!prior && sessionId && !target?.grantId) ||
     (prior && input.target_session_id && sessionId !== input.target_session_id)
@@ -293,7 +308,7 @@ export async function dispatchWork(
     const previous = input.workRef
       ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
       : undefined
-    const existingId = previous?.sessionId ?? input.target_session_id
+    const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
     const sessionId = existingId ?? uuidv4()
     const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
     if (!existingId) {
@@ -323,9 +338,17 @@ export async function dispatchWork(
         input.environment ?? null
       )
     }
-    const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, previous)
+    const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : previous)
     if (
-      (existingId && !previous && (!target.grantId || linked?.grantId !== target.grantId)) ||
+      input.transfer &&
+      (!previous ||
+        previous.sessionId === sessionId ||
+        previous.workspaceId !== target.workspaceId ||
+        readAssignmentTx(tx, previous.deliveryId))
+    )
+      conflict()
+    if (
+      (existingId && (!previous || input.transfer) && (!target.grantId || linked?.grantId !== target.grantId)) ||
       (input.target_session_id && input.target_session_id !== sessionId) ||
       (input.target_agent_id && input.target_agent_id !== target.agentId) ||
       (input.workspace_id && target.workspaceId !== input.workspace_id) ||
@@ -336,8 +359,8 @@ export async function dispatchWork(
 
     assertProjectWorkAllowedTx(tx, target.workspaceId)
     if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
-    const prior = previous && works.verifyTx(tx, previous, origin.sessionId, sessionId)
-    const anchor = prior?.replyId ?? previous?.deliveryId ?? target.anchorId
+    const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
+    const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
     const request = messages.acceptCoordinatorDeliveryTx(tx, {
       senderAgentId: origin.agentId,
       senderSessionId: origin.sessionId,
@@ -360,7 +383,8 @@ export async function dispatchWork(
       agentId: target.agentId,
       workspaceId: target.workspaceId,
       environmentId: target.environmentId,
-      grantId: target.grantId
+      grantId: target.grantId,
+      jointItems: input.group?.items
     })
     if (materials.length) bindMaterialsTx(tx, request.id, materials)
     return { row, request, seeded }
@@ -425,6 +449,8 @@ export function listWorkTargets(origin: TrustedTurn) {
       throw error
     }
     const ref = key('w', work.workRef, work.revision)
+    const assignment = readAssignmentTx(db, work.deliveryId)
+    const joint = readJointWorkTx(db, work.deliveryId)
     current.set(ref, work)
     const results =
       status === 'consumed' && delivery?.outcome === 'success'
@@ -438,8 +464,16 @@ export function listWorkTargets(origin: TrustedTurn) {
       {
         ref,
         title: scope ? projectWorkTitleTx(db, work) : work.title,
-        status,
-        outcome: delivery?.outcome,
+        status: assignment
+          ? assignment.outcome
+            ? 'consumed'
+            : status === 'accepted'
+              ? 'accepted'
+              : 'delivering'
+          : status,
+        outcome: assignment ? assignment.outcome : delivery?.outcome,
+        ...(assignment && { projectAssignment: true }),
+        ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
         ...(results.length ? { results } : {})
       }
     ]

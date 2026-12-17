@@ -73,16 +73,50 @@ export const assistantWorkTable = sqliteTable(
     workspaceId: text().notNull(),
     environmentId: text(),
     grantId: text(),
+    parentDeliveryId: text(),
+    jointItems: text({ mode: 'json' }).$type<string[]>(),
     createdAt: integer().notNull().$defaultFn(Date.now)
   },
   (t) => [
     uniqueIndex('assistant_work_source_item_uq').on(t.ownerSessionId, t.sourceId, t.item),
     uniqueIndex('assistant_work_revision_uq').on(t.workRef, t.revision),
+    index('assistant_work_parent_idx')
+      .on(t.parentDeliveryId)
+      .where(sql`${t.parentDeliveryId} IS NOT NULL`),
     index('assistant_work_session_idx').on(t.sessionId),
     index('assistant_work_workspace_idx').on(t.workspaceId, t.createdAt),
     check('assistant_work_indices_check', sql`${t.revision} > 0 AND ${t.item} > 0`)
   ]
 )
+
+/** A project can finish the start turn and still owe its caller a final report. */
+export const assistantAssignmentTable = sqliteTable(
+  'assistant_assignment',
+  {
+    deliveryId: text()
+      .primaryKey()
+      .references(() => assistantWorkTable.deliveryId, { onDelete: 'cascade' }),
+    acceptance: text().notNull(),
+    replyAnchor: text().notNull(),
+    projectRevision: integer().notNull(),
+    outcome: text({ enum: ['success', 'partial', 'failed', 'cancelled'] }),
+    finalDeliveryId: text().unique(),
+    reviewDeliveryId: text().unique(),
+    needsReview: integer({ mode: 'boolean' }).notNull().default(false),
+    deadlineAt: integer().notNull()
+  },
+  (t) => [
+    check(
+      'assistant_assignment_outcome_check',
+      sql`${t.projectRevision} > 0 AND (${t.outcome} IS NULL OR ${t.outcome} IN ('success','partial','failed','cancelled'))`
+    ),
+    check('assistant_assignment_final_check', sql`(${t.outcome} IS NULL) = (${t.finalDeliveryId} IS NULL)`),
+    index('assistant_assignment_open_idx')
+      .on(t.deadlineAt)
+      .where(sql`${t.outcome} IS NULL`)
+  ]
+)
+export type AssistantAssignmentRow = typeof assistantAssignmentTable.$inferSelect
 
 /** Relinking a conversation must not restore a revoked grant on old work. */
 export const assistantLinkTable = sqliteTable('assistant_link', {
