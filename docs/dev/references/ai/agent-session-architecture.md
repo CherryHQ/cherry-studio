@@ -126,6 +126,12 @@ A normal or cross-runtime turn flows through seven coordinated steps:
 6. **Execution attribution (`AgentSessionMessageBackend` -> `saveMessage`)**: `AgentSessionRuntimeService` supplies its executing `contextId` callback to `AgentSessionMessageBackend`. When `saveMessage` settles a turn whose dispatched `existingRow.contextId` was `null`, it writes `context_id` and inserts the fork/edit checkpoint into `agent_session_context_checkpoint` under that `resolvedContextId`.
 7. **Atomic cutover (`AgentSessionContextService.activateContextTx`)**: When native admission activates context `H2` (`status = 'active'`, `handoffStatus = 'delivered'`), the same synchronous `withWriteTx` transitions incompatible prior root contexts in that Session (`parent_context_id IS NULL`) to `status = 'reclaimable'` and notifies post-commit scoped autoGC via `notifyReclaimable`.
 
+A Pi Durable root can remain pending if Main exits after placement. On
+reopen, the native observation identifies the unfinished placed input. The
+admission transaction checks the original user input, session, context,
+store and thread before activating the pending root. A queued input or a
+thread number from another store cannot confirm the handoff.
+
 ## Cross-harness switching and scoped autoGC
 
 Reassigning a Session across `claude-code`, `pi-durable`, and `local` Agents/providers uses **lazy database cutover** paired with **immediate post-cutover storage reclamation**:

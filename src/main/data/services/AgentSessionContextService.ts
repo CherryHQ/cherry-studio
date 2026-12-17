@@ -984,10 +984,35 @@ class AgentSessionContextService {
   }
 
   /** Commit a pending context (and deliver any pending handoff) once native input is admitted. */
-  confirmNativeAdmission(contextId: string): ActivateContextResult | undefined {
+  confirmNativeAdmission(
+    contextId: string,
+    resumed?: { inputId: string; storeId: string; threadId: string }
+  ): ActivateContextResult | undefined {
     const result = application.get('DbService').withWriteTx((tx) => {
       const row = tx.select().from(contexts).where(eq(contexts.id, contextId)).get()
       if (!row || !row.nativeThreadId || row.status !== 'pending') return undefined
+      if (resumed) {
+        if (
+          row.runtimeKind !== 'pi-durable' ||
+          row.parentContextId !== null ||
+          row.durableStoreId !== resumed.storeId ||
+          row.nativeThreadId !== resumed.threadId
+        )
+          return undefined
+        const input = tx
+          .select({ id: messages.id })
+          .from(messages)
+          .where(
+            and(
+              eq(messages.id, resumed.inputId),
+              eq(messages.sessionId, row.sessionId),
+              eq(messages.role, 'user'),
+              eq(messages.inputContextId, row.id)
+            )
+          )
+          .get()
+        if (!input) return undefined
+      }
       return this.activateContextTx(tx, row.id, row.nativeThreadId, {
         supersedeSession: row.parentContextId === null
       })

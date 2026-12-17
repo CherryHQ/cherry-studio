@@ -7451,6 +7451,30 @@ Instructions.
     )
   })
 
+  it('confirms a placed input on reopen when Main stopped before recording the acknowledgement', async () => {
+    holdResponse('initial placement')
+    const first = await connect()
+    const context = contexts.context(first.connection.contextId!)
+    const user = message('work after crash')
+    const draft = prepareNativeSubmission(input.sessionId, user.id, context.id)
+    const result = await first.handle.durable.submitTurn(draft)
+    expect(result).toMatchObject({ status: 'acknowledged', facts: expect.arrayContaining(['placed']) })
+    await expect.poll(() => text(first.events)).toContain('initial placement')
+    await first.connection.close()
+    expect(contexts.context(context.id).status).toBe('pending')
+
+    setScript([assistantReply('resumed answer')])
+    const reopened = await connect()
+    await done(reopened.events)
+    expect(contexts.context(context.id)).toMatchObject({
+      status: 'active',
+      nativeThreadId: context.nativeThreadId,
+      durableStoreId: context.durableStoreId
+    })
+    expect(reopened.connection.contextId).toBe(context.id)
+    expect(text(reopened.events)).toContain('resumed answer')
+  })
+
   // Catches a resumed input surfacing as unattributed background work, which detaches it from its reply.
   it('names the placed input that reopening resumes', async () => {
     holdResponse('interrupted by exit')
