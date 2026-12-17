@@ -441,7 +441,7 @@ export class CherryCloudService extends BaseService {
 
     try {
       const signIn = createPortalSignIn(loopbackCallback.port, operation.controller.signal)
-      const started = await signIn.beginSignIn({ forceLogin: true }).catch((error: unknown) => {
+      const started = await signIn.beginSignIn().catch((error: unknown) => {
         throw cloudSignInError(error)
       })
       this.assertLifecycleGeneration(lifecycleGeneration)

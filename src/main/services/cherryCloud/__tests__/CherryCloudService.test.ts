@@ -491,7 +491,8 @@ describe('CherryCloudService', () => {
     expect(mocks.savedSession).toBeNull()
     expect(mocks.openExternal).toHaveBeenCalledWith(portalStartUrl)
     expect(mocks.portal.create).toHaveBeenCalledWith(49152)
-    expect(mocks.portal.beginSignIn).toHaveBeenCalledWith({ forceLogin: true })
+    // A forced login would ignore the account the browser is already signed in with.
+    expect(mocks.portal.beginSignIn).toHaveBeenCalledExactlyOnceWith()
 
     const callback = loopbackCallback()
     await callback(portalCallback())
