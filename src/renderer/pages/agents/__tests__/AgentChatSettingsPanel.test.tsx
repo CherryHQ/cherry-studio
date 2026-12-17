@@ -11,6 +11,7 @@ import type * as ChatPrimitives from '@renderer/components/chat/primitives'
 import type * as TabHooks from '@renderer/hooks/tab'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY } from '@shared/ai/agentSessionBackgroundTasks'
 
 import AgentChat from '../AgentChat'
 
@@ -774,6 +775,21 @@ describe('AgentChat settings panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'change topbar agent' }))
 
     await waitFor(() => expect(updateSessionMock.reassignSessionAgent).toHaveBeenCalledWith('session-1', 'agent-2'))
+  })
+
+  it('disables topbar agent switching while background tasks are running even when foreground stream is idle', () => {
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-1'), [
+      { id: 'bg-1', type: 'local_bash', description: 'sleep 15' }
+    ])
+
+    const view = renderAgentChat()
+    const controls = screen.getByTestId('agent-conversation-controls')
+    expect(controls).toHaveAttribute('data-agent-disabled', 'true')
+    expect(controls).toHaveAttribute('data-agent-disabled-tooltip', 'agent.session.agent_switch_disabled_busy')
+
+    MockUseCacheUtils.setSharedCacheValue(AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('session-1'), [])
+    view.rerender(<AgentChat conversationBootstrap={createConversationBootstrap()} />)
+    expect(controls).toHaveAttribute('data-agent-disabled', 'false')
   })
 
   it('keeps the missing-agent home composer for pending tool permissions', async () => {

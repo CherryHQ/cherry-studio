@@ -52,7 +52,17 @@ import {
   agentChatContextProvider,
   type ValidatedAgentDispatch
 } from '@main/ai/streamManager/context/AgentChatContextProvider'
+import {
+  AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
+  AGENT_SESSION_TASK_EVENTS_CACHE_KEY
+} from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_COST_CACHE_KEY } from '@shared/ai/agentSessionCost'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { UniqueModelId } from '@shared/data/types/model'
 
 function releaseBaselineFolder(into: string, baselineTag: string): string {
@@ -1245,17 +1255,29 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
       message: { id: pendingTurn.id, role: 'assistant', status: 'success', data: { parts: [] } }
     })
 
-    // 3. Cross-runtime switch keeps live connection warm without closing it and clears slash commands cache.
+    // 3. Cross-runtime switch keeps live connection warm without closing it and clears stale runtime caches.
     await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-codex' })
     expect(closeSessionForArchive).not.toHaveBeenCalled()
-    expect(deleteShared).toHaveBeenCalledWith(AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId))
+    for (const key of [
+      AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY(sessionId),
+      AGENT_SESSION_GOAL_CACHE_KEY(sessionId),
+      AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY(sessionId),
+      AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId),
+      AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY(sessionId),
+      AGENT_SESSION_TASK_EVENTS_CACHE_KEY(sessionId),
+      AGENT_SESSION_COST_CACHE_KEY(sessionId),
+      AGENT_SESSION_FOLLOWUPS_CACHE_KEY(buildAgentSessionTopicId(sessionId))
+    ]) {
+      expect(deleteShared).toHaveBeenCalledWith(key)
+    }
     expect(sessions.getById(sessionId).agentId).toBe('ag-loc-codex')
     expect(contexts.context(hClaude.id).status).toBe('active')
 
-    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also preserves warm connection and clears cache.
+    // 4. Same-type agent switch (local Codex agent -> local Cursor agent) also preserves warm connection and clears caches.
+    deleteShared.mockClear()
     await lifecycle.reassignSession(sessionId, { agentId: 'ag-loc-cursor' })
     expect(closeSessionForArchive).not.toHaveBeenCalled()
-    expect(deleteShared).toHaveBeenCalledTimes(2)
+    expect(deleteShared).toHaveBeenCalledTimes(8)
     expect(sessions.getById(sessionId).agentId).toBe('ag-loc-cursor')
     expect(contexts.context(hClaude.id).status).toBe('active')
   })

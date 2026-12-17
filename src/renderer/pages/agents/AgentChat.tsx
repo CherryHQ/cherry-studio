@@ -40,6 +40,7 @@ import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalo
 import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
+import { useAgentSessionBackgroundTasks } from '@renderer/hooks/agent/useAgentSessionBackgroundTasks'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
@@ -260,6 +261,7 @@ const AgentChat = ({
   const [sessionDisplayMode] = usePreference('agent.session.display_mode')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
   const currentSessionId = conversationBootstrap.session?.id
+  const backgroundTasks = useAgentSessionBackgroundTasks(currentSessionId)
   const [citationPanelState, setCitationPanelState] = useState<CitationPanelState | null>(null)
   const [shouldMountCitationsPanel, setShouldMountCitationsPanel] = useState(false)
   const [sessionAgentChanging, setSessionAgentChanging] = useState(false)
@@ -657,7 +659,8 @@ const AgentChat = ({
     )
     center = <ConversationCenterState state="empty" />
   } else {
-    const isAgentSwitchDisabled = runtime.isPending || runtime.editBusy || Boolean(runtime.editing)
+    const isAgentSwitchDisabled =
+      runtime.isPending || runtime.editBusy || Boolean(runtime.editing) || backgroundTasks.length > 0
     topBar = (
       <AgentChatNavbar
         className="min-w-0"

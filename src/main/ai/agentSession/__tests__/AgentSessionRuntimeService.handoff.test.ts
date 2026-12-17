@@ -30,7 +30,17 @@ import { createAiUsageCaptureContext } from '@main/ai/utils/usageCapture'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type * as ShellEnv from '@main/utils/shellEnv'
 import { getShellEnv } from '@main/utils/shellEnv'
+import {
+  AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY,
+  AGENT_SESSION_TASK_EVENTS_CACHE_KEY
+} from '@shared/ai/agentSessionBackgroundTasks'
+import { AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY } from '@shared/ai/agentSessionContextUsage'
+import { AGENT_SESSION_COST_CACHE_KEY } from '@shared/ai/agentSessionCost'
+import { AGENT_SESSION_FOLLOWUPS_CACHE_KEY } from '@shared/ai/agentSessionFollowups'
+import { AGENT_SESSION_GOAL_CACHE_KEY } from '@shared/ai/agentSessionGoal'
+import { AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY } from '@shared/ai/agentSessionRuntimeControls'
 import { AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY } from '@shared/ai/agentSessionSlashCommands'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { MessageSnapshot } from '@shared/data/types/message'
 import { getContextHandoffPart } from '@shared/data/types/uiParts'
@@ -1411,7 +1421,16 @@ it('preserves warm connections on reassign, previews transitions read-only, disp
   cacheDeletes.length = 0
   await lifecycle.reassignSession('switch-session', { agentId: 'ag-cc' })
   expect(closeCount).toBe(0)
-  expect(cacheDeletes).toEqual([AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('switch-session')])
+  expect(cacheDeletes).toEqual([
+    AGENT_SESSION_SLASH_COMMANDS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_GOAL_CACHE_KEY('switch-session'),
+    AGENT_SESSION_CONTEXT_USAGE_CACHE_KEY('switch-session'),
+    AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_BACKGROUND_TASKS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_TASK_EVENTS_CACHE_KEY('switch-session'),
+    AGENT_SESSION_COST_CACHE_KEY('switch-session'),
+    AGENT_SESSION_FOLLOWUPS_CACHE_KEY(buildAgentSessionTopicId('switch-session'))
+  ])
   await expect(service.getTransitionPreview('switch-session')).resolves.toEqual({
     kind: 'full',
     fromAgent: { id: 'ag-pi-1', name: 'Pi One', type: 'pi-durable', emoji: '🤖' },
