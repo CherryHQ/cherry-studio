@@ -253,7 +253,7 @@
     "@cherrystudio/agent-runtime-zcode-acp": "workspace:*",
     "@cherrystudio/ai-core": "workspace:*",
     "@cherrystudio/analytics-client": "1.4.0",
-    "@cherrystudio/computer-use": "0.1.11",
+    "@cherrystudio/computer-use": "0.4.0",
     "@cherrystudio/extension-table-plus": "workspace:^",
     "@cherrystudio/file-preview": "workspace:*",
     "@cherrystudio/gen-ui-protocol": "workspace:*",

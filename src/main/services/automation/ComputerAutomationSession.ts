@@ -1,13 +1,42 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 import * as z from 'zod'
 
 import { type Action, type AppInfo, ComputerUseError, type Element, type Snapshot } from '@cherrystudio/computer-use'
 
-import { windowSDK, type WindowClient } from '../ComputerUseSdk'
-import type { ComputerUseService, ComputerUseTask } from '../ComputerUseService'
-import { ComputerWindow } from './ComputerWindow'
+import type { ComputerUseService, ComputerUseTask, WindowClient } from '../ComputerUseService'
+import { captureOptions, clickOptions, ComputerWindow } from './ComputerWindow'
 
+// Report roles beyond the preview without copying titles, values or granting element refs.
+function controlRoles(tree: Snapshot['tree']) {
+  if (tree.status !== 'available') return undefined
+  const counts = new Map<string, number>()
+  for (const { role, actions } of tree.elements) {
+    if (role.length > 64 || !actions.some((action) => action !== 'scroll')) continue
+    counts.set(role, (counts.get(role) ?? 0) + 1)
+  }
+  return Array.from(counts, ([role, count]) => ({ role, count }))
+    .sort((a, b) => a.count - b.count)
+    .slice(0, 12)
+}
+
+// Binding always starts at offset zero. Keep actionable IDs and share parent references by position.
+function previewElements(elements: Element[]) {
+  const positions = new Map(elements.map(({ id }, index) => [id, index]))
+  return elements.map(({ id, parentId, role, name, value, actions, secondaryActions }) => ({
+    id,
+    role,
+    name,
+    value,
+    actions,
+    ...(secondaryActions.length && { secondaryActions }),
+    ...(parentId !== undefined && { parentIndex: positions.get(parentId) })
+  }))
+}
+
+const PREVIEW_BYTES = 4_000
+const PAGE_BYTES = 16_000
 const ref = z.string().min(1)
 const observationSchema = z
   .object({
@@ -16,11 +45,23 @@ const observationSchema = z
     textLimit: z.number().int().min(1).max(2000).default(200)
   })
   .strict()
+const captureSchema = observationSchema.extend({ screenshot: captureOptions.optional() })
 const axSchema = observationSchema.extend({ emit: z.boolean().optional() })
 const pageSchema = z.object({ cursor: ref, emit: z.boolean().optional() }).strict()
+const appQuery = z.strictObject({
+  selector: z.strictObject({
+    role: z.string().optional(),
+    name: z.string().optional(),
+    value: z.string().optional(),
+    action: z.string().optional()
+  }),
+  cursor: ref.optional(),
+  limit: z.number().int().min(1).max(100).default(20),
+  emit: z.boolean().optional()
+})
 const schemas = {
-  click: z.object({ ref }).strict(),
-  clickAt: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative() }).strict(),
+  click: z.object({ ref, ...clickOptions }).strict(),
+  clickAt: z.object({ ...clickOptions, x: z.number().nonnegative(), y: z.number().nonnegative() }).strict(),
   drag: z
     .object({
       from: z.object({ x: z.number().nonnegative(), y: z.number().nonnegative() }).strict(),
@@ -43,7 +84,12 @@ interface AppBinding {
   snapshot?: Snapshot
   refs: Map<string, string>
   coordinates: boolean
-  page?: { id: string; offset: number; cursor?: string }
+  page?: {
+    id: string
+    offset: number
+    cursor?: string
+    query?: { cursor: string; offset: number; selector: z.infer<typeof appQuery>['selector'] }
+  }
 }
 
 export class ComputerAutomationSession {
@@ -72,7 +118,7 @@ export class ComputerAutomationSession {
         .strict()
         .parse(args)
       const app = await this.service.resolveApp(this.task, query, signal)
-      const binding = {
+      const binding: AppBinding = {
         app: app.app,
         sessionId: app.id,
         windows: this.service.windowClient(this.task, app.id),
@@ -87,7 +133,23 @@ export class ComputerAutomationSession {
       this.apps.set(query, binding)
       onApp?.(binding.app)
       try {
-        return await this.observe(binding, query, 'getAXState', signal, observationSchema.parse({}), 4_000)
+        const preview = await this.observe(
+          binding,
+          query,
+          'getAXState',
+          signal,
+          observationSchema.parse({}),
+          PREVIEW_BYTES
+        )
+        const { tree } = preview.displayValue
+        const summary = {
+          ...preview.displayValue,
+          tree: tree?.status === 'available' ? { ...tree, elements: previewElements(tree.elements) } : tree,
+          controlRoles: controlRoles(binding.snapshot!.tree)
+        }
+        if (!binding.windows) return { ...preview, summary }
+        const controls = this.bindWindow(binding, binding.windows, preview.value.window.id)
+        return { ...preview, summary, value: { ...preview.value, controls } }
       } catch (cause) {
         if (cause instanceof ComputerUseError)
           throw new ComputerUseError(
@@ -102,13 +164,13 @@ export class ComputerAutomationSession {
       const entry = target && this.handles.get(target)
       if (!entry) throw new ComputerUseError('STALE_SNAPSHOT', 'Window binding expired. List windows and bind again.')
       onApp?.(entry.binding.app)
-      this.invalidate(entry.binding, name === 'windowQuery' ? entry.window : undefined)
+      if (name !== 'windowActivity') this.invalidate(entry.binding, name === 'windowQuery' ? entry.window : undefined)
       return entry.window.execute(name, args, signal)
     }
     const continuation = name === 'getAXState' && 'cursor' in args ? pageSchema.parse(args) : undefined
     const observation =
       !continuation && ['getAXState', 'getScreenshot', 'getAXStateAndScreenshot'].includes(name)
-        ? (name === 'getAXState' ? axSchema : observationSchema).parse(args)
+        ? (name === 'getAXState' ? axSchema : captureSchema).parse(args)
         : undefined
     let binding = target ? this.apps.get(target) : undefined
     if (!binding && target && observation) {
@@ -129,8 +191,7 @@ export class ComputerAutomationSession {
       )
     onApp?.(binding.app)
     if (name === 'getWindows' || name === 'getWindow') {
-      if (!binding.windows || !windowSDK)
-        throw new ComputerUseError('UNSUPPORTED_CAPABILITY', 'Window selection is unavailable.')
+      if (!binding.windows) throw new ComputerUseError('UNSUPPORTED_CAPABILITY', 'Window selection is unavailable.')
       const id = name === 'getWindow' ? z.strictObject({ id: ref }).parse(args).id : undefined
       if (!id) z.strictObject({}).parse(args)
       const inventory = await binding.windows.getWindowInventory({ appSessionId: binding.sessionId }, { signal })
@@ -145,17 +206,12 @@ export class ComputerAutomationSession {
       }
       if (inventory.windows.filter((w) => w.id === id).length !== 1)
         throw new ComputerUseError('TARGET_UNAVAILABLE', 'Select a current window from getWindows().')
-      const key = randomUUID()
-      if (this.handles.size >= 32) this.handles.delete(this.handles.keys().next().value!)
-      this.handles.set(key, {
-        binding,
-        window: new ComputerWindow(windowSDK, binding.windows, { appSessionId: binding.sessionId, windowId: id })
-      })
-      return { value: { target: key } }
+      return { value: this.bindWindow(binding, binding.windows, id) }
     }
-    if (continuation) {
+    if (continuation || name === 'appQuery') {
       signal.throwIfAborted()
       await this.service.validateAppSession(this.task, binding.sessionId, signal)
+      if (!continuation) return this.querySnapshot(binding, args)
       if (!binding.page || binding.page.cursor !== continuation.cursor)
         throw new ComputerUseError('STALE_SNAPSHOT', 'AX page cursor expired; obtain a fresh observation.')
       return this.page(binding, target!, 'getAXState', undefined, continuation.emit)
@@ -175,9 +231,11 @@ export class ComputerAutomationSession {
     }
     let action: Action
     switch (name) {
-      case 'click':
-        action = { ...common, type: 'click', elementId: element(schemas.click.parse(args).ref) }
+      case 'click': {
+        const { ref, ...options } = schemas.click.parse(args)
+        action = { ...common, type: 'click', elementId: element(ref), ...options }
         break
+      }
       case 'clickAt':
         if (!binding.coordinates)
           throw new ComputerUseError('STALE_SNAPSHOT', 'Obtain a fresh screenshot before coordinate input.')
@@ -213,13 +271,72 @@ export class ComputerAutomationSession {
         throw new ComputerUseError('INVALID_ARGUMENT', 'Unknown application method')
     }
     this.invalidate(binding)
-    const updated = await this.service.perform(this.task, action, signal)
-    binding.snapshot = updated.targetRetained ? snapshot : updated.snapshot
+    const { delivery } = await this.service.perform(this.task, action, signal)
+    binding.snapshot = snapshot
     const receipt = {
       status: 'completed',
-      ...('delivery' in updated && updated.delivery ? { delivery: updated.delivery } : {})
+      dispatched: true,
+      assessment: { outcome: 'unverifiable', commit: 'unproven' },
+      ...(delivery && { delivery })
     }
     return { value: receipt, receipt }
+  }
+
+  private bindWindow(binding: AppBinding, client: WindowClient, windowId: string) {
+    const key = randomUUID()
+    if (this.handles.size >= 32) this.handles.delete(this.handles.keys().next().value!)
+    this.handles.set(key, {
+      binding,
+      window: new ComputerWindow(client, { appSessionId: binding.sessionId, windowId })
+    })
+    return { target: key, search: Boolean(client.query) }
+  }
+
+  private querySnapshot(binding: AppBinding, args: Record<string, unknown>) {
+    const { selector, cursor, limit, emit } = appQuery.parse(args)
+    const { snapshot, page } = binding
+    if (!snapshot || !page) throw new ComputerUseError('STALE_SNAPSHOT', 'Read getAXState() before querying controls.')
+    const next = cursor ? page.query : undefined
+    if (cursor && (cursor !== next?.cursor || !isDeepStrictEqual(selector, next.selector)))
+      throw new ComputerUseError('STALE_SNAPSHOT', 'Query cursor expired or selector changed.')
+    const offset = next?.offset ?? 0
+    page.query = undefined
+    const { tree } = snapshot
+    const elements = tree.status === 'available' ? tree.elements : []
+    const found = elements.filter(
+      (e) =>
+        (selector.role === undefined || e.role === selector.role) &&
+        (selector.name === undefined || e.name === selector.name) &&
+        (selector.value === undefined || e.value === selector.value) &&
+        (selector.action === undefined || e.actions.some((action) => action === selector.action))
+    )
+    const matches: (Omit<Element, 'id' | 'parentId'> & { ref: string })[] = []
+    let bytes = 1
+    for (const node of found.slice(offset, offset + limit)) {
+      const match = {
+        ref: page.id + ':' + node.id,
+        role: node.role,
+        name: node.name,
+        value: node.value,
+        actions: node.actions,
+        secondaryActions: node.secondaryActions
+      }
+      bytes += Buffer.byteLength(JSON.stringify(match)) + 1
+      if (bytes > PAGE_BYTES) break
+      matches.push(match)
+      binding.refs.set(match.ref, node.id)
+    }
+    const end = offset + matches.length
+    if (matches.length && end < found.length) page.query = { cursor: randomUUID(), offset: end, selector }
+    const summary = {
+      nextCursor: page.query?.cursor,
+      inspected: elements.length,
+      matchCount: found.length,
+      returned: matches.length,
+      limited: end < found.length,
+      incomplete: tree.status === 'available' ? tree.truncated : ['unavailable']
+    }
+    return { observation: true, value: { ...summary, matches }, ...(emit === false && { summary }) }
   }
 
   private invalidate(binding: AppBinding, keep?: ComputerWindow): void {
@@ -240,13 +357,18 @@ export class ComputerAutomationSession {
     mode: string,
     signal: AbortSignal,
     options: z.infer<typeof axSchema> = observationSchema.parse({}),
-    budget = 16_000
+    budget = PAGE_BYTES
   ) {
     this.invalidate(binding)
     const { emit, ...native } = options
     const state = await this.service.getAppState(
       this.task,
-      { ...native, appSessionId: binding.sessionId, includeScreenshot: mode !== 'getAXState' },
+      {
+        ...native,
+        appSessionId: binding.sessionId,
+        includeScreenshot: mode !== 'getAXState',
+        ...(mode === 'getScreenshot' && { includeAX: false })
+      },
       signal
     )
     binding.snapshot = state
@@ -259,7 +381,7 @@ export class ComputerAutomationSession {
     }
   }
 
-  private page(binding: AppBinding, target: string, mode: string, budget = 16_000, emit = true) {
+  private page(binding: AppBinding, target: string, mode: string, budget = PAGE_BYTES, emit = true) {
     const state = binding.snapshot!
     const page = binding.page!
     const ax = mode !== 'getScreenshot'
@@ -285,6 +407,7 @@ export class ComputerAutomationSession {
         ? { tree: available ? { status: 'available' as const, elements, truncated: available.truncated } : state.tree }
         : {}),
       ...(pagination ? { page: pagination } : {}),
+
       ...(screenshot
         ? { screenshot: image ? { status: 'available', width: image.width, height: image.height } : state.screenshot }
         : {})
@@ -343,6 +466,7 @@ export class ComputerAutomationSession {
           })
           .join('\n')
       : undefined
+    if (!ax) binding.page = undefined
     if (screenshot) binding.coordinates = Boolean(image)
     return {
       observation: true,

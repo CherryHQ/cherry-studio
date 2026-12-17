@@ -13,8 +13,6 @@ vi.mock('@cherrystudio/computer-use', async (original) => ({
   ComputerUse: { start: vi.fn() }
 }))
 
-vi.mock('../ComputerUseSdk', () => ({ windowSDK: { createDesktopCoordinator: () => ({}) } }))
-
 const app = { id: 'pid:1', name: 'Editor', identity: 'com.example.editor' }
 let service: ComputerUseService
 let effects: string[]

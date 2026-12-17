@@ -45,6 +45,7 @@ beforeEach(() => {
 it('constructs tray actions from real stopped, active and unconfirmed controls', async () => {
   let failClose = false
   const client = {
+    getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     openAppSession: async ({ appId }: { appId: string }) => ({
       id: appId,
       app: { id: appId, name: appId === 'one' ? 'Editor' : 'Browser' },

@@ -18,7 +18,7 @@ import {
   SettingTitle
 } from '@renderer/components/SettingsPrimitives'
 import { ipcApi } from '@renderer/ipc'
-import { isLinux } from '@renderer/utils/platform'
+import { isLinux, isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './settingsStyles'
@@ -38,6 +38,8 @@ export function ComputerUseSettings() {
   const [approvedApps] = usePreference('app.computer_use.approved_apps')
   const [enabled, setEnabled] = usePreference('app.computer_use.agent_control.enabled')
   const [globalInput, setGlobalInput] = usePreference('app.computer_use.agent_control.global_input')
+  const [pointerActivity, setPointerActivity] = usePreference('app.computer_use.agent_control.pointer_activity')
+  const [lockedUse, setLockedUse] = usePreference('app.computer_use.agent_control.locked_use')
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(false)
   const { data, error, isLoading, isValidating, mutate } = useSWR(
@@ -68,6 +70,37 @@ export function ComputerUseSettings() {
     }
   )
   const busy = isLoading || isValidating || isMutating
+  const options = isLinux
+    ? ([
+        {
+          key: 'globalInput',
+          label: t('settings.computerUse.globalInput'),
+          help: t('settings.computerUse.globalInputHelp'),
+          checked: globalInput,
+          set: setGlobalInput,
+          available: true
+        }
+      ] as const)
+    : isMac && (data?.features || pointerActivity || lockedUse)
+      ? ([
+          {
+            key: 'pointerActivity',
+            label: t('settings.computerUse.pointerActivity'),
+            help: t('settings.computerUse.pointerActivityHelp'),
+            checked: pointerActivity,
+            set: setPointerActivity,
+            available: data?.features?.pointerActivity
+          },
+          {
+            key: 'lockedUse',
+            label: t('settings.computerUse.lockedUse'),
+            help: t('settings.computerUse.lockedUseHelp'),
+            checked: lockedUse,
+            set: setLockedUse,
+            available: data?.features?.lockedUse
+          }
+        ] as const)
+      : []
 
   return (
     <SettingsContentColumn>
@@ -102,40 +135,44 @@ export function ComputerUseSettings() {
             }}
           />
         </SettingRow>
-        {isLinux && (
-          <>
-            <SettingDivider className={settingsFlatDividerClassName} />
-            <SettingRow className="flex-nowrap">
-              <div className="min-w-0 flex-1">
-                <SettingRowTitle className={cn(!enabled && 'text-foreground-tertiary')}>
-                  <span id="computer-use-global-input-title">{t('settings.computerUse.globalInput')}</span>
-                  <HelpTooltip content={t('settings.computerUse.globalInputHelp')} />
-                </SettingRowTitle>
-                <SettingDescription id="computer-use-global-input-help" className="sr-only">
-                  {t('settings.computerUse.globalInputHelp')}
-                </SettingDescription>
-              </div>
-              <Switch
-                checked={globalInput}
-                disabled={saving || !enabled}
-                aria-labelledby="computer-use-global-input-title"
-                aria-describedby="computer-use-global-input-help"
-                onCheckedChange={async (value) => {
-                  setSaving(true)
-                  setSaveError(false)
-                  try {
-                    await setGlobalInput(value)
-                  } catch (cause) {
-                    setSaveError(true)
-                    logger.warn('Failed to change the global input setting', cause as Error)
-                  } finally {
-                    setSaving(false)
-                  }
-                }}
-              />
-            </SettingRow>
-          </>
-        )}
+        {options.map(({ key, label, help, checked, set, available }) => {
+          const disabled = !enabled || (!checked && !available)
+          const id = 'computer-use-' + key
+          return (
+            <Fragment key={key}>
+              <SettingDivider className={settingsFlatDividerClassName} />
+              <SettingRow className="flex-nowrap">
+                <div className="min-w-0 flex-1">
+                  <SettingRowTitle className={cn(disabled && 'text-foreground-tertiary')}>
+                    <span id={id}>{label}</span>
+                    <HelpTooltip content={help} />
+                  </SettingRowTitle>
+                  <SettingDescription id={id + '-help'} className="sr-only">
+                    {help}
+                  </SettingDescription>
+                </div>
+                <Switch
+                  checked={checked}
+                  disabled={saving || disabled}
+                  aria-labelledby={id}
+                  aria-describedby={id + '-help'}
+                  onCheckedChange={async (value) => {
+                    setSaving(true)
+                    setSaveError(false)
+                    try {
+                      await set(value)
+                    } catch (cause) {
+                      setSaveError(true)
+                      logger.warn('Failed to change computer control option', cause as Error)
+                    } finally {
+                      setSaving(false)
+                    }
+                  }}
+                />
+              </SettingRow>
+            </Fragment>
+          )
+        })}
         <SettingDivider className={settingsFlatDividerClassName} />
         {saveError && (
           <p role="alert" className="mt-2 text-sm text-error">

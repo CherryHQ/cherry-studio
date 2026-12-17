@@ -48,7 +48,13 @@ function backend(overrides: Partial<ComputerUseClient> = {}) {
     screenshot: { status: 'unavailable', reason: { code: 'CAPTURE_FAILED', message: 'No capture' } }
   }
   const client: ComputerUseClient = {
-    ...{ resolveApp: vi.fn(), resolveAppIdentity: vi.fn(), perform: vi.fn() },
+    resolveApp: vi.fn(),
+    resolveAppIdentity: vi.fn(),
+    perform: vi.fn(),
+    listWindows: vi.fn(),
+    getWindowInventory: vi.fn(),
+    queryControls: vi.fn(),
+    query: vi.fn(),
     getAppIcon: async () => ({ status: 'unavailable' }),
     getCapabilities: async () => ({ platform: 'darwin', capabilities: [] }),
     getPermissionStatus: async () => ({ permissions: [] }),
@@ -246,7 +252,10 @@ describe('desktop control ownership and user stop', () => {
     await service._doStop()
     await service._doInit()
     try {
-      await expect(service.getPermissionStatus()).resolves.toEqual({ permissions: [] })
+      await expect(service.getPermissionStatus()).resolves.toEqual({
+        permissions: [],
+        ...(process.platform === 'darwin' && { features: { pointerActivity: false, lockedUse: false } })
+      })
       await expect(service.listApps(task)).rejects.toMatchObject({ code: 'TASK_CLOSED' })
       await expect(service.listApps(service.createTask('owner', 'Conversation'))).rejects.toMatchObject({
         code: 'USER_STOPPED'
