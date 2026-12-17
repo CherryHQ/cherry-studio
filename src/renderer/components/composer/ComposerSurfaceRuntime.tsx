@@ -785,6 +785,7 @@ export default function ComposerSurfaceRuntime({
   } = useComposerToolDispatch()
   const pinnedLauncherIds = useComposerPinnedTools()
   const pinnedLauncherIdSet = useMemo(() => new Set(pinnedLauncherIds), [pinnedLauncherIds])
+  const [composing, setComposing] = useState(false)
   const promptSuggestionRef = useRef({ text: promptSuggestion, dismiss: onDismissPromptSuggestion })
   promptSuggestionRef.current = { text: promptSuggestion, dismiss: onDismissPromptSuggestion }
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
@@ -1920,7 +1921,6 @@ export default function ComposerSurfaceRuntime({
             event.preventDefault()
             event.stopPropagation()
             if (!event.repeat) editorRef.current?.commands.insertContent({ type: 'text', text: suggestion.text })
-            suggestion.dismiss?.()
             return true
           }
         }
@@ -2045,7 +2045,7 @@ export default function ComposerSurfaceRuntime({
           return true
         },
         compositionstart: () => {
-          promptSuggestionRef.current.dismiss?.()
+          setComposing(true)
           const editor = editorRef.current
           if (!editor || editor.isDestroyed) return false
           const selectedPromptVariable = getSelectedPromptVariableToken(editor)
@@ -2067,6 +2067,7 @@ export default function ComposerSurfaceRuntime({
           return true
         },
         compositionend: (_view, event) => {
+          setComposing(false)
           scheduleCompositionEndInputNotify()
           const editor = editorRef.current
           const composingToken = promptVariableCompositionRef.current
@@ -2817,8 +2818,17 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           </ScrollArea>
-          {promptSuggestion && !text && tokens.length === 0 && editable && (
-            <EditorPromptSuggestion text={promptSuggestion} fontSize={fontSize} compact={isCompact} />
+          {promptSuggestion && !composing && !text && tokens.length === 0 && editable && (
+            <EditorPromptSuggestion
+              text={promptSuggestion}
+              fontSize={fontSize}
+              compact={isCompact}
+              onAccept={() => {
+                if (!editor || editor.view.composing || !editor.isEmpty) return
+                editor.commands.insertContent({ type: 'text', text: promptSuggestion })
+                focusEditor('end')
+              }}
+            />
           )}
           <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
