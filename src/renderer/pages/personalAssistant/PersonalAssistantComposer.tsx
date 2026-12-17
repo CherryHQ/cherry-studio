@@ -31,7 +31,9 @@ import { type ComposerAttachment, toComposerAttachments } from '@renderer/utils/
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
 
-type PersonalAssistantParts = InputFor<'ai.personal_assistant.submit'>['userMessageParts']
+type PersonalAssistantSubmitInput = InputFor<'ai.personal_assistant.submit'>
+type PersonalAssistantParts = PersonalAssistantSubmitInput['userMessageParts']
+type PersonalAssistantSubmitOptions = Pick<PersonalAssistantSubmitInput, 'followUp'>
 type WorkspaceFile = NonNullable<OutputFor<'ai.personal_assistant.workspace_file.select'>>
 
 function workspaceFileToken(file: WorkspaceFile): ComposerDraftToken {
@@ -39,7 +41,7 @@ function workspaceFileToken(file: WorkspaceFile): ComposerDraftToken {
 }
 
 export interface PersonalAssistantComposerProps {
-  onSubmit: (parts: PersonalAssistantParts) => Promise<boolean>
+  onSubmit: (parts: PersonalAssistantParts, options?: PersonalAssistantSubmitOptions) => Promise<boolean>
   topContent?: ReactNode
   leftControls?: ReactNode
   disabled?: boolean
@@ -102,7 +104,9 @@ function PersonalAssistantComposerSurface({
   const attachmentLabel = t('chat.input.upload.attachment')
   const workspaceFileLabel = t('personal_assistant.input.link_workspace_file')
   const inputLabel = t('personal_assistant.input.placeholder')
+  const followUpLabel = t('personal_assistant.input.send_next_turn')
   const editable = !disabled && !submitting
+  const sendDisabled = !editable || selecting || (!text.trim() && files.length === 0 && workspaceFiles.length === 0)
 
   const handleFocusTargetChange = useCallback(
     (focus: (() => boolean) | undefined) => {
@@ -164,7 +168,7 @@ function PersonalAssistantComposerSurface({
     }
   }
 
-  const sendDraft = async (draft: ComposerSerializedDraft) => {
+  const sendDraft = async (draft: ComposerSerializedDraft, options?: PersonalAssistantSubmitOptions) => {
     if (disabled || selecting || submittingRef.current) return
 
     const message = trimTextBoundaryBlankLines(draft.text)
@@ -179,6 +183,8 @@ function PersonalAssistantComposerSurface({
       return
     const scope = workspaceScope.current
 
+    // Refocus before disabling either send button so a later click elsewhere still wins.
+    if (document.activeElement?.matches('button, [role="button"]')) focusTarget.current?.()
     submittingRef.current = true
     setSubmitting(true)
     try {
@@ -188,7 +194,8 @@ function PersonalAssistantComposerSurface({
       })
       if (!parts || (links.length && scope !== workspaceScope.current)) return
       parts.push(...links.map(({ id }) => ({ type: 'workspace-file' as const, id })))
-      if (!(await onSubmit(parts))) return
+      const accepted = await (options ? onSubmit(parts, options) : onSubmit(parts))
+      if (!accepted) return
 
       actions.current?.replaceDraft(EMPTY_DRAFT, { emitUpdate: false, resetHistory: true })
       setText('')
@@ -212,9 +219,25 @@ function PersonalAssistantComposerSurface({
       placeholder={inputLabel}
       inputAriaLabel={inputLabel}
       editable={editable}
-      sendDisabled={!editable || selecting || (!text.trim() && files.length === 0 && workspaceFiles.length === 0)}
+      sendDisabled={sendDisabled}
       isLoading={false}
-      onSendDraft={sendDraft}
+      onSendDraft={(draft) => sendDraft(draft)}
+      sendAccessory={
+        <NormalTooltip content={followUpLabel}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-w-0 shrink text-muted-foreground"
+            disabled={sendDisabled}
+            onClick={() => {
+              const draft = actions.current?.getDraft()
+              if (draft) void sendDraft(draft, { followUp: true })
+            }}>
+            <span className="truncate">{followUpLabel}</span>
+          </Button>
+        </NormalTooltip>
+      }
       onPause={noop}
       supportedExts={SUPPORTED_EXTENSIONS}
       setFiles={setFiles}

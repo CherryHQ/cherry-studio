@@ -40,6 +40,7 @@ import {
   receiptResult,
   toolJson,
   workerRequest,
+  workListShape,
   writeResult
 } from './fixtures/personalAssistantModel'
 
@@ -49,6 +50,61 @@ const separate = { ...report, visible: 'The independent total is 99.' }
 
 test.use({ trace: 'off' })
 test.describe.configure({ timeout: 240_000 })
+test('keeps an explicit follow-up and its file out of the active Personal Assistant turn', async ({ desktop }) => {
+  const { first, model, record } = desktop
+  const page = first.page
+  await openAssistant(page)
+  const binding = await assistantBinding(page)
+  const initial = 'Summarize the release status.'
+  const later = 'Separately check the invoice totals.'
+  const summary = 'The release is on track.'
+  const reply = 'The invoice is ready for review.'
+  await send(page, initial)
+  const active = await model.user('hold the first decision open', initial)
+  await send(page, later, [await desktop.csv(independent)], 'next')
+  const queued = (await conversation(page)).entries.filter((entry) => entry.kind === 'input')
+  expect(queued.map((entry) => entry.text.trimEnd())).toEqual([initial, later])
+  expect(queued[1].attachments.map((file) => file.name)).toEqual([independent.name])
+
+  const published = await callTool(model, active, 'answer only the first request', paTools.publish, {
+    message: summary
+  })
+  toolJson(published.request, published.call, publicationShape)
+  const firstRequest = inspectRequest(published.request)
+  expect(firstRequest.containsText(later)).toBe(false)
+  expect(firstRequest.containsText(independent.name)).toBe(false)
+  expect(model.unexpectedRequests()).toBe(0)
+  model.answer(published.request, 'release the first turn', privateText)
+
+  const next = await model.user('start the queued input in its own turn', later)
+  const listed = await callTool(model, next, 'inspect the queued file', paTools.list, {})
+  const catalog = toolJson(listed.request, listed.call, workListShape)
+  expect(catalog.materials).toHaveLength(1)
+  expect(catalog.materials[0]).toContain(independent.name)
+  const separate = await callTool(model, listed.request, 'answer the queued request', paTools.publish, {
+    message: reply
+  })
+  toolJson(separate.request, separate.call, publicationShape)
+  model.answer(separate.request, 'finish the queued turn', privateText)
+  await expect(surface(page).getByText(reply, { exact: true })).toBeVisible({ timeout })
+
+  const history = () =>
+    profileRows<{ prompt: string; response: string; turn: string; delivery: string }>(
+      `SELECT p.text AS prompt, a.text AS response, m.reply_id AS turn, r.status AS delivery
+       FROM assistant_publication p JOIN assistant_publication a ON a.session_id = p.session_id AND a.source_id = p.source_id
+       JOIN agent_session_message m ON m.id = p.source_id JOIN agent_session_message r ON r.id = m.reply_id
+       WHERE p.session_id = ? AND p.kind = 'input' AND a.kind = 'answer' ORDER BY p.id`,
+      binding.mainSessionId
+    )
+  await expect.poll(history, { timeout }).toEqual([
+    { prompt: queued[0].text, response: summary, turn: expect.any(String), delivery: 'success' },
+    { prompt: queued[1].text, response: reply, turn: expect.any(String), delivery: 'success' }
+  ])
+  expect(new Set(history().map((row) => row.turn)).size).toBe(2)
+  record('Two scoped answers in distinct turns. Only the second input carried the file.')
+  expect(model.unexpectedRequests()).toBe(0)
+})
+
 test('publishes one revisable result across two Personal Assistant windows and restart', async ({ desktop }) => {
   const { first, model, evidence, csv, record } = desktop
   const firstPage = first.page

@@ -208,6 +208,48 @@ describe('PersonalAssistantComposer', () => {
     ])
   })
 
+  it('sends the current text and file references next turn through a keyboard-accessible action', async () => {
+    const user = userEvent.setup()
+    const workspaceFile = { id: crypto.randomUUID(), filename: 'register.txt' }
+    installFileBridge([template], async () => workspaceFile)
+    const onSubmit = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="project" />)
+    const input = await getRichInput(user)
+    const followUp = screen.getByRole('button', { name: 'Send next turn' })
+    expect(followUp).toBeDisabled()
+
+    act(() => input.focus())
+    await user.paste('Keep my  wording')
+    await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
+    await screen.findByText('report.txt')
+    await user.click(screen.getByRole('button', { name: 'Link workspace file' }))
+    await screen.findByText(workspaceFile.filename)
+
+    const parts = [
+      { type: 'text', text: expect.stringMatching(/^Keep my {2}wording *$/) },
+      { type: 'file', fileEntryId: templateId },
+      { type: 'workspace-file', id: workspaceFile.id }
+    ]
+    act(() => screen.getByRole('button', { name: 'Link workspace file' }).focus())
+    await user.tab()
+    expect(followUp).toHaveFocus()
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledExactlyOnceWith(parts, { followUp: true }))
+    await waitFor(() => expect(followUp).toBeEnabled())
+    expect(input).toHaveFocus()
+    expect(input).toHaveTextContent('Keep my wording')
+    expect(screen.getByText('report.txt')).toBeInTheDocument()
+    expect(screen.getByText(workspaceFile.filename)).toBeInTheDocument()
+
+    await user.click(followUp)
+    await waitFor(() => expect(onSubmit).toHaveBeenNthCalledWith(2, parts, { followUp: true }))
+    await waitFor(() => expect(input).not.toHaveTextContent('Keep my wording'))
+    expect(screen.queryByText('report.txt')).not.toBeInTheDocument()
+    expect(screen.queryByText(workspaceFile.filename)).not.toBeInTheDocument()
+    expect(followUp).toBeDisabled()
+    expect(input).toHaveFocus()
+  })
+
   it('ignores composing Enter and retains a rejected draft for a single retry', async () => {
     const user = userEvent.setup()
     installFileBridge([template])

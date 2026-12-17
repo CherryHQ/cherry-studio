@@ -246,6 +246,7 @@ const personalAssistantSubmitInputSchema = z
       .refine((parts) => parts.some((part) => part.type !== 'text' || part.text.trim()), {
         message: 'Expected text or an attachment'
       }),
+    followUp: z.literal(true).optional(),
     workRef: z.string().min(1).optional(),
     workspaceId: z.string().min(1).optional(),
     expectedRevision: z.int().positive().optional()

@@ -4341,6 +4341,7 @@
   "personal_assistant.file_unavailable": "このファイルは利用できなくなりました。",
   "personal_assistant.input.link_workspace_file": "ワークスペースのファイルをリンク",
   "personal_assistant.input.placeholder": "質問するか、タスクを依頼してください",
+  "personal_assistant.input.send_next_turn": "次のターンで送信",
   "personal_assistant.link.error": "この会話を更新できませんでした。",
   "personal_assistant.link.help": "既存の会話をリンクすると、パーソナルアシスタントはその会話で作業を続けられます。リンクした会話は引き続き「仕事」でも使えます。",
   "personal_assistant.link.link": "リンク",

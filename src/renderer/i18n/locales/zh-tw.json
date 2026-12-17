@@ -4341,6 +4341,7 @@
   "personal_assistant.file_unavailable": "檔案已無法使用。",
   "personal_assistant.input.link_workspace_file": "連結工作區檔案",
   "personal_assistant.input.placeholder": "提問或交代一項任務",
+  "personal_assistant.input.send_next_turn": "下一輪傳送",
   "personal_assistant.link.error": "無法更新對話連結。",
   "personal_assistant.link.help": "連結現有對話，讓個人助理接手其中的工作。你仍可在「工作」中繼續聊天。",
   "personal_assistant.link.link": "連結",

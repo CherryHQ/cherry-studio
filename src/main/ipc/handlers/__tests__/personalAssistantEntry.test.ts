@@ -23,7 +23,7 @@ import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSes
 import { persistToolOutputText } from '@main/ai/contextBuild/toolOutputStore'
 import { readPaPlanSourceTx, readPaWorkspaceFileTx } from '@main/ai/messages/coordinatorAttachments'
 import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
-import type { MainDispatchRequest, StreamListener } from '@main/ai/streamManager'
+import type { AiStreamManager, MainDispatchRequest, StreamListener } from '@main/ai/streamManager'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { WindowType } from '@main/core/window/types'
@@ -152,6 +152,42 @@ describe('Personal Assistant command and approval boundaries', () => {
     expect(interactionWindowId).toBe(window.senderId)
     listener.onChunk({ type: 'text-delta', id: 'hidden-row', delta: secret })
     expect(webContents.send).not.toHaveBeenCalled()
+  })
+
+  it('admits an explicit next-turn submission on the same coordinator and preserves its work reference', async () => {
+    const dispatch = vi.fn<AiStreamManager['dispatch']>().mockResolvedValue({ mode: 'injected', activeExecutions: [] })
+    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    const submit = (value: unknown) => router.dispatch('ai.personal_assistant.submit', value, window)
+    const input = { userMessageParts: text, workRef: 'approved-work', expectedRevision: 3 }
+
+    await expect(submit({ ...input, followUp: 'later' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(dispatch).not.toHaveBeenCalled()
+
+    await expect(submit({ ...input, followUp: true })).resolves.toEqual({ mode: 'accepted' })
+    await expect(
+      router.dispatch('ai.personal_assistant.submit', { ...input, followUp: true }, { senderId: null })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+    await expect(submit(input)).resolves.toEqual({ mode: 'accepted' })
+    expect(dispatch.mock.calls.map(([, request]) => request)).toEqual([
+      expect.objectContaining({
+        trigger: 'submit-message',
+        topicId: buildAgentSessionTopicId(binding.mainSessionId),
+        followUp: true,
+        userMessageParts: text,
+        interactionWindowId: window.senderId
+      }),
+      expect.objectContaining({
+        trigger: 'submit-message',
+        topicId: buildAgentSessionTopicId(binding.mainSessionId),
+        followUp: undefined,
+        userMessageParts: text,
+        interactionWindowId: window.senderId
+      })
+    ])
+    expect(dispatch.mock.calls[0][2]).toMatchObject({
+      recover: false,
+      selection: { workRef: 'approved-work', expectedRevision: 3 }
+    })
   })
 
   const cleanupPolicy = 'delete_when_unreferenced'
