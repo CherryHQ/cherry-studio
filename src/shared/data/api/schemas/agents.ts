@@ -83,8 +83,10 @@ export const AgentConfigurationSchema = z
     bootstrap_completed: z.boolean().optional(),
     /**
      * Id of the sibling Agent whose `USER.md` seeded this Agent's user profile at
-     * creation. Written by main-process creation only; enables the opt-in
-     * write-back offered during bootstrap. Absent for legacy/command-created Agents.
+     * creation. Written by main-process creation only (never by a configuration
+     * PATCH — the key is `z.never()` in `UpdateAgentSchema` and rejected/ignored
+     * by `AgentService` on update); enables the opt-in write-back offered
+     * during bootstrap. Absent for legacy/command-created Agents.
      */
     shared_user_profile_source_agent_id: z.string().min(1).optional(),
     scheduler_enabled: z.boolean().optional(),
@@ -314,9 +316,14 @@ export const UpdateAgentSchema = AgentEntitySchema.pick(AGENT_MUTABLE_FIELDS)
         !Object.keys(env ?? {}).some(isSensitiveKey) && !clearEnvironment?.some(isSensitiveKey),
       { path: ['env'], error: 'Use the local Agent settings command for protected environment values' }
     ).optional(),
+    // `shared_user_profile_source_agent_id` is creation-only provenance
+    // (#25615): `z.never()` (like `localRuntime` above) so a PATCH cannot
+    // repoint bootstrap write-back at an unrelated Agent. AgentService also
+    // rejects/skips it on update as defense in depth.
     configuration: AgentConfigurationSchema.partial()
       .extend({
-        prompt_overrides: AgentPromptOverridesPatchSchema.optional()
+        prompt_overrides: AgentPromptOverridesPatchSchema.optional(),
+        shared_user_profile_source_agent_id: z.never().optional()
       })
       .optional(),
     /** Validation basis for `configuration.reasoning_effort` normalization: the model the caller is actually steering (a session-level override when set). Omitted falls back to the agent's (possibly patched) model (cherry-pr-review inv_98911732422a84bf). */

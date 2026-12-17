@@ -72,6 +72,27 @@ describe('resolveSharedUserProfile', () => {
     expect(result?.agentId).toBe('user-agent')
   })
 
+  it('skips oversized profiles even when newest', async () => {
+    await writeSibling('real-profile', profile('real'), '2026-01-01T00:00:00Z')
+    await writeSibling('oversized-profile', `${profile('oversized')}\n${'x'.repeat(1_000_001)}`, '2026-09-01T00:00:00Z')
+
+    const result = await resolveSharedUserProfile(root)
+
+    expect(result?.agentId).toBe('real-profile')
+  })
+
+  it('only considers eligible (still-active) agents when an allowlist is given', async () => {
+    // A trashed/deleted Agent leaves its directory behind; its profile must
+    // never be copied into a new Agent once it is off the active allowlist.
+    await writeSibling('deleted-agent', profile('deleted'), '2026-09-01T00:00:00Z')
+    await writeSibling('active-agent', profile('active'), '2026-01-01T00:00:00Z')
+
+    const result = await resolveSharedUserProfile(root, { eligibleAgentIds: ['active-agent'] })
+
+    expect(result?.agentId).toBe('active-agent')
+    await expect(resolveSharedUserProfile(root, { eligibleAgentIds: [] })).resolves.toBeUndefined()
+  })
+
   it('returns undefined when the root does not exist', async () => {
     await expect(resolveSharedUserProfile(path.join(root, 'missing'))).resolves.toBeUndefined()
   })

@@ -2,7 +2,9 @@
  * What a brand-new Agent already knows about the user before its first
  * conversation. `sourceUserPath` is the sibling Agent's `USER.md` this
  * Agent's profile was seeded from at creation, when write-back to it is
- * allowed; it is omitted for channel-linked sessions and legacy profiles.
+ * allowed; the whole object is omitted for channel-linked sessions (which
+ * must never be instructed to summarize an inherited profile externally)
+ * and for legacy profiles without a recorded source.
  */
 export interface InheritedUserProfile {
   sourceUserPath?: string

@@ -263,8 +263,11 @@ describe('Agent prompt onboarding', () => {
     expect(desktop.append).toContain(`apply the same user-profile corrections to \`${sourceUserPath}\``)
     expect(desktop.append).not.toContain('**Learn about the user**')
 
+    // Channel-linked: no inherited-profile confirmation is instructed (its
+    // reply would be delivered externally) and no write-back source is named.
     const channel = await buildAgentPrompt({ workspacePath, agentDataPath, agent, channelLinked: true })
-    expect(channel.append).toContain('**Confirm the inherited user profile**')
+    expect(channel.append).not.toContain('**Confirm the inherited user profile**')
+    expect(channel.append).toContain('**Learn about the user**')
     expect(channel.append).not.toContain(sourceUserPath)
     expect(channel.append).not.toContain('apply the same user-profile corrections')
   })

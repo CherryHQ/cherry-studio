@@ -83,6 +83,22 @@ describe('AgentEntitySchema', () => {
     expect(parsed.configuration).toHaveProperty('reasoning_effort', undefined)
   })
 
+  it('rejects the inherited-profile source in an update patch (creation-only provenance)', () => {
+    // The full configuration schema carries the key for read-back, but the
+    // update DTO must never accept a (replacement) source agent id (#25615):
+    // bootstrap write-back would otherwise target an unrelated Agent.
+    expect(
+      AgentConfigurationSchema.parse({ shared_user_profile_source_agent_id: 'source-agent' })
+        .shared_user_profile_source_agent_id
+    ).toBe('source-agent')
+    expect(
+      UpdateAgentSchema.safeParse({ configuration: { shared_user_profile_source_agent_id: 'unrelated-agent' } }).success
+    ).toBe(false)
+    expect(
+      UpdateAgentSchema.safeParse({ configuration: { shared_user_profile_source_agent_id: undefined } }).success
+    ).toBe(true)
+  })
+
   it('preserves only supplied local runtime fields in a patch, including explicit removals', () => {
     const patch = UpdateAgentSchema.parse({
       localRuntime: { args: ['--acp'], executableOverride: undefined }

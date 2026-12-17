@@ -1,9 +1,17 @@
 import { existsSync, lstatSync } from 'node:fs'
+import type * as NodeFsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Wrap (don't replace) the real fs/promises so a test can force the USER.md
+// seed write to fail while every other file operation stays real.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeFsPromises>()
+  return { ...actual, writeFile: vi.fn(actual.writeFile) }
+})
 
 const AGENT_ID = '11111111-1111-4111-8111-111111111111'
 let agentsDataRoot = ''
@@ -11,6 +19,7 @@ let agentsDataRoot = ''
 const {
   assertAgentStorageDirectory,
   createAgentDataDirectory,
+  createAgentDataDirectoryWithSeedResult,
   ensureAgentDataDirectory,
   removeAgentStorageSubdirectory
 } = await import('../agentDataDirectory')
@@ -58,6 +67,35 @@ describe('agentDataDirectory', () => {
     expect(await readFile(path.join(agentPath, 'USER.md'), 'utf-8')).toBe(profile)
     // SOUL.md stays an empty placeholder: presentation setup still runs.
     expect(await readFile(path.join(agentPath, 'SOUL.md'), 'utf-8')).toBe('')
+  })
+
+  it('reports a landed seed via createAgentDataDirectoryWithSeedResult', async () => {
+    const profile = 'Name: Vincent\nTimezone: UTC+8\nLanguage: English'
+    const result = await createAgentDataDirectoryWithSeedResult(agentsDataRoot, AGENT_ID, {
+      userProfileContent: profile
+    })
+
+    expect(result).toEqual({
+      agentDataPath: path.join(agentsDataRoot, AGENT_ID),
+      userProfileSeeded: true
+    })
+    expect(await readFile(path.join(result.agentDataPath, 'USER.md'), 'utf-8')).toBe(profile)
+  })
+
+  it('reports a failed seed write instead of claiming success, without failing creation', async () => {
+    vi.mocked(writeFile).mockRejectedValueOnce(new Error('seed disk full'))
+    const profile = 'Name: Vincent\nTimezone: UTC+8\nLanguage: English'
+
+    const result = await createAgentDataDirectoryWithSeedResult(agentsDataRoot, AGENT_ID, {
+      userProfileContent: profile
+    })
+
+    expect(result).toEqual({
+      agentDataPath: path.join(agentsDataRoot, AGENT_ID),
+      userProfileSeeded: false
+    })
+    // The directory and empty placeholder still exist; only provenance is withheld.
+    expect(await readFile(path.join(result.agentDataPath, 'USER.md'), 'utf-8')).toBe('')
   })
 
   it('removes only the requested managed storage subtree', async () => {

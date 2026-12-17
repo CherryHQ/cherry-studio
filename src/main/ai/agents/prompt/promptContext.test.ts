@@ -336,7 +336,7 @@ Always cite primary sources.`
       expect(context).not.toContain('apply the same user-profile corrections')
     })
 
-    it('suppresses the write-back source for channel-linked sessions', async () => {
+    it('never confirms an inherited profile for channel-linked sessions', async () => {
       setupFiles({
         [posix('/agent-data/USER.md')]: substantiveUser,
         [posix('/source-agent/USER.md')]: substantiveUser
@@ -352,8 +352,13 @@ Always cite primary sources.`
         false
       )
 
-      expect(context).toContain('**Confirm the inherited user profile**')
+      // Channel replies are delivered externally: the inherited-profile
+      // confirmation (which would summarize the copied profile) and any
+      // write-back source are both suppressed; the standard Q&A wording runs.
+      expect(context).not.toContain('**Confirm the inherited user profile**')
+      expect(context).toContain('**Learn about the user**')
       expect(context).not.toContain(posix('/source-agent/USER.md'))
+      expect(context).not.toContain('apply the same user-profile corrections')
     })
 
     it('keeps the full Q&A when USER.md is only a template', async () => {

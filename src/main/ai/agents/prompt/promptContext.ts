@@ -143,9 +143,12 @@ export class PromptBuilder {
     agentName?: string | null,
     configTool?: string,
     /**
-     * Whether bootstrap may offer opt-in write-back of profile corrections to the
-     * sibling Agent this profile was seeded from. Channel-linked sessions pass
-     * `false`: cross-agent writes must wait for sender-identity isolation.
+     * Whether this is a desktop (non-channel) session for inherited-profile
+     * bootstrap. Channel-linked sessions pass `false`: they receive neither
+     * the inherited-profile confirmation (which would summarize a copied
+     * personal profile to external participants) nor the opt-in write-back
+     * to the sibling Agent this profile was seeded from; both must wait for
+     * sender-identity isolation.
      */
     sharedProfileWriteBackEnabled = true
   ): Promise<AgentPromptParts> {
@@ -237,21 +240,28 @@ ${content}
    * seeded from a sibling Agent at creation (#25615) or filled by an earlier
    * setup. Present means bootstrap confirms/corrects instead of asking from
    * scratch. The write-back source is named only when config recorded one at
-   * seeding, the sibling file still exists, and this session may write across
-   * agents (`sharedProfileWriteBackEnabled` is false for channel-linked ones).
+   * seeding and the sibling file still exists.
+   *
+   * Channel-linked sessions (`sharedProfileWriteBackEnabled === false`) get
+   * no inherited profile at all: confirming would instruct the model to
+   * summarize the copied personal profile in a conversation whose replies
+   * are delivered to external channel participants, and cross-agent
+   * write-back must wait for sender-identity isolation. Those sessions keep
+   * the standard learn-about-the-user bootstrap wording.
    */
   private async resolveInheritedUserProfile(
     agentDataPath: string,
     config: AgentConfiguration | undefined,
     sharedProfileWriteBackEnabled = true
   ): Promise<InheritedUserProfile | undefined> {
+    if (!sharedProfileWriteBackEnabled) return undefined
     const userPath = await resolveFile(agentDataPath, 'USER.md')
     if (!userPath) return undefined
     const content = await this.readCachedFile(userPath, agentDataPath)
     if (!content || !hasSubstantiveIdentityContent(content, USER_CONTENT_THRESHOLD)) return undefined
 
     const sourceAgentId = config?.shared_user_profile_source_agent_id
-    if (!sharedProfileWriteBackEnabled || !sourceAgentId) return {}
+    if (!sourceAgentId) return {}
     try {
       const sourceDataPath = agentDataDirectoryPath(path.dirname(agentDataPath), sourceAgentId)
       const sourceUserPath = await resolveFile(sourceDataPath, 'USER.md')

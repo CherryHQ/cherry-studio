@@ -3,14 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 
 const {
-  createAgentDataDirectory,
+  createAgentDataDirectoryWithSeedResult,
   removeAgentDataDirectory,
   createAgentWithId,
   listAgents,
   resolveSharedUserProfile,
   reconcileAgent
 } = vi.hoisted(() => ({
-  createAgentDataDirectory: vi.fn(),
+  createAgentDataDirectoryWithSeedResult: vi.fn(),
   removeAgentDataDirectory: vi.fn(),
   createAgentWithId: vi.fn(),
   listAgents: vi.fn(),
@@ -19,7 +19,7 @@ const {
 }))
 
 vi.mock('@data/services/AgentService', () => ({ agentService: { createAgentWithId, listAgents } }))
-vi.mock('../agentDataDirectory', () => ({ createAgentDataDirectory, removeAgentDataDirectory }))
+vi.mock('../agentDataDirectory', () => ({ createAgentDataDirectoryWithSeedResult, removeAgentDataDirectory }))
 vi.mock('../sharedUserProfile', () => ({ resolveSharedUserProfile }))
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
@@ -37,12 +37,21 @@ describe('createAgent', () => {
     name: 'Test',
     model: 'anthropic::claude-sonnet' as const
   }
+  const inherit = { inheritSharedUserProfile: true } as const
+  const agentDataDirectoryResult = {
+    agentDataPath: '/tmp/agents/11111111-1111-4111-8111-111111111111',
+    userProfileSeeded: false
+  }
 
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(application.getPath).mockReturnValue('/tmp/agents')
-    createAgentDataDirectory.mockResolvedValue('/tmp/agents/11111111-1111-4111-8111-111111111111')
-    listAgents.mockReturnValue({ agents: [], total: 0 })
+    createAgentDataDirectoryWithSeedResult.mockResolvedValue(agentDataDirectoryResult)
+    listAgents.mockImplementation(({ builtinRole }: { builtinRole?: string } = {}) =>
+      builtinRole
+        ? { agents: [{ id: 'builtin-1' }], total: 1 }
+        : { agents: [{ id: 'source-agent' }, { id: 'builtin-1' }], total: 2 }
+    )
     resolveSharedUserProfile.mockResolvedValue(undefined)
     removeAgentDataDirectory.mockResolvedValue(undefined)
     createAgentWithId.mockImplementation((id: string, input: object) => ({ id, ...input }))
@@ -54,13 +63,13 @@ describe('createAgent', () => {
       id: '11111111-1111-4111-8111-111111111111',
       name: 'Test'
     })
-    expect(createAgentDataDirectory).toHaveBeenCalledWith(
+    expect(createAgentDataDirectoryWithSeedResult).toHaveBeenCalledWith(
       '/tmp/agents',
       '11111111-1111-4111-8111-111111111111',
       undefined
     )
     expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
-    expect(createAgentDataDirectory.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(createAgentDataDirectoryWithSeedResult.mock.invocationCallOrder[0]).toBeLessThan(
       createAgentWithId.mock.invocationCallOrder[0]
     )
   })
@@ -75,13 +84,13 @@ describe('createAgent', () => {
   })
 
   it('does not write the database when directory provisioning fails', async () => {
-    createAgentDataDirectory.mockRejectedValue(new Error('unsafe path'))
+    createAgentDataDirectoryWithSeedResult.mockRejectedValue(new Error('unsafe path'))
 
     await expect(createAgent(request)).rejects.toThrow('unsafe path')
     expect(createAgentWithId).not.toHaveBeenCalled()
   })
 
-describe('shared user profile inheritance', () => {
+  describe('shared user profile inheritance', () => {
     const profile = {
       agentId: 'source-agent',
       userPath: '/tmp/agents/source-agent/USER.md',
@@ -90,20 +99,24 @@ describe('shared user profile inheritance', () => {
     }
 
     it('seeds the new agent and records the source when a sibling profile exists', async () => {
-      listAgents.mockReturnValue({ agents: [{ id: 'builtin-1' }], total: 1 })
+      createAgentDataDirectoryWithSeedResult.mockResolvedValue({ ...agentDataDirectoryResult, userProfileSeeded: true })
       resolveSharedUserProfile.mockResolvedValue(profile)
 
-      await createAgent(request)
+      await createAgent(request, inherit)
 
+      // Only active, non-built-in Agents are eligible sources: the trashed /
+      // deleted directories a deleted Agent leaves behind are never copied.
       expect(resolveSharedUserProfile).toHaveBeenCalledWith('/tmp/agents', {
-        excludeAgentIds: expect.any(Set)
+        excludeAgentIds: ['11111111-1111-4111-8111-111111111111'],
+        eligibleAgentIds: ['source-agent']
       })
-      const excluded = resolveSharedUserProfile.mock.calls[0][1].excludeAgentIds as Set<string>
-      expect(excluded.has('11111111-1111-4111-8111-111111111111')).toBe(true)
-      expect(excluded.has('builtin-1')).toBe(true)
-      expect(createAgentDataDirectory).toHaveBeenCalledWith('/tmp/agents', '11111111-1111-4111-8111-111111111111', {
-        userProfileContent: profile.content
-      })
+      expect(createAgentDataDirectoryWithSeedResult).toHaveBeenCalledWith(
+        '/tmp/agents',
+        '11111111-1111-4111-8111-111111111111',
+        {
+          userProfileContent: profile.content
+        }
+      )
       expect(createAgentWithId).toHaveBeenCalledWith(
         '11111111-1111-4111-8111-111111111111',
         expect.objectContaining({
@@ -112,10 +125,49 @@ describe('shared user profile inheritance', () => {
       )
     })
 
+    it('does not inherit by default, so model-tool creation copies no profile', async () => {
+      resolveSharedUserProfile.mockResolvedValue(profile)
+
+      await createAgent(request)
+      await createAgent(request, { inheritSharedUserProfile: false })
+
+      expect(resolveSharedUserProfile).not.toHaveBeenCalled()
+      expect(createAgentWithId).toHaveBeenCalledTimes(2)
+      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
+    })
+
+    it('does not record the source when the seed write fails', async () => {
+      // `userProfileSeeded: false` mirrors a failed USER.md write: creation
+      // still succeeds unseeded, but provenance must not be claimed, or a
+      // later local profile would activate write-back to that source.
+      createAgentDataDirectoryWithSeedResult.mockResolvedValue({
+        ...agentDataDirectoryResult,
+        userProfileSeeded: false
+      })
+      resolveSharedUserProfile.mockResolvedValue(profile)
+
+      await expect(createAgent(request, inherit)).resolves.toMatchObject({ name: 'Test' })
+
+      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
+    })
+
+    it('discards a caller-supplied source when no profile was seeded', async () => {
+      // Provenance comes only from main's own seed result: a create command
+      // naming a source must not persist it when nothing was seeded.
+      const forged = { ...request, configuration: { shared_user_profile_source_agent_id: 'unrelated-agent' } }
+
+      await expect(createAgent(forged, inherit)).resolves.toMatchObject({ name: 'Test' })
+
+      const input = createAgentWithId.mock.calls[0][1] as {
+        configuration?: { shared_user_profile_source_agent_id?: string }
+      }
+      expect(input.configuration?.shared_user_profile_source_agent_id).toBeUndefined()
+    })
+
     it('creates unseeded without the source key when no sibling profile qualifies', async () => {
       resolveSharedUserProfile.mockResolvedValue(undefined)
 
-      await expect(createAgent(request)).resolves.toMatchObject({ name: 'Test' })
+      await expect(createAgent(request, inherit)).resolves.toMatchObject({ name: 'Test' })
 
       expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
     })
@@ -123,19 +175,19 @@ describe('shared user profile inheritance', () => {
     it('stays non-fatal when shared-profile resolution fails', async () => {
       resolveSharedUserProfile.mockRejectedValue(new Error('disk gone'))
 
-      await expect(createAgent(request)).resolves.toMatchObject({
+      await expect(createAgent(request, inherit)).resolves.toMatchObject({
         id: '11111111-1111-4111-8111-111111111111'
       })
       expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', request)
       expect(removeAgentDataDirectory).not.toHaveBeenCalled()
     })
 
-    it('stays non-fatal when listing built-in agents fails', async () => {
+    it('stays non-fatal when listing agents fails', async () => {
       listAgents.mockImplementation(() => {
         throw new Error('database gone')
       })
 
-      await expect(createAgent(request)).resolves.toMatchObject({
+      await expect(createAgent(request, inherit)).resolves.toMatchObject({
         id: '11111111-1111-4111-8111-111111111111'
       })
       expect(resolveSharedUserProfile).not.toHaveBeenCalled()
@@ -172,6 +224,27 @@ describe('shared user profile inheritance', () => {
 
       await expect(createAgent(withChannels)).resolves.toMatchObject({ id: '11111111-1111-4111-8111-111111111111' })
       expect(removeAgentDataDirectory).not.toHaveBeenCalled()
+    })
+
+    it('never seeds an inherited profile into an agent created with channels', async () => {
+      resolveSharedUserProfile.mockResolvedValue({
+        agentId: 'source-agent',
+        userPath: '/tmp/agents/source-agent/USER.md',
+        content: 'Name: Vincent\nTimezone: UTC+8\nLanguage: English\nUses agents for coding.',
+        mtimeMs: 1
+      })
+
+      await createAgent(withChannels, inherit)
+
+      // A channel-linked first conversation must never be instructed to
+      // summarize a copied personal profile to external participants.
+      expect(resolveSharedUserProfile).not.toHaveBeenCalled()
+      expect(createAgentDataDirectoryWithSeedResult).toHaveBeenCalledWith(
+        '/tmp/agents',
+        '11111111-1111-4111-8111-111111111111',
+        undefined
+      )
+      expect(createAgentWithId).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', withChannels)
     })
   })
 })

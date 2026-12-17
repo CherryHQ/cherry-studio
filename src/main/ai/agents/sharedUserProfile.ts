@@ -24,6 +24,13 @@ export interface SharedUserProfileSource {
 export interface ResolveSharedUserProfileOptions {
   /** Agent ids that must never be a source (the new Agent itself, built-in Agents). */
   excludeAgentIds?: Iterable<string>
+  /**
+   * When provided, only these Agent ids may be a source. Creation passes the
+   * ids of Agents that still exist and are not trashed, so a deleted Agent's
+   * retained directory can never be copied into a new Agent. Omitting it
+   * keeps the filesystem-only behaviour used by isolated resolver tests.
+   */
+  eligibleAgentIds?: Iterable<string>
 }
 
 /**
@@ -36,9 +43,15 @@ export interface ResolveSharedUserProfileOptions {
  *
  * Only real, non-symlink agent directories under `agentsDataRoot` qualify;
  * dot-directories (runtime homes such as `.claude`/`.pi`) and the `system`
- * workspace root are skipped, as are excluded ids. A candidate counts only
- * when its `USER.md` is a real file with substantive (non-template) content.
- * The newest such profile wins; ties break on agent id for determinism.
+ * workspace root are skipped, as are excluded ids. When `eligibleAgentIds`
+ * is given, directories outside that active-Agent allowlist are skipped too.
+ * A candidate counts only when its `USER.md` is a real file with substantive
+ * (non-template) content. The newest such profile wins; ties break on agent
+ * id for determinism.
+ *
+ * Candidates are ordered by file metadata first and read newest-first until
+ * the first substantive profile, so a large library never retains every
+ * sibling profile's contents just to pick one.
  *
  * Best-effort by contract: any read failure skips that candidate (or yields
  * `undefined` for the root), so creation proceeds unseeded rather than failing.
@@ -48,6 +61,7 @@ export async function resolveSharedUserProfile(
   options: ResolveSharedUserProfileOptions = {}
 ): Promise<SharedUserProfileSource | undefined> {
   const excluded = new Set(options.excludeAgentIds ?? [])
+  const eligible = options.eligibleAgentIds === undefined ? undefined : new Set(options.eligibleAgentIds)
   let rootStat
   try {
     rootStat = await lstat(agentsDataRoot)
@@ -69,23 +83,34 @@ export async function resolveSharedUserProfile(
     return undefined
   }
 
-  const candidates: SharedUserProfileSource[] = []
+  const candidates: SharedUserProfileCandidate[] = []
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.isSymbolicLink()) continue
     if (entry.name.startsWith('.') || entry.name.toLowerCase() === 'system' || excluded.has(entry.name)) continue
-    const candidate = await readSiblingUserProfile(agentsDataRoot, entry.name)
+    if (eligible && !eligible.has(entry.name)) continue
+    const candidate = await statSiblingUserProfile(agentsDataRoot, entry.name)
     if (candidate) candidates.push(candidate)
   }
   if (candidates.length === 0) return undefined
 
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || a.agentId.localeCompare(b.agentId))
-  return candidates[0]
+  for (const candidate of candidates) {
+    const source = await readSiblingUserProfile(candidate)
+    if (source) return source
+  }
+  return undefined
 }
 
-async function readSiblingUserProfile(
+interface SharedUserProfileCandidate {
+  agentId: string
+  userPath: string
+  mtimeMs: number
+}
+
+async function statSiblingUserProfile(
   agentsDataRoot: string,
   agentId: string
-): Promise<SharedUserProfileSource | undefined> {
+): Promise<SharedUserProfileCandidate | undefined> {
   let agentDataPath: string
   try {
     agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
@@ -105,16 +130,28 @@ async function readSiblingUserProfile(
   if (!userName) return undefined
   const userPath = path.join(agentDataPath, userName)
 
-  let handle
   try {
     const fileStat = await lstat(userPath)
     if (!fileStat.isFile() || fileStat.isSymbolicLink()) return undefined
     if (fileStat.size > MAX_SHARED_USER_PROFILE_BYTES) return undefined
+    return { agentId, userPath, mtimeMs: fileStat.mtimeMs }
+  } catch {
+    return undefined
+  }
+}
 
+async function readSiblingUserProfile(
+  candidate: SharedUserProfileCandidate
+): Promise<SharedUserProfileSource | undefined> {
+  const { agentId, userPath } = candidate
+  let handle
+  try {
     const flags = isWin ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW
     handle = await open(userPath, flags)
     const openedStat = await handle.stat()
     if (!openedStat.isFile()) return undefined
+    // The file may have grown past the cap between stat and open.
+    if (openedStat.size > MAX_SHARED_USER_PROFILE_BYTES) return undefined
     const content = (await handle.readFile('utf-8')).trim()
     if (!hasSubstantiveIdentityContent(content, USER_CONTENT_THRESHOLD)) return undefined
     return { agentId, userPath, content, mtimeMs: openedStat.mtimeMs }
