@@ -65,6 +65,10 @@ export const agentHandlers: HandlersFor<AgentSchemas> = {
     GET: async () => taskService.getRunAttention()
   },
 
+  '/agent-task-conversations': {
+    GET: async () => taskService.listBoundTasks()
+  },
+
   '/agent-task-runs/:runId/process': {
     GET: async ({ params }) => taskService.getRunProcess(params.runId)
   },

@@ -665,7 +665,7 @@ describe('AgentTaskRunService', () => {
     seed('in-a', { scheduledAt: 4000, report: 'relayed', reportSessionId: 'conv-a' })
     seed('in-b', { scheduledAt: 3000, report: 'relayed', reportSessionId: 'conv-b' })
     seed('quiet', { scheduledAt: 2000 })
-    seed('live', { scheduledAt: 1000, status: 'running', runSessionId: 'run-session' })
+    seed('live', { scheduledAt: 1000, startedAt: 1500, status: 'running', runSessionId: 'run-session' })
     const unread = () =>
       agentTaskRunService
         .listAll({ limit: 10 })
@@ -675,7 +675,7 @@ describe('AgentTaskRunService', () => {
     expect(unread()).toEqual(['in-a', 'in-b'])
     expect(agentTaskRunService.attention()).toEqual({
       unread: [{ taskId, count: 2 }],
-      running: [{ taskId }]
+      running: [{ taskId, startedAt: new Date(1500).toISOString() }]
     })
 
     notificationRecordService.markConversationRead({ conversationType: 'agent', conversationId: 'conv-a' })
@@ -772,5 +772,38 @@ describe('AgentTaskRunService', () => {
     expect(
       details.some((d) => /SEARCH .*agent_task_run USING.*PRIMARY KEY|sqlite_autoindex_agent_task_run/.test(d))
     ).toBe(true)
+  })
+
+  // Catches a queued retry masking an active running run when attention().running is ordered by scheduledAt alone.
+  it('orders active running runs ahead of newer queued runs in attention()', () => {
+    const taskId = seedTask('Concurrent task')
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        {
+          id: 'active-run',
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'running',
+          scheduledAt: 1000,
+          startedAt: 1100
+        },
+        {
+          id: 'queued-newer',
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'queued',
+          scheduledAt: 2000,
+          startedAt: null
+        }
+      ])
+      .run()
+
+    expect(agentTaskRunService.attention().running).toEqual([
+      { taskId, startedAt: new Date(1100).toISOString() },
+      { taskId, startedAt: null }
+    ])
   })
 })

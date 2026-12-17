@@ -134,6 +134,7 @@ describe('AgentJobsService', () => {
     { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [taskId] },
     { endpoint: '/agent-tasks/:taskId', entityIds: [taskId] },
     { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [taskId] },
+    { endpoint: '/agent-task-conversations', kind: 'membership' },
     { endpoint: '/agent-task-runs', kind: 'projection' },
     { endpoint: '/agent-task-runs/attention' },
     { endpoint: '/agent-workspaces', kind: 'membership' }
@@ -813,6 +814,7 @@ describe('AgentJobsService', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [task.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [task.id] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [task.id] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
         { endpoint: '/agent-task-runs', kind: 'projection' },
         { endpoint: '/agent-task-runs/attention' },
         { endpoint: '/agent-workspaces', kind: 'membership' }
@@ -1488,6 +1490,7 @@ describe('AgentJobsService', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'membership', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
         { endpoint: '/agent-task-runs', kind: 'membership' },
         { endpoint: '/agent-task-runs/attention' },
         { endpoint: '/agent-workspaces', kind: 'membership' }
@@ -1516,6 +1519,7 @@ describe('AgentJobsService', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'membership', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [enabledTask.id, pausedTask.id] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
         { endpoint: '/agent-task-runs', kind: 'membership' },
         { endpoint: '/agent-task-runs/attention' },
         { endpoint: '/agent-workspaces', kind: 'membership' }

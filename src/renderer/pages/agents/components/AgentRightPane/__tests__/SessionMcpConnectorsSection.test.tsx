@@ -6,11 +6,14 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
+import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { ipcApi } from '@renderer/ipc'
+import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 import type { McpTaskDetail, McpTaskSummary } from '@shared/types/mcpTasks'
 
 import { AgentSessionDetailsSections } from '../AgentSessionDetailsSections'
+import { getAutomationsIndicator } from '../SessionAutomationsSection'
 import { SessionMcpActivityProvider, useOptionalSessionMcpActivity } from '../SessionMcpConnectorsSection'
 
 vi.unmock('@cherrystudio/ui')
@@ -79,16 +82,30 @@ function makeWatch(overrides: Partial<McpEventSubscriptionSummary> = {}): McpEve
   }
 }
 
-function Harness() {
+function Harness({
+  scheduledTasks = [],
+  onOpenScheduledTask
+}: {
+  scheduledTasks?: readonly TaskConversation[]
+  onOpenScheduledTask?: (taskId: string) => void
+}) {
   const mcp = useOptionalSessionMcpActivity()
+  const automationsIndicator = getAutomationsIndicator(scheduledTasks, mcp?.watches ?? [])
+  const indicator =
+    automationsIndicator === 'warning' || mcp?.indicator === 'warning'
+      ? 'warning'
+      : (automationsIndicator ?? mcp?.indicator ?? null)
   return (
     <>
-      {mcp?.indicator && <span data-testid="indicator">{mcp.indicator}</span>}
+      {indicator && <span data-testid="indicator">{indicator}</span>}
       <AgentSessionDetailsSections
         mcpConnectors={mcp?.connectors}
         mcpSummary={mcp?.summaryText}
         mcpHasActiveActivity={mcp?.hasActiveActivity}
         mcpBusyId={mcp?.busyId}
+        scheduledTasks={scheduledTasks}
+        onOpenScheduledTask={onOpenScheduledTask}
+        mcpWatches={mcp?.watches}
         onRespondMcpTask={(id) => void mcp?.openRespondTask(id)}
         onCancelMcpTask={(id) => void mcp?.cancelTask(id)}
         onDismissMcpTask={mcp?.dismissSettledTask}
@@ -270,6 +287,69 @@ describe('SessionMcpConnectorsSection', () => {
         },
         questionDigest: 'choice-digest'
       })
+    } finally {
+      if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
+    }
+  })
+
+  it('groups bound scheduled tasks and MCP event watches together under Automations', async () => {
+    const user = userEvent.setup()
+    const defaultQueryImpl = mockUseQuery.getMockImplementation()
+    const onOpenScheduledTask = vi.fn()
+    const missedTask: ScheduledTaskEntity = {
+      id: 'sched-1',
+      agentId: 'agent-1',
+      name: 'Morning digest',
+      prompt: 'Summarize',
+      trigger: { kind: 'cron', expr: '0 9 * * *' },
+      timeoutMinutes: 10,
+      workspace: { type: 'system' },
+      reuseSession: true,
+      reuseSessionId: 'sess-1',
+      nextRun: null,
+      enabled: false,
+      status: 'missed',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z'
+    }
+
+    try {
+      mockUseQuery.mockImplementation((path: any) => {
+        if (path === '/mcp-tasks') {
+          return {
+            data: [],
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(),
+            mutate: vi.fn()
+          }
+        }
+        if (path === '/mcp-event-subscriptions') {
+          return {
+            data: [makeWatch()],
+            isLoading: false,
+            isRefreshing: false,
+            error: undefined,
+            refetch: vi.fn(),
+            mutate: vi.fn()
+          }
+        }
+        return defaultQueryImpl ? defaultQueryImpl(path) : ({ data: undefined, isLoading: false } as any)
+      })
+
+      render(
+        <SessionMcpActivityProvider sessionId="sess-1" agentId="agent-1">
+          <Harness scheduledTasks={[{ task: missedTask }]} onOpenScheduledTask={onOpenScheduledTask} />
+        </SessionMcpActivityProvider>
+      )
+
+      expect(await screen.findByText('Morning digest')).toBeVisible()
+      expect(screen.getByText('custom-event')).toBeVisible()
+      expect(screen.getByTestId('indicator')).toHaveTextContent('warning')
+
+      await user.click(screen.getByRole('button', { name: /Manage|管理/i }))
+      expect(onOpenScheduledTask).toHaveBeenCalledWith('sched-1')
     } finally {
       if (defaultQueryImpl) mockUseQuery.mockImplementation(defaultQueryImpl)
     }
