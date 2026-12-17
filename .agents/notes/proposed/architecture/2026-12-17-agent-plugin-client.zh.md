@@ -36,7 +36,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 | 目标目录 | 操作与边界 |
 |---|---|
-| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用 渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
+| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用。渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
 | `api/workspace` | `workspace.list`、`workspace.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
 | `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
 | `ui/agent` | React 绑定、会话组件与工作台扩展点。通过宿主适配器获取客户端 |
