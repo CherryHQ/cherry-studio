@@ -47,7 +47,6 @@ import { useTopicAwaitingApproval, useTopicStreamStatus } from '@renderer/hooks/
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import { type Topic, TopicType } from '@renderer/types/topic'
 import { removeFileExtension, removeSpecialCharactersForFileName } from '@renderer/utils/file'
 import { buildFilePartsForAttachments, withComposerFilePartMeta } from '@renderer/utils/file/buildFileParts'
@@ -71,7 +70,7 @@ import {
 import type { Provider } from '@shared/data/types/provider'
 import { getKnowledgeBaseIdsFromParts, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { imageExts } from '@shared/utils/file'
+import { imageExts, videoExts } from '@shared/utils/file'
 import { isGPT5SeriesReasoningModel, isVisionModel } from '@shared/utils/model'
 
 import { CherryCloudQuotaNotice } from '../CherryCloudQuotaNotice'
@@ -641,14 +640,11 @@ const ChatComposerInner = ({
   }, [selectedAssistantId])
 
   const handleModelSelect = useCallback(
-    (nextModel: Model | undefined, explicitReasoningEffort?: ThinkingOption) => {
+    (nextModel: Model | undefined) => {
       if (!nextModel) return
       if (!assistant) return
 
-      const nextReasoningEffort =
-        explicitReasoningEffort !== undefined
-          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : resolveReasoningEffortForModel(nextModel, reasoningEffort)
+      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort)
       const version = ++reasoningMutationVersionRef.current
       setReasoningOverride({
         assistantId: assistant.id,
@@ -661,7 +657,7 @@ const ChatComposerInner = ({
       const extraSettings: {
         reasoning_effort?: ReasoningEffortOption
       } = {}
-      if (explicitReasoningEffort !== undefined || reasoningOverride?.assistantId === assistant.id) {
+      if (reasoningOverride?.assistantId === assistant.id) {
         extraSettings.reasoning_effort = nextReasoningEffort
       }
       const update = setModel(nextModel, extraSettings)
@@ -782,9 +778,9 @@ const ChatComposerInner = ({
     })
   }, [actionsRef, draftCacheScopeKey, exitInputHistoryPreview, filesRef, knowledgeBaseIdsRef])
   const handleMentionedModelsSelect = useCallback(
-    (nextModels: Model[], options?: { reasoningEffort?: ThinkingOption }) => {
+    (nextModels: Model[]) => {
       exitInputHistoryPreviewForModelChange()
-      selectMentionedModels(nextModels, options)
+      selectMentionedModels(nextModels)
     },
     [exitInputHistoryPreviewForModelChange, selectMentionedModels]
   )
@@ -801,11 +797,12 @@ const ChatComposerInner = ({
 
   const selectedModelForMissingAssistantDefault =
     assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined
-  const lockedMentionedModels =
-    editingMessageForCurrentTopic?.lockedMentionedModels &&
-    editingMessageForCurrentTopic.lockedMentionedModels.length > 1
-      ? editingMessageForCurrentTopic.lockedMentionedModels
-      : EMPTY_MODELS
+  const originalModels = editingMessageForCurrentTopic?.lockedMentionedModels ?? EMPTY_MODELS
+  const lockedMentionedModels = originalModels.length > 1 ? originalModels : EMPTY_MODELS
+  // forkAndResend also preserves a single original model on assistant-free topics.
+  // The message snapshot has no capabilities, so resolve it before checking attachments.
+  const inheritedModel = !assistantId && originalModels.length === 1 ? originalModels[0] : undefined
+  const { model: resolvedInheritedModel } = useModelById(inheritedModel?.id)
   const shouldLoadProviders =
     !resolvedProviders &&
     Boolean(
@@ -889,44 +886,6 @@ const ChatComposerInner = ({
     },
     [assistant?.settings.enableWebSearch, effectiveSubmittedModel, selectedAssistantId, t, updateAssistantSettings]
   )
-  const handleModelReasoningSelect = useCallback(
-    (nextModel: Model, nextEffort: ThinkingOption) => {
-      if (
-        nextEffort === 'minimal' &&
-        isOpenAIWebSearchModel(nextModel) &&
-        isGPT5SeriesReasoningModel(nextModel) &&
-        assistant?.settings.enableWebSearch
-      ) {
-        toast.warning(t('chat.web_search.warning.openai'))
-        return
-      }
-      if (
-        nextModel.id === effectiveSubmittedModel?.id &&
-        (!useMentionedModelSelector || mentionedModelSelectorValue.length === 1)
-      ) {
-        handleReasoningEffortChange(nextEffort)
-        return
-      }
-      if (useMentionedModelSelector) {
-        exitInputHistoryPreviewForModelChange()
-        selectMentionedModels([nextModel], { reasoningEffort: nextEffort })
-        return
-      }
-      void handleModelSelect(nextModel, nextEffort)
-    },
-    [
-      assistant?.settings.enableWebSearch,
-      effectiveSubmittedModel?.id,
-      exitInputHistoryPreviewForModelChange,
-      handleModelSelect,
-      handleReasoningEffortChange,
-      mentionedModelSelectorValue.length,
-      selectMentionedModels,
-      t,
-      useMentionedModelSelector
-    ]
-  )
-
   const handleReasoningSummaryChange = useCallback(
     (summary: ReasoningSummary) => {
       void updateAssistantSettings({ reasoning_summary: summary }).catch((error) => {
@@ -1026,8 +985,8 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
-    models: effectiveSubmittedModels,
-    fallbackModel: runtimeModel
+    models: inheritedModel ? EMPTY_MODELS : effectiveSubmittedModels,
+    fallbackModel: resolvedInheritedModel ?? inheritedModel ?? runtimeModel
   })
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the
@@ -1568,6 +1527,17 @@ const ChatComposerInner = ({
     enabled: isActiveTab && Boolean(chatWrite) && !clearContextDisabled
   })
 
+  const validateAttachments = useCallback(
+    (attachments?: readonly { ext: string; size: number }[]) => {
+      const rejected = attachments?.find((file) => !acceptsFile(file))
+      if (!rejected) return true
+      const video = videoExts.includes(rejected.ext.toLowerCase())
+      toast.error(t(video ? 'chat.input.file_not_supported' : 'chat.input.unsupported_audio_file'))
+      return false
+    },
+    [acceptsFile, t]
+  )
+
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
       const payload = buildComposerQueuedPayload(draft, {
@@ -1596,10 +1566,7 @@ const ChatComposerInner = ({
         })
       })
       if (!payload) return null
-      if (payload.attachments?.some((file) => !acceptsFile(file))) {
-        toast.error(t('chat.input.unsupported_audio_file'))
-        return null
-      }
+      if (!validateAttachments(payload.attachments)) return null
 
       const tokenIds = getComposerTokenIds(draft.tokens)
       const knowledgeBaseIds = selectedKnowledgeBasesInScope
@@ -1611,8 +1578,7 @@ const ChatComposerInner = ({
       }
     },
     [
-      acceptsFile,
-      t,
+      validateAttachments,
       assistantId,
       chatTarget,
       fastMode,
@@ -1793,10 +1759,7 @@ const ChatComposerInner = ({
       const originalFilePartsByTokenId = editingOriginalFilePartsByTokenIdRef.current
 
       const newFiles = payloadFiles.filter((file) => !originalFilePartsByTokenId.has(chatComposerTokenId.file(file)))
-      if (newFiles.some((file) => !acceptsFile(file))) {
-        toast.error(t('chat.input.unsupported_audio_file'))
-        return null
-      }
+      if (!validateAttachments(newFiles)) return null
       const [textPart] = createComposerUserMessageParts(normalizedDraft)
       const newFileParts = await buildFilePartsForAttachments(newFiles)
       const rebuiltFileParts = new Map<string, CherryMessagePart>()
@@ -1822,7 +1785,7 @@ const ChatComposerInner = ({
         .map((base) => base.id)
       return { draft: normalizedDraft, parts: withKnowledgeScopePart(messageParts, knowledgeBaseIds) }
     },
-    [files, selectedKnowledgeBasesInScope, acceptsFile, t]
+    [files, selectedKnowledgeBasesInScope, validateAttachments]
   )
 
   /** `resend` = fork the user message and regenerate; otherwise save the edit in place. */
@@ -2085,17 +2048,6 @@ const ChatComposerInner = ({
     ]
   )
 
-  const modelReasoningConfig = useMemo(
-    () =>
-      selectedAssistantId
-        ? {
-            value: reasoningEffort,
-            onSelect: handleModelReasoningSelect
-          }
-        : undefined,
-    [handleModelReasoningSelect, reasoningEffort, selectedAssistantId]
-  )
-
   const speedControlConfig = useMemo(
     () =>
       speedControlModel
@@ -2139,7 +2091,6 @@ const ChatComposerInner = ({
           side="top"
           align="end"
           compact
-          reasoning={modelReasoningConfig}
           speedControl={speedControlConfig}
           onModelSelect={handleModelSelect}
           onMentionedModelsSelect={handleMentionedModelsSelect}
@@ -2160,7 +2111,6 @@ const ChatComposerInner = ({
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,
       mentionedModels,
-      modelReasoningConfig,
       providers,
       runtimeModel,
       runtimeModelPending,

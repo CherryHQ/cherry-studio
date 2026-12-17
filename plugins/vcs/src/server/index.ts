@@ -16,6 +16,7 @@ export const VCS_PLUGIN_ID = 'builtin.vcs'
 
 export const vcsServerPlugin = defineServerPlugin({
   id: VCS_PLUGIN_ID,
+  hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx) {
     const getSettings = () => readVcsSettings(ctx.storage)
     const git = createGit(ctx.system, process.platform, {
@@ -24,7 +25,7 @@ export const vcsServerPlugin = defineServerPlugin({
     const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp') })
     ctx.registerProvider(vcsProviderToken, provider)
     const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
-    const defaultWorktreesRoot = ctx.paths.home ? path.join(ctx.paths.home, 'worktrees') : legacyWorktreesRoot
+    const defaultWorktreesRoot = ctx.paths.userAssets
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,
       createWorktreeProvisioner({

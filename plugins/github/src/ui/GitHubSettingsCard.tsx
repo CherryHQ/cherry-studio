@@ -2,14 +2,14 @@ import { CheckCircle2, RefreshCw, Terminal, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { Badge, Button } from '@cherrystudio/ui'
 
 import type { GhAuthStatus, GitHubRpcContract } from '../server/rpcContract'
 
 export function GitHubSettingsCard() {
   const { t } = usePluginTranslation()
-  const { openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const [loading, setLoading] = useState(true)
   const [pluginDisabled, setPluginDisabled] = useState(false)
@@ -66,7 +66,10 @@ export function GitHubSettingsCard() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => openExternalUrl('https://cli.github.com/')}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void windowApi?.openExternalUrl('https://cli.github.com/').catch(() => {})}>
             {t('setup.open_docs')}
           </Button>
           <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>

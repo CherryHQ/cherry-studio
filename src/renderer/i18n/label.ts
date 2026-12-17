@@ -23,6 +23,7 @@ const providerKeyMap = {
   '302ai': 'provider.302ai',
   aihubmix: 'provider.aihubmix',
   alayanew: 'provider.alayanew',
+  'amd-tokenlab': 'provider.amd-tokenlab',
   anthropic: 'provider.anthropic',
   aniron: 'provider.aniron',
   'aws-bedrock': 'provider.aws-bedrock',

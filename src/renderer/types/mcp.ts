@@ -68,6 +68,7 @@ export const McpServerConfigSchema = z
      * 可选。
      */
     command: z.string().optional().describe("The command to execute (e.g., 'uvx', 'npx')"),
+    cwd: z.string().optional().describe('Working directory for the server process'),
     /**
      * registry URL
      * 可选。用于指定服务器的 registry 地址。

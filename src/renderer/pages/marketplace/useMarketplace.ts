@@ -10,6 +10,7 @@ import { useInstalledSkills, useInvalidateSkills, useReconcileSkillsOnOpen } fro
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
+import { pluginErrorCodes } from '@shared/ipc/errors/plugin'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { MarketplaceInstallResult, MarketplaceSkill, MarketplaceSkillDetail } from '@shared/types/skillMarketplace'
 import {
@@ -91,6 +92,7 @@ export async function loadMarketplaceSkills(): Promise<MarketplaceSkill[]> {
 }
 
 export interface MarketplaceUninstallPlan {
+  readonly cleanupOnly?: true
   readonly fingerprint: string
   readonly pluginIds: readonly string[]
   readonly resolvedPlugins: readonly PluginCatalogItem[]
@@ -410,12 +412,16 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
           return false
         }
         const failed: MarketplaceInstallResult['failed'] = []
+        const pendingCleanup: string[] = []
         const pluginById = new Map(plan.resolvedPlugins.map((plugin) => [plugin.id, plugin]))
         for (const pluginId of plan.pluginIds) {
           const pluginName = pluginById.get(pluginId)?.display?.displayName || pluginId
           try {
-            await ipcApi.request('plugin.uninstall', { pluginId })
+            await ipcApi.request('plugin.uninstall', plan.cleanupOnly ? { pluginId, cleanupOnly: true } : { pluginId })
           } catch (error) {
+            if (error instanceof Error && 'code' in error && error.code === pluginErrorCodes.CLEANUP_PENDING) {
+              pendingCleanup.push(pluginId)
+            }
             failed.push({
               path: pluginId,
               name: pluginName,
@@ -444,6 +450,17 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
           toast.error(t('common.delete_failed'))
         } else {
           toast.success(t('common.success'))
+        }
+        if (pendingCleanup.length) {
+          const remaining = (plugin: PluginCatalogItem) => pendingCleanup.includes(plugin.id)
+          return {
+            ...plan,
+            cleanupOnly: true,
+            pluginIds: pendingCleanup,
+            standaloneSkills: [],
+            resolvedPlugins: plan.resolvedPlugins.filter(remaining),
+            truePlugins: plan.truePlugins.filter(remaining)
+          } satisfies MarketplaceUninstallPlan
         }
         return failed.length === 0
       } catch (error) {

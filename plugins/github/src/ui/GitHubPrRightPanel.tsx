@@ -20,7 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { useAgent, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Badge,
@@ -125,7 +125,24 @@ export function GitHubPrRightPanel({
 }) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const { notify, openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
+  const agentApi = useAgent()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
+  const openExternalUrl = useCallback(
+    (url: string) => {
+      void windowApi?.openExternalUrl(url).catch(() => {})
+    },
+    [windowApi]
+  )
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
@@ -135,6 +152,17 @@ export function GitHubPrRightPanel({
   const [detail, setDetail] = useState<PullRequestDetail | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
+  const mountedRef = useRef(true)
+  const activeRef = useRef(active)
+  const latestSessionIdRef = useRef(scope.sessionId)
+  activeRef.current = active
+  latestSessionIdRef.current = scope.sessionId
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const loadSeqRef = useRef(0)
   const detailTargetRef = useRef<string | null>(null)
   const createDraftTouchedRef = useRef(false)
@@ -455,8 +483,33 @@ export function GitHubPrRightPanel({
     }
   }
 
+  const submitAgentPrompt = async (prompt: string, targetSessionId = scope.sessionId) => {
+    if (!mountedRef.current || !activeRef.current || latestSessionIdRef.current !== targetSessionId) return
+    if (!agentApi) {
+      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
+      return
+    }
+    try {
+      const sent = await agentApi.turns.submit(targetSessionId, prompt)
+      if (!mountedRef.current) return
+      if (!sent) {
+        notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
+        return
+      }
+      notify({ level: 'info', title: t('toast.sent_to_agent') })
+    } catch (err) {
+      if (!mountedRef.current) return
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
+
   const handleAutofixCheck = async (check: PullRequestCheck) => {
     if (!detail) return
+    const targetSessionId = scope.sessionId
     const cachedLog = expandedLogs[check.id]
     let logExcerpt = cachedLog?.log
     let logScope = cachedLog?.scope
@@ -474,6 +527,7 @@ export function GitHubPrRightPanel({
         // Proceed without log excerpt if log fetch fails.
       }
     }
+    if (!mountedRef.current || !activeRef.current || latestSessionIdRef.current !== targetSessionId) return
     const prompt = buildAutofixPrompt({
       prNumber: detail.number,
       prTitle: detail.title,
@@ -481,12 +535,7 @@ export function GitHubPrRightPanel({
       logExcerpt,
       logScope
     })
-    const sent = await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
-    if (sent === false) {
-      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
-      return
-    }
-    notify({ level: 'info', title: t('toast.sent_to_agent') })
+    await submitAgentPrompt(prompt, targetSessionId)
   }
 
   const handleReplyThread = async (threadId: string) => {
@@ -554,12 +603,7 @@ export function GitHubPrRightPanel({
       prTitle: detail.title,
       thread
     })
-    const sent = await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
-    if (sent === false) {
-      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
-      return
-    }
-    notify({ level: 'info', title: t('toast.sent_to_agent') })
+    await submitAgentPrompt(prompt)
   }
 
   const visibleThreads = useMemo(() => {

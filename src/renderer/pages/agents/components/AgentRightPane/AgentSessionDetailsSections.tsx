@@ -9,8 +9,10 @@ import {
   Loader2,
   Monitor,
   Package,
+  Plug,
   Terminal,
-  Workflow
+  Workflow,
+  Zap
 } from 'lucide-react'
 import { createContext, Fragment, type ReactNode, use, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -24,6 +26,7 @@ import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { AgentSessionDetailsSlots } from '@renderer/components/plugins/AgentSessionDetailsSlots'
 import { technical, StreamText } from '@renderer/components/StreamText'
 import { usePreference } from '@renderer/data/hooks/usePreference'
+import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
@@ -31,6 +34,7 @@ import type { AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspace
 import type { AgentDetailsSectionConfig } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { ComputerUseControl } from '@shared/ipc/schemas/computerUse'
+import type { McpEventSubscriptionSummary } from '@shared/types/mcpEvents'
 
 import { AgentDetailsCustomize } from './AgentDetailsCustomize'
 import type {
@@ -39,6 +43,8 @@ import type {
   AgentStatusTask,
   AgentToolFlowOpenInput
 } from './agentRightPaneProjection'
+import { getAutomationsSummary, hasActiveAutomations, SessionAutomationsList } from './SessionAutomationsSection'
+import { type SessionMcpConnectorGroup, SessionMcpConnectorsList } from './SessionMcpConnectorsSection'
 
 const logger = loggerService.withContext('AgentSessionDetails')
 
@@ -287,12 +293,38 @@ export function AgentSessionDetailsSections({
   contextUsage,
   desktopControls = [],
   pendingDesktopControls,
-  stopDesktopControl
+  stopDesktopControl,
+  mcpConnectors,
+  mcpSummary,
+  mcpHasActiveActivity = false,
+  mcpBusyId,
+  scheduledTasks = [],
+  onOpenScheduledTask,
+  mcpWatches = [],
+  onRespondMcpTask,
+  onCancelMcpTask,
+  onDismissMcpTask,
+  onPauseMcpWatch,
+  onResumeMcpWatch,
+  onDeleteMcpWatch
 }: {
   contextUsage?: ReactNode
   desktopControls?: ComputerUseControl[]
   pendingDesktopControls?: ReadonlySet<string>
   stopDesktopControl?: (control: ComputerUseControl) => Promise<void>
+  mcpConnectors?: SessionMcpConnectorGroup[]
+  mcpSummary?: string
+  mcpHasActiveActivity?: boolean
+  mcpBusyId?: string | null
+  scheduledTasks?: readonly TaskConversation[]
+  onOpenScheduledTask?: (taskId: string) => void
+  mcpWatches?: readonly McpEventSubscriptionSummary[]
+  onRespondMcpTask?: (taskId: string) => void
+  onCancelMcpTask?: (taskId: string) => void
+  onDismissMcpTask?: (taskId: string) => void
+  onPauseMcpWatch?: (subscriptionId: string) => void
+  onResumeMcpWatch?: (subscriptionId: string) => void
+  onDeleteMcpWatch?: (subscriptionId: string) => void
   status: AgentRightPaneStatus
   sessionId?: string
   workspacePath?: string
@@ -314,6 +346,23 @@ export function AgentSessionDetailsSections({
   const workspaceLabel =
     workspaceType === 'system' ? t('agent.session.workspace_selector.no_project') : workspaceName || workspacePath
   const [preferences, persistSections] = usePreference('agent.details.sections')
+  const automationsActive = hasActiveAutomations(scheduledTasks, mcpWatches)
+  const [openSections, setOpenSections] = useState<string[]>(() => {
+    const initial: string[] = []
+    if (mcpHasActiveActivity) initial.push('mcp_servers')
+    if (automationsActive) initial.push('automations')
+    return initial
+  })
+  const [autoOpenedMcp, setAutoOpenedMcp] = useState(mcpHasActiveActivity)
+  if (mcpHasActiveActivity && !autoOpenedMcp) {
+    setAutoOpenedMcp(true)
+    setOpenSections((prev) => (prev.includes('mcp_servers') ? prev : [...prev, 'mcp_servers']))
+  }
+  const [autoOpenedAutomations, setAutoOpenedAutomations] = useState(automationsActive)
+  if (automationsActive && !autoOpenedAutomations) {
+    setAutoOpenedAutomations(true)
+    setOpenSections((prev) => (prev.includes('automations') ? prev : [...prev, 'automations']))
+  }
   const defaults = getDefaultValue('agent.details.sections')
   const knownIds = new Set(defaults.map(({ id }) => id))
   const seen = new Set<string>()
@@ -328,6 +377,8 @@ export function AgentSessionDetailsSections({
   const labels: Record<string, { label: string; icon: ReactNode }> = {
     workspace: { label: t('code.adv.permission_modes.workspace'), icon: <FolderOpen className="size-4" /> },
     desktop_control: { label: t('agent.right_pane.info.desktop_control.title'), icon: <Monitor className="size-4" /> },
+    mcp_servers: { label: t('agent.right_pane.info.mcp_servers'), icon: <Plug className="size-4" /> },
+    automations: { label: t('agent.right_pane.info.automations'), icon: <Zap className="size-4" /> },
     plan: { label: t('agent.right_pane.info.plan'), icon: <ListChecks className="size-4" /> },
     subagents: { label: t('agent.right_pane.info.subagents'), icon: <Bot className="size-4" /> },
     workflows: { label: t('agent.right_pane.info.workflows'), icon: <Workflow className="size-4" /> },
@@ -413,6 +464,40 @@ export function AgentSessionDetailsSections({
           })}
       </DetailsSection>
     ) : null,
+    mcp_servers:
+      mcpConnectors && mcpConnectors.length > 0 ? (
+        <DetailsSection
+          id="mcp_servers"
+          title={t('agent.right_pane.info.mcp_servers')}
+          icon={<Plug className="size-4" />}
+          summary={mcpSummary ?? String(mcpConnectors.length)}>
+          <SessionMcpConnectorsList
+            connectors={mcpConnectors}
+            busyId={mcpBusyId}
+            onRespondTask={onRespondMcpTask}
+            onCancelTask={onCancelMcpTask}
+            onDismissTask={onDismissMcpTask}
+          />
+        </DetailsSection>
+      ) : null,
+    automations:
+      scheduledTasks.length > 0 || mcpWatches.length > 0 ? (
+        <DetailsSection
+          id="automations"
+          title={t('agent.right_pane.info.automations')}
+          icon={<Zap className="size-4" />}
+          summary={getAutomationsSummary(scheduledTasks, mcpWatches, t)}>
+          <SessionAutomationsList
+            scheduledTasks={scheduledTasks}
+            watches={mcpWatches}
+            busyId={mcpBusyId}
+            onOpenTask={onOpenScheduledTask}
+            onPauseWatch={onPauseMcpWatch}
+            onResumeWatch={onResumeMcpWatch}
+            onDeleteWatch={onDeleteMcpWatch}
+          />
+        </DetailsSection>
+      ) : null,
     plan: status.tasks.length > 0 && (
       <DetailsSection
         id="plan"
@@ -517,7 +602,7 @@ export function AgentSessionDetailsSections({
           }
         />
       </div>
-      <Accordion type="multiple">
+      <Accordion type="multiple" value={openSections} onValueChange={setOpenSections}>
         {sections
           .filter(({ visible }) => visible)
           .map(({ id }) => (

@@ -17,7 +17,11 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
-import { AgentSessionForkOperations, readHistoryActions } from '@main/ai/agentSession/fork'
+import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  externalizePersistedAgentSessionToolMedia,
+  hasInlineToolOutputMedia
+} from '@main/ai/contextBuild/toolMediaStore'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -124,6 +128,7 @@ import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
+import { notifyAgentTurnBefore, notifyAgentTurnAfter } from '../agents/prompt/pluginTurnHooks'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import {
   beginProviderExchangeAttempt,
@@ -262,6 +267,7 @@ export interface BeginAgentSessionTurnInput {
   userMessage?: AgentSessionMessageEntity
   headless?: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -299,6 +305,7 @@ export interface AgentSessionRuntimeSnapshot {
 
 export interface AgentSessionInteractionState {
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   currentTurn: 'none' | 'interactive' | 'headless'
   userResponse: 'unavailable' | 'stream' | 'message'
 }
@@ -335,6 +342,7 @@ type AgentSessionRun = {
   origin?: AutonomousTurnOrigin
   headless?: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   trustedNotifyChannels?: readonly NotifyChannel[]
   /** A background run continued this reply after its input ended; Stop then ends that run, not the input. */
@@ -352,6 +360,7 @@ type QueuedAgentSessionInput = {
   /** The follow-up must open a responder-less/headless turn. */
   headless?: boolean
   autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
   permissionModeOverride?: AgentPermissionMode
   /** Undefined resolves the linked source channel; [] intentionally grants no notification recipients. */
   trustedNotifyChannels?: readonly NotifyChannel[]
@@ -498,6 +507,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
   'LocalAgentMcpBridgeService',
   'TerminalService',
   'AgentWorkspaceStorageService',
+  'PluginRegistryService',
   'RuntimeActivityService'
 ])
 export class AgentSessionRuntimeService extends BaseService {
@@ -581,13 +591,18 @@ export class AgentSessionRuntimeService extends BaseService {
     return editing.finally(() => this.syncRuntimeActivity())
   }
 
-  forkSession(sourceSessionId: string, messageId: string): Promise<string> {
+  /** Fork a reply into a new conversation, or, for a task run, into the run's background session. */
+  forkSession(sourceSessionId: string, messageId: string, ...args: SessionForkArgs): Promise<string> {
     if (this.failedClosures.has(sourceSessionId)) throw new AgentSessionEditError('close_failed')
     this.assertSessionWritable(sourceSessionId)
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.reject(new Error('Session writes are paused'))
-    const forking = this.forks.fork(sourceSessionId, messageId)
+    const forking = this.forks.fork(sourceSessionId, messageId, ...args)
     this.syncRuntimeActivity()
     return forking.finally(() => this.syncRuntimeActivity())
+  }
+
+  cancelSessionFork(operationId: string): boolean {
+    return this.forks.cancelOperation(operationId)
   }
 
   cancelSessionForks(sourceSessionId: string): Promise<void> {
@@ -602,6 +617,8 @@ export class AgentSessionRuntimeService extends BaseService {
   public readonly onApprovalRequested: Event<ApprovalRequestedEvent> = this._onApprovalRequested.event
   private readonly _onTurnTerminal = new Emitter<AgentSessionTurnTerminalEvent>()
   readonly onTurnTerminal: Event<AgentSessionTurnTerminalEvent> = this._onTurnTerminal.event
+  private readonly _onInteractiveTurnStarted = new Emitter<{ sessionId: string }>()
+  readonly onInteractiveTurnStarted: Event<{ sessionId: string }> = this._onInteractiveTurnStarted.event
   private readonly _onRuntimeIdle = new Emitter<{ sessionId: string }>()
   readonly onRuntimeIdle: Event<{ sessionId: string }> = this._onRuntimeIdle.event
   private runtimeActivity?: Disposable
@@ -674,7 +691,7 @@ export class AgentSessionRuntimeService extends BaseService {
   recoverPendingReplies(scope?: { sessionId: string; runId: string; deliveryInputId?: string }): Promise<void> {
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.resolve()
     const work = recoverDurableReplies(
-      (event) => this._onTurnTerminal.fire(event),
+      (event) => this.emitTurnTerminal(event),
       (sessionId, runId) =>
         !this.isShuttingDown &&
         !this.isWriteQuiesced &&
@@ -696,6 +713,13 @@ export class AgentSessionRuntimeService extends BaseService {
     // any agent session runs) instead of relying on an import-time side effect.
     registerRuntimeDrivers()
     this.blockedRecovery = await relocateSystemWorkspaces()
+    this.registerDisposable(
+      application.get('PluginRegistryService').onDidActivate((pluginId) => {
+        void this.forks
+          .recoverForPlugin(pluginId)
+          .catch((error) => logger.warn('Fork recovery after plugin activation failed', { pluginId, error }))
+      })
+    )
     await this.forks.recover()
 
     // Pi execution dies with Main; terminalize its product placeholders while retaining native history.
@@ -1150,11 +1174,20 @@ export class AgentSessionRuntimeService extends BaseService {
       fastMode: input.fastMode === true,
       headless: input.headless === true,
       ...(input.headless === true && input.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
+      ...(input.headless === true && input.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: input.permissionModeOverride,
       trustedNotifyChannels: input.trustedNotifyChannels
     })
     const { turnId } = turn
     agentSessionMessageService.linkReply(input.sessionId, turn.taskIds, input.assistantMessageId)
+    void notifyAgentTurnBefore({
+      sessionId: input.sessionId,
+      workspacePath: this.resolveSessionWorkspacePathSafe(input.sessionId),
+      assistantMessageId: input.assistantMessageId
+    })
+    if (input.headless !== true) {
+      this._onInteractiveTurnStarted.fire({ sessionId: input.sessionId })
+    }
 
     // Prewarming can replace the entry while prepareBranch awaits closure, so recheck before reuse.
     if (
@@ -1543,7 +1576,7 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     if (this.isShuttingDown || this.isWriteQuiesced) return
-    const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
+    const session = agentSessionService.getConversationById(sessionId)
     const config = this.localConfigForSession(sessionId, session.agentId)
     if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
 
@@ -1810,6 +1843,7 @@ export class AgentSessionRuntimeService extends BaseService {
     opts: {
       headless?: boolean
       autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
       permissionModeOverride?: AgentPermissionMode
       trustedNotifyChannels?: readonly NotifyChannel[]
       messageSnapshot?: MessageSnapshot
@@ -1866,6 +1900,7 @@ export class AgentSessionRuntimeService extends BaseService {
       steer: !opts.followUp,
       ...(headless ? { headless } : {}),
       ...(headless && opts.autoApproveHeadlessTools === true ? { autoApproveHeadlessTools: true } : {}),
+      ...(headless && opts.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       ...(opts.permissionModeOverride ? { permissionModeOverride: opts.permissionModeOverride } : {}),
       ...(trustedNotifyChannels !== undefined ? { trustedNotifyChannels } : {}),
       ...(messageSnapshot ? { messageSnapshot } : {})
@@ -1952,7 +1987,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const stopped = entry.stopping?.input
     // Stop may still replace this reply's status, and deliveries finalize on the first terminal.
     if (stopped?.replyId === terminal.assistantMessageId) stopped.terminal = terminal
-    else this._onTurnTerminal.fire(terminal)
+    else this.emitTurnTerminal(terminal)
     this.refreshIdleTimer(entry)
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
   }
@@ -2022,7 +2057,7 @@ export class AgentSessionRuntimeService extends BaseService {
       .finally(() => {
         clearTimeout(timer)
         if (entry.stopping === stopping) delete entry.stopping
-        if (stopping.input?.terminal) this._onTurnTerminal.fire(stopping.input.terminal)
+        if (stopping.input?.terminal) this.emitTurnTerminal(stopping.input.terminal)
       })
     return stopping.settled
   }
@@ -2630,6 +2665,7 @@ export class AgentSessionRuntimeService extends BaseService {
     this.presentedApprovals.clear()
     this.autoSettledBeforePresentation.clear()
     this._onTurnTerminal.dispose()
+    this._onInteractiveTurnStarted.dispose()
     this._onRuntimeIdle.dispose()
   }
 
@@ -4699,8 +4735,18 @@ export class AgentSessionRuntimeService extends BaseService {
         : projection.completions('partId' in changed ? (projection.replyEntries(turn.runId) ?? []) : changed)
     if (!completed.parts.size) return
     try {
-      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed))
+      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)) {
         projection.committed(turn.runId, completed.parts)
+        if (hasInlineToolOutputMedia(completed.parts.values())) {
+          void externalizePersistedAgentSessionToolMedia(entry.sessionId, turn.runId).catch((error) => {
+            logger.warn('Failed to externalize completed agent reply tool media', {
+              sessionId: entry.sessionId,
+              messageId: turn.runId,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          })
+        }
+      }
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
       logger.warn('Failed to save completed agent reply parts', {
@@ -4853,7 +4899,29 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }).persistAssistant({ finalMessage: projection.prepare(message, status), status })
     finishProviderExchangeAttempt(traceAttempt, status === 'error')
-    this._onTurnTerminal.fire({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
+    this.emitTurnTerminal({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
+  }
+
+  private resolveSessionWorkspacePathSafe(sessionId: string): string | undefined {
+    try {
+      const session = agentSessionService.getById(sessionId)
+      if (!session?.workspace && !session?.environment) return undefined
+      return getSessionWorkingDirectory(session) || undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private emitTurnTerminal(event: AgentSessionTurnTerminalEvent): void {
+    this._onTurnTerminal.fire(event)
+    if (event.boundary !== 'turn') return
+    const status = event.status === 'success' ? 'completed' : event.status === 'paused' ? 'stopped' : 'failed'
+    void notifyAgentTurnAfter({
+      sessionId: event.sessionId,
+      workspacePath: this.resolveSessionWorkspacePathSafe(event.sessionId),
+      assistantMessageId: event.assistantMessageId,
+      status
+    })
   }
 
   private deliverRuntimeChunk(
@@ -4995,6 +5063,7 @@ export class AgentSessionRuntimeService extends BaseService {
       ...(pending.headless === true && pending.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
         : {}),
+      ...(pending.headless === true && pending.readonlyEventTurn === true ? { readonlyEventTurn: true } : {}),
       permissionModeOverride: pending.permissionModeOverride,
       trustedNotifyChannels: pending.trustedNotifyChannels
     })
@@ -5138,7 +5207,8 @@ export class AgentSessionRuntimeService extends BaseService {
         userResponse: replyTurn.headless ? 'unavailable' : 'stream',
         ...(replyTurn.headless === true && replyTurn.autoApproveHeadlessTools === true
           ? { autoApproveHeadlessTools: true }
-          : {})
+          : {}),
+        ...(replyTurn.headless === true && replyTurn.readonlyEventTurn === true ? { readonlyEventTurn: true } : {})
       }
     }
     const unattended: AgentSessionInteractionState = {
@@ -5146,7 +5216,8 @@ export class AgentSessionRuntimeService extends BaseService {
       userResponse: 'unavailable',
       ...(currentTurn === 'headless' && turn?.autoApproveHeadlessTools === true
         ? { autoApproveHeadlessTools: true }
-        : {})
+        : {}),
+      ...(currentTurn === 'headless' && turn?.readonlyEventTurn === true ? { readonlyEventTurn: true } : {})
     }
     const backgroundResponder = getAgentSessionRuntimeOccupancy(entry.runtimeState)?.background?.responder
     if (backgroundResponder) {

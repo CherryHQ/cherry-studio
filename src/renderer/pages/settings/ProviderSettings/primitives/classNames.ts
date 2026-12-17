@@ -142,7 +142,7 @@ export const drawerClasses = {
     'h-auto w-full rounded-md border-input bg-background px-3 py-2 text-sm leading-5 text-foreground shadow-none data-[placeholder]:text-muted-foreground focus-visible:border-ring',
   selectContent: 'rounded-lg border-[0.5px] border-border bg-popover text-popover-foreground shadow-lg',
   helpText: 'text-xs leading-tight text-muted-foreground',
-  errorText: 'text-xs leading-tight text-destructive',
+  errorText: 'text-xs leading-tight text-error',
   emptyInline:
     'rounded-md border border-dashed border-border-subtle px-3 py-2 text-[13px] leading-tight text-muted-foreground',
   toggleButton:

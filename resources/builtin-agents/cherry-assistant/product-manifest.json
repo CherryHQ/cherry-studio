@@ -134,6 +134,7 @@
       "/app/marketplace/mcp/$serverId",
       "/app/marketplace/plugins/$pluginId",
       "/app/marketplace/skills/$skillId",
+      "/app/plugins/$pluginId/$pageId",
       "/settings/mcp/settings/$serverId",
       "/app/marketplace/mcp",
       "/app/marketplace/plugins",
@@ -987,8 +988,8 @@
     }
   ],
   "providers": {
-    "version": "c05bedda18ea4244",
-    "count": 70,
+    "version": "6443ee8da9436660",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -1069,6 +1070,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "amd-tokenlab",
+        "name": "AMD GPU Cloud (Global)"
       },
       {
         "id": "tokendance",
@@ -1378,7 +1383,8 @@
     "scheduleTriggerKinds": [
       "cron",
       "interval",
-      "once"
+      "once",
+      "external"
     ],
     "codeCli": {
       "route": "/app/local-agents",

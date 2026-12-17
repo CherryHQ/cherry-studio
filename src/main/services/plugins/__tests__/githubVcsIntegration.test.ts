@@ -7,14 +7,17 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import {
   type CallContext,
-  PluginRpcRouterRegistry,
+  invokePluginRpc,
+  type AnyRouter,
   type ProviderToken,
   type ServerPluginContext
 } from '@cherrystudio/plugin-sdk/server'
 
 import { getBuiltinServerPlugins } from '../registerBuiltinPlugins'
+import { createServerPluginApi } from '../serverPluginApi'
 
 interface RecordedGhCall {
   readonly args: readonly string[]
@@ -179,11 +182,12 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       Object.entries(env).filter((entry): entry is [string, string] => typeof entry[1] === 'string')
     )
     const providers = new Map<string, unknown[]>()
-    const routers = new PluginRpcRouterRegistry()
+    const routers = new Map<string, AnyRouter>()
     const noopDispose = { dispose: () => {}, [Symbol.dispose]: () => {} }
 
     const makeCtx = (pluginId: string): ServerPluginContext => ({
       pluginId,
+      api: createServerPluginApi({ pluginId, generation: 1, lifetime: new AbortController().signal }),
       version: '0.0.1',
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
       memoryCache: { get: () => undefined, set: () => {}, delete: () => {}, clear: () => {} },
@@ -211,7 +215,11 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
         has: async () => false,
         listKeys: async () => []
       },
-      paths: { cache: baseTmp, data: baseTmp, userAssets: baseTmp, home: baseTmp },
+      paths: {
+        cache: baseTmp,
+        data: baseTmp,
+        userAssets: path.join(baseTmp, pluginId === 'builtin.vcs' ? 'worktrees' : 'repos')
+      },
       system: {
         shellEnv: async () => envStrings,
         findExecutable: async (name) => {
@@ -222,7 +230,10 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       },
       events: { emit: () => {} },
       hooks: { tap: () => noopDispose },
-      registerRpcRouter: (router) => routers.register(pluginId, 1, router),
+      registerRpcRouter: (router) => {
+        routers.set(pluginId, router)
+        return noopDispose
+      },
       registerProvider: <TProvider>(token: ProviderToken<TProvider>, instance: TProvider) => {
         const list = providers.get(token.id) ?? []
         list.push(instance)
@@ -245,7 +256,9 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
           generation: 1,
           signal: new AbortController().signal
         }
-        return routers.invoke(pluginId, methodPath, input, context)
+        const router = routers.get(pluginId)
+        if (!router) throw new Error(`Missing RPC router for ${pluginId}`)
+        return invokePluginRpc(router, methodPath, input, context)
       }
     }
   }
@@ -436,5 +449,18 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
     expect(createCall).toBeDefined()
     expect(getArgValue(createCall!.args, '-R')).toBe('github.com/CherryHQ/cherry-studio')
     expect(getArgValue(createCall!.args, '--head')).toBe('contributor:topic')
+  })
+
+  it('resolves built-in plugin userAssets through registered static path keys instead of cherry.home dynamic filenames', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'gh-vcs-paths-'))
+    tempRoots.push(tmp)
+    const env = await makeGitEnv(tmp)
+    const getPathSpy = vi.spyOn(application, 'getPath')
+
+    await setupBuiltinPlugins(tmp, env)
+
+    expect(getPathSpy).toHaveBeenCalledWith('feature.plugins.user_assets.worktrees')
+    expect(getPathSpy).toHaveBeenCalledWith('feature.plugins.user_assets.repos')
+    expect(getPathSpy).not.toHaveBeenCalledWith('cherry.home', expect.anything())
   })
 })

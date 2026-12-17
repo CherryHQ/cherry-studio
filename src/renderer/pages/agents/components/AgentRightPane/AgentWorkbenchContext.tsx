@@ -16,7 +16,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace, PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -24,7 +25,7 @@ import type { ArtifactPaneFileSelection } from '@renderer/components/chat/panes/
 import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import {
   RESOURCE_PANE_TAB,
-  type RightPanelReadiness,
+  type RightPanelInstance,
   useRightPanelActions,
   useRightPanelState
 } from '@renderer/components/chat/panes/Shell'
@@ -106,14 +107,9 @@ import {
 
 export type WorkbenchActiveHint = 'launcher' | 'terminal-dock' | null
 
-export interface WorkbenchPluginCapabilityMeta {
-  readonly id: string
+export interface WorkbenchPluginCapabilityMeta extends Readonly<RightPanelInstance> {
   readonly pluginId: string
   readonly titleKey?: string
-  readonly instanceKey: string
-  readonly readiness: RightPanelReadiness
-  readonly canMaximize?: boolean
-  readonly title: ReactNode
 }
 
 function PluginIconErrorFallback() {
@@ -194,6 +190,8 @@ export type WorkbenchOpenTab =
   | {
       readonly kind: 'plugin'
       readonly key: string
+      readonly instanceKey: string
+      readonly whenHidden: RightPanelInstance['whenHidden']
       readonly id: string
       readonly pluginId: string
       readonly label: string
@@ -933,6 +931,8 @@ export function AgentWorkbenchProvider({
         kind: 'plugin',
         key: cap.id,
         id: cap.id,
+        instanceKey: cap.instanceKey,
+        whenHidden: cap.whenHidden,
         pluginId: cap.pluginId,
         label,
         canMaximize: cap.canMaximize ?? true

@@ -4,6 +4,7 @@ import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
+import { toCreateMcpServerDto } from '../mcpServerDraft'
 import { isExportableMcpServer, serializeMcpServersForExport } from '../mcpTransfer'
 
 function server(name: string, overrides: Partial<McpServer> = {}): McpServer {
@@ -198,6 +199,28 @@ describe('MCP export transfer', () => {
     })
     const parsed = safeValidateMcpConfig(payload)
     expect(parsed.success && Object.keys(parsed.data.mcpServers)).toHaveLength(3)
+  })
+
+  it('round-trips same-name stdio servers distinguished only by working directory', () => {
+    const demo: Partial<McpServer> = { type: 'stdio', command: 'node', args: ['server.js'], installSource: 'manual' }
+    const payload = JSON.parse(
+      serializeMcpServersForExport([
+        server('demo', { ...demo, cwd: '/work/one' }),
+        server('demo', { ...demo, cwd: '/work/two' }),
+        server('other', { command: 'npx', args: ['-y', 'other'] })
+      ])
+    )
+    expect(payload.mcpServers.other).not.toHaveProperty('cwd')
+    const parsed = safeValidateMcpConfig(payload)
+    if (!parsed.success) throw parsed.error
+    const dtos = Object.entries(parsed.data.mcpServers).map(([key, config]) =>
+      toCreateMcpServerDto({ ...config, name: config.name ?? key })
+    )
+    expect(dtos).toMatchObject([
+      { name: 'demo', cwd: '/work/one' },
+      { name: 'demo', cwd: '/work/two' },
+      { name: 'other' }
+    ])
   })
 
   it('preserves case-distinct names', () => {

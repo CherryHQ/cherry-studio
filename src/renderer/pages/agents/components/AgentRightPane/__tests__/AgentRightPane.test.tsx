@@ -14,12 +14,8 @@ import type {
 import { cloneElement, isValidElement, useEffect, useState, useSyncExternalStore } from 'react'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  defineUiPlugin,
-  type PluginUiHostBridge,
-  PluginUiHostProvider,
-  usePluginTranslation
-} from '@cherrystudio/plugin-sdk/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import { defineUiPlugin, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, type DiffReviewTarget, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import {
@@ -4218,7 +4214,6 @@ describe('AgentRightPane', () => {
     }
 
     const hostBridge: PluginUiHostBridge = {
-      useHostActions: () => ({ notify: vi.fn(), openExternalUrl: vi.fn(async () => {}) }),
       invokeRpc: vi.fn(async () => null),
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
