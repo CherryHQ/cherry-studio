@@ -21,13 +21,15 @@ export function TerminalPane({
   cleanupId,
   resizeSuspended,
   renderHeader,
-  renderHeaderMenu
+  renderHeaderMenu,
+  onNewTerminal
 }: {
   sessionId: string
   active: boolean
   resourceId?: string | null
   cleanupId?: string | null
   resizeSuspended?: boolean
+  onNewTerminal?: () => void
   renderHeader?: (controls: ReactNode) => ReactNode
   renderHeaderMenu?: (menu: { items: ReactNode; onCloseAutoFocus?: (event: Event) => void }) => ReactNode
 }) {
@@ -76,7 +78,11 @@ export function TerminalPane({
               <span role="status" className="flex-1">
                 {t('terminal.ended')}
               </span>
-              <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={terminal.creating}
+                onClick={() => (onNewTerminal ? onNewTerminal() : void terminal.create())}>
                 {t('terminal.new_terminal')}
               </Button>
             </div>
@@ -111,7 +117,11 @@ export function TerminalPane({
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
           <TerminalSquare className="size-8" aria-hidden />
           <p>{t(activeTerminalId ? 'terminal.unavailable' : 'terminal.empty')}</p>
-          <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={terminal.creating}
+            onClick={() => (onNewTerminal ? onNewTerminal() : void terminal.create())}>
             {t('terminal.new_terminal')}
           </Button>
         </div>

@@ -891,6 +891,84 @@ it.each(['zsh', 'powershell'] as const)(
   }
 )
 
+it('publishes the final full-height screen in a smaller viewport and after reopening without a refresh loop', async () => {
+  controlling = false
+  let notifyResize: (() => void) | undefined
+  let height = 400
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        notifyResize = () =>
+          this.callback([{ target, contentRect: { width: 640, height } } as ResizeObserverEntry], this)
+        notifyResize()
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  const request = vi.mocked(window.api.ipcApi.request).getMockImplementation()!
+  let frames = 0
+  vi.mocked(window.api.ipcApi.request).mockImplementation(async (route, payload) => {
+    const result = await request(route, payload)
+    if (
+      route === 'terminal.frame' &&
+      typeof result === 'object' &&
+      result !== null &&
+      'ok' in result &&
+      result.ok &&
+      'data' in result
+    ) {
+      frames++
+      const frame = result.data as TerminalViewFrame
+      frame.sourceOrigin = 0
+      frame.sourceTotal = 20
+      frame.rowIndices = Array.from({ length: 20 }, (_, i) => i)
+      frame.snapshot.dirtyRows = frame.rowIndices
+      frame.snapshot = {
+        ...frame.snapshot,
+        rows: 20,
+        rowData: frame.rowIndices.map((i) => ({
+          text: `${current.cleanup === 'confirmed' ? 'FINAL' : 'RUNNING'}_${i}`,
+          cells: [],
+          isWrapContinuation: false,
+          wrapsToNext: false
+        }))
+      }
+    }
+    return result
+  })
+  const props = { onClose: () => {}, onResource: () => {} }
+  const rendered = render(<TerminalCanvas {...props} resource={current} active />)
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('RUNNING_19'))
+  current = {
+    ...current,
+    revision: 2,
+    process: { kind: 'exited', exitCode: 0, signal: null },
+    cleanup: 'confirmed',
+    screenAvailable: true
+  }
+  height = 200
+  act(() => notifyResize?.())
+  rendered.rerender(<TerminalCanvas {...props} resource={current} active />)
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('FINAL_19'))
+  rendered.rerender(<TerminalCanvas {...props} resource={current} active={false} />)
+  rendered.rerender(<TerminalCanvas {...props} resource={current} active />)
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('FINAL_0'))
+  expect(screen.getByRole('log')).toHaveTextContent('FINAL_19')
+  const before = frames
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200))
+  })
+  expect(frames - before).toBeLessThan(5)
+  const viewport = screen
+    .getByRole('region', { name: t('terminal.title') })
+    .closest('[data-slot="scroll-area-viewport"]')!
+  fireEvent.scroll(viewport, { target: { scrollTop: 180 } })
+  await waitFor(() => expect(document.querySelector('canvas')?.style.transform).toBe('translateY(-180px)'))
+})
+
 it('keeps rejected input visible after a healthy screen refresh without resubmitting it', async () => {
   render(<TerminalCanvas onClose={() => {}} resource={current} active onResource={() => {}} />)
   const area = await input()
