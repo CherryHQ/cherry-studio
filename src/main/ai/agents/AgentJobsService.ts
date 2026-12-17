@@ -8,9 +8,11 @@ import {
   agentTaskService,
   clearMissedTask,
   HEARTBEAT_PROMPT_SENTINEL,
+  isCircuitBreakerPaused,
   isMissedTask,
   normalizeTaskSessionReuseRevision,
   readTaskSessionReuse,
+  writeCircuitBreakerPaused,
   writeTaskSessionReuse
 } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -440,6 +442,14 @@ export class AgentJobsService extends BaseService {
     // State-aware no-op: resuming an already-enabled task would re-register
     // the SchedulerService timer and reset an interval's phase.
     if (existing.enabled) return existing
+    // Resuming ends a breaker pause, so a later pause reads as the user's own.
+    application.get('DbService').withWriteTx((tx) => {
+      const metadata = jobScheduleService.getByIdTx(tx, taskId)?.metadata
+      if (!isCircuitBreakerPaused(metadata)) return
+      application
+        .get('JobManager')
+        .updateJobScheduleTx(tx, taskId, { metadata: writeCircuitBreakerPaused(metadata, false) })
+    })
     try {
       application.get('JobManager').resumeJobScheduleById(taskId)
     } catch (error) {

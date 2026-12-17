@@ -14,6 +14,9 @@ import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agent
 const mockCreateTask = vi.fn()
 const mockUpdateTask = vi.fn()
 const mockListTasks = vi.fn()
+const mockGetTask = vi.fn()
+const mockGetPauseReasons = vi.fn()
+const mockListAgentRuns = vi.fn()
 const mockDeleteTask = vi.fn()
 const mockGetNotifyAdapters = vi.fn()
 const mockSendMessage = vi.fn()
@@ -47,8 +50,14 @@ const mockGetInteractionState = vi.fn()
 // through the AgentJobsService routed via the application mock below.
 vi.mock('@data/services/AgentTaskService', () => ({
   agentTaskService: {
-    listTasks: mockListTasks
+    listTasks: mockListTasks,
+    getTask: mockGetTask,
+    getPauseReasons: mockGetPauseReasons
   }
+}))
+
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { listAgentRuns: mockListAgentRuns }
 }))
 
 vi.mock('@data/services/AgentService', () => ({
@@ -202,6 +211,7 @@ describe('cherry-tools autonomy tools', () => {
     mockSearchSessionMessages.mockReturnValue([])
     mockListSessionDeliveries.mockReturnValue([])
     mockGetInteractionState.mockReturnValue({ currentTurn: 'interactive', userResponse: 'stream' })
+    mockGetPauseReasons.mockReturnValue(new Map())
   })
 
   afterEach(async () => {
@@ -1131,6 +1141,87 @@ describe('cherry-tools autonomy tools', () => {
 
       expect(mockListTasks).toHaveBeenCalledWith('agent_1', { limit: 100 })
       expect(result.content[0].text).toContain('Job 1')
+    })
+  })
+
+  describe('runs action', () => {
+    const run = {
+      id: 'run_1',
+      taskId: 'task_1',
+      agentId: 'agent_1',
+      jobId: 'run_1',
+      trigger: 'schedule',
+      status: 'completed',
+      reasonCode: null,
+      reason: null,
+      missedCount: null,
+      lastFireAt: null,
+      scheduledAt: Date.parse('2026-12-14T08:00:00.000Z'),
+      startedAt: Date.parse('2026-12-14T08:00:01.000Z'),
+      finishedAt: Date.parse('2026-12-14T08:01:00.000Z'),
+      runSessionId: null,
+      contextSource: 'fresh',
+      contextReason: 'no-forkable-reply',
+      report: 'relayed',
+      reportSessionId: 'bound',
+      reportMessageId: 'delivery_1',
+      summary: 'Checked 3 PRs.',
+      cancelRequested: false,
+      cancelRequestedAt: null
+    }
+
+    // AC14: catches the read-only runs action refused on an external channel turn like a mutation.
+    it('reads runs on an external channel turn', async () => {
+      mockGetInteractionState.mockReturnValue({ currentTurn: 'headless', userResponse: 'unavailable' })
+      mockGetTask.mockReturnValue({ id: 'task_1' })
+      mockListAgentRuns.mockReturnValue({ runs: [run], nextCursor: null })
+
+      const result = await callTool(createServer('agent_1'), { action: 'runs', id: 'task_1' })
+
+      expect(result.isError).not.toBe(true)
+      expect(JSON.parse(result.content[0].text).runs).toHaveLength(1)
+    })
+
+    // AC14: catches a page that drops the reason, summary, context or report, or ignores the filter or cursor.
+    it("returns the calling Agent's runs of its own job with their reasons, context and report", async () => {
+      mockGetTask.mockReturnValue({ id: 'task_1' })
+      mockListAgentRuns.mockReturnValue({ runs: [run], nextCursor: 'next' })
+
+      const result = await callTool(createServer('agent_1'), {
+        action: 'runs',
+        id: 'task_1',
+        status: ['completed', 'failed'],
+        cursor: 'previous'
+      })
+
+      expect(mockGetTask).toHaveBeenCalledWith('agent_1', 'task_1')
+      expect(mockListAgentRuns).toHaveBeenCalledWith('agent_1', 'task_1', {
+        statuses: ['completed', 'failed'],
+        cursor: 'previous',
+        limit: 20
+      })
+      expect(JSON.parse(result.content[0].text)).toEqual({
+        runs: [
+          {
+            id: 'run_1',
+            status: 'completed',
+            trigger: 'schedule',
+            scheduledAt: '2026-12-14T08:00:00.000Z',
+            startedAt: '2026-12-14T08:00:01.000Z',
+            finishedAt: '2026-12-14T08:01:00.000Z',
+            reasonCode: null,
+            reason: null,
+            summary: 'Checked 3 PRs.',
+            contextSource: 'fresh',
+            contextReason: 'no-forkable-reply',
+            report: 'relayed',
+            runSessionId: null,
+            reportSessionId: 'bound',
+            reportMessageId: 'delivery_1'
+          }
+        ],
+        next_cursor: 'next'
+      })
     })
   })
 

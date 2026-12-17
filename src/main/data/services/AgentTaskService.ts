@@ -189,6 +189,20 @@ export function clearMissedTask(metadata: Record<string, unknown>): Record<strin
   return next
 }
 
+/** Why a task does not fire on its own. */
+export type AgentTaskPauseReason = 'user' | 'circuit-breaker' | 'missed' | 'owner-unavailable'
+
+/** The pause reason of a paused or missed task, or null when it fires or has completed. */
+export function taskPauseReason(snapshot: JobScheduleSnapshot): AgentTaskPauseReason | null {
+  const status = deriveStatus(snapshot)
+  if (status === 'missed') return 'missed'
+  if (status !== 'paused') return null
+  if (isCircuitBreakerPaused(snapshot.metadata)) return 'circuit-breaker'
+  const ownerMarker = snapshot.metadata.agentTrash
+  if (isPlainRecord(ownerMarker) && ownerMarker.resumeOnRestore === true) return 'owner-unavailable'
+  return 'user'
+}
+
 function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['status'] {
   if (isMissedTask(snapshot.metadata)) return 'missed'
   if (
@@ -426,6 +440,17 @@ export class AgentTaskService {
     const task = this.getTaskById(taskId)
     if (!task || task.agentId !== agentId) return null
     return task
+  }
+
+  /** Pause reasons of the paused and missed tasks among `taskIds`; other tasks are absent. */
+  getPauseReasons(taskIds: readonly string[]): Map<string, AgentTaskPauseReason> {
+    const wanted = new Set(taskIds)
+    const reasons = new Map<string, AgentTaskPauseReason>()
+    for (const snapshot of jobScheduleService.listAll({ type: AGENT_TASK_TYPE })) {
+      const reason = wanted.has(snapshot.id) ? taskPauseReason(snapshot) : null
+      if (reason) reasons.set(snapshot.id, reason)
+    }
+    return reasons
   }
 
   listTasks(
