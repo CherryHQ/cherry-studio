@@ -930,6 +930,39 @@ describe('MessageService', () => {
       expect(await statusOf('m-b')).toBe('error')
       expect(await statusOf('m-keep')).toBe('success')
       expect(topicService.getById('topic-e').lastActivityAt).toBe('1970-01-01T00:00:00.120Z')
+
+      expect(messageService.getById('m-a').data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.orphaned_by_restart', errorSource: 'local' })
+          })
+        ])
+      )
+      // Calling again must not append a duplicate sentinel.
+      messageService.markMessagesError(['m-a'])
+      expect(messageService.getById('m-a').data.parts?.filter((p) => p.type === 'data-error')).toHaveLength(1)
+    })
+
+    it('attaches turn.persist_failed sentinel in markAssistantMessageTerminalError and allows retry reset', async () => {
+      await seedStatuses()
+
+      messageService.markAssistantMessageTerminalError('m-a')
+
+      const marked = messageService.getById('m-a')
+      expect(marked.status).toBe('error')
+      expect(marked.data.parts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'data-error',
+            data: expect.objectContaining({ i18nKey: 'turn.persist_failed', errorSource: 'local' })
+          })
+        ])
+      )
+      // A downgraded/terminalized error row remains eligible for in-place retry.
+      const reset = messageService.resetAssistantForRetry('m-a')
+      expect(reset.status).toBe('pending')
+      expect(reset.data.parts).toEqual([])
     })
 
     it('is a no-op for an empty id list', async () => {
@@ -2638,6 +2671,41 @@ describe('MessageService', () => {
       expect(copiedLeaf[0].parentId).toBe(targetContent[0].id)
       expect(copiedLeaf[0].data.parts?.[0]).toEqual({ type: 'text', text: 'child' })
       expect(copiedLeaf[0].stats).toEqual({ timeCompletionMs: 250 })
+    })
+
+    it('attaches turn.interrupted sentinel when terminalizing a copied pending row', async () => {
+      await dbh.db.insert(topicTable).values([
+        { id: 'source-pending', orderKey: 'a2' },
+        { id: 'target-pending', orderKey: 'a3' }
+      ])
+      await dbh.db.insert(messageTable).values(
+        withRoot('source-pending', [
+          {
+            id: 'pending-assistant',
+            parentId: null,
+            topicId: 'source-pending',
+            role: 'assistant',
+            data: { parts: [] },
+            status: 'pending',
+            siblingsGroupId: 0
+          }
+        ])
+      )
+      messageService.createRootMessageTx(dbh.db, 'target-pending')
+      const pathRows = messageService.getPathRowsToNodeTx(dbh.db, 'pending-assistant', { topicId: 'source-pending' })
+
+      const { copiedActiveNodeId } = dbh.db.transaction((tx) =>
+        messageService.copyPathRowsTx(tx, pathRows, { topicId: 'target-pending' })
+      )
+
+      const copied = messageService.getById(copiedActiveNodeId)
+      expect(copied.status).toBe('error')
+      expect(copied.data.parts).toEqual([
+        expect.objectContaining({
+          type: 'data-error',
+          data: expect.objectContaining({ i18nKey: 'turn.interrupted', errorSource: 'local' })
+        })
+      ])
     })
   })
 

@@ -16,6 +16,7 @@ import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
+import { attachErrorPartIfMissing } from '@data/services/utils/terminalSentinel'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import {
@@ -159,8 +160,8 @@ import { NativeContextUnavailableError } from '../runtime/types'
 import type { AgentMessageStreamSource, AgentPartChange, ExecutionPart, MessageStreamEvent } from '../streamManager'
 import {
   finalizeInterruptedParts,
+  hasRenderableTurnContent,
   PersistenceListener,
-  type StreamErrorResult,
   type StreamListener,
   type StreamPausedResult,
   TraceFlushListener
@@ -487,8 +488,9 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
     this.service.markTurnTerminal(this.sessionId, 'paused', this.turnId)
   }
 
-  onError(result: StreamErrorResult): void {
-    if (result.isTopicDone === false) return
+  onError(): void {
+    // Always advance the runtime turn, matching onDone: a persistence-downgraded empty turn
+    // during an active handoff or follow-up queue still needs markTurnTerminal to release it.
     this.service.markTurnTerminal(this.sessionId, 'error', this.turnId)
   }
 
@@ -1062,7 +1064,11 @@ export class AgentSessionRuntimeService extends BaseService {
           manager.broadcastTopicError(entry.topicId, effect.turn.modelId, effect.error)
         } else {
           try {
-            agentSessionMessageService.markAssistantMessageTerminalError(entry.sessionId, effect.turn.runId)
+            agentSessionMessageService.markAssistantMessageTerminalError(
+              entry.sessionId,
+              effect.turn.runId,
+              effect.error
+            )
           } catch (persistenceError) {
             logger.warn('Failed to mark unsubmitted reply as error', {
               sessionId: entry.sessionId,
@@ -5278,6 +5284,11 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  private isExplicitCompactTurn(turn: AgentSessionRun): boolean {
+    if (turn.origin || turn.headless) return false
+    return parseAgentSlashCommand(extractMessageText(turn.userMessage))?.name === 'compact'
+  }
+
   private createPersistenceListener(entry: AgentSessionRuntimeEntry, currentTurn: AgentSessionRun): StreamListener {
     const { runId: assistantMessageId, modelId } = currentTurn
     const userText = extractMessageText(currentTurn.userMessage)
@@ -5289,6 +5300,7 @@ export class AgentSessionRuntimeService extends BaseService {
     return new PersistenceListener({
       topicId: entry.topicId,
       modelId,
+      allowEmptySuccess: this.isExplicitCompactTurn(currentTurn),
       prepareMessage: (message, status) => currentTurn.projection?.prepare(message, status),
       backend: new AgentSessionMessageBackend({
         sessionId: entry.sessionId,
@@ -5669,6 +5681,10 @@ export class AgentSessionRuntimeService extends BaseService {
     await streamDrain
     for (const turn of getAgentSessionRuntimeTurns(entry.runtimeState)) {
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
+      if (reply?.delivery.kind === 'settled' && entry.persistedMessageIds?.has(turn.runId)) {
+        this.closeTurn(turn)
+        continue
+      }
       if (
         !turn.projection &&
         !['reserved', 'unopened', 'attaching', 'suspending', 'failed'].includes(reply?.delivery.kind ?? '')
@@ -5676,16 +5692,24 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       if (reply?.delivery.kind === 'failed') this.applyRuntimeStateEvent(entry, { type: 'retry-reply', turn })
       if (reply?.delivery.kind === 'reserved' || reply?.delivery.kind === 'failed') this.saveReply(entry, turn)
-      const status =
+      let status: 'success' | 'paused' | 'error' =
         reply?.deliveryFailure || reply?.terminal?.status === 'error'
           ? 'error'
           : reply?.delivery.kind === 'settled'
             ? reply.delivery.status
             : (reply?.terminal?.status ?? 'paused')
+      const baseParts = turn.projection?.parts(turn.runId) ?? []
+      let parts = baseParts
+      if (status === 'success' && !this.isExplicitCompactTurn(turn) && !hasRenderableTurnContent(baseParts)) {
+        status = 'error'
+        parts = attachErrorPartIfMissing(baseParts, 'turn.no_content')
+      } else if (status === 'error') {
+        parts = attachErrorPartIfMissing(baseParts, reply?.deliveryFailure?.error ?? 'turn.interrupted')
+      }
       const message: CherryUIMessage = {
         id: turn.runId,
         role: 'assistant',
-        parts: turn.projection?.parts(turn.runId) ?? []
+        parts
       }
       new AgentSessionMessageBackend({
         sessionId: entry.sessionId,
