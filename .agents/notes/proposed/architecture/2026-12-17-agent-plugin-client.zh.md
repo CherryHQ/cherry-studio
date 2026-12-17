@@ -24,14 +24,18 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ### 拆分客户端契约和 React 接入
 
-当前实现栈把 `AgentClient` 和 `useAgentClient` 一起放在 `@cherrystudio/plugin-sdk/ui/agent`。可信页面需要宿主提供的 React 上下文。没有提供者时，钩子返回 `null`，页面应隐藏或禁用相关操作。无需挂载聊天组件，并不意味着后台进程已经能使用这个钩子。
+可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。只有渲染进程插件获得 `api.ui`。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+
+服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
+
+渲染进程插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。`@cherrystudio/plugin-sdk/ui/agent` 中的 `useAgentClient` 保留旧调用形式。
 
 目标是在 `packages/plugin-sdk/src/api/` 中按所有者定义客户端。以下路径表示源码归属。对外导入路径以包导出表为准。
 
 | 目标目录 | 操作与边界 |
 |---|---|
-| `api/agent` | `agents.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用 |
-| `api/workspace` | `workspaces.list`、`workspaces.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
+| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用 |
+| `api/workspace` | `workspace.list`、`workspace.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
 | `api/ui` | `pickDirectory`、`openSession`、`confirmSessionDeletion`。宿主处理交互、确认和清理，插件不自行删除目录 |
 | `ui/agent` | React 绑定、会话组件与工作台扩展点。通过宿主适配器获取客户端 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
@@ -51,16 +55,16 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 以下示例使用实现栈已有的类型入口。由调用者先检查客户端是否可用，并在用户提交时读取选区。返回值表示提交是否成功，不能用来判断模型是否已经完成回答。
 
 ```ts
-import type { AgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
+import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
 
-function reviewSelection(client: AgentClient, sessionId: string, id: string, content: string) {
+function reviewSelection(client: PluginApi['agent'], sessionId: string, id: string, content: string) {
   return client.turns.submit(sessionId, 'Review this selection', [{ id, content }])
 }
 ```
 
 ### 检查边界
 
-依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。新增目录后还需禁止 `api/` 反向依赖 React 和 `ui/`，并用正反例验证。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。
+依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。
 
 ## Alternatives considered
 
