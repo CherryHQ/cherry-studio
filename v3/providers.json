@@ -2960,7 +2960,14 @@
         }
       },
       "name": "zai",
-      "presetProviderId": "zhipu"
+      "presetProviderId": "zhipu",
+      "serverTools": [
+        {
+          "id": "web-search",
+          "modelScope": "model-dependent",
+          "vendors": ["zhipu"]
+        }
+      ]
     },
     {
       "availableInEditions": ["global"],
@@ -3021,5 +3028,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "aea239db30645ec7"
+  "version": "4a5c189a267b8c77"
 }
