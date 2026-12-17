@@ -12,6 +12,7 @@ import type { MessageListActions, MessageListSelectAllPagination } from '@render
 import { PROFILE_PANE_ID } from '@renderer/components/chat/panes/profile'
 import { RightPanelShortcut } from '@renderer/components/chat/panes/Shell'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
+import { ConversationHandoff } from '@renderer/components/chat/shell/ConversationHandoff'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
 import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type {
@@ -25,13 +26,14 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { type ChatWriteActions, ChatWriteProvider } from '@renderer/hooks/chat/ChatWriteContext'
 import { SiblingsProvider } from '@renderer/hooks/SiblingsContext'
+import { useModelById } from '@renderer/hooks/useModel'
 import { useTopicMessages } from '@renderer/hooks/useTopicMessages'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { Topic } from '@renderer/types/topic'
 import { endsWithProviderQuotaError } from '@renderer/utils/message/providerQuotaError'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { CherryUIMessage, Message as SharedMessage } from '@shared/data/types/message'
-import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, type Model, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { hasClearContextPart } from '@shared/data/types/uiParts'
 import { normalizeMaxMessages, resolveMaxMessages } from '@shared/utils/contextSettings'
@@ -72,6 +74,7 @@ interface Props {
   providers?: Provider[]
   onConversationControlsChange?: ChatConversationControlsChangeHandler
   composerModelId?: UniqueModelId
+  composerModelCandidates?: Model[]
 }
 
 /**
@@ -96,7 +99,8 @@ const ChatContent: FC<Props> = ({
   assistantContext,
   providers,
   onConversationControlsChange,
-  composerModelId
+  composerModelId,
+  composerModelCandidates
 }) => {
   const {
     uiMessages,
@@ -130,6 +134,7 @@ const ChatContent: FC<Props> = ({
       providers={providers}
       onConversationControlsChange={onConversationControlsChange}
       composerModelId={composerModelId}
+      composerModelCandidates={composerModelCandidates}
       isHistoryLoading={isHistoryLoading}
       isHistoryStale={isHistoryStale}
       pagesBelongToTopic={pagesBelongToTopic ?? !isHistoryStale}
@@ -186,6 +191,7 @@ const ChatContentInner: FC<InnerProps> = ({
   providers,
   onConversationControlsChange,
   composerModelId,
+  composerModelCandidates,
   isHistoryLoading,
   isHistoryStale,
   pagesBelongToTopic,
@@ -318,6 +324,12 @@ const ChatContentInner: FC<InnerProps> = ({
     [activeNodeId, isHistoryStale, uiMessages]
   )
 
+  // Generation targets the current composer selection, not the previous reply's
+  // model: forwarding the reply's provider after a composer switch would send the
+  // stored transcript and tool results to that provider. The usage display keeps
+  // the reply's model because its context window matches the token count.
+  const { model: handoffModel } = useModelById(composerModelId)
+  const { model: handoffUsageModel } = useModelById(contextUsage?.modelId ?? composerModelId)
   const lastUsedModelId = useMemo<UniqueModelId | null>(() => {
     for (let index = uiMessages.length - 1; index >= 0; index--) {
       const message = uiMessages[index]
@@ -509,7 +521,23 @@ const ChatContentInner: FC<InnerProps> = ({
   return (
     <ChatWriteProvider value={runtime.chatWriteActions}>
       <MessageEditingProvider scopeKey={topic.id}>
-        <ConversationStageCenter placement={placement} main={main} composer={composer} />
+        <div className="flex h-full min-h-0 flex-col">
+          <ConversationHandoff
+            key={topic.id}
+            sessionId={topic.id}
+            assistantId={topic.assistantId}
+            onNewTopic={onCreateEmptyTopic ?? onNewTopic}
+            modelId={handoffModel?.id ?? composerModelId}
+            modelCandidates={composerModelCandidates}
+            hasMessages={Boolean(topic.activeNodeId)}
+            percentage={
+              contextUsage && handoffUsageModel?.contextWindow
+                ? (contextUsage.contextTokens / handoffUsageModel.contextWindow) * 100
+                : null
+            }
+          />
+          <ConversationStageCenter placement={placement} main={main} composer={composer} />
+        </div>
         <ResourceEditDialogEventHost />
       </MessageEditingProvider>
     </ChatWriteProvider>
