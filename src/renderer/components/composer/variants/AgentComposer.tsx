@@ -39,7 +39,7 @@ import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@r
 import {
   type QuickPanelInputAdapter,
   type QuickPanelListItem,
-  useOptionalQuickPanel
+  useOptionalQuickPanelSession
 } from '@renderer/components/QuickPanel'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
@@ -476,6 +476,7 @@ const AgentComposerRoot = ({
       agentType: agent.type,
       accessiblePaths,
       slashCommands: sessionSlashCommands,
+      mcpServerIds: agent.mcps,
       knowledgeBaseIds: agent.knowledgeBaseIds ?? []
     }
   }, [session, agent, agentId, sessionId, sessionSlashCommands])
@@ -873,10 +874,11 @@ const AgentComposerInner = ({
   const userWorkspacePath = workspace?.type === 'user' ? (workingDirectory ?? workspace.path) : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
-  const quickPanel = useOptionalQuickPanel()
+  const quickPanel = useOptionalQuickPanelSession()
   const togglePlanMode = useCallback(() => {
     const launcher = getLaunchers('root-panel').find((entry) => entry.id === 'plan-mode')
-    if (launcher && quickPanel) dispatchLauncher(launcher, { quickPanel, source: 'root-panel' })
+    if (launcher && quickPanel)
+      dispatchLauncher(launcher, { quickPanel: quickPanel.getSnapshot(), source: 'root-panel' })
   }, [dispatchLauncher, getLaunchers, quickPanel])
   const rootPanelVisible =
     layerActive && Boolean(quickPanel?.isVisible && quickPanel.symbol === ComposerPanelSymbol.Root)

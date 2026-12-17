@@ -173,9 +173,8 @@ vi.mock('@renderer/components/chat/layout/NarrowLayout', () => ({
   )
 }))
 
-vi.mock('@renderer/components/QuickPanel', () => ({
-  QuickPanelView: () => <div data-testid="quick-panel-view" />,
-  useQuickPanel: () => ({
+vi.mock('@renderer/components/QuickPanel', () => {
+  const getSnapshot = () => ({
     close: mocks.quickPanelClose,
     dispatchKeyDown: mocks.quickPanelDispatchKeyDown,
     getPanelGeneration: () => mocks.quickPanelGeneration,
@@ -189,7 +188,11 @@ vi.mock('@renderer/components/QuickPanel', () => ({
     triggerInfo: mocks.quickPanelTriggerInfo,
     updateList: mocks.quickPanelUpdateList
   })
-}))
+  return {
+    QuickPanelView: () => <div data-testid="quick-panel-view" />,
+    useQuickPanelSession: () => ({ ...getSnapshot(), getSnapshot })
+  }
+})
 
 vi.mock('@renderer/components/RichEditor/useRichTextEditorKernel', () => ({
   useRichTextEditorKernel: (options: any) => {
@@ -330,6 +333,7 @@ vi.mock('../markdownLivePreview/selectionFormatKeys', () => ({
 
 vi.mock('../ComposerToolRuntime', () => ({
   ComposerToolFooterActionsSync: () => null,
+  useComposerToolDispatch: () => ({ triggers: { getFooterActions: () => [] } }),
   ComposerToolMenu: () => <button type="button">add tool</button>,
   useComposerPinnedTools: () => mocks.pinnedLauncherIds
 }))
