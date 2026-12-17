@@ -578,7 +578,7 @@
   "agent.tasks.channels.noActiveChatIds": "Wybrane kanały nie mają dostępnych odbiorców (Chat ID). Wyniki zadania mogą nie zostać dostarczone. Najpierw wyślij wiadomość do bota na danej platformie.",
   "agent.tasks.channels.placeholder": "Wybierz kanały do odbierania wyników",
   "agent.tasks.delete.confirm": "Usunąć to zadanie?",
-  "agent.tasks.delete.description": "Wszystkie powiązane rozmowy zostaną również przeniesione do Kosza.",
+  "agent.tasks.delete.description": "Historia uruchomień zostanie usunięta. Rozmowy, do których zadanie raportuje, zostaną zachowane, a starsze rozmowy poszczególnych uruchomień trafią do Kosza.",
   "agent.tasks.delete.label": "Usuń",
   "agent.tasks.error.createFailed": "Nie udało się utworzyć zadania",
   "agent.tasks.error.deleteFailed": "Nie udało się usunąć zadania",

@@ -558,7 +558,7 @@
   "agent.tasks.channels.noActiveChatIds": "Vybrané kanály nemají žádné dostupné příjemce (Chat ID). Výsledky úloh se nemusí doručit. Nejprve na dané platformě pošlete botovi zprávu.",
   "agent.tasks.channels.placeholder": "Vyberte kanály pro příjem výsledků",
   "agent.tasks.delete.confirm": "Smazat tuto úlohu?",
-  "agent.tasks.delete.description": "Všechny související konverzace budou také přesunuty do koše.",
+  "agent.tasks.delete.description": "Historie běhů bude smazána. Konverzace, do kterých úloha podává hlášení, zůstanou zachovány a starší konverzace jednotlivých běhů budou přesunuty do koše.",
   "agent.tasks.delete.label": "Smazat",
   "agent.tasks.error.createFailed": "Nepodařilo se vytvořit úlohu",
   "agent.tasks.error.deleteFailed": "Nepodařilo se smazat úlohu",

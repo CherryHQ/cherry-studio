@@ -558,7 +558,7 @@
   "agent.tasks.channels.noActiveChatIds": "Los canales seleccionados no tienen destinatarios disponibles (ID de chat). Es posible que los resultados de la tarea no se entreguen. Primero, envíe un mensaje al Bot en la plataforma.",
   "agent.tasks.channels.placeholder": "Seleccionar canales para recibir resultados",
   "agent.tasks.delete.confirm": "¿Eliminar esta tarea?",
-  "agent.tasks.delete.description": "Todas las conversaciones asociadas también se moverán a la papelera.",
+  "agent.tasks.delete.description": "Se eliminará su historial de ejecuciones. Las conversaciones a las que informa se conservan, y sus conversaciones anteriores por ejecución se mueven a la papelera.",
   "agent.tasks.delete.label": "Eliminar",
   "agent.tasks.error.createFailed": "Error al crear la tarea",
   "agent.tasks.error.deleteFailed": "Error al eliminar la tarea",

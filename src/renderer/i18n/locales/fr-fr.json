@@ -558,7 +558,7 @@
   "agent.tasks.channels.noActiveChatIds": "Les canaux sélectionnés ne possèdent aucun destinataire disponible (ID de chat). Les résultats de la tâche peuvent ne pas être livrés. Veuillez d'abord envoyer un message au Bot sur la plateforme.",
   "agent.tasks.channels.placeholder": "Sélectionnez les chaînes pour recevoir les résultats",
   "agent.tasks.delete.confirm": "Supprimer cette tâche ?",
-  "agent.tasks.delete.description": "Toutes les conversations associées seront également déplacées dans la corbeille.",
+  "agent.tasks.delete.description": "Son historique d'exécution sera supprimé. Les conversations dans lesquelles elle rend compte sont conservées, et ses anciennes conversations par exécution sont déplacées dans la corbeille.",
   "agent.tasks.delete.label": "Supprimer",
   "agent.tasks.error.createFailed": "Échec de la création de la tâche",
   "agent.tasks.error.deleteFailed": "Échec de la suppression de la tâche",
