@@ -178,6 +178,7 @@ const AgentSessionMessages = ({
   )
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,
+    forkSource: session,
     projectionTarget: target,
     messages,
     historyActions,

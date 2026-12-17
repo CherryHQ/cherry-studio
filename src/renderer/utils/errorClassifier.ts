@@ -1,7 +1,11 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
 import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
-import { classifyProviderErrorCodes, getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import {
+  classifyProviderErrorCodes,
+  getSafeProviderErrorMessage,
+  isAutoToolChoiceUnsupported
+} from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
@@ -328,6 +332,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (isAutoToolChoiceUnsupported(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerSuffix)
+      }
+    }
     if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
       return {
         category: 'bad_request',

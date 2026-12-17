@@ -1043,6 +1043,10 @@ function renderPart(
       // Context boundaries render at the message-frame level as a divider.
       return null
 
+    case 'data-scheduled-run-report':
+      // Scheduled run reports render at the message-frame level via ScheduledRunReportCard.
+      return null
+
     case 'file': {
       const filePart = part as { url?: string; mediaType?: string; filename?: string }
       const subagentMeta = getCherryMeta(part)?.subagentMessage

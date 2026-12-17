@@ -155,6 +155,25 @@ describe('useSmoothStream', () => {
     expect(lastText(onUpdate)).toBe('Part of it, then')
   })
 
+  it.each(['؟', '،', '؛'])('reveals a live Arabic phrase at %s and keeps the unfinished tail', (mark) => {
+    const onUpdate = vi.fn()
+    const { result } = renderHook(() => useSmoothStream({ onUpdate, unit: 'phrase' }))
+    const first = `كيف حالك${mark}`
+    const full = `${first} هل أنت بخير؟ نعم`
+
+    act(() => result.current.update(first, false))
+    act(() => tick(16, 30))
+    expect(lastText(onUpdate)).toBe(first)
+
+    act(() => result.current.update(full, false))
+    act(() => tick(16, 30))
+    expect(lastText(onUpdate)).toBe(`${first} هل أنت بخير؟`)
+
+    act(() => result.current.update(full, true))
+    act(() => tick(16, 30))
+    expect(lastText(onUpdate)).toBe(full)
+  })
+
   it('defers segmentation of an unfinished phrase across small arrivals', () => {
     const segments = vi.spyOn(graphemes, 'segment')
     const onUpdate = vi.fn()

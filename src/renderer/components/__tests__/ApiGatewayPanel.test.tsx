@@ -154,6 +154,19 @@ describe('ApiGatewayPanel', () => {
     expect(more()).toBeEnabled()
   })
 
+  it('keeps the LAN label readable while sharing is unavailable and restores emphasis on start', () => {
+    const { rerender } = render(<ApiGatewayPanel />)
+    const name = en['apiGateway.connections.lan']
+    // The tertiary foreground fell below 4.5:1 in both themes (#28220).
+    expect(screen.getByText(name)).toHaveClass('text-muted-foreground')
+    expect(screen.getByRole('switch', { name })).toBeDisabled()
+
+    useApiGatewayMock.mockReturnValue({ ...gatewayState(), apiGatewayRunning: true })
+    rerender(<ApiGatewayPanel />)
+    expect(screen.getByText(name)).toHaveClass('text-foreground')
+    expect(screen.getByRole('switch', { name })).toBeEnabled()
+  })
+
   it('moves the key from advanced settings into LAN sharing and remasks it after rotation', async () => {
     const user = userEvent.setup()
     const state = gatewayState()

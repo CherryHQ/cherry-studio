@@ -26,6 +26,7 @@ import { isGatewayRoutableModel } from '@shared/utils/model'
 
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
+import { canRepairAutoToolChoice } from '../runtime/aiSdk/retry/chatAutoToolChoiceRetry'
 import type { createRetryableWrap } from '../runtime/aiSdk/retry/createRetryableWrap'
 import type { readRetryPolicy } from '../runtime/aiSdk/retry/retryPolicy'
 import type { AiStreamRequest } from '../types/requests'
@@ -72,6 +73,7 @@ const mockReadRetryPolicy = vi.fn<typeof readRetryPolicy>(() => ({
   backoffEnabled: true,
   fallbackModelIds: ['fallback::model']
 }))
+const mockReadImageMaxRetries = vi.fn(() => 2)
 const mockGetImageGenerationSupport = vi.fn()
 const mockResolveImageTransport = vi.fn()
 const mockListProviderRegistryModels = vi.fn()
@@ -198,6 +200,7 @@ vi.mock('@main/data/services/MessageService', () => ({
 }))
 
 vi.mock('@cherrystudio/ai-core', () => ({
+  createExecutor: async () => ({ generateText: mockAgentGenerate }),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args),
   definePlugin: (plugin: unknown) => plugin,
   embedMany: async (...args: unknown[]) => {
@@ -271,6 +274,7 @@ vi.mock('../runtime/aiSdk/retry/buildApiKeyFallbackModels', () => ({
 
 vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => ({
   ...(await importOriginal()),
+  readImageMaxRetries: () => mockReadImageMaxRetries(),
   readRetryPolicy: () => mockReadRetryPolicy()
 }))
 
@@ -340,6 +344,86 @@ describe('AiService', () => {
     // tests override with mockRejectedValueOnce to exercise the failure path.
     mockRecordRequest.mockResolvedValue(undefined)
   })
+
+  it.each([
+    ['ordinary chat', undefined, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], true, 2],
+    ['disabled retries', undefined, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], false, 0],
+    ['caller', 'caller', ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, [], false, 2],
+    ['Responses', undefined, ENDPOINT_TYPE.OPENAI_RESPONSES, [], false, 2],
+    [
+      'custom choice',
+      undefined,
+      ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      [{ name: 'tool_choice', type: 'string', value: 'auto' }],
+      false,
+      2
+    ]
+  ] as const)(
+    'gates auto tool choice repair for %s in both text paths',
+    async (_case, contextOwner, endpointType, customParameters, enabled, maxRetries) => {
+      const service = createService()
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'test-model' },
+        credentialReceipt: { attribution: 'unknown' },
+        provider: makeProvider(),
+        model: { ...makeModel(), customParameters },
+        endpointType,
+        plugins: [],
+        options: {},
+        hookParts: [],
+        nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+      const request = {
+        contextOwner,
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        requestOptions: { maxRetries, signal: new AbortController().signal }
+      }
+      await service.streamText({ ...request, trigger: 'submit-message', messages: [] })
+      stream.mockRestore()
+      await service.generateText({ ...request, uniqueModelId: 'test-provider::test-model', prompt: 'hello' })
+      expect(mockCreateRetryableWrap).toHaveBeenCalledTimes(2)
+      for (const [options] of mockCreateRetryableWrap.mock.calls) {
+        const primary = options.primaryToolChoice
+        expect(!!primary && canRepairAutoToolChoice(primary.endpointType, primary.model)).toBe(enabled)
+        if (maxRetries === 0) expect(options.requestRepairRetries).toBe(0)
+      }
+    }
+  )
+
+  it.each([false, true])(
+    'tracks archived outputs across compaction and in-loop offload (retained %s)',
+    async (retained) => {
+      const service = createService()
+      const persistedOutputPaths = new Set<string>()
+      vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+        sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'test-model' },
+        credentialReceipt: { attribution: 'unknown' },
+        provider: makeProvider(),
+        model: makeModel(),
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        plugins: [],
+        options: { context: { persistedOutputPaths } },
+        hookParts: [],
+        nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+        fileAttachments: []
+      })
+      const stream = vi.spyOn(Agent.prototype, 'stream').mockReturnValueOnce(new ReadableStream())
+      await service.streamText({
+        trigger: 'submit-message',
+        messages: [],
+        conversation: { id: 'conversation-1', topicId: 'topic-1' },
+        retainedContext: { fileAttachments: [], persistedOutputPaths: new Set(retained ? ['/abs/blob'] : []) },
+        requestOptions: { maxRetries: 2, signal: new AbortController().signal }
+      })
+      stream.mockRestore()
+      const { hasPersistedOutputs } = mockCreateRetryableWrap.mock.calls[0][0]
+      expect(hasPersistedOutputs?.()).toBe(retained)
+      persistedOutputPaths.add('/abs/new')
+      expect(hasPersistedOutputs?.()).toBe(true)
+    }
+  )
 
   it('vetoes Doctor chat probes and saved chat requests for Decisions models only', async () => {
     const service = createService()
@@ -959,7 +1043,7 @@ describe('AiService', () => {
         size: '1024x1024',
         aspectRatio: '9:19.5',
         seed: 7,
-        maxRetries: 0,
+        maxRetries: 2,
         providerOptions: {
           'test-provider': {
             negative_prompt: 'blurry',
@@ -1306,6 +1390,37 @@ describe('AiService', () => {
     })
 
     expect(mockGenerateImage.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ maxRetries: 3 }))
+  })
+
+  it('reads direct image retries from the image.retry.max_attempts preference', async () => {
+    const service = createService()
+    vi.spyOn(service as unknown as AiServicePrivate, 'resolveTransportFor').mockResolvedValue({
+      sdkConfig: {
+        providerId: 'test-provider',
+        providerSettings: {},
+        modelId: 'test-model'
+      }
+    })
+    mockGenerateImage.mockResolvedValue({ images: [] })
+    mockApplicationGet.mockImplementation((name: string) =>
+      name === 'FileManager' ? { createInternalEntry: vi.fn() } : undefined
+    )
+
+    const request = {
+      uniqueModelId: 'test-provider::test-model',
+      cleanupPolicy: 'delete_when_unreferenced',
+      prompt: 'draw a cat',
+      paramValues: {}
+    } as const
+
+    // 0 disables retries entirely (each retry may bill again).
+    mockReadImageMaxRetries.mockReturnValueOnce(0)
+    await service.generateImage({ ...request })
+    expect(mockGenerateImage.mock.calls[0]?.[2]).toEqual(expect.objectContaining({ maxRetries: 0 }))
+
+    mockReadImageMaxRetries.mockReturnValueOnce(5)
+    await service.generateImage({ ...request })
+    expect(mockGenerateImage.mock.calls[1]?.[2]).toEqual(expect.objectContaining({ maxRetries: 5 }))
   })
 
   it("omits the SDK size for the 'auto' sentinel AND when no size is given (no 1024x1024 default)", async () => {
@@ -3729,6 +3844,9 @@ describe('AiService tool approval', () => {
     await service.checkModel({ uniqueModelId: 'test-provider::test-image' })
 
     expect(imageSpy).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.any(String) }))
+    expect(imageSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ requestOptions: expect.objectContaining({ maxRetries: 0 }) })
+    )
     expect(generateSpy).not.toHaveBeenCalled()
   })
 
