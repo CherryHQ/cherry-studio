@@ -1383,6 +1383,7 @@ describe('MessageGroup', () => {
       const message = {
         ...createMessage('report-1', 0, 'vertical'),
         role: 'user',
+        presentation: 'marker',
         delivery: {
           version: 1,
           scheduledRun,
@@ -1418,8 +1419,6 @@ describe('MessageGroup', () => {
       expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
       expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
 
-      // Multi-select mode takes clicks for selection.
-      if (multiSelect) return
       const trigger = within(marker).getByRole('button', { expanded: false })
       fireEvent.click(trigger)
       expect(trigger).toHaveAttribute('aria-expanded', 'true')
@@ -1453,6 +1452,7 @@ describe('MessageGroup', () => {
     const message = {
       ...createMessage('report-copy', 0, 'vertical'),
       role: 'user',
+      presentation: 'marker',
       scheduledRunReport: scheduledRun
     } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
 

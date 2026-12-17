@@ -90,7 +90,9 @@ describe('toMessageListItem', () => {
       metadata: { status: 'success' }
     } as CherryUIMessage
 
-    expect(toMessageListItem(message, { topicId: 'topic-1' }).scheduledRunReport).toEqual(run)
+    const item = toMessageListItem(message, { topicId: 'topic-1' })
+    expect(item.scheduledRunReport).toEqual(run)
+    expect(item.presentation).toBe('marker')
   })
 })
 

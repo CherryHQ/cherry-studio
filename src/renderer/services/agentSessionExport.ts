@@ -18,7 +18,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
-import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
+import { isNonExportablePartsOnly } from '@shared/data/types/uiParts'
 
 const logger = loggerService.withContext('agentSessionExport')
 
@@ -94,9 +94,7 @@ export async function getAgentSessionMessagesForExport(
 
     pages.push(
       response.items
-        .filter(
-          (row) => !(row.role === 'user' && (row.delivery?.scheduledRun || getScheduledRunReportPart(row.data.parts)))
-        )
+        .filter((row) => !isNonExportablePartsOnly(row.data.parts))
         .map((row) => agentSessionMessageToExportView(row, session.agentId, options.modelFallback))
     )
     collected += response.items.length

@@ -139,15 +139,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
     isUserMessage && isTrustedMcpWakeup && !isMultiSelectMode && !isEditing && firstUserTextPart?.text
       ? parseMcpWakeupMessage(firstUserTextPart.text)
       : null
-  // Every mode keeps the marker, so no layout falls back to showing the report text.
-  const scheduledRun = getScheduledRunReport(message)
   const isUserBubbleMessage =
-    messageStyle === 'bubble' &&
-    isUserMessage &&
-    !isMultiSelectMode &&
-    !isDeliveredAgentMessage &&
-    !mcpWakeup &&
-    !scheduledRun
+    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
   const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
@@ -248,6 +241,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       <MessageContent message={message} />
     </MessageErrorBoundary>
   )
+  const scheduledRun = getScheduledRunReport(message)
   if (message.presentation === 'marker' || message.presentation === 'interrupted')
     return (
       <div data-message-id={message.id} className="message-timeline-marker w-full" style={messageContentStyle}>
@@ -255,6 +249,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           <MessageTimelineMarker>{t('message.chat.completion.interrupted')}</MessageTimelineMarker>
         ) : messageParts[0]?.type === 'data-compaction-anchor' ? (
           <CompactionAnchorBlock partId={message.partIds?.[0]} data={messageParts[0].data} />
+        ) : scheduledRun ? (
+          <ScheduledRunReportCard
+            message={message}
+            delivery={message.delivery}
+            scheduledRun={scheduledRun}
+            reportText={getScheduledRunReportPart(messageParts)?.data.report}
+            footer={<UserMessageNotice message={message} />}
+          />
         ) : null}
       </div>
     )
@@ -356,15 +358,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       aria-disabled={isEditing ? true : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
-      {scheduledRun ? (
-        <ScheduledRunReportCard
-          message={message}
-          delivery={message.delivery}
-          scheduledRun={scheduledRun}
-          reportText={getScheduledRunReportPart(messageParts)?.data.report}
-          footer={<UserMessageNotice message={message} />}
-        />
-      ) : mcpWakeup ? (
+      {mcpWakeup ? (
         <div className="flex w-full flex-col items-center">
           <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
           <UserMessageNotice message={message} />

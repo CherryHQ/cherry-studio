@@ -193,6 +193,11 @@ describe('agentSessionExport', () => {
           data: { parts: [{ type: 'text', text: 'Here is your digest.' }] }
         }),
         createSessionMessage({
+          id: 'clear-boundary',
+          role: 'user',
+          data: { parts: [{ type: 'data-clear', data: {} }] }
+        }),
+        createSessionMessage({
           id: 'report-copy',
           role: 'user',
           data: { parts: [reportPart] }

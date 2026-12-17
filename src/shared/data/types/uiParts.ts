@@ -467,6 +467,68 @@ export function getScheduledRunReportPart(
   return undefined
 }
 
+type StaticMessagePartType = Exclude<CherryMessagePart['type'], `tool-${string}`>
+
+/**
+ * Exhaustive hidden-from-body classification for every non-tool `CherryMessagePart`.
+ * Adding, renaming, or removing a part type fails typecheck until classified here.
+ */
+const STATIC_PART_HIDDEN = {
+  text: false,
+  reasoning: false,
+  file: false,
+  'dynamic-tool': false,
+  'step-start': true,
+  'source-url': true,
+  'source-document': true,
+  'data-agent-plan': false,
+  'data-imported-status': false,
+  'data-error': false,
+  'data-translation': false,
+  'data-video': false,
+  'data-compact': false,
+  'data-compaction-anchor': false,
+  'data-conversation-reset': false,
+  'data-agent-task-event': true,
+  'data-agent-session-fork': false,
+  'data-knowledge-scope': true,
+  'data-scheduled-run-report': true,
+  'data-clear': true,
+  'data-code': false,
+  'data-retry': false
+} as const satisfies Record<StaticMessagePartType, boolean>
+
+// Legacy persisted part type predating CherryDataPartTypes; kept hidden for backward compatibility.
+const LEGACY_HIDDEN_PART_TYPE = 'data-citation'
+
+/** Whether a part type is hidden from generic body rendering by static type classification. */
+export function isStaticHiddenPart(part: CherryMessagePart): boolean {
+  if (part.type.startsWith('tool-')) return false
+  if ((part.type as string) === LEGACY_HIDDEN_PART_TYPE) return true
+  return STATIC_PART_HIDDEN[part.type as StaticMessagePartType] ?? false
+}
+
+/** Whether a part renders as a standalone timeline marker row. */
+export function isTimelineMarkerPart(part: CherryMessagePart): boolean {
+  switch (part.type) {
+    case 'data-compaction-anchor':
+      return part.data.phase !== 'in-loop'
+    case SCHEDULED_RUN_REPORT_PART_TYPE:
+      return true
+    default:
+      return false
+  }
+}
+
+/** True when a message carries only hidden metadata/marker parts and no user-facing content to export. */
+export function isNonExportablePartsOnly(parts: readonly CherryMessagePart[] | undefined): boolean {
+  return (
+    parts !== undefined &&
+    parts.length > 0 &&
+    parts.every((part) => isStaticHiddenPart(part) || isTimelineMarkerPart(part))
+  )
+}
+
 /** Create the hidden DataUIPart that marks a model-context boundary. */
 export function createClearContextPart(): ClearContextPart {
   return {
