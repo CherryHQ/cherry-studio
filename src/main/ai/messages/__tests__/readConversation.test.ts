@@ -7,6 +7,7 @@ import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { messageService } from '@data/services/MessageService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { topicService } from '@data/services/TopicService'
@@ -132,17 +133,19 @@ describe('readConversation', () => {
       name: 'Agent history',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    const [agentMessage] = agentSessionMessageService.saveMessages({
-      sessionId: session.id,
-      messages: [
-        {
-          id: crypto.randomUUID(),
-          role: 'user',
-          data: { parts: [{ type: 'text', text: 'agent message' }] },
-          status: 'success'
-        }
-      ]
-    })
+    const [agentMessage] = dbh.db.transaction((tx) =>
+      agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId: session.id,
+        messages: [
+          {
+            id: crypto.randomUUID(),
+            role: 'user',
+            data: { parts: [{ type: 'text', text: 'agent message' }] },
+            status: 'success'
+          }
+        ]
+      })
+    )
     const agentResult = readConversation({ sessionId: session.id, messageId: agentMessage.id })
     expect(agentResult).toMatchObject({ source: 'agent', message: { id: agentMessage.id, sessionId: session.id } })
 
@@ -172,6 +175,50 @@ describe('readConversation', () => {
     expect(() => readConversation({ sessionId: deletedTemporary.id })).toThrowError(
       expect.objectContaining({ code: 'NOT_FOUND' })
     )
+  })
+
+  // AC14: catches the reader hiding background sessions, which leaves a failed scheduled run unreadable.
+  it('reads a retained scheduled run session', () => {
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'agent-run-reader', type: 'claude-code', name: 'Runner', instructions: '', orderKey: 'run-agent' })
+      .run()
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/cherry-read-run-session')
+    const task = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'nightly',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {
+        agentId: 'agent-run-reader',
+        prompt: 'Do it',
+        timeoutMinutes: 2,
+        workspace: { type: 'system' }
+      },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    const runSession = agentSessionService.create(
+      { agentId: 'agent-run-reader', name: 'Run', workspace: { type: 'user', workspaceId: workspace.id } },
+      'background',
+      task.id
+    )
+    const [message] = dbh.db.transaction((tx) =>
+      agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId: runSession.id,
+        messages: [
+          {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            data: { parts: [{ type: 'text', text: 'run failed halfway' }] },
+            status: 'error'
+          }
+        ]
+      })
+    )
+
+    expect(readConversation({ sessionId: runSession.id })).toMatchObject({
+      source: 'agent',
+      messages: [{ id: message.id, sessionId: runSession.id }]
+    })
   })
 
   it('rejects missing, ambiguous and source-incompatible reads', () => {
@@ -297,10 +344,12 @@ describe('readConversation', () => {
         updatedAt: now
       })
       .run()
-    const [message] = agentSessionMessageService.saveMessages({
-      sessionId: session.id,
-      messages: [{ id: crypto.randomUUID(), role: 'assistant', data: persistedToolData(fileId), status: 'success' }]
-    })
+    const [message] = dbh.db.transaction((tx) =>
+      agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId: session.id,
+        messages: [{ id: crypto.randomUUID(), role: 'assistant', data: persistedToolData(fileId), status: 'success' }]
+      })
+    )
     fileManager.read.mockResolvedValue({ content: 'legacy full output' })
 
     await expect(findPersistedToolOutput(`agent-session:${session.id}`, message.id, 'call-1')).resolves.toEqual({
@@ -341,10 +390,12 @@ describe('readConversation', () => {
       name: 'Handoff source',
       workspace: { type: 'user', workspaceId: workspace.id }
     })
-    agentSessionMessageService.saveMessages({
-      sessionId: session.id,
-      messages: [{ role: 'user', data: { parts: [{ type: 'text', text: 'Agent source' }] }, status: 'success' }]
-    })
+    dbh.db.transaction((tx) =>
+      agentSessionMessageService.saveMessagesTx(tx, {
+        sessionId: session.id,
+        messages: [{ role: 'user', data: { parts: [{ type: 'text', text: 'Agent source' }] }, status: 'success' }]
+      })
+    )
     const agentMaterial = readAllConversationMessages({ sessionId: session.id })
     expect(agentMaterial.source).toBe('agent')
     expect(agentMaterial.messages.length).toBe(1)

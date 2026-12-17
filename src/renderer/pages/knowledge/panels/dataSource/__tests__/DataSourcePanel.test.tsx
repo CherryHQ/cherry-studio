@@ -158,14 +158,14 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
 })
 
 // Each row's actions live behind a whole-row right-click menu (CommandContextMenu). Stub it as a
-// wrapper that opens on contextMenu and renders the `extraItems` as plain buttons so tests can
+// wrapper that opens on contextMenu and renders the `contributions` as plain buttons so tests can
 // right-click a row and click an action.
-type StubExtraItem = {
-  type: 'item' | 'submenu' | 'separator'
+type StubMenuAction = {
+  type: 'command' | 'submenu' | 'separator'
   id?: string
   label?: string
   destructive?: boolean
-  onSelect?: () => void
+  run?: () => void
 }
 
 vi.mock('@renderer/components/command', async () => {
@@ -174,11 +174,11 @@ vi.mock('@renderer/components/command', async () => {
   return {
     CommandContextMenu: ({
       children,
-      extraItems = [],
+      contributions = [],
       onOpenChange
     }: {
       children: ReactNode
-      extraItems?: StubExtraItem[]
+      contributions?: StubMenuAction[]
       onOpenChange?: (open: boolean) => void
     }) => {
       const [open, setOpen] = React.useState(false)
@@ -195,14 +195,14 @@ vi.mock('@renderer/components/command', async () => {
           </div>
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                       onOpenChange?.(false)
                     }}>
@@ -216,7 +216,7 @@ vi.mock('@renderer/components/command', async () => {
     },
     // The row's hover "more" button opens the same item model on click. Stub it as a toggle on
     // the trigger (mirroring the real asChild) so tests can open the menu and click an action.
-    CommandPopupMenu: ({ children, extraItems = [] }: { children: ReactNode; extraItems?: StubExtraItem[] }) => {
+    CommandPopupMenu: ({ children, contributions = [] }: { children: ReactNode; contributions?: StubMenuAction[] }) => {
       const [open, setOpen] = React.useState(false)
       const trigger = React.isValidElement(children)
         ? // eslint-disable-next-line @eslint-react/no-clone-element -- Mirrors CommandPopupMenu's asChild trigger path.
@@ -233,14 +233,14 @@ vi.mock('@renderer/components/command', async () => {
           {trigger}
           {open ? (
             <div role="menu">
-              {extraItems
-                .filter((item) => item.type === 'item')
+              {contributions
+                .filter((item) => item.type === 'command')
                 .map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      item.onSelect?.()
+                      item.run?.()
                       setOpen(false)
                     }}>
                     {item.label}
@@ -854,7 +854,8 @@ describe('DataSourcePanel', () => {
     expect(screen.getByText('季度报告.pdf')).toBeInTheDocument()
   })
 
-  it('opens the add dialog when selecting the file source from the header menu', () => {
+  it('opens the add dialog when selecting the file source from the header menu', async () => {
+    const user = userEvent.setup()
     const onAdd = vi.fn()
 
     render(
@@ -870,13 +871,14 @@ describe('DataSourcePanel', () => {
 
     expect(document.querySelector('input[type="file"]')).toBeNull()
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '添加数据源' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '文件' }))
+    await user.click(screen.getByRole('button', { name: '添加数据源' }))
+    await user.click(await screen.findByRole('menuitem', { name: '文件' }))
 
     expect(onAdd).toHaveBeenCalledWith('file')
   })
 
-  it('shows source choices on header add hover and forwards the selected source', () => {
+  it('shows source choices when opening the header add menu and forwards the selected source', async () => {
+    const user = userEvent.setup()
     const onAdd = vi.fn()
 
     render(
@@ -890,8 +892,8 @@ describe('DataSourcePanel', () => {
       />
     )
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: '添加数据源' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '目录' }))
+    await user.click(screen.getByRole('button', { name: '添加数据源' }))
+    await user.click(await screen.findByRole('menuitem', { name: '目录' }))
 
     expect(onAdd).toHaveBeenCalledWith('directory')
   })

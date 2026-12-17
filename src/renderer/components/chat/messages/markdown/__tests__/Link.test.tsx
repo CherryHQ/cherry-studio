@@ -144,6 +144,53 @@ describe('Link', () => {
     })
   })
 
+  it('keeps the author’s link text and selected local agent query', async () => {
+    render(<Link href="/app/local-agents?id=codex">Codex</Link>)
+
+    await userEvent.click(screen.getByRole('button', { name: /💻 Codex/ }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
+  })
+
+  const taskPath = '/settings/scheduled-tasks/9cc7469d-1234-4567-89ab-cdef01234567'
+
+  it.each([taskPath, '/settings/plugins/example', '/settings/prompts'])(
+    'keeps formatted link text for %s',
+    async (path) => {
+      render(
+        <Link href={path}>
+          Open <strong>details</strong>
+        </Link>
+      )
+
+      await userEvent.click(screen.getByRole('button', { name: /Open details/ }))
+      expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path, query: undefined })
+    }
+  )
+
+  it.each([null, <em key="space"> </em>, taskPath, taskPath + '?source=chat'])(
+    'falls back to the page name for empty or path-only text (%#)',
+    (children) => {
+      render(<Link href={taskPath + '?source=chat'}>{children}</Link>)
+      expect(screen.getByRole('button')).toHaveAccessibleName(/^⏰ (Scheduled Tasks|定时任务)$/)
+    }
+  )
+
+  it.each([
+    ['/app/api-gateway', /统一网关|Unified Gateway/],
+    ['/settings/labs', /实验室|Labs/]
+  ] as const)('navigates to %s with a localized label instead of opening a file', async (path, label) => {
+    const openFilePath = vi.fn()
+    render(
+      <Link href={path} openFilePath={openFilePath}>
+        {path}
+      </Link>
+    )
+
+    await userEvent.click(screen.getByRole('button', { name: label }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path })
+    expect(openFilePath).not.toHaveBeenCalled()
+  })
+
   it('uses trusted registry data when the opaque id and href agree', () => {
     mocks.findCitationInChildren.mockReturnValue('1')
     const onParentClick = vi.fn()

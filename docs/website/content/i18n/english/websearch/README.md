@@ -23,15 +23,15 @@ Click the 🌐 **globe** icon in the toolbar of the chat input box to turn on we
 
 ## Configured Service or the Model's Own Search
 
-Which route web search takes is decided by the **"Prefer model-native web tools"** switch at the bottom of `Settings → Web Search`, which is **on by default**:
+Which route web search takes is decided by the **Prefer model-native web tools in chat** switch at the top of **Settings → Tools → Web Search**, which is **on by default**:
 
-* **Off**: clicking 🌐 uses the service configured in `Settings → Web Search` — initially the key-free Exa MCP.
+* **Off**: clicking 🌐 uses the service configured in **Settings → Tools → Web Search** — initially the key-free Exa MCP.
 * **On (default)**: if the model itself has **native search** (a small globe icon 🌐 next to the model name), the model handles web search on its own.
 
 {% hint style="info" %}
 This switch determines which route is used for **web search from the chat input box (🌐)**.
 
-**Agent conversations** (Claude Code, pi, pi durable) currently **always** use the search and URL fetch services you configure in `Settings → Web Search`, so they still consume the corresponding providers' quotas.
+**Agent conversations** (Claude Code, pi, pi durable) currently **always** use the search and URL fetch services you configure in **Settings → Tools → Web Search**, so they still consume the corresponding providers' quotas.
 
 There are two reasons. Agent sessions that forward model requests through the local gateway (pi, pi durable, and Claude Code on an API key) get no provider-side native web tool declarations from the gateway, and their runtimes have no path for injecting those tools. Subscription-backed Claude Code sessions do not go through the gateway at all: their native `WebSearch` / `WebFetch` tools are disabled for that runtime separately.
 {% endhint %}
@@ -51,14 +51,12 @@ A few models can search the web even without the globe icon, depending on the pr
 
 ## Configure Services in Settings
 
-Open `Settings → Web Search`. The configuration has two parts, each with a dropdown for choosing a provider; **the selected one becomes the default for that capability**:
+Open **Settings → Tools → Web Search**. Under **Providers**, select **Configure** in the row you want to change, then use the dropdown to choose a provider. The app saves separate defaults for keyword search and reading web pages:
 
 | Section | Purpose |
 | ------------- | --------------------- |
-| **Search provider** | Searches the web based on your question and returns result summaries |
-| **URL fetch provider** | Fetches the main text of a given URL to fill in the content of search results |
-
-<figure><img src="../../../assets/28a956b12b6cba70c2524f66.webp" alt=""><figcaption><p>Web Search settings: the Search provider and URL fetch provider sections, and the "Prefer model-native web tools" switch at the bottom</p></figcaption></figure>
+| **Keyword search** | Searches the web based on your question and returns result summaries |
+| **Read web pages** | Fetches the main text of a given URL to fill in the content of search results |
 
 ### Built-in Providers
 
@@ -79,13 +77,15 @@ The following services are built in, in two types — **API** and **MCP**:
 
 > Apart from the default **Exa MCP** (no key needed), most API providers require their own API key; **SearXNG** needs the address of your own deployment, and **Fetch** is built in and needs no configuration.
 
-### Advanced Settings
+<a id="advanced-settings"></a>
+
+### Search result settings
+
+Select **Configure** in the **Keyword search** row, then expand **Search result settings**.
 
 * **Number of search results**: how many results are returned per search (default 5, up to 100). Without compression, a large number consumes more tokens.
 * **Search result compression**: compresses the returned content before passing it to the model, saving tokens. Choose **None** to pass results as-is, or **Cutoff** to truncate each result to a set length.
 * **Search result blacklist**: blocks websites you don't want to see; see [Web Search Blacklist Configuration](blacklist.md).
-
-<figure><img src="../../../assets/e1c92c18302a979103a16696.webp" alt=""><figcaption><p>Advanced settings: number of results, compression method (None / Cutoff), and blacklist</p></figcaption></figure>
 
 ## Related Guides
 

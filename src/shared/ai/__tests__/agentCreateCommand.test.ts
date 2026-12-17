@@ -19,14 +19,11 @@ const values: AgentCreateValues = {
 const defaultSettings: AgentCreateSettings = {
   languageMode: 'inherit',
   languageCustom: '',
-  heartbeatEnabled: false,
-  heartbeatInterval: 30,
-  heartbeatTimeoutMinutes: 2,
   envVarsText: ''
 }
 
 describe('buildCreateAgentCommand', () => {
-  it.each(['claude-code', 'pi', 'pi-durable'] as const)(
+  it.each(['claude-code', 'pi-durable'] as const)(
     'sends auto-selected MCP servers to a %s agent only when its runtime supports MCP',
     (agentType) => {
       const command = buildCreateAgentCommand({ ...values, agentType, mcpServerIds: ['mcp-1'] })
@@ -70,9 +67,6 @@ describe('buildCreateAgentCommand', () => {
       agentSettings: {
         languageMode: 'custom',
         languageCustom: '日本語',
-        heartbeatEnabled: true,
-        heartbeatInterval: 45,
-        heartbeatTimeoutMinutes: 10,
         envVarsText: 'API_KEY=secret\n\nQUERY=a=b'
       }
     })
@@ -82,9 +76,6 @@ describe('buildCreateAgentCommand', () => {
       avatar: '🤖',
       permission_mode: 'auto',
       language: '日本語',
-      heartbeat_enabled: true,
-      heartbeat_interval: 45,
-      heartbeat_timeout_minutes: 10,
       env_vars: { API_KEY: 'secret', QUERY: 'a=b' }
     })
   })
@@ -105,9 +96,9 @@ describe('buildCreateAgentCommand', () => {
     expect(command).not.toHaveProperty('disabledTools')
   })
 
-  it('uses pi runtime defaults and omits unsupported model tiers', () => {
-    expect(buildCreateAgentCommand({ ...values, agentType: 'pi', permissionMode: 'acceptEdits' })).toEqual({
-      type: 'pi',
+  it('uses pi-durable runtime defaults and omits unsupported model tiers', () => {
+    expect(buildCreateAgentCommand({ ...values, agentType: 'pi-durable', permissionMode: 'acceptEdits' })).toEqual({
+      type: 'pi-durable',
       name: 'Researcher',
       model: 'provider::model',
       description: 'Investigates a topic',

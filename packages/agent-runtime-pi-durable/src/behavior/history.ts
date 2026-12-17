@@ -1,3 +1,4 @@
+import type { Draft } from '@earendil-works/chord/delta'
 import {
   AssistantEntry,
   defineDoc,
@@ -8,10 +9,12 @@ import {
   ToolResultEntry,
   ToolTask,
   type ConversationId,
+  type ConversationDocToken,
   type Cursor,
   type EntryRecord,
   type EntryId,
   type GenerationInput,
+  type JsonObject,
   type Page,
   type TaskRecord,
   type TaskId,
@@ -404,12 +407,16 @@ export async function readFacts(
   folds: DurableFolds,
   id: ConversationId,
   abandoned: ReadonlySet<TaskId> = new Set(),
-  at?: EntryId
+  at?: EntryId,
+  readDocument: <T extends JsonObject>(token: ConversationDocToken<T>, id: ConversationId) => Promise<T | Draft<T>> = (
+    token,
+    id
+  ) => tx.doc(token, id)
 ): Promise<ConversationFacts> {
   const fold = await folds.advance(tx, id)
   const end = at === undefined ? fold.history.length : (fold.ends.findLast((item) => item.entry <= at)?.end ?? 0)
   const history = fold.history.slice(0, end)
-  const summaries = await tx.doc(nativeSummaryUsage, id)
+  const summaries = await readDocument(nativeSummaryUsage, id)
   for (const [key, value] of Object.entries(summaries.records)) {
     history.push({
       kind: 'record',
@@ -417,8 +424,8 @@ export async function readFacts(
       record: { type: 'summary-usage', value: { ...value.owner, usage: { ...value.usage } } }
     })
   }
-  const live = await tx.doc(LiveDoc, id)
-  const inbox = await tx.doc(InboxDoc, id)
+  const live = await readDocument(LiveDoc, id)
+  const inbox = await readDocument(InboxDoc, id)
   const record = (await tx.conversation(id))!
   const origin = fold.origins.findLast((item) => item.at < end)?.value
   const children = new Map<
@@ -429,10 +436,10 @@ export async function readFacts(
     if (first >= end) continue
     const childId = conversationId(child)
     const childFold = await folds.advance(tx, childId)
-    const childLive = await tx.doc(LiveDoc, childId)
+    const childLive = await readDocument(LiveDoc, childId)
     const ids = childFold.runIds()
     const runUsage = Array.from(ids, () => ({ ...ZERO_USAGE }))
-    const childSummaries = await tx.doc(nativeSummaryUsage, childId)
+    const childSummaries = await readDocument(nativeSummaryUsage, childId)
     for (const value of Object.values(childSummaries.records)) {
       const run = ids.findIndex((id) => id === value.runId)
       if (run >= 0) addUsage(runUsage[run], value.usage)

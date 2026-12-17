@@ -40,10 +40,29 @@ export type PreferenceShortcutType = {
 /** Global menu presentation mode: native system menus or Cherry custom menus. */
 export type MenuPresentationMode = 'native' | 'cherry'
 
+export type TerminalCursorStyle = 'block' | 'bar' | 'underline'
+
 /** Side of a wide Agent file pane that holds the file tree. */
 export type AgentFilePaneTreePosition = 'left' | 'right'
 
 export type AgentDetailsSectionConfig = { id: string; visible: boolean }
+
+export type AgentWorkbenchDockPosition = 'right' | 'bottom'
+
+export type AgentWorkbenchConfig = {
+  order: string[]
+  pinnedIds: string[]
+  hiddenIds: string[]
+  dockPosition: AgentWorkbenchDockPosition
+}
+
+export type AgentWorkbenchHintsConfig = {
+  launcherHintDismissed: boolean
+  terminalDockHintDismissed: boolean
+  hasMovedDock: boolean
+  tipsDisabled: boolean
+  seenToolIds: string[] | null
+}
 
 export type OnboardingProviderSetupStatus = 'pending' | 'completed' | 'skipped'
 
@@ -147,6 +166,7 @@ export type TopicTabPosition = 'left' | 'right'
 export type AgentSessionDisplayMode = 'time' | 'agent' | 'workdir'
 
 export type BrowserStartPageMode = 'blank' | 'last' | 'custom'
+export type RemoteRelayMode = 'auto' | 'official' | 'custom'
 
 export const SIDEBAR_FAVORITES = [
   'assistants',
@@ -160,6 +180,8 @@ export const SIDEBAR_FAVORITES = [
   'files',
   'code_tools',
   'notes',
+  'api_gateway',
+  'usage',
   'openclaw'
 ] as const
 
@@ -373,7 +395,8 @@ export interface WebSearchProvider {
 // CodeCLI Types
 // ============================================================================
 
-export const CODE_CLI_IDS = Object.values(CodeCli) as unknown as readonly [
+// Retain retired CLI configuration keys when reading and updating stored preferences.
+export const CODE_CLI_IDS = [...Object.values(CodeCli), 'gemini-cli'] as unknown as readonly [
   'claude-code',
   'openai-codex',
   'opencode',
@@ -386,6 +409,7 @@ export const CODE_CLI_IDS = Object.values(CodeCli) as unknown as readonly [
   'qoder-cli',
   'github-copilot-cli',
   'pi',
+  'omp',
   'hermes',
   'minimax-code'
 ]
@@ -413,12 +437,18 @@ export interface CodeCliToolState {
   current: string | null
   /** Terminal app — an id from `code_cli.get_available_terminals`. */
   terminal?: string
-  /** Working directory for this CLI tool (shared across all its providers). */
+  /** Legacy per-tool working directory and history, read when initializing the shared workspace. */
   directory?: string
+  directoryHistory?: string[]
 }
 
-/** Preference value for `feature.code_cli.configs`. */
-export type CodeCliConfigs = Partial<Record<CodeCliId, CodeCliToolState>>
+/** Code Mate state keyed by CLI id, or by preset id for ACP-only agents. */
+export type CodeCliConfigs = Partial<Record<string, CodeCliToolState>>
+
+export interface CodeCliWorkspace {
+  directory?: string
+  directoryHistory?: string[]
+}
 
 // ============================================================================
 // WebSearch Compression Types (v2 - Flattened)
@@ -505,3 +535,5 @@ export type AdvertisedRemoteEndpoint = DirectEndpoint & {
   /** Original validated input for display; transport endpoints omit this field. */
   inputUrl?: string
 }
+
+export type ContextUsageDisplayFormat = 'compact' | 'exact'

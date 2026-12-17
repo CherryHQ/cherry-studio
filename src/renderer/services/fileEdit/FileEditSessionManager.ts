@@ -28,6 +28,7 @@ export interface SessionSnapshot {
   readonly metadataRecoveryPending: boolean
   readonly freshness: 'known' | 'unknown'
   readonly sealed: boolean
+  readonly target: 'ready' | 'checking' | 'unverified' | 'retired'
 }
 
 interface DiskSnapshot extends DecodedFileText {
@@ -40,6 +41,7 @@ interface Session {
   observationTimer?: ReturnType<typeof setTimeout>
   revalidation?: Promise<void>
   key: string
+  path?: string
   disk: DiskSnapshot
   snapshot: SessionSnapshot
   listeners: Set<() => void>
@@ -71,8 +73,13 @@ export interface SessionLease {
   release(): void
 }
 
+export interface FileMutationFinishOptions {
+  /** Source paths confirmed displaced by a committed file operation. */
+  displacedPaths: readonly string[]
+}
+
 export interface PreparedFileMutation {
-  finish(): Promise<void>
+  finish(options?: FileMutationFinishOptions): Promise<void>
 }
 
 function asError(value: unknown): Error {
@@ -81,8 +88,16 @@ function asError(value: unknown): Error {
 
 class AcquisitionInterruptedError extends Error {}
 
+function targetUnavailable(error: unknown): boolean {
+  return (
+    error instanceof IpcError &&
+    (error.code === fileErrorCodes.EDIT_MISSING || error.code === fileErrorCodes.EDIT_TARGET_CHANGED)
+  )
+}
+
 export class FileEditSessionManager {
   private readonly sessions = new Map<string, Session>()
+  private readonly retiredDrafts = new Map<string, Session>()
   private readonly acquisitions = new Map<string, Promise<Session>>()
   private acquisitionEpoch = 0
   private mutationSettled?: Promise<void>
@@ -101,16 +116,28 @@ export class FileEditSessionManager {
     this.composing = value
   }
   private publishInventory(): void {
-    this.inventory = [...this.sessions.values()]
-      .filter((session) => !session.attachments.size && (session.snapshot.isDirty || !!session.snapshot.saveError))
-      .map((session) => session.snapshot)
+    const detached = [...this.sessions.values()].filter(
+      (session) => !session.attachments.size && (session.snapshot.isDirty || session.snapshot.saveError)
+    )
+    this.inventory = [...detached, ...this.retiredDrafts.values()].map((session) => session.snapshot)
     for (const listener of this.inventoryListeners) listener()
   }
   async recover(sessionId: string, action: 'retry' | 'discard'): Promise<void> {
+    if (this.mutationSettled) throw new Error('A file transition is already running')
+    const retired = this.retiredDrafts.get(sessionId)
+    if (retired) {
+      if (action === 'retry') throw new Error('File edit target is unavailable')
+      this.retiredDrafts.delete(sessionId)
+      this.publish(retired, { draft: retired.disk.content, conflict: false, saveError: undefined })
+      return
+    }
     const session = [...this.sessions.values()].find((candidate) => candidate.snapshot.sessionId === sessionId)
     if (!session || session.attachments.size) return
     if (action === 'discard') await this.replace(session, 'discard')
-    else await this.flush(session)
+    else {
+      if (!this.canWrite(session)) throw new Error('File edit target is unavailable')
+      await this.flush(session)
+    }
   }
 
   async prepareMutation(): Promise<PreparedFileMutation> {
@@ -136,7 +163,9 @@ export class FileEditSessionManager {
       settlement.resolve()
     }
     // Sessions already parked in conflict/error keep their draft for recovery; they must not block other files.
-    const flushable = affected.filter((session) => !session.snapshot.conflict && !session.snapshot.saveError)
+    const flushable = affected.filter(
+      ({ snapshot }) => snapshot.target === 'ready' && !snapshot.conflict && !snapshot.saveError
+    )
     const results = await Promise.allSettled(flushable.map((session) => this.flush(session)))
     const failure = results.find((result) => result.status === 'rejected')
     if (failure?.status === 'rejected') {
@@ -146,16 +175,26 @@ export class FileEditSessionManager {
     await Promise.all(affected.map((session) => session.queue))
     let finishing: Promise<void> | undefined
     return {
-      finish: () => {
-        finishing ??= (async () => {
+      finish: (options?: FileMutationFinishOptions) => {
+        finishing ??= Promise.resolve().then(async () => {
           try {
             await Promise.all(
-              affected.filter((session) => session.attachments.size).map((session) => this.invalidate(session, true))
+              affected.map(async (session) => {
+                const { path } = session
+                if (
+                  path &&
+                  options?.displacedPaths.some((source) => path === source || path.startsWith(`${source}/`))
+                ) {
+                  this.retire(session)
+                } else if (!options || session.attachments.size) {
+                  await this.invalidate(session, true)
+                }
+              })
             )
           } finally {
             unseal()
           }
-        })()
+        })
         return finishing
       }
     }
@@ -169,8 +208,8 @@ export class FileEditSessionManager {
       const epoch = this.acquisitionEpoch
       const retained = this.sessions.get(key)
       if (retained) {
-        const lease = this.attach(retained)
-        void this.invalidate(retained)
+        const lease = this.attach(retained, true)
+        await this.verifyRetainedTarget(retained)
         return lease
       }
       let opening = this.acquisitions.get(key)
@@ -191,7 +230,16 @@ export class FileEditSessionManager {
   }
 
   listRetained(): readonly SessionSnapshot[] {
-    return [...this.sessions.values()].map((session) => session.snapshot)
+    return [...this.sessions.values(), ...this.retiredDrafts.values()].map((session) => session.snapshot)
+  }
+
+  private async verifyRetainedTarget(session: Session): Promise<void> {
+    do {
+      await session.queue
+      while (this.mutationSettled) await this.mutationSettled
+      if (session.snapshot.target === 'retired') return
+      await this.invalidate(session)
+    } while (session.snapshot.target === 'checking')
   }
 
   private async open(
@@ -220,6 +268,7 @@ export class FileEditSessionManager {
       if (this.mutationSettled || epoch !== this.acquisitionEpoch) throw new AcquisitionInterruptedError()
       const session: Session = {
         key,
+        path: handle.kind === 'path' ? handle.path : undefined,
         resource,
         observation,
         releaseObservation,
@@ -249,7 +298,8 @@ export class FileEditSessionManager {
           conflict: false,
           metadataRecoveryPending: false,
           freshness: 'known',
-          sealed: false
+          sealed: false,
+          target: 'ready'
         }
       }
       opened = session
@@ -264,17 +314,21 @@ export class FileEditSessionManager {
     }
   }
 
-  private attach(session: Session): SessionLease {
+  private attach(session: Session, checking = false): SessionLease {
     const attachment = Symbol('file attachment')
     session.attachments.add(attachment)
+    if (checking) session.readGeneration++
     this.observe(session)
-    this.publishInventory()
     session.binding = attachment
-    this.publish(session, { bindingEpoch: session.snapshot.bindingEpoch + 1 })
+    this.publish(session, {
+      bindingEpoch: session.snapshot.bindingEpoch + 1,
+      target: checking ? 'checking' : session.snapshot.target
+    })
     let released = false
     const current = () => !released && session.binding === attachment && !session.snapshot.sealed
-    const command = (run: () => Promise<void>) => {
-      if (!current()) return Promise.reject(new Error('File editor binding is no longer writable'))
+    const writable = () => current() && this.canWrite(session)
+    const command = (run: () => Promise<void>, allowed = writable) => {
+      if (!allowed()) return Promise.reject(new Error('File editor binding is no longer writable'))
       return run()
     }
     return {
@@ -286,7 +340,7 @@ export class FileEditSessionManager {
         }
       },
       get writable() {
-        return !released && session.binding === attachment
+        return writable()
       },
       acceptEdit: (
         text,
@@ -294,8 +348,7 @@ export class FileEditSessionManager {
         bindingEpoch = session.snapshot.bindingEpoch
       ) => {
         if (
-          !current() ||
-          !!session.snapshot.readError ||
+          !writable() ||
           documentEpoch !== session.snapshot.documentEpoch ||
           bindingEpoch !== session.snapshot.bindingEpoch
         )
@@ -313,7 +366,7 @@ export class FileEditSessionManager {
         else this.cancelTimer(session)
       },
       flush: () => command(() => this.flush(session)),
-      discard: () => command(() => this.replace(session, 'discard')),
+      discard: () => command(() => this.replace(session, 'discard'), current),
       reload: () => command(() => this.replace(session, 'reload')),
       keepLocal: () => command(() => this.replace(session, 'keep')),
       invalidate: () => this.invalidate(session),
@@ -323,7 +376,7 @@ export class FileEditSessionManager {
           await this.invalidate(session)
           if (session.snapshot.freshness !== 'known')
             throw session.snapshot.readError ?? new Error('File refresh failed')
-        }),
+        }, current),
       release: () => {
         if (released) return
         released = true
@@ -332,7 +385,12 @@ export class FileEditSessionManager {
         if (session.binding === attachment) {
           session.binding = undefined
           this.cancelTimer(session)
-          if (session.snapshot.isDirty && !session.snapshot.saveError && !session.snapshot.conflict)
+          if (
+            this.canWrite(session) &&
+            session.snapshot.isDirty &&
+            !session.snapshot.saveError &&
+            !session.snapshot.conflict
+          )
             void this.flush(session).catch(() => {})
         }
         this.evict(session)
@@ -358,13 +416,14 @@ export class FileEditSessionManager {
     return { ...decodeFileText(result.data), baseline: result.baseline }
   }
 
-  private adoptBaseline(session: Session, disk: DiskSnapshot): void {
+  private adoptBaseline(session: Session, disk: DiskSnapshot, patch?: Partial<SessionSnapshot>): void {
     session.disk = disk
     session.readGeneration++
     this.publish(session, {
       savedContent: disk.content,
       savedSizeBytes: disk.baseline.version.size,
-      freshness: 'known'
+      freshness: 'known',
+      ...patch
     })
   }
 
@@ -374,7 +433,11 @@ export class FileEditSessionManager {
   }
 
   private canAutoSave(session: Session): boolean {
-    return session.autoSave && !session.snapshot.saveError && !session.snapshot.conflict && !session.snapshot.sealed
+    return session.autoSave && this.canWrite(session) && !session.snapshot.saveError && !session.snapshot.conflict
+  }
+
+  private canWrite({ snapshot }: Session): boolean {
+    return snapshot.target === 'ready' && !snapshot.sealed && !snapshot.readError
   }
 
   private schedule(session: Session): void {
@@ -485,41 +548,46 @@ export class FileEditSessionManager {
   }
 
   private invalidate(session: Session, preparing = false): Promise<void> {
+    if (this.sessions.get(session.key) !== session) return Promise.resolve()
     session.needsRevalidation = true
     session.preparingRevalidation ||= preparing
     session.readGeneration++
     if (session.revalidation) return session.revalidation
-    const task = (async () => {
-      do {
-        const preparing = session.preparingRevalidation
-        session.preparingRevalidation = false
-        session.needsRevalidation = false
-        await this.revalidate(session, preparing)
-      } while (
-        session.needsRevalidation &&
-        !session.pending &&
-        (!session.snapshot.sealed || session.preparingRevalidation) &&
-        this.sessions.get(session.key) === session
-      )
-    })()
-    session.revalidation = task.finally(() => {
-      session.revalidation = undefined
+    session.revalidation = Promise.resolve().then(async () => {
+      try {
+        do {
+          const preparing = session.preparingRevalidation
+          session.preparingRevalidation = false
+          session.needsRevalidation = false
+          await this.revalidate(session, preparing)
+        } while (
+          session.needsRevalidation &&
+          !session.pending &&
+          (!session.snapshot.sealed || session.preparingRevalidation) &&
+          this.sessions.get(session.key) === session
+        )
+      } finally {
+        session.revalidation = undefined
+      }
     })
     return session.revalidation
   }
 
   private async revalidate(session: Session, preparing = false): Promise<void> {
-    this.publish(session, { freshness: 'unknown' })
+    if (this.sessions.get(session.key) !== session) return
     if (session.pending || (session.snapshot.sealed && !preparing)) {
       session.needsRevalidation = true
       return
     }
+    const checking = preparing || session.snapshot.target !== 'ready'
+    this.publish(session, { freshness: 'unknown' })
     const generation = ++session.readGeneration
     const observedVersion = session.observation.getSnapshot().version
     const revision = session.snapshot.revision
     session.needsRevalidation = false
     try {
       await session.observation.whenReady().catch(() => {})
+      if (generation !== session.readGeneration) return
       const disk = await this.read(session.resource)
       if (
         session.observation.getSnapshot().version !== observedVersion ||
@@ -529,28 +597,24 @@ export class FileEditSessionManager {
         (session.snapshot.sealed && !preparing)
       )
         return
-      this.publish(session, { readError: undefined, freshness: 'known' })
-      if (session.snapshot.isDirty) {
-        if (disk.baseline.contentHash !== session.disk.baseline.contentHash) this.publish(session, { conflict: true })
-        else this.adoptBaseline(session, disk)
+      if (session.snapshot.isDirty && disk.baseline.contentHash !== session.disk.baseline.contentHash) {
+        this.publish(session, { target: 'ready', readError: undefined, freshness: 'known', conflict: true })
         return
       }
-      const changed = disk.content !== session.disk.content
-      this.adoptBaseline(session, disk)
-      if (changed)
-        this.publish(session, {
+      const replaceDraft = !session.snapshot.isDirty && disk.content !== session.disk.content
+      this.adoptBaseline(session, disk, {
+        target: 'ready',
+        readError: undefined,
+        ...(replaceDraft && {
           draft: disk.content,
           revision: revision + 1,
           documentEpoch: session.snapshot.documentEpoch + 1
         })
+      })
     } catch (error) {
       if (generation === session.readGeneration) {
-        if (
-          preparing ||
-          (error instanceof IpcError &&
-            (error.code === fileErrorCodes.EDIT_MISSING || error.code === fileErrorCodes.EDIT_TARGET_CHANGED))
-        )
-          this.publish(session, { readError: asError(error) })
+        if (targetUnavailable(error)) this.retire(session, asError(error))
+        else if (checking) this.publish(session, { target: 'unverified', readError: asError(error) })
         logger.warn('File edit observation read failed', {
           sessionId: session.snapshot.sessionId,
           error: asError(error)
@@ -577,6 +641,14 @@ export class FileEditSessionManager {
     }, 10_000)
   }
 
+  private retire(session: Session, readError?: Error): void {
+    session.binding = undefined
+    const patch = { target: 'retired', readError, freshness: 'unknown', sealed: false } as const
+    this.close(session)
+    if (session.snapshot.isDirty) this.retiredDrafts.set(session.snapshot.sessionId, session)
+    this.publish(session, patch)
+  }
+
   private evict(session: Session): void {
     if (
       session.attachments.size ||
@@ -587,11 +659,15 @@ export class FileEditSessionManager {
     )
       return
     if (this.sessions.get(session.key) !== session) return
+    this.close(session)
+    this.publishInventory()
+  }
+
+  private close(session: Session): void {
     this.sessions.delete(session.key)
     clearTimeout(session.observationTimer)
     session.releaseObservation?.()
     session.releaseObservation = undefined
-    this.publishInventory()
     this.cancelTimer(session)
     session.readGeneration++
     void ipcApi

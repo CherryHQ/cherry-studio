@@ -13,8 +13,10 @@ import type {
 
 import type { AiPlugin } from '@cherrystudio/ai-core'
 import type { StringKeys } from '@cherrystudio/ai-core/provider'
+import type { EndpointType } from '@shared/data/types/model'
 
 import type { MediaCapabilities } from '../../../messages/messageCapabilities'
+import type { OutboundMediaBudget } from '../../../messages/outboundMediaBudget'
 import type { AppProviderSettingsMap, CallOverrides, ContextOwner } from '../../../types'
 import type { WrapLanguageModel } from '../retry/createRetryableWrap'
 
@@ -106,6 +108,7 @@ export interface AgentOptions {
 
 export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   contextOwner?: ContextOwner
+  endpointType?: EndpointType
   providerId: T
   providerSettings: AppProviderSettingsMap[T]
   modelId: string
@@ -125,4 +128,6 @@ export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   mediaCapabilities?: MediaCapabilities
   /** Media a tool result may carry to this wire+model; defaults to `mediaCapabilities`. */
   toolResultMediaCapabilities?: MediaCapabilities
+  /** Optional outbound body limit + media budget applied when hydrating persisted tool media. */
+  mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
 }

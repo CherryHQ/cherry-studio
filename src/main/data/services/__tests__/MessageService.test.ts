@@ -413,6 +413,23 @@ describe('MessageService', () => {
     })
   })
 
+  it('finds imported messages by their original dates and preserves topic activity', () => {
+    const createdAt = '2025-02-03T09:00:00.125Z'
+    const updatedAt = '2025-02-04T11:30:00.750Z'
+    const topic = topicService.create({ createdAt, lastActivityAt: updatedAt })
+    const message = messageService.create(topic.id, { role: 'user', data: mainText('Hello'), createdAt, updatedAt })
+
+    expect(message).toMatchObject({ createdAt, updatedAt })
+    expect(topicService.getById(topic.id)).toMatchObject({ createdAt, lastActivityAt: updatedAt })
+    const { items } = messageService.listLiveCreatedInRangeMetadataPage({
+      topicId: topic.id,
+      fromMs: Date.parse(createdAt),
+      toMs: Date.parse(updatedAt),
+      limit: 10
+    })
+    expect(items.map((item) => item.id)).toEqual([message.id])
+  })
+
   it('tracks conversation activity independently from metadata and later assistant rewrites', async () => {
     await dbh.db.insert(topicTable).values({
       id: 'topic-activity',
@@ -442,9 +459,16 @@ describe('MessageService', () => {
       expect(topicService.getById('topic-activity').lastActivityAt).toBe('1970-01-01T00:00:02.000Z')
 
       now.mockReturnValue(3_000)
+      notifyDataApiDataChangeMock.mockClear()
       messageService.finalizeAssistantMessage(assistant.id, {
         data: mainText('projection rewrite'),
         status: 'success'
+      })
+      expect(notifyDataApiDataChangeMock.mock.calls.flatMap(([effects]) => effects)).toContainEqual({
+        endpoint: '/topics/:topicId/messages',
+        kind: 'projection',
+        routeParams: { topicId: 'topic-activity' },
+        entityIds: [assistant.id]
       })
       topicService.update('topic-activity', { name: 'Renamed' })
 
@@ -1213,9 +1237,44 @@ describe('MessageService', () => {
       expect(page('c2')).toEqual({ ids: ['c1'], nextCursor: undefined })
       expect(() => page('side')).toThrowError(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
     })
+
+    it('returns no nextCursor when the newest page already reaches the first turn', async () => {
+      await dbh.db.insert(topicTable).values({ id: 'topic-full', activeNodeId: 'f2', orderKey: 'full' })
+      await dbh.db.insert(messageTable).values(
+        withRoot('topic-full', [
+          { id: 'f1', parentId: null, topicId: 'topic-full', role: 'user', data: mainText('f1'), status: 'success' },
+          {
+            id: 'f2',
+            parentId: 'f1',
+            topicId: 'topic-full',
+            role: 'assistant',
+            data: mainText('f2'),
+            status: 'success'
+          }
+        ])
+      )
+
+      const result = messageService.getBranchMessages('topic-full', { limit: 2, includeSiblings: false })
+
+      expect(result.items.map((item) => item.message.id)).toEqual(['f1', 'f2'])
+      expect(result.nextCursor).toBeUndefined()
+    })
   })
 
   describe('search', () => {
+    it.each(['Москва', 'москва', 'мо'])('finds Cyrillic text in a topic message for %s', async (q) => {
+      const topicId = 'topic-unicode'
+      const text = 'Москва — столица России.'
+      const message = messageService.create(topicId, {
+        parentId: await seedTopicWithRoot(topicId),
+        role: 'user',
+        data: partsText(text),
+        status: 'success'
+      })
+
+      expect(messageService.search({ q }).items).toMatchObject([{ messageId: message.id, snippet: text }])
+    })
+
     it('searches v2 parts text and returns message snippets', async () => {
       await dbh.db.insert(topicTable).values({ id: 'topic-search', activeNodeId: 'm-search-1', orderKey: 's0' })
       await dbh.db.insert(messageTable).values(
@@ -1349,7 +1408,7 @@ describe('MessageService', () => {
             parentId: null,
             topicId: 'topic-search-literal',
             role: 'assistant',
-            data: partsText('Save 50% off today.'),
+            data: partsText('Save 50`%` off today.'),
             status: 'success',
             siblingsGroupId: 0,
             createdAt: 100,
@@ -4460,5 +4519,74 @@ describe('MessageService', () => {
     expect(messageService.getById(id).messageSnapshot).toEqual(snapshot)
     messageService.delete(id)
     expect(readRefs(id)).toEqual([])
+  })
+
+  it('preserves searchable_text bucket ordering across mixed text and code parts', async () => {
+    const topicId = 'fts-bucket-order'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: 'alpha' },
+          { type: 'data-code', data: { content: 'code123', language: 'ts' } },
+          { type: 'text', text: 'omega' }
+        ]
+      }
+    })
+    const row = dbh.sqlite.prepare('SELECT searchable_text FROM message WHERE id = ?').get(msg.id) as {
+      searchable_text: string
+    }
+    expect(row.searchable_text).toBe('alpha omega code123')
+  })
+
+  it('skips JS whitespace-only parts when computing getTree previews', async () => {
+    const topicId = 'tree-whitespace-preview'
+    await seedTopicWithRoot(topicId)
+    const msg = messageService.create(topicId, {
+      role: 'assistant',
+      data: {
+        parts: [
+          { type: 'text', text: '\n\t  \u00a0' },
+          { type: 'text', text: '\n  Actual message  ' }
+        ]
+      }
+    })
+    const tree = messageService.getTree(topicId)
+    expect(tree.nodes.find((node) => node.id === msg.id)?.preview).toBe('Actual message')
+  })
+
+  it('getBranchMessages excludes unrelated sibling groups under the same parent', async () => {
+    const topicId = 'branch-siblings-filter'
+    const rootId = await seedTopicWithRoot(topicId)
+    const userMsg = messageService.create(topicId, {
+      parentId: rootId,
+      role: 'user',
+      data: mainText('Prompt')
+    })
+    const group1a = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 A')
+    })
+    const group1b = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 1,
+      data: mainText('Group 1 B')
+    })
+    const unrelated = messageService.create(topicId, {
+      parentId: userMsg.id,
+      role: 'assistant',
+      siblingsGroupId: 2,
+      data: mainText('Unrelated Group 2')
+    })
+    topicService.setActiveNode(topicId, group1a.id)
+
+    const result = messageService.getBranchMessages(topicId, { includeSiblings: true })
+    const entry = result.items.find((item) => item.message.id === group1a.id)
+    expect(entry?.siblingsGroup?.map((s) => s.id)).toEqual([group1b.id])
+    expect(entry?.siblingsGroup?.some((s) => s.id === unrelated.id)).toBe(false)
   })
 })

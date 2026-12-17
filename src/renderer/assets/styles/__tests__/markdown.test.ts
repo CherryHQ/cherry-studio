@@ -4,6 +4,9 @@ import postcss, { type Rule } from 'postcss'
 import { describe, expect, it } from 'vitest'
 
 const markdownStyles = readFileSync('src/renderer/assets/styles/markdown.css', 'utf8')
+const tailwindStyles = readFileSync('src/renderer/assets/styles/tailwind.css', 'utf8')
+const appMarkdownSource = readFileSync('src/renderer/components/markdown/AppMarkdown.tsx', 'utf8')
+const latexPreviewSource = readFileSync('src/renderer/components/Preview/LatexPreview.tsx', 'utf8')
 
 describe('markdown image capture styles', () => {
   it('unclips inline and block formula bounds while capturing', () => {
@@ -98,5 +101,22 @@ describe('markdown code styles', () => {
       'font-variant-ligatures': 'none'
     })
     expect(declarations).not.toHaveProperty('font-feature-settings')
+  })
+})
+
+describe('katex css delivery (issue #18869)', () => {
+  it('loads katex in every window through the universal tailwind entry', () => {
+    // selection/toolbar, selection/capsule and screenshot only load tailwind.css;
+    // without this import those windows render unstyled KaTeX (duplicated MathML,
+    // 400em radical overflow) whenever the async ui-styles chunk is missing.
+    expect(tailwindStyles).toContain('./vendor/katex.css')
+  })
+
+  it('keeps the chat markdown renderer on the proven vendor katex path', () => {
+    // MarkdownEditor was unaffected by #18869 precisely because it imports the
+    // renderer-local vendor stylesheet in addition to the ui package styles.
+    // AppMarkdown (chat, StaticMarkdown consumers) and LatexPreview must match.
+    expect(appMarkdownSource).toContain('@renderer/assets/styles/vendor/katex.css')
+    expect(latexPreviewSource).toContain('@renderer/assets/styles/vendor/katex.css')
   })
 })

@@ -135,12 +135,10 @@ export async function createAgent(
     return
   }
 
-  // The create wizard only offers Pi Durable; seed supported legacy runtimes
-  // through the real command before exercising their UI execution and persistence.
   const model = createUniqueModelId(options.providerId, options.model)
   const created = (await page.evaluate((input) => window.api.ipcApi.request('ai.agent.create', input), {
     name: options.name,
-    type: options.runtime === 'Claude Agent' ? ('claude-code' as const) : ('pi' as const),
+    type: options.runtime === 'Claude Agent' ? ('claude-code' as const) : ('pi-durable' as const),
     model,
     ...(options.runtime === 'Claude Agent' ? { planModel: model, smallModel: model } : {}),
     configuration: {

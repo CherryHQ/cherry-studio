@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
 import { CommandSharedPreferencesContext } from '@renderer/hooks/command'
+import { ipcApi } from '@renderer/ipc'
 
 import MessageGroup from '../list/MessageGroup'
 import { MessageListProvider } from '../MessageListProvider'
@@ -78,6 +79,8 @@ async function selectText(element: HTMLElement) {
   await act(() => new Promise((resolve) => requestAnimationFrame(resolve)))
 }
 
+const quote = vi.fn()
+
 describe('grid reply selection through a portal', () => {
   beforeEach(() => {
     window.getSelection()?.removeAllRanges()
@@ -85,7 +88,10 @@ describe('grid reply selection through a portal', () => {
       configurable: true,
       value: () => new DOMRect(100, 100, 180, 20)
     })
-    window.api.quoteToMainWindow = vi.fn().mockResolvedValue(undefined)
+    quote.mockReset()
+    vi.spyOn(ipcApi, 'request').mockImplementation((async (route: string, input: unknown) => {
+      if (route === 'window.main.quote') quote(input)
+    }) as never)
   })
 
   it('copies and quotes expanded reply text while retaining the popup and excluding editable content', async () => {
@@ -106,7 +112,7 @@ describe('grid reply selection through a portal', () => {
 
     await selectText(reply)
     await user.click(await screen.findByRole('button', { name: 'chat.message.quote' }))
-    expect(window.api.quoteToMainWindow).toHaveBeenCalledWith('Model A reply')
+    expect(quote).toHaveBeenCalledWith('Model A reply')
     expect(expanded).toBeInTheDocument()
 
     await selectText(screen.getByText('Unrelated content'))

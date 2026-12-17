@@ -5,6 +5,7 @@ import { useSharedCacheValue } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import { loggerService } from '@renderer/services/LoggerService'
 import { toast } from '@renderer/services/toast'
+import { getErrorMessage } from '@renderer/utils/error'
 import type { DoctorScopeKey } from '@shared/types/doctor'
 import type { DoctorAgentIncident, DoctorAgentState } from '@shared/types/doctorAgent'
 import { doctorAgentKey, doctorAgentStateCacheKey } from '@shared/utils/doctor'
@@ -81,7 +82,7 @@ export function useDoctorAgent({
         else toast.error(t('settings.doctor.agent.messages.apply_failed', { message: result.message }))
       } catch (error) {
         logger.error('Failed to apply a doctor proposal', error as Error)
-        toast.error(t('settings.doctor.agent.messages.apply_failed', { message: String(error) }))
+        toast.error(t('settings.doctor.agent.messages.apply_failed', { message: getErrorMessage(error) }))
       } finally {
         setBusy(null)
       }
@@ -100,7 +101,7 @@ export function useDoctorAgent({
         else toast.error(t('settings.doctor.agent.messages.undo_failed', { message: result.message }))
       } catch (error) {
         logger.error('Failed to undo a doctor change', error as Error)
-        toast.error(t('settings.doctor.agent.messages.undo_failed', { message: String(error) }))
+        toast.error(t('settings.doctor.agent.messages.undo_failed', { message: getErrorMessage(error) }))
       } finally {
         setBusy(null)
       }

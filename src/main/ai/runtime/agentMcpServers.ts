@@ -4,7 +4,6 @@ import type { McpServer, Server, Transport } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 
 import { application } from '@application'
-import { agentChannelService as channelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
@@ -21,13 +20,14 @@ import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
-import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { McpServer as McpServerEntity } from '@shared/data/types/mcpServer'
 import type { UniqueModelId } from '@shared/data/types/model'
 import { BuiltinMcpServerNames, isInMemoryBuiltinMcpServer } from '@shared/utils/mcp'
+
+import { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
 
 const logger = loggerService.withContext('AgentMcpServers')
 
@@ -44,8 +44,7 @@ function serveAgentMcpServer(createServer: () => McpServer | Server): AgentMcpSe
 }
 
 export type McpServerSnapshotMap = ReadonlyMap<string, McpServerEntity | undefined>
-export type NotifyChannel = Pick<AgentChannelEntity, 'id' | 'type'>
-export type LinkedChannelSnapshot = NotifyChannel | null
+export { resolveLinkedNotifyChannel, type LinkedChannelSnapshot, type NotifyChannel } from './linkedNotifyChannel'
 
 export interface AgentNotificationContext {
   /**
@@ -65,23 +64,32 @@ export function buildAgentMcpServers(
   mountedServers: ReadonlySet<string>,
   mcpServerSnapshots?: McpServerSnapshotMap,
   linkedChannelSnapshot?: LinkedChannelSnapshot,
-  agentDataPath = session.workspace.path,
+  agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  contextId?: string
 ): Record<string, AgentMcpServer> {
+  const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {
+    agentId: agent.id,
     sessionId: session.id,
     topicId: buildAgentSessionTopicId(session.id),
     model: modelId,
-    roots: [{ uri: pathToFileURL(session.workspace.path).toString(), name: session.workspace.name }]
+    roots: [
+      { uri: pathToFileURL(workingDirectory).toString(), name: session.environment?.name ?? session.workspace.name }
+    ]
   }
   const servers: Record<string, AgentMcpServer> = {}
   const channelLinked =
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
-  const { hostTools, resourceCreateEnabled, selfConfigEnabled } = resolveAgentMcpToolExposure(agent, { channelLinked })
+  const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
+    channelLinked,
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+  })
 
+  const mountedMcpServerIds = new Map<string, string>()
   for (const mcpId of agent.mcps ?? []) {
     try {
       const serverSnapshot = mcpServerSnapshots?.get(mcpId)
@@ -96,10 +104,22 @@ export function buildAgentMcpServers(
         throw new Error(`MCP server not found in request snapshot: ${mcpId}`)
       }
       if (!legacyServer) throw new Error(`MCP server not found: ${mcpId}`)
+      const existingMount = mountedMcpServerIds.get(legacyServer.id)
+      if (existingMount !== undefined) {
+        logger.warn('Skipping duplicate MCP server mount with the same server id', {
+          serverId: legacyServer.id,
+          mcpId,
+          existingMount
+        })
+        continue
+      }
+      mountedMcpServerIds.set(legacyServer.id, mcpId)
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
-        connect: serveAgentMcpServer(() => createMcpBridgeServer(mcpId, legacyServer, { interactionContext }))
+        connect: serveAgentMcpServer(() =>
+          createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })
+        )
       }
     } catch (error) {
       logger.error(`Failed to create MCP bridge for ${mcpId}`, { error })
@@ -121,12 +141,14 @@ export function buildAgentMcpServers(
         agentId: agent.id,
         agentDataPath,
         sessionId: session.id,
+        contextId,
         workspaceSource,
-        workspacePath: session.workspace.path,
+        workspacePath: workingDirectory,
         trustedNotifyChannels: notificationContext.channels,
         allowAnyOwnedNotifyChannel: notificationContext.allowAnyOwnedChannel,
         resourceCreateEnabled,
         selfConfigEnabled,
+        genUiEnabled,
         getKnowledgeAccess: () => {
           const liveAgent = agentService.getAgent(agent.id)
           return {
@@ -168,7 +190,7 @@ export function buildAgentMcpServers(
       connect: serveAgentMcpServer(() =>
         createAssistantFileToolsServer({
           sessionId: session.id,
-          workspacePath: session.workspace.path,
+          workspacePath: workingDirectory,
           workspaceType: session.workspace.type
         })
       )
@@ -214,15 +236,6 @@ export function resolveAgentNotificationContext(
     channels,
     allowAnyOwnedChannel: turnChannels === undefined && sourceChannel !== null
   }
-}
-
-/**
- * The Session's linked channel, or null unless it belongs to `agentId`. The ownership check is the
- * boundary that keeps one Agent's task output out of another's channel — never project without it.
- */
-export function resolveLinkedNotifyChannel(sessionId: string, agentId: string): LinkedChannelSnapshot {
-  const channel = channelService.findBySessionId(sessionId)
-  return channel?.agentId === agentId ? { id: channel.id, type: channel.type } : null
 }
 
 function resolveSourceChannelSafely(sessionId: string, agentId: string): LinkedChannelSnapshot {

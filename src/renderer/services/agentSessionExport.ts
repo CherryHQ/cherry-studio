@@ -18,6 +18,7 @@ import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { ModelSnapshot } from '@shared/data/types/message'
 import { isUniqueModelId, parseUniqueModelId } from '@shared/data/types/model'
+import { isNonExportablePartsOnly } from '@shared/data/types/uiParts'
 
 const logger = loggerService.withContext('agentSessionExport')
 
@@ -69,6 +70,7 @@ function agentSessionMessageToExportView(
     modelId: row.modelId ?? undefined,
     model: modelSnapshotToModel(modelSnapshot),
     messageSnapshot: row.messageSnapshot ?? undefined,
+    provenance: row.provenance ?? undefined,
     stats: row.stats ?? undefined,
     parts: row.data.parts ?? []
   }
@@ -91,7 +93,9 @@ export async function getAgentSessionMessagesForExport(
     })) as CursorPaginationResponse<AgentSessionMessageEntity>
 
     pages.push(
-      response.items.map((row) => agentSessionMessageToExportView(row, session.agentId, options.modelFallback))
+      response.items
+        .filter((row) => !isNonExportablePartsOnly(row.data.parts))
+        .map((row) => agentSessionMessageToExportView(row, session.agentId, options.modelFallback))
     )
     collected += response.items.length
     cursor = response.nextCursor

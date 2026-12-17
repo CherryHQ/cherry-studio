@@ -1,14 +1,11 @@
-/**
- * The image provider finished the call (HTTP 200) but returned nothing usable. The operation may
- * already have been billed, so callers must not retry it automatically.
- */
+/** The provider completed the request, but the direct image result could not be used. */
 export class ImageResponseContractError extends Error {
   override readonly name = 'ImageResponseContractError'
   readonly statusCode?: number
 
-  constructor(message: string, options: { cause: unknown; statusCode?: number }) {
-    super(message, { cause: options.cause })
-    if (options.statusCode !== undefined) this.statusCode = options.statusCode
+  constructor(message: string, statusCode?: number) {
+    super(message)
+    if (statusCode !== undefined) this.statusCode = statusCode
   }
 }
 

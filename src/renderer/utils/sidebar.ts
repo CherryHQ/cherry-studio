@@ -98,12 +98,14 @@ const SIDEBAR_APP_DEFINITIONS = [
   },
   {
     id: 'code_tools',
-    routePrefix: '/app/code'
+    routePrefix: '/app/local-agents'
   },
   {
     id: 'notes',
     routePrefix: '/app/notes'
-  }
+  },
+  { id: 'api_gateway', routePrefix: '/app/api-gateway' },
+  { id: 'usage', routePrefix: '/app/usage' }
 ] as const satisfies readonly SidebarAppDefinition[]
 
 export type SidebarAppId = (typeof SIDEBAR_APP_DEFINITIONS)[number]['id']
@@ -157,6 +159,7 @@ export function isSidebarAppId(value: string): value is SidebarAppId {
 
 export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   APP: 'core.app',
+  LAUNCHPAD: 'core.launchpad',
   MINI_APP: 'core.mini-app',
   AGENT: 'core.agent',
   ASSISTANT: 'core.assistant',
@@ -164,10 +167,17 @@ export const SIDEBAR_SHORTCUT_PROVIDER_IDS = {
   TOPIC: 'core.topic',
   AGENT_SESSION: 'core.agent-session',
   FILE_ENTRY: 'core.file-entry',
-  CODE_CLI: 'core.code-cli'
+  CODE_CLI: 'core.code-cli',
+  LOCAL_AGENT: 'core.local-agent',
+  PLUGIN_PAGE: 'core.plugin-page'
 } as const
 
-const RETIRED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set(['core.skill', 'core.mcp-server', 'core.provider'])
+const NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS = new Set([
+  'core.skill',
+  'core.mcp-server',
+  'core.provider',
+  SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD
+])
 
 export function createSidebarShortcutTarget(
   providerId: string,
@@ -213,7 +223,7 @@ export function isSidebarShortcutItem(value: unknown): value is SidebarShortcutI
 function normalizeKnownSidebarShortcut(value: StoredSidebarItem): SidebarShortcutItem | undefined {
   if (value.type === 'shortcut') {
     if (!isSidebarShortcutTarget(value.target)) return undefined
-    if (RETIRED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(value.target.locator.providerId)) return undefined
+    if (NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(value.target.locator.providerId)) return undefined
     return {
       type: 'shortcut',
       id: createSidebarShortcutId(value.target),
@@ -310,6 +320,7 @@ export function addSidebarShortcut(
   fallbackLabel?: string
 ): SidebarShortcutItem[] {
   const items = normalizeSidebarShortcutItems(values)
+  if (NON_PERSISTED_SIDEBAR_SHORTCUT_PROVIDER_IDS.has(target.locator.providerId)) return items
   const id = createSidebarShortcutId(target)
   if (items.some((item) => isSidebarShortcutItem(item) && item.id === id)) return items
   const chatIndex =
@@ -341,6 +352,12 @@ export function removeSidebarShortcut(
   const id = createSidebarShortcutId(target)
   const items = normalizeSidebarShortcutItems(values)
   return items.filter((item) => !isSidebarShortcutItem(item) || item.id !== id)
+}
+
+export function isLaunchpadSidebarShortcut(target: SidebarShortcutTarget): boolean {
+  return (
+    target.locator.providerId === SIDEBAR_SHORTCUT_PROVIDER_IDS.LAUNCHPAD && target.locator.resourceId === 'launchpad'
+  )
 }
 
 export function reorderSidebarShortcuts(

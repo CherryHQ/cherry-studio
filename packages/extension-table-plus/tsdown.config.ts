@@ -9,7 +9,7 @@ export default defineConfig(
     'src/row/index.ts',
     'src/index.ts'
   ].map((entry) => ({
-    entry: [entry],
+    entry: [`./${entry}`],
     outDir: `dist${entry.replace('src', '').split('/').slice(0, -1).join('/')}`,
     dts: true,
     sourcemap: true,

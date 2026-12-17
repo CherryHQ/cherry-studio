@@ -24,6 +24,8 @@ export interface UsePaintingModelCatalogInput {
 
 export interface UsePaintingModelCatalogResult {
   selectorData: PaintingModelCatalogData
+  /** The selected provider's runtime row; carries the endpoint families the image call resolves through. */
+  currentProvider?: Provider
   currentModelOptions: ModelOption[]
   selectedModelOption?: ModelOption
   isLoading: boolean
@@ -182,6 +184,10 @@ export function usePaintingModelCatalog({
     () => optionsByProvider.get(currentProviderId) ?? [],
     [optionsByProvider, currentProviderId]
   )
+  const currentProvider = useMemo(
+    () => (currentProviderId ? providerMap.get(currentProviderId) : undefined),
+    [currentProviderId, providerMap]
+  )
   const selectedModelOption = useMemo(
     () => (normalizedApiModelId.length ? getModelOption(currentProviderId, normalizedApiModelId) : undefined),
     [normalizedApiModelId, currentProviderId, getModelOption]
@@ -189,6 +195,7 @@ export function usePaintingModelCatalog({
 
   return {
     selectorData,
+    currentProvider,
     currentModelOptions,
     selectedModelOption,
     isLoading,

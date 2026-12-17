@@ -141,6 +141,27 @@ describe('PopoverContent', () => {
     await waitFor(() => expect(screen.getByTestId('content')).not.toHaveAttribute('hidden'))
   })
 
+  // Focus guards are invisible Tab stops at the edges of <body>; only a modal popover traps focus and needs them.
+  it('adds no focus guards for a non-modal popover, whether open or kept mounted while closed', async () => {
+    render(<ControlledForceMountPopover onOutsideClick={vi.fn()} />)
+    expect(document.querySelectorAll('[data-radix-focus-guard]')).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open selector' }))
+    await waitFor(() => expect(screen.getByTestId('content')).not.toHaveAttribute('hidden'))
+    expect(document.querySelectorAll('[data-radix-focus-guard]')).toHaveLength(0)
+  })
+
+  it('adds focus guards while a modal popover is open', () => {
+    render(
+      <Popover modal open>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent>Content</PopoverContent>
+      </Popover>
+    )
+
+    expect(document.querySelectorAll('[data-radix-focus-guard]')).toHaveLength(2)
+  })
+
   it('renders content into a custom portal container', () => {
     const portalContainer = document.createElement('div')
     document.body.appendChild(portalContainer)
@@ -187,5 +208,50 @@ describe('PopoverContent', () => {
     )
 
     expect(screen.getByTestId('content')).toHaveClass('[-webkit-app-region:no-drag]')
+  })
+
+  it('applies the shared floating surface by default and omits all surface styles when surface="bare"', () => {
+    const { rerender } = render(
+      <Popover open>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent data-testid="content">Content</PopoverContent>
+      </Popover>
+    )
+
+    const defaultContent = screen.getByTestId('content')
+    expect(defaultContent).toHaveClass(
+      'z-[80]',
+      '[-webkit-app-region:no-drag]',
+      'w-72',
+      'p-4',
+      'rounded-lg',
+      'bg-popover',
+      'shadow-lg',
+      'dark:shadow-2xl',
+      'ring-1',
+      'ring-border/80'
+    )
+
+    rerender(
+      <Popover open>
+        <PopoverTrigger>Open</PopoverTrigger>
+        <PopoverContent surface="bare" data-testid="content">
+          Content
+        </PopoverContent>
+      </Popover>
+    )
+
+    const bareContent = screen.getByTestId('content')
+    expect(bareContent).toHaveClass('z-[80]', '[-webkit-app-region:no-drag]')
+    expect(bareContent).not.toHaveClass(
+      'w-72',
+      'p-4',
+      'rounded-lg',
+      'bg-popover',
+      'shadow-lg',
+      'dark:shadow-2xl',
+      'ring-1',
+      'ring-border/80'
+    )
   })
 })

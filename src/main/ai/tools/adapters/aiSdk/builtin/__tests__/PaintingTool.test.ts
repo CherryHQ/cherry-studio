@@ -256,7 +256,7 @@ describe('generate_image', () => {
 
   it('tells the model not to retry when the provider returned no usable image', async () => {
     getPreference.mockReturnValue('openai::dall-e-3')
-    generateImage.mockRejectedValue(new ImageResponseContractError('no usable image', { cause: new Error('x') }))
+    generateImage.mockRejectedValue(new ImageResponseContractError('no usable image'))
 
     const result = await callExecute({ prompt: 'a cat' })
 
