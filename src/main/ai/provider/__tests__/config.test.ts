@@ -2183,6 +2183,115 @@ describe('providerToAiSdkConfig — builder dispatch matrix', () => {
       expect(seen).toEqual([editFull])
     })
 
+    it('joins a multipart edit onto a configured edit base host when generation is a full URL (#25653)', async () => {
+      const genFull = 'https://gen.example/v2.1/gen?tenant=x'
+      const provider = makeProvider({
+        id: 'custom-mixed-edit-base',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: genFull },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: 'https://edit.example/v1?tenant=y' }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-mixed-edit-base',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      const baseOptions: ImageModelV3CallOptions = {
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      }
+      await imageModel.doGenerate({
+        ...baseOptions,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }]
+      })
+      await imageModel.doGenerate(baseOptions)
+
+      expect(seen).toEqual(['https://edit.example/v1/images/edits?tenant=y', genFull])
+    })
+
+    it('joins a JSON generation onto a configured generation base host when edit is a full URL (#25653)', async () => {
+      const editFull = 'https://edit.example/v2.1/modify?tenant=x'
+      const provider = makeProvider({
+        id: 'custom-mixed-gen-base',
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.example.com/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]: { baseUrl: 'https://gen.example/v1' },
+          [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]: { baseUrl: editFull }
+        }
+      })
+      const model = makeModel({
+        providerId: 'custom-mixed-gen-base',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_IMAGE_EDIT],
+        capabilities: [MODEL_CAPABILITY.IMAGE_GENERATION]
+      })
+
+      const config = await providerToAiSdkConfig(provider, model)
+      const settings = config.providerSettings as Record<string, unknown>
+      const seen: string[] = []
+      vi.mocked(net.fetch).mockImplementation(async (input) => {
+        seen.push(String(input))
+        return new Response(JSON.stringify({ data: [{ b64_json: 'QUJD' }] }), {
+          headers: { 'content-type': 'application/json' }
+        })
+      })
+
+      const imageModel = createOpenAICompatible(settings as unknown as OpenAICompatibleProviderSettings).imageModel(
+        'test-model'
+      )
+      await imageModel.doGenerate({
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: undefined,
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      })
+      await imageModel.doGenerate({
+        prompt: 'a red circle',
+        n: 1,
+        size: undefined,
+        aspectRatio: undefined,
+        seed: undefined,
+        files: [{ type: 'file', data: new Uint8Array([137, 80, 78, 71]), mediaType: 'image/png' }],
+        mask: undefined,
+        providerOptions: {},
+        headers: undefined,
+        abortSignal: undefined
+      })
+
+      expect(seen).toEqual(['https://gen.example/v1/images/generations', editFull])
+    })
+
     it.each([
       ['https://relay.example/v2.1/custom', 'https://relay.example/v2.1/custom/v1'],
       ['https://relay.example/v2.1/custom#', 'https://relay.example/v2.1/custom'],

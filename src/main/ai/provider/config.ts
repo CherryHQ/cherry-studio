@@ -991,6 +991,44 @@ function isImagesEditsRequest(input: unknown, init?: RequestInit): boolean {
   return inputStr.trim().toLowerCase().endsWith('/images/edits')
 }
 
+/** Append an image operation path before any query, e.g. `…/v1?tenant=x` + `/images/edits`. */
+function appendImageOperation(base: string, suffix: '/images/generations' | '/images/edits'): string {
+  try {
+    const parsed = new URL(base)
+    const pathname =
+      parsed.pathname.length > 1
+        ? withoutTrailingSlash(parsed.pathname)
+        : parsed.pathname === '/'
+          ? ''
+          : parsed.pathname
+    return `${parsed.origin}${pathname}${suffix}${parsed.search}`
+  } catch {
+    const queryIndex = base.search(/[?#]/)
+    if (queryIndex === -1) return `${withoutTrailingSlash(base)}${suffix}`
+    const rest = base.slice(queryIndex)
+    return `${withoutTrailingSlash(base.slice(0, queryIndex))}${suffix}${rest.startsWith('?') ? rest : ''}`
+  }
+}
+
+/**
+ * Outbound destination for one image endpoint of a full-URL provider: the
+ * configured full URL as-is, or — for a configured base host on the other
+ * operation — that base (formatted like its own endpoint config) plus the SDK
+ * operation suffix. A blank endpoint yields null so the caller falls back to
+ * the entry endpoint's full URL (single vendor URL serving both operations).
+ */
+function resolveImageOperationDest(
+  raw: string | undefined,
+  provider: Provider,
+  endpointType: EndpointType,
+  suffix: '/images/generations' | '/images/edits'
+): string | null {
+  if (!raw?.trim()) return null
+  if (isFullImageRequestUrl(raw)) return normalizeFullImageRequestUrl(raw)
+  const formatted = formatBaseURL(raw, provider, endpointType)
+  return formatted ? appendImageOperation(formatted, suffix) : null
+}
+
 function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'openai-compatible'> {
   const commonOptions = buildCommonOptions(ctx)
   const isDirectGroqChat =
@@ -1011,8 +1049,22 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
     if (currentRaw?.trim() && isFullImageRequestUrl(currentRaw)) {
       const genRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.baseUrl
       const editRaw = ctx.actualProvider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.baseUrl
-      const genFull = genRaw?.trim() && isFullImageRequestUrl(genRaw) ? normalizeFullImageRequestUrl(genRaw) : null
-      const editFull = editRaw?.trim() && isFullImageRequestUrl(editRaw) ? normalizeFullImageRequestUrl(editRaw) : null
+      // Mixed configs: the non-entry endpoint may be a full URL (POST as-is) or
+      // a configured base host (SDK operation join on that host) — never send
+      // the operation to the entry endpoint's full URL when the other
+      // operation has its own configured destination.
+      const genDest = resolveImageOperationDest(
+        genRaw,
+        ctx.actualProvider,
+        ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+        '/images/generations'
+      )
+      const editDest = resolveImageOperationDest(
+        editRaw,
+        ctx.actualProvider,
+        ENDPOINT_TYPE.OPENAI_IMAGE_EDIT,
+        '/images/edits'
+      )
       const baseFull = normalizeFullImageRequestUrl(currentRaw)
 
       return {
@@ -1026,7 +1078,7 @@ function buildOpenAICompatibleConfig(ctx: BuilderContext): ProviderConfig<'opena
           includeUsage: resolveEndpointDialect(ctx.actualProvider, ctx.endpointType).streamOptions,
           fetch: (input, init) => {
             const isEditOp = isImagesEditsRequest(input, init)
-            const dest = isEditOp ? (editFull ?? genFull ?? baseFull) : (genFull ?? editFull ?? baseFull)
+            const dest = isEditOp ? (editDest ?? genDest ?? baseFull) : (genDest ?? editDest ?? baseFull)
             const urlSlot = (init as { [HTTP_TRACE_FINAL_URL_SLOT]?: HttpTraceFinalUrlSlot } | undefined)?.[
               HTTP_TRACE_FINAL_URL_SLOT
             ]
