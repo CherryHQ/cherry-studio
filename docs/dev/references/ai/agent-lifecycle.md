@@ -233,7 +233,10 @@ before filesystem work starts, including idle or replaced entries already detach
 from the warm-query map. Failed disposal remains tracked and blocks conversion until retried.
 
 Workspace registration and storage reclamation share `AgentWorkspaceStorageService`
-in the AI domain. Registration enters through `ai.agent.workspace.register` IPC;
+in the AI domain. Both trusted plugin runtimes use `ctx.api.workspace.register`.
+The renderer calls `ai.agent.workspace.register` over IPC. The server adapter
+calls the same service directly. Selecting a directory with
+`ctx.api.files.pickDirectory` only returns a path or `null` and requires a window.
 DataApi retains workspace queries, metadata updates, and ordering. The domain service
 owns the process-local reservations, resolves filesystem identities, and combines
 persisted claims with those reservations before its synchronous database write;
