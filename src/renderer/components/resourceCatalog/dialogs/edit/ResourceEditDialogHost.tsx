@@ -33,6 +33,51 @@ function isTransientFocusTarget(element: HTMLElement): boolean {
   )
 }
 
+const MENU_CONTENT_SELECTOR =
+  '[data-slot="dropdown-menu-content"],[data-slot="dropdown-menu-sub-content"],[data-slot="context-menu-content"],[data-slot="context-menu-sub-content"]'
+
+// Radix labels menu content by its trigger id, so the pre-menu control is
+// recoverable from the still-mounted exiting menu even when this host only
+// mounted after the menu item was chosen (conditional/lazy hosts).
+function resolveMenuTrigger(active: HTMLElement): HTMLElement | null {
+  let content = active.closest(MENU_CONTENT_SELECTOR)
+  // Submenu content nests in the root content; the root names the pre-menu trigger.
+  while (content?.parentElement) {
+    const outer = content.parentElement.closest(MENU_CONTENT_SELECTOR)
+    if (!outer || outer === content) break
+    content = outer
+  }
+  const triggerId = content?.getAttribute('aria-labelledby')?.trim().split(/\s+/)[0]
+  if (!triggerId) return null
+  const trigger = document.getElementById(triggerId)
+  return trigger instanceof HTMLElement && !isTransientFocusTarget(trigger) ? trigger : null
+}
+
+// Conditional hosts unmount the moment the parent clears the target, which
+// would cancel the in-effect restore timer. This module-level timer outlives
+// the host and only fires if focus was actually dropped on <body>.
+let scheduledRestoreTimer: ReturnType<typeof setTimeout> | null = null
+let scheduledRestoreOpener: HTMLElement | null = null
+
+function cancelScheduledRestore(): void {
+  if (scheduledRestoreTimer !== null) clearTimeout(scheduledRestoreTimer)
+  scheduledRestoreTimer = null
+  scheduledRestoreOpener = null
+}
+
+function scheduleRestoreAfterUnmount(opener: HTMLElement): void {
+  cancelScheduledRestore()
+  scheduledRestoreOpener = opener
+  scheduledRestoreTimer = setTimeout(() => {
+    scheduledRestoreTimer = null
+    const restored = scheduledRestoreOpener === opener ? opener : null
+    scheduledRestoreOpener = null
+    if (restored?.isConnected && document.activeElement === document.body) {
+      restored.focus({ preventScroll: true })
+    }
+  }, 50)
+}
+
 export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDialogHostProps) {
   const [open, setOpen] = useState(target !== null)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -57,14 +102,17 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
     clearCloseTimer()
     setOpen(target !== null)
     if (target && typeof document !== 'undefined') {
+      cancelScheduledRestore()
       const active = document.activeElement
-      if (active instanceof HTMLElement && !isTransientFocusTarget(active)) {
+      if (active instanceof HTMLElement && active !== document.body && !isTransientFocusTarget(active)) {
         openerRef.current = active
       } else {
-        // Menu-opened: the focused item belongs to the still-mounted exiting
-        // menu and unmounts right after. Keep the pre-menu focus instead.
+        // Menu-opened: resolve the trigger from the exiting menu, else keep
+        // the last stable focus recorded while this host was mounted.
         const stable = lastStableFocusRef.current
-        openerRef.current = stable && stable.isConnected ? stable : null
+        openerRef.current =
+          resolveMenuTrigger(active instanceof HTMLElement ? active : document.body) ??
+          (stable && stable.isConnected ? stable : null)
       }
     }
   }, [clearCloseTimer, target])
@@ -103,7 +151,12 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
         opener.focus({ preventScroll: true })
       }
     }, DIALOG_UNMOUNT_DELAY_MS + 50)
-    return () => clearTimeout(timer)
+    return () => {
+      clearTimeout(timer)
+      // A conditional host unmounts with the dialog here; hand the pending
+      // restore to the module timer so it still lands after the unmount.
+      if (openerRef.current === opener) scheduleRestoreAfterUnmount(opener)
+    }
   }, [open])
 
   const handleOpenChange = useCallback(

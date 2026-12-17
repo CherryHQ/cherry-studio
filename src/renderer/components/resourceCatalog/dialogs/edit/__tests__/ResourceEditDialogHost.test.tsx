@@ -41,43 +41,61 @@ vi.mock('@renderer/hooks/agent/useAgentModelFilter', () => ({
   useAgentModelFilter: () => vi.fn(() => true)
 }))
 
-vi.mock('../AssistantEditDialog', () => ({
-  AssistantEditDialog: ({
-    open,
-    onOpenChange,
-    resource
-  }: {
-    open: boolean
-    onOpenChange: (open: boolean) => void
-    resource: { id: string } | null
-  }) =>
-    resource ? (
-      <div data-testid="assistant-edit-dialog" data-open={open}>
-        <button type="button" onClick={() => onOpenChange(false)}>
-          close
-        </button>
-      </div>
-    ) : null
-}))
+vi.unmock('@cherrystudio/ui')
 
-vi.mock('../AgentEditDialog', () => ({
-  AgentEditDialog: ({
-    open,
-    onOpenChange,
-    resource
-  }: {
-    open: boolean
-    onOpenChange: (open: boolean) => void
-    resource: { id: string } | null
-  }) =>
-    resource ? (
-      <div data-testid="agent-edit-dialog" data-open={open}>
-        <button type="button" onClick={() => onOpenChange(false)}>
-          close
-        </button>
-      </div>
-    ) : null
-}))
+vi.mock('../AssistantEditDialog', async () => {
+  const { Dialog, DialogContent, DialogTitle } = await import('@cherrystudio/ui')
+  return {
+    AssistantEditDialog: ({
+      open,
+      onOpenChange,
+      resource
+    }: {
+      open: boolean
+      onOpenChange: (open: boolean) => void
+      resource: { id: string } | null
+    }) =>
+      resource ? (
+        <div data-testid="assistant-edit-dialog" data-open={open}>
+          <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent>
+              <DialogTitle>Edit assistant</DialogTitle>
+              <button type="button" onClick={() => onOpenChange(false)}>
+                close
+              </button>
+            </DialogContent>
+          </Dialog>
+        </div>
+      ) : null
+  }
+})
+
+vi.mock('../AgentEditDialog', async () => {
+  const { Dialog, DialogContent, DialogTitle } = await import('@cherrystudio/ui')
+  return {
+    AgentEditDialog: ({
+      open,
+      onOpenChange,
+      resource
+    }: {
+      open: boolean
+      onOpenChange: (open: boolean) => void
+      resource: { id: string } | null
+    }) =>
+      resource ? (
+        <div data-testid="agent-edit-dialog" data-open={open}>
+          <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent>
+              <DialogTitle>Edit agent</DialogTitle>
+              <button type="button" onClick={() => onOpenChange(false)}>
+                close
+              </button>
+            </DialogContent>
+          </Dialog>
+        </div>
+      ) : null
+  }
+})
 
 describe('ResourceEditDialogHost', () => {
   it('consumes a local agent edit request before hiding the workspace so Back stays in the workspace', () => {
@@ -202,7 +220,10 @@ describe('ResourceEditDialogHost', () => {
             <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
               Edit assistant
             </button>
-            <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+            {/* Conditional mount, as in Topics: the host appears only once a target is set. */}
+            {target ? (
+              <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+            ) : null}
           </>
         )
       }
@@ -244,15 +265,23 @@ describe('ResourceEditDialogHost', () => {
 
   it('returns focus to the pre-menu trigger when opened from a closing menu', () => {
     vi.useFakeTimers()
+    // The menu's Edit action, wired to the workspace below, sets the target.
+    let openEditor: () => void = () => {}
+    let menu: HTMLElement | null = null
     try {
       function Workspace() {
         const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
+        openEditor = () => setTarget({ kind: 'assistant', id: 'assistant-1' })
         return (
           <>
-            <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
+            <button type="button" id="more-trigger">
               More
             </button>
-            <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+            {/* Conditional mount, as in Topics: no host (hence no focus listener)
+                exists before the edit target is set. */}
+            {target ? (
+              <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+            ) : null}
           </>
         )
       }
@@ -260,24 +289,35 @@ describe('ResourceEditDialogHost', () => {
       render(<Workspace />)
       const trigger = screen.getByRole('button', { name: 'More' })
       trigger.focus()
-      fireEvent.focusIn(trigger)
+      expect(trigger).toHaveFocus()
+      expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
 
-      // The menu takes focus; the deferred edit action opens the dialog while
-      // the exiting menu content is still mounted and focused.
+      // The DOM Radix renders for an open/exiting dropdown menu: content labelled
+      // by its trigger's id, focus on the item. Selecting Edit defers the action
+      // one frame, so the host mounts while this content is still in the DOM.
+      menu = document.createElement('div')
+      menu.setAttribute('data-slot', 'dropdown-menu-content')
+      menu.setAttribute('role', 'menu')
+      menu.setAttribute('aria-labelledby', 'more-trigger')
       const menuItem = document.createElement('div')
       menuItem.setAttribute('role', 'menuitem')
       menuItem.tabIndex = -1
-      document.body.appendChild(menuItem)
+      menuItem.textContent = 'Edit'
+      menu.appendChild(menuItem)
+      document.body.appendChild(menu)
+      menuItem.addEventListener('click', () => openEditor())
       menuItem.focus()
-      fireEvent.focusIn(menuItem)
-
-      fireEvent.click(trigger)
-      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
       expect(menuItem).toHaveFocus()
+
+      fireEvent.click(menuItem)
+      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+      // The real Dialog's focus scope has taken focus into the dialog by now;
+      // the host captured the trigger before that, in its layout effect.
+      expect(screen.getByRole('button', { name: 'close' })).toHaveFocus()
 
       // The menu finishes unmounting while the dialog is open, so the focused
       // item would go stale. Focus the dialog close control as in production.
-      menuItem.remove()
+      menu.remove()
       const close = screen.getByRole('button', { name: 'close' })
       close.focus()
       fireEvent.click(close)
@@ -295,6 +335,7 @@ describe('ResourceEditDialogHost', () => {
       expect(trigger).toHaveFocus()
       expect(document.activeElement).not.toBe(document.body)
     } finally {
+      menu?.remove()
       vi.useRealTimers()
     }
   })
