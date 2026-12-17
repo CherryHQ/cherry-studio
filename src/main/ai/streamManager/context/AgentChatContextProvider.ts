@@ -89,7 +89,7 @@ function assertDispatchImageLimit(
   uniqueModelId: ExecutionId,
   parts: readonly CherryMessagePart[] | undefined,
   agentType: string,
-  history?: { sessionId: string; parentMessageId: string; db?: DbOrTx },
+  history?: { sessionId: string; parentMessageId: string; db?: DbOrTx; contextId?: string },
   compact?: { systemReminder?: boolean; hasDelivery?: boolean }
 ): void {
   const providerId = getProviderModelId(uniqueModelId)
@@ -120,7 +120,10 @@ function assertDispatchImageLimit(
   let historyFiles: readonly CherryMessagePart[] | undefined
   try {
     const db = history.db ?? application.get('DbService').getDb()
-    historyFiles = readHistoryFilePartsForImageLimit(db, history.sessionId, history.parentMessageId)
+    historyFiles = readHistoryFilePartsForImageLimit(db, history.sessionId, history.parentMessageId, {
+      contextId: history.contextId,
+      runtimeKind: agentType
+    })
   } catch {
     // Fail-open: history lookup must never block an otherwise valid send.
     return
@@ -570,7 +573,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
             {
               sessionId: validated.sessionId,
               parentMessageId: validated.parentMessageId,
-              db: tx
+              db: tx,
+              contextId: nativeContextId
             },
             { hasDelivery: validated.deliveryMessage !== undefined }
           )

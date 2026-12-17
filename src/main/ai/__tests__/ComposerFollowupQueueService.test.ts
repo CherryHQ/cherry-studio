@@ -11,9 +11,29 @@ import type { AbsoluteFilePath } from '@shared/types/file'
 import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
 
 const agentWorkspace = vi.hoisted(() => ({ path: '/workspace', type: 'user' as 'user' | 'system' }))
+const followupAgent = vi.hoisted(() => ({
+  sessionAgentId: undefined as string | undefined,
+  sessionModel: undefined as string | undefined,
+  agent: null as { type: string; model: string | null } | null,
+  model: null as Record<string, unknown> | null
+}))
 
 vi.mock('@main/data/services/AgentSessionService', () => ({
-  agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace })) }
+  agentSessionService: {
+    getById: vi.fn(() => ({
+      workspace: agentWorkspace,
+      agentId: followupAgent.sessionAgentId,
+      model: followupAgent.sessionModel
+    }))
+  }
+}))
+
+vi.mock('@main/data/services/AgentService', () => ({
+  agentService: { getAgent: vi.fn(() => followupAgent.agent) }
+}))
+
+vi.mock('@main/data/services/ModelService', () => ({
+  modelService: { getByKey: vi.fn(() => followupAgent.model) }
 }))
 
 vi.mock('@main/services/file', () => ({
@@ -61,6 +81,10 @@ describe('ComposerFollowupQueueService', () => {
 
   beforeEach(() => {
     agentWorkspace.type = 'user'
+    followupAgent.sessionAgentId = undefined
+    followupAgent.sessionModel = undefined
+    followupAgent.agent = null
+    followupAgent.model = null
     BaseService.resetInstances()
     MockMainCacheServiceUtils.resetMocks()
     MockApplicationUtils.resetServices()
@@ -500,6 +524,55 @@ describe('ComposerFollowupQueueService', () => {
     expect(dispatch).toHaveBeenCalledTimes(1)
     expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.map((item) => item.id)).toEqual([
       second.id
+    ])
+  })
+
+  it('rejects an over-limit main-owned drain before managed copies and retains the typed rejection', async () => {
+    // Queued while uncapped; the effective model declares a one-image cap by
+    // drain time. Main must validate before copying attachments and publish
+    // limit/count on the retained (paused) item (inv_32634832ad17245c).
+    followupAgent.sessionAgentId = 'agent-1'
+    followupAgent.agent = { type: 'pi-durable', model: 'test::single-image' }
+    followupAgent.model = {
+      id: 'test::single-image',
+      providerId: 'test',
+      name: 'Single Image Model',
+      capabilities: ['image-recognition'],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false,
+      maxAgentImages: 1
+    }
+    const agentTopicId = 'agent-session:session-1'
+    const imageAttachment = (name: string) => ({
+      fileTokenSourceId: `source-${name}`,
+      data: Uint8Array.from([1, 2, 3]),
+      name,
+      origin_name: name,
+      ext: '.png',
+      size: 3,
+      type: 'image' as const
+    })
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [imageAttachment('a.png'), imageAttachment('b.png')]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(false)
+
+    expect(createInternalEntry).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))
+    expect(snapshot?.paused).toBe(true)
+    expect(snapshot?.items).toEqual([
+      expect.objectContaining({
+        id: item.id,
+        payload: expect.objectContaining({ attachments: expect.any(Array) }),
+        rejection: { limit: 1, count: 2 }
+      })
     ])
   })
 })
