@@ -668,6 +668,61 @@ describe('main taskPlanProjection', () => {
     ])
     expect(explicitClear).toEqual({ writer: 'tool', entries: [] })
   })
+  it.each([undefined, '00024'])(
+    'replays a reference-only TaskList completion without renaming a known numeric subject (subject: %s)',
+    (subject) => {
+      const created = {
+        id: 'create',
+        role: 'assistant',
+        parts: [
+          toolPart('create', 'TaskCreate', undefined, 'output-available', { subject: '00024' }, { task: { id: '24' } })
+        ]
+      }
+      const listed = {
+        id: 'list',
+        role: 'assistant',
+        parts: [
+          toolPart(
+            'list',
+            'TaskList',
+            undefined,
+            'output-available',
+            {},
+            {
+              tasks: [
+                { id: '24', task: '#24', status: 'completed', ...(subject ? { subject } : {}) },
+                { id: '42', task: '#42', status: 'completed' }
+              ]
+            }
+          )
+        ]
+      }
+
+      synthesizeLegacyHistoryTaskPlans([created, listed])
+
+      expect(listed.parts.at(-1)).toEqual({
+        type: 'data-agent-plan',
+        id: SYNTHETIC_TASK_PLAN_DATA_ID,
+        data: { entries: [{ id: '24', content: '00024', status: 'completed' }] }
+      })
+    }
+  )
+
+  it('does not create an unknown task from an ordinal-only TaskList row', () => {
+    const unknown = createTaskPlanProjector().applyMessage('unknown', [
+      toolPart(
+        'unknown',
+        'TaskList',
+        undefined,
+        'output-available',
+        {},
+        {
+          tasks: [{ id: '42', task: '#42', status: 'completed' }]
+        }
+      )
+    ])
+    expect(unknown.entries).toEqual([])
+  })
 })
 
 describe('plan write eligibility', () => {

@@ -350,7 +350,7 @@ function applyTaskLedgerPart(
         state.currentPlanTaskIds?.delete(id)
         continue
       }
-      const content = getTaskTitle(task)
+      const content = getTaskTitle(task) ?? taskMap.get(id)?.content
       if (!content && isOrdinalTaskTitle(id)) continue
       if (state.currentPlanTaskIds && !state.currentPlanTaskIds.has(id)) continue
       taskMap.set(id, {
