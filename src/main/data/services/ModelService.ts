@@ -876,6 +876,7 @@ class ModelService {
           updates.pricing = registryModel.pricing
         }
         if (registryOverride?.supportsFastMode) updates.supportsFastMode = true
+        if (registryOverride?.supportsChat !== undefined) updates.supportsChat = registryOverride.supportsChat
         if (serviceTierControl) {
           updates.requestControls = {
             serviceTier: {

@@ -208,6 +208,14 @@ describe('portable registry', () => {
     expect(standard?.pricing?.input?.perMillionTokens).toBeGreaterThan(0)
     expect(registry.findOverride('cherryin', 'unknown/glm-5')).toBeNull()
   })
+
+  it('marks the CherryIN DeepSeek OCR offer as non-chat', () => {
+    const registry = createRegistry(bundledCatalog)
+    expect(registry.findOverride('cherryin', 'deepseek/deepseek-ocr(free)')).toMatchObject({
+      endpointTypes: ['openai-chat-completions'],
+      supportsChat: false
+    })
+  })
 })
 
 describe('parseModelSnapshot', () => {

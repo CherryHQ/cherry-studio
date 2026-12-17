@@ -1236,6 +1236,28 @@ describe('ModelService.list — registry enrichment', () => {
     })
   })
 
+  it('projects the registry non-chat veto onto a custom row', async () => {
+    const providerId = 'cherryin-ocr-custom'
+    await dbh.db.insert(userProviderTable).values(providerRow(providerId, 'CherryIN'))
+    await dbh.db
+      .insert(userModelTable)
+      .values(modelRow(providerId, 'deepseek/deepseek-ocr(free)', { name: 'DeepSeek OCR' }))
+    resolveModelMock.mockReturnValue({
+      presetModel: null,
+      registryOverride: {
+        providerId,
+        modelId: 'deepseek-ocr',
+        supportsChat: false
+      },
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+
+    const [model] = modelService.list({ providerId })
+
+    expect(model.apiModelId).toBe('deepseek/deepseek-ocr(free)')
+    expect(model.supportsChat).toBe(false)
+  })
+
   it("keeps a sparse GPT-6 Astra row on a custom provider's Chat endpoint", async () => {
     await dbh.db.insert(userProviderTable).values({
       ...providerRow('custom-provider', 'Custom Provider'),
