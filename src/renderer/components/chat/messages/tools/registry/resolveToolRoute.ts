@@ -1,3 +1,4 @@
+import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
 import { getAgentConfigToolKind, isAgentConfigToolNameCandidate } from '@shared/ai/agentConfigToolKind'
 import {
@@ -20,6 +21,13 @@ import {
   REPORT_ARTIFACTS_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import {
+  CHERRY_CUSTOM_TOOL_TYPE,
+  CHERRY_MCP_SERVER,
+  isSubagentToolName,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
@@ -31,7 +39,8 @@ import { getPrepareDiagnosticReportResult } from '../model/prepareDiagnosticRepo
 import { getResourceIdentityResult } from '../model/resourceIdentityResult'
 import { getScheduledTaskResult, isTaskWriteToolResponse } from '../model/scheduledTaskResult'
 import { getToolCallRawOutput, type ToolCallView } from '../model/toolCallView'
-import { AgentToolsType, isAskUserQuestionToolName } from '../shared/agentToolTypes'
+import { isGenerateImageToolName } from '../painting/generateImageTool'
+import { AGENT_TOOL_NAME_SET, AgentToolsType, isAskUserQuestionToolName } from '../shared/agentToolTypes'
 
 /**
  * Pure data routing descriptor returned by {@link resolveToolRoute}.
@@ -63,9 +72,7 @@ export interface ResolvedToolRoute {
   placement: ToolPlacement
 }
 
-const DEDICATED_AGENT_SERVERS = new Set(['cherry-tools', 'agent-memory'])
-
-const AGENT_TOOL_NAMES = new Set<string>(Object.values(AgentToolsType))
+const DEDICATED_AGENT_SERVERS = new Set<string>([CHERRY_MCP_SERVER.CHERRY_TOOLS, CHERRY_MCP_SERVER.AGENT_MEMORY])
 
 const CHERRY_SESSION_SHORT_NAMES = new Set<string>([
   AGENT_DELEGATE_TOOL_NAME,
@@ -78,21 +85,13 @@ const CHERRY_SESSION_SHORT_NAMES = new Set<string>([
 const CHERRY_AGENT_TOOL_NAMES = new Set<string>([
   'todo_write',
   'web_fetch',
-  KB_SEARCH_TOOL_NAME,
   KB_LIST_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_MANAGE_TOOL_NAME,
-  AGENT_DELEGATE_TOOL_NAME,
-  SESSION_CREATE_TOOL_NAME,
-  SESSION_SEND_TOOL_NAME,
   MCP_RESOURCE_LIST_TOOL_NAME,
   MCP_RESOURCE_READ_TOOL_NAME,
   'memory'
 ])
-
-function normalizeServerId(serverId: string | undefined): string | undefined {
-  return serverId === 'cherry_tools' ? 'cherry-tools' : serverId
-}
 
 function hasDeferredRawOutput(view: ToolCallView): boolean {
   const raw = getToolCallRawOutput(view)
@@ -100,7 +99,7 @@ function hasDeferredRawOutput(view: ToolCallView): boolean {
 }
 
 function isAgentToolName(wireName: string): boolean {
-  return AGENT_TOOL_NAMES.has(wireName) || wireName.startsWith('mcp__')
+  return AGENT_TOOL_NAME_SET.has(wireName) || wireName.startsWith('mcp__')
 }
 
 function isCherrySessionWireTool(
@@ -109,16 +108,48 @@ function isCherrySessionWireTool(
   mcpToolName: string | undefined
 ): boolean {
   if (CHERRY_SESSION_SHORT_NAMES.has(wireName))
-    return normalizedServer === undefined || normalizedServer === 'cherry-tools'
-  return normalizedServer === 'cherry-tools' && mcpToolName !== undefined && CHERRY_SESSION_SHORT_NAMES.has(mcpToolName)
+    return normalizedServer === undefined || normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS
+  return (
+    normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS &&
+    mcpToolName !== undefined &&
+    CHERRY_SESSION_SHORT_NAMES.has(mcpToolName)
+  )
 }
 
-function isGenerateImageName(wireName: string): boolean {
-  return (
-    wireName === GENERATE_IMAGE_TOOL_NAME ||
-    wireName === `builtin_${GENERATE_IMAGE_TOOL_NAME}` ||
-    wireName.endsWith(`__${GENERATE_IMAGE_TOOL_NAME}`)
-  )
+function routeCanonicalTool(canonical: CanonicalToolCall): ResolvedToolRoute | null {
+  if (canonical.kind === 'custom') {
+    switch (canonical.customType) {
+      case CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS:
+        return { kind: 'report-artifacts', placement: 'hidden' }
+      case CHERRY_CUSTOM_TOOL_TYPE.AUTOMATION_REPL:
+        return { kind: 'automation-repl', placement: 'timeline' }
+      case CHERRY_CUSTOM_TOOL_TYPE.META:
+        return { kind: 'meta-tool', placement: 'timeline' }
+      case CHERRY_CUSTOM_TOOL_TYPE.KB_SEARCH:
+        return { kind: 'knowledge-search', placement: 'timeline' }
+      case CHERRY_CUSTOM_TOOL_TYPE.GENERATE_IMAGE:
+        return { kind: 'generate-image', placement: 'timeline' }
+      case CHERRY_CUSTOM_TOOL_TYPE.SESSION_CREATE:
+      case CHERRY_CUSTOM_TOOL_TYPE.SESSION_SEND:
+        return { kind: 'cherry-session', placement: 'timeline' }
+      case CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN:
+        return { kind: 'agent-tool', placement: 'timeline' }
+      case 'pi:codemode':
+        return { kind: 'meta-tool', placement: 'timeline' }
+      default:
+        return null
+    }
+  }
+  switch (canonical.kind) {
+    case 'subagent':
+      return { kind: 'agent-tool', placement: 'subtask' }
+    case 'ask_user_question':
+      return { kind: 'ask-user-question', placement: 'timeline' }
+    case 'web_search':
+      return { kind: 'web-search', placement: 'timeline' }
+    default:
+      return null
+  }
 }
 
 function routeDedicatedOrBuiltinTool(
@@ -138,11 +169,11 @@ function routeDedicatedOrBuiltinTool(
     wireName === PROVIDER_WEB_SEARCH_TOOL_NAME ||
     wireName === AgentToolsType.WebSearch ||
     wireName.startsWith('builtin_web_search') ||
-    (normalizedServer === 'cherry-tools' && mcpToolName === 'web_search')
+    (normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS && mcpToolName === WEB_SEARCH_TOOL_NAME)
   ) {
     return { kind: 'web-search', placement: 'timeline' }
   }
-  if (isGenerateImageName(wireName)) {
+  if (isGenerateImageToolName(wireName) || wireName.endsWith(`__${GENERATE_IMAGE_TOOL_NAME}`)) {
     return { kind: 'generate-image', placement: 'timeline' }
   }
   if (isAskUserQuestionToolName(wireName)) {
@@ -176,7 +207,7 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   const parsed = !mcp ? parseFunctionCallToolName(wireName) : undefined
   const rawServer = mcp?.serverId ?? parsed?.serverPart
   const mcpToolName = mcp?.toolName ?? parsed?.toolPart
-  const normalizedServer = normalizeServerId(rawServer)
+  const normalizedServer = normalizeCherryMcpServerId(rawServer)
 
   // 1. GenUI
   if (isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)) {
@@ -184,16 +215,20 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
   }
 
   // 2. Report artifacts (standalone surface, excluded from ToolBlockGroup)
-  const isCherryToolsServer = !mcp || normalizedServer === 'cherry-tools' || mcp.serverName === 'cherry-tools'
+  const isCherryToolsServer =
+    !mcp ||
+    normalizedServer === CHERRY_MCP_SERVER.CHERRY_TOOLS ||
+    normalizeCherryMcpServerId(mcp.serverName) === CHERRY_MCP_SERVER.CHERRY_TOOLS
   if (
     isCherryToolsServer &&
-    (wireName === REPORT_ARTIFACTS_TOOL_NAME || wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`))
+    (stripCherryBuiltinPrefixes(wireName) === REPORT_ARTIFACTS_TOOL_NAME ||
+      wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`))
   ) {
     return { kind: 'report-artifacts', placement: 'hidden' }
   }
 
   // 3. Subtask launcher
-  if (wireName === AgentToolsType.Agent || wireName === AgentToolsType.Task || canonical?.kind === 'subagent') {
+  if (isSubagentToolName(wireName)) {
     return { kind: 'agent-tool', placement: 'subtask' }
   }
 
@@ -240,23 +275,26 @@ export function resolveToolRoute(view: ToolCallView): ResolvedToolRoute {
     }
   }
 
-  // 5. Automation REPL
+  // 5. Explicit canonical tool routing (custom types + subagent/ask_user/web_search)
+  if (canonical) {
+    const canonicalRoute = routeCanonicalTool(canonical)
+    if (canonicalRoute) return canonicalRoute
+  }
+
+  // 6. Automation REPL
   if (getAutomationReplKind(view.identity)) {
     return { kind: 'automation-repl', placement: 'timeline' }
   }
 
-  // 6. Dedicated agent servers & non-MCP built-in tools
+  // 7. Dedicated agent servers & non-MCP built-in tools
   const isDedicatedServer = normalizedServer !== undefined && DEDICATED_AGENT_SERVERS.has(normalizedServer)
   if (toolType !== 'mcp' || isDedicatedServer) {
     const dedicatedRoute = routeDedicatedOrBuiltinTool(wireName, normalizedServer, mcpToolName, canonical !== undefined)
     if (dedicatedRoute) return dedicatedRoute
   }
 
-  // 7. Canonical tool call (evaluated ahead of generic MCP fallback)
+  // 8. Remaining canonical tool call kinds (ahead of generic MCP fallback)
   if (canonical) {
-    if (canonical.kind === 'web_search') {
-      return { kind: 'web-search', placement: 'timeline' }
-    }
     return { kind: 'agent-tool', placement: 'timeline' }
   }
 

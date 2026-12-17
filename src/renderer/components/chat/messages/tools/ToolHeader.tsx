@@ -24,6 +24,11 @@ import { useTranslation } from 'react-i18next'
 import { Flex, Tooltip } from '@cherrystudio/ui'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  getAutomationReplToolKind,
+  isSubagentToolName,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
 import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
@@ -32,7 +37,6 @@ import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToo
 import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
 type Translate = (key: string, options?: Record<string, string>) => string
-const SESSION_CREATE_RUNTIME_TOOL_NAME = `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`
 export interface ToolActivity {
   label: string
   description?: string
@@ -384,33 +388,35 @@ export function getReadableToolActivity(
   active: boolean,
   t: Translate
 ): ToolActivity | undefined {
-  if (toolName === 'automation_repl' || toolName === 'mcp__automation__js') {
+  const automationKind = getAutomationReplToolKind(toolName)
+  if (automationKind === 'execute') {
     return { label: getStringArg(args, 'title') ?? t('message.tools.automation.execute') }
   }
-  if (toolName === 'automation_repl_reset' || toolName === 'mcp__automation__reset') {
+  if (automationKind === 'reset') {
     return { label: t('message.tools.automation.reset') }
   }
   const labels = getActivityLabels(active, t)
   const searchText = getStringInput(args) ?? getStringArg(args, 'pattern') ?? getStringArg(args, 'query')
 
+  if (isSubagentToolName(toolName)) {
+    return {
+      label: labels.handle,
+      description:
+        getStringArg(args, 'description') ?? getStringArg(args, 'prompt') ?? t('message.tools.activity.assistantTask')
+    }
+  }
+  if (stripCherryBuiltinPrefixes(toolName) === SESSION_CREATE_TOOL_NAME) {
+    return {
+      label: t(active ? 'message.tools.sessionCreate.creating' : 'message.tools.sessionCreate.created'),
+      description: getStringArg(args, 'title') ?? t('message.tools.sessionCreate.untitled')
+    }
+  }
+
   switch (toolName) {
-    case AgentToolsType.Agent:
-    case AgentToolsType.Task:
-      return {
-        label: labels.handle,
-        description:
-          getStringArg(args, 'description') ?? getStringArg(args, 'prompt') ?? t('message.tools.activity.assistantTask')
-      }
     case AgentToolsType.Workflow:
       return {
         label: active ? t('message.tools.workflow.orchestrating') : t('message.tools.workflow.started'),
         description: getStringArg(args, 'name') ?? t('message.tools.workflow.workflow')
-      }
-    case SESSION_CREATE_TOOL_NAME:
-    case SESSION_CREATE_RUNTIME_TOOL_NAME:
-      return {
-        label: t(active ? 'message.tools.sessionCreate.creating' : 'message.tools.sessionCreate.created'),
-        description: getStringArg(args, 'title') ?? t('message.tools.sessionCreate.untitled')
       }
     case AgentToolsType.TaskCreate:
       return {

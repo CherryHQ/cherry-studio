@@ -146,6 +146,29 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(screen.getByText('Task task-99')).toBeInTheDocument()
   })
 
+  it('forwards canonical.edit hunks directly to AgentFileDiffView even when oldString/newString are omitted', async () => {
+    const user = userEvent.setup()
+    render(
+      <AgentToolCallCard
+        toolCallId="edit-hunks"
+        toolName="Edit"
+        canonicalTool={{
+          kind: 'edit',
+          rawName: 'Edit',
+          filePath: '/src/cursor-edit.ts',
+          hunks: [{ oldString: 'const oldFlag = false', newString: 'const oldFlag = true' }]
+        }}
+        status="done"
+      />
+    )
+    await user.click(screen.getByRole('button'))
+    const diff = screen.getByTestId('agent-file-diff')
+    expect(diff).toHaveTextContent('/src/cursor-edit.ts')
+    expect(JSON.parse(diff.getAttribute('data-hunks') ?? '[]')).toEqual([
+      { oldString: 'const oldFlag = false', newString: 'const oldFlag = true' }
+    ])
+  })
+
   it('AC8: re-renders canonical task_control transitions without hook errors or manual remount keys', () => {
     const outputCanonical = {
       kind: 'task_control',

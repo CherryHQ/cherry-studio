@@ -18,7 +18,18 @@ import type {
   RightPanelReadiness
 } from '@cherrystudio/protocol/ui/right-panel'
 
-import { defineSlot, type SlotContributionBase } from '..'
+import {
+  type AnyContractRouter,
+  type ContractRouterClient,
+  defineExtensionPoint,
+  type DeclarativeOptionsSchema,
+  defineSlot,
+  defineMenu,
+  type PluginIconComponent,
+  type PluginSvgIcon,
+  type ViewRenderer,
+  type SlotContributionBase
+} from '..'
 
 export type {
   AgentSessionScope,
@@ -40,34 +51,59 @@ export interface AgentSessionActions {
   openRightPanel(panelId: string): void
   openDiffReview(target?: DiffReviewTarget): void
   openFileInEditor(filePath: string, line?: number): void
-  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<void>
+  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean | void>
 }
 
 export interface AgentRightPanelResolvedInstance {
   readonly instanceKey: string
-  readonly title: ReactNode
+  /** Defaults to the contribution's translated `titleKey`. */
+  readonly title?: ReactNode
   readonly readiness: RightPanelReadiness
   readonly headerMode?: RightPanelHeaderMode
   readonly canMaximize?: boolean
 }
 
-export interface AgentRightPanelSlotContribution extends SlotContributionBase {
-  readonly widthPreset?: RightPanePublicWidthPreset
-  readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
-  readonly component: ComponentType<{
-    readonly active: boolean
-    readonly panelId: string
-    readonly scope: AgentSessionScope
-  }>
+export const agentSessionMenu = defineMenu('agent.session.context')
+export const agentMessageFooterMenu = defineMenu('agent.message.footer')
+export const agentMessageContextMenu = defineMenu('agent.message.context')
+export const agentForkTargetsMenu = defineMenu('agent.session.forkTargets')
+
+export interface AgentRightPanelProps {
+  readonly active: boolean
+  readonly panelId: string
+  readonly scope: AgentSessionScope
 }
+
+export type AgentRightPanelSlotContribution = SlotContributionBase & {
+  readonly whenHidden?: 'close' | 'keep'
+  readonly widthPreset?: RightPanePublicWidthPreset
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  readonly titleKey?: string
+  readonly resolve: (scope: AgentSessionScope) => AgentRightPanelResolvedInstance | null
+} & (
+    | { readonly component: ComponentType<AgentRightPanelProps>; readonly view?: never }
+    | { readonly component?: never; readonly view: Exclude<ViewRenderer<AgentRightPanelProps>, { mode: 'schema' }> }
+  )
 
 export interface AgentSessionListSlotContribution extends SlotContributionBase {
   readonly when?: string
   readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
 }
 
+/**
+ * A section contributed to the Agent session details card, rendered after the
+ * host's own groups. The component owns its accordion item so it can decide its
+ * own summary and body, and must render nothing when it has no data to show.
+ */
+export interface AgentSessionDetailsSectionContribution extends SlotContributionBase {
+  readonly component: ComponentType<{ readonly scope: AgentSessionScope }>
+}
+
 export interface AgentWorkspaceProvisionerOptionsProps {
   readonly parentPath: string
+  readonly intent?: 'create' | 'fork'
+  readonly sourceWorkingDirectory?: string
   readonly value: unknown
   /** `options` must satisfy the server provisioner's `optionsSchema`. */
   readonly onChange: (options: unknown) => void
@@ -79,10 +115,12 @@ export interface AgentWorkspaceProvisionerOptionsProps {
  * selector before the host provisions a derived workspace with this plugin's
  * provisioner. Without a contribution the host provisions with `{}` options.
  */
-export interface AgentWorkspaceProvisionerOptionsContribution extends SlotContributionBase {
+export type AgentWorkspaceProvisionerOptionsContribution = SlotContributionBase & {
   readonly provisionerId: string
-  readonly component: ComponentType<AgentWorkspaceProvisionerOptionsProps>
-}
+} & (
+    | { readonly component: ComponentType<AgentWorkspaceProvisionerOptionsProps>; readonly schema?: never }
+    | { readonly schema: DeclarativeOptionsSchema; readonly component?: never }
+  )
 
 export interface AgentWorkspaceInlineStatusProps {
   readonly workspacePath: string
@@ -101,6 +139,7 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
 export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
 export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
+export const agentSessionDetailsSlot = defineSlot<AgentSessionDetailsSectionContribution>('agent.session.details')
 export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspaceProvisionerOptionsContribution>(
   'agent.workspace.provisionerOptions'
 )
@@ -110,6 +149,8 @@ export const agentWorkspaceInlineStatusSlot =
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
   readonly signal?: AbortSignal
+  readonly createRpcClient?: <TContract extends AnyContractRouter>() => ContractRouterClient<TContract>
+  readonly t?: (key: string, vars?: Record<string, unknown>) => string
 }
 
 export interface AgentDiffHeaderActionProps {
@@ -151,7 +192,7 @@ export interface AgentDiffSourceContribution extends SlotContributionBase {
   readonly fileActions?: ComponentType<AgentDiffFileActionProps>
 }
 
-export const agentDiffSourceSlot = defineSlot<AgentDiffSourceContribution>('agent.diffSource')
+export const agentDiffSourcePoint = defineExtensionPoint<AgentDiffSourceContribution>('agent.diffSource')
 
 export interface AgentSessionPluginBridgeValue {
   readonly scope: AgentSessionScope | null
@@ -162,7 +203,7 @@ const DEFAULT_AGENT_ACTIONS: AgentSessionActions = {
   openRightPanel: () => {},
   openDiffReview: () => {},
   openFileInEditor: () => {},
-  sendAgentPrompt: async () => {}
+  sendAgentPrompt: async () => false
 }
 
 const AgentSessionPluginContext = createContext<AgentSessionPluginBridgeValue>({

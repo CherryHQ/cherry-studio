@@ -102,7 +102,14 @@ export default function ScheduledTasksPage() {
     refresh: ['/agent-sessions', '/agent-workspaces']
   })
   const ids = useMemo(
-    () => [...new Set([...active.tasks, ...paused.tasks, ...completed.tasks].map((item) => item.agentId))].sort(),
+    () =>
+      [
+        ...new Set([
+          ...active.tasks.map((item) => item.agentId),
+          ...paused.tasks.map((item) => item.agentId),
+          ...completed.tasks.map((item) => item.agentId)
+        ])
+      ].sort(),
     [active.tasks, paused.tasks, completed.tasks]
   )
   const { data: owners } = useQuery('/agents', { query: { ids, limit: 3 * TASKS_PAGE_LIMIT }, enabled: ids.length > 0 })

@@ -60,6 +60,7 @@ export class GitCommandError extends Error {
     readonly args: readonly string[],
     readonly exitCode: number | null,
     readonly stderr: string,
+    readonly stdout: string = '',
     options?: { cause?: unknown }
   ) {
     super(message, options)
@@ -71,6 +72,7 @@ export interface GitExecOptions {
   readonly cwd: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
+  readonly env?: Readonly<Record<string, string>>
 }
 
 export interface Git {
@@ -94,7 +96,8 @@ export interface CreateGitOptions {
  * Tools are installed, so a missing install never opens the OS install dialog.
  */
 export function createGit(system: System, platform: NodeJS.Platform = process.platform, opts?: CreateGitOptions): Git {
-  let resolved: Promise<string> | null = null
+  // In-flight discovery belongs to the caller and carries its cancellation signal.
+  let resolved: string | undefined
 
   async function guardMacOsShim(executable: string, signal?: AbortSignal): Promise<string> {
     if (platform === 'darwin' && (await isMacOsShim(executable))) {
@@ -118,14 +121,13 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     const override = (await opts?.getExecutableOverride?.())?.trim()
     const executablePromise = override
       ? guardMacOsShim(override, options.signal)
-      : (resolved ??= resolveExecutable(options.signal).catch((error: unknown) => {
-          resolved = null
-          throw error
-        }))
+      : (resolved ?? resolveExecutable(options.signal))
     const [executable, shellEnv] = await Promise.all([executablePromise, system.shellEnv(options.signal)])
     options.signal?.throwIfAborted()
+    if (!override) resolved ??= executable
     const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
-    return { executable, finalArgs, env: sanitizeGitEnv(shellEnv) }
+    const baseEnv = sanitizeGitEnv(shellEnv)
+    return { executable, finalArgs, env: options.env ? { ...baseEnv, ...options.env } : baseEnv }
   }
 
   async function run(args: readonly string[], options: GitExecOptions): Promise<string> {
@@ -143,13 +145,15 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
       return stdout
     } catch (error) {
       if (options.signal?.aborted) throw error
-      const failure = error as { code?: unknown; stderr?: unknown; message?: string }
+      const failure = error as { code?: unknown; stderr?: unknown; stdout?: unknown; message?: string }
       const stderr = typeof failure.stderr === 'string' ? failure.stderr.trim() : ''
+      const stdout = typeof failure.stdout === 'string' ? failure.stdout : ''
       throw new GitCommandError(
         `git ${args.join(' ')} failed: ${stderr || failure.message || 'unknown error'}`,
         args,
         typeof failure.code === 'number' ? failure.code : null,
         stderr,
+        stdout,
         { cause: error }
       )
     }
@@ -253,7 +257,9 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
         }
         const message = error instanceof Error ? error.message : String(error)
         finish(
-          new GitCommandError(`git ${args.join(' ')} failed: ${message}`, args, null, stderr.trim(), { cause: error })
+          new GitCommandError(`git ${args.join(' ')} failed: ${message}`, args, null, stderr.trim(), '', {
+            cause: error
+          })
         )
       })
 

@@ -119,21 +119,21 @@ vi.mock('react-i18next', () => ({
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems,
+    contributions,
     onOpenChange
   }: {
     children: ReactNode
-    extraItems?: Array<{ type: string; id?: string; label?: string; onSelect?: () => void }>
+    contributions?: Array<{ type: string; id?: string; label?: string; run?: () => void }>
     onOpenChange?: (open: boolean) => void
   }) => (
     <div>
       {children}
       <button type="button" data-testid="menu-set-open" onClick={() => onOpenChange?.(true)} />
       <button type="button" data-testid="menu-set-closed" onClick={() => onOpenChange?.(false)} />
-      {extraItems
-        ?.filter((item) => item.type === 'item')
+      {contributions
+        ?.filter((item) => item.type === 'command')
         .map((item) => (
-          <button key={item.id} type="button" data-testid={`menu-${item.id}`} onClick={item.onSelect}>
+          <button key={item.id} type="button" data-testid={`menu-${item.id}`} onClick={item.run}>
             {item.label}
           </button>
         ))}

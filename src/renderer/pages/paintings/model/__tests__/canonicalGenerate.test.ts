@@ -295,6 +295,12 @@ describe('canonicalGenerate', () => {
 
   it.each([
     [{ imageResolution: '2K' }, '2K'],
+    [{ resolution: '2.5K' }, '2.5K'],
+    [{ resolution: '2.5K', aspectRatio: '16:9' }, '2.5K'],
+    [{ size: 'auto', resolution: '2.5K', aspectRatio: '16:9' }, '2.5K'],
+    [{ imageResolution: '2K', resolution: '2.5K' }, '2K'],
+    [{ resolution: 'auto', aspectRatio: 'auto' }, undefined],
+    [{ resolution: '   ' }, undefined],
     [{ aspectRatio: 'ASPECT_16_9' }, 'ASPECT_16_9'],
     [{ size: 'auto', imageResolution: '2K', aspectRatio: 'ASPECT_16_9' }, '2K'],
     [{ size: '1792x1024', imageResolution: '2K', aspectRatio: 'ASPECT_16_9' }, '1792x1024'],
@@ -303,6 +309,27 @@ describe('canonicalGenerate', () => {
     const result = await canonicalGenerate(makeInput(params))
     expect(result.requestedSize).toBe(expected)
     if (expected) expect(Object.values(lastGenerateCall().paramValues)).toContain(expected)
+  })
+
+  it.each([
+    [{ resolution: '2.5K' }, '2.5K'],
+    [{}, undefined],
+    [{ aspectRatio: 'auto' }, undefined]
+  ] as const)('records only the resolution submitted to OpenRouter FLUX 3.1 for %j', async (params, expected) => {
+    const providerId = 'openrouter'
+    const model = 'black-forest-labs/flux-3-1-image'
+    const support = ProviderModelListSchema.parse(providerModelCatalog).overrides.find(
+      (row) => row.providerId === providerId && row.apiModelId === model
+    )?.imageGeneration
+    expect(support?.modes.generate?.supports.resolution).toMatchObject({ options: expect.arrayContaining(['2.5K']) })
+    const input = makeInput(params, { providerId, model })
+    const result = await canonicalGenerate(
+      { ...input, provider: { ...input.provider, id: providerId } },
+      { support, mode: 'generate' }
+    )
+    if (expected) expect(lastGenerateCall().paramValues).toMatchObject({ resolution: expected })
+    else expect(lastGenerateCall().paramValues).not.toHaveProperty('resolution')
+    expect(result.requestedSize).toBe(expected)
   })
 
   it('allows the generate mode without any input image', async () => {

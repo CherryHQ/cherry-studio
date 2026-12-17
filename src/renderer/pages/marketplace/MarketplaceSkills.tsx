@@ -564,20 +564,38 @@ export function MarketplaceSkills({
             </ScrollArea>
           ) : null
         }
-        confirmText={uninstallPluginSummary ? t('settings.plugins.uninstall') : t('library.action.uninstall')}
+        confirmText={
+          uninstallTarget?.plan.cleanupOnly
+            ? t('common.retry')
+            : uninstallPluginSummary
+              ? t('settings.plugins.uninstall')
+              : t('library.action.uninstall')
+        }
         cancelText={t('common.cancel')}
         destructive
         confirmLoading={uninstallBusy}
-        confirmDisabled={installedUnavailable || Boolean(uninstallTarget?.plan.ownershipUnresolved)}
+        confirmDisabled={
+          !uninstallTarget?.plan.cleanupOnly &&
+          (installedUnavailable || Boolean(uninstallTarget?.plan.ownershipUnresolved))
+        }
         cancelDisabled={uninstallBusy}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!uninstallTarget) return false
-          const currentPlan = getUninstallPlan ? getUninstallPlan(uninstallTarget.skill) : uninstallTarget.plan
-          if (currentPlan.ownershipUnresolved || currentPlan.fingerprint !== uninstallTarget.plan.fingerprint) {
-            setUninstallTarget({ skill: uninstallTarget.skill, plan: currentPlan })
+          const { skill, plan } = uninstallTarget
+          if (!plan.cleanupOnly) {
+            const currentPlan = getUninstallPlan ? getUninstallPlan(skill) : plan
+            if (currentPlan.ownershipUnresolved || currentPlan.fingerprint !== plan.fingerprint) {
+              setUninstallTarget({ skill, plan: currentPlan })
+              return false
+            }
+          }
+          const result = await mutateSkill(skill, 'uninstall', plan)
+          if (typeof result === 'object') {
+            setUninstallTarget({ skill, plan: result })
             return false
           }
-          return mutateSkill(uninstallTarget.skill, 'uninstall', uninstallTarget.plan)
+          // A partially executed package plan needs fresh consent before any further removal.
+          return plan.pluginIds.length > 0 || result
         }}
       />
       <PluginInstallReviewDialog

@@ -79,8 +79,11 @@ transaction. Cross-runtime reassignment only closes mismatched live connections 
 `agent_session.agentId` (clearing incompatible model overrides); it leaves existing
 `agent_session_context` rows, messages, and checkpoints intact until the next turn completes
 native admission (see [Agent Session Architecture](./agent-session-architecture.md#cross-harness-switching-and-scoped-autogc)).
-Only the root owns their shared system workspace, so storage operations
-process it once under the root's identity; deleting a child cannot remove that workspace.
+Only root Sessions reference a system workspace for themselves; a child archive uses
+its root's, and deleting a child cannot remove it. Several roots can reference one system
+workspace, such as a scheduled task's run Sessions sharing their bound conversation's.
+Storage operations process a shared workspace once, under one root's identity. Deletion
+removes the workspace row and its files only after the last Session that references it.
 Undo supplies explicit entity
 IDs; no temporary restore snapshot or archive-operation journal is stored in DB.
 Pins removed at archive time are not recreated. Session archive retains the
@@ -157,6 +160,14 @@ clears the marker only if it still belongs to that Job; failures remain missed.
 Recovery can reconcile a completed Job whose post-settlement update was interrupted.
 This does not strengthen the harness's existing at-least-once execution contract.
 
+Deleting a task first purges its run Sessions, the background Sessions its runs used,
+aborting any work still running in them. It then moves the task's other Sessions to the
+Recycle Bin and deletes the schedule in one transaction, and the run audit rows cascade.
+Run retention deletes run Sessions through `deleteRunSessionsPermanently`, which
+refuses a busy Session instead of aborting it. Unlike a user's permanent deletion, it
+asks nobody about workspace environments, so like the trash purge it releases the
+environments no other Session uses.
+
 Reconciliation reads owners including archived rows. Missing owners permit
 schedule deletion; archived owners require suspension, not deletion; active owners
 with residual archive markers follow the same restore rules. The initial DB-only
@@ -210,7 +221,8 @@ safety boundary outside the send hot path (see
 are never recursively deleted by this workflow.
 
 After a Session is archived and its runtime closes, its system workspace is
-compressed to a sibling `<sessionId>.tar.gz`. User workspace rows and directories
+compressed to a sibling `<sessionId>.tar.gz` once no live root Session references it;
+archive jobs and the lifecycle sweep leave a workspace another live Session uses unpacked. User workspace rows and directories
 are retained unchanged. Compression uses an `.archiving` directory and a temporary
 archive; the original contents are removed only after the archive is validated
 and published. Failures retain the files for a later lifecycle sweep to retry.
@@ -296,6 +308,9 @@ host never interprets the directory.
   `environmentId` points to the environment), and applies optional `entityWrites`
   (`created-environment`) through `applyEntityWriteIntentsTx` in one
   `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Fork** can reuse a binding, choose another active environment or provision one
+  before the runtime copies history. [Agent Session Fork](./agent-session-fork.md)
+  covers the journal, rollback and transaction boundaries.
 - **Session binding & working directory** keep `agent_session.workspace_id` on
   the logical workspace so grouping and selectors need no filtering, while
   `getSessionWorkingDirectory(session)` resolves `session.environment?.path ??
@@ -343,7 +358,7 @@ owns the Agent-specific participants, using two stages:
    their original identity; close awaits their stream listeners before its final projection
    flush. Retained root failures, a timeout or failed final flush abort the backup attempt.
 
-The repository's Claude SDK 0.3.311 patch forwards the existing native idle event after background
+The repository's Claude SDK patch forwards the existing native idle event after background
 work. The adapter waits for this authority before releasing background occupancy; an empty visible
 task list alone cannot permit backup.
 

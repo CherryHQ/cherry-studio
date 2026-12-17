@@ -8,10 +8,10 @@
 import * as z from 'zod'
 
 import { AGENT_PERMISSION_MODES } from '@cherrystudio/agent-runtime/cli'
-import { MAX_HEARTBEAT_TIMEOUT_MINUTES } from '@shared/ai/agentHeartbeat'
 import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@shared/ai/agentPromptSections'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
+import { AgentTaskRunTriggerSchema } from '@shared/data/api/schemas/agentTaskRuns'
 import { AgentLanguageSchema } from '@shared/data/types/agentLanguage'
 import { FileEntryIdSchema } from '@shared/data/types/file'
 import { ServiceTierSelectionSchema, UniqueModelIdSchema } from '@shared/data/types/model'
@@ -21,7 +21,7 @@ import { isSensitiveKey } from '@shared/utils/redaction'
 import type { OffsetPaginationResponse } from '../types'
 import type { OrderEndpoints } from './_endpointHelpers'
 import { AgentSessionWorkspaceSourceSchema } from './agentWorkspaces'
-import { type JobSnapshot, TriggerSchema } from './jobs'
+import { TimeTriggerSchema } from './jobs'
 
 // ============================================================================
 // Field atoms (shared validators reused across entity and DTO schemas)
@@ -83,9 +83,6 @@ export const AgentConfigurationSchema = z
     scheduler_interval: z.number().optional(),
     scheduler_one_time_delay: z.number().optional(),
     scheduler_last_run: z.string().optional(),
-    heartbeat_enabled: z.boolean().optional(),
-    heartbeat_interval: z.number().optional(),
-    heartbeat_timeout_minutes: z.number().int().positive().max(MAX_HEARTBEAT_TIMEOUT_MINUTES).optional(),
     builtin_role: z
       .enum([BUILTIN_AGENT_ROLE.ASSISTANT, BUILTIN_AGENT_ROLE.SUPPORT, BUILTIN_AGENT_ROLE.DOCTOR])
       .optional(),
@@ -108,7 +105,7 @@ export type AgentConfiguration = z.infer<typeof AgentConfigurationSchema>
  *
  * `safeParse` failure on `.loose()` schemas means a *known* key has the wrong
  * type — not unknown extras. Returning the raw blob as-is would launder a
- * type mismatch (e.g. `heartbeat_interval: "5"`) into the response, defeating downstream
+ * type mismatch (e.g. `permission_mode: 5`) into the response, defeating downstream
  * `?? DEFAULT` fallbacks. Instead, drop only the offending top-level keys so
  * those branches can fire normally; well-typed fields and unknown extras are
  * preserved.
@@ -200,17 +197,16 @@ export const ScheduledTaskEntitySchema = z.strictObject({
   agentId: z.string(),
   name: z.string(),
   prompt: z.string(),
-  /** Discriminated union — see TriggerSchema for {cron|interval|once} shape. */
-  trigger: TriggerSchema,
+  /** Discriminated union — see TimeTriggerSchema for {cron|interval|once} shape. */
+  trigger: TimeTriggerSchema,
   timeoutMinutes: z.number(),
   workspace: AgentSessionWorkspaceSourceSchema,
   /**
-   * When true, every fire continues the same agent session instead of creating
-   * a fresh one. Off by default — a sticky session accumulates context without
-   * bound, which is why the scheduler creates a new session per fire otherwise.
+   * When true, every run starts from a fork of one bound conversation; otherwise
+   * each run starts from empty context. Off by default.
    */
   reuseSession: z.boolean(),
-  /** The sticky session bound by the last fire; null until the first fire (or while `reuseSession` is off). */
+  /** The bound conversation; null until the first run binds one (or while `reuseSession` is off). */
   reuseSessionId: z.string().nullable(),
   channelIds: z.array(z.string()).optional(),
   nextRun: z.string().nullable().optional(),
@@ -236,8 +232,13 @@ export const TaskRunLogEntitySchema = z.strictObject({
   startedAt: z.string(),
   /** null while unfinished and for runs that never started (no queue-wait shown as duration). */
   durationMs: z.number().nullable(),
-  /** Display outcomes. Pending and delayed runs are shown as running. */
-  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'skipped']),
+  /** Display outcomes. Queued runs are shown as running. */
+  status: z.enum(['running', 'completed', 'failed', 'cancelled', 'interrupted', 'skipped', 'coalesced', 'missed']),
+  trigger: AgentTaskRunTriggerSchema,
+  /** Machine-readable reason for a skipped, coalesced, missed or unsuccessful run. */
+  reasonCode: z.string().nullable(),
+  /** How many due times a missed record covers. */
+  missedCount: z.number().int().nullable(),
   result: z.string().nullable().optional(),
   error: z.string().nullable().optional()
 })
@@ -393,13 +394,6 @@ export type AgentSchemas = {
   }
 
   /** List tasks for an agent (mutations live on IpcApi `ai.agent.task.*`) */
-  '/agents/:agentId/heartbeat': {
-    GET: {
-      params: { agentId: string }
-      response: { scheduleEnabled: boolean; latestRun: JobSnapshot | null }
-    }
-  }
-
   '/agents/:agentId/tasks': {
     GET: {
       params: { agentId: string }

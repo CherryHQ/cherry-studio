@@ -134,6 +134,7 @@
       "/app/marketplace/mcp/$serverId",
       "/app/marketplace/plugins/$pluginId",
       "/app/marketplace/skills/$skillId",
+      "/app/plugins/$pluginId/$pageId",
       "/settings/mcp/settings/$serverId",
       "/app/marketplace/mcp",
       "/app/marketplace/plugins",
@@ -911,11 +912,84 @@
           ]
         }
       }
+    },
+    {
+      "id": "agent.workbench.toggle_bottom",
+      "titleKey": "settings.shortcuts.workbench_toggle_bottom",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.new_tab",
+      "titleKey": "settings.shortcuts.workbench_new_tab",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_terminal",
+      "titleKey": "settings.shortcuts.workbench_open_terminal",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_files",
+      "titleKey": "settings.shortcuts.workbench_open_files",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_changes",
+      "titleKey": "settings.shortcuts.workbench_open_changes",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_browser",
+      "titleKey": "settings.shortcuts.workbench_open_browser",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
+    },
+    {
+      "id": "agent.workbench.open_trace",
+      "titleKey": "settings.shortcuts.workbench_open_trace",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [],
+        "when": "agent.workbench.active && !input.focused && !webview.focused"
+      }
     }
   ],
   "providers": {
-    "version": "4ccfe2b875624de3",
-    "count": 70,
+    "version": "858c4da4c124d83c",
+    "count": 71,
     "entries": [
       {
         "id": "cherryin",
@@ -996,6 +1070,10 @@
       {
         "id": "radeon-cloud",
         "name": "AMD GPU Cloud"
+      },
+      {
+        "id": "amd-tokenlab",
+        "name": "AMD GPU Cloud (Global)"
       },
       {
         "id": "tokendance",
@@ -1305,7 +1383,8 @@
     "scheduleTriggerKinds": [
       "cron",
       "interval",
-      "once"
+      "once",
+      "external"
     ],
     "codeCli": {
       "route": "/app/local-agents",

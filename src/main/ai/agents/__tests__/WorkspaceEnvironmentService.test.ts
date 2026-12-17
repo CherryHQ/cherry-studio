@@ -83,8 +83,7 @@ describe('WorkspaceEnvironmentService', () => {
       defineServerPlugin({
         id: 'fixture.copy',
         setup: (ctx) => void ctx.registerProvider(agentWorkspaceProvisionerToken, provisioner)
-      }),
-      { builtin: true }
+      })
     )
 
     dbh.db
@@ -213,7 +212,7 @@ describe('WorkspaceEnvironmentService', () => {
     const session = await create()
     const envId = session.environmentId!
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, session.id)).run()
-    await registry.disablePlugin('fixture.copy')
+    await registry.deactivatePlugin('fixture.copy')
 
     expect(await service.inspectRelease(envId)).toMatchObject({ available: false, inUse: false })
     await expect(service.release(envId, { keepFiles: false, force: true, options: {} })).rejects.toMatchObject({
@@ -904,8 +903,7 @@ describe('WorkspaceEnvironmentService', () => {
           pluginCtx = ctx
           ctx.registerProvider(agentWorkspaceProvisionerToken, lifecycleProvisioner)
         }
-      }),
-      { builtin: true }
+      })
     )
 
     // Case 1: disabled while provision is in flight -> provision aborts and compensates with live handles.
@@ -916,7 +914,7 @@ describe('WorkspaceEnvironmentService', () => {
       options: { label: 'abort-mid' }
     })
     await vi.waitFor(() => expect(lifecycleProvisioner.provision).toHaveBeenCalledTimes(1))
-    await registry.disablePlugin('fixture.tracked-copy')
+    await registry.deactivatePlugin('fixture.tracked-copy')
     await expect(pendingMidProvision).rejects.toMatchObject({
       code: WorkspaceEnvironmentErrorCode.PROVISIONER_NOT_FOUND
     })
@@ -924,7 +922,7 @@ describe('WorkspaceEnvironmentService', () => {
     expect(envRows()).toEqual([])
 
     // Case 2: disabled right after provision resolves before DB commit -> rollback runs with live handles & fresh signal.
-    await registry.enablePlugin('fixture.tracked-copy')
+    await registry.activatePlugin('fixture.tracked-copy')
     let releaseResolvedProvision!: () => void
     const resolvedGate = new Promise<void>((resolve) => {
       releaseResolvedProvision = resolve
@@ -946,7 +944,7 @@ describe('WorkspaceEnvironmentService', () => {
       options: { label: 'abort-post' }
     })
     await inProvision
-    const disableAfterResolve = registry.disablePlugin('fixture.tracked-copy')
+    const disableAfterResolve = registry.deactivatePlugin('fixture.tracked-copy')
     releaseResolvedProvision()
 
     await disableAfterResolve

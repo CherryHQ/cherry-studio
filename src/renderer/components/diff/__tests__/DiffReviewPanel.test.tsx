@@ -1,12 +1,17 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18n from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin, UiPluginRegistry } from '@cherrystudio/plugin-sdk/ui'
+import { defineUiPlugin, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
 import {
-  agentDiffSourceSlot,
+  agentDiffSourcePoint,
   type AgentDiffSourceContribution,
-  type AgentSessionScope
+  type AgentSessionScope,
+  type DiffScopeDescriptor
 } from '@cherrystudio/plugin-sdk/ui/agent'
+import type * as CherryUi from '@cherrystudio/ui'
+import { attachPluginI18nBridge, UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 
 import DiffReviewPanel from '../DiffReviewPanel'
 import type { StyledDiffViewProps } from '../StyledDiffView'
@@ -16,6 +21,8 @@ const capturedDiffViews: StyledDiffViewProps[] = []
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
 }))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryUi>())
 
 vi.mock('../StyledDiffView', () => ({
   StyledDiffView: (props: StyledDiffViewProps) => {
@@ -104,7 +111,163 @@ function makeTurnBuiltInSource(): AgentDiffSourceContribution {
   }
 }
 
+function registerWorkspaceSource(listScopes: AgentDiffSourceContribution['listScopes']) {
+  const registry = new UiPluginRegistry()
+  registry.registerPlugin(
+    defineUiPlugin({
+      id: 'plugin.workspace',
+      setup(ctx) {
+        ctx.contribute(agentDiffSourcePoint, {
+          ...makeTurnBuiltInSource(),
+          id: 'workspace.changes',
+          order: 10,
+          listScopes
+        })
+      }
+    })
+  )
+  return registry
+}
+
+const workspaceScopes = [{ id: 'vcs:working', kind: 'workspace', group: 'workspace', label: 'Working tree' }] as const
+const workspaceTarget = {
+  seq: 1,
+  target: { kind: 'scope', scopeId: 'vcs:working', filePath: 'src/deleted.ts' }
+} as const
+
 describe('DiffReviewPanel', () => {
+  it('keeps the reviewed turn and file when a higher priority targeted source arrives after manual selection', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const registry = registerWorkspaceSource(() => slow.promise)
+    const source = makeTurnBuiltInSource()
+    const listFiles = vi.spyOn(source, 'listFiles')
+    const loadDiff = vi.spyOn(source, 'loadFileDiff')
+    render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={source}
+        registry={registry}
+        targetRequest={workspaceTarget}
+      />
+    )
+    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    await waitFor(() => expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/a.ts'))
+    listFiles.mockClear()
+    loadDiff.mockClear()
+    await act(async () => slow.resolve(workspaceScopes))
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Turn 1')
+    expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/a.ts')
+    expect(listFiles).not.toHaveBeenCalled()
+    expect(loadDiff).not.toHaveBeenCalled()
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    const items = await screen.findAllByRole('menuitemradio')
+    expect(items[0]).toHaveTextContent('Working tree')
+    expect(items[1]).toHaveTextContent('All session changes')
+    expect(items[2]).toHaveTextContent('Turn 1')
+  })
+
+  it('keeps fast asynchronous source priority and retains its selection during a same-session refresh only', async () => {
+    vi.useFakeTimers()
+    try {
+      const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+      let refresh = false
+      const registry = registerWorkspaceSource(() =>
+        refresh
+          ? slow.promise
+          : new Promise<typeof workspaceScopes>((resolve) => setTimeout(() => resolve(workspaceScopes), 30))
+      )
+      const local = makeTurnBuiltInSource()
+      const listFiles = vi.spyOn(local, 'listFiles')
+      const panel = (source: AgentDiffSourceContribution, scope = baseSessionScope) => (
+        <DiffReviewPanel active scope={scope} builtInSource={source} registry={registry} />
+      )
+      const { rerender } = render(panel(local))
+      await act(() => vi.advanceTimersByTimeAsync(30))
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree')
+      expect(listFiles).not.toHaveBeenCalled()
+      refresh = true
+      rerender(panel(makeTurnBuiltInSource()))
+      await act(() => vi.advanceTimersByTimeAsync(250))
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree')
+      rerender(panel(makeTurnBuiltInSource(), { ...baseSessionScope, sessionId: 'session-2' }))
+      await act(() => vi.advanceTimersByTimeAsync(250))
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ignores a superseded request and opens the late target over the automatic fallback', async () => {
+    const old = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const current = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const registry = registerWorkspaceSource(({ scope }) => (scope.isStreaming ? old.promise : current.promise))
+    const source = makeTurnBuiltInSource()
+    const panel = (scope: AgentSessionScope) => (
+      <DiffReviewPanel
+        active
+        scope={scope}
+        builtInSource={source}
+        registry={registry}
+        targetRequest={workspaceTarget}
+      />
+    )
+    const { rerender } = render(panel({ ...baseSessionScope, isStreaming: true }))
+    rerender(panel(baseSessionScope))
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all')
+    await act(async () => old.resolve(workspaceScopes))
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+    await act(async () => current.resolve(workspaceScopes))
+    expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/deleted.ts')
+  })
+
+  it('ends an empty wait on soft timeout and still opens the requested scope and file when available', async () => {
+    vi.useFakeTimers()
+    try {
+      const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+      const registry = registerWorkspaceSource(() => slow.promise)
+      const source = { ...makeTurnBuiltInSource(), listScopes: () => [] }
+      render(
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={source}
+          registry={registry}
+          targetRequest={workspaceTarget}
+        />
+      )
+      await act(() => vi.advanceTimersByTimeAsync(4000))
+      expect(screen.getByText('agent.diff.loading')).toBeInTheDocument()
+      expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(screen.getByText('agent.diff.empty.title')).toBeInTheDocument()
+      expect(screen.getByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
+      await act(async () => slow.resolve(workspaceScopes))
+      expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/deleted.ts')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['empty', 'reject'])('preserves the local diff after a late %s response', async (result) => {
+    const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const registry = registerWorkspaceSource(() => slow.promise)
+    render(
+      <DiffReviewPanel active scope={baseSessionScope} builtInSource={makeTurnBuiltInSource()} registry={registry} />
+    )
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all')
+    await act(async () => {
+      if (result === 'empty') slow.resolve([])
+      else slow.reject(new Error('unavailable'))
+    })
+    expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:session:all')
+  })
+
   it('renders built-in non-Git scopes, tree search, diff rendering, and line comments without plugins', async () => {
     capturedDiffViews.length = 0
     const registry = new UiPluginRegistry()
@@ -163,7 +326,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.broken',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'broken.source',
             order: -5,
             listScopes: () => {
@@ -188,7 +351,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.workspace',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'workspace.changes',
             order: 10,
             listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
@@ -249,8 +412,8 @@ describe('DiffReviewPanel', () => {
     })
   })
 
-  it('navigates directly to turn and tool-call targets via targetRequest', async () => {
-    const registry = new UiPluginRegistry()
+  it('navigates directly to turn and tool-call targets despite a pending plugin', async () => {
+    const registry = registerWorkspaceSource(() => Promise.withResolvers<readonly DiffScopeDescriptor[]>().promise)
     const { rerender } = render(
       <DiffReviewPanel
         active
@@ -331,7 +494,7 @@ describe('DiffReviewPanel', () => {
       defineUiPlugin({
         id: 'plugin.patch-expand',
         setup(ctx) {
-          ctx.slots.register(agentDiffSourceSlot, {
+          ctx.contribute(agentDiffSourcePoint, {
             id: 'workspace.patch',
             order: 5,
             listScopes: () => [{ id: 'workspace', kind: 'workspace', group: 'workspace', label: 'Working tree' }],
@@ -372,5 +535,260 @@ describe('DiffReviewPanel', () => {
     fireEvent.click(toggle)
     expect(screen.getByTestId('styled-diff-view')).toHaveAttribute('data-expand-unchanged', 'true')
     expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('supplies plugin-scoped createRpcClient and t inside AgentDiffSourceContext and selects targeted plugin scope', async () => {
+    if (!i18n.isInitialized) {
+      await i18n.init({
+        lng: 'en-US',
+        fallbackLng: 'en-US',
+        load: 'currentOnly',
+        keySeparator: false,
+        initImmediate: false,
+        resources: { 'en-US': { translation: {} } }
+      })
+    }
+
+    const registry = new UiPluginRegistry()
+    const i18nBridge = attachPluginI18nBridge(registry, i18n)
+    const invokeRpc = vi.fn(async (_pluginId: string, path: readonly string[], input: unknown) => {
+      const route = path.join('.')
+      if (route === 'diff.files') {
+        return [
+          { path: 'src/first.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false },
+          { path: 'src/target.ts', previousPath: null, kind: 'added', additions: 4, deletions: 0, binary: false }
+        ]
+      }
+      if (route === 'diff.patch') {
+        const req = input as { filePath: string }
+        return {
+          format: 'patch',
+          path: req.filePath,
+          previousPath: null,
+          kind: 'added',
+          binary: false,
+          patch: `@@ -0,0 +1 @@\n+${req.filePath}`,
+          truncated: false
+        }
+      }
+      return []
+    })
+    const bridge: PluginUiHostBridge = {
+      useHostActions: () => {
+        throw new Error('Unexpected host action request')
+      },
+      invokeRpc,
+      subscribeEvent: () => () => {},
+      usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,
+      useContextKey: () => {},
+      useTranslation: () => ({ t: (key) => key })
+    }
+
+    type DemoClient = {
+      diff: {
+        files: (
+          input: { scopeId: string },
+          opts?: { signal?: AbortSignal }
+        ) => Promise<
+          readonly {
+            path: string
+            previousPath: string | null
+            kind: 'modified' | 'added'
+            additions: number
+            deletions: number
+            binary: boolean
+          }[]
+        >
+        patch: (
+          input: { filePath: string },
+          opts?: { signal?: AbortSignal }
+        ) => Promise<{
+          format: 'patch'
+          path: string
+          previousPath: string | null
+          kind: 'added'
+          binary: boolean
+          patch: string
+          truncated: boolean
+        }>
+      }
+    }
+
+    try {
+      registry.registerPlugin(
+        defineUiPlugin({
+          id: 'plugin.scoped',
+          i18n: {
+            resources: {
+              'en-us': {
+                'scope.label': 'Scoped Working Tree'
+              }
+            }
+          },
+          setup(ctx) {
+            ctx.contribute(agentDiffSourcePoint, {
+              id: 'plugin.scoped.source',
+              order: 200,
+              listScopes: (sourceCtx) => [
+                {
+                  id: 'custom:working',
+                  kind: 'workspace',
+                  group: 'workspace',
+                  label: sourceCtx.t?.('scope.label') ?? 'fallback'
+                }
+              ],
+              listFiles: async (sourceCtx, scopeId) => {
+                const client = sourceCtx.createRpcClient?.() as unknown as DemoClient
+                return client.diff.files({ scopeId }, { signal: sourceCtx.signal })
+              },
+              loadFileDiff: async (sourceCtx, _scopeId, file) => {
+                const client = sourceCtx.createRpcClient?.() as unknown as DemoClient
+                return client.diff.patch({ filePath: file.path }, { signal: sourceCtx.signal })
+              }
+            })
+          }
+        })
+      )
+
+      render(
+        <PluginUiHostProvider bridge={bridge}>
+          <DiffReviewPanel
+            active
+            scope={baseSessionScope}
+            builtInSource={makeTurnBuiltInSource()}
+            targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'custom:working', filePath: 'src/target.ts' } }}
+            registry={registry}
+          />
+        </PluginUiHostProvider>
+      )
+
+      expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('Scoped Working Tree')
+      expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('+src/target.ts')
+      expect(invokeRpc).toHaveBeenCalledWith(
+        'plugin.scoped',
+        ['diff', 'files'],
+        { scopeId: 'custom:working' },
+        expect.any(AbortSignal)
+      )
+      expect(invokeRpc).toHaveBeenCalledWith(
+        'plugin.scoped',
+        ['diff', 'patch'],
+        { filePath: 'src/target.ts' },
+        expect.any(AbortSignal)
+      )
+    } finally {
+      i18nBridge.dispose()
+    }
+  })
+
+  it('retains unresolved scope target across transient listScopes failures, allows retry refresh and manual dismissal, and hides full-diff button after retry remains truncated', async () => {
+    const user = userEvent.setup()
+    const registry = new UiPluginRegistry()
+    let failScopes = true
+    const loadFileDiff = vi.fn(async (_ctx, _scopeId, file, opts?: { full?: boolean }) => ({
+      format: 'patch' as const,
+      path: file.path,
+      previousPath: null,
+      kind: file.kind,
+      binary: false,
+      patch: opts?.full ? 'hard-cap-patch' : 'initial-patch',
+      truncated: true
+    }))
+
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.retry',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'plugin.retry.source',
+            order: 10,
+            listScopes: async () => {
+              if (failScopes) throw new Error('transient failure')
+              return [{ id: 'custom:working', kind: 'workspace', group: 'workspace', label: 'Retry Scope' }]
+            },
+            listFiles: async () => [
+              { path: 'src/target.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false }
+            ],
+            loadFileDiff
+          })
+        }
+      })
+    )
+
+    const { unmount } = render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        targetRequest={{ seq: 1, target: { kind: 'scope', scopeId: 'custom:working', filePath: 'src/target.ts' } }}
+        registry={registry}
+      />
+    )
+
+    // Initial transient failure surfaces unavailable notice without consuming the target.
+    const notice = await screen.findByTestId('diff-scope-unavailable-notice')
+    expect(within(notice).getByText('agent.diff.scope_unavailable')).toBeInTheDocument()
+    expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('All session changes')
+
+    // Once transient error clears, clicking Refresh retries and selects the target scope + file.
+    failScopes = false
+    fireEvent.click(within(notice).getByRole('button', { name: 'agent.diff.refresh' }))
+    expect(await screen.findByTestId('diff-scope-picker')).toHaveTextContent('Retry Scope')
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('initial-patch')
+    })
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+
+    // Clicking Load full diff reloads with { full: true }, then hides the button if still truncated.
+    expect(screen.getByText('agent.diff.truncated_notice')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.load_full_diff' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('hard-cap-patch')
+    })
+    expect(screen.getByText('agent.diff.truncated_notice')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'agent.diff.load_full_diff' })).not.toBeInTheDocument()
+    unmount()
+
+    // If a subsequent scope target misses and the user manually chooses another scope,
+    // the unavailable notice clears and does not hijack future refreshes.
+    const registryManual = new UiPluginRegistry()
+    let failSecond = true
+    registryManual.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.manual',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            id: 'plugin.manual.source',
+            order: 10,
+            listScopes: async () =>
+              failSecond ? [] : [{ id: 'custom:late', kind: 'workspace', group: 'workspace', label: 'Late Scope' }],
+            listFiles: async () => [],
+            loadFileDiff
+          })
+        }
+      })
+    )
+
+    render(
+      <DiffReviewPanel
+        active
+        scope={baseSessionScope}
+        builtInSource={makeTurnBuiltInSource()}
+        targetRequest={{ seq: 2, target: { kind: 'scope', scopeId: 'custom:late' } }}
+        registry={registryManual}
+      />
+    )
+
+    expect(await screen.findByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
+
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+    failSecond = false
+    fireEvent.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    await waitFor(() => {
+      expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Turn 1 (1)')
+    })
   })
 })
