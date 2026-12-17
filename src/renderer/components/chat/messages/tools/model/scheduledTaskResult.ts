@@ -8,7 +8,8 @@ import { projectToolCall } from './projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
 const TASK_WRITE_ACTIONS = new Set(['add', 'update'])
-// saveJob in cherryAutonomyTools reports `Job created:` / `Job updated:` followed by the task JSON.
+// saveJob in cherryAutonomyTools reports `Job created:` / `Job updated:`, the task JSON, then optional notes
+// after a blank line; pretty-printed JSON never holds a blank line.
 const TASK_WRITE_OUTPUT_PATTERN = /^Job (?:created|updated):\s*/
 
 export interface ScheduledTaskResult {
@@ -34,7 +35,7 @@ export function parseScheduledTaskResult(value: unknown): ScheduledTaskResult | 
 
   let task: unknown
   try {
-    task = JSON.parse(text.replace(TASK_WRITE_OUTPUT_PATTERN, ''))
+    task = JSON.parse(text.replace(TASK_WRITE_OUTPUT_PATTERN, '').split('\n\n', 1)[0])
   } catch {
     return undefined
   }

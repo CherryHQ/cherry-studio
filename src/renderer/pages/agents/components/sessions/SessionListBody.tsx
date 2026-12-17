@@ -5,6 +5,7 @@ import { Button } from '@cherrystudio/ui'
 import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
+import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import {
   type AgentSessionDisplayMode,
   isSystemWorkspaceSession,
@@ -75,6 +76,7 @@ export function SessionListBody({
 
   const openSession = useCallback((session: SessionListItem) => setActiveSessionId(session.id), [setActiveSessionId])
   const shortcutHints = useConversationListShortcuts(openSession)
+  const taskConversations = useTaskConversations()
 
   const renderItem = useCallback(
     (session: SessionListItem) => (
@@ -107,6 +109,7 @@ export function SessionListBody({
         sidebarPinned={sidebarSessionFavoriteIdSet.has(session.id)}
         onPress={setActiveSessionId}
         sessionMenuActions={sessionMenuActions}
+        taskConversation={taskConversations.get(session.id)}
       />
     ),
     [
@@ -130,7 +133,8 @@ export function SessionListBody({
       sidebarSessionFavoriteIdSet,
       sessionMenuActions,
       setActiveSessionId,
-      shortcutHints
+      shortcutHints,
+      taskConversations
     ]
   )
 

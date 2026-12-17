@@ -65,10 +65,17 @@ export const agentHandlers: HandlersFor<AgentSchemas> = {
     GET: async () => taskService.getRunAttention()
   },
 
+  '/agent-task-conversations': {
+    GET: async () => taskService.listBoundTasks()
+  },
+
   '/agent-task-runs/:runId/process': {
     GET: async ({ params }) => taskService.getRunProcess(params.runId)
   },
 
+  '/agent-tasks/:taskId/related-conversations': {
+    GET: async ({ params }) => ({ count: taskService.listRelatedConversationIds(params.taskId).length })
+  },
   '/agent-tasks/:taskId': {
     GET: async ({ params }) => {
       const task = taskService.getTaskDetail(params.taskId)

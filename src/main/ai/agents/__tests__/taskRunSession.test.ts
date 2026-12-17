@@ -10,6 +10,7 @@ import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceE
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 
 const mocks = vi.hoisted(() => ({
@@ -74,11 +75,10 @@ describe('openTaskRunSession', () => {
         environmentId: 'env-bound',
         model: 'provider::bound-model',
         name: 'Digest',
-        taskId,
-        isTaskReuseTarget: true,
         orderKey: 'a0'
       })
       .run()
+    dbh.db.transaction((tx) => agentTaskConversationService.bindTx(tx, taskId, 'bound'))
   }
 
   function open(reuse: boolean, signal = new AbortController().signal) {
@@ -116,7 +116,7 @@ describe('openTaskRunSession', () => {
 
     expect(context).toBeNull()
     expect(boundSessionId).toBeNull()
-    expect(row(session.id)).toMatchObject({ type: 'background', taskId, isTaskReuseTarget: false })
+    expect(row(session.id)).toMatchObject({ type: 'background', taskId })
     expect(session.workspace.type).toBe('system')
     expect(mocks.forkPoint).not.toHaveBeenCalled()
   })
@@ -160,7 +160,6 @@ describe('openTaskRunSession', () => {
       expect(row(session.id)).toMatchObject({
         type: 'background',
         taskId,
-        isTaskReuseTarget: false,
         workspaceId: 'ws-bound',
         environmentId: 'env-bound',
         model: 'provider::bound-model'
@@ -196,9 +195,12 @@ describe('openTaskRunSession', () => {
 
     const { session, context, boundSessionId } = await open(true)
 
-    const [bound] = mocks.bindTaskSessionReuse.mock.calls.map((call) => (call as unknown as [{ sessionId: string }])[0])
+    const [bound] = mocks.bindTaskSessionReuse.mock.calls.map(
+      (call) => (call as unknown as [{ sessionId: string; scheduleId: string }])[0]
+    )
     expect(boundSessionId).toBe(bound.sessionId)
-    expect(row(bound.sessionId)).toMatchObject({ type: 'conversation', taskId })
+    expect(bound.scheduleId).toBe(taskId)
+    expect(row(bound.sessionId)).toMatchObject({ type: 'conversation', taskId: null })
     expect(context).toEqual({ source: 'fresh', reason: 'no-forkable-reply' })
     expect(row(session.id)).toMatchObject({ type: 'background', workspaceId: row(bound.sessionId).workspaceId })
   })

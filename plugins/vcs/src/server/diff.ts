@@ -217,7 +217,7 @@ async function readNoIndexPatch(git: Git, root: string, filePath: string, signal
 }
 
 function isBinaryPatch(patch: string): boolean {
-  return /^Binary files .* differ$/m.test(patch) || patch.includes('GIT binary patch')
+  return /^Binary files .* differ\r?$/m.test(patch) || /^GIT binary patch\r?$/m.test(patch)
 }
 
 function formatPatchDiff(

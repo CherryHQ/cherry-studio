@@ -552,6 +552,11 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         expect(screen.getByText(/install it from Plugins/i)).toBeVisible()
         expect(screen.getByText('MCP Servers (1)')).toBeVisible()
       }
+      await act(() => i18next.changeLanguage('de-de'))
+      const notice = screen.getByText(/SKILL\.md/)
+      expect(notice).toHaveTextContent(i18next.t('settings.skills.title'))
+      expect(notice).toHaveTextContent(mcpOnly ? '„Plugins“' : '„Fähigkeiten“')
+      await act(() => i18next.changeLanguage('en-us'))
       await user.click(confirm)
       expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
       await user.click(screen.getByRole('button', { name: exit }))

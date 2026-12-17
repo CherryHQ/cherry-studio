@@ -1,4 +1,4 @@
-import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
+import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use } from 'react'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
@@ -30,6 +30,7 @@ import {
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
+import type { AgentPageContext, AgentSessionSummary } from '../../api'
 
 export type {
   AgentSessionScope,
@@ -233,4 +234,44 @@ export function useAgentSessionScope(): AgentSessionScope | null {
 
 export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
+}
+
+export interface AgentConversationProps {
+  readonly sessionId: string
+  readonly toolbar?: ReactNode
+  readonly className?: string
+  readonly getContext?: () => readonly AgentPageContext[]
+}
+
+export interface AgentChatSlotProps extends Omit<AgentConversationProps, 'sessionId'> {
+  readonly resourceId: string
+  readonly sessionId?: string
+  readonly name: string
+  readonly onSessionCreated?: (session: AgentSessionSummary) => void
+}
+
+interface AgentSurface {
+  readonly ChatSlot: ComponentType<AgentChatSlotProps>
+  readonly Conversation: ComponentType<AgentConversationProps>
+}
+
+const AgentSurfaceContext = createContext<AgentSurface | null>(null)
+export const AgentSurfaceProvider = AgentSurfaceContext.Provider
+
+export function AgentConversation(props: AgentConversationProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(
+        Suspense,
+        { fallback: null },
+        createElement(surface.Conversation, { ...props, key: props.sessionId })
+      )
+    : null
+}
+
+export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
+    : null
 }

@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -56,10 +57,10 @@ import { toast } from '@renderer/services/toast'
 import type { GetAgentResponse } from '@renderer/types/agent'
 import type { ConversationCenterSlot, PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import type { Citation } from '@renderer/types/message'
-import type { ThinkingOption } from '@renderer/types/reasoning'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { cn } from '@renderer/utils/style'
+import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -118,7 +119,6 @@ interface ModelSwitchTarget {
   agentId: string
   model: Model
   updateAgentDefault: boolean
-  reasoningEffort?: ThinkingOption
 }
 
 interface CitationPanelState {
@@ -144,6 +144,7 @@ function AgentTopBarControls(props: AgentTopBarControlsProps) {
 }
 
 interface AgentChatProps {
+  getPageContext?: () => readonly AgentPageContext[]
   /** Page-owned toolbar that replaces the standard Agent navbar. */
   conversationToolbar?: ReactNode
   centerSurface?: ConversationCenterSlot | null
@@ -180,6 +181,7 @@ interface AgentChatProps {
   onSessionPaneOpenChange?: (open: boolean) => void
   sessionPaneUserOpenIntentSeq?: number
   composerLaunchOptions?: AgentComposerLaunchOptions
+  hideRightPane?: boolean
 }
 
 interface AgentChatLayoutProps {
@@ -213,6 +215,7 @@ interface AgentChatLayoutProps {
   rightPanelDefaultOpen?: boolean
   onRightPanelOpenChange?: (open: boolean) => void
   rightPanelUserOpenIntentSeq?: number
+  hideRightPane?: boolean
   sessionSnapshot: AgentSessionEntity | null
   sidePanel?: ReactNode
   topBar?: ReactNode
@@ -220,6 +223,7 @@ interface AgentChatLayoutProps {
 }
 
 const AgentChat = ({
+  getPageContext,
   conversationToolbar,
   centerSurface,
   pane,
@@ -253,7 +257,8 @@ const AgentChat = ({
   sessionPaneOpen,
   onSessionPaneOpenChange,
   sessionPaneUserOpenIntentSeq,
-  composerLaunchOptions
+  composerLaunchOptions,
+  hideRightPane = false
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const [messageStyle] = usePreference('chat.message.style')
@@ -400,56 +405,16 @@ const AgentChat = ({
     [reassignSessionAgent, sessionAgentChanging, sessionSnapshot]
   )
   const applyModelSwitch = useCallback(
-    async ({ sessionId, agentId, model, updateAgentDefault, reasoningEffort }: ModelSwitchTarget) => {
-      if (updateAgentDefault) {
-        return updateAgent(
-          {
-            id: agentId,
-            model: model.id,
-            modelSessionId: sessionId,
-            ...(reasoningEffort !== undefined ? { configuration: { reasoning_effort: reasoningEffort } } : {})
-          },
-          { showSuccessToast: false }
-        )
-      }
-      const updatedSession = await updateSession({ id: sessionId, model: model.id }, { showSuccessToast: false })
-      if (updatedSession && reasoningEffort !== undefined) {
-        await updateAgent(
-          {
-            id: agentId,
-            configuration: { reasoning_effort: reasoningEffort },
-            reasoningValidationModelId: model.id
-          },
-          { showSuccessToast: false }
-        )
-      }
-      return updatedSession
-    },
+    ({ sessionId, agentId, model, updateAgentDefault }: ModelSwitchTarget) =>
+      updateAgentDefault
+        ? updateAgent({ id: agentId, model: model.id, modelSessionId: sessionId }, { showSuccessToast: false })
+        : updateSession({ id: sessionId, model: model.id }, { showSuccessToast: false }),
     [updateAgent, updateSession]
   )
   const handleAgentModelChange = useCallback(
-    async (nextModel?: Model, updateAgentDefault = false, nextReasoningEffort?: ThinkingOption) => {
-      if (!sessionSnapshot || !activeAgent || !nextModel) return
-      if (nextModel.id === activeModel?.id) {
-        if (nextReasoningEffort !== undefined) {
-          await updateAgent(
-            {
-              id: activeAgent.id,
-              configuration: { reasoning_effort: nextReasoningEffort },
-              reasoningValidationModelId: nextModel.id
-            },
-            { showSuccessToast: false }
-          )
-        }
-        return
-      }
-      const target: ModelSwitchTarget = {
-        sessionId: sessionSnapshot.id,
-        agentId: activeAgent.id,
-        model: nextModel,
-        updateAgentDefault,
-        reasoningEffort: nextReasoningEffort
-      }
+    async (nextModel?: Model, updateAgentDefault = false) => {
+      if (!sessionSnapshot || !activeAgent || !nextModel || nextModel.id === activeModel?.id) return
+      const target = { sessionId: sessionSnapshot.id, agentId: activeAgent.id, model: nextModel, updateAgentDefault }
       if (!isEmptyConversation && !skipModelSwitchConfirmationsForAppRun) {
         setModelSwitchTarget(target)
         setSkipModelSwitchConfirmation(false)
@@ -464,8 +429,7 @@ const AgentChat = ({
       applyModelSwitch,
       isEmptyConversation,
       sessionSnapshot,
-      skipModelSwitchConfirmationsForAppRun,
-      updateAgent
+      skipModelSwitchConfirmationsForAppRun
     ]
   )
   const handleSessionWorkspaceChange = useCallback(
@@ -525,6 +489,15 @@ const AgentChat = ({
       const live = liveSessionRef.current
       const targetSession = live.session
       if (!targetSession) return false
+      const page = getPageContext?.()
+      if (page?.length && !options?.body?.resendUnsentMessageId) {
+        if (options?.body)
+          options = {
+            ...options,
+            body: { ...options.body, userMessageParts: withPageContext(options.body.userMessageParts, page) }
+          }
+        else message = { text: (message?.text ?? '') + pageContextText(page) }
+      }
       return agentWorkspaceProvisioningService.sendWithProvision({
         session: targetSession,
         isEmptyConversation: live.isEmptyConversation,
@@ -538,7 +511,7 @@ const AgentChat = ({
             : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
       })
     },
-    [t]
+    [t, getPageContext]
   )
 
   const sendAgentPrompt = useCallback(
@@ -686,7 +659,15 @@ const AgentChat = ({
                 localSessionId={sessionSnapshot.id}
                 localView={localView}
                 model={activeModel}
-                workspace={sessionSnapshot.workspace}
+                workspace={
+                  sessionSnapshot.workspace && sessionSnapshot.environment
+                    ? {
+                        ...sessionSnapshot.workspace,
+                        name: sessionSnapshot.environment.name,
+                        path: sessionSnapshot.environment.path
+                      }
+                    : sessionSnapshot.workspace
+                }
                 workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
                 workspaceChanging={replacingSessionWorkspace || environmentBusy}
                 workspaceWarning={workspaceWarning}
@@ -740,7 +721,7 @@ const AgentChat = ({
         sessionMessagesEnabled={sessionMessagesEnabled}
         onAgentChange={handleSessionAgentChange}
         agentChanging={sessionAgentChanging}
-        onModelSelect={(nextModel, nextReasoningEffort) => handleAgentModelChange(nextModel, true, nextReasoningEffort)}
+        onModelSelect={(nextModel) => handleAgentModelChange(nextModel, true)}
         onOpenCitationsPanel={handleOpenCitationsPanel}
         onCreateEmptySession={sessionAgentId && onCreateEmptySession ? handleCreateEmptySession : undefined}
         onStartNewTaskConversation={onStartNewTaskConversation}
@@ -789,11 +770,12 @@ const AgentChat = ({
     rightPanelDefaultOpen: sessionPaneOpen,
     onRightPanelOpenChange: onSessionPaneOpenChange,
     rightPanelUserOpenIntentSeq: sessionPaneUserOpenIntentSeq,
+    hideRightPane,
     paneManualToggle,
     sessionSnapshot,
     sidePanel,
     topBar: conversationToolbar ?? topBar,
-    topRightTool: rightPaneTools
+    topRightTool: hideRightPane ? undefined : rightPaneTools
   }
 
   const pluginTabId = useCurrentTabId()
@@ -875,7 +857,7 @@ interface AgentChatSessionCenterProps {
   sessionMessagesEnabled: boolean
   onAgentChange?: (agentId: string | null) => void | Promise<void>
   agentChanging?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   onOpenCitationsPanel: (payload: { citations: Citation[] }) => void
   onCreateEmptySession?: () => void | Promise<unknown>
   onStartNewTaskConversation?: (agentId: string) => void
@@ -1129,12 +1111,15 @@ const AgentChatSessionCenter = ({
   return <ConversationStageCenter placement="docked" main={main} composer={composer} />
 }
 
-function AgentConversationShell(props: ComponentProps<typeof ConversationShell>) {
+function AgentConversationShell({
+  hideBottomPane = false,
+  ...props
+}: ComponentProps<typeof ConversationShell> & { readonly hideBottomPane?: boolean }) {
   const bottomMaximized = useOptionalAgentWorkbench()?.dockState.maximizedGroup === 'bottom'
   return (
     <ConversationShell
       {...props}
-      bottomPane={<AgentRightPane.BottomViewport />}
+      bottomPane={hideBottomPane ? undefined : <AgentRightPane.BottomViewport />}
       bottomPaneMaximized={bottomMaximized}
     />
   )
@@ -1168,6 +1153,7 @@ function AgentChatLayout({
   rightPanelDefaultOpen,
   onRightPanelOpenChange,
   rightPanelUserOpenIntentSeq,
+  hideRightPane = false,
   paneManualToggle,
   sessionSnapshot,
   sidePanel,
@@ -1205,13 +1191,14 @@ function AgentChatLayout({
       agentAvatar={
         activeAgent ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc) : undefined
       }
-      present={!centerSurface}
+      present={!centerSurface && !hideRightPane}
       revealRequest={resourcePaneRevealRequest}>
       <AgentConversationShell
         className={className}
         pane={pane}
         paneOpen={paneOpen}
         panePosition={panePosition}
+        hideBottomPane={hideRightPane}
         hideLeftPane={centerSurface?.hideLeftPane}
         onPaneCollapse={onPaneCollapse}
         onPaneAutoCollapseChange={onPaneAutoCollapseChange}
@@ -1225,7 +1212,7 @@ function AgentChatLayout({
           <ChatLayoutModeProvider>{center}</ChatLayoutModeProvider>
         }
         sidePanel={sidePanel}
-        rightPane={<AgentRightPane.Viewport />}
+        rightPane={hideRightPane ? undefined : <AgentRightPane.Viewport />}
         centerId={centerSurface?.id}
         centerRef={centerSurface?.ref}
         centerClassName={centerClassName}

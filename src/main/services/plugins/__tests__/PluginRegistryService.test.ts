@@ -166,7 +166,8 @@ describe('PluginRegistryService', () => {
     })
 
     const summary = await service.registerPlugin(plugin)
-    expect(capturedCtx.paths.home).toBe(application.getPath('cherry.home'))
+    expect(capturedCtx.paths.userAssets).toBe(application.getPath('feature.plugins.user_assets', plugin.id))
+    expect(capturedCtx.paths).not.toHaveProperty('home')
     expect(summary).toMatchObject({
       runtimeState: 'active',
       generation: 1
@@ -262,7 +263,11 @@ describe('PluginRegistryService', () => {
       vi.spyOn(application, 'get').mockImplementation((name) => {
         if (name === 'PluginRegistryService') return service
         if (name === 'WindowManager')
-          return { onWindowDestroyed: destroyed.event, onWindowReleasedToPool: pooled.event } as never
+          return {
+            getWindow: () => ({ isDestroyed: () => false }),
+            onWindowDestroyed: destroyed.event,
+            onWindowReleasedToPool: pooled.event
+          } as never
         return baseGet(name)
       })
       const entries = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()]
@@ -871,6 +876,76 @@ describe('PluginRegistryService', () => {
       })
       const summary = service.getRuntime(pluginId)
       expect(summary?.runtimeState).toBe('active')
+      expect(broadcastSpy).toHaveBeenCalledWith(
+        'plugin.state_changed',
+        expect.objectContaining({
+          id: pluginId,
+          installState: 'installed-enabled',
+          runtimeState: 'active',
+          generation: summary.generation,
+          revision: expect.any(Number)
+        })
+      )
+    })
+
+    it('broadcasts incremented revision and generation after clearData so multiple open windows renew their trusted callers', async () => {
+      const pluginId = 'fixture.clear.windows'
+      await service.registerPlugin(defineServerPlugin({ id: pluginId, setup() {} }))
+      const manager = managerFor(pluginId)
+
+      const initialSummary = manager.listPlugins().find((item) => item.id === pluginId)!
+      expect(initialSummary.runtimeState).toBe('active')
+      const initialGeneration = initialSummary.generation
+      const initialRevision = initialSummary.revision ?? 0
+
+      // Simulate two open windows that synced the initial plugin list before clearData.
+      const windowStates = [
+        { id: 'win-1', generation: initialGeneration, revision: initialRevision },
+        { id: 'win-2', generation: initialGeneration, revision: initialRevision }
+      ]
+      for (const win of windowStates) {
+        expect(service.resolveTrustedPluginCaller(pluginId, win.generation)).toMatchObject({ ok: true })
+      }
+
+      broadcastSpy.mockClear()
+      await manager.clearData(pluginId)
+
+      const stateChangedCalls = broadcastSpy.mock.calls.filter(([channel]) => channel === 'plugin.state_changed')
+      expect(stateChangedCalls).toHaveLength(1)
+      const update = stateChangedCalls[0][1] as {
+        id: string
+        installState: string
+        runtimeState: string
+        generation: number
+        revision: number
+      }
+      expect(update).toMatchObject({
+        id: pluginId,
+        installState: 'installed-enabled',
+        runtimeState: 'active'
+      })
+      expect(update.generation).toBeGreaterThan(initialGeneration)
+      expect(update.revision).toBeGreaterThan(initialRevision)
+
+      // Old captured generations from both open windows are fenced out by Main.
+      for (const win of windowStates) {
+        expect(service.resolveTrustedPluginCaller(pluginId, win.generation)).toMatchObject({
+          ok: false,
+          error: expect.objectContaining({ code: PluginErrorCode.UNAVAILABLE })
+        })
+      }
+
+      // Both windows adopt the broadcasted generation and resume trusted calls cleanly.
+      for (const win of windowStates) {
+        if (update.revision > win.revision) {
+          win.revision = update.revision
+          win.generation = update.generation
+        }
+        expect(service.resolveTrustedPluginCaller(pluginId, win.generation)).toMatchObject({
+          ok: true,
+          caller: { kind: 'plugin', pluginId, generation: update.generation }
+        })
+      }
     })
 
     it('enforces consistent settings key bounds up to MAX_PLUGIN_SETTING_KEY_LENGTH and rejects or filters reserved keys safely', async () => {

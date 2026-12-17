@@ -40,6 +40,10 @@ import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
 import { HookRegistry } from './HookRegistry'
+import { createHostApiDispatcher } from './host/hostApi'
+import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from './host/ipcTransport'
+import type { HostApiCallResponse } from './host/runtime'
+import { createServerPluginApi } from './serverPluginApi'
 
 const logger = loggerService.withContext('PluginRegistryService')
 
@@ -91,17 +95,20 @@ export class PluginRegistryService extends BaseService {
       return record.activeSession?.lifetime.signal
     return undefined
   })
+  readonly observe = this.hooks.runObserver.bind(this.hooks)
   readonly collect = this.hooks.runCollector.bind(this.hooks)
   private readonly providers = new Map<
     string,
     Map<string, { pluginId: string; providerId: string; provider: unknown }>
   >()
   private readonly activeCalls = new Map<string, AbortController>()
+  private readonly hostApiDispatcher = createHostApiDispatcher()
   private readonly settingsGenerations = new Map<string, number>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
   protected async onDestroy(): Promise<void> {
     this._onDidActivate.dispose()
+    this.hostApiDispatcher.dispose()
     for (const call of this.activeCalls.values()) call.abort()
     this.activeCalls.clear()
     for (const pluginId of [...this.plugins.keys()]) {
@@ -258,6 +265,48 @@ export class PluginRegistryService extends BaseService {
       session.inFlightOperations.delete(done.promise)
       done.resolve()
     }
+  }
+
+  resolveTrustedPluginCaller(pluginId: string, generation: number): ResolvedPluginCaller {
+    const record = this.plugins.get(pluginId)
+    if (!record || record.module.execution !== 'trusted-worker') {
+      return {
+        ok: false,
+        error: new PluginError(
+          PluginErrorCode.PERMISSION_DENIED,
+          `Plugin "${pluginId}" is not authorized to invoke Host APIs`,
+          { outcome: 'not-dispatched' }
+        )
+      }
+    }
+    const session = record.activeSession
+    if (record.runtimeState !== 'active' || !session || session.disposed || session.generation !== generation) {
+      return {
+        ok: false,
+        error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is not active`, {
+          outcome: 'not-dispatched'
+        })
+      }
+    }
+    return {
+      ok: true,
+      caller: { kind: 'plugin', pluginId, generation: session.generation },
+      lifetime: session.lifetime.signal
+    }
+  }
+
+  dispatchHostApi(
+    request: HostApiIpcRequest,
+    caller: Omit<HostApiIpcCaller, 'resolvePluginCaller'>
+  ): Promise<HostApiCallResponse> {
+    return this.hostApiDispatcher.dispatch(request, {
+      ...caller,
+      resolvePluginCaller: (pluginId, generation) => this.resolveTrustedPluginCaller(pluginId, generation)
+    })
+  }
+
+  cancelHostApi(senderId: WindowId, callId: string): boolean {
+    return this.hostApiDispatcher.cancel(senderId, callId)
   }
 
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {
@@ -488,6 +537,12 @@ export class PluginRegistryService extends BaseService {
 
     return {
       pluginId,
+      api: createServerPluginApi({
+        pluginId,
+        generation,
+        lifetime: session.lifetime.signal,
+        isStale
+      }),
       version: record.version,
       logger: {
         debug: (msg, meta) => pluginLogger.debug(msg, meta),
@@ -507,8 +562,7 @@ export class PluginRegistryService extends BaseService {
       paths: {
         cache: application.getPath('feature.plugins.cache', pluginId),
         data: application.getPath('feature.plugins.data', pluginId),
-        userAssets: application.getPath('feature.plugins.user_assets', pluginId),
-        home: application.getPath('cherry.home')
+        userAssets: application.getPath('feature.plugins.user_assets', pluginId)
       },
       system: {
         shellEnv: async (signal) => {

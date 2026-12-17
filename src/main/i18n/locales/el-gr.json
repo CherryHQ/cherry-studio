@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "Η διαδρομή του χώρου εργασίας συστήματος βρίσκεται εκτός του διαχειριζόμενου ριζικού φακέλου χώρων εργασίας: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Η μετεγκατάσταση του χώρου εργασίας συστήματος απαιτεί ανάκτηση: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Μη υποστηριζόμενος τύπος χώρου εργασίας: {{type}}",
-  "agent.task.converted_heartbeat_name": "Παλμός · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Παλμός του {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Το to_markdown δεν υποστηρίζεται στα Windows ARM64, επειδή ο ενσωματωμένος μετατροπέας εγγράφων δεν διαθέτει εγγενή έκδοση για αυτή την πλατφόρμα. Η επανεγκατάσταση των εξαρτήσεων δεν θα επιλύσει αυτόν τον περιορισμό.",
   "ai.tool_schema.skipped_message": "Το Gemini δεν μπορεί να χρησιμοποιήσει τις αναφορές σχήματος αυτών των εργαλείων: {{tools}}. Η συνομιλία θα συνεχιστεί χωρίς αυτά.",
   "ai.tool_schema.skipped_title": "Ορισμένα εργαλεία δεν είναι διαθέσιμα",

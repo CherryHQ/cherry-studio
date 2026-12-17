@@ -18,6 +18,10 @@ import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
+import {
+  externalizePersistedAgentSessionToolMedia,
+  hasInlineToolOutputMedia
+} from '@main/ai/contextBuild/toolMediaStore'
 import type { NotifyChannel } from '@main/ai/runtime/agentMcpServers'
 import type { RuntimeForkAnchor } from '@main/ai/runtime/fork'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
@@ -124,6 +128,7 @@ import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
+import { notifyAgentTurnBefore, notifyAgentTurnAfter } from '../agents/prompt/pluginTurnHooks'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import {
   beginProviderExchangeAttempt,
@@ -686,7 +691,7 @@ export class AgentSessionRuntimeService extends BaseService {
   recoverPendingReplies(scope?: { sessionId: string; runId: string; deliveryInputId?: string }): Promise<void> {
     if (this.isShuttingDown || this.isWriteQuiesced) return Promise.resolve()
     const work = recoverDurableReplies(
-      (event) => this._onTurnTerminal.fire(event),
+      (event) => this.emitTurnTerminal(event),
       (sessionId, runId) =>
         !this.isShuttingDown &&
         !this.isWriteQuiesced &&
@@ -1175,6 +1180,11 @@ export class AgentSessionRuntimeService extends BaseService {
     })
     const { turnId } = turn
     agentSessionMessageService.linkReply(input.sessionId, turn.taskIds, input.assistantMessageId)
+    void notifyAgentTurnBefore({
+      sessionId: input.sessionId,
+      workspacePath: this.resolveSessionWorkspacePathSafe(input.sessionId),
+      assistantMessageId: input.assistantMessageId
+    })
     if (input.headless !== true) {
       this._onInteractiveTurnStarted.fire({ sessionId: input.sessionId })
     }
@@ -1566,7 +1576,7 @@ export class AgentSessionRuntimeService extends BaseService {
       return
     }
     if (this.isShuttingDown || this.isWriteQuiesced) return
-    const session = agentSessionService.getConversationById(sessionId, { excludeTaskSessions: true })
+    const session = agentSessionService.getConversationById(sessionId)
     const config = this.localConfigForSession(sessionId, session.agentId)
     if (!session.workspace?.path || !config?.enabled || !isAcpLocalAgentProtocol(config.presetId)) return
 
@@ -1977,7 +1987,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const stopped = entry.stopping?.input
     // Stop may still replace this reply's status, and deliveries finalize on the first terminal.
     if (stopped?.replyId === terminal.assistantMessageId) stopped.terminal = terminal
-    else this._onTurnTerminal.fire(terminal)
+    else this.emitTurnTerminal(terminal)
     this.refreshIdleTimer(entry)
     if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
   }
@@ -2047,7 +2057,7 @@ export class AgentSessionRuntimeService extends BaseService {
       .finally(() => {
         clearTimeout(timer)
         if (entry.stopping === stopping) delete entry.stopping
-        if (stopping.input?.terminal) this._onTurnTerminal.fire(stopping.input.terminal)
+        if (stopping.input?.terminal) this.emitTurnTerminal(stopping.input.terminal)
       })
     return stopping.settled
   }
@@ -4725,8 +4735,18 @@ export class AgentSessionRuntimeService extends BaseService {
         : projection.completions('partId' in changed ? (projection.replyEntries(turn.runId) ?? []) : changed)
     if (!completed.parts.size) return
     try {
-      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed))
+      if (agentSessionMessageService.saveCompletedMessageParts(entry.sessionId, turn.runId, completed)) {
         projection.committed(turn.runId, completed.parts)
+        if (hasInlineToolOutputMedia(completed.parts.values())) {
+          void externalizePersistedAgentSessionToolMedia(entry.sessionId, turn.runId).catch((error) => {
+            logger.warn('Failed to externalize completed agent reply tool media', {
+              sessionId: entry.sessionId,
+              messageId: turn.runId,
+              error: error instanceof Error ? error.message : String(error)
+            })
+          })
+        }
+      }
     } catch (error) {
       // Reply completion saves the same parts again; a failed early save only narrows crash recovery.
       logger.warn('Failed to save completed agent reply parts', {
@@ -4879,7 +4899,29 @@ export class AgentSessionRuntimeService extends BaseService {
       }
     }).persistAssistant({ finalMessage: projection.prepare(message, status), status })
     finishProviderExchangeAttempt(traceAttempt, status === 'error')
-    this._onTurnTerminal.fire({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
+    this.emitTurnTerminal({ sessionId: entry.sessionId, assistantMessageId: replyId, status, boundary: 'turn' })
+  }
+
+  private resolveSessionWorkspacePathSafe(sessionId: string): string | undefined {
+    try {
+      const session = agentSessionService.getById(sessionId)
+      if (!session?.workspace && !session?.environment) return undefined
+      return getSessionWorkingDirectory(session) || undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private emitTurnTerminal(event: AgentSessionTurnTerminalEvent): void {
+    this._onTurnTerminal.fire(event)
+    if (event.boundary !== 'turn') return
+    const status = event.status === 'success' ? 'completed' : event.status === 'paused' ? 'stopped' : 'failed'
+    void notifyAgentTurnAfter({
+      sessionId: event.sessionId,
+      workspacePath: this.resolveSessionWorkspacePathSafe(event.sessionId),
+      assistantMessageId: event.assistantMessageId,
+      status
+    })
   }
 
   private deliverRuntimeChunk(

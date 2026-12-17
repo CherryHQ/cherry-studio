@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "System workspace path is outside the managed workspace root: {{path}}",
   "agent.session.workspace_status.relocation_pending": "System workspace relocation requires recovery: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Unsupported workspace type: {{type}}",
-  "agent.task.converted_heartbeat_name": "Heartbeat · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "{{agentName}} heartbeat",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown is not supported on Windows ARM64 because the bundled document converter has no native build for this platform. Reinstalling dependencies will not fix this limitation.",
   "ai.tool_schema.skipped_message": "Gemini cannot use the schema references in these tools: {{tools}}. The conversation will continue without them.",
   "ai.tool_schema.skipped_title": "Some tools are unavailable",

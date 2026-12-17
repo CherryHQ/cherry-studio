@@ -94,14 +94,12 @@ describe('scheduled session visibility', () => {
   // AC1: catches a task run surfacing as a conversation of any list.
   it('runs every fire of a task in its own background session of the task', async () => {
     const sessions = await run('summarize the project')
-    expect(sessions).toMatchObject([{ type: 'background', isTaskReuseTarget: false }])
+    expect(sessions).toMatchObject([{ type: 'background' }])
     expect(sessions[0].taskId).toBeTruthy()
     const repeated = await run('summarize the project', undefined, sessions[0].taskId!)
     expect(repeated).toHaveLength(2)
-    expect(
-      repeated.every((row) => row.type === 'background' && row.taskId === sessions[0].taskId && !row.isTaskReuseTarget)
-    ).toBe(true)
-    expect(agentSessionService.listByCursor({ scope: 'all-conversations' }).items).toEqual([])
+    expect(repeated.every((row) => row.type === 'background' && row.taskId === sessions[0].taskId)).toBe(true)
+    expect(agentSessionService.listByCursor({}).items).toEqual([])
     expect(agentSessionService.getLatestActive()).toBeNull()
     expect(agentSessionService.getById(sessions[0].id).workspace.type).toBe('system')
   })

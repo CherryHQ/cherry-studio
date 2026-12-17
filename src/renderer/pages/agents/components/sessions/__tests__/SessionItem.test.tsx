@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -152,6 +152,78 @@ describe('SessionItem', () => {
 
     rerender(row())
     expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeInTheDocument()
+  })
+
+  it("ends a bound conversation's row with its task status, marking it unread, unless the stream needs attention", () => {
+    using statusSpy = vi.spyOn(topicStreamStatus, 'useTopicStreamStatus')
+    const Provider = ResourceList.Provider<AgentSessionEntity>
+    const taskConversation = {
+      task: {
+        id: 'daily',
+        agentId: 'agent-a',
+        name: 'Daily digest',
+        prompt: 'Report',
+        trigger: { kind: 'cron', expr: '0 9 * * *' },
+        timeoutMinutes: 10,
+        workspace: { type: 'system' },
+        reuseSession: true,
+        reuseSessionId: session.id,
+        enabled: false,
+        status: 'paused',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z'
+      }
+    } as const
+    const row = () => (
+      <Provider items={[session]} selectedId="another-session">
+        <SessionHoverPreviewGroup>
+          <SessionItem
+            session={session}
+            sessionMenuActions={sessionMenuActions}
+            taskConversation={taskConversation}
+            onDelete={vi.fn()}
+            onOpenRenameDialog={vi.fn()}
+            onPress={vi.fn()}
+          />
+        </SessionHoverPreviewGroup>
+      </Provider>
+    )
+
+    const { rerender } = render(row())
+    const taskStatus = screen.getByTestId('scheduled-task-conversation-status')
+    expect(taskStatus).toHaveTextContent('agent.tasks.status.paused')
+    expect(within(taskStatus).queryByRole('img')).not.toBeInTheDocument()
+
+    statusSpy.mockReturnValue({
+      status: 'done',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: true,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    rerender(row())
+    expect(screen.getByTestId('scheduled-task-conversation-status')).toHaveTextContent('agent.tasks.status.paused')
+    expect(
+      within(screen.getByTestId('scheduled-task-conversation-status')).getByRole('img', {
+        name: 'message.tools.status.done'
+      })
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-session-stream-indicator')).not.toBeInTheDocument()
+
+    statusSpy.mockReturnValue({
+      status: 'error',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      isFulfilled: false,
+      isPending: false,
+      lastCompletedAt: null,
+      markSeen: vi.fn()
+    })
+    rerender(row())
+    expect(screen.getByRole('img', { name: 'message.tools.status.error' })).toBeInTheDocument()
+    expect(screen.queryByTestId('scheduled-task-conversation-status')).not.toBeInTheDocument()
   })
 
   function renderArchiveRow(pinned = false) {

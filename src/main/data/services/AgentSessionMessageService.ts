@@ -54,6 +54,7 @@ import {
   agentSessionService,
   type CreateAgentSessionInput
 } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
@@ -93,6 +94,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { collectToolOutputMediaRefIds, hasInlineToolMedia } from '@shared/ai/toolMediaRef'
 import {
   applyApprovalDecisions,
   type ApprovalDecision,
@@ -438,6 +440,32 @@ type SavedAgentSessionMessage = {
   activityTimestamp: number | null
 }
 
+function isArchivedProviderMetadataEnvelope(
+  storedOutput: unknown,
+  partPayload?: CherryMessagePart
+): storedOutput is { output: unknown; resultProviderMetadata?: unknown } {
+  if (
+    partPayload !== undefined &&
+    isToolUIPart(partPayload) &&
+    partPayload.state === 'output-available' &&
+    isDeferredToolOutput(partPayload.output) &&
+    !partPayload.output.archivedProviderMetadata
+  ) {
+    return false
+  }
+  return (
+    typeof storedOutput === 'object' &&
+    storedOutput !== null &&
+    !Array.isArray(storedOutput) &&
+    'output' in storedOutput &&
+    'resultProviderMetadata' in storedOutput
+  )
+}
+
+function unwrapArchivedToolOutput(storedOutput: unknown, partPayload?: CherryMessagePart): unknown {
+  return isArchivedProviderMetadataEnvelope(storedOutput, partPayload) ? storedOutput.output : storedOutput
+}
+
 function replaceAgentSessionMessageFileRefsTx(
   tx: DbOrTx,
   messageId: string,
@@ -452,15 +480,34 @@ function replaceAgentSessionMessageFileRefsTx(
     .from(sessionMessagesTable)
     .where(eq(sessionMessagesTable.id, messageId))
     .get()?.snapshot
-  const ids = [
-    ...new Set(
-      (data.parts ?? [])
-        .filter((part) => part.type === 'file')
-        .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
-        .filter((id): id is string => Boolean(id))
+  const parts = data.parts ?? []
+  const attachmentIds = new Set(
+    parts
+      .filter((part) => part.type === 'file')
+      .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
+      .filter((id): id is string => Boolean(id))
+  )
+  const partsByToolCallId = new Map<string, CherryMessagePart>()
+  for (const part of parts) {
+    if (isToolUIPart(part) && !partsByToolCallId.has(part.toolCallId)) partsByToolCallId.set(part.toolCallId, part)
+  }
+  const toolOutputRows = tx
+    .select({ toolCallId: sessionToolOutputsTable.toolCallId, output: sessionToolOutputsTable.output })
+    .from(sessionToolOutputsTable)
+    .where(eq(sessionToolOutputsTable.messageId, messageId))
+    .all()
+  const toolOutputIds = new Set([
+    ...parts
+      .filter(
+        (part): part is Extract<CherryMessagePart, { state: 'output-available' }> =>
+          isToolUIPart(part) && part.state === 'output-available'
+      )
+      .flatMap((part) => collectToolOutputMediaRefIds(part.output)),
+    ...toolOutputRows.flatMap((row) =>
+      collectToolOutputMediaRefIds(unwrapArchivedToolOutput(row.output, partsByToolCallId.get(row.toolCallId)))
     )
-  ]
-  const attachmentIds = new Set(ids)
+  ])
+  const ids = [...new Set([...attachmentIds, ...toolOutputIds])]
   if (snapshot?.avatarFileId && !ids.includes(snapshot.avatarFileId)) ids.push(snapshot.avatarFileId)
   if (ids.length === 0) return
 
@@ -480,6 +527,9 @@ function replaceAgentSessionMessageFileRefsTx(
     .flatMap((fileEntryId) => [
       ...(attachmentIds.has(fileEntryId)
         ? [{ fileEntryId, sourceId: messageId, role: 'attachment' as const, createdAt: now, updatedAt: now }]
+        : []),
+      ...(toolOutputIds.has(fileEntryId)
+        ? [{ fileEntryId, sourceId: messageId, role: 'tool_output' as const, createdAt: now, updatedAt: now }]
         : []),
       ...(fileEntryId === snapshot?.avatarFileId
         ? [{ fileEntryId, sourceId: messageId, role: 'author_avatar' as const, createdAt: now, updatedAt: now }]
@@ -3865,20 +3915,16 @@ export class AgentSessionMessageService {
 
   /**
    * A run captured its conversation before it started; the conversation may since have moved to
-   * another Agent or task, so its report may go there only while the binding still holds.
+   * another Agent or been unbound from the task, so its report may go there only while the binding still holds.
    */
   private assertScheduledReportReceiverTx(tx: DbOrTx, sessionId: string, agentId: string, taskId: string): void {
     const [receiver] = tx
-      .select({
-        agentId: sessionTable.agentId,
-        taskId: sessionTable.taskId,
-        isTaskReuseTarget: sessionTable.isTaskReuseTarget
-      })
+      .select({ agentId: sessionTable.agentId })
       .from(sessionTable)
       .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
       .limit(1)
       .all()
-    if (receiver && (receiver.agentId !== agentId || receiver.taskId !== taskId || !receiver.isTaskReuseTarget)) {
+    if (receiver && (receiver.agentId !== agentId || !agentTaskConversationService.isBoundTx(tx, taskId, sessionId))) {
       throw new AgentSessionDeliveryRoutingError(
         AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_UNAVAILABLE,
         `Target Session is no longer bound to task ${taskId}: ${sessionId}`
@@ -4094,6 +4140,7 @@ export class AgentSessionMessageService {
         sessionId: saved.sessionId,
         messageId: saved.id
       })
+      agentTaskConversationService.linkTx(tx, input.scheduledRun.taskId, saved.sessionId)
     }
     return saved
   }
@@ -5043,6 +5090,169 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */
+  getToolOutputsForExternalization(
+    sessionId: string,
+    messageId: string
+  ): Array<{ partId: string; toolCallId: string; output: unknown; input: unknown }> {
+    const db = application.get('DbService').getDb()
+    const messageRow = db
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .get()
+    if (!messageRow) return []
+
+    const partRows = db
+      .select({ id: sessionMessagePartsTable.id, payload: sessionMessagePartsTable.payload })
+      .from(sessionMessagePartsTable)
+      .where(eq(sessionMessagePartsTable.messageId, messageId))
+      .all()
+    const archivedRows = db
+      .select({
+        partId: sessionToolOutputsTable.partId,
+        toolCallId: sessionToolOutputsTable.toolCallId,
+        output: sessionToolOutputsTable.output
+      })
+      .from(sessionToolOutputsTable)
+      .where(eq(sessionToolOutputsTable.messageId, messageId))
+      .all()
+
+    const partsById = new Map(partRows.map((row) => [row.id, row.payload]))
+    const partsByToolCallId = new Map<string, CherryMessagePart>()
+    for (const row of partRows) {
+      if (isToolUIPart(row.payload) && !partsByToolCallId.has(row.payload.toolCallId)) {
+        partsByToolCallId.set(row.payload.toolCallId, row.payload)
+      }
+    }
+
+    const targets: Array<{ partId: string; toolCallId: string; output: unknown; input: unknown }> = []
+    const seenKeys = new Set<string>()
+
+    for (const row of archivedRows) {
+      const partPayload = partsById.get(row.partId) ?? partsByToolCallId.get(row.toolCallId)
+      const output = unwrapArchivedToolOutput(row.output, partPayload)
+      seenKeys.add(archiveKey(row.toolCallId, row.partId))
+      if (isPersistedToolOutput(output) || isDeferredToolOutput(output) || !hasInlineToolMedia(output)) continue
+      targets.push({
+        partId: row.partId,
+        toolCallId: row.toolCallId,
+        output,
+        input: partPayload && isToolUIPart(partPayload) ? partPayload.input : undefined
+      })
+    }
+
+    for (const row of partRows) {
+      const part = row.payload
+      if (!isToolUIPart(part) || part.state !== 'output-available') continue
+      if (isDeferredToolOutput(part.output) || isPersistedToolOutput(part.output)) continue
+      if (seenKeys.has(archiveKey(part.toolCallId, row.id)) || seenKeys.has(archiveKey(part.toolCallId, ''))) continue
+      if (!hasInlineToolMedia(part.output)) continue
+      targets.push({
+        partId: row.id,
+        toolCallId: part.toolCallId,
+        output: part.output,
+        input: part.input
+      })
+    }
+
+    return targets
+  }
+
+  /** Replaces inline tool outputs (in parts or offloaded rows) with image_ref markers and syncs file refs. */
+  replaceToolOutputMedia(
+    sessionId: string,
+    messageId: string,
+    replacements: ReadonlyArray<{ partId: string; toolCallId: string; output: unknown }>
+  ): boolean {
+    if (replacements.length === 0) return false
+    return application.get('DbService').withWriteTx((tx) => {
+      const messageRow = tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+        .get()
+      if (!messageRow) return false
+
+      const now = Date.now()
+      let updated = false
+      for (const { partId, toolCallId, output } of replacements) {
+        const archived = tx
+          .select({ output: sessionToolOutputsTable.output })
+          .from(sessionToolOutputsTable)
+          .where(
+            and(
+              eq(sessionToolOutputsTable.messageId, messageId),
+              eq(sessionToolOutputsTable.toolCallId, toolCallId),
+              eq(sessionToolOutputsTable.partId, partId)
+            )
+          )
+          .get()
+        const partRow = tx
+          .select({ payload: sessionMessagePartsTable.payload })
+          .from(sessionMessagePartsTable)
+          .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+          .get()
+
+        if (archived) {
+          const preserveArchivedMeta =
+            partRow !== undefined &&
+            isToolUIPart(partRow.payload) &&
+            partRow.payload.state === 'output-available' &&
+            isDeferredToolOutput(partRow.payload.output) &&
+            Boolean(partRow.payload.output.archivedProviderMetadata)
+          const existingArchived = archived.output
+          const nextStored =
+            preserveArchivedMeta &&
+            typeof existingArchived === 'object' &&
+            existingArchived !== null &&
+            !Array.isArray(existingArchived) &&
+            'resultProviderMetadata' in existingArchived
+              ? { output, resultProviderMetadata: (existingArchived as Record<string, unknown>).resultProviderMetadata }
+              : output
+          tx.update(sessionToolOutputsTable)
+            .set({ output: nextStored, updatedAt: now })
+            .where(
+              and(
+                eq(sessionToolOutputsTable.messageId, messageId),
+                eq(sessionToolOutputsTable.toolCallId, toolCallId),
+                eq(sessionToolOutputsTable.partId, partId)
+              )
+            )
+            .run()
+          updated = true
+          continue
+        }
+
+        if (
+          partRow &&
+          isToolUIPart(partRow.payload) &&
+          partRow.payload.toolCallId === toolCallId &&
+          partRow.payload.state === 'output-available' &&
+          !isDeferredToolOutput(partRow.payload.output) &&
+          !isPersistedToolOutput(partRow.payload.output)
+        ) {
+          tx.update(sessionMessagePartsTable)
+            .set({ payload: { ...partRow.payload, output }, updatedAt: now })
+            .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+            .run()
+          updated = true
+        }
+      }
+
+      if (!updated) return false
+      const currentParts = tx
+        .select({ payload: sessionMessagePartsTable.payload })
+        .from(sessionMessagePartsTable)
+        .where(eq(sessionMessagePartsTable.messageId, messageId))
+        .orderBy(asc(sessionMessagePartsTable.seq))
+        .all()
+        .map((row) => row.payload)
+      replaceAgentSessionMessageFileRefsTx(tx, messageId, { parts: currentParts }, false)
+      return true
+    })
   }
 
   private notifyToolApprovalChange(sessionId: string, messageId: string): void {
