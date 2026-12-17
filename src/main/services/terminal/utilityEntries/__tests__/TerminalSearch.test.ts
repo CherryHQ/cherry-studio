@@ -92,7 +92,10 @@ describe('TerminalSearch', () => {
     expect(initial).toMatchObject({
       status: 'caught-up',
       count: 2,
-      selected: null,
+      selected: {
+        index: 0,
+        range: { start: { x: 0, y: 1 }, end: { x: 8, y: 1 } }
+      },
       highlightsLimited: true,
       partial: true
     })
@@ -100,8 +103,8 @@ describe('TerminalSearch', () => {
 
     const selected = search.navigate(initial.resultRevision, 'next', 1)
     expect(selected?.selected).toEqual({
-      index: 0,
-      range: { start: { x: 0, y: 1 }, end: { x: 8, y: 1 } }
+      index: 1,
+      range: null
     })
 
     available = false
@@ -188,17 +191,27 @@ describe('TerminalSearch', () => {
   })
 
   it('clears count, highlightsLimited, and partial and rejects navigation when native search fails during navigate', () => {
+    const initialMatches = [{ start: { x: 0, y: 0 }, end: { x: 2, y: 0 } }]
     const { core, spies: coreSpies } = createCoreStub({
       advanceSearch: vi.fn(() => ({
         status: 'complete' as const,
         count: 3,
         selected: null,
-        matches: [{ start: { x: 0, y: 0 }, end: { x: 2, y: 0 } }],
+        matches: initialMatches,
         highlightsLimited: true
       })),
-      navigateSearch: vi.fn(() => {
-        throw new GhosttySearchCapacityError()
-      })
+      navigateSearch: vi
+        .fn()
+        .mockImplementationOnce(() => ({
+          status: 'complete' as const,
+          count: 3,
+          selected: { index: 2, range: initialMatches[0] },
+          matches: initialMatches,
+          highlightsLimited: true
+        }))
+        .mockImplementation(() => {
+          throw new GhosttySearchCapacityError()
+        })
     })
     const { blocks } = createBlocksStub(
       () => [],
@@ -210,6 +223,7 @@ describe('TerminalSearch', () => {
     expect(found).toMatchObject({
       status: 'caught-up',
       count: 3,
+      selected: { index: 0, range: initialMatches[0] },
       highlightsLimited: true
     })
 
