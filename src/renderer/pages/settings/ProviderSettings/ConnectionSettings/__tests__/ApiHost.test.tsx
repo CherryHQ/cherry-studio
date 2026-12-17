@@ -16,10 +16,16 @@ const provider = {
   defaultChatEndpoint: anthropic,
   endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl: savedHost } }
 }
+const openAIProvider = {
+  ...provider,
+  id: 'openai',
+  defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  endpointConfigs: openAIConfig
+}
 const updateProvider = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProvider: () => ({ provider }),
+  useProvider: (id: string) => ({ provider: id === openAIProvider.id ? openAIProvider : provider }),
   useProviderMutations: () => ({ updateProvider }),
   useProviderPreset: () => ({}),
   useProviderAuthConfig: () => ({})
@@ -34,7 +40,7 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
-it('rejects an invalid Anthropic address on Tab, then allows saving and clearing the address', async () => {
+it('skips unchanged Anthropic blurs after fallback and save, then allows clearing the address', async () => {
   const user = userEvent.setup()
   const requestGuide = vi.fn()
   render(<ApiHost providerId={provider.id} onRequestModelPullGuide={requestGuide} />)
@@ -50,17 +56,49 @@ it('rejects an invalid Anthropic address on Tab, then allows saving and clearing
   expect(input).toHaveValue(savedHost)
   expect(screen.getByText('https://anthropic.example.com/v1/messages')).toBeVisible()
 
+  await user.click(input)
+  await user.tab()
+  expect(requestGuide).not.toHaveBeenCalled()
+  expect(updateProvider).not.toHaveBeenCalled()
+  expect(toast.error).toHaveBeenCalledTimes(1)
+  expect(input).toHaveValue(savedHost)
+
   const newHost = 'https://new-anthropic.example.com'
   await user.clear(input)
   await user.paste(newHost)
   await user.tab()
+  expect(requestGuide).toHaveBeenCalledTimes(1)
+  expect(updateProvider).toHaveBeenCalledTimes(1)
   expect(updateProvider).toHaveBeenCalledWith({
     endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl: newHost } }
   })
   expect(screen.getByText('https://new-anthropic.example.com/v1/messages')).toBeVisible()
 
+  await user.click(input)
+  await user.tab()
+  expect(requestGuide).toHaveBeenCalledTimes(1)
+  expect(updateProvider).toHaveBeenCalledTimes(1)
+  expect(input).toHaveValue(newHost)
+
   await user.clear(input)
   await user.tab()
   expect(updateProvider).toHaveBeenLastCalledWith({ endpointConfigs: openAIConfig })
   expect(input).toHaveValue('')
+})
+
+it('does not request a guide on unchanged blur after an invalid primary API address reverts', async () => {
+  const user = userEvent.setup()
+  const requestGuide = vi.fn()
+  render(<ApiHost providerId={openAIProvider.id} onRequestModelPullGuide={requestGuide} />)
+  const input = screen.getByRole('textbox', { name: 'settings.provider.api_host' })
+
+  await user.clear(input)
+  await user.paste('ftp://invalid')
+  await user.tab()
+  expect(input).toHaveValue('https://openai.example.com')
+  expect(requestGuide).not.toHaveBeenCalled()
+
+  await user.click(input)
+  await user.tab()
+  expect(requestGuide).not.toHaveBeenCalled()
 })

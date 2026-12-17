@@ -208,6 +208,12 @@ export function useProviderEndpointActions({
   const persistedAnthropicApiHost =
     providerAnthropicHost ?? provider?.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl ?? ''
 
+  const lastPersistedAnthropicApiHostRef = useRef(trim(persistedAnthropicApiHost))
+
+  useEffect(() => {
+    lastPersistedAnthropicApiHostRef.current = trim(persistedAnthropicApiHost)
+  }, [provider?.id, persistedAnthropicApiHost])
+
   const commitAnthropicApiHost = useCallback(
     async (explicitNext?: string): Promise<boolean> => {
       if (!provider) {
@@ -217,8 +223,15 @@ export function useProviderEndpointActions({
       const rawHost = explicitNext !== undefined ? explicitNext : anthropicApiHost
       const trimmedHost = trim(rawHost)
       if (!validateApiHost(trimmedHost)) {
-        setAnthropicApiHost(persistedAnthropicApiHost)
+        setAnthropicApiHost(lastPersistedAnthropicApiHostRef.current)
         toast.error(t('settings.provider.api_host_no_valid'))
+        return false
+      }
+
+      if (trimmedHost === lastPersistedAnthropicApiHostRef.current) {
+        if (anthropicApiHost !== trimmedHost) {
+          setAnthropicApiHost(trimmedHost)
+        }
         return false
       }
 
@@ -232,6 +245,7 @@ export function useProviderEndpointActions({
             }
           }
           await patchProvider({ endpointConfigs: nextEndpointConfigs })
+          lastPersistedAnthropicApiHostRef.current = trimmedHost
           setAnthropicApiHost(trimmedHost)
           return true
         }
@@ -239,6 +253,7 @@ export function useProviderEndpointActions({
         const nextConfigs = { ...provider.endpointConfigs }
         delete nextConfigs[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
         await patchProvider({ endpointConfigs: nextConfigs })
+        lastPersistedAnthropicApiHostRef.current = ''
         setAnthropicApiHost('')
         return true
       } catch (error) {
@@ -247,7 +262,7 @@ export function useProviderEndpointActions({
         return false
       }
     },
-    [anthropicApiHost, patchProvider, persistedAnthropicApiHost, provider, setAnthropicApiHost, t]
+    [anthropicApiHost, patchProvider, provider, setAnthropicApiHost, t]
   )
 
   const commitApiVersion = useCallback(async (): Promise<boolean> => {

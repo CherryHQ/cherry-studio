@@ -56,9 +56,10 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     setApiHost(value)
   }
   const handleApiHostCommit = async () => {
+    const wasEdited = apiHostEdited
+    setApiHostEdited(false)
     const committed = await endpointActions.commitApiHost()
-    if (committed && apiHostEdited) {
-      setApiHostEdited(false)
+    if (committed && wasEdited) {
       onRequestModelPullGuide?.()
     }
   }
@@ -67,9 +68,10 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     setAnthropicApiHost(value)
   }
   const handleAnthropicApiHostCommit = async () => {
+    const wasEdited = anthropicApiHostEdited
+    setAnthropicApiHostEdited(false)
     const committed = await endpointActions.commitAnthropicApiHost()
-    if (committed && anthropicApiHostEdited) {
-      setAnthropicApiHostEdited(false)
+    if (committed && wasEdited) {
       onRequestModelPullGuide?.()
     }
   }

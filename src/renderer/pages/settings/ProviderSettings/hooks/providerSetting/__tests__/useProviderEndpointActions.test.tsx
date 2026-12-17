@@ -678,6 +678,25 @@ describe('commitAnthropicApiHost', () => {
     expect(patchProviderMock).not.toHaveBeenCalled()
     expect(result.current.anthropicApiHost).toBe(previous)
     expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
+
+    await act(async () => {
+      expect(await result.current.commitAnthropicApiHost()).toBe(false)
+    })
+    expect(patchProviderMock).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [savedHost, ` ${savedHost} `],
+    ['', '']
+  ])('keeps the existing endpoint for unchanged "%s" with draft "%s"', async (previous, draft) => {
+    const result = setup(previous)
+    act(() => result.current.setAnthropicApiHost(draft))
+    await act(async () => {
+      expect(await result.current.commitAnthropicApiHost()).toBe(false)
+    })
+    expect(result.current.anthropicApiHost).toBe(previous)
+    expect(patchProviderMock).not.toHaveBeenCalled()
   })
 
   it.each([' https://new.example.com ', 'http://localhost:8080', 'https://proxy.example.com/#', '', '   '])(
@@ -692,6 +711,11 @@ describe('commitAnthropicApiHost', () => {
         endpointConfigs: baseUrl ? { [endpoint]: { baseUrl, dialect } } : {}
       })
       expect(result.current.anthropicApiHost).toBe(baseUrl)
+
+      await act(async () => {
+        expect(await result.current.commitAnthropicApiHost()).toBe(false)
+      })
+      expect(patchProviderMock).toHaveBeenCalledTimes(1)
     }
   )
 })
