@@ -60,7 +60,8 @@ import type {
   RuntimeReasoning
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
-import { projectModelParameterSupport } from '@shared/utils/model'
+import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
+import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -656,16 +657,19 @@ class ModelService {
       return { toRemove, presetBackedRemovalIds: new Set() }
     }
 
-    const rows: { id: string; presetModelId: string | null }[] = []
+    const rows: { id: string; modelId: string; presetModelId: string | null; presetProviderId: string | null }[] = []
     for (let i = 0; i < toRemove.length; i += SQLITE_INARRAY_CHUNK) {
       const chunk = toRemove.slice(i, i + SQLITE_INARRAY_CHUNK)
       rows.push(
         ...db
           .select({
             id: userModelTable.id,
-            presetModelId: userModelTable.presetModelId
+            modelId: userModelTable.modelId,
+            presetModelId: userModelTable.presetModelId,
+            presetProviderId: userProviderTable.presetProviderId
           })
           .from(userModelTable)
+          .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
           .where(and(eq(userModelTable.providerId, providerId), inArray(userModelTable.id, chunk)))
           .all()
       )
@@ -679,7 +683,9 @@ class ModelService {
         managedDefaultIds.add(row.id)
       } else if (row.presetModelId != null && row.presetModelId !== '') {
         presetBackedRemovalIds.add(row.id)
-      } else {
+      } else if (
+        isSupportedOpenRouterChatModel({ id: providerId, presetProviderId: row.presetProviderId }, row.modelId)
+      ) {
         customModelIds.add(row.id)
       }
     }
@@ -746,7 +752,7 @@ class ModelService {
       conditions.push(eq(userModelTable.providerId, query.providerId))
     }
 
-    if (query.enabled !== undefined) {
+    if (query.enabled === true) {
       conditions.push(eq(userModelTable.isEnabled, query.enabled))
     }
 
@@ -761,6 +767,10 @@ class ModelService {
       db,
       availableProviderIds ? rows.filter((row) => availableProviderIds.has(row.providerId)) : rows
     )
+
+    if (query.enabled !== undefined) {
+      models = models.filter((model) => model.isEnabled === query.enabled)
+    }
 
     // Post-filter by capability (JSON array column, can't filter in SQL easily)
     if (query.capability !== undefined) {
@@ -783,7 +793,7 @@ class ModelService {
       tx,
       rows.map((row) => row.providerId)
     )
-    return rows.flatMap((row) => {
+    const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)
       if (!providerContext) return []
       if (row.presetModelId) {
@@ -905,6 +915,13 @@ class ModelService {
         })
         return model
       }
+    })
+
+    return models.map((model) => {
+      const provider = providerContexts.get(model.providerId)
+      return provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))
+        ? { ...model, isEnabled: false, supportsChat: false }
+        : model
     })
   }
 

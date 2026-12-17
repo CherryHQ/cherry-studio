@@ -1,3 +1,4 @@
+import { CallToolResultSchema } from '@modelcontextprotocol/core'
 import type { UIMessageChunk } from 'ai'
 import { describe, expect, it } from 'vitest'
 
@@ -447,5 +448,119 @@ describe('message tool-output projection', () => {
       filePath: '/repo/large.txt'
     })
     expect(JSON.stringify(projected).length).toBeLessThan(2048)
+  })
+})
+
+describe('deferred plan outcomes', () => {
+  const longText = 'x'.repeat(33 * 1024)
+  const base = {
+    type: 'dynamic-tool',
+    toolCallId: TOOL_CALL_ID,
+    state: 'output-available',
+    input: { todos: [{ content: 'Step', status: 'pending' }] }
+  } as const
+  it.each([
+    { toolName: 'TodoWrite', output: { isError: true, content: [{ type: 'text', text: longText }] } },
+    { toolName: 'todo_write', output: { isError: true, content: longText } },
+    {
+      toolName: 'TaskUpdate',
+      input: { taskId: '1', status: 'completed' },
+      output: { success: false, error: longText }
+    },
+    { toolName: 'TaskGet', input: { taskId: '1' }, output: { content: { isError: true, error: longText } } },
+    { toolName: 'TaskList', output: { isError: true }, resultProviderMetadata: { provider: { text: longText } } }
+  ])('retains $toolName failure metadata for history and live updates', (fields) => {
+    const part = { ...base, ...fields }
+    const history = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID)
+    const live = projectAgentNonTextPart(TOPIC_ID, {
+      type: 'part-put',
+      archiveMessageId: MESSAGE_ID,
+      partId: 'part',
+      part
+    }).patch.part
+    for (const projected of [history, live]) {
+      expect(projected).toMatchObject({
+        output: { $deferredToolResult: { toolCallId: TOOL_CALL_ID } },
+        callProviderMetadata: { cherry: { canonicalTool: { status: 'failed' } } }
+      })
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.output')
+      expect(JSON.stringify(projected)).not.toContain(longText)
+    }
+  })
+  it('retains builtin todo_write failure metadata without transport metadata', () => {
+    const projected = projectMessagePartForRenderer(
+      { ...base, type: 'tool-todo_write', output: { isError: true, content: longText } },
+      TOPIC_ID,
+      MESSAGE_ID
+    )
+    expect(projected).toHaveProperty('output.$deferredToolResult')
+    expect(projected).toHaveProperty('callProviderMetadata.cherry.canonicalTool', {
+      kind: 'todo_write',
+      rawName: 'todo_write',
+      todos: [],
+      status: 'failed'
+    })
+  })
+  it.each([
+    { toolName: 'TodoWrite', preliminary: false },
+    { toolName: 'TodoWrite', preliminary: true },
+    { toolName: 'todo_write', preliminary: false },
+    { toolName: 'todo_write', preliminary: true }
+  ])(
+    'does not stamp $toolName success or preliminary results (preliminary $preliminary)',
+    ({ toolName, preliminary }) => {
+      const projected = projectMessagePartForRenderer(
+        { ...base, toolName, preliminary, output: { isError: preliminary, content: longText } },
+        TOPIC_ID,
+        MESSAGE_ID
+      )
+      expect(projected).toHaveProperty('output.$deferredToolResult')
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+    }
+  )
+
+  it('projects ordinary saved MCP media markers to valid preview resources while preserving structuredContent (Findings #2 & #6)', () => {
+    const structuredSentinel = { type: 'image', mimeType: 'image/png', data: 'keep-me' }
+    const part = {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'mcp_shot',
+      toolCallId: TOOL_CALL_ID,
+      input: {},
+      output: {
+        content: [
+          { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 64 },
+          {
+            type: 'resource',
+            resource: {
+              uri: 'memory://report.pdf',
+              mimeType: 'application/pdf',
+              blobRef: { fileEntryId: 'fe-pdf', mimeType: 'application/pdf', bytes: 128 }
+            }
+          }
+        ],
+        structuredContent: structuredSentinel
+      }
+    } as unknown as CherryMessagePart
+
+    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: Record<string, unknown>
+    }
+    expect(CallToolResultSchema.safeParse(projected.output).success).toBe(true)
+    expect(projected.output).toMatchObject({
+      content: [
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+          name: 'image',
+          mimeType: 'image/png'
+        },
+        {
+          type: 'resource',
+          resource: { uri: 'memory://report.pdf', mimeType: 'application/pdf', text: '' }
+        }
+      ],
+      structuredContent: structuredSentinel
+    })
   })
 })

@@ -37,6 +37,31 @@ const decide = (
 ) => decideApproval(gateCall(tool), host(facts), mode, attendance, undefined).kind
 
 describe('approval decisions (D34)', () => {
+  it('limits explicit unattended grants to the auto baseline and preserves rewrites', () => {
+    const facts = host({ allowUnattended: true, rewrittenArgs: { value: 1 } })
+    expect(decideApproval(gateCall('external'), facts, 'default', 'unavailable', undefined)).toEqual({
+      kind: 'allow',
+      args: { value: 1 }
+    })
+    for (const attendance of ['message', 'stream'] as const) {
+      expect(decideApproval(gateCall('external'), facts, 'default', attendance, undefined)).toMatchObject({
+        kind: 'ask',
+        presentation: attendance
+      })
+    }
+    expect(decideApproval(gateCall('external'), facts, 'default', 'unavailable', { active: true, at: 1 })).toEqual({
+      kind: 'block',
+      reason: PLAN_BLOCK
+    })
+    expect(decide('external', { ...facts, approvalRequired: true }, 'default', 'unavailable')).toBe('block')
+    expect(decide('external', { ...facts, nonBypassable: true }, 'bypassPermissions', 'unavailable')).toBe('block')
+    expect(decide('write', { ...facts, category: 'edit', withinAllowedRoots: false }, 'default', 'unavailable')).toBe(
+      'block'
+    )
+    expect(decide('bash', { ...facts, destructive: true }, 'auto', 'unavailable')).toBe('block')
+    expect(decide('bash', { ...facts, globalInstall: 'npm' }, 'auto', 'unavailable')).toBe('block')
+  })
+
   // Catch mode and auto-approval shortcuts bypassing a mandatory host policy denial.
   it.each(['default', 'acceptEdits', 'auto', 'plan', 'bypassPermissions'] as const)(
     'keeps mandatory policy denial in %s',

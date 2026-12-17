@@ -4,7 +4,17 @@ import { APICallError, type LanguageModelMiddleware } from 'ai'
 import { definePlugin, isContextOverflowError } from '@cherrystudio/ai-core'
 import { getSafeProviderErrorMessage, ProviderContextOverflowError } from '@shared/ai/providerError'
 
+export function isCloudGenerationConflict(error: unknown): error is APICallError {
+  if (!APICallError.isInstance(error) || error.statusCode !== 409) return false
+  const code = error.responseHeaders?.['cherry-error-code']
+  return code === 'REQUEST_ALREADY_COMPLETED' || code === 'REQUEST_OUTCOME_UNKNOWN' || code === 'REQUEST_IN_PROGRESS'
+}
+
 export function normalizeProviderError(error: unknown): unknown {
+  // The SDK retries 409 by default, but another generation could duplicate work already accepted.
+  if (isCloudGenerationConflict(error)) {
+    return new APICallError({ ...error, message: error.message, isRetryable: false })
+  }
   if (error instanceof ProviderContextOverflowError || !isContextOverflowError(error)) return error
 
   const apiError = APICallError.isInstance(error) ? error : undefined

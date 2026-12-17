@@ -42,22 +42,33 @@ import {
   type InsertAgentSessionMessageRow as InsertSessionMessageRow
 } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
-import { agentSessionReadModelEffects, agentSessionService } from '@data/services/AgentSessionService'
+import {
+  agentSessionReadModelEffects,
+  agentSessionService,
+  type CreateAgentSessionInput
+} from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { orderAgentTimelineParts } from '@main/utils/agentTimelineOrder'
-import { normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
+import { normalizeStoredMessageParts, normalizeStoredMessagePartsWithIds } from '@main/utils/legacyPartNormalizer'
 import { projectMessagePartForRenderer, projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import { asMessagePartId, MessagePartBody, type MessagePartId, newMessagePartId } from '@main/utils/MessagePartBody'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import {
+  hasTaskPlanToolPart,
+  type LegacyTaskPlanHistoryItem,
+  synthesizeLegacyHistoryTaskPlans
+} from '@main/utils/taskPlanProjection'
 import {
   extractFtsTokens,
   extractMatchTerms,
@@ -73,12 +84,16 @@ import {
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
   type AgentSessionDeliveryReplyPolicy,
-  type AgentSessionDeliveryStatus
+  type AgentSessionDeliveryStatus,
+  type AgentSessionScheduledRun,
+  type DeliveryMessagePart,
+  type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { collectToolOutputMediaRefIds, hasInlineToolMedia } from '@shared/ai/toolMediaRef'
 import {
   applyApprovalDecisions,
   type ApprovalDecision,
@@ -99,7 +114,6 @@ import {
   AGENT_SESSION_MESSAGES_MAX_LIMIT
 } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { SessionMessageContentSearchItem } from '@shared/data/api/schemas/search'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { MessageProvenance } from '@shared/data/types/conversationImport'
@@ -111,7 +125,12 @@ import {
   coerceSearchRole,
   type MessageRuntimeStatsInput
 } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  createScheduledRunReportPart,
+  readCherryMeta,
+  SCHEDULED_RUN_REPORT_PART_TYPE,
+  ScheduledRunReportPartDataSchema
+} from '@shared/data/types/uiParts'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -129,6 +148,7 @@ import {
   ensureAgentSessionRootTx,
   getAgentSessionHead,
   hydrateAgentSessionMessageDataTx,
+  hydrateAgentSessionMessagePartRefsTx,
   hydrateAgentSessionMessageRowsTx,
   orderAgentSessionPath,
   readAgentSessionAncestry,
@@ -166,6 +186,15 @@ const SQLITE_INARRAY_CHUNK = 500
 const RANKED_SESSION_SEARCH_SCAN_MULTIPLIER = 20
 // SQLite's default expression-depth ceiling is 1,000. Keep pure-LIKE fallback comfortably below it.
 const RANKED_SESSION_SEARCH_MAX_FALLBACK_TERMS = 128
+const LEGACY_INCREMENTAL_TASK_TOOL_NAMES = ['TaskCreate', 'TaskUpdate', 'TaskList'] as const
+const LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES = LEGACY_INCREMENTAL_TASK_TOOL_NAMES.flatMap((name) => [
+  name,
+  `ACP: ${name}`
+])
+const LEGACY_INCREMENTAL_TASK_STATIC_TYPES = LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES.map((name) => `tool-${name}`)
+
+const isIncrementalTaskPlanPart = (part: CherryMessagePart): boolean => hasTaskPlanToolPart([part]).hasIncrementalLedger
+
 const MESSAGE_CURSOR_CONFIG = {
   fieldMessage: 'must be a valid message cursor',
   errorMessage: 'Invalid message cursor'
@@ -410,6 +439,32 @@ type SavedAgentSessionMessage = {
   activityTimestamp: number | null
 }
 
+function isArchivedProviderMetadataEnvelope(
+  storedOutput: unknown,
+  partPayload?: CherryMessagePart
+): storedOutput is { output: unknown; resultProviderMetadata?: unknown } {
+  if (
+    partPayload !== undefined &&
+    isToolUIPart(partPayload) &&
+    partPayload.state === 'output-available' &&
+    isDeferredToolOutput(partPayload.output) &&
+    !partPayload.output.archivedProviderMetadata
+  ) {
+    return false
+  }
+  return (
+    typeof storedOutput === 'object' &&
+    storedOutput !== null &&
+    !Array.isArray(storedOutput) &&
+    'output' in storedOutput &&
+    'resultProviderMetadata' in storedOutput
+  )
+}
+
+function unwrapArchivedToolOutput(storedOutput: unknown, partPayload?: CherryMessagePart): unknown {
+  return isArchivedProviderMetadataEnvelope(storedOutput, partPayload) ? storedOutput.output : storedOutput
+}
+
 function replaceAgentSessionMessageFileRefsTx(
   tx: DbOrTx,
   messageId: string,
@@ -424,15 +479,34 @@ function replaceAgentSessionMessageFileRefsTx(
     .from(sessionMessagesTable)
     .where(eq(sessionMessagesTable.id, messageId))
     .get()?.snapshot
-  const ids = [
-    ...new Set(
-      (data.parts ?? [])
-        .filter((part) => part.type === 'file')
-        .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
-        .filter((id): id is string => Boolean(id))
+  const parts = data.parts ?? []
+  const attachmentIds = new Set(
+    parts
+      .filter((part) => part.type === 'file')
+      .flatMap((part) => [readCherryMeta(part)?.fileEntryId, readCherryMeta(part)?.workingFileEntryId])
+      .filter((id): id is string => Boolean(id))
+  )
+  const partsByToolCallId = new Map<string, CherryMessagePart>()
+  for (const part of parts) {
+    if (isToolUIPart(part) && !partsByToolCallId.has(part.toolCallId)) partsByToolCallId.set(part.toolCallId, part)
+  }
+  const toolOutputRows = tx
+    .select({ toolCallId: sessionToolOutputsTable.toolCallId, output: sessionToolOutputsTable.output })
+    .from(sessionToolOutputsTable)
+    .where(eq(sessionToolOutputsTable.messageId, messageId))
+    .all()
+  const toolOutputIds = new Set([
+    ...parts
+      .filter(
+        (part): part is Extract<CherryMessagePart, { state: 'output-available' }> =>
+          isToolUIPart(part) && part.state === 'output-available'
+      )
+      .flatMap((part) => collectToolOutputMediaRefIds(part.output)),
+    ...toolOutputRows.flatMap((row) =>
+      collectToolOutputMediaRefIds(unwrapArchivedToolOutput(row.output, partsByToolCallId.get(row.toolCallId)))
     )
-  ]
-  const attachmentIds = new Set(ids)
+  ])
+  const ids = [...new Set([...attachmentIds, ...toolOutputIds])]
   if (snapshot?.avatarFileId && !ids.includes(snapshot.avatarFileId)) ids.push(snapshot.avatarFileId)
   if (ids.length === 0) return
 
@@ -452,6 +526,9 @@ function replaceAgentSessionMessageFileRefsTx(
     .flatMap((fileEntryId) => [
       ...(attachmentIds.has(fileEntryId)
         ? [{ fileEntryId, sourceId: messageId, role: 'attachment' as const, createdAt: now, updatedAt: now }]
+        : []),
+      ...(toolOutputIds.has(fileEntryId)
+        ? [{ fileEntryId, sourceId: messageId, role: 'tool_output' as const, createdAt: now, updatedAt: now }]
         : []),
       ...(fileEntryId === snapshot?.avatarFileId
         ? [{ fileEntryId, sourceId: messageId, role: 'author_avatar' as const, createdAt: now, updatedAt: now }]
@@ -1625,6 +1702,7 @@ export class AgentSessionMessageService {
     return {
       session: snapshot.session,
       workspace: snapshot.workspace,
+      environment: snapshot.environment,
       user: snapshot.user,
       version: snapshot.version,
       plan: { ...snapshot.plan, [editVersion]: snapshot.version },
@@ -1637,9 +1715,14 @@ export class AgentSessionMessageService {
   private readEditVersionTx(tx: DbOrTx, sessionId: string, messageId: string) {
     this.assertActiveSession(tx, sessionId)
     const source = tx
-      .select({ session: sessionTable, workspace: agentWorkspaceTable })
+      .select({
+        session: sessionTable,
+        workspace: agentWorkspaceTable,
+        environment: agentWorkspaceEnvironmentTable
+      })
       .from(sessionTable)
       .innerJoin(agentWorkspaceTable, eq(sessionTable.workspaceId, agentWorkspaceTable.id))
+      .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .where(eq(sessionTable.id, sessionId))
       .get()!
     const resolution = this.readRunHistoryTx(tx, sessionId).edit(messageId)
@@ -2003,6 +2086,7 @@ export class AgentSessionMessageService {
       fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
 
+        // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
           SELECT
             sm.id AS "rowId",
@@ -2397,18 +2481,77 @@ export class AgentSessionMessageService {
         .all()
     }
     const storedRows = attachAgentSessionMessagePartsTx(database, selectedRows, options.deferToolOutputs)
-    const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs)
     const tail = selectedRows.at(-1)
+    const readPrior =
+      head && hasNext && tail
+        ? () => this.readPriorTaskPlanHistory(database, sessionId, head, ordering.whereRow(tail))
+        : undefined
+    const items = this.toHistoryMessages(database, sessionId, storedRows, options.deferToolOutputs, readPrior)
     const nextCursor = hasNext && tail ? ordering.encode(tail) : undefined
 
     return { items, nextCursor }
+  }
+
+  private readPriorTaskPlanHistory(
+    database: DbOrTx,
+    sessionId: string,
+    pathHead: string,
+    olderThan: SQL
+  ): LegacyTaskPlanHistoryItem[] {
+    const parts = sessionMessagePartsTable
+    const rows = database
+      .select({
+        messageId: sessionMessagesTable.id,
+        partId: parts.id,
+        payload: parts.payload
+      })
+      .from(sessionMessagesTable)
+      .innerJoin(parts, eq(parts.messageId, sessionMessagesTable.id))
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'assistant'),
+          inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, pathHead)),
+          olderThan,
+          or(eq(parts.type, 'dynamic-tool'), sql`${parts.type} LIKE 'tool-%'`),
+          or(
+            and(
+              sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.kind') = 'task_control'`,
+              sql`json_extract(${parts.payload}, '$.callProviderMetadata.cherry.canonicalTool.action') IN ('create', 'update', 'list')`
+            ),
+            inArray(sql`json_extract(${parts.payload}, '$.toolName')`, LEGACY_INCREMENTAL_TASK_DYNAMIC_NAMES),
+            inArray(parts.type, LEGACY_INCREMENTAL_TASK_STATIC_TYPES)
+          )
+        )
+      )
+      .orderBy(...sessionMessageOrdering(database, sessionId, 'asc').orderBy, asc(parts.seq))
+      .all()
+    if (!rows.length) return []
+
+    const groupedRows: { id: string; data: { parts: CherryMessagePart[] }; partIds: string[] }[] = []
+    for (const row of rows) {
+      let message = groupedRows.at(-1)
+      if (message?.id !== row.messageId) {
+        message = { id: row.messageId, data: { parts: [] }, partIds: [] }
+        groupedRows.push(message)
+      }
+      message.data.parts.push(row.payload)
+      message.partIds.push(row.partId)
+    }
+    return groupedRows.map((row) => ({
+      id: row.id,
+      role: 'assistant',
+      parts: normalizeStoredMessageParts(row.data.parts),
+      partIds: row.partIds
+    }))
   }
 
   private toHistoryMessages(
     database: DbOrTx,
     sessionId: string,
     storedRows: SessionMessage[],
-    deferToolOutputs?: boolean
+    deferToolOutputs?: boolean,
+    readPrior?: () => readonly LegacyTaskPlanHistoryItem[]
   ): AgentSessionMessageEntity[] {
     const parents = storedRows.flatMap((row) => (row.parentId ? [row.parentId] : []))
     const siblings = parents.length
@@ -2433,26 +2576,51 @@ export class AgentSessionMessageService {
       else siblingsByParent.set(sibling.parentId, [sibling.id])
     }
     const hydratedRows = deferToolOutputs ? storedRows : hydrateAgentSessionMessageRowsTx(database, storedRows)
-    return hydratedRows.map((row) => {
+    const prepared = hydratedRows.map((row) => {
       const entity = this.rowToEntity(row)
       let partIds = row.partIds
       let partPositions = row.partPositions
-      if (deferToolOutputs && entity.data.parts) {
-        const normalized = normalizeStoredMessagePartsWithIds(entity.data.parts, row.partIds, row.partPositions)
+      let parts = entity.data.parts
+      if (deferToolOutputs && parts) {
+        const normalized = normalizeStoredMessagePartsWithIds(parts, row.partIds, row.partPositions)
+        parts = normalized.parts
         partIds = normalized.partIds
         partPositions = normalized.partPositions
-        const projected =
-          entity.role === 'assistant'
-            ? projectMessagePartsForRenderer(normalized.parts, buildAgentSessionTopicId(sessionId), entity.id, partIds)
-            : normalized.parts
+      }
+      return {
+        row,
+        entity,
+        historyItem: {
+          id: entity.id,
+          role: entity.role,
+          parts,
+          partIds,
+          partPositions
+        }
+      }
+    })
+
+    const planItems = prepared.map(({ historyItem }) => historyItem)
+    // Replay oldest-first without changing the newest-first page returned to the caller.
+    synthesizeLegacyHistoryTaskPlans(planItems.toReversed(), readPrior, (messageId, parts, partIds) =>
+      hydrateAgentSessionMessagePartRefsTx(database, messageId, parts, partIds, isIncrementalTaskPlanPart)
+    )
+
+    return prepared.map(({ row, entity }, index) => {
+      const item = planItems[index]
+      if (item.parts !== undefined) {
+        const parts =
+          deferToolOutputs && entity.role === 'assistant'
+            ? projectMessagePartsForRenderer(item.parts, buildAgentSessionTopicId(sessionId), entity.id, item.partIds)
+            : item.parts
         entity.data = {
           ...entity.data,
-          parts: projected
+          parts
         }
       }
       return {
         ...entity,
-        ...(partIds && { partIds, partPositions }),
+        ...(item.partIds && { partIds: item.partIds, partPositions: item.partPositions }),
         siblings: siblingsByParent.get(row.parentId) ?? []
       }
     })
@@ -2513,12 +2681,25 @@ export class AgentSessionMessageService {
     this.assertActiveSession(database, sessionId)
     const row = this.findExistingMessageRow(database, sessionId, messageId, options.deferToolOutputs)
     if (!row || row.role === 'root') throw DataApiErrorFactory.notFound('Message', messageId)
-    if (options.deferToolOutputs) return this.toHistoryMessages(database, sessionId, [row], true)[0]
+    if (options.deferToolOutputs) {
+      // Imported detail reads project just the requested message, even when the list replays its history.
+      const readPrior =
+        row.role === 'assistant' && !row.provenance
+          ? () =>
+              this.readPriorTaskPlanHistory(
+                database,
+                sessionId,
+                row.id,
+                sessionMessageOrdering(database, sessionId, 'desc').whereRow(row)
+              )
+          : undefined
+      return this.toHistoryMessages(database, sessionId, [row], true, readPrior)[0]
+    }
     return this.rowToEntity(hydrateAgentSessionMessageRowsTx(database, [row])[0])
   }
 
-  /** Reads the stored parts and their IDs without bringing sidecar output into the live projection. */
-  getStoredMessageParts(sessionId: string, messageId: string) {
+  /** Reads compact stored parts by default. Task-plan replay can resolve archived incremental task results. */
+  getStoredMessageParts(sessionId: string, messageId: string, options?: { hydrateTaskPlanOutputs?: boolean }) {
     const database = application.get('DbService').getDb()
     this.assertActiveSession(database, sessionId)
     const parts = sessionMessagePartsTable
@@ -2537,11 +2718,22 @@ export class AgentSessionMessageService {
       .all()
     if (!rows.length) throw DataApiErrorFactory.notFound('Message', messageId)
     const topicId = buildAgentSessionTopicId(sessionId)
-    return rows.flatMap(({ partId, pos, payload }) => {
+    const entries = rows.flatMap(({ partId, pos, payload }) => {
       if (partId === null || payload === null) return []
       const part = this.bindStoredPart(payload, topicId, messageId, partId)
       return [{ partId, ...(pos === null ? {} : { pos }), payload: part }]
     })
+    if (!options?.hydrateTaskPlanOutputs || !entries.length) return entries
+    const payloads = entries.map((entry) => entry.payload)
+    const hydrated = hydrateAgentSessionMessagePartRefsTx(
+      database,
+      messageId,
+      payloads,
+      entries.map((entry) => entry.partId),
+      isIncrementalTaskPlanPart
+    )
+    if (hydrated === payloads) return entries
+    return entries.map((entry, index) => ({ ...entry, payload: hydrated[index] }))
   }
 
   getStoredMessagePart(sessionId: string, messageId: string, partId: string): CherryMessagePart | undefined {
@@ -3617,81 +3809,216 @@ export class AgentSessionMessageService {
     return saved.map((result) => result.entity)
   }
 
+  private normalizeDeliveryParts(input: DeliveryPayload): DeliveryMessagePart[] {
+    if ('parts' in input && input.parts !== undefined) {
+      if (!Array.isArray(input.parts) || input.parts.length === 0) {
+        throw DataApiErrorFactory.validation({ parts: ['must not be empty'] })
+      }
+      return input.parts.map((part) => {
+        if (!part || typeof part !== 'object') {
+          throw DataApiErrorFactory.validation({ parts: ['invalid delivery part'] })
+        }
+        if (part.type === 'text') {
+          const text = typeof part.text === 'string' ? part.text.trim() : ''
+          if (!text) throw DataApiErrorFactory.validation({ parts: ['text part must not be empty'] })
+          return { ...part, text }
+        }
+        if (part.type === 'file') {
+          if (
+            typeof part.url !== 'string' ||
+            part.url.trim().length === 0 ||
+            typeof part.mediaType !== 'string' ||
+            part.mediaType.trim().length === 0
+          ) {
+            throw DataApiErrorFactory.validation({ parts: ['file part requires url and mediaType'] })
+          }
+          return part
+        }
+        if (part.type === SCHEDULED_RUN_REPORT_PART_TYPE) {
+          const parsed = ScheduledRunReportPartDataSchema.safeParse(part.data)
+          const report = parsed.success ? parsed.data.report.trim() : ''
+          if (!parsed.success || !report) {
+            throw DataApiErrorFactory.validation({ parts: ['invalid scheduled run report part'] })
+          }
+          return createScheduledRunReportPart({ ...parsed.data, report })
+        }
+        throw DataApiErrorFactory.validation({
+          parts: [`unsupported delivery part type: ${String((part as { type?: unknown }).type)}`]
+        })
+      })
+    }
+
+    const content = typeof input.content === 'string' ? input.content.trim() : ''
+    if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
+    return [{ type: 'text', text: content }]
+  }
+
   /**
    * Persist one cross-session user message and its trusted sender/receiver envelope atomically.
    * The caller supplies only its runtime-bound identity; both addresses are re-read in this
    * transaction so a stale or forged tool context cannot impersonate another Session.
    */
-  acceptSessionDelivery(input: {
-    senderAgentId: string
-    senderSessionId: string
-    senderMessageId?: string
-    receiverSessionId: string
-    content: string
-    replyPolicy?: AgentSessionDeliveryReplyPolicy
-  }): AgentSessionMessageEntity {
-    const content = input.content.trim()
-    if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
+  acceptSessionDelivery(
+    input: {
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId?: string
+      receiverSessionId: string
+      replyPolicy?: AgentSessionDeliveryReplyPolicy
+      wakeupKind?: 'mcp-task' | 'mcp-events'
+      autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
+      permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      beforePersist?: (tx: DbOrTx) => void
+      onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
+      scheduledRun?: AgentSessionScheduledRun
+    } & DeliveryPayload
+  ): AgentSessionMessageEntity {
+    const parts = this.normalizeDeliveryParts(input)
 
-    const saved = application
-      .get('DbService')
-      .withWriteTx((tx) => this.acceptSessionDeliveryTx(tx, { ...input, content }))
+    const { msg, created } = application.get('DbService').withWriteTx((tx) => {
+      if (input.scheduledRun) {
+        const existing = agentTaskRunService.getReportDeliveryTx(tx, input.scheduledRun.runId)
+        if (existing?.reportSessionId && existing.reportMessageId) {
+          const existingRow = this.findExistingMessageRow(tx, existing.reportSessionId, existing.reportMessageId)
+          if (existingRow) {
+            return { msg: this.rowToEntity(existingRow), created: false }
+          }
+        }
+      }
+      input.beforePersist?.(tx)
+      if (input.scheduledRun) {
+        this.assertScheduledReportReceiverTx(
+          tx,
+          input.receiverSessionId,
+          input.senderAgentId,
+          input.scheduledRun.taskId
+        )
+      }
+      const msg = this.acceptSessionDeliveryTx(tx, { ...input, parts })
+      input.onPersist?.(tx, msg)
+      return { msg, created: true }
+    })
 
-    this.publishDeliveryMutation(
-      [{ sessionId: saved.sessionId, messageId: saved.id, kind: 'membership' }],
-      [saved.sessionId]
-    )
-    return saved
+    if (created) {
+      this.publishDeliveryMutation(
+        [{ sessionId: msg.sessionId, messageId: msg.id, kind: 'membership' }],
+        [msg.sessionId]
+      )
+      if (input.scheduledRun) {
+        agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
+      }
+    }
+    return msg
+  }
+
+  /**
+   * A run captured its conversation before it started; the conversation may since have moved to
+   * another Agent or task, so its report may go there only while the binding still holds.
+   */
+  private assertScheduledReportReceiverTx(tx: DbOrTx, sessionId: string, agentId: string, taskId: string): void {
+    const [receiver] = tx
+      .select({
+        agentId: sessionTable.agentId,
+        taskId: sessionTable.taskId,
+        isTaskReuseTarget: sessionTable.isTaskReuseTarget
+      })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (receiver && (receiver.agentId !== agentId || receiver.taskId !== taskId || !receiver.isTaskReuseTarget)) {
+      throw new AgentSessionDeliveryRoutingError(
+        AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_UNAVAILABLE,
+        `Target Session is no longer bound to task ${taskId}: ${sessionId}`
+      )
+    }
   }
 
   /** Atomically create a Session and persist its first durable delivery. */
-  createSessionWithDelivery(input: {
-    delegation?: true
-    senderAgentId: string
-    senderSessionId: string
-    senderMessageId?: string
-    targetAgentId?: string
-    sessionName: string
-    workspace: AgentSessionWorkspaceSource
-    content: string
-  }): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
-    const content = input.content.trim()
-    if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
+  createSessionWithDelivery(
+    input: {
+      delegation?: true
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId?: string
+      targetAgentId?: string
+      sessionName: string
+      workspace: CreateAgentSessionInput['workspace']
+      environmentId?: string | null
+      replyPolicy?: AgentSessionDeliveryReplyPolicy
+      scheduledRun?: AgentSessionScheduledRun
+    } & DeliveryPayload
+  ): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
+    const parts = this.normalizeDeliveryParts(input)
 
-    const sessionId = uuidv4()
-    const message = withSqliteErrors(
+    const requestedSessionId = uuidv4()
+    const persisted = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
-          agentSessionService.createTx(tx, sessionId, {
-            agentId: input.targetAgentId ?? input.senderAgentId,
-            name: input.sessionName,
-            workspace: input.workspace
-          })
-          return this.acceptSessionDeliveryTx(tx, {
+          if (input.scheduledRun) {
+            const existing = agentTaskRunService.getReportDeliveryTx(tx, input.scheduledRun.runId)
+            if (existing?.reportSessionId && existing.reportMessageId) {
+              const [existingSession] = tx
+                .select({ id: sessionTable.id })
+                .from(sessionTable)
+                .where(and(eq(sessionTable.id, existing.reportSessionId), isNull(sessionTable.deletedAt)))
+                .limit(1)
+                .all()
+              const existingRow = existingSession
+                ? this.findExistingMessageRow(tx, existing.reportSessionId, existing.reportMessageId)
+                : undefined
+              if (existingRow) {
+                return { sessionId: existing.reportSessionId, message: this.rowToEntity(existingRow), created: false }
+              }
+            }
+          }
+          agentSessionService.createTx(
+            tx,
+            requestedSessionId,
+            {
+              agentId: input.targetAgentId ?? input.senderAgentId,
+              name: input.sessionName,
+              workspace: input.workspace
+            },
+            'conversation',
+            Date.now(),
+            null,
+            null,
+            input.environmentId ?? null
+          )
+          const message = this.acceptSessionDeliveryTx(tx, {
             senderAgentId: input.senderAgentId,
             senderSessionId: input.senderSessionId,
             senderMessageId: input.senderMessageId,
-            receiverSessionId: sessionId,
-            content,
-            replyPolicy: 'completion',
-            ...(input.delegation ? { delegation: true as const } : {})
+            receiverSessionId: requestedSessionId,
+            parts,
+            replyPolicy: input.replyPolicy ?? 'completion',
+            ...(input.delegation ? { delegation: true as const } : {}),
+            ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {})
           })
+          return { sessionId: requestedSessionId, message, created: true }
         }),
       {
-        ...defaultHandlersFor('Session', sessionId),
+        ...defaultHandlersFor('Session', requestedSessionId),
         foreignKey: () => DataApiErrorFactory.notFound('Agent or Workspace')
       }
     )
 
-    const session = agentSessionService.getById(sessionId)
-    notifyDataApiDataChange([
-      { endpoint: '/agent-sessions', kind: 'membership', entityIds: [sessionId] },
-      ...(input.workspace.type === 'system'
-        ? [{ endpoint: '/agent-workspaces' as const, kind: 'membership' as const, entityIds: [session.workspaceId] }]
-        : []),
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [message.id] }
-    ])
-    return { session, message }
+    const session = agentSessionService.getById(persisted.sessionId)
+    if (persisted.created) {
+      notifyDataApiDataChange([
+        { endpoint: '/agent-sessions', kind: 'membership', entityIds: [persisted.sessionId] },
+        ...(input.workspace.type === 'system'
+          ? [{ endpoint: '/agent-workspaces' as const, kind: 'membership' as const, entityIds: [session.workspaceId] }]
+          : []),
+        { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
+      ])
+      if (input.scheduledRun) {
+        agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
+      }
+    }
+    return { session, message: persisted.message }
   }
 
   private acceptSessionDeliveryTx(
@@ -3702,8 +4029,13 @@ export class AgentSessionMessageService {
       senderSessionId: string
       senderMessageId?: string
       receiverSessionId: string
-      content: string
+      parts: DeliveryMessagePart[]
       replyPolicy?: AgentSessionDeliveryReplyPolicy
+      wakeupKind?: 'mcp-task' | 'mcp-events'
+      autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
+      permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      scheduledRun?: AgentSessionScheduledRun
     }
   ): AgentSessionMessageEntity {
     const [sender] = tx
@@ -3760,6 +4092,7 @@ export class AgentSessionMessageService {
     const delivery: AgentSessionDeliveryEnvelope = {
       version: 1,
       ...(input.delegation ? { delegation: true } : {}),
+      ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
       sender: senderIdentity,
       receiver: {
         agentId: receiverSession.agentId,
@@ -3777,7 +4110,13 @@ export class AgentSessionMessageService {
       sourceMessageId: null,
       outcome: null,
       error: null,
-      statusAt
+      statusAt,
+      ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
+      ...(input.autoApproveHeadlessTools !== undefined
+        ? { autoApproveHeadlessTools: input.autoApproveHeadlessTools }
+        : {}),
+      ...(input.readonlyEventTurn !== undefined ? { readonlyEventTurn: input.readonlyEventTurn } : {}),
+      ...(input.permissionModeOverride ? { permissionModeOverride: input.permissionModeOverride } : {})
     }
 
     const replyAnchor =
@@ -3785,20 +4124,45 @@ export class AgentSessionMessageService {
       getAgentSessionHead(tx, input.senderSessionId) ??
       ensureAgentSessionRootTx(tx, input.senderSessionId)
     validateAgentSessionParent(tx, input.senderSessionId, replyAnchor)
-    return this.saveMessageTx(tx, {
+    const saved = this.saveMessageTx(tx, {
       sessionId: input.receiverSessionId,
       deliveryReplyAnchor: replyAnchor,
       message: {
         id,
         role: 'user',
         status: 'success',
-        data: { parts: [{ type: 'text', text: input.content }] },
+        data: { parts: input.parts },
         delivery,
         deliveryStatus: 'accepted',
         deliveryInReplyTo: null,
         deliverySenderSessionId: senderIdentity.sessionId
       }
     }).entity
+    if (input.scheduledRun) {
+      agentTaskRunService.recordReportAcceptedTx(tx, input.scheduledRun.runId, {
+        sessionId: saved.sessionId,
+        messageId: saved.id
+      })
+    }
+    return saved
+  }
+
+  /**
+   * A delivery that carries a task run's report settles the run's report state with it. A relay the
+   * user stopped or the app interrupted counts as relayed, because the report reached the conversation.
+   */
+  private settleScheduledRunReportTx(
+    tx: DbOrTx,
+    delivery: AgentSessionDeliveryEnvelope,
+    outcome: AgentSessionDeliveryOutcome
+  ): AgentSessionScheduledRun | null {
+    if (!delivery.scheduledRun) return null
+    agentTaskRunService.recordReportOutcomeTx(
+      tx,
+      delivery.scheduledRun.runId,
+      outcome === 'failed' ? 'relay-failed' : 'relayed'
+    )
+    return delivery.scheduledRun
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
@@ -3852,6 +4216,13 @@ export class AgentSessionMessageService {
       })),
       messages.map((message) => message.sessionId)
     )
+    const seenRunIds = new Set<string>()
+    for (const message of messages) {
+      const scheduledRun = message.delivery?.scheduledRun
+      if (!scheduledRun || seenRunIds.has(scheduledRun.runId)) continue
+      seenRunIds.add(scheduledRun.runId)
+      agentTaskRunService.notifyRunChange(scheduledRun.taskId, scheduledRun.runId, 'projection')
+    }
   }
 
   /** Publish a delivery claim's existing request projection and new assistant placeholder. */
@@ -3991,10 +4362,10 @@ export class AgentSessionMessageService {
   }): AgentSessionMessageEntity | null {
     const finalized = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, input.requestSessionId, input.requestMessageId)
-      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null }
+      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
 
       if (request.deliveryStatus !== 'delivering' || request.deliveryTurnRef !== input.assistantMessageId) {
-        return { requestId: null, result: null }
+        return { requestId: null, result: null, scheduledRun: null }
       }
 
       let error = request.delivery.delegation ? request.delivery.error : null
@@ -4015,16 +4386,18 @@ export class AgentSessionMessageService {
           })
           .where(eq(sessionMessagesTable.id, request.id))
           .run()
+        const scheduledRun = this.settleScheduledRunReportTx(tx, request.delivery, outcome)
         return {
           requestId: request.id,
           result:
-            existingResult.deliveryStatus === 'accepted' ? this.rowToEntity(this.withParts(tx, existingResult)) : null
+            existingResult.deliveryStatus === 'accepted' ? this.rowToEntity(this.withParts(tx, existingResult)) : null,
+          scheduledRun
         }
       }
 
       const assistant = this.findExistingMessageRow(tx, input.requestSessionId, input.assistantMessageId)
       if (!assistant || assistant.role !== 'assistant' || assistant.status === 'pending') {
-        return { requestId: null, result: null }
+        return { requestId: null, result: null, scheduledRun: null }
       }
 
       if (!error && outcome === 'failed') {
@@ -4055,7 +4428,7 @@ export class AgentSessionMessageService {
             })
             .where(eq(sessionMessagesTable.id, request.id))
             .run()
-          return { requestId: request.id, result: null }
+          return { requestId: request.id, result: null, scheduledRun: null }
         }
         const resultEnvelope: AgentSessionDeliveryEnvelope = {
           version: 1,
@@ -4095,7 +4468,8 @@ export class AgentSessionMessageService {
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
-      return { requestId: request.id, result }
+      const scheduledRun = this.settleScheduledRunReportTx(tx, request.delivery, outcome)
+      return { requestId: request.id, result, scheduledRun }
     })
 
     this.publishDeliveryMutation(
@@ -4109,6 +4483,9 @@ export class AgentSessionMessageService {
       ],
       finalized.result ? [finalized.result.sessionId] : []
     )
+    if (finalized.scheduledRun) {
+      agentTaskRunService.notifyRunChange(finalized.scheduledRun.taskId, finalized.scheduledRun.runId, 'projection')
+    }
     return finalized.result
   }
 
@@ -4118,7 +4495,7 @@ export class AgentSessionMessageService {
   ): AgentSessionMessageEntity | null {
     const failed = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, message.sessionId, message.id)
-      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null }
+      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
       const now = new Date().toISOString()
       let result: AgentSessionMessageEntity | null = null
       if (request.delivery.replyPolicy === 'completion') {
@@ -4176,7 +4553,8 @@ export class AgentSessionMessageService {
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
-      return { requestId: request.id, result }
+      const scheduledRun = this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
+      return { requestId: request.id, result, scheduledRun }
     })
     this.publishDeliveryMutation(
       [
@@ -4189,6 +4567,9 @@ export class AgentSessionMessageService {
       ],
       failed.result ? [failed.result.sessionId] : []
     )
+    if (failed.scheduledRun) {
+      agentTaskRunService.notifyRunChange(failed.scheduledRun.taskId, failed.scheduledRun.runId, 'projection')
+    }
     return failed.result
   }
 
@@ -4212,6 +4593,8 @@ export class AgentSessionMessageService {
     const error = { code: 'TARGET_SESSION_DELETED', message: 'Target Session was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
+      // The report's conversation is going away, so its relay can never finish.
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       tx.update(sessionMessagesTable)
         .set({
           deliveryStatus: 'failed',
@@ -4294,6 +4677,8 @@ export class AgentSessionMessageService {
     const error = { code: AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_AGENT_DELETED, message: 'Target Agent was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
+      // Without its Agent the report's relay can never finish.
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       const failedRequest = tx
         .update(sessionMessagesTable)
         .set({
@@ -4707,6 +5092,169 @@ export class AgentSessionMessageService {
     agentSessionService.touchUpdatedAtTx(tx, sessionId, updatedAt)
     agentSessionService.advanceLastActivityAtTx(tx, sessionId, updatedAt)
     return true
+  }
+
+  /** Returns inline or archived tool outputs still holding inline media for post-save externalization. */
+  getToolOutputsForExternalization(
+    sessionId: string,
+    messageId: string
+  ): Array<{ partId: string; toolCallId: string; output: unknown; input: unknown }> {
+    const db = application.get('DbService').getDb()
+    const messageRow = db
+      .select({ id: sessionMessagesTable.id })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+      .get()
+    if (!messageRow) return []
+
+    const partRows = db
+      .select({ id: sessionMessagePartsTable.id, payload: sessionMessagePartsTable.payload })
+      .from(sessionMessagePartsTable)
+      .where(eq(sessionMessagePartsTable.messageId, messageId))
+      .all()
+    const archivedRows = db
+      .select({
+        partId: sessionToolOutputsTable.partId,
+        toolCallId: sessionToolOutputsTable.toolCallId,
+        output: sessionToolOutputsTable.output
+      })
+      .from(sessionToolOutputsTable)
+      .where(eq(sessionToolOutputsTable.messageId, messageId))
+      .all()
+
+    const partsById = new Map(partRows.map((row) => [row.id, row.payload]))
+    const partsByToolCallId = new Map<string, CherryMessagePart>()
+    for (const row of partRows) {
+      if (isToolUIPart(row.payload) && !partsByToolCallId.has(row.payload.toolCallId)) {
+        partsByToolCallId.set(row.payload.toolCallId, row.payload)
+      }
+    }
+
+    const targets: Array<{ partId: string; toolCallId: string; output: unknown; input: unknown }> = []
+    const seenKeys = new Set<string>()
+
+    for (const row of archivedRows) {
+      const partPayload = partsById.get(row.partId) ?? partsByToolCallId.get(row.toolCallId)
+      const output = unwrapArchivedToolOutput(row.output, partPayload)
+      seenKeys.add(archiveKey(row.toolCallId, row.partId))
+      if (isPersistedToolOutput(output) || isDeferredToolOutput(output) || !hasInlineToolMedia(output)) continue
+      targets.push({
+        partId: row.partId,
+        toolCallId: row.toolCallId,
+        output,
+        input: partPayload && isToolUIPart(partPayload) ? partPayload.input : undefined
+      })
+    }
+
+    for (const row of partRows) {
+      const part = row.payload
+      if (!isToolUIPart(part) || part.state !== 'output-available') continue
+      if (isDeferredToolOutput(part.output) || isPersistedToolOutput(part.output)) continue
+      if (seenKeys.has(archiveKey(part.toolCallId, row.id)) || seenKeys.has(archiveKey(part.toolCallId, ''))) continue
+      if (!hasInlineToolMedia(part.output)) continue
+      targets.push({
+        partId: row.id,
+        toolCallId: part.toolCallId,
+        output: part.output,
+        input: part.input
+      })
+    }
+
+    return targets
+  }
+
+  /** Replaces inline tool outputs (in parts or offloaded rows) with image_ref markers and syncs file refs. */
+  replaceToolOutputMedia(
+    sessionId: string,
+    messageId: string,
+    replacements: ReadonlyArray<{ partId: string; toolCallId: string; output: unknown }>
+  ): boolean {
+    if (replacements.length === 0) return false
+    return application.get('DbService').withWriteTx((tx) => {
+      const messageRow = tx
+        .select({ id: sessionMessagesTable.id })
+        .from(sessionMessagesTable)
+        .where(and(eq(sessionMessagesTable.id, messageId), eq(sessionMessagesTable.sessionId, sessionId)))
+        .get()
+      if (!messageRow) return false
+
+      const now = Date.now()
+      let updated = false
+      for (const { partId, toolCallId, output } of replacements) {
+        const archived = tx
+          .select({ output: sessionToolOutputsTable.output })
+          .from(sessionToolOutputsTable)
+          .where(
+            and(
+              eq(sessionToolOutputsTable.messageId, messageId),
+              eq(sessionToolOutputsTable.toolCallId, toolCallId),
+              eq(sessionToolOutputsTable.partId, partId)
+            )
+          )
+          .get()
+        const partRow = tx
+          .select({ payload: sessionMessagePartsTable.payload })
+          .from(sessionMessagePartsTable)
+          .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+          .get()
+
+        if (archived) {
+          const preserveArchivedMeta =
+            partRow !== undefined &&
+            isToolUIPart(partRow.payload) &&
+            partRow.payload.state === 'output-available' &&
+            isDeferredToolOutput(partRow.payload.output) &&
+            Boolean(partRow.payload.output.archivedProviderMetadata)
+          const existingArchived = archived.output
+          const nextStored =
+            preserveArchivedMeta &&
+            typeof existingArchived === 'object' &&
+            existingArchived !== null &&
+            !Array.isArray(existingArchived) &&
+            'resultProviderMetadata' in existingArchived
+              ? { output, resultProviderMetadata: (existingArchived as Record<string, unknown>).resultProviderMetadata }
+              : output
+          tx.update(sessionToolOutputsTable)
+            .set({ output: nextStored, updatedAt: now })
+            .where(
+              and(
+                eq(sessionToolOutputsTable.messageId, messageId),
+                eq(sessionToolOutputsTable.toolCallId, toolCallId),
+                eq(sessionToolOutputsTable.partId, partId)
+              )
+            )
+            .run()
+          updated = true
+          continue
+        }
+
+        if (
+          partRow &&
+          isToolUIPart(partRow.payload) &&
+          partRow.payload.toolCallId === toolCallId &&
+          partRow.payload.state === 'output-available' &&
+          !isDeferredToolOutput(partRow.payload.output) &&
+          !isPersistedToolOutput(partRow.payload.output)
+        ) {
+          tx.update(sessionMessagePartsTable)
+            .set({ payload: { ...partRow.payload, output }, updatedAt: now })
+            .where(and(eq(sessionMessagePartsTable.messageId, messageId), eq(sessionMessagePartsTable.id, partId)))
+            .run()
+          updated = true
+        }
+      }
+
+      if (!updated) return false
+      const currentParts = tx
+        .select({ payload: sessionMessagePartsTable.payload })
+        .from(sessionMessagePartsTable)
+        .where(eq(sessionMessagePartsTable.messageId, messageId))
+        .orderBy(asc(sessionMessagePartsTable.seq))
+        .all()
+        .map((row) => row.payload)
+      replaceAgentSessionMessageFileRefsTx(tx, messageId, { parts: currentParts }, false)
+      return true
+    })
   }
 
   private notifyToolApprovalChange(sessionId: string, messageId: string): void {

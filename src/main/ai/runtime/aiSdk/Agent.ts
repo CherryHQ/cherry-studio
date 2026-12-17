@@ -375,7 +375,8 @@ export class Agent<T extends AppProviderKey = AppProviderKey> {
           preserveEmptyAnthropicThinking: usesAnthropicMessagesSdk(params.providerId, {
             endpointType: params.endpointType,
             sdkConfig: { modelId: params.modelId }
-          })
+          }),
+          mediaBudget: params.mediaBudget
         }
       )
       let hasUsedProvidedMessageId = false

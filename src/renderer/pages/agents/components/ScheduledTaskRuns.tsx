@@ -1,0 +1,359 @@
+import type { TFunction } from 'i18next'
+import {
+  ArrowUpRight,
+  CircleCheck,
+  CircleDashed,
+  CircleStop,
+  CircleX,
+  type LucideIcon,
+  LoaderCircle
+} from 'lucide-react'
+import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@cherrystudio/ui'
+import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { useQuery } from '@renderer/data/hooks/useDataApi'
+import { cn } from '@renderer/utils/style'
+import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+
+type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
+
+const TONE_CLASS: Record<RunTone, string> = {
+  info: 'text-info',
+  warning: 'text-warning',
+  success: 'text-success',
+  error: 'text-error',
+  muted: 'text-foreground-tertiary'
+}
+
+const startOfDay = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime()
+const dayOffset = (iso: string) => Math.round((startOfDay(new Date(iso)) - startOfDay(new Date())) / 86_400_000)
+const clock = (iso: string) =>
+  new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+
+/** "Today 09:00", "Tomorrow 09:00" or a short date, for upcoming and next runs. */
+export function formatRunWhen(iso: string, t: TFunction): string {
+  const offset = dayOffset(iso)
+  if (offset === 0) return t('scheduledTasks.when.today', { time: clock(iso) })
+  if (offset === 1) return t('scheduledTasks.when.tomorrow', { time: clock(iso) })
+  if (offset === -1) return t('scheduledTasks.when.yesterday', { time: clock(iso) })
+  return formatTaskCardTime(iso)
+}
+
+function formatDay(iso: string, t: TFunction): string {
+  const offset = dayOffset(iso)
+  if (offset === 0) return t('scheduledTasks.day.today')
+  if (offset === -1) return t('scheduledTasks.day.yesterday')
+  return new Date(iso).toLocaleDateString(undefined, { month: 'long', day: 'numeric', weekday: 'short' })
+}
+
+function formatDuration(ms: number, t: TFunction): string {
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  return seconds < 60
+    ? t('scheduledTasks.duration.seconds', { seconds })
+    : t('scheduledTasks.duration.minutes', { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })
+}
+
+function presentRun(
+  run: AgentTaskRunListItem,
+  t: TFunction
+): { icon: LucideIcon; tone: RunTone; label: string; spin?: boolean } {
+  if (run.status === 'running') {
+    const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
+    return { icon: LoaderCircle, tone: 'info', label: t('scheduledTasks.run.running', { minutes }), spin: true }
+  }
+  if (run.status === 'completed') {
+    if (run.report === 'none') return { icon: CircleCheck, tone: 'muted', label: t('scheduledTasks.run.silent') }
+    if (run.report === 'undelivered' || run.report === 'relay-failed')
+      return { icon: CircleCheck, tone: 'warning', label: t('scheduledTasks.run.undelivered') }
+    return { icon: CircleCheck, tone: 'success', label: t(TASK_RUN_STATUS_KEYS.completed) }
+  }
+  if (run.status === 'failed' || run.status === 'interrupted')
+    return { icon: CircleX, tone: 'error', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
+  if (run.status === 'missed') {
+    const label =
+      run.missedCount && run.missedCount > 1
+        ? t('scheduledTasks.run.missedTimes', { count: run.missedCount })
+        : t(TASK_RUN_STATUS_KEYS.missed)
+    return { icon: CircleDashed, tone: 'muted', label }
+  }
+  return { icon: CircleStop, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
+}
+
+/** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
+export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTaskListItem | undefined) {
+  if (run.reportSessionId) return run.reportSessionId
+  return run.status === 'running' && task?.reuseSession ? task.reuseSessionId : null
+}
+
+function useMinuteTick(active: boolean) {
+  const [, tick] = useReducer((value: number) => value + 1, 0)
+  useEffect(() => {
+    if (!active) return
+    const timer = setInterval(tick, 30_000)
+    return () => clearInterval(timer)
+  }, [active])
+}
+
+function TaskRunRow({
+  run,
+  task,
+  agentLabel,
+  showTask,
+  focused,
+  onViewConversation,
+  onViewProcess
+}: {
+  run: AgentTaskRunListItem
+  task?: ScheduledTaskListItem
+  agentLabel?: ReactNode
+  showTask: boolean
+  focused: boolean
+  onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
+  onViewProcess: (run: AgentTaskRunListItem) => void
+}) {
+  const { t } = useTranslation()
+  const running = run.status === 'running'
+  useMinuteTick(running)
+  const status = presentRun(run, t)
+  const Icon = status.icon
+  const detail = run.result ?? run.error
+  const conversationId = runConversationId(run, task)
+  const ref = useRef<HTMLDivElement>(null)
+  const [flash, setFlash] = useState(focused)
+  useEffect(() => {
+    if (!focused) return
+    ref.current?.scrollIntoView({ block: 'center' })
+    setFlash(true)
+    const timer = setTimeout(() => setFlash(false), 1600)
+    return () => clearTimeout(timer)
+  }, [focused])
+
+  return (
+    <div
+      ref={ref}
+      className={cn(
+        'flex items-start gap-2.5 rounded-lg px-2.5 py-2 transition-colors duration-700',
+        flash && 'bg-primary/10'
+      )}>
+      <Icon
+        aria-hidden
+        className={cn('mt-0.5 size-4 shrink-0', TONE_CLASS[status.tone], status.spin && 'motion-safe:animate-spin')}
+      />
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+          <span className="tabular-nums">{clock(run.startedAt)}</span>
+          {showTask && <span className="min-w-0 truncate font-medium">{run.taskName}</span>}
+          {showTask && agentLabel && <span className="min-w-0 truncate text-muted-foreground">{agentLabel}</span>}
+          <span className={TONE_CLASS[status.tone]}>{status.label}</span>
+          {run.durationMs !== null && !running && (
+            <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
+          )}
+        </div>
+        {detail && <p className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</p>}
+      </div>
+      {run.unread && (
+        <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
+          <span className="sr-only">{t('scheduledTasks.run.unread')}</span>
+        </span>
+      )}
+      {conversationId ? (
+        <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onViewConversation(run, conversationId)}>
+          {t('scheduledTasks.run.viewConversation')}
+          <ArrowUpRight aria-hidden className="size-3" />
+        </Button>
+      ) : (
+        run.sessionId && (
+          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onViewProcess(run)}>
+            {t('scheduledTasks.run.viewProcess')}
+          </Button>
+        )
+      )}
+    </div>
+  )
+}
+
+/** Runs grouped by day, newest first. */
+export function TaskRunList({
+  runs,
+  showTask,
+  tasks,
+  agentLabels,
+  focusRunId,
+  hasMore,
+  loading,
+  error,
+  onRetry,
+  onLoadMore,
+  onViewConversation,
+  onViewProcess
+}: {
+  runs: AgentTaskRunListItem[]
+  showTask: boolean
+  tasks: ReadonlyMap<string, ScheduledTaskListItem>
+  agentLabels: ReadonlyMap<string, ReactNode>
+  focusRunId?: string
+  hasMore: boolean
+  loading: boolean
+  error?: unknown
+  onRetry: () => void
+  onLoadMore: () => void
+  onViewConversation: (run: AgentTaskRunListItem, conversationId: string) => void
+  onViewProcess: (run: AgentTaskRunListItem) => void
+}) {
+  const { t } = useTranslation()
+  if (error && !runs.length) {
+    return (
+      <div role="alert" className="flex items-center gap-2 px-2.5 py-3 text-sm">
+        {t('agent.tasks.logs.loadError')}
+        <Button variant="ghost" size="sm" onClick={onRetry}>
+          {t('common.retry')}
+        </Button>
+      </div>
+    )
+  }
+  if (!runs.length) {
+    return (
+      <p className="px-2.5 py-3 text-sm text-muted-foreground" role="status">
+        {t(loading ? 'common.loading' : 'scheduledTasks.recent.empty')}
+      </p>
+    )
+  }
+  const days: Array<{ label: string; runs: AgentTaskRunListItem[] }> = []
+  for (const run of runs) {
+    const label = formatDay(run.startedAt, t)
+    if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run)
+    else days.push({ label, runs: [run] })
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      {days.map((day) => (
+        <section key={day.label} aria-label={day.label}>
+          <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
+          {day.runs.map((run) => (
+            <TaskRunRow
+              key={run.id}
+              run={run}
+              task={tasks.get(run.scheduleId)}
+              agentLabel={agentLabels.get(run.agentId)}
+              showTask={showTask}
+              focused={run.id === focusRunId}
+              onViewConversation={onViewConversation}
+              onViewProcess={onViewProcess}
+            />
+          ))}
+        </section>
+      ))}
+      {hasMore && (
+        <Button variant="ghost" size="sm" className="self-start" disabled={loading} onClick={onLoadMore}>
+          {t('scheduledTasks.recent.more')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+/** The status slot at the end of a task row: a run in progress, an unread report, or a failed last run. */
+export function TaskRunIndicator({
+  task,
+  running,
+  unread
+}: {
+  task: ScheduledTaskListItem
+  running: boolean
+  unread: boolean
+}) {
+  const { t } = useTranslation()
+  const indicator: { icon?: LucideIcon; className: string; label: string; spin?: boolean } | null =
+    running || task.runSummary?.status === 'running' || task.runSummary?.status === 'queued'
+      ? { icon: LoaderCircle, className: TONE_CLASS.info, label: t('agent.tasks.runSummary.running'), spin: true }
+      : unread
+        ? { className: 'size-1.5 rounded-full bg-primary', label: t('scheduledTasks.run.unread') }
+        : task.runSummary?.status === 'failed'
+          ? { icon: CircleX, className: TONE_CLASS.error, label: t('scheduledTasks.indicator.failed') }
+          : null
+  if (!indicator) return null
+  const Icon = indicator.icon
+  return (
+    <span className="flex size-4 shrink-0 items-center justify-center" role="img" aria-label={indicator.label}>
+      {Icon ? (
+        <Icon
+          aria-hidden
+          className={cn('size-3.5', indicator.className, indicator.spin && 'motion-safe:animate-spin')}
+        />
+      ) : (
+        <span aria-hidden className={indicator.className} />
+      )}
+    </span>
+  )
+}
+
+/** A run's retained steps, for a failed or running run with no conversation to show them. */
+export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
+  const { t } = useTranslation()
+  const running = run?.status === 'running'
+  const { data, error, isLoading } = useQuery('/agent-task-runs/:runId/process', {
+    params: { runId: run?.id ?? '' },
+    enabled: !!run,
+    swrOptions: { keepPreviousData: false, refreshInterval: running ? 3000 : 0 }
+  })
+  const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
+  if (data) {
+    if (data.contextSource === 'fork') lines.push({ text: t('scheduledTasks.process.context.fork') })
+    if (data.contextSource === 'fresh') lines.push({ text: t('scheduledTasks.process.context.fresh') })
+    for (const step of data.steps) {
+      if (step.kind === 'text') lines.push({ text: step.text })
+      else
+        lines.push({
+          text: step.input ? `${step.name} ${step.input}` : step.name,
+          tone: step.failed ? 'error' : 'mono'
+        })
+    }
+    if (run?.error) lines.push({ text: run.error, tone: 'error' })
+  }
+  return (
+    <Dialog open={!!run} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent size="lg" className="flex max-h-[calc(100dvh-2rem)] flex-col">
+        <DialogHeader>
+          <DialogTitle>
+            {run && t('scheduledTasks.process.title', { name: run.taskName, time: formatRunWhen(run.startedAt, t) })}
+          </DialogTitle>
+          <DialogDescription>{t('scheduledTasks.process.retention')}</DialogDescription>
+        </DialogHeader>
+        {data ? (
+          <ol className="flex min-h-0 flex-col gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">
+            {lines.map((line, index) => (
+              <li
+                key={index}
+                className={cn(
+                  'break-words whitespace-pre-wrap',
+                  line.tone === 'mono' && 'font-mono',
+                  line.tone === 'error' && 'font-mono text-error'
+                )}>
+                {line.text}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="py-6 text-center text-sm text-muted-foreground" role={error ? 'alert' : 'status'}>
+            {error || (!isLoading && !data) ? t('scheduledTasks.process.unavailable') : t('common.loading')}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>
+            {t('common.close')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}

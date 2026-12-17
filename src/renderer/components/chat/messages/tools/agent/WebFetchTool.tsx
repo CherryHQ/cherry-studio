@@ -1,8 +1,27 @@
-import { AgentToolsType, type WebFetchToolInput, type WebFetchToolOutput } from '../shared/agentToolTypes'
+import {
+  AgentToolsType,
+  type ResolvedAgentToolPresentation,
+  type WebFetchToolInput,
+  type WebFetchToolOutput
+} from '../shared/agentToolTypes'
 import { TruncatedIndicator } from '../shared/GenericTools'
-import type { ToolDisclosureItem } from '../shared/ToolDisclosure'
 import { truncateOutput } from '../shared/truncateOutput'
 import ToolHeader from '../ToolHeader'
+
+function WebFetchHeader({ input }: { input?: WebFetchToolInput }) {
+  return <ToolHeader toolName={AgentToolsType.WebFetch} args={input} variant="collapse-label" showStatus={false} />
+}
+
+function WebFetchBody({ output }: { output?: WebFetchToolOutput }) {
+  const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(output)
+
+  return (
+    <div>
+      <div>{truncatedOutput}</div>
+      {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
+    </div>
+  )
+}
 
 export function WebFetchTool({
   input,
@@ -10,17 +29,12 @@ export function WebFetchTool({
 }: {
   input?: WebFetchToolInput
   output?: WebFetchToolOutput
-}): ToolDisclosureItem {
-  const { data: truncatedOutput, isTruncated, originalLength } = truncateOutput(output)
+}): ResolvedAgentToolPresentation {
+  const hasBody = output !== undefined && output !== null && output !== ''
 
   return {
     key: AgentToolsType.WebFetch,
-    label: <ToolHeader toolName={AgentToolsType.WebFetch} args={input} variant="collapse-label" showStatus={false} />,
-    children: (
-      <div>
-        <div>{truncatedOutput}</div>
-        {isTruncated && <TruncatedIndicator originalLength={originalLength} />}
-      </div>
-    )
+    header: <WebFetchHeader input={input} />,
+    renderBody: hasBody ? () => <WebFetchBody output={output} /> : undefined
   }
 }

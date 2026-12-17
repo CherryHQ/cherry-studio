@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
+import { NoSuchModelError } from '@ai-sdk/provider'
 import type { CreateMessageRequestParamsBase, CreateMessageResult } from '@modelcontextprotocol/client'
 import {
   type EmbeddingModelUsage,
@@ -11,6 +12,7 @@ import {
   type ModelMessage,
   NoImageGeneratedError
 } from 'ai'
+import { isPlainObject } from 'es-toolkit'
 import type { Metadata } from 'sharp'
 
 import { application } from '@application'
@@ -28,6 +30,7 @@ import {
   type AiUsageCaptureContext,
   aiUsageRecordService,
   type MessageRef,
+  type RecordAiInvocationInput,
   type SourceSnapshot
 } from '@data/services/AiUsageRecordService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -43,6 +46,7 @@ import { t } from '@main/i18n'
 import { installBuiltinSkills } from '@main/utils/builtinSkills'
 import { downloadImageAsBase64, downloadPublicImageAsBase64 } from '@main/utils/downloadAsBase64'
 import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CompactionSink } from '@shared/ai/compaction'
 import {
   isNanoBanana3ModelId,
@@ -74,13 +78,19 @@ import {
   isRerankModel
 } from '@shared/utils/model'
 import { isExternalCliProvider, isOllamaProvider } from '@shared/utils/provider'
-import { getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
+import { CHERRYIN_GEMINI_MODALITY_VERSION, getDefaultProviderBilling } from '@shared/utils/providerBillingDefaults'
 
 import { createAnalyticsHook } from './hooks/analyticsHook'
 import { createAiUsagePlugin } from './hooks/billingHook'
 import { resolveAttachmentBudget } from './messages/attachmentBudget'
 import { prepareChatMessages } from './messages/attachmentRouting'
 import { resolveMediaCapabilities, resolveToolResultMediaCapabilities } from './messages/messageCapabilities'
+import {
+  compactOutboundMedia,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia,
+  upstreamBodyLimit
+} from './messages/outboundMediaBudget'
 import { applyHttpTrace } from './observability'
 import { resolveProviderAiSdkConfig } from './provider/config'
 import { hasImageTransport, resolveImageTransport } from './provider/custom/imageTransportRegistry'
@@ -104,6 +114,7 @@ import {
   buildApiKeyFallbackModels,
   buildFallbackModels,
   createRetryableWrap,
+  readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
   resolveModelRetryPolicy
@@ -113,6 +124,7 @@ import type { AiStreamSource } from './streamManager'
 import { type MessageRuntimeTimingSink } from './streamManager'
 import { resolveModelTokenDialect } from './tokens/dialect'
 import { registerBuiltinTools } from './tools/adapters/aiSdk/builtin/registerBuiltinTools'
+import type { RequestContext } from './tools/adapters/aiSdk/context'
 import type {
   AiChatRequest,
   AiRequest,
@@ -122,6 +134,12 @@ import type {
   InProcessUsageContext,
   ListModelsRequest
 } from './types'
+import {
+  computeCherryInGeminiModalityCost,
+  computeCherryInOpenAIImageCost,
+  readNativeGeminiTokenUsage,
+  readOpenAIImageTokenUsage
+} from './utils/cherryinModalityPricing'
 import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
@@ -236,17 +254,17 @@ function createCaptureContext(input: {
     try {
       const provider = providerService.getByProviderId(input.provider.id)
       const model = modelService.getByKey(input.provider.id, modelId)
+      const defaultBilling = getDefaultProviderBilling(
+        input.provider,
+        model,
+        resolveEffectiveEndpoint(input.provider, input.model).baseUrl
+      )
       pricingSnapshot = createAiUsageCaptureContext({
         providerId: provider.id,
         modelId,
         pricing: model.pricing,
-        billing:
-          provider.settings.billing ??
-          getDefaultProviderBilling(
-            input.provider,
-            model,
-            resolveEffectiveEndpoint(input.provider, input.model).baseUrl
-          ),
+        billing: provider.settings.billing ?? defaultBilling,
+        defaultBilling,
         isFreeQuota: resolveUsageFreeQuota({
           providerId: provider.id,
           modelId,
@@ -271,7 +289,48 @@ function createCaptureContext(input: {
   }
 }
 
-function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProviderCallHandler {
+function imageUsageToRecord(
+  event: Extract<RuntimeProviderCallEvent, { modality: 'image' }>,
+  context: AiUsageCaptureContext,
+  hasInputImages: boolean
+): Pick<RecordAiInvocationInput, 'usage' | 'localEstimate'> {
+  const billing = context.pricingSnapshot?.billing
+  if (billing?.ruleVersion === CHERRYIN_GEMINI_MODALITY_VERSION) {
+    const metadata: unknown = event.providerMetadata?.google
+    const usage = isPlainObject(metadata) ? readNativeGeminiTokenUsage(metadata.usageMetadata) : undefined
+    if (usage) {
+      return {
+        usage: {
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.output === undefined ? undefined : usage.input + usage.output,
+          reasoningTokens: usage.reasoning,
+          cacheReadTokens: usage.cached,
+          noCacheTokens: usage.input - usage.cached
+        },
+        localEstimate: computeCherryInGeminiModalityCost(context.modelId, usage.raw, billing.multiplier ?? 1) ?? null
+      }
+    }
+  } else {
+    const metadata: unknown = event.providerMetadata?.openaiCompatible
+    const usage = isPlainObject(metadata) ? readOpenAIImageTokenUsage(metadata.usage) : undefined
+    if (usage) {
+      return {
+        usage: {
+          inputTokens: usage.input,
+          outputTokens: usage.output,
+          totalTokens: usage.total,
+          cacheReadTokens: usage.cached,
+          noCacheTokens: usage.input - usage.cached
+        },
+        localEstimate: computeCherryInOpenAIImageCost(usage, hasInputImages, context.pricingSnapshot)
+      }
+    }
+  }
+  return { usage: event.usage }
+}
+
+function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImages = false): RuntimeProviderCallHandler {
   return (event: RuntimeProviderCallEvent) => {
     aiUsageRecordService.recordInvocation({
       requestId: event.requestId,
@@ -279,16 +338,13 @@ function createProviderCallHandler(context: AiUsageCaptureContext): RuntimeProvi
       modality: event.modality,
       ...(event.modality === 'embedding' && event.usage
         ? { usage: { inputTokens: event.usage.tokens, totalTokens: event.usage.tokens } }
-        : event.modality === 'image' && event.usage
-          ? {
-              usage: {
-                ...(event.usage.inputTokens !== undefined ? { inputTokens: event.usage.inputTokens } : {}),
-                ...(event.usage.outputTokens !== undefined ? { outputTokens: event.usage.outputTokens } : {}),
-                ...(event.usage.totalTokens !== undefined ? { totalTokens: event.usage.totalTokens } : {})
-              }
-            }
-          : {}),
-      ...(event.modality === 'image' ? { imageCount: event.imageCount } : {}),
+        : {}),
+      ...(event.modality === 'image'
+        ? {
+            imageCount: event.imageCount,
+            ...imageUsageToRecord(event, context, hasInputImages)
+          }
+        : {}),
       metrics: event.metrics,
       completedAt: event.completedAt
     })
@@ -873,6 +929,37 @@ export class AiService extends BaseService {
       signal
     })
 
+    let effectiveMessages = preparedMessages
+    let chatMediaBudget: { bodyLimit: number; budget: ReturnType<typeof outboundMediaBudgetFor> } | undefined
+    if (request.contextOwner !== 'caller') {
+      const bodyLimit = upstreamBodyLimit(provider)
+      const budget = outboundMediaBudgetFor(bodyLimit, model)
+      chatMediaBudget = { bodyLimit, budget }
+      const compacted = await compactOutboundMedia(preparedMessages, { bodyLimit })
+      if (compacted.reencodedCount > 0) {
+        logger.info('Compacted oversized outbound images for Chat request', {
+          reencodedCount: compacted.reencodedCount,
+          savedBytes: compacted.savedBytes
+        })
+      }
+      const readFileHandles =
+        tools &&
+        READ_FILE_TOOL_NAME in tools &&
+        (!options.activeTools || options.activeTools.includes(READ_FILE_TOOL_NAME))
+          ? new Map(fileAttachments.map((attachment) => [attachment.fileEntryId, attachment.handle]))
+          : new Map<string, string>()
+      const budgeted = pruneOutboundMedia(compacted.messages, budget, {
+        readFileHandles
+      })
+      if (budgeted.omittedCount > 0) {
+        logger.info('Omitted historical outbound media over Chat request budget', {
+          omittedCount: budgeted.omittedCount,
+          omittedBytes: budgeted.omittedBytes
+        })
+      }
+      effectiveMessages = budgeted.messages
+    }
+
     // An explicit per-request `maxRetries: 0` means "no retries for this request"
     // — honor it (like embedding/rerank), overriding the global retry preference.
     const retryDisabledForRequest = request.contextOwner === 'caller' || request.requestOptions?.maxRetries === 0
@@ -921,6 +1008,12 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        primaryToolChoice: { endpointType, model },
+        hasPersistedOutputs: () =>
+          Boolean(
+            request.retainedContext?.persistedOutputPaths.size ||
+            (options.context as RequestContext | undefined)?.persistedOutputPaths?.size
+          ),
         diagnosticContext: {
           chatId: request.conversation.topicId,
           messageId: request.messageId,
@@ -1007,11 +1100,12 @@ export class AiService extends BaseService {
         mediaCapabilities,
         resolveModelTokenDialect(provider, model)
       ),
-      messageTimestamps: application.get('PreferenceService').get('chat.message.timestamp_context.enabled')
+      messageTimestamps: application.get('PreferenceService').get('chat.message.timestamp_context.enabled'),
+      ...(chatMediaBudget ? { mediaBudget: chatMediaBudget } : {})
     })
     agentRef.current = agent
 
-    return { kind: 'chunks', stream: agent.stream(preparedMessages, signal) }
+    return { kind: 'chunks', stream: agent.stream(effectiveMessages, signal) }
   }
 
   private async withRuntimeActivity<T>(reason: string, operation: () => Promise<T>): Promise<T> {
@@ -1152,6 +1246,8 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        primaryToolChoice: { endpointType, model },
+        hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),
         diagnosticContext: { assistantId: request.assistantId },
         fallbacks: buildFallbackModels({
           request,
@@ -1444,7 +1540,9 @@ export class AiService extends BaseService {
       model: sdkConfig.modelId,
       prompt: callPrompt,
       n: structured.n ?? 1,
-      maxRetries: request.requestOptions?.maxRetries ?? 0,
+      // Single-shot image calls otherwise surface an upstream gateway 504 with
+      // no second chance; the SDK retries transient errors with backoff (abort-aware).
+      maxRetries: request.requestOptions?.maxRetries ?? readImageMaxRetries(),
       ...(requestSize !== undefined && { size: requestSize as `${number}x${number}` }),
       ...(structured.seed !== undefined ? { seed: structured.seed } : {}),
       ...(structured.aspectRatio && !isNanoBanana3Upscale
@@ -1498,7 +1596,7 @@ export class AiService extends BaseService {
         sdkConfig.providerSettings,
         {
           ...imageParams,
-          onProviderCallStart: () => createProviderCallHandler(imageUsageContext())
+          onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
         if (
@@ -1816,7 +1914,7 @@ export class AiService extends BaseService {
       // Cherry Cloud has no model-list API; availability is the account's entitlement set.
       supportsModelListing: provider.modelListSource !== 'registry' && !isManagedCherryCloudModel(provider.id),
       isExternalCli: isExternalCliProvider(provider),
-      supportsChat: chatPrimary || !isNonChatModel(model),
+      supportsChat: model.supportsChat !== false && (chatPrimary || !isNonChatModel(model)),
       listModels: async (signal: AbortSignal) => {
         const { models } = await listModelsFromProvider(
           { ...provider, defaultChatEndpoint: endpoint.endpointType },
@@ -1943,6 +2041,8 @@ export class AiService extends BaseService {
         } else {
           probe = this.generateImage({
             ...probeRequest,
+            // Health checks are single-shot: never spend billable retries on a probe.
+            requestOptions: { ...probeRequest.requestOptions, maxRetries: 0 },
             prompt: 'a red circle',
             ...(editOnly && { mode: probeMode, inputImages: [PROBE_INPUT_IMAGE_DATA_URL] }),
             paramValues: gatedProbeParams,
@@ -2004,6 +2104,9 @@ export class AiService extends BaseService {
     getRepairUsagePlugins?: () => AiPlugin[]
   ) {
     const { provider, model, assistant } = this.getProviderAndModel(request)
+    if (model.supportsChat === false) {
+      throw new NoSuchModelError({ modelId: getRawModelId(model), modelType: 'languageModel' })
+    }
     const built = await buildAgentParams({
       traceContext: request.usageContext?.traceContext,
       providerExchangeAttempt: request.usageContext?.providerExchangeAttempt,

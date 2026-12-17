@@ -1,0 +1,84 @@
+# Agent Note: Agent clients and plugin boundaries
+
+Status: proposed
+
+English | [中文](2026-12-17-agent-plugin-client.zh.md)
+
+## Problem
+
+A GitHub review, a selection in Notes and a translation can all supply context for a turn. Each page decides what to share and how much UI to own. Coupling submission to a mounted chat forces even a single “Summarize selection” button to create a chat view. Direct IPC per page creates competing approval, cancellation and cleanup flows.
+
+## Proposal
+
+### Choose an integration
+
+Apply the [unified plugin model](2026-12-02-plugin-module-boundaries.md). All three integrations share the host session and turn runtime. Pages may omit Agent entirely.
+
+| What the page needs | What the page supplies | What the host handles |
+|---|---|---|
+| `AgentChatSlot`, for example a Notes sidebar | Stable `resourceId`, name, current context and optional existing session | Mount full chat, create a session on demand and notify the page through `onSessionCreated` |
+| `AgentConversation`, for example a PR drawer | Selected `sessionId`, context and optional toolbar | Render messages, input and streaming updates for that session |
+| `AgentClient`, for example a custom translation page | Pick an agent, create or look up a session, submit or cancel work | Validate requests and reuse approval, execution and cancellation flows |
+
+The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightPanelSlot` and plugins register content there to extend host UI. Notes and translation are illustrative consumers.
+
+### Separate client contracts from React bindings
+
+Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. Only renderer plugins receive `api.ui`. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
+
+Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
+
+Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope. The `useAgentClient` hook in `@cherrystudio/plugin-sdk/ui/agent` retains its original call shape.
+
+The target groups clients by owner under `packages/plugin-sdk/src/api/`. These paths describe source ownership. The package export map determines public imports.
+
+| Target directory | Operations and boundaries |
+|---|---|
+| `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references |
+| `api/workspace` | `workspace.list`, `workspace.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
+| `api/ui` | `pickDirectory`, `openSession` and `confirmSessionDeletion`. The host handles interaction, confirmation and cleanup. Plugins never delete directories themselves |
+| `ui/agent` | React bindings, conversation components and workbench extension points. A host adapter supplies the client |
+| `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
+
+Move shared values into `protocol` first and re-export the same client types through the old entry. Configure package exports, runtime checks and consumer tests for the new entry before migrating callers. Both entries must share one contract and runtime.
+
+### How a review runs
+
+1. GitHub selects the repository, PR and ref. Build the environment request through the [Git public contract](../feature/2026-12-03-git-github-plugins.md). Stop if the user cancels directory selection.
+2. The page calls `sessions.create`. The host routes progress by operation ID, handles cancellation and commits the session and environment under the [workspace environment contract](2026-12-03-plugin-derived-workspaces.md). The provisioner rolls back created resources on failure. Release listeners when the operation ends.
+3. The page can mount `AgentConversation` or call `turns.submit` directly. Copy the current selection or review into `AgentPageContext` at submission. Supply it again for another turn. Earlier content may remain in session history. The separate `agentContextProviderHook` supplies workspace context.
+4. The host runs the turn. Git uses `agentTurnBeforeHook` and `agentTurnAfterHook` to capture tree snapshots. Computing snapshots requires no prompt text. Evaluate purpose and permissions separately before sharing excerpts with observers. Custom changes panels reuse [host diff rendering](2026-12-15-host-diff-surface.md).
+5. Change `resourceId` on resource switches and discard late results for the old resource. Closing a page only cleans up page listeners. Cancelling an active turn requires `turns.cancel`. Deleting a session requires host confirmation.
+
+### Custom page example
+
+The example uses the type entry available in the implementation stack. The caller checks client availability and reads the selection on submission. The result reports submission success. It says nothing about whether the model has finished answering.
+
+```ts
+import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
+
+function reviewSelection(client: PluginApi['agent'], sessionId: string, id: string, content: string) {
+  return client.turns.submit(sessionId, 'Review this selection', [{ id, content }])
+}
+```
+
+### Enforce boundaries
+
+Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer and resource cleanup.
+
+## Alternatives considered
+
+Exposing only a drawer limits layout. Passing host services leaks private state and IPC. Starting a runtime per observer duplicates execution. Both host components already display streaming results. Defer public subscription, reconnect and cancellation semantics until a custom transcript needs them.
+
+## Acceptance criteria
+
+- AC1 — A client can submit a turn with page context without a mounted chat and the next turn does not inherit that context (verification: focused client tests, owner: Agent)
+- AC2 — The PR page uses shared session and workspace contracts and retains its own workflow (verification: plugin and renderer tests, owner: renderer)
+- AC3 — Forbidden imports and duplicate host contracts fail checks while plugin-owned extensions pass (verification: lint fixtures, owner: tooling)
+- AC4 — Managed repositories and worktrees retain their locations and custom changes panels reuse host diff rendering (verification: path and panel tests, owner: plugins)
+- AC5 — A second page reuses the client without page-specific host methods and a type fixture imports its contract without React (verification: package exports and consumer fixtures, owner: SDK)
+- AC6 — Sessions, workspaces and diff remain usable without GitHub, and other provisioners and diff sources can register without Git (verification: deactivation and replacement fixtures, owner: plugins)
+
+## Risks
+
+Switching resources can carry stale context into a new turn. User checkouts must survive Clear Data. A direct renderer client cannot authorize third-party processes.

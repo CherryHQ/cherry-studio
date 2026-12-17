@@ -1,0 +1,84 @@
+# Agent Note: 智能体客户端与插件边界
+
+Status: proposed
+
+[English](2026-12-17-agent-plugin-client.md) | 中文
+
+## Problem
+
+GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务的上下文。页面需要决定交给智能体什么内容，也需要决定保留多少自己的界面。若提交依赖已挂载的聊天组件，只有一个“总结选区”按钮的页面也得创建聊天视图。若每个页面自行调用 IPC，会话审批、取消和清理又会出现多套行为。
+
+## Proposal
+
+### 选择接入方式
+
+沿用[统一插件系统](2026-12-02-plugin-module-boundaries.md)的能力分类。以下三种方式共享宿主的会话与回合运行时。页面可以完全不接入智能体。
+
+| 页面需要什么 | 页面提供什么 | 宿主负责什么 |
+|---|---|---|
+| `AgentChatSlot`，例如笔记侧栏 | 稳定的 `resourceId`、名称、当前上下文，可选已有会话 | 挂载完整聊天，按需创建会话，通过 `onSessionCreated` 通知页面 |
+| `AgentConversation`，例如 PR 评审抽屉 | 已选定的 `sessionId`、上下文和可选工具栏 | 渲染该会话的消息、输入和流式更新 |
+| `AgentClient`，例如自绘翻译页 | 选择智能体，创建或查找会话，提交或取消任务 | 校验请求，复用既有审批、运行与取消流程 |
+
+`AgentChatSlot` 由页面挂载。`agentRightPanelSlot` 则由宿主挂载，插件向其中注册内容。前者消费宿主 UI，后者扩展宿主 UI。笔记和翻译仅为接入示例。
+
+### 拆分客户端契约和 React 接入
+
+可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。只有渲染进程插件获得 `api.ui`。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+
+服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
+
+渲染进程插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。`@cherrystudio/plugin-sdk/ui/agent` 中的 `useAgentClient` 保留旧调用形式。
+
+目标是在 `packages/plugin-sdk/src/api/` 中按所有者定义客户端。以下路径表示源码归属。对外导入路径以包导出表为准。
+
+| 目标目录 | 操作与边界 |
+|---|---|
+| `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用 |
+| `api/workspace` | `workspace.list`、`workspace.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
+| `api/ui` | `pickDirectory`、`openSession`、`confirmSessionDeletion`。宿主处理交互、确认和清理，插件不自行删除目录 |
+| `ui/agent` | React 绑定、会话组件与工作台扩展点。通过宿主适配器获取客户端 |
+| `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
+
+先将共享值归入 `protocol`，再让旧入口转出同一份客户端类型。为新入口配置包导出、运行环境检查和消费者测试后，迁移调用方。旧入口与新入口不能各自维护一份接口或启动不同的运行时。
+
+### 一次评审如何执行
+
+1. GitHub 选择仓库、PR 和引用。通过 [Git 公开契约](../feature/2026-12-03-git-github-plugins.md)构造环境请求。用户取消选目录时结束本次操作。
+2. 页面调用 `sessions.create`。宿主按操作标识分发进度，处理取消，并按[工作区环境协议](2026-12-03-plugin-derived-workspaces.md)提交会话和环境。失败时由供应器回滚已创建的资源。操作结束后释放监听。
+3. 页面可以挂载 `AgentConversation`，也可以直接调用 `turns.submit`。提交时复制当前选区或评审内容为 `AgentPageContext`。下一回合需要重新提供。此前的内容仍可能出现在会话历史中。`agentContextProviderHook` 单独负责工作区上下文。
+4. 宿主运行回合。Git 通过 `agentTurnBeforeHook` 和 `agentTurnAfterHook` 捕获树快照。快照计算无需提示词正文，向观察者提供摘要需要单独评估用途和权限。自定义变更面板复用 [Diff 渲染](2026-12-15-host-diff-surface.md)。
+5. 切换资源时更新 `resourceId`，丢弃旧操作的迟到结果。关闭页面只清理页面监听。取消运行中的回合需要调用 `turns.cancel`，删除会话需要经过宿主确认。
+
+### 自绘页面示例
+
+以下示例使用实现栈已有的类型入口。由调用者先检查客户端是否可用，并在用户提交时读取选区。返回值表示提交是否成功，不能用来判断模型是否已经完成回答。
+
+```ts
+import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
+
+function reviewSelection(client: PluginApi['agent'], sessionId: string, id: string, content: string) {
+  return client.turns.submit(sessionId, 'Review this selection', [{ id, content }])
+}
+```
+
+### 检查边界
+
+依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、是否正确释放资源，交给集成测试验证。
+
+## Alternatives considered
+
+只暴露抽屉会限制页面布局。直接传递宿主服务会泄露内部状态和 IPC。每个观察者各启一个运行时会重复执行任务。两种宿主组件已能显示流式结果。等自绘消息列表确实需要时再定义公开订阅、重连与取消语义。
+
+## Acceptance criteria
+
+- AC1 — 客户端无需挂载聊天即可随回合提交页面上下文，下一回合不会自动继承该上下文 (verification: 客户端定向测试, owner: Agent)
+- AC2 — PR 页面复用会话与工作区契约并保留自己的流程 (verification: 插件与渲染进程测试, owner: renderer)
+- AC3 — 禁止的导入和重复宿主契约无法通过检查，插件自有扩展可通过 (verification: lint 用例, owner: tooling)
+- AC4 — 托管仓库和工作树位置不变，自定义变更面板复用宿主差异渲染 (verification: 路径与面板测试, owner: plugins)
+- AC5 — 第二个页面可以复用客户端，客户端契约可在无 React 的类型测试中导入，无需为页面增加专用宿主方法 (verification: 包导出与消费者用例, owner: SDK)
+- AC6 — 停用 GitHub 后会话、工作区与 Diff 仍可用，停用 Git 后其他环境供应器与 Diff 数据源仍可注册 (verification: 停用与替代实现用例, owner: plugins)
+
+## Risks
+
+切换资源时可能把旧上下文带入新回合。清除数据必须保留用户检出目录。渲染进程内客户端无法授权第三方进程。

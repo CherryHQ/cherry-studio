@@ -3,8 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 
-import { prefixUserMessageTimestamps } from '../../../messages/messageRules'
-
 // ── Service mocks ────────────────────────────────────────────────────
 
 const getTopicMock = vi.fn()
@@ -35,6 +33,7 @@ vi.mock('@main/data/services/ModelService', () => ({
 
 const { TemporaryChatContextProvider } = await import('../TemporaryChatContextProvider')
 const { PersistenceListener } = await import('../../listeners/PersistenceListener')
+const { prefixUserMessageTimestamps } = await import('../../../messages/messageRules')
 
 // ── Helpers ──────────────────────────────────────────────────────────
 

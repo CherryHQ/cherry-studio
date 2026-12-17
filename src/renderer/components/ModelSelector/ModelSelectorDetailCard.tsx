@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { FloatingSurface, HoverCard, HoverCardContent, HoverCardTrigger, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { getModelDisplayTags, ModelTag, type ModelDisplayTag } from '@renderer/components/tags/Model'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { reasoningEffortLabel, SERVICE_TIER_LABEL_KEYS } from '@renderer/utils/reasoning'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
@@ -15,6 +16,7 @@ import type { Provider } from '@shared/data/types/provider'
 
 import type { ModelSelectorModelItem } from './types'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from './webSearchCapability'
 
 type HoverCardPortalContainer = ComponentPropsWithoutRef<typeof HoverCardContent>['portalContainer']
 type HoverCardSide = NonNullable<ComponentPropsWithoutRef<typeof HoverCardContent>['side']>
@@ -125,7 +127,7 @@ function formatImageGenerationModes(model: Model, t: TFunction): string | undefi
   return compactList(modes.map((mode) => t(IMAGE_MODE_LABEL_KEYS[mode] ?? mode)))
 }
 
-function DetailRow({ label, value }: { label: ReactNode; value?: ReactNode }) {
+function DetailRow({ label, value, wrap = false }: { label: ReactNode; value?: ReactNode; wrap?: boolean }) {
   if (value == null || value === '') {
     return null
   }
@@ -133,7 +135,7 @@ function DetailRow({ label, value }: { label: ReactNode; value?: ReactNode }) {
   return (
     <div className="grid grid-cols-[6.75rem_minmax(0,1fr)] gap-3 text-xs leading-5">
       <dt className="truncate text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-foreground">{value}</dd>
+      <dd className={cn('min-w-0 text-foreground', wrap ? 'whitespace-normal break-words' : 'truncate')}>{value}</dd>
     </div>
   )
 }
@@ -145,6 +147,8 @@ export function ModelSelectorDetailCardContent({
   tags,
   model,
   description,
+  webSearchState,
+  onNavigateToWebSearchSettings,
   layout = 'popover',
   reasoningSelection
 }: {
@@ -154,6 +158,8 @@ export function ModelSelectorDetailCardContent({
   tags: readonly ModelDisplayTag[]
   model?: Model
   description?: ReactNode
+  webSearchState?: WebSearchCapabilityState
+  onNavigateToWebSearchSettings?: () => void
   layout?: 'popover' | 'panel'
   reasoningSelection?: ModelSelectorDetailReasoningSelection
 }) {
@@ -189,6 +195,14 @@ export function ModelSelectorDetailCardContent({
     model && (model.contextWindow != null || model.maxInputTokens != null || model.maxOutputTokens != null)
   const hasCapabilityDetails = Boolean(reasoningEfforts || imageModes || serviceTiers || fastModeDetail)
   const hasDescription = description != null && description !== '' && typeof description !== 'boolean'
+  const webSearchValue =
+    webSearchState === 'native'
+      ? t('models.detail.web_search_native')
+      : webSearchState === 'external'
+        ? t('models.detail.web_search_external')
+        : webSearchState === 'unsupported'
+          ? t('models.detail.web_search_unsupported')
+          : undefined
 
   const metadataBody = (
     <>
@@ -217,6 +231,28 @@ export function ModelSelectorDetailCardContent({
         </div>
       ) : null}
 
+      {webSearchValue ? (
+        <div className="mt-3 space-y-1 border-t border-border pt-3">
+          <dl className="space-y-1.5">
+            <DetailRow label={t('models.detail.web_search')} value={webSearchValue} />
+          </dl>
+          {webSearchState === 'external' ? (
+            <div className="space-y-1">
+              <p className="text-muted-foreground text-xs">{t('models.detail.web_search_external_hint')}</p>
+              <button
+                type="button"
+                className="text-primary text-xs hover:underline"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onNavigateToWebSearchSettings?.()
+                }}>
+                {t('models.detail.web_search_open_settings')}
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {model && hasTokenDetails ? (
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
           <DetailRow label={t('models.detail.context_window')} value={formatNumber(model.contextWindow)} />
@@ -229,7 +265,7 @@ export function ModelSelectorDetailCardContent({
         <dl className="mt-3 space-y-1.5 border-t border-border pt-3">
           <DetailRow label={t('assistants.settings.reasoning_effort.label')} value={reasoningEfforts} />
           <DetailRow label={t('models.detail.image_modes')} value={imageModes} />
-          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} />
+          <DetailRow label={t('agent.speed.service_tier.label')} value={serviceTiers} wrap />
           <DetailRow label={t('agent.speed.label')} value={fastModeDetail} />
         </dl>
       ) : null}
@@ -350,6 +386,9 @@ interface SidePanelPlacement {
   width: number
   top: number
   insetLeft?: number
+  insetVerticalSide?: 'below' | 'above'
+  insetBottom?: number
+  maxHeight?: number
 }
 
 function getSidePanelPlacement(
@@ -371,6 +410,7 @@ function getSidePanelPlacement(
   const rightSpace = viewport.width - anchorRect.right - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
   const leftSpace = anchorRect.left - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
 
+  const targetRect = targetElement?.getBoundingClientRect()
   let mode: SidePanelPlacement['mode'] = 'outside'
   let side: HorizontalHoverCardSide
   let width: number
@@ -397,14 +437,43 @@ function getSidePanelPlacement(
         DETAIL_CARD_COLLISION_PADDING,
         viewport.width - DETAIL_CARD_COLLISION_PADDING - width
       )
-      const targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      // Center over the list so adjacent rows keep their leading and trailing actions.
+      let targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      if (targetRect && targetRect.height > 0) {
+        const centeredLeft = targetRect.left + (targetRect.width - width) / 2
+        targetViewportLeft = Math.min(maxViewportLeft, Math.max(DETAIL_CARD_COLLISION_PADDING, centeredLeft))
+      }
       insetLeft = Math.round(targetViewportLeft - anchorRect.left)
     } else {
       width = maxSpace
     }
   }
 
-  const desiredTop = targetElement ? targetElement.getBoundingClientRect().top - anchorRect.top : 0
+  if (mode === 'inset' && targetRect && targetRect.height > 0) {
+    // Round away from the row so the inset card never intercepts clicks on its favorite star.
+    const belowTop = Math.ceil(targetRect.bottom - anchorRect.top)
+    const aboveBottom = Math.ceil(anchorRect.height - (targetRect.top - anchorRect.top))
+    const bodyTop = targetElement?.closest('[data-selector-shell-body]')?.getBoundingClientRect().top
+    const viewportMinTop = Math.max(DETAIL_CARD_COLLISION_PADDING, bodyTop ?? 0) - anchorRect.top
+    const viewportMaxBottom = viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top
+    const spaceBelow = Math.max(0, Math.floor(viewportMaxBottom - belowTop))
+    const spaceAbove = Math.max(0, Math.floor(anchorRect.height - aboveBottom - viewportMinTop))
+
+    const inset = { visible: true, mode, side, width, insetLeft } as const
+    if (spaceBelow >= spaceAbove) {
+      return { ...inset, top: belowTop, insetVerticalSide: 'below', maxHeight: spaceBelow }
+    }
+    return {
+      ...inset,
+      top: 0,
+      insetLeft,
+      insetVerticalSide: 'above',
+      insetBottom: aboveBottom,
+      maxHeight: spaceAbove
+    }
+  }
+
+  const desiredTop = targetRect ? targetRect.top - anchorRect.top : 0
   const minTop = Math.max(0, DETAIL_CARD_COLLISION_PADDING - anchorRect.top)
   const bottomLimit = Math.min(anchorRect.height, viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top)
   const effectiveCardHeight = cardHeight > 0 ? Math.min(cardHeight, Math.max(0, bottomLimit - minTop)) : 0
@@ -471,7 +540,10 @@ export function ModelSelectorDetailSidePanel({
         prev.side === next.side &&
         prev.width === next.width &&
         prev.top === next.top &&
-        prev.insetLeft === next.insetLeft
+        prev.insetLeft === next.insetLeft &&
+        prev.insetVerticalSide === next.insetVerticalSide &&
+        prev.insetBottom === next.insetBottom &&
+        prev.maxHeight === next.maxHeight
           ? prev
           : next
       )
@@ -510,6 +582,8 @@ export function ModelSelectorDetailSidePanel({
   if (!open || !placement.visible) {
     return null
   }
+
+  const isTargetedInset = placement.mode === 'inset' && placement.insetVerticalSide !== undefined
 
   return (
     <div
@@ -553,14 +627,30 @@ export function ModelSelectorDetailSidePanel({
           }
         }}
         onClick={(event) => event.stopPropagation()}
-        className={cn(
-          'pointer-events-auto max-h-full will-change-transform',
-          animateTop
-            ? 'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
-            : 'transition-none'
-        )}
-        style={{ transform: `translateY(${placement.top}px)` }}>
-        <FloatingSurface className="max-h-full overflow-hidden animate-in fade-in-0 zoom-in-95 duration-150">
+        className={
+          isTargetedInset
+            ? 'pointer-events-auto absolute inset-x-0 flex flex-col'
+            : cn(
+                'pointer-events-auto max-h-full will-change-transform',
+                animateTop
+                  ? 'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none'
+                  : 'transition-none'
+              )
+        }
+        style={
+          isTargetedInset
+            ? {
+                top: placement.insetVerticalSide === 'below' ? placement.top : undefined,
+                bottom: placement.insetBottom,
+                maxHeight: placement.maxHeight
+              }
+            : { transform: `translateY(${placement.top}px)` }
+        }>
+        <FloatingSurface
+          className={cn(
+            isTargetedInset ? 'flex min-h-0 flex-col' : 'max-h-full',
+            'overflow-hidden animate-in fade-in-0 zoom-in-95 duration-150'
+          )}>
           {children}
         </FloatingSurface>
       </div>
@@ -574,6 +664,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer,
   description,
   tags,
+  onNavigateToWebSearchSettings,
   disabled = false,
   children
 }: {
@@ -582,12 +673,18 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer?: HoverCardPortalContainer | null
   description?: ReactNode
   tags?: readonly ModelDisplayTag[]
+  onNavigateToWebSearchSettings?: () => void
   disabled?: boolean
   children: ReactNode
 }) {
   const resolvedTags = useMemo(
     () => tags ?? getModelDisplayTags(item.model, undefined, provider),
     [item.model, provider, tags]
+  )
+  const webSearchState = useMemo(() => resolveWebSearchCapabilityState(item.model, provider), [item.model, provider])
+  const handleNavigateToWebSearchSettings = useMemo(
+    () => onNavigateToWebSearchSettings ?? (() => openSettingsTab('/settings/websearch')),
+    [onNavigateToWebSearchSettings]
   )
   return (
     <ModelSelectorHoverCard
@@ -601,6 +698,8 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
           tags={resolvedTags}
           model={item.model}
           description={description}
+          webSearchState={webSearchState}
+          onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
         />
       }>
       {children}

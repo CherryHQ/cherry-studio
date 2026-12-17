@@ -88,6 +88,7 @@ describe('AssistantAvatarPicker persistence', () => {
   it('changes the emoji through its own IPC intent', async () => {
     render(<AssistantAvatarPicker {...props} />)
     const user = await openPicker()
+    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
     await user.click(screen.getByRole('button', { name: 'Graduation cap' }))
     expect(ipcApi.request).toHaveBeenCalledWith('assistant.set_avatar', {
       assistantId: 'assistant-1',

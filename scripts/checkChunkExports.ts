@@ -11,28 +11,35 @@ export function chunkExportGuardPlugin(): Plugin {
   const REQUIRE_RE = /^const ([A-Za-z0-9_$]+) = require\("\.\/([^"]+)"\);$/gm
   const MEMBER_RE = /([A-Za-z0-9_$]+)\.([A-Za-z0-9_$]+)/g
   const EXPORT_RE = /(?:exports\.([A-Za-z0-9_$]+)\s*=|Object\.defineProperty\(exports,\s*"([^"]+)")/g
+  const exportsOf = new Map<string, Set<string>>()
+  const reads: { fileName: string; dep: string; member: string }[] = []
 
   return {
     name: 'cherry-chunk-export-guard',
-    generateBundle(_options, bundle) {
-      const exportsOf = new Map<string, Set<string>>()
-      for (const [fileName, output] of Object.entries(bundle)) {
-        if (output.type !== 'chunk') continue
-        const names = new Set<string>()
-        for (const [, assigned, defined] of output.code.matchAll(EXPORT_RE)) names.add(assigned ?? defined)
-        exportsOf.set(fileName, names)
-      }
+    renderStart() {
+      exportsOf.clear()
+      reads.length = 0
+    },
+    // Read both sides before Oxc renames and combines require declarations.
+    // Chunk names and their require paths still use matching hash placeholders here.
+    renderChunk(code, { fileName }) {
+      const names = new Set<string>()
+      for (const [, assigned, defined] of code.matchAll(EXPORT_RE)) names.add(assigned ?? defined)
+      exportsOf.set(fileName, names)
 
+      const deps = new Map<string, string>()
+      for (const [, local, dep] of code.matchAll(REQUIRE_RE)) deps.set(local, dep)
+      if (!deps.size) return
+      for (const [, local, member] of code.matchAll(MEMBER_RE)) {
+        const dep = deps.get(local)
+        if (dep) reads.push({ fileName, dep, member })
+      }
+    },
+    generateBundle() {
       const broken = new Set<string>()
-      for (const [fileName, output] of Object.entries(bundle)) {
-        if (output.type !== 'chunk') continue
-        const deps = new Map<string, string>()
-        for (const [, local, dep] of output.code.matchAll(REQUIRE_RE)) deps.set(local, dep)
-        for (const [, local, member] of output.code.matchAll(MEMBER_RE)) {
-          const dep = deps.get(local)
-          if (dep && !exportsOf.get(dep)?.has(member)) {
-            broken.add(`${fileName} reads "${member}" from ${dep}, which does not export it`)
-          }
+      for (const { fileName, dep, member } of reads) {
+        if (!exportsOf.get(dep)?.has(member)) {
+          broken.add(`${fileName} reads "${member}" from ${dep}, which does not export it`)
         }
       }
 

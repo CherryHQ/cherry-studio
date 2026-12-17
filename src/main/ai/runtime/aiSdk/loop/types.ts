@@ -16,6 +16,7 @@ import type { StringKeys } from '@cherrystudio/ai-core/provider'
 import type { EndpointType } from '@shared/data/types/model'
 
 import type { MediaCapabilities } from '../../../messages/messageCapabilities'
+import type { OutboundMediaBudget } from '../../../messages/outboundMediaBudget'
 import type { AppProviderSettingsMap, CallOverrides, ContextOwner } from '../../../types'
 import type { WrapLanguageModel } from '../retry/createRetryableWrap'
 
@@ -129,4 +130,6 @@ export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   toolResultMediaCapabilities?: MediaCapabilities
   /** Prefix user messages with their creation time in the model input. */
   messageTimestamps?: boolean
+  /** Optional outbound body limit + media budget applied when hydrating persisted tool media. */
+  mediaBudget?: { bodyLimit: number; budget: OutboundMediaBudget }
 }

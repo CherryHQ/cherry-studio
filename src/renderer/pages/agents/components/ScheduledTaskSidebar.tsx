@@ -1,5 +1,5 @@
 import { ChevronDown, CirclePlay, MoreHorizontal, Pause, PencilLine, Play, Trash2 } from 'lucide-react'
-import { lazy, Suspense, useId, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -38,18 +38,22 @@ export interface ScheduledTaskGroupProps {
   agents: ReadonlyMap<string, string>
   onSelect: (taskId: string) => void
   onDeleted?: (taskId: string) => void | Promise<void>
+  /** The status slot at the end of each task row. */
+  renderIndicator?: (task: ScheduledTaskListItem) => ReactNode
 }
 
 function TaskRow({
   task,
   selected,
   agentName,
+  indicator,
   onSelect,
   onDeleted
 }: {
   task: ScheduledTaskListItem
   selected: boolean
   agentName?: string
+  indicator?: ReactNode
   onSelect: () => void
   onDeleted?: () => void | Promise<void>
 }) {
@@ -110,6 +114,7 @@ function TaskRow({
           )}
         </span>
       </Button>
+      {indicator}
       <DropdownMenu>
         <Tooltip title={t('common.more')}>
           <DropdownMenuTrigger asChild>
@@ -196,7 +201,8 @@ export function ScheduledTaskGroup({
   selectedTaskId,
   agents,
   onSelect,
-  onDeleted
+  onDeleted,
+  renderIndicator
 }: ScheduledTaskGroupProps) {
   const { t } = useTranslation()
   const statusLabel = {
@@ -245,6 +251,7 @@ export function ScheduledTaskGroup({
                 task={task}
                 selected={task.id === selectedTaskId}
                 agentName={agents.get(task.agentId)}
+                indicator={renderIndicator?.(task)}
                 onSelect={() => onSelect(task.id)}
                 onDeleted={() => onDeleted?.(task.id)}
               />

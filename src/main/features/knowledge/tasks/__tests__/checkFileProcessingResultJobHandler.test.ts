@@ -101,6 +101,23 @@ describe('check-file-processing-result job handler', () => {
     expect(ctx.reportProgress).not.toHaveBeenCalledWith(100, { stage: 'done' })
   })
 
+  it('persists the missing OCR code when the model disappears after scheduling', async () => {
+    const handler = createCheckFileProcessingResultJobHandler(knowledgeLockManager as never, ingestionService)
+    knowledgeItemGetByIdMock.mockReturnValue(createFileItem())
+    getFileProcessingTaskMock.mockResolvedValue({
+      ...createTask({ status: 'failed', error: 'Local OCR model is not downloaded.' }),
+      processorId: 'local-document',
+      errorCode: 'local_ocr_model_not_downloaded'
+    })
+
+    await handler.execute(createCtx(createCheckPayload()))
+
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith(FILE_ITEM_ID, 'failed', {
+      error: 'local_ocr_model_not_downloaded'
+    })
+    expect(ingestionService.scheduleIndexing).not.toHaveBeenCalled()
+  })
+
   it('marks an over-limit PDF failed with manual split guidance and does not index it', async () => {
     const handler = createCheckFileProcessingResultJobHandler(knowledgeLockManager as never, ingestionService)
     knowledgeItemGetByIdMock.mockReturnValue(createFileItem())
