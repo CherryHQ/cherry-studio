@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-cloud-generation-conflicts.md
+2026-12-14-cloud-generation-conflicts.md: b57256bf879a2d21c30f3910f0ae6e94ce40aba8
+2026-12-14-cloud-generation-conflicts.zh.md: 1e4d0bcdf5ebc307b37986d14785d6bf53117801

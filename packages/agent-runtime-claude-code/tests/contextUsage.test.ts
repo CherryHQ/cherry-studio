@@ -112,6 +112,8 @@ it.each(['unmapped-model', 'gateway-model[1m]'])(
         delta: { stop_reason: null, stop_sequence: null, container: null, stop_details: null },
         usage: {
           output_tokens: 2,
+          output_tokens_details: null,
+          fallback_credit: null,
           input_tokens: null,
           cache_creation_input_tokens: null,
           cache_read_input_tokens: null,

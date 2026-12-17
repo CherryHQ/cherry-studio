@@ -412,4 +412,109 @@ describe('message tool-output projection', () => {
       DEFER_TOOL_OUTPUT_BYTES
     )
   })
+
+  it('strips redundant canonicalTool.output from callProviderMetadata and resultProviderMetadata when projecting tool results', () => {
+    const oversizedText = 'x'.repeat(64 * 1024)
+    const canonicalWithOutput = {
+      kind: 'read',
+      filePath: '/repo/large.txt',
+      output: oversizedText
+    }
+    const storedPart = {
+      type: 'dynamic-tool',
+      state: 'output-available',
+      toolName: 'Read',
+      toolCallId: TOOL_CALL_ID,
+      input: { file_path: '/repo/large.txt' },
+      output: oversizedText,
+      callProviderMetadata: { cherry: { canonicalTool: canonicalWithOutput } },
+      resultProviderMetadata: { cherry: { canonicalTool: canonicalWithOutput } }
+    } as unknown as CherryMessagePart
+
+    const projected = projectMessagePartForRenderer(storedPart, TOPIC_ID, MESSAGE_ID) as unknown as {
+      output: unknown
+      callProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+      resultProviderMetadata?: { cherry?: { canonicalTool?: Record<string, unknown> } }
+    }
+
+    expect(isDeferredToolOutput(projected.output)).toBe(true)
+    expect(projected.callProviderMetadata?.cherry?.canonicalTool).toEqual({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(projected.resultProviderMetadata?.cherry?.canonicalTool).toEqual({
+      kind: 'read',
+      filePath: '/repo/large.txt'
+    })
+    expect(JSON.stringify(projected).length).toBeLessThan(2048)
+  })
+})
+
+describe('deferred plan outcomes', () => {
+  const longText = 'x'.repeat(33 * 1024)
+  const base = {
+    type: 'dynamic-tool',
+    toolCallId: TOOL_CALL_ID,
+    state: 'output-available',
+    input: { todos: [{ content: 'Step', status: 'pending' }] }
+  } as const
+  it.each([
+    { toolName: 'TodoWrite', output: { isError: true, content: [{ type: 'text', text: longText }] } },
+    { toolName: 'todo_write', output: { isError: true, content: longText } },
+    {
+      toolName: 'TaskUpdate',
+      input: { taskId: '1', status: 'completed' },
+      output: { success: false, error: longText }
+    },
+    { toolName: 'TaskGet', input: { taskId: '1' }, output: { content: { isError: true, error: longText } } },
+    { toolName: 'TaskList', output: { isError: true }, resultProviderMetadata: { provider: { text: longText } } }
+  ])('retains $toolName failure metadata for history and live updates', (fields) => {
+    const part = { ...base, ...fields }
+    const history = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID)
+    const live = projectAgentNonTextPart(TOPIC_ID, {
+      type: 'part-put',
+      archiveMessageId: MESSAGE_ID,
+      partId: 'part',
+      part
+    }).patch.part
+    for (const projected of [history, live]) {
+      expect(projected).toMatchObject({
+        output: { $deferredToolResult: { toolCallId: TOOL_CALL_ID } },
+        callProviderMetadata: { cherry: { canonicalTool: { status: 'failed' } } }
+      })
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.output')
+      expect(JSON.stringify(projected)).not.toContain(longText)
+    }
+  })
+  it('retains builtin todo_write failure metadata without transport metadata', () => {
+    const projected = projectMessagePartForRenderer(
+      { ...base, type: 'tool-todo_write', output: { isError: true, content: longText } },
+      TOPIC_ID,
+      MESSAGE_ID
+    )
+    expect(projected).toHaveProperty('output.$deferredToolResult')
+    expect(projected).toHaveProperty('callProviderMetadata.cherry.canonicalTool', {
+      kind: 'todo_write',
+      rawName: 'todo_write',
+      todos: [],
+      status: 'failed'
+    })
+  })
+  it.each([
+    { toolName: 'TodoWrite', preliminary: false },
+    { toolName: 'TodoWrite', preliminary: true },
+    { toolName: 'todo_write', preliminary: false },
+    { toolName: 'todo_write', preliminary: true }
+  ])(
+    'does not stamp $toolName success or preliminary results (preliminary $preliminary)',
+    ({ toolName, preliminary }) => {
+      const projected = projectMessagePartForRenderer(
+        { ...base, toolName, preliminary, output: { isError: preliminary, content: longText } },
+        TOPIC_ID,
+        MESSAGE_ID
+      )
+      expect(projected).toHaveProperty('output.$deferredToolResult')
+      expect(projected).not.toHaveProperty('callProviderMetadata.cherry.canonicalTool.status', 'failed')
+    }
+  )
 })

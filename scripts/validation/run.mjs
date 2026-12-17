@@ -1,7 +1,8 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
@@ -76,7 +77,7 @@ const tasks = plan.tasks.filter(
 )
 const projects =
   values.group === 'platform' && plan.platform
-    ? ['main', 'shared', 'system-speech', 'sandbox']
+    ? ['main', 'shared', 'system-speech']
     : plan.projects.filter((project) => {
         if (!values.group || values.group === 'tests') return true
         if (values.group === 'main') return ['main', 'preload'].includes(project)
@@ -102,32 +103,69 @@ if (tasks.some((task) => task.startsWith('types-')) || projects.length) {
 }
 for (const task of tasks) run(checkTasks[task].args)
 if (projects.length) {
-  const files =
-    values.group === 'platform'
-      ? execFileSync(
-          'git',
-          ['ls-files', '-z', '--', 'src/main', 'src/shared', 'native/system-speech', 'packages/sandbox/tests'],
-          {
-            cwd: root,
-            encoding: 'utf8'
-          }
-        )
-          .split('\0')
-          .filter((file) => {
-            if (!/\.(test|spec)\.tsx?$/.test(file) || file.startsWith('packages/sandbox/tests/acceptance/'))
-              return false
-            if (file.startsWith('packages/sandbox/tests/'))
-              return process.platform !== 'win32' || file.startsWith('packages/sandbox/tests/contracts/')
-            return readFileSync(join(root, file), 'utf8').includes('process.platform')
-          })
-      : []
-  if (values.group === 'platform' && !files.length) throw new Error('No platform-gated tests found')
-  run([
+  const vitest = [
     'exec',
     'vitest',
     'run',
     ...projects.flatMap((project) => ['--project', project]),
-    ...files,
     ...(values.shard ? [`--shard=${values.shard}`] : [])
-  ])
+  ]
+  if (values.group !== 'platform') run(vitest)
+  else {
+    const platform = { win32: 'windows', darwin: 'macos' }[process.platform]
+    if (!platform) throw new Error('Native validation requires a Windows or macOS host')
+    const files = execFileSync(
+      'git',
+      [
+        'ls-files',
+        '-z',
+        '--cached',
+        '--others',
+        '--exclude-standard',
+        '--',
+        'src/main',
+        'src/shared',
+        'native/system-speech'
+      ],
+      { cwd: root, encoding: 'utf8' }
+    )
+      .split('\0')
+      .filter((file) => /\.native\.(test|spec)\.tsx?$/.test(file) && existsSync(join(root, file)))
+    if (!files.length) throw new Error('No native test files found')
+    const reportDirectory = mkdtempSync(join(tmpdir(), 'cherry-native-platform-'))
+    const report = join(reportDirectory, 'vitest.json')
+    try {
+      run([
+        ...vitest,
+        ...files,
+        `--tags-filter=native/${platform}`,
+        '--reporter=verbose',
+        '--reporter=json',
+        `--outputFile=${report}`
+      ])
+      const { testResults } = JSON.parse(readFileSync(report, 'utf8'))
+      const required = ['workspaceStorage.native.test.ts']
+      if (platform === 'windows') required.push('piPowerShell.native.test.ts', 'browserCookieKey.native.test.ts')
+      for (const file of required) {
+        if (
+          !testResults.some(
+            (suite) => basename(suite.name) === file && suite.assertionResults.some((test) => test.status === 'passed')
+          )
+        )
+          throw new Error(`No tagged native test passed in ${file}`)
+      }
+    } finally {
+      rmSync(reportDirectory, { recursive: true, force: true })
+    }
+    run(['--filter', '@cherrystudio/system-speech', 'build:native'])
+    run(['--filter', '@cherrystudio/system-speech', `smoke:${platform}`])
+    run([
+      'exec',
+      'vitest',
+      'run',
+      '--project',
+      'sandbox',
+      ...(platform === 'windows' ? ['packages/sandbox/tests/contracts/'] : [])
+    ])
+  }
 }

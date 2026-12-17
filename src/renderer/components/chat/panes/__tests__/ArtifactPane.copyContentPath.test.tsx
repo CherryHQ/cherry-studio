@@ -3,11 +3,7 @@ import React, { type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CommandModule from '@renderer/components/command'
-import {
-  type CommandContextMenuExtraItem,
-  CommandContextKeyProvider,
-  CommandProvider
-} from '@renderer/components/command'
+import { type MenuAction, CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import type * as OpenTargetModule from '@renderer/components/OpenTarget'
 import i18n from '@renderer/i18n/resolver'
 
@@ -38,20 +34,20 @@ vi.mock('@renderer/components/command', async (importOriginal) => ({
   ...(await importOriginal<typeof CommandModule>()),
   CommandContextMenu: ({
     children,
-    extraItems,
-    pendingExtraItems = extraItems
+    contributions,
+    pendingContributions = contributions
   }: {
     children: ReactNode
-    extraItems?: readonly CommandContextMenuExtraItem[]
-    pendingExtraItems?: readonly CommandContextMenuExtraItem[]
+    contributions?: readonly MenuAction[]
+    pendingContributions?: readonly MenuAction[]
   }) => (
     <>
       {children}
-      {(pendingExtraItems ?? [])
+      {(pendingContributions ?? [])
         .flatMap((item) => (item.type === 'submenu' ? item.children : [item]))
         .map((item) =>
-          item.type === 'item' ? (
-            <button key={item.id} type="button" role="menuitem" onClick={() => item.onSelect()}>
+          item.type === 'command' ? (
+            <button key={item.id} type="button" role="menuitem" onClick={() => item.run()}>
               {item.label}
             </button>
           ) : null
@@ -70,7 +66,7 @@ vi.mock('@renderer/hooks/useExternalOpenTargets', () => ({
 }))
 
 type Meta = { kind: 'file'; type: 'text'; size: number; createdAt: number; modifiedAt: number; mime: string }
-type Envelope = { ok: true; data: Meta | null }
+type Envelope = { ok: true; data: Meta | string | null }
 
 function textFile(size: number): Meta {
   return { kind: 'file', type: 'text', size, createdAt: 1, modifiedAt: 1, mime: 'text/plain' }
@@ -92,9 +88,12 @@ function defer<T>() {
   return { promise, resolve }
 }
 
-function installMetadata(files: Map<string, Meta>) {
+function installMetadata(files: Map<string, Meta>, readText?: (path: string) => Promise<string>) {
   const pending: Array<{ path: string; resolve: (value: Envelope) => void; promise: Promise<Envelope> }> = []
   requestMock().mockImplementation((route, input) => {
+    if (route === 'file.read_text' && readText) {
+      return readText(input?.path ?? '').then((data) => ({ ok: true, data }))
+    }
     if (route !== 'file.get_metadata') return Promise.resolve({ ok: true, data: null })
     const gate = defer<Envelope>()
     pending.push({ path: input?.path ?? '', resolve: gate.resolve, promise: gate.promise })
@@ -222,16 +221,11 @@ describe('ArtifactPane Copy Content uses the selected file', () => {
   ])('$name copies the small selected file when its sibling is missing', async (scenario) => {
     const selectedContent = `selected-body:${scenario.selected}`
     const siblingContent = `sibling-body:${scenario.sibling}`
-    const api = window.api as typeof window.api & { fs?: { readText?: (path: string) => Promise<string> } }
-    api.fs = {
-      ...api.fs,
-      readText: async (path: string) => {
-        if (path === scenario.selected) return selectedContent
-        if (path === scenario.sibling) return siblingContent
-        throw new Error(`unexpected read ${path}`)
-      }
-    }
-    const metadata = installMetadata(new Map([[scenario.selected, textFile(8)]]))
+    const metadata = installMetadata(new Map([[scenario.selected, textFile(8)]]), async (path) => {
+      if (path === scenario.selected) return selectedContent
+      if (path === scenario.sibling) return siblingContent
+      throw new Error(`unexpected read ${path}`)
+    })
     renderPreview(scenario.workspacePath, scenario.filePath)
     await waitFor(() => expect(metadata.pending.length).toBeGreaterThan(0))
     await metadata.settle()

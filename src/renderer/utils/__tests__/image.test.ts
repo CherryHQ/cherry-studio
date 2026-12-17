@@ -63,6 +63,20 @@ const readBlobBytes = (blob: Blob) =>
     reader.readAsArrayBuffer(blob)
   })
 
+// jsdom never decodes images, so the settle wait would ride its timeout cap;
+// settle each swapped-in src on the next macrotask the way a browser decode would.
+const armJsdomImageSettle = (root: HTMLElement) => {
+  for (const img of root.querySelectorAll('img')) {
+    const observer = new MutationObserver(() => {
+      if ((img.getAttribute('src') ?? '').startsWith('data:')) {
+        observer.disconnect()
+        setTimeout(() => img.dispatchEvent(new Event('load')), 0)
+      }
+    })
+    observer.observe(img, { attributes: true, attributeFilter: ['src'] })
+  }
+}
+
 describe('utils/image', () => {
   describe('transformImageToPng', () => {
     const sourcePixels = [
@@ -364,6 +378,7 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
       Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
+      armJsdomImageSettle(div)
 
       await expect(captureScrollable(ref)).resolves.toBe(finalCanvas)
 
@@ -392,6 +407,7 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
       Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
+      armJsdomImageSettle(div)
 
       await captureScrollable(ref)
 
@@ -445,6 +461,7 @@ describe('utils/image', () => {
       Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
       Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
       const ref = { current: div } as React.RefObject<HTMLDivElement>
+      armJsdomImageSettle(div)
 
       await expect(captureScrollable(ref)).rejects.toThrow('capture failed')
 
@@ -569,21 +586,11 @@ describe('utils/image', () => {
       return div
     }
 
-    // jsdom never decodes images, so the settle wait would ride its timeout cap;
-    // settle each swapped-in src on the next macrotask the way a browser decode would.
-    const armJsdomImageSettle = (root: HTMLElement) => {
-      for (const img of root.querySelectorAll('img')) {
-        const observer = new MutationObserver(() => {
-          if ((img.getAttribute('src') ?? '').startsWith('data:')) {
-            observer.disconnect()
-            setTimeout(() => img.dispatchEvent(new Event('load')), 0)
-          }
-        })
-        observer.observe(img, { attributes: true, attributeFilter: ['src'] })
-      }
-    }
-
     const captureWithRasterSpy = async (root: HTMLDivElement) => {
+      // These fixtures start with loaded sources. The swapped data URLs still emit load events.
+      for (const img of root.querySelectorAll('img')) {
+        Object.defineProperty(img, 'complete', { value: true, configurable: true })
+      }
       armJsdomImageSettle(root)
       let srcAtRaster: string | undefined
       vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
@@ -637,6 +644,7 @@ describe('utils/image', () => {
       Array.from({ length: 3 }).forEach(() => {
         const img = document.createElement('img')
         img.setAttribute('src', 'https://icon.horse/icon/same.example')
+        Object.defineProperty(img, 'complete', { value: true, configurable: true })
         root.appendChild(img)
       })
       armJsdomImageSettle(root)
@@ -901,7 +909,6 @@ describe('utils/image', () => {
       visible.setAttribute('src', 'https://icon.horse/icon/visible.example')
       root.appendChild(hiddenWrapper)
       root.appendChild(visible)
-      armJsdomImageSettle(root)
 
       await captureWithRasterSpy(root)
 

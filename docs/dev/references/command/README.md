@@ -11,6 +11,7 @@ sources:
   - src/main/services/nativePopupMenu.ts
   - src/renderer/components/command
   - src/renderer/hooks/command
+  - src/renderer/services/command
   - src/renderer/utils/command.ts
 ---
 
@@ -44,12 +45,17 @@ command definition ──┬── optional keybinding ──▶ main or rendere
 - A renderer surface registers behavior with `useCommandHandler` in its nearest
   `CommandFocusScope`. Main-process handlers live in `CommandService` and delegate
   to the service that owns the behavior.
-- `MENU_CONTRIBUTIONS` is a separate static declaration keyed by `CommandId`.
-  Renderer menus can also carry surface-local custom items that do not become
-  commands.
+- `MenuRegistryService` groups and orders built-in, view and plugin entries
+  together. The window host validates a plugin's commands, menus and shortcuts
+  before publishing one [index](../../../../src/renderer/services/command/contributions.ts).
+  During setup, even individual `ctx.commands.register()` calls publish together.
+  Only the window’s UiPluginRegistry can replace the index. Readers cannot register entries separately. A command named
+  `plugin.<pluginId>.<id>` can activate its handler on first dispatch.
+  A replacement timeout permits fallback only before dispatch. Once the
+  handler starts, running the built-in could duplicate a side effect.
 
 The registry is the source of truth for command metadata, but shortcut persistence
-also has a generated Preference entry. Every command with a keybinding therefore
+also has a generated Preference entry. Every built-in command with a keybinding therefore
 has two intentionally different declarations:
 
 | Concern | Owner |
@@ -73,7 +79,6 @@ single `command/` feature directory.
 | `src/shared/types/shortcut.ts` | Shared shortcut preference/result types |
 | `src/shared/utils/command/definitions.ts` | Command definitions and derived registries |
 | `src/shared/utils/command/keybindings.ts` | Effective binding resolution, matching, accelerators, and conflict detection |
-| `src/shared/utils/command/menus.ts` | Static menu contributions and pure menu resolution |
 | `src/shared/utils/command/contextExpr.ts` | Context-expression parsing/evaluation and `ContextKeyService` |
 | `src/shared/utils/shortcut.ts` | Shortcut token normalization, event conversion, and display formatting |
 
@@ -94,7 +99,8 @@ These modules are pure shared code: they import neither Electron nor React.
 | Path | Responsibility |
 | --- | --- |
 | `src/renderer/components/command/` | Providers, command-aware controls, context menus, and popup menus |
-| `src/renderer/hooks/command/` | Focus scope registry, handler registration, context keys, resolved command/menu state, and shortcut settings data |
+| `src/renderer/hooks/command/` | Focus scope registry, handler registration, context keys, resolved command state, and shortcut settings data |
+| `src/renderer/services/command/` | Per-window command, keybinding and menu registration, context key subscriptions and overlays |
 | `src/renderer/utils/command.ts` | Pure renderer display-state and shortcut-label helpers |
 | `packages/ui/src/components/primitives/keyboard-layer.tsx` | Generic UI interaction-layer lifecycle adapted to renderer command boundaries |
 
@@ -119,7 +125,7 @@ Preference-backed feature flags in main, and the event scope's local, inherited
 and window-root values in the renderer. `CommandFocusScope` is a renderer focus
 boundary, distinct from the process-level `CommandScope`.
 
-Each keybinding resolves its `shortcut.<commandId>` Preference and can fall back
+Each built-in keybinding resolves its `shortcut.<commandId>` Preference and can fall back
 to its declared default. Platform-specific defaults and `additionalBindings` come
 from the command definition. Settings lists configured bindings and treats rules
 with `editable: false` as fixed. A keyboard-only `when` condition does not hide a
@@ -132,6 +138,12 @@ command enablement and user shortcut enable switches still apply.
 
 `keydown` → event path's nearest registered focus scope → scoped context and
 shortcut normalization → matching command and scoped handler → that same handler.
+
+The renderer matches built-in and plugin bindings in registration order.
+A built-in binding takes priority when its effective shortcut matches and the
+scope has an enabled handler. A disabled or remapped binding leaves the key
+available to later candidates. If the selected handler rejects the event, the
+renderer leaves it untouched.
 
 Sibling scopes never compete by registration order. A scope that owns a command
 but has no enabled handler blocks fallback to an ancestor registration for that
@@ -165,8 +177,8 @@ surface integration and retained-tab activation.
 
 ### Menus
 
-- The macOS app menu resolves its command-backed entries from `app.menu`, then
-  combines them with Electron roles and custom entries.
+- On macOS, `AppMenuService` owns the application menu template, including
+  command labels, accelerators, Electron roles and custom entries.
 - `CommandContextMenu` and `CommandPopupMenu` combine resolved command
   contributions with caller-provided custom items.
 - `menu.presentation_mode` selects Cherry or native rendering for eligible
@@ -179,5 +191,5 @@ surface integration and retained-tab activation.
   whichever list has focus when the popup closes.
 
 The `MenuLocation` type includes reserved locations. A location existing in the
-type or in `MENU_CONTRIBUTIONS` does not by itself prove that a product surface
+type or in `builtinMenus` does not by itself prove that a product surface
 currently consumes it; check call sites before extending it.

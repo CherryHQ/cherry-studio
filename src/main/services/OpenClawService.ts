@@ -11,11 +11,17 @@ import { openClawCli } from '@cherrystudio/agent-runtime-openclaw-acp/cli'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { atomicWriteFile, remove, removeDir } from '@main/utils/file'
-import { crossPlatformSpawn, removeEnvProxy, terminateProcessTree } from '@main/utils/processRunner'
+import {
+  createOutputTail,
+  crossPlatformSpawn,
+  removeEnvProxy,
+  terminateProcessTree,
+  waitForProcessExit
+} from '@main/utils/processRunner'
 import { getRawShellEnv, refreshShellEnv } from '@main/utils/shellEnv'
 import type { EndpointType, Model as DataModel, UniqueModelId } from '@shared/data/types/model'
 import {
@@ -37,6 +43,7 @@ import { isAgentOnlyProvider } from '@shared/utils/provider'
 import { redactSecretText } from '@shared/utils/redaction'
 
 import type { Model, Provider, ProviderType, VertexProvider } from './openClawProviderTypes'
+import { DEFAULT_KILL_TIMEOUT_MS } from './process'
 import { vertexAiService } from './VertexAiService'
 
 const logger = loggerService.withContext('OpenClawService')
@@ -50,6 +57,7 @@ const openclawLegacyConfigPath = () => path.join(openclawConfigDir(), 'openclaw.
 const DEFAULT_GATEWAY_PORT = 18790
 const GATEWAY_PROBE_INTERVAL_MS = 5000
 const GATEWAY_STARTUP_TIMEOUT_MS = 60_000
+const GATEWAY_OUTPUT_TAIL_LIMIT = 4096
 const OPENCLAW_COMMAND_TIMEOUT_MS = 10000
 const OPENCLAW_SCHEMA_TIMEOUT_MS = 30000
 const OPENCLAW_VERSION_TIMEOUT_MS = 5000
@@ -115,6 +123,14 @@ interface OpenClawValidationReport {
   path?: string
   issues: OpenClawValidationIssue[]
   warnings: OpenClawValidationIssue[]
+}
+
+type OwnedGateway = {
+  child: ChildProcess
+  port: number
+  launch?: GatewayLaunch
+  retained?: boolean
+  stopping?: boolean
 }
 
 function sanitizeOpenClawDiagnostic(diagnostic: string): string {
@@ -471,12 +487,13 @@ function isVertexProvider(provider: Provider): provider is VertexProvider {
 
 @Injectable('OpenClawService')
 @ServicePhase(Phase.WhenReady)
+@DependsOn(['ProcessManager'])
 export class OpenClawService extends BaseService {
   private gatewayStatus: GatewayStatus = 'stopped'
   private gatewayPort: number = DEFAULT_GATEWAY_PORT
   private gatewayAuthToken: string = ''
   /** `launch` is the private config and credential of a gateway model; absent when it runs on the user's config. */
-  private gatewayProcess?: { child: ChildProcess; port: number; launch?: GatewayLaunch; retained?: boolean }
+  private gatewayProcess?: OwnedGateway
   /** The last selection synced this session; undefined falls back to the saved preference. */
   private gatewaySelection: UniqueModelId | null | undefined
   /** Serializes config writes with the gateway lifecycle so neither observes a half-written file. */
@@ -517,15 +534,30 @@ export class OpenClawService extends BaseService {
     if (Number.isInteger(port) && port >= 1 && port <= 65535) this.gatewayPort = port
   }
 
+  private getLiveOwnedGateway(): OwnedGateway | undefined {
+    const owned = this.gatewayProcess
+    return owned && owned.child.exitCode === null && owned.child.signalCode === null ? owned : undefined
+  }
+
   private onGatewayPortPreferenceChanged(): void {
-    // While a gateway runs on the old port, repointing would mislabel it stopped;
-    // adopt the new port once the gateway is idle (the next start/sync uses it anyway).
+    // A failed probe can mark the gateway stopped before its child exits.
+    if (this.startingGateway || this.getLiveOwnedGateway()) return
     if (this.gatewayStatus === 'stopped' || this.gatewayStatus === 'error') this.syncGatewayPortFromPreference()
   }
 
+  private gatewayPortConflict(targetPort: number): OperationResult | undefined {
+    const owned = this.getLiveOwnedGateway()
+    if (!owned || owned.port === targetPort) return undefined
+    return {
+      success: false,
+      message: t('openclaw.errors.port_change_requires_stop', { currentPort: owned.port, targetPort })
+    }
+  }
+
   protected async onStop(): Promise<void> {
-    const owned = this.gatewayProcess
-    if (owned && owned.child.exitCode === null && owned.child.signalCode === null) {
+    const owned = this.getLiveOwnedGateway()
+    if (owned) {
+      owned.stopping = true
       await terminateProcessTree(owned.child, true, 'OpenClaw gateway')
     }
   }
@@ -535,8 +567,7 @@ export class OpenClawService extends BaseService {
     if (!options?.force && this.gatewayStatus === status) return
     this.gatewayStatus = status
     this.gatewayTransitionId++
-    // Becoming idle is the moment a port preference change deferred during a run takes effect.
-    if (status === 'stopped' || status === 'error') this.syncGatewayPortFromPreference()
+    this.onGatewayPortPreferenceChanged()
     application.get('CacheService').setShared('feature.openclaw.gateway_status', this.gatewayStatus)
   }
 
@@ -1089,21 +1120,36 @@ export class OpenClawService extends BaseService {
     if (this.startingGateway || this.gatewayStatus === 'starting') {
       return { success: false, message: 'Gateway is already starting' }
     }
+    const conflict = this.gatewayPortConflict(port ?? this.gatewayPort)
+    if (conflict) return conflict
     this.startingGateway = true
     if (port !== undefined) this.gatewayPort = port
 
     try {
+      const running = this.getLiveOwnedGateway()
+      const runningSelection = running?.launch?.selection ?? null
+      // Opening WebUI can retain a healthy gateway without rerunning launch preflight.
+      if (
+        running?.port === this.gatewayPort &&
+        !running.stopping &&
+        runningSelection === this.desiredGatewaySelection() &&
+        (await this.checkGatewayHealth()).status === 'healthy' &&
+        this.gatewayProcess === running &&
+        this.gatewayPort === running.port &&
+        !running.stopping &&
+        runningSelection === this.desiredGatewaySelection()
+      ) {
+        if (retain) running.retained = true
+        this.setGatewayStatus('running')
+        return { success: true }
+      }
+
       const runtime = await this.resolveOpenClawRuntime()
       await this.ensureFormalConfigValid(runtime)
 
       const selection = this.desiredGatewaySelection()
-      const owned = this.gatewayProcess
-      if (
-        owned &&
-        (owned.launch?.selection ?? null) !== selection &&
-        owned.child.exitCode === null &&
-        owned.child.signalCode === null
-      ) {
+      const owned = this.getLiveOwnedGateway()
+      if (owned && (owned.launch?.selection ?? null) !== selection) {
         const stopped = await this.stopGateway()
         if (!stopped.success) return stopped
       }
@@ -1137,6 +1183,7 @@ export class OpenClawService extends BaseService {
       return { success: false, message: errorMessage }
     } finally {
       this.startingGateway = false
+      this.onGatewayPortPreferenceChanged()
     }
   }
 
@@ -1239,7 +1286,7 @@ export class OpenClawService extends BaseService {
     removeEnvProxy(env)
     let proc: ChildProcess
     try {
-      proc = crossPlatformSpawn(openclawPath, args, {
+      proc = application.get('ProcessManager').spawn('openclaw-gateway', openclawPath, args, {
         // OpenClaw's own auto-updater would swap the binary underneath us, desyncing the
         // version BinaryManager installed and reports. This is OpenClaw's documented kill
         // switch, scoped to the gateway process we spawn.
@@ -1260,30 +1307,39 @@ export class OpenClawService extends BaseService {
     }
     // The scoped credential and private config live exactly as long as the process.
     if (launch) proc.once('exit', () => void launch.dispose())
-    this.gatewayProcess = { child: proc, port: this.gatewayPort, launch }
+    const owned: OwnedGateway = { child: proc, port: this.gatewayPort, launch }
+    this.gatewayProcess = owned
     application.get('CacheService').setShared('feature.openclaw.gateway_owned', true)
     proc.unref()
 
     // Collect early exit errors (e.g. binary crash on startup)
     let earlyExitError = ''
-    let stdoutOutput = ''
-    let stderrOutput = ''
-    proc.stdout?.on('data', (data) => {
-      stdoutOutput += data.toString()
-    })
-    proc.stderr?.on('data', (data) => {
-      stderrOutput += data.toString()
-    })
+    let ready = false
+    const stdoutTail = createOutputTail(GATEWAY_OUTPUT_TAIL_LIMIT)
+    const stderrTail = createOutputTail(GATEWAY_OUTPUT_TAIL_LIMIT)
+    proc.stdout?.on('data', (data) => stdoutTail.append(data))
+    proc.stderr?.on('data', (data) => stderrTail.append(data))
     proc.on('error', (err) => {
       earlyExitError = err.message
+    })
+    // 'close' (not 'exit') waits for stdio to drain, so the tail holds the crash's last lines.
+    proc.on('close', (code, signal) => {
+      if (!ready || owned.stopping) return
+      logger.warn('OpenClaw gateway exited unexpectedly', {
+        code,
+        signal,
+        stderr: redactSecretText(stderrTail.read()),
+        stdout: redactSecretText(stdoutTail.read())
+      })
     })
     proc.on('exit', (code) => {
       if (this.gatewayProcess?.child === proc) {
         this.gatewayProcess = undefined
         application.get('CacheService').setShared('feature.openclaw.gateway_owned', false)
+        this.onGatewayPortPreferenceChanged()
       }
       // Capture output from both streams for diagnostics
-      const combinedOutput = [stderrOutput.trim(), stdoutOutput.trim()].filter(Boolean).join('\n')
+      const combinedOutput = [stderrTail.read().trim(), stdoutTail.read().trim()].filter(Boolean).join('\n')
       const detail = combinedOutput.split('\n').filter(Boolean).slice(0, 5).join('\n')
       if (code !== 0) {
         earlyExitError = detail || `gateway exited with code ${code}`
@@ -1312,6 +1368,7 @@ export class OpenClawService extends BaseService {
       logger.debug(`Polling gateway health (attempt ${pollCount})...`)
       const healthResult = await this.checkGatewayHealthWithError()
       if (healthResult.status === 'healthy') {
+        ready = true
         logger.info(`Gateway is healthy (verified after ${pollCount} polls)`)
         return
       }
@@ -1319,39 +1376,43 @@ export class OpenClawService extends BaseService {
     }
 
     // Combine all available diagnostics: health check errors, stderr, and stdout
+    const stderr = stderrTail.read().trim()
+    const stdout = stdoutTail.read().trim()
     const diagnostics = [
       lastError ? `health: ${lastError}` : '',
-      stderrOutput.trim() ? `stderr: ${stderrOutput.trim().split('\n').slice(0, 5).join('\n')}` : '',
-      stdoutOutput.trim() ? `stdout: ${stdoutOutput.trim().split('\n').slice(0, 5).join('\n')}` : ''
+      stderr ? `stderr: ${stderr.split('\n').slice(0, 5).join('\n')}` : '',
+      stdout ? `stdout: ${stdout.split('\n').slice(0, 5).join('\n')}` : ''
     ]
       .filter(Boolean)
       .join('\n')
     const detail = diagnostics ? `\n${diagnostics}` : ''
+    await terminateProcessTree(proc, true, 'OpenClaw gateway').catch((error) =>
+      logger.warn('Failed to terminate the OpenClaw gateway that did not start in time', error as Error)
+    )
     throw new Error(`Gateway failed to start within ${GATEWAY_STARTUP_TIMEOUT_MS}ms (${pollCount} polls)${detail}`)
   }
 
   /** Stop a Cherry-owned gateway. Uninstall also requires the port to be free. */
   public async stopGateway({ requirePortFree = false } = {}): Promise<OperationResult> {
     const transitionBefore = this.gatewayTransitionId
+    const owned = this.getLiveOwnedGateway()
+    const port = owned?.port ?? this.gatewayPort
     try {
-      const owned = this.gatewayProcess
-      const terminated =
-        owned?.port === this.gatewayPort && owned.child.exitCode === null && owned.child.signalCode === null
-      if (terminated) {
-        await terminateProcessTree(owned.child, true, 'OpenClaw gateway')
-      } else if (await this.checkPortOpen(this.gatewayPort)) {
+      if (owned) {
+        owned.stopping = true
+        // TCP can close before the child exits and releases its ProcessManager registration.
+        if (!(await this.terminateOwnedGateway(owned.child)) || this.gatewayProcess) {
+          throw new Error('Failed to stop gateway')
+        }
+      } else if (await this.checkPortOpen(port)) {
         return requirePortFree
           ? { success: false, message: 'Gateway is running outside Cherry Studio' }
           : { success: true }
       }
 
-      const stillRunning = await this.waitForGatewayStop()
-      if (stillRunning) {
-        this.setGatewayStatus('error')
-        return { success: false, message: 'Failed to stop gateway' }
-      }
+      if (await this.waitForGatewayStop(port)) throw new Error('Failed to stop gateway')
       // A restart must read the config edits this gateway carried back.
-      if (terminated) await owned.launch?.dispose()
+      await owned?.launch?.dispose()
 
       this.setGatewayStatus('stopped')
       // A no-op stop (already stopped) still confirms the terminal state to the renderer.
@@ -1360,9 +1421,25 @@ export class OpenClawService extends BaseService {
       return { success: true }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error)
+      if (owned && this.getLiveOwnedGateway() === owned) owned.stopping = false
       logger.error('Failed to stop gateway:', error as Error)
       this.setGatewayStatus('error')
       return { success: false, message: errorMessage }
+    }
+  }
+
+  private async terminateOwnedGateway(child: ChildProcess): Promise<boolean> {
+    const exited = waitForProcessExit(child, DEFAULT_KILL_TIMEOUT_MS)
+    // The exit waiter alone cannot bound a stalled Windows taskkill callback.
+    let timer: NodeJS.Timeout | undefined
+    const timeout = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), DEFAULT_KILL_TIMEOUT_MS)
+    })
+    try {
+      const delivery = terminateProcessTree(child, true, 'OpenClaw gateway', DEFAULT_KILL_TIMEOUT_MS)
+      return await Promise.race([Promise.all([delivery, exited]).then(([, done]) => done), timeout])
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -1370,9 +1447,9 @@ export class OpenClawService extends BaseService {
    * Wait for gateway to actually stop, with retries.
    * Returns true if gateway is still running after all retries.
    */
-  private async waitForGatewayStop(maxRetries = 3, intervalMs = 1000): Promise<boolean> {
+  private async waitForGatewayStop(port: number, maxRetries = 3, intervalMs = 1000): Promise<boolean> {
     for (let i = 0; i < maxRetries; i++) {
-      const stillRunning = await this.checkPortOpen(this.gatewayPort)
+      const stillRunning = await this.checkPortOpen(port)
       if (!stillRunning) {
         return false
       }
@@ -1512,11 +1589,10 @@ export class OpenClawService extends BaseService {
     viaGateway: boolean
   ): Promise<OperationResult> {
     try {
-      // Apply the caller's gateway port before writing openclaw.json so the config's
-      // gateway.port matches the port startGateway() will bind and health-check. Without
-      // this, a custom port is written as the stale in-memory port (default 18790) because
-      // sync runs before startGateway(port), so the gateway binds the wrong port on launch.
+      // Sync runs before startGateway, so the config must already contain the requested port.
       if (port !== undefined) {
+        const conflict = this.gatewayPortConflict(port)
+        if (conflict) return conflict
         this.gatewayPort = port
       }
       if (viaGateway) {

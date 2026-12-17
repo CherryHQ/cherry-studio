@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-model-owned-custom-parameters.md
+2026-12-05-model-owned-custom-parameters.md: 1cae3d6c88773831408643df47791251d43485a3
+2026-12-05-model-owned-custom-parameters.zh.md: 7057c6942b3cf82eee1a59b4f92b9f0172b636f8

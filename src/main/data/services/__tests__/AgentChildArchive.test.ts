@@ -18,12 +18,12 @@ import { agentSessionService as sessions } from '../AgentSessionService'
 
 function prepareContext(sessionId: string) {
   return application.get('DbService').withWriteTx((tx) => {
-    const backend = contexts.ensureBackendTx(tx, { version: 1, kind: 'pi' }, 'bound')
+    ensureAgentSessionRootTx(tx, sessionId)
     return contexts.reserveBranchTx(tx, {
       sessionId,
-      backendId: backend.id,
-      anchorMessageId: ensureAgentSessionRootTx(tx, sessionId),
-      nativeThreadId: uuid()
+      runtimeKind: 'claude-code',
+      nativeThreadId: uuid(),
+      status: 'active'
     })
   })
 }
@@ -49,7 +49,7 @@ describe('child archive migration', () => {
       .run(root, workspaceId, 'Root', 'a0', 1, 1, 1)
     dbh.sqlite
       .prepare('INSERT INTO agent_runtime_backend (id, locator, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-      .run(backendId, JSON.stringify({ version: 1, kind: 'pi' }), 'bound', 1, 1)
+      .run(backendId, JSON.stringify({ version: 1, kind: 'claude-code' }), 'bound', 1, 1)
     dbh.sqlite
       .prepare(
         'INSERT INTO agent_session_context (id, session_id, backend_id, native_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
@@ -92,7 +92,7 @@ describe('child archive ownership', () => {
     expect(contexts.child(parent.id, 'native-child', 'spawn', 'Child').id).toBe(child.id)
     expect(contexts.child(parent.id, 'native-child', 'continuation', 'Child').sessionId).toBe(child.sessionId)
     expect(child.sessionId).not.toBe(root)
-    expect(child.bindingState).toBe('bound')
+    expect(child.status).toBe('active')
     expect(() => sessions.assertIndependentSession(child.sessionId)).toThrow('native owner')
     const duplicateArchive = application
       .get('DbService')
@@ -102,10 +102,10 @@ describe('child archive ownership', () => {
         .insert(agentSessionContextTable)
         .values({
           sessionId: duplicateArchive,
-          backendId: parent.backendId,
+          runtimeKind: parent.runtimeKind,
           parentContextId: parent.id,
           nativeThreadId: child.nativeThreadId,
-          bindingState: 'bound'
+          status: 'active'
         })
         .run()
     ).toThrow(/UNIQUE constraint failed/)

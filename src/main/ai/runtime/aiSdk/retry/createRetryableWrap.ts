@@ -27,12 +27,16 @@ import {
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
 import { loggerService } from '@logger'
+import type { Model } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
-import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../provider/replayRoute'
+import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
+import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
+import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
+import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
@@ -52,6 +56,8 @@ export type FallbackCallOptions = LanguageModelRetryCallOptions
 export interface RetryFallback {
   model: LanguageModelV3
   replayRouteId?: string
+  requiresPlainReasoning?: boolean
+  repairUnsupportedAutoToolChoice?: boolean
   options?: FallbackCallOptions
   repairToolCall?: ToolCallRepairFunction<ToolSet>
 }
@@ -66,6 +72,7 @@ export type FallbackResolver = () => Promise<RetryFallback | null>
 
 export interface CreateRetryableWrapOptions {
   primaryReplayRouteId?: string
+  primaryRequiresPlainReasoning?: boolean
   /** Same-provider, same-model alternatives using the remaining enabled API keys. */
   apiKeyFallbacks?: FallbackResolver[]
   /**
@@ -76,6 +83,8 @@ export interface CreateRetryableWrapOptions {
   fallbacks: FallbackResolver[]
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
+  primaryToolChoice?: { endpointType: string | undefined; model: Pick<Model, 'customParameters'> }
+  hasPersistedOutputs?: () => boolean
   repairResponsesDeveloperRole?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
   diagnosticContext?: Readonly<Record<string, unknown>>
@@ -125,12 +134,26 @@ function withActivation(model: LanguageModelV3, activate?: () => void): Language
  */
 export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLanguageModel | undefined {
   const apiKeyFallbacks = options.apiKeyFallbacks ?? []
+  const fallbackResolvers = options.fallbacks.map(rememberFallback)
+  const primaryToolChoice = options.primaryToolChoice
+  const repairPrimary =
+    primaryToolChoice && canRepairAutoToolChoice(primaryToolChoice.endpointType, primaryToolChoice.model)
+  const autoToolChoiceEligible = new WeakSet<LanguageModel>()
   const requestRepairs = options.requestRepairRetries
     ? [
         chatTokenFieldRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
+        ...(repairPrimary || (options.retryPolicy.enabled && fallbackResolvers.length > 0)
+          ? [
+              chatAutoToolChoiceRetry(options.requestRepairRetries, {
+                canRepairModel: (model) => autoToolChoiceEligible.has(model),
+                hasPersistedOutputs: options.hasPersistedOutputs
+              })
+            ]
+          : []),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
-        outputTokenRetry(options.requestRepairRetries)
+        outputTokenRetry(options.requestRepairRetries),
+        insufficientCreditRetry(options.requestRepairRetries)
       ]
     : []
   if (
@@ -142,7 +165,6 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     return undefined
   }
 
-  const fallbackResolvers = options.fallbacks.map(rememberFallback)
   const credentialResolvers = apiKeyFallbacks.map(rememberFallback)
 
   // `max_attempts` is the number of RETRIES (matches the "Max retry attempts"
@@ -173,14 +195,44 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     ...requestRepairs,
     ...(options.retryPolicy.enabled ? [retryTransient] : [])
   ]
-  const canSwitchModel = error((_cause, { current }) => !getPendingReplayRoute(current.options.prompt))
+  const canSwitchModel = error(
+    (cause, { current }) =>
+      !isCloudGenerationConflict(getTerminalModelError(cause)) &&
+      !getPendingReplayRoute(current.options.prompt, { targetRequiresPlainReasoning: false })
+  )
   const crossModelRetries = options.retryPolicy.enabled
     ? fallbackResolvers.map<Retryable<LanguageModel>>((resolve) => async (context) => {
         if (!(await canSwitchModel.evaluate(context))) return
         const fallback = await resolve()
         if (!fallback) return
+        const required = getPendingReplayRoute(context.current.options.prompt, {
+          targetRequiresPlainReasoning: fallback.requiresPlainReasoning ?? true
+        })
+        if (required && required !== fallback.replayRouteId) return
         const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
-        return { model, options: fallback.options }
+        const initialOptions = context.attempts[0].options
+        // ai-retry inherits unset options from the initial call.
+        const inheritedKeys = Object.keys(fallback.options ?? {}).filter(
+          (key) => fallback.options?.[key as keyof FallbackCallOptions] === undefined
+        ) as (keyof FallbackCallOptions & keyof LanguageModelV3CallOptions)[]
+        const isolatedModel = inheritedKeys.length
+          ? wrapLanguageModel({
+              model,
+              middleware: {
+                specificationVersion: 'v3',
+                transformParams: async ({ params: retryParams }) => ({
+                  ...retryParams,
+                  ...Object.fromEntries(
+                    inheritedKeys
+                      .filter((key) => Object.is(retryParams[key], initialOptions[key]))
+                      .map((key) => [key, undefined])
+                  )
+                })
+              }
+            })
+          : model
+        if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(isolatedModel)
+        return { model: isolatedModel, options: fallback.options }
       })
     : []
 
@@ -222,12 +274,17 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           }
         })
 
-      const route = options.primaryReplayRouteId ? getPendingReplayRoute(params.prompt) : undefined
+      const route = options.primaryReplayRouteId
+        ? getPendingReplayRoute(params.prompt, {
+            targetRequiresPlainReasoning: options.primaryRequiresPlainReasoning ?? true
+          })
+        : undefined
       if (route && route !== options.primaryReplayRouteId) {
         for (const resolve of fallbackResolvers) {
           const fallback = await resolve()
           if (fallback?.replayRouteId === route) {
             const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
+            if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(model)
             return {
               model: requestRepairs.length ? wrapWithRetries(model, requestRepairs) : model,
               params: { ...params, ...fallback.options }
@@ -244,6 +301,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           activeCredential = candidate
           options.onFallbackActivated?.(candidate.fallback)
         })
+        if (repairPrimary) autoToolChoiceEligible.add(model)
         return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
       }
 
@@ -280,6 +338,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             onError: sameModelRetries.length || crossModelRetries.length ? undefined : events.reportError
           })
         : primary
+      if (repairPrimary) autoToolChoiceEligible.add(keyPoolModel)
 
       const retries: Retries<LanguageModel> = [
         // A replacement key already runs the same-model rules under its own attempt budget.

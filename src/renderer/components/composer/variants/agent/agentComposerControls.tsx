@@ -43,7 +43,13 @@ const AgentConversationControlsWithAutoFocus = ({
 }: AgentConversationControlsProps & { inputAdapter: AgentComposerInputAdapter }) => {
   const onAgentDialogCloseAutoFocus = useCallback(() => restoreAgentComposerInputFocus(inputAdapter), [inputAdapter])
 
-  return <AgentConversationControls {...props} onAgentDialogCloseAutoFocus={onAgentDialogCloseAutoFocus} />
+  return (
+    <AgentConversationControls
+      {...props}
+      showModelControl={false}
+      onAgentDialogCloseAutoFocus={onAgentDialogCloseAutoFocus}
+    />
+  )
 }
 
 const renderAgentComposerContextControls = (

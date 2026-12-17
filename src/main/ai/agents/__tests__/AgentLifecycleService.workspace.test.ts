@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,6 +16,8 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { loggerService } from '@logger'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -25,7 +28,9 @@ import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHand
 import { AgentLifecycleService } from '../AgentLifecycleService'
 import { sweepAgentOrphans } from '../agentOrphanSweep'
 import * as workspaceArchive from '../agentWorkspaceStorage'
-import { agentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
+import { AgentWorkspaceStorageService } from '../AgentWorkspaceStorageService'
+
+let agentWorkspaceStorageService: AgentWorkspaceStorageService
 
 const mocks = vi.hoisted(() => ({
   busyForArchive: vi.fn().mockReturnValue(false),
@@ -49,6 +54,7 @@ vi.mock('@application', async () => {
       pauseRuntimeTurn: () => {}
     },
     AgentSessionRuntimeService: {
+      retryWorkspaceCleanup: vi.fn(),
       cancelSessionForks: async () => {},
       recoverSessionForks: async () => {},
       isSessionBusy: () => false,
@@ -90,15 +96,23 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
 
   beforeEach(async () => {
     BaseService.resetInstances()
+    agentWorkspaceStorageService = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', agentWorkspaceStorageService)
     mocks.closeSession.mockResolvedValue(undefined)
     mocks.busyForArchive.mockReturnValue(false)
     mocks.closeSessionForArchive.mockResolvedValue(undefined)
+    vi.mocked(application.get('TerminalService').closeConversation).mockResolvedValue([])
     root = await mkdtemp(path.join(os.tmpdir(), 'lifecycle-workspace-'))
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, filename) =>
-      key === 'feature.agents.system_workspaces' || key === 'feature.agents.data' ? root : getPath(key, filename)
+      key === 'feature.agents.system_workspaces' || key === 'feature.agents.data'
+        ? filename
+          ? path.join(root, filename)
+          : root
+        : getPath(key, filename)
     )
     lifecycle = new AgentLifecycleService()
+    MockApplicationUtils.setService('AgentLifecycleService', lifecycle)
     dbh.db
       .insert(agentTable)
       .values({ id: 'agent', name: 'Agent', type: 'claude-code', instructions: '', orderKey: 'a0' })
@@ -122,6 +136,37 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
         })
         .run()
     }
+  })
+
+  it('rejects a same-workspace request once the conversation has messages', async () => {
+    insertAgentSessionMessages(dbh.db, {
+      parentId: seedSessionRoot(dbh.db, 'system'),
+      id: 'existing-message',
+      sessionId: 'system',
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: 'Existing message' }] },
+      status: 'success'
+    })
+    await expect(lifecycle.setSessionWorkspace('system', { type: 'system' })).rejects.toMatchObject({
+      code: 'INVALID_OPERATION'
+    })
+  })
+
+  it('retains the directory until runtime cleanup succeeds', async () => {
+    const storage = agentWorkspaceStorageService
+    const id = await storage.acquireUsage({
+      sessionId: 'system',
+      cwd: path.join(root, '2026-10-12', 'system'),
+      owner: { kind: 'runtime', contextId: 'root' }
+    })
+    storage.markUsageUnconfirmed(id)
+    vi.mocked(application.get('AgentSessionRuntimeService').retryWorkspaceCleanup)
+      .mockRejectedValueOnce(new Error('still closing'))
+      .mockResolvedValueOnce(true)
+    await expect(lifecycle.retryWorkspaceCleanup(id)).rejects.toThrow('still closing')
+    expect(storage.listUnconfirmedUsage()).toMatchObject([{ id }])
+    expect(await lifecycle.retryWorkspaceCleanup(id)).toEqual({ status: 'confirmed' })
+    expect(storage.listUnconfirmedUsage()).toEqual([])
   })
 
   afterEach(async () => {
@@ -167,6 +212,14 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     }
     mocks.enqueueTx.mockClear()
   }
+
+  it('retains workspace files while terminal scope cleanup remains unconfirmed', async () => {
+    const terminal = vi.mocked(application.get('TerminalService').closeConversation)
+    terminal.mockResolvedValue([{ cleanup: 'unconfirmed' } as Awaited<ReturnType<typeof terminal>>[number]])
+    await lifecycle.archiveSessions(['system'])
+    expect(await readFile(path.join(root, '2026-10-12', 'system', 'output.txt'), 'utf8')).toBe('system output')
+    expect(existsSync(path.join(root, '2026-10-12', 'system.tar.gz'))).toBe(false)
+  })
 
   const workspacePath = (root: string, id: string) => path.join(root, '2026-10-12', id)
   const registerWorkspace = async (workspacePath: string) => {
@@ -448,7 +501,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     })
 
     const restore = () => (mode === 'agent' ? lifecycle.restoreAgent('agent') : lifecycle.restoreSession('system'))
-    await expect(restore()).rejects.toThrow('cannot safely restore')
+    await expect(restore()).rejects.toThrow('occupies this session storage path')
     expect(await readFile(path.join(nested, 'keep.txt'), 'utf8')).toBe('created after archival')
     expect(await readFile(`${parent}.tar.gz`)).toEqual(originalArchive)
     expect(
@@ -560,7 +613,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     const release = agentWorkspaceStorageService.reserveWorkspaceStorage([parent], parent)
     if (typeof release !== 'function') throw new Error('expected a storage reservation')
     try {
-      await expect(lifecycle.restoreSession('system')).rejects.toThrow('cannot safely restore')
+      await expect(lifecycle.restoreSession('system')).rejects.toThrow('Workspace storage is in use')
       expect(existsSync(parent)).toBe(false)
       expect(
         dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt
@@ -574,6 +627,39 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt
     ).toBeNull()
   })
+
+  it.each(['session', 'agent'] as const)(
+    'allows %s archive and restore when an ancestor user workspace like home is registered',
+    async (mode) => {
+      const ancestor = path.dirname(root)
+      await registerWorkspace(ancestor)
+      const systemDir = workspacePath(root, 'system')
+      const release = agentWorkspaceStorageService.reserveWorkspaceStorage([systemDir], systemDir)
+      if (typeof release !== 'function') throw new Error('expected a storage reservation')
+      try {
+        await expect(registerWorkspace(ancestor)).resolves.toMatchObject({ path: ancestor })
+      } finally {
+        release()
+      }
+
+      if (mode === 'agent') {
+        await lifecycle.archiveAgent('agent', { archiveSessions: true })
+        await flushArchiveJobs()
+        expect(existsSync(`${systemDir}.tar.gz`)).toBe(true)
+        await lifecycle.restoreAgent('agent')
+        expect(dbh.db.select().from(agentTable).where(eq(agentTable.id, 'agent')).get()?.deletedAt).toBeNull()
+      } else {
+        await lifecycle.archiveSessions(['system'])
+        await flushArchiveJobs()
+        expect(existsSync(`${systemDir}.tar.gz`)).toBe(true)
+        await lifecycle.restoreSession('system')
+      }
+      expect(await readFile(path.join(systemDir, 'output.txt'), 'utf8')).toBe('system output')
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt
+      ).toBeNull()
+    }
+  )
   it.each([false, true])(
     'archives agent conversations while preserving a background session (busy=%s)',
     async (busy) => {
@@ -868,6 +954,93 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(await readFile(path.join(parent, 'output.txt'), 'utf8')).toBe('system output')
   })
 
+  describe('a system workspace shared with a task run session (AC9)', () => {
+    const addRunSession = () =>
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'run', agentId: 'agent', workspaceId: 'system', name: 'run', orderKey: 'a2' })
+        .run()
+    const sessionRow = (id: string) => dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, id)).get()
+    const queuedArchives = () =>
+      mocks.enqueueTx.mock.calls.filter((call) => call[1] === 'agent.archive-system-workspace')
+    const expectUnpacked = async () => {
+      expect(await readFile(path.join(workspacePath(root, 'system'), 'output.txt'), 'utf8')).toBe('system output')
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(false)
+    }
+
+    // Catches the archive or the daily sweep packing a directory a live run is still working in.
+    it('stays unpacked through archive and sweep while either session is live', async () => {
+      addRunSession()
+      await lifecycle.archiveSessions(['system'])
+      await lifecycle.sweepOrphans()
+      expect(queuedArchives()).toEqual([])
+      await expectUnpacked()
+
+      await lifecycle.archiveSessions(['run'])
+      await flushArchiveJobs()
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
+
+      await lifecycle.restoreSession('system')
+      await lifecycle.sweepOrphans()
+      await flushArchiveJobs()
+      await expectUnpacked()
+      expect(sessionRow('run')?.deletedAt).not.toBeNull()
+    })
+
+    // Catches the workspace row cascade deleting the bound conversation with a purged run.
+    it('keeps the other session and the directory when a run session is permanently deleted or expires', async () => {
+      addRunSession()
+      await lifecycle.deleteActiveSessionsPermanently(['run'])
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      await expectUnpacked()
+
+      addRunSession()
+      await lifecycle.archiveSessions(['run'])
+      await expect(lifecycle.purgeExpiredSessions(Number.MAX_SAFE_INTEGER, 10)).resolves.toMatchObject({
+        purgedIds: ['run'],
+        deferredWorkspacePaths: []
+      })
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      await expectUnpacked()
+
+      await lifecycle.deleteActiveSessionsPermanently(['system'])
+      expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    })
+
+    // Catches a restore that unpacks the same shared directory once per session.
+    it('restores a shared workspace once when its sessions come back together', async () => {
+      addRunSession()
+      await lifecycle.archiveAgent('agent', { archiveSessions: true })
+      await flushArchiveJobs()
+      expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
+
+      await lifecycle.restoreAgent('agent')
+
+      await expectUnpacked()
+      expect(sessionRow('system')?.deletedAt).toBeNull()
+      expect(sessionRow('run')?.deletedAt).toBeNull()
+    })
+
+    it('purges root background sessions when permanently deleting an agent while retaining conversations', async () => {
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: 'run', type: 'background', agentId: 'agent', workspaceId: 'system', name: 'run', orderKey: 'a2' })
+        .run()
+
+      const result = await lifecycle.deleteActiveAgentPermanently('agent', false)
+
+      expect(result).toEqual({ deleted: true })
+      expect(sessionRow('run')).toBeUndefined()
+      expect(sessionRow('system')?.agentId).toBeNull()
+      await expectUnpacked()
+
+      await lifecycle.deleteActiveSessionsPermanently(['system'])
+      expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    })
+  })
+
   it('keeps registration blocked through DB activation and final cleanup', async () => {
     const parent = workspacePath(root, 'system')
     await lifecycle.archiveSessions(['system'])
@@ -936,6 +1109,7 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     expect(await readFile(path.join(second, 'output.txt'), 'utf8')).toBe('second output')
   })
 
+  // oxlint-disable-next-line native-platform/explicit-tags -- Linux CI covers this Linux-only case.
   it.runIf(process.platform === 'linux')(
     'permits distinct case-sensitive workspaces throughout archive and restore',
     async () => {
@@ -1283,9 +1457,95 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
     dbh.db.update(agentSessionTable).set({ deletedAt: 1 }).where(eq(agentSessionTable.id, 'system')).run()
     await lifecycle.archiveAgent('agent', { archiveSessions: true })
     await flushArchiveJobs()
+    const prepare = vi.mocked(application.get('TerminalService').prepareReopenConversation)
+    prepare.mockClear()
     await lifecycle.restoreAgent('agent')
+    expect(prepare).not.toHaveBeenCalledWith('system')
     expect(existsSync(workspacePath(root, 'system'))).toBe(false)
     expect(existsSync(`${workspacePath(root, 'system')}.tar.gz`)).toBe(true)
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, 'system')).get()?.deletedAt).toBe(1)
+  })
+
+  it('launches user terminals in the bound workspace environment working directory and falls back to the workspace path otherwise', async () => {
+    const parentDir = path.join(root, 'parent-workspace')
+    const envDir = path.join(root, 'env-worktree')
+    await mkdir(parentDir, { recursive: true })
+    await mkdir(envDir, { recursive: true })
+
+    const userWorkspace = agentWorkspaceService.findOrCreateByPath(parentDir)
+    const environment = dbh.db.transaction((tx) =>
+      agentWorkspaceEnvironmentService.createTx(tx, {
+        workspaceId: userWorkspace.id,
+        path: envDir,
+        name: 'feat-env',
+        pluginId: 'plugin.vcs',
+        provisionerId: 'worktree',
+        provisionerStateJson: '{}'
+      })
+    )
+
+    const envSession = agentSessionService.create({
+      agentId: 'agent',
+      name: 'Env Session',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+    agentSessionService.setEnvironment(envSession.id, environment.id)
+
+    const plainSession = agentSessionService.create({
+      agentId: 'agent',
+      name: 'Plain Session',
+      workspace: { type: 'user', workspaceId: userWorkspace.id }
+    })
+
+    const originalTerminal = application.get('TerminalService')
+    const createUserTerminal = vi.fn(
+      async (
+        _conversationId: string,
+        _cwd: string,
+        _shell: 'default' | 'bash' | 'powershell',
+        _replayKey: string,
+        _workspaceRevision: number,
+        prepare: () => Promise<void>
+      ) => {
+        await prepare()
+        return { kind: 'rejected' as const, reason: 'closing' as const }
+      }
+    )
+    MockApplicationUtils.setService('TerminalService', {
+      ...originalTerminal,
+      workspaceRevision: vi.fn(() => 7),
+      createUserTerminal
+    })
+
+    try {
+      await lifecycle.createUserTerminal({ sessionId: envSession.id, shell: 'bash', operationId: 'op-env' })
+      expect(createUserTerminal).toHaveBeenNthCalledWith(
+        1,
+        envSession.id,
+        envDir,
+        'bash',
+        'op-env',
+        7,
+        expect.any(Function)
+      )
+
+      await lifecycle.createUserTerminal({ sessionId: plainSession.id, shell: 'bash', operationId: 'op-plain' })
+      expect(createUserTerminal).toHaveBeenNthCalledWith(
+        2,
+        plainSession.id,
+        parentDir,
+        'bash',
+        'op-plain',
+        7,
+        expect.any(Function)
+      )
+
+      await rm(envDir, { recursive: true, force: true })
+      await expect(
+        lifecycle.createUserTerminal({ sessionId: envSession.id, shell: 'bash', operationId: 'op-missing-env' })
+      ).rejects.toThrow(envDir)
+    } finally {
+      MockApplicationUtils.setService('TerminalService', originalTerminal)
+    }
   })
 })

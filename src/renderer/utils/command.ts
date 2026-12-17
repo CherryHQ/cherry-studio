@@ -1,5 +1,11 @@
 import type { PreferenceShortcutType } from '@shared/data/preference/preferenceTypes'
-import type { ContextReader, MenuLocation, RegisteredCommandDefinition, SupportedPlatform } from '@shared/types/command'
+import type {
+  ContextReader,
+  MenuLocation,
+  MenuPresentationMode,
+  RegisteredCommandDefinition,
+  SupportedPlatform
+} from '@shared/types/command'
 import {
   type CommandId,
   evaluateContextExpr,
@@ -7,7 +13,6 @@ import {
   findKeybindingRule,
   getCommandAccelerator,
   isPlatformSupported,
-  MENU_CONTRIBUTIONS,
   resolveCommandShortcutPreference,
   type ResolvedCommandKeybinding
 } from '@shared/utils/command'
@@ -17,13 +22,6 @@ import { formatShortcutDisplay } from '@shared/utils/shortcut'
  * Renderer-only command presentation helpers. Cross-process shortcut parsing
  * and command resolution live in the shared layer.
  */
-
-const STATIC_MENU_CONTRIBUTION_LOCATIONS: ReadonlySet<MenuLocation> = new Set(
-  MENU_CONTRIBUTIONS.map((contribution) => contribution.location)
-)
-
-export const hasStaticMenuContributions = (location: MenuLocation): boolean =>
-  STATIC_MENU_CONTRIBUTION_LOCATIONS.has(location)
 
 /** Configured bindings remain visible when their keyboard-only context is inactive. */
 export const resolveCommandPresentationKeybinding = (
@@ -78,7 +76,7 @@ export interface CommandDisplayState {
 
 /**
  * Shared per-command display computation used by {@link useResolvedCommand} and
- * {@link useResolvedCommandMenu}. Renderer concerns (`hasHandler`, `translate`)
+ * menu projections. Renderer concerns (`hasHandler`, `translate`)
  * are injected so the function stays pure.
  */
 export const resolveCommandDisplayState = (
@@ -105,4 +103,14 @@ export const resolveCommandDisplayState = (
       platform: options.platform
     })
   }
+}
+
+export const resolveMenuPresentationMode = (
+  location: MenuLocation,
+  preferredMode: MenuPresentationMode
+): MenuPresentationMode => {
+  if (location === 'app.menu' || location === 'tray.menu') {
+    return 'native'
+  }
+  return preferredMode
 }

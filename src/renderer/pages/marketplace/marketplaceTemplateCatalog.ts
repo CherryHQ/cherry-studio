@@ -4,12 +4,18 @@ import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
 import { groupTranslations } from './marketplaceGroupTranslations'
 
+const canonicalGroupMap = new Map<string, string>()
+for (const [key, labels] of Object.entries(groupTranslations)) {
+  canonicalGroupMap.set(key, key)
+  for (const label of Object.values(labels)) {
+    if (!canonicalGroupMap.has(label)) {
+      canonicalGroupMap.set(label, key)
+    }
+  }
+}
+
 function canonicalGroup(group: string): string {
-  return (
-    Object.entries(groupTranslations).find(
-      ([key, labels]) => key === group || Object.values(labels).includes(group)
-    )?.[0] ?? group
-  )
+  return canonicalGroupMap.get(group) ?? group
 }
 
 export function buildMarketplaceTemplates(

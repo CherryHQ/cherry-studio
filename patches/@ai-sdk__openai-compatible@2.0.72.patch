@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 59249120e83856d3634d0b5a80640ca7479dcd90..3f9d64bbbc961a0a4960b552687174074a24aaa2 100644
+index 5924912..3f9d64b 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
 @@ -20,6 +20,7 @@ type ProviderErrorStructure<T> = {
@@ -11,7 +11,7 @@ index 59249120e83856d3634d0b5a80640ca7479dcd90..3f9d64bbbc961a0a4960b55268717407
      textVerbosity: z.ZodOptional<z.ZodString>;
      strictJsonSchema: z.ZodOptional<z.ZodBoolean>;
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 59249120e83856d3634d0b5a80640ca7479dcd90..3f9d64bbbc961a0a4960b552687174074a24aaa2 100644
+index 5924912..3f9d64b 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -20,6 +20,7 @@ type ProviderErrorStructure<T> = {
@@ -23,7 +23,7 @@ index 59249120e83856d3634d0b5a80640ca7479dcd90..3f9d64bbbc961a0a4960b55268717407
      textVerbosity: z.ZodOptional<z.ZodString>;
      strictJsonSchema: z.ZodOptional<z.ZodBoolean>;
 diff --git a/dist/index.js b/dist/index.js
-index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a37a8f31b1 100644
+index ea415b8..8ab5a6b 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -219,6 +219,7 @@ function convertToOpenAICompatibleChatMessages(prompt) {
@@ -311,20 +311,22 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a3
  var OpenAICompatibleImageModel = class {
    constructor(modelId, config) {
      this.modelId = modelId;
-@@ -1667,7 +1731,11 @@ var OpenAICompatibleImageModel = class {
+@@ -1667,8 +1731,13 @@ var OpenAICompatibleImageModel = class {
          fetch: this.config.fetch
        });
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === 'string') return [item.b64_json];
-+          if (typeof item.url === 'string') return [item.url];
++          if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
++        ...imageUsageMetadata(response2.usage),
          response: {
            timestamp: currentDate,
-@@ -1676,7 +1744,7 @@ var OpenAICompatibleImageModel = class {
+           modelId: this.modelId,
+@@ -1676,7 +1745,7 @@ var OpenAICompatibleImageModel = class {
          }
        };
      }
@@ -333,7 +335,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a3
        url: this.config.url({
          path: "/images/generations",
          modelId: this.modelId
-@@ -1687,8 +1755,8 @@ var OpenAICompatibleImageModel = class {
+@@ -1687,8 +1756,8 @@ var OpenAICompatibleImageModel = class {
          prompt,
          n,
          size,
@@ -344,7 +346,7 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a3
        },
        failedResponseHandler: (0, import_provider_utils5.createJsonErrorResponseHandler)(
          (_e = this.config.errorStructure) != null ? _e : defaultOpenAICompatibleErrorStructure
-@@ -1699,8 +1767,28 @@ var OpenAICompatibleImageModel = class {
+@@ -1699,9 +1768,30 @@ var OpenAICompatibleImageModel = class {
        abortSignal,
        fetch: this.config.fetch
      });
@@ -367,24 +369,32 @@ index ea415b862b2c36c3771b52ed8cd4fe88a784a46a..9dc51316dfc387d145d141135d6291a3
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,
++      ...imageUsageMetadata(response.usage),
        response: {
          timestamp: currentDate,
-@@ -1711,7 +1799,7 @@ var OpenAICompatibleImageModel = class {
+         modelId: this.modelId,
+@@ -1711,8 +1801,13 @@ var OpenAICompatibleImageModel = class {
    }
  };
  var openaiCompatibleImageResponseSchema = import_v48.z.object({
 -  data: import_v48.z.array(import_v48.z.object({ b64_json: import_v48.z.string() }))
-+  data: import_v48.z.array(import_v48.z.object({ b64_json: import_v48.z.string().nullish(), url: import_v48.z.string().nullish() }))
++  data: import_v48.z.array(import_v48.z.object({ b64_json: import_v48.z.string().nullish(), url: import_v48.z.string().nullish() })),
++  usage: import_v48.z.unknown().optional()
  });
++function imageUsageMetadata(raw) {
++  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
++  return { providerMetadata: { openaiCompatible: { images: [], usage: raw } } };
++}
  async function fileToBlob(file) {
    if (file.type === "url") {
+     return (0, import_provider_utils5.downloadBlob)(file.url);
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32ac6dafe73 100644
+index 66ab6a1..1e9402a 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -203,6 +203,7 @@ function convertToOpenAICompatibleChatMessages(prompt) {
@@ -673,20 +683,22 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32a
  var OpenAICompatibleImageModel = class {
    constructor(modelId, config) {
      this.modelId = modelId;
-@@ -1680,7 +1744,11 @@ var OpenAICompatibleImageModel = class {
+@@ -1680,8 +1744,13 @@ var OpenAICompatibleImageModel = class {
          fetch: this.config.fetch
        });
        return {
 -        images: response2.data.map((item) => item.b64_json),
 +        images: response2.data.flatMap((item) => {
-+          if (typeof item.b64_json === 'string') return [item.b64_json];
-+          if (typeof item.url === 'string') return [item.url];
++          if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++          if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +          return [];
 +        }),
          warnings,
++        ...imageUsageMetadata(response2.usage),
          response: {
            timestamp: currentDate,
-@@ -1689,7 +1757,7 @@ var OpenAICompatibleImageModel = class {
+           modelId: this.modelId,
+@@ -1689,7 +1758,7 @@ var OpenAICompatibleImageModel = class {
          }
        };
      }
@@ -695,7 +707,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32a
        url: this.config.url({
          path: "/images/generations",
          modelId: this.modelId
-@@ -1700,8 +1768,8 @@ var OpenAICompatibleImageModel = class {
+@@ -1700,8 +1769,8 @@ var OpenAICompatibleImageModel = class {
          prompt,
          n,
          size,
@@ -706,7 +718,7 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32a
        },
        failedResponseHandler: createJsonErrorResponseHandler4(
          (_e = this.config.errorStructure) != null ? _e : defaultOpenAICompatibleErrorStructure
-@@ -1712,8 +1780,28 @@ var OpenAICompatibleImageModel = class {
+@@ -1712,9 +1781,30 @@ var OpenAICompatibleImageModel = class {
        abortSignal,
        fetch: this.config.fetch
      });
@@ -729,70 +741,27 @@ index 66ab6a1aeeb1c4c72a81136a042052e50b55ba4b..6748f367b1b2d1a9fbe1e482d6dce32a
      return {
 -      images: response.data.map((item) => item.b64_json),
 +      images: response.data.flatMap((item) => {
-+        if (typeof item.b64_json === 'string') return [item.b64_json];
-+        if (typeof item.url === 'string') return [item.url];
++        if (typeof item.b64_json === 'string' && item.b64_json.length > 0) return [item.b64_json];
++        if (typeof item.url === 'string' && item.url.length > 0) return [item.url];
 +        return [];
 +      }),
        warnings,
++      ...imageUsageMetadata(response.usage),
        response: {
          timestamp: currentDate,
-@@ -1724,7 +1812,7 @@ var OpenAICompatibleImageModel = class {
+         modelId: this.modelId,
+@@ -1724,8 +1814,13 @@ var OpenAICompatibleImageModel = class {
    }
  };
  var openaiCompatibleImageResponseSchema = z8.object({
 -  data: z8.array(z8.object({ b64_json: z8.string() }))
-+  data: z8.array(z8.object({ b64_json: z8.string().nullish(), url: z8.string().nullish() }))
++  data: z8.array(z8.object({ b64_json: z8.string().nullish(), url: z8.string().nullish() })),
++  usage: z8.unknown().optional()
  });
++function imageUsageMetadata(raw) {
++  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
++  return { providerMetadata: { openaiCompatible: { images: [], usage: raw } } };
++}
  async function fileToBlob(file) {
    if (file.type === "url") {
-diff --git a/src/chat/openai-compatible-chat-language-model.ts b/src/chat/openai-compatible-chat-language-model.ts
-index a5dba91eabd76577f5123064b4573a3a7ae038b5..3a7d53c0fb0f50fc5f379ad6a21cdc23d6736908 100644
---- a/src/chat/openai-compatible-chat-language-model.ts
-+++ b/src/chat/openai-compatible-chat-language-model.ts
-@@ -212,7 +212,13 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
-       providerOptions,
-     );
- 
-+    const includeUsage = providerOptions?.openai?.includeUsage;
-+
-     return {
-+      includeUsage:
-+        typeof includeUsage === 'boolean'
-+          ? includeUsage
-+          : compatibleOptions.includeUsage,
-       metadataKey,
-       args: {
-         // model id:
-@@ -377,14 +383,15 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV3 {
-   async doStream(
-     options: LanguageModelV3CallOptions,
-   ): Promise<LanguageModelV3StreamResult> {
--    const { args, warnings, metadataKey } = await this.getArgs({ ...options });
-+    const { args, warnings, metadataKey, includeUsage } = await this.getArgs({
-+      ...options,
-+    });
- 
-     const body = this.transformRequestBody({
-       ...args,
-       stream: true,
- 
--      // only include stream_options when in strict compatibility mode:
--      stream_options: this.config.includeUsage
-+      stream_options: (includeUsage ?? this.config.includeUsage)
-         ? { include_usage: true }
-         : undefined,
-     });
-diff --git a/src/chat/openai-compatible-chat-options.ts b/src/chat/openai-compatible-chat-options.ts
-index 035ef5a0324d3d689d8dd7bd1493b6731d41540d..7e501105d244545d75dceda617ea7ab7136d28cc 100644
---- a/src/chat/openai-compatible-chat-options.ts
-+++ b/src/chat/openai-compatible-chat-options.ts
-@@ -9,6 +9,9 @@ export const openaiCompatibleLanguageModelChatOptions = z.object({
-    */
-   user: z.string().optional(),
- 
-+  /** Whether to request token usage in streaming responses for this call. */
-+  includeUsage: z.boolean().optional(),
-+
-   /**
-    * Reasoning effort for reasoning models. Defaults to `medium`.
-    */
+     return downloadBlob(file.url);

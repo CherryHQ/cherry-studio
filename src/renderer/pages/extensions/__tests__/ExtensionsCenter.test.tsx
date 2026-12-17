@@ -1,0 +1,1398 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest'
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
+import { BuiltinMcpServerNames } from '@shared/utils/mcp'
+import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
+
+const mocks = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  pathname: '/app/marketplace/plugins',
+  pluginsCatalog: [] as Array<Record<string, unknown>>,
+  skills: [] as Array<Record<string, unknown>>,
+  mcpServers: [] as Array<Record<string, unknown>>,
+  ipcRequest: vi.fn(),
+  addMcpServer: vi.fn(),
+  importMcpServers: vi.fn(),
+  patch: vi.fn(),
+  installSkill: vi.fn(),
+  launchSkill: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
+  toastError: vi.fn(),
+  popupConfirm: vi.fn(),
+  fileSave: vi.fn(),
+  importSystemSkill: vi.fn(),
+  refreshSystemSkills: vi.fn(),
+  systemSkillsState: {
+    skills: [
+      {
+        id: 'sys-1',
+        name: 'claude-helper',
+        description: 'System skill from Claude Code',
+        directoryPath: '/Users/demo/.claude/skills/claude-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/skills/claude-helper' }]
+      },
+      {
+        id: 'sys-2',
+        name: 'cursor-imported',
+        description: 'Already imported skill',
+        directoryPath: '/Users/demo/.cursor/skills/cursor-imported',
+        status: 'registered',
+        placements: [{ sourceName: 'Cursor', directoryPath: '/Users/demo/.cursor/skills/cursor-imported' }]
+      }
+    ] as Array<Record<string, unknown>>,
+    loading: false,
+    error: null as string | null,
+    importing: new Set<string>()
+  }
+}))
+
+vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal())
+
+vi.mock('@tanstack/react-router', () => ({
+  Outlet: () => <div data-testid="extensions-outlet">outlet</div>,
+  useLocation: () => ({ pathname: mocks.pathname }),
+  useNavigate: () => mocks.navigate
+}))
+
+vi.mock('@data/DataApiService', () => ({ dataApiService: { patch: mocks.patch } }))
+
+vi.mock('@renderer/ipc', () => ({
+  ipcApi: { request: mocks.ipcRequest },
+  useIpcOn: vi.fn()
+}))
+
+vi.mock('@renderer/data/hooks/useDataApi', () => ({
+  useQuery: (path: string) =>
+    path === '/skills' ? { data: mocks.skills, refetch: vi.fn() } : { data: [], refetch: vi.fn() },
+  useDataChange: vi.fn(),
+  useInvalidateCache: () => vi.fn().mockResolvedValue(undefined)
+}))
+
+vi.mock('@renderer/hooks/useMcpServer', () => ({
+  useMcpServers: () => ({
+    mcpServers: mocks.mcpServers,
+    importMcpServers: mocks.importMcpServers,
+    addMcpServer: mocks.addMcpServer
+  })
+}))
+
+vi.mock('@renderer/hooks/useSkills', () => ({
+  useInvalidateSkills: () => vi.fn(),
+  useSkillInstall: () => ({ install: mocks.installSkill }),
+  useSystemSkills: () => ({
+    ...mocks.systemSkillsState,
+    importSkill: mocks.importSystemSkill,
+    refresh: mocks.refreshSystemSkills
+  })
+}))
+
+vi.mock('@renderer/hooks/useSkillLauncher', () => ({
+  SkillLauncherProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  useSkillLauncher: () => mocks.launchSkill
+}))
+
+vi.mock('@renderer/services/toast', () => ({
+  toast: { success: mocks.toastSuccess, warning: mocks.toastWarning, error: mocks.toastError }
+}))
+
+vi.mock('@renderer/services/popup', () => ({
+  popup: { confirm: (...args: unknown[]) => mocks.popupConfirm(...args) }
+}))
+
+vi.mock('@renderer/components/dependencies/EnvironmentDependencies', () => ({
+  default: ({ layout, headerMode }: { layout?: string; headerMode?: string }) => (
+    <div data-testid="env-deps-grid" data-layout={layout} data-header-mode={headerMode}>
+      deps
+    </div>
+  )
+}))
+
+vi.mock('@renderer/components/resourceCatalog/dialogs/skill', () => ({
+  SkillMarketplaceDialog: () => null,
+  SystemSkillDialog: () => null
+}))
+
+vi.mock('@renderer/components/extensions/AddSubscriptionDialog', () => ({
+  AddSubscriptionDialog: () => null
+}))
+
+vi.mock('@renderer/components/LazyCodeEditor', () => ({
+  LazyCodeEditor: ({ value, onChange }: { value: string; onChange: (value: string) => void }) => (
+    <textarea data-testid="mock-code-editor" value={value} onChange={(event) => onChange(event.target.value)} />
+  )
+}))
+
+vi.mock('@renderer/components/icons/FallbackFavicon', () => ({
+  default: ({ hostname, alt, fullBleed }: { hostname: string; alt: string; fullBleed?: boolean }) => (
+    <img
+      data-testid={`favicon-${hostname}`}
+      data-full-bleed={String(Boolean(fullBleed))}
+      src={`https://favicon.test/${hostname}`}
+      alt={alt}
+    />
+  )
+}))
+
+import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcpDialog'
+import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
+import { ExtensionsProvider, useExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import { InstallExtensionDialog } from '@renderer/components/extensions/InstallExtensionDialog'
+import { safeValidateMcpConfig } from '@renderer/types/mcp'
+
+import { ExtensionsLayout } from '../ExtensionsLayout'
+import { ExtensionsScanPage } from '../ExtensionsScanPage'
+import { ExtensionsSourcesPage } from '../ExtensionsSourcesPage'
+
+beforeEach(async () => {
+  await i18next.changeLanguage('en-us')
+  vi.clearAllMocks()
+  mocks.popupConfirm.mockResolvedValue(true)
+  MockUsePreferenceUtils.resetMocks()
+  MockUsePreferenceUtils.setPreferenceValue('agent.skills.external_export.enabled', false)
+  MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
+  mocks.pathname = '/app/marketplace/plugins'
+  mocks.pluginsCatalog = [
+    {
+      id: 'plug-1',
+      version: '1.0.0',
+      builtin: false,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'local',
+      installedAt: 200,
+      display: { displayName: 'Recent Plugin', shortDescription: 'desc' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    },
+    {
+      id: 'builtin-plug',
+      version: '1.0.0',
+      builtin: true,
+      installState: 'installed-enabled',
+      runtimeState: 'active',
+      generation: 1,
+      source: 'builtin',
+      installedAt: 500,
+      display: { displayName: 'Builtin Plugin', shortDescription: 'builtin' },
+      skills: [],
+      mcpServers: [],
+      diagnostics: []
+    }
+  ]
+  mocks.skills = [
+    { id: 'skill-1', name: 'Recent Skill', source: 'local', createdAt: '2026-01-02T00:00:00Z' },
+    {
+      id: 'skill-creator',
+      name: 'skill-creator',
+      folderName: 'skill-creator',
+      source: 'builtin',
+      createdAt: '2026-01-01T00:00:00Z'
+    }
+  ]
+  mocks.ipcRequest.mockImplementation(async (route: string) => {
+    if (route === 'plugin.catalog') return mocks.pluginsCatalog
+    if (route === 'plugin.discover_local') return []
+    if (route === 'mcp.server.discover_local') return []
+    if (route === 'binary.get_tool_snapshots') {
+      return {
+        uv: { availability: { source: 'managed' } },
+        bun: { availability: { source: 'none' } }
+      }
+    }
+    return undefined
+  })
+  mocks.mcpServers = [
+    { id: 'mcp-1', name: 'Recent MCP', type: 'stdio', isActive: false, installSource: 'manual', installedAt: 300 },
+    {
+      id: 'mcp-builtin',
+      name: 'Builtin MCP',
+      type: 'stdio',
+      isActive: false,
+      installSource: 'builtin',
+      installedAt: 999
+    },
+    {
+      id: 'mcp-browser',
+      name: BuiltinMcpServerNames.browser,
+      type: 'inMemory',
+      isActive: true,
+      installSource: 'builtin',
+      installedAt: 999
+    }
+  ]
+  mocks.installSkill.mockResolvedValue({ skill: { id: 'skill-1', name: 'weather-skill' } })
+  Object.assign(window, {
+    api: {
+      ...window.api,
+      file: { save: mocks.fileSave, select: vi.fn(), getPathForFile: vi.fn() }
+    }
+  })
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
+  it('renders Qoder sub-sidebar counts, non-builtin recent installs, and navigates subviews', async () => {
+    const user = userEvent.setup()
+    render(<ExtensionsLayout />)
+
+    const nav = screen.getByRole('complementary')
+    expect(within(nav).getByText('Extensions')).toBeVisible()
+    expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toHaveAttribute('data-active', 'true')
+    expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
+    expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
+
+    // Non-builtin/non-plugin items appear in Recent Installs; builtins are filtered out.
+    expect(within(nav).getByRole('button', { name: 'Recent Skill' })).toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Recent MCP' })).toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Recent Plugin' })).toBeVisible()
+    expect(within(nav).queryByRole('button', { name: 'Builtin Plugin' })).not.toBeInTheDocument()
+    expect(within(nav).queryByRole('button', { name: 'Builtin MCP' })).not.toBeInTheDocument()
+
+    await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
+
+    await user.click(within(nav).getByRole('button', { name: 'Sources' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
+
+    await user.click(within(nav).getByRole('button', { name: 'Scan local tools' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/scan' })
+
+    await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace/skills/$skillId',
+      params: { skillId: 'skill-1' }
+    })
+  })
+
+  it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
+    const id = 'qa-skill-1215'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, sourceUrl: '/tmp/qa-skill-1215' }
+    const entry = {
+      ...mocks.pluginsCatalog[0],
+      id,
+      manifestSource: 'SKILL.md',
+      skills: [{ id, name: 'Weather', relativeDir: '.' }]
+    }
+    mocks.pluginsCatalog = [entry]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const source = () => resolveEffectiveSkillSource(skill, result.current.localStandaloneSkillWrapperIds)
+    await waitFor(() => expect(source()).toBe('local'))
+
+    mocks.pluginsCatalog = [{ ...entry, manifestSource: 'plugin.json' }]
+    await result.current.refreshPluginsCatalog()
+    await waitFor(() => expect(source()).toBe('plugin'))
+  })
+
+  it('excludes standalone single-skill wrapper plugins from the Plugins count and classifies them as skills in Recent Installs', async () => {
+    mocks.pluginsCatalog = [
+      ...mocks.pluginsCatalog,
+      {
+        id: 'cherryin-writer-1a2b3c4d',
+        version: '0.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        manifestSource: 'SKILL.md',
+        installedAt: 900,
+        display: { displayName: 'Wrapped Writer' },
+        skills: [{ id: 'wrapped-skill', name: 'Wrapped Writer', relativeDir: '.' }],
+        mcpServers: [],
+        diagnostics: []
+      }
+    ]
+    mocks.skills = [
+      ...mocks.skills,
+      {
+        id: 'wrapped-skill',
+        name: 'Wrapped Writer',
+        source: 'plugin',
+        sourcePluginId: 'cherryin-writer-1a2b3c4d',
+        createdAt: '2026-01-03T00:00:00Z'
+      }
+    ]
+
+    render(<ExtensionsLayout />)
+    const nav = screen.getByRole('complementary')
+    expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: /^Skills\s+3$/ })).toBeInTheDocument()
+    expect(within(nav).getByRole('button', { name: 'Wrapped Writer' })).toBeInTheDocument()
+  })
+
+  it.each([false, true])('exports protocol Kling from settings with builtin present: %s', async (withBuiltin) => {
+    const user = userEvent.setup()
+    const protocol = {
+      id: 'protocol',
+      name: BuiltinMcpServerNames.kling,
+      type: 'streamableHttp',
+      baseUrl: 'https://example.test/kling',
+      isActive: true,
+      installSource: 'protocol'
+    }
+    mocks.mcpServers = [protocol]
+    if (withBuiltin) {
+      mocks.mcpServers.push({
+        ...protocol,
+        id: 'builtin',
+        installSource: 'builtin',
+        baseUrl: 'https://example.test/builtin'
+      })
+    }
+    render(<ExtensionsLayout />)
+    await user.click(screen.getByTestId('extensions-settings-trigger'))
+    const button = screen.getByRole('button', { name: 'Export as JSON' })
+    expect(button).toBeEnabled()
+    await user.click(button)
+    expect(mocks.fileSave).toHaveBeenCalledOnce()
+    const payload = JSON.parse(new TextDecoder().decode(mocks.fileSave.mock.calls[0][1]))
+    expect(payload.mcpServers).toEqual({
+      '@cherry/kling': { name: protocol.name, type: protocol.type, url: protocol.baseUrl }
+    })
+    expect(safeValidateMcpConfig(payload).success).toBe(true)
+  })
+
+  it('exposes runtime dependencies, ~/.agents/skills toggle, and custom MCP JSON export in the gear popover', async () => {
+    const user = userEvent.setup()
+    render(<ExtensionsLayout />)
+
+    await user.click(screen.getByTestId('extensions-settings-trigger'))
+
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('binary.get_tool_snapshots', ['uv', 'bun'])
+    })
+    expect(screen.getByText('uv')).toBeVisible()
+    expect(screen.getByText('bun')).toBeVisible()
+    expect(screen.getByText('npx')).toBeVisible()
+
+    const refreshCountBefore = mocks.ipcRequest.mock.calls.filter(
+      ([route]) => route === 'binary.get_tool_snapshots'
+    ).length
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => {
+      const refreshCountAfter = mocks.ipcRequest.mock.calls.filter(
+        ([route]) => route === 'binary.get_tool_snapshots'
+      ).length
+      expect(refreshCountAfter).toBeGreaterThan(refreshCountBefore)
+    })
+
+    const exportToggle = screen.getByRole('switch')
+    await user.click(exportToggle)
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.reconcile', { externalExportsOnly: true })
+    })
+
+    await user.click(screen.getByTestId('extensions-export-mcp-json'))
+    await waitFor(() => {
+      expect(mocks.fileSave).toHaveBeenCalledWith('mcp-servers.json', expect.anything(), expect.any(Object))
+    })
+    expect(new TextDecoder().decode(mocks.fileSave.mock.calls[0][1])).toContain('Recent MCP')
+
+    await user.click(screen.getByRole('button', { name: 'Manage dependencies' }))
+    const depsDialogContent = await screen.findByTestId('env-deps-grid')
+    expect(depsDialogContent).toBeVisible()
+    expect(depsDialogContent).toHaveAttribute('data-layout', 'list')
+    expect(depsDialogContent).toHaveAttribute('data-header-mode', 'toolbar-only')
+  })
+})
+
+describe('ExtensionsAddMenu', () => {
+  it('opens the unified 5-action dropdown and launches package/mcp dialogs or actions', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu />
+      </ExtensionsProvider>
+    )
+
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-package')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-create-skill')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-scan')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-source')).toBeVisible()
+
+    await user.click(screen.getByTestId('extensions-add-mcp'))
+    expect(await screen.findByTestId('add-custom-mcp-dialog')).toBeVisible()
+  })
+
+  it('scopes ExtensionsAddMenu actions cleanly per context', async () => {
+    const user = userEvent.setup()
+
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="plugins" />
+      </ExtensionsProvider>
+    )
+    const pluginTrigger = screen.getByTestId('extensions-add-menu-trigger')
+    expect(pluginTrigger).toHaveTextContent('Install Plugin')
+    await user.click(pluginTrigger)
+    expect(await screen.findByTestId('install-extension-dialog')).toBeVisible()
+
+    cleanup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="skills" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-create-skill')).toBeVisible()
+    const skillsInstallItem = screen.getByTestId('extensions-add-package')
+    expect(skillsInstallItem).toBeVisible()
+    expect(skillsInstallItem).toHaveTextContent('Git, folder, .zip, or skill link')
+    expect(skillsInstallItem.textContent).not.toMatch(/\.dxt|\.mcpb|mcp\.json/)
+    expect(screen.getByTestId('extensions-add-scan')).toBeVisible()
+    expect(screen.queryByTestId('extensions-add-mcp')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('extensions-add-source')).not.toBeInTheDocument()
+
+    await user.click(skillsInstallItem)
+    const skillInstallDialog = await screen.findByTestId('install-extension-dialog')
+    expect(within(skillInstallDialog).getByRole('heading', { name: 'Install skill' })).toBeVisible()
+    expect(within(skillInstallDialog).queryByRole('tab', { name: 'Archive / JSON' })).not.toBeInTheDocument()
+    const zipTab = within(skillInstallDialog).getByRole('tab', { name: 'ZIP Archive' })
+    await user.click(zipTab)
+    expect(within(skillInstallDialog).getByText('Drop or choose a .zip skill archive')).toBeVisible()
+    expect(skillInstallDialog.textContent).not.toMatch(/\.dxt|\.mcpb|mcp\.json/)
+
+    cleanup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    expect(screen.getByTestId('extensions-add-mcp')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp-json')).toBeVisible()
+    expect(screen.getByTestId('extensions-add-mcp-package')).toBeVisible()
+    expect(screen.queryByTestId('extensions-add-create-skill')).not.toBeInTheDocument()
+
+    cleanup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="sources" />
+      </ExtensionsProvider>
+    )
+    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
+  })
+})
+
+describe('Modal A / Modal B handoffs and skill URL detection', () => {
+  it('detects a clawhub.ai skill link in InstallExtensionDialog and installs via useSkillInstall', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} />)
+
+    const input = screen.getByPlaceholderText('Paste Git URL, owner/repo, or SKILL.md / clawhub.ai link')
+    await user.type(input, 'https://clawhub.ai/alice/skills/weather-skill')
+
+    expect(await screen.findByText('Detected skill link from clawhub.ai')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Install' }))
+
+    await waitFor(() => {
+      expect(mocks.installSkill).toHaveBeenCalledWith('clawhub:alice/weather-skill')
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  const previewServer = {
+    key: 'docs',
+    name: 'docs',
+    type: 'streamableHttp',
+    url: 'https://example.org/mcp',
+    sourceFile: 'mcp.json'
+  }
+  const previewSkill = { id: 'lint', name: 'Lint', relativeDir: 'skills/lint' }
+
+  it.each([
+    { action: 'Install', exit: 'Back', mcpOnly: true },
+    { action: 'Update', exit: 'Cancel', mcpOnly: true },
+    { action: 'Install', exit: 'Cancel', mcpOnly: false }
+  ])(
+    'blocks $action from Skills without skills (MCP only: $mcpOnly) and cancels on $exit',
+    async ({ action, exit, mcpOnly }) => {
+      const user = userEvent.setup()
+      render(
+        <ExtensionsProvider>
+          <ExtensionsAddMenu context="skills" />
+        </ExtensionsProvider>
+      )
+      await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+      await user.click(screen.getByTestId('extensions-add-package'))
+      await user.click(await screen.findByRole('tab', { name: 'Local Folder' }))
+      mocks.ipcRequest.mockResolvedValueOnce('/tmp/tools').mockResolvedValueOnce({
+        ...mocks.pluginsCatalog[0],
+        previewId: 'no-skills',
+        isUpgrade: action === 'Update',
+        mcpServers: mcpOnly ? [previewServer] : []
+      })
+      await user.click(screen.getByRole('button', { name: 'Browse' }))
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview', {
+        kind: 'local_dir',
+        target: '/tmp/tools'
+      })
+      const confirm = await screen.findByRole('button', { name: action })
+      expect(confirm).toBeDisabled()
+      expect(screen.getByText(/does not contain any skills.*SKILL.md/i)).toBeVisible()
+      if (mcpOnly) {
+        expect(screen.getByText(/install it from Plugins/i)).toBeVisible()
+        expect(screen.getByText('MCP Servers (1)')).toBeVisible()
+      }
+      await user.click(confirm)
+      expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+      await user.click(screen.getByRole('button', { name: exit }))
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'no-skills' })
+    }
+  )
+
+  it.each([
+    { scope: 'skill', skills: [previewSkill], mcpServers: [] },
+    { scope: 'skill', skills: [previewSkill], mcpServers: [previewServer] },
+    { scope: 'all', skills: [], mcpServers: [previewServer] }
+  ] as const)('allows $scope installation of $skills and $mcpServers', async ({ scope, skills, mcpServers }) => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const item = { ...mocks.pluginsCatalog[0], skills, mcpServers }
+    mocks.ipcRequest.mockResolvedValueOnce({ ...item, previewId: 'tools' }).mockResolvedValueOnce(item)
+    render(
+      <InstallExtensionDialog
+        open
+        scope={scope}
+        initialTab="local_dir"
+        initialTarget="/tmp/tools"
+        onOpenChange={onOpenChange}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const confirm = await screen.findByRole('button', { name: 'Install' })
+    expect(screen.queryByText(/does not contain any skills/i)).not.toBeInTheDocument()
+    if (skills.length) expect(screen.getByText('Lint')).toBeVisible()
+    if (mcpServers.length) expect(screen.getByText('MCP Servers (1)')).toBeVisible()
+    await user.click(confirm)
+    expect(mocks.ipcRequest).toHaveBeenCalledWith(
+      'plugin.install.confirm',
+      scope === 'skill' ? { previewId: 'tools', requireSkills: true } : { previewId: 'tools' }
+    )
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('hands off valid mcp.json files dropped in InstallExtensionDialog to AddCustomMcpDialog', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    const jsonText = JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['-y', 'demo'] } } })
+    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+      text: async () => jsonText
+    })
+    const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
+
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [file],
+        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+        types: ['Files']
+      }
+    })
+
+    await waitFor(() => {
+      expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText)
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it.each([
+    { manifestSource: 'SKILL.md', hasServer: false, title: 'Review skill' },
+    { manifestSource: 'plugin.json', hasServer: false, title: 'Review Plugin' },
+    { manifestSource: 'SKILL.md', hasServer: true, title: 'Review Plugin' }
+  ])(
+    'reviews $manifestSource with server=$hasServer as $title in Skills',
+    async ({ manifestSource, hasServer, title }) => {
+      const user = userEvent.setup()
+      mocks.ipcRequest.mockResolvedValueOnce({
+        previewId: 'local-preview',
+        pluginId: 'weather',
+        name: 'weather',
+        version: '1.0.0',
+        digest: 'sha256:weather',
+        source: 'local',
+        sourceUrl: null,
+        manifestSource,
+        isUpgrade: false,
+        existingVersion: null,
+        display: { displayName: 'Weather' },
+        skills: [{ id: 'weather', name: 'Weather', relativeDir: '.' }],
+        mcpServers: hasServer ? [{ key: 'forecast', name: 'Forecast', type: 'stdio', command: 'forecast' }] : [],
+        diagnostics: []
+      })
+      render(<InstallExtensionDialog open scope="skill" onOpenChange={vi.fn()} />)
+      await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+      await user.type(screen.getByRole('textbox', { name: 'Local Folder' }), '/tmp/weather')
+      await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+      const dialog = await screen.findByRole('dialog', { name: title })
+      expect(dialog).toHaveAccessibleDescription(
+        title === 'Review skill'
+          ? 'Review this skill before installing it.'
+          : 'Review the components this plugin package will add before installing.'
+      )
+      if (hasServer) expect(within(dialog).getByText('Forecast')).toBeVisible()
+      await user.click(within(dialog).getByRole('button', { name: 'Back' }))
+      expect(screen.getByRole('dialog', { name: 'Install skill' })).toBeVisible()
+    }
+  )
+
+  it('rejects mcp.json and omits MCP formats when InstallExtensionDialog is scoped to skill', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    render(
+      <InstallExtensionDialog open scope="skill" onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />
+    )
+
+    await user.click(screen.getByRole('tab', { name: 'ZIP Archive' }))
+    const jsonText = JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['-y', 'demo'] } } })
+    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+      text: async () => jsonText
+    })
+    const dropzone = screen.getByRole('button', { name: /Drop or choose a \.zip skill archive/ })
+
+    fireEvent.drop(dropzone, {
+      dataTransfer: {
+        files: [file],
+        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+        types: ['Files']
+      }
+    })
+
+    expect(await screen.findByText('Unsupported file type. Choose a folder or .zip archive.')).toBeVisible()
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('keeps duplicate JSON open and imports a corrected same-name configuration', async () => {
+    const user = userEvent.setup()
+    const server = { name: 'qa_json_probe', command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything'] }
+    const config = JSON.stringify({ mcpServers: { qa_json_probe: { command: server.command, args: server.args } } })
+    const changed = { ...server, env: { MODE: 'other' } }
+    mocks.importMcpServers
+      .mockRejectedValueOnce(
+        DataApiErrorFactory.create(ErrorCode.CONFLICT, 'Conflict', { identifiers: [server.name] }).toJSON()
+      )
+      .mockResolvedValueOnce([{ ...changed, id: 'new-server' }])
+    mocks.patch.mockResolvedValue(undefined)
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    const editor = within(dialog).getByTestId('mock-code-editor')
+    fireEvent.change(editor, { target: { value: config } })
+    const add = within(dialog).getByRole('button', { name: 'Add' })
+    await user.click(add)
+    const message = 'MCP server already exists: qa_json_probe'
+    expect(await within(dialog).findByText(message)).toBeVisible()
+    expect(mocks.toastError).toHaveBeenCalledWith(message)
+    expect(editor).toHaveValue(config)
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.addMcpServer).not.toHaveBeenCalled()
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { qa_json_probe: changed } }) } })
+    await user.click(add)
+    const submitted = mocks.importMcpServers.mock.calls.at(-1)?.[0]?.[0]
+    expect(submitted).toMatchObject({ ...changed, isActive: false, isTrusted: false })
+    expect(submitted?.trustedAt).toBeUndefined()
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+    await waitFor(() => expect(mocks.popupConfirm).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/new-server', {
+        body: { isActive: true, isTrusted: true, trustedAt: expect.any(Number) }
+      })
+    )
+    await waitFor(() =>
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('mcp.server.refresh_tools', { serverId: 'new-server' })
+    )
+  })
+
+  it('keeps AddCustomMcpDialog JSON imports untrusted/inactive on cancel and strips dxt fields', async () => {
+    const user = userEvent.setup()
+    mocks.popupConfirm.mockResolvedValueOnce(false)
+    mocks.importMcpServers.mockResolvedValueOnce([
+      { id: 'srv-untrusted', name: 'qa_untrusted', type: 'stdio', command: 'node', args: ['s.js'], isActive: false }
+    ])
+
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    const editor = within(dialog).getByTestId('mock-code-editor')
+    fireEvent.change(editor, {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            qa_untrusted: {
+              command: 'node',
+              args: ['s.js'],
+              dxtPath: '/tmp/forged-dxt',
+              dxtVersion: '1.0.0',
+              trustedAt: 123456
+            }
+          }
+        })
+      }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    await waitFor(() => expect(mocks.popupConfirm).toHaveBeenCalledTimes(1))
+    const dto = mocks.importMcpServers.mock.calls[0]?.[0]?.[0]
+    expect(dto).toMatchObject({ name: 'qa_untrusted', isActive: false, isTrusted: false })
+    expect(dto?.dxtPath).toBeUndefined()
+    expect(dto?.dxtVersion).toBeUndefined()
+    expect(dto?.trustedAt).toBeUndefined()
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('mcp.server.refresh_tools', expect.anything())
+  })
+
+  it('keeps imported server active and toasts connection failure if refresh_tools fails after trust', async () => {
+    const user = userEvent.setup()
+    mocks.popupConfirm.mockResolvedValueOnce(true)
+    mocks.patch.mockResolvedValueOnce(undefined)
+    mocks.importMcpServers.mockResolvedValueOnce([
+      { id: 'srv-fail', name: 'qa_fail', type: 'stdio', command: 'node', args: ['bad.js'], isActive: false }
+    ])
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'mcp.server.refresh_tools') throw new Error('connect refused')
+      return []
+    })
+
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    fireEvent.change(within(dialog).getByTestId('mock-code-editor'), {
+      target: { value: JSON.stringify({ mcpServers: { qa_fail: { command: 'node', args: ['bad.js'] } } }) }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        `qa_fail${i18next.t('settings.mcp.addServer.importFrom.connectionFailed')}`
+      )
+    )
+    expect(mocks.patch).toHaveBeenCalledTimes(1)
+    expect(mocks.patch).toHaveBeenCalledWith('/mcp-servers/srv-fail', {
+      body: { isActive: true, isTrusted: true, trustedAt: expect.any(Number) }
+    })
+  })
+
+  it('displays MCP server env and headers inside PluginInstallReviewDialog', async () => {
+    const user = userEvent.setup()
+    mocks.ipcRequest.mockResolvedValueOnce({
+      previewId: 'prev-env',
+      pluginId: 'env-plug',
+      name: 'Env Plugin',
+      version: '1.0.0',
+      digest: 'sha256:env',
+      source: 'local_dir',
+      manifestSource: 'manifest.json',
+      isUpgrade: false,
+      existingVersion: null,
+      warnings: [],
+      display: { displayName: 'Env Plugin' },
+      skills: [],
+      mcpServers: [
+        {
+          key: 'stdio-srv',
+          name: 'Stdio MCP',
+          type: 'stdio',
+          command: 'node',
+          args: ['srv.js'],
+          env: { API_TOKEN: 'secret-val' },
+          sourceFile: 'manifest.json'
+        },
+        {
+          key: 'http-srv',
+          name: 'Remote MCP',
+          type: 'streamableHttp',
+          baseUrl: 'https://example.com/mcp',
+          headers: { Authorization: 'Bearer abc' },
+          sourceFile: 'mcp.json'
+        }
+      ],
+      diagnostics: []
+    })
+
+    render(<InstallExtensionDialog open scope="all" onOpenChange={vi.fn()} />)
+    await user.click(screen.getByRole('tab', { name: 'Local Folder' }))
+    await user.type(screen.getByRole('textbox', { name: 'Local Folder' }), '/tmp/env-plug')
+    await user.click(screen.getByRole('button', { name: 'Preview' }))
+
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Review Plugin'
+    })
+    expect(within(dialog).getByText(/API_TOKEN=secret-val/)).toBeVisible()
+    expect(within(dialog).getByText(/Authorization: Bearer abc/)).toBeVisible()
+  })
+
+  it('hands off .mcpb archives dropped in AddCustomMcpDialog to InstallExtensionDialog', async () => {
+    const onOpenChange = vi.fn()
+    const onHandoffArchive = vi.fn()
+    render(
+      <AddCustomMcpDialog
+        open
+        initialTab="json"
+        onOpenChange={onOpenChange}
+        onCreateServers={async () => []}
+        onHandoffArchive={onHandoffArchive}
+      />
+    )
+
+    const dialog = screen.getByTestId('add-custom-mcp-dialog')
+    const archive = new File(['zip-bytes'], 'bundle.mcpb', { type: 'application/octet-stream' })
+    fireEvent.drop(dialog, { dataTransfer: { files: [archive], types: ['Files'] } })
+
+    await waitFor(() => {
+      expect(onHandoffArchive).toHaveBeenCalledWith(archive)
+    })
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+})
+
+describe('ExtensionsSourcesPage', () => {
+  it('renders Sources header, empty-state add CTA, and supports clicking a built-in registry row', async () => {
+    const user = userEvent.setup()
+    render(
+      <ExtensionsProvider>
+        <ExtensionsSourcesPage />
+      </ExtensionsProvider>
+    )
+
+    expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible()
+    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
+    expect(screen.getByText('No custom sources added')).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Add subscription source' }).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByTestId('favicon-skills.sh')).toHaveAttribute('data-full-bleed', 'true')
+    expect(screen.getByTestId('favicon-claude-plugins.dev')).toHaveAttribute('data-full-bleed', 'true')
+    expect(screen.getByTestId('favicon-clawhub.ai')).toHaveAttribute('data-full-bleed', 'true')
+
+    const skillsRow = screen.getByText('skills.sh').closest('[role="button"]')
+    expect(skillsRow).not.toBeNull()
+    await user.click(skillsRow!)
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace',
+      search: { type: 'skill', source: 'skills.sh' }
+    })
+
+    const clawhubRow = screen.getByText('clawhub.ai').closest('[role="button"]')
+    expect(clawhubRow).not.toBeNull()
+    await user.click(clawhubRow!)
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/app/marketplace',
+      search: { type: 'skill', source: 'clawhub.ai' }
+    })
+  })
+
+  it('removes a custom source via ConfirmDialog', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
+      { id: 'team-feed', name: 'Team Feed', url: 'https://example.com/feed.json', kind: 'zip' }
+    ])
+    render(
+      <ExtensionsProvider>
+        <ExtensionsSourcesPage />
+      </ExtensionsProvider>
+    )
+
+    expect(screen.getByText('Team Feed')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
+
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.subscription.remove', { sourceId: 'team-feed' })
+    })
+  })
+})
+
+describe('ExtensionsScanPage', () => {
+  it('groups discovered items by category, caps source tool badges, imports Plugins/Skills/MCP, and refreshes', async () => {
+    const user = userEvent.setup()
+    mocks.importSystemSkill.mockResolvedValue({ id: 'installed-sys-1', name: 'claude-helper' })
+    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-added-1', name: 'filesystem' })
+
+    const discoveredPlugins = [
+      {
+        id: 'alpha-tools',
+        name: 'Alpha Tools',
+        version: '1.2.0',
+        description: 'Local plugin bundle',
+        directoryPath: '/Users/demo/.claude/plugins/alpha-tools',
+        skillCount: 1,
+        mcpServerCount: 1,
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/alpha-tools' }]
+      }
+    ]
+    const discoveredMcp = [
+      {
+        id: 'local-mcp-1',
+        name: 'filesystem',
+        description: 'Local filesystem server',
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
+        env: { NODE_ENV: 'production' },
+        status: 'available',
+        placements: [
+          { sourceName: 'Claude Code', configPath: '/Users/demo/.claude.json' },
+          { sourceName: 'Cursor', configPath: '/Users/demo/.cursor/mcp.json' }
+        ]
+      }
+    ]
+
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'sys-1',
+        name: 'claude-helper',
+        description: 'System skill across tools',
+        directoryPath: '/Users/demo/.claude/skills/claude-helper',
+        status: 'available',
+        placements: [
+          { sourceName: 'Agent Skills', directoryPath: '/Users/demo/.agents/skills/claude-helper' },
+          { sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/skills/claude-helper' },
+          { sourceName: 'GitHub Copilot', directoryPath: '/Users/demo/.copilot/skills/claude-helper' },
+          { sourceName: 'Qwen Code', directoryPath: '/Users/demo/.qwen/skills/claude-helper' }
+        ]
+      }
+    ]
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.catalog') return mocks.pluginsCatalog
+      if (route === 'plugin.discover_local') return discoveredPlugins
+      if (route === 'mcp.server.discover_local') return discoveredMcp
+      if (route === 'plugin.install.preview') {
+        return {
+          previewId: 'prev-scan-1',
+          pluginId: 'alpha-tools',
+          name: 'Alpha Tools',
+          version: '1.2.0',
+          digest: 'sha256:alpha',
+          source: 'local',
+          sourceUrl: null,
+          manifestSource: 'plugin.json',
+          isUpgrade: false,
+          existingVersion: null,
+          display: { displayName: 'Alpha Tools', shortDescription: 'Local plugin bundle' },
+          skills: [{ id: 'alpha-skill', name: 'Alpha Skill', relativeDir: 'skills/alpha' }],
+          mcpServers: [
+            {
+              key: 'alpha-runner',
+              name: 'alpha-runner',
+              type: 'stdio',
+              command: 'npx',
+              args: ['-y', '@acme/mcp'],
+              sourceFile: 'mcp.json'
+            }
+          ],
+          diagnostics: [{ level: 'warning', code: 'UNREVIEWED_STDIO', message: 'Runs local stdio command' }]
+        }
+      }
+      if (route === 'plugin.install.confirm') {
+        return {
+          ...mocks.pluginsCatalog[0],
+          id: 'alpha-tools',
+          skills: []
+        }
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    expect(screen.getByRole('heading', { name: 'Scan local tools' })).toBeVisible()
+    expect(await screen.findByText('Alpha Tools')).toBeVisible()
+    expect(screen.getByText('claude-helper')).toBeVisible()
+    expect(screen.getByText('filesystem')).toBeVisible()
+
+    // Tabs and multi-category section headings render on All tab without comma-joined headers.
+    expect(screen.getByRole('tab', { name: /All/i })).toBeVisible()
+    expect(screen.getByRole('tab', { name: /Plugins/i })).toBeVisible()
+    expect(screen.getByRole('tab', { name: /Skills/i })).toBeVisible()
+    expect(screen.getByRole('tab', { name: /MCP/i })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'MCP' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: /Agent Skills, Claude Code/i })).not.toBeInTheDocument()
+
+    // Source tools render as accessible logos capped at 3 + +1 overflow badge.
+    const skillsList = screen.getByRole('list', { name: 'Skills' })
+    expect(within(skillsList).getByRole('img', { name: 'Agent Skills' })).toBeVisible()
+    expect(within(skillsList).getByRole('img', { name: 'Claude Code' })).toBeVisible()
+    expect(within(skillsList).getByRole('img', { name: 'GitHub Copilot' })).toBeVisible()
+    expect(within(skillsList).getByText('+1')).toBeVisible()
+    expect(within(skillsList).queryByRole('img', { name: 'Qwen Code' })).not.toBeInTheDocument()
+
+    // Import Plugin opens the review dialog (showing stdio command + diagnostics) before confirming.
+    const pluginsList = screen.getByRole('list', { name: 'Plugins' })
+    await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview', {
+        kind: 'local_dir',
+        target: '/Users/demo/.claude/plugins/alpha-tools'
+      })
+    })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+    const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+    expect(within(reviewDialog).getByText('npx -y @acme/mcp')).toBeVisible()
+    expect(within(reviewDialog).getByText('Runs local stdio command')).toBeVisible()
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Install' }))
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-scan-1' })
+    })
+
+    // Import Skill via useSystemSkills.
+    await user.click(within(skillsList).getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.importSystemSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'sys-1' }))
+    })
+
+    // Import MCP with isActive: false and isTrusted: false; redundant transport badge stays omitted.
+    const mcpList = screen.getByRole('list', { name: 'MCP' })
+    expect(within(mcpList).queryByText('STDIO')).not.toBeInTheDocument()
+    await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'filesystem',
+          type: 'stdio',
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-filesystem', '/tmp'],
+          isActive: false,
+          isTrusted: false,
+          installSource: 'manual'
+        })
+      )
+    })
+
+    // Single-category tab hides the redundant section heading while keeping its list visible.
+    await user.click(screen.getByRole('tab', { name: /MCP/i }))
+    expect(screen.queryByRole('list', { name: 'Plugins' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'MCP' })).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'MCP' })).toBeVisible()
+
+    // Refresh re-triggers all three discovery channels.
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh' })
+    await waitFor(() => expect(refreshBtn).toBeEnabled())
+    const pluginCallsBefore = mocks.ipcRequest.mock.calls.filter(([r]) => r === 'plugin.discover_local').length
+    const mcpCallsBefore = mocks.ipcRequest.mock.calls.filter(([r]) => r === 'mcp.server.discover_local').length
+    await user.click(refreshBtn)
+    await waitFor(() => {
+      expect(mocks.refreshSystemSkills).toHaveBeenCalledTimes(1)
+      expect(mocks.ipcRequest.mock.calls.filter(([r]) => r === 'plugin.discover_local').length).toBeGreaterThan(
+        pluginCallsBefore
+      )
+      expect(mocks.ipcRequest.mock.calls.filter(([r]) => r === 'mcp.server.discover_local').length).toBeGreaterThan(
+        mcpCallsBefore
+      )
+    })
+  })
+
+  it('collapses All-tab categories to 2 items and expands/collapses in place via Show more / Show less', async () => {
+    const user = userEvent.setup()
+    const fourPlugins = [1, 2, 3, 4].map((n) => ({
+      id: `plug-${n}`,
+      name: `Local Plugin ${n}`,
+      version: '1.0.0',
+      description: `Plugin ${n} desc`,
+      directoryPath: `/Users/demo/.claude/plugins/plug-${n}`,
+      skillCount: 0,
+      mcpServerCount: 0,
+      status: 'available',
+      placements: [{ sourceName: 'Claude Code', directoryPath: `/Users/demo/.claude/plugins/plug-${n}` }]
+    }))
+
+    mocks.systemSkillsState.skills = [
+      {
+        id: 'sys-1',
+        name: 'claude-helper',
+        description: 'System skill',
+        directoryPath: '/Users/demo/.claude/skills/claude-helper',
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/skills/claude-helper' }]
+      }
+    ]
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.catalog') return mocks.pluginsCatalog
+      if (route === 'plugin.discover_local') return fourPlugins
+      if (route === 'mcp.server.discover_local') return []
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
+    expect(within(pluginsList).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(pluginsList).queryByText('Local Plugin 3')).not.toBeInTheDocument()
+    expect(within(pluginsList).queryByText('Local Plugin 4')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Show 2 more' }))
+    expect(screen.getByRole('list', { name: 'Skills' })).toBeVisible()
+    expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(4)
+    expect(screen.getByText('Local Plugin 4')).toBeVisible()
+
+    await user.click(screen.getAllByRole('button', { name: 'Show less' })[0])
+    expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(screen.getByRole('list', { name: 'Plugins' })).queryByText('Local Plugin 4')).not.toBeInTheDocument()
+  })
+
+  it('cancels staged preview when dismissing plugin review dialog on scan page', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') {
+        return [
+          {
+            id: 'beta-tools',
+            name: 'Beta Tools',
+            version: '1.0.0',
+            description: 'Beta local plugin',
+            directoryPath: '/Users/demo/.claude/plugins/beta-tools',
+            skillCount: 0,
+            mcpServerCount: 1,
+            status: 'available',
+            placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/beta-tools' }]
+          }
+        ]
+      }
+      if (route === 'mcp.server.discover_local') return []
+      if (route === 'plugin.install.preview') {
+        return {
+          previewId: 'prev-scan-cancel',
+          pluginId: 'beta-tools',
+          name: 'Beta Tools',
+          version: '1.0.0',
+          digest: 'sha256:beta',
+          source: 'local',
+          sourceUrl: null,
+          manifestSource: 'plugin.json',
+          isUpgrade: false,
+          existingVersion: null,
+          display: { displayName: 'Beta Tools' },
+          skills: [],
+          mcpServers: [
+            {
+              key: 'beta-srv',
+              name: 'beta-srv',
+              type: 'stdio',
+              command: 'node',
+              args: ['server.js'],
+              sourceFile: 'mcp.json'
+            }
+          ],
+          diagnostics: []
+        }
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+    const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
+    await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
+
+    const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+    expect(within(reviewDialog).getByText('node server.js')).toBeVisible()
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => {
+      expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.cancel', { previewId: 'prev-scan-cancel' })
+    })
+    expect(mocks.ipcRequest).not.toHaveBeenCalledWith('plugin.install.confirm', expect.anything())
+  })
+
+  it('flags Codex MCP candidates requiring manual env-based auth and warns on import', async () => {
+    const user = userEvent.setup()
+    mocks.toastWarning.mockReset()
+    mocks.toastSuccess.mockReset()
+    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-codex-1', name: 'codex-api' })
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') return []
+      if (route === 'mcp.server.discover_local') {
+        return [
+          {
+            id: 'local-mcp-codex',
+            name: 'codex-api',
+            type: 'streamableHttp',
+            baseUrl: 'https://api.example.com/mcp',
+            manualAuthEnvVars: ['API_TOKEN', 'ORG_HEADER_KEY'],
+            status: 'available',
+            placements: [{ sourceName: 'Codex', configPath: '/Users/demo/.codex/config.toml' }]
+          }
+        ]
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    expect(await screen.findByText(/Auth relies on env vars \(API_TOKEN, ORG_HEADER_KEY\)/)).toBeVisible()
+
+    const mcpList = screen.getByRole('list', { name: 'MCP' })
+    await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => {
+      expect(mocks.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'codex-api',
+          baseUrl: 'https://api.example.com/mcp',
+          reference: 'local-mcp-codex',
+          isActive: false,
+          isTrusted: false
+        })
+      )
+      expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining('API_TOKEN, ORG_HEADER_KEY'))
+    })
+    expect(mocks.toastSuccess).not.toHaveBeenCalled()
+  })
+
+  it('omits candidate reference when importing ordinary local MCP servers without manualAuthEnvVars', async () => {
+    const user = userEvent.setup()
+    mocks.toastSuccess.mockReset()
+    mocks.addMcpServer.mockResolvedValue({ id: 'mcp-http-1', name: 'docs-http' })
+    mocks.systemSkillsState.skills = []
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') return []
+      if (route === 'mcp.server.discover_local') {
+        return [
+          {
+            id: 'local-mcp-ordinary',
+            name: 'docs-http',
+            type: 'streamableHttp',
+            baseUrl: 'https://docs.example.com/mcp',
+            status: 'available',
+            placements: [{ sourceName: 'Cursor', configPath: '/Users/demo/.cursor/mcp.json' }]
+          }
+        ]
+      }
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+
+    const mcpList = await screen.findByRole('list', { name: 'MCP' })
+    await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
+
+    await waitFor(() => {
+      expect(mocks.addMcpServer).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'docs-http',
+          baseUrl: 'https://docs.example.com/mcp',
+          isActive: false,
+          isTrusted: false
+        })
+      )
+    })
+    expect(mocks.addMcpServer.mock.calls[0]?.[0]).not.toHaveProperty('reference')
+  })
+
+  it('prevents concurrent scan plugin previews from replacing an open review dialog', async () => {
+    const user = userEvent.setup()
+    mocks.systemSkillsState.skills = []
+    const deferredA = Promise.withResolvers<unknown>()
+    const localPlugins = [
+      {
+        id: 'alpha-tools',
+        name: 'Alpha Tools',
+        version: '1.0.0',
+        description: 'Alpha plugin',
+        directoryPath: '/Users/demo/.claude/plugins/alpha-tools',
+        skillCount: 0,
+        mcpServerCount: 1,
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/alpha-tools' }]
+      },
+      {
+        id: 'beta-tools',
+        name: 'Beta Tools',
+        version: '1.0.0',
+        description: 'Beta plugin',
+        directoryPath: '/Users/demo/.claude/plugins/beta-tools',
+        skillCount: 0,
+        mcpServerCount: 1,
+        status: 'available',
+        placements: [{ sourceName: 'Claude Code', directoryPath: '/Users/demo/.claude/plugins/beta-tools' }]
+      }
+    ]
+
+    mocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'plugin.discover_local') return localPlugins
+      if (route === 'mcp.server.discover_local') return []
+      if (route === 'plugin.install.preview') return deferredA.promise
+      return undefined
+    })
+
+    render(<ExtensionsScanPage />)
+    const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
+    const importButtons = within(pluginsList).getAllByRole('button', { name: 'Import' })
+
+    await user.click(importButtons[0])
+    expect(importButtons[1]).toBeDisabled()
+    await user.click(importButtons[1])
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'plugin.install.preview')).toHaveLength(1)
+
+    deferredA.resolve({
+      previewId: 'prev-alpha',
+      pluginId: 'alpha-tools',
+      name: 'Alpha Tools',
+      version: '1.0.0',
+      digest: 'sha256:alpha',
+      source: 'local',
+      sourceUrl: null,
+      manifestSource: 'plugin.json',
+      isUpgrade: false,
+      existingVersion: null,
+      display: { displayName: 'Alpha Tools' },
+      skills: [],
+      mcpServers: [{ key: 'a', name: 'a', type: 'stdio', command: 'node', args: ['a.js'], sourceFile: 'mcp.json' }],
+      diagnostics: []
+    })
+
+    const reviewDialog = await screen.findByTestId('plugin-install-review-dialog')
+    expect(within(reviewDialog).getByText('node a.js')).toBeVisible()
+    expect(importButtons[1]).toBeDisabled()
+    fireEvent.click(importButtons[1])
+    expect(mocks.ipcRequest.mock.calls.filter(([route]) => route === 'plugin.install.preview')).toHaveLength(1)
+    expect(within(screen.getByTestId('plugin-install-review-dialog')).getByText('node a.js')).toBeVisible()
+
+    await user.click(within(reviewDialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('plugin-install-review-dialog')).not.toBeInTheDocument())
+  })
+})

@@ -24,7 +24,8 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 import { obj, str } from '@earendil-works/pi-schema'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
-import { callKeyOf, createScriptedHost } from '@cherrystudio/agent-behavior'
+import { callKeyOf } from '@cherrystudio/agent-behavior'
+import { createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import {
   isLivePartInput,
   runtimeId,

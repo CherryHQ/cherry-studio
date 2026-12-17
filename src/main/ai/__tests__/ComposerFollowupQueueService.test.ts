@@ -1,0 +1,488 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { BaseService } from '@main/core/lifecycle'
+import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
+import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
+import type { AbsoluteFilePath } from '@shared/types/file'
+
+import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
+
+const agentWorkspace = vi.hoisted(() => ({ path: '/workspace', type: 'user' as 'user' | 'system' }))
+
+vi.mock('@main/data/services/AgentSessionService', () => ({
+  agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace })) }
+}))
+
+vi.mock('@main/services/file', () => ({
+  getMetadataByPath: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 }))
+}))
+
+const draft = { text: 'queued follow-up', tokens: [] }
+const payload = (overrides: Partial<ComposerQueuedMessagePayload> = {}): ComposerQueuedMessagePayload => ({
+  text: 'queued follow-up',
+  userMessageParts: [{ type: 'text', text: 'queued follow-up' }],
+  ...overrides
+})
+
+function createWindowManager() {
+  const destroyed = new Set<(window: { id: string }) => void>()
+  const released = new Set<(window: { id: string }) => void>()
+  return {
+    manager: {
+      onWindowDestroyed: vi.fn((listener: (window: { id: string }) => void) => {
+        destroyed.add(listener)
+        return { dispose: () => destroyed.delete(listener) }
+      }),
+      onWindowReleasedToPool: vi.fn((listener: (window: { id: string }) => void) => {
+        released.add(listener)
+        return { dispose: () => released.delete(listener) }
+      })
+    },
+    destroy(id: string) {
+      for (const listener of destroyed) listener({ id })
+    },
+    release(id: string) {
+      for (const listener of released) listener({ id })
+    }
+  }
+}
+
+describe('ComposerFollowupQueueService', () => {
+  const topicId = 'topic-1'
+  const cacheService = application.get('CacheService')
+  let service: ComposerFollowupQueueService
+  let dispatch: ReturnType<typeof vi.fn>
+  let windows: ReturnType<typeof createWindowManager>
+  let statusListeners: Map<string, (value: unknown) => void>
+  let createInternalEntry: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    agentWorkspace.type = 'user'
+    BaseService.resetInstances()
+    MockMainCacheServiceUtils.resetMocks()
+    MockApplicationUtils.resetServices()
+    statusListeners = new Map()
+    ;(cacheService.subscribeSharedChange as unknown as { mockImplementation(fn: unknown): void }).mockImplementation(
+      (key: string, callback: (value: unknown) => void) => {
+        statusListeners.set(key, callback)
+        return vi.fn()
+      }
+    )
+
+    dispatch = vi.fn(async () => ({ mode: 'started' }))
+    createInternalEntry = vi.fn(async () => ({ id: 'entry-1' }))
+    windows = createWindowManager()
+    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    MockApplicationUtils.setService('WindowManager', windows.manager)
+    MockApplicationUtils.setService('FileManager', {
+      createInternalEntry,
+      getPhysicalPath: vi.fn(() => '/internal/entry-1.txt'),
+      getMetadata: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 }))
+    })
+    service = new ComposerFollowupQueueService()
+    ;(service as unknown as { onInit(): void }).onInit()
+  })
+
+  function completeTurn() {
+    cacheService.setShared(`topic.stream.statuses.${topicId}`, {
+      status: 'done',
+      turnId: 'turn-1',
+      activeExecutions: [],
+      awaitingApprovalAnchors: [],
+      lastCompletedAt: Date.now()
+    })
+    statusListeners.get(`topic.stream.statuses.${topicId}`)?.(
+      cacheService.getShared(`topic.stream.statuses.${topicId}`)
+    )
+  }
+
+  async function flush() {
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalled())
+  }
+
+  it('dispatches the queued head on done without depending on the holding window', async () => {
+    const item = service.enqueue({ topicId, draft, payload: payload() })
+
+    windows.destroy('owner-window')
+    completeTurn()
+    await flush()
+
+    const [listener, request] = dispatch.mock.calls[0]
+    expect(listener.isAlive()).toBe(false)
+    expect(request).toMatchObject({
+      trigger: 'submit-message',
+      topicId,
+      userMessageParts: [{ type: 'text', text: 'queued follow-up' }]
+    })
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+    expect(service.hasQueuedItems(topicId)).toBe(false)
+    expect(item.id).toBeTruthy()
+  })
+
+  it('resolves concurrent cross-window edit and remove operations in main memory', () => {
+    const item = service.enqueue({ topicId, draft, payload: payload() })
+
+    expect(service.beginEdit(topicId, item.id, 'window-1')).toMatchObject({ id: item.id })
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0]).toMatchObject({
+      id: item.id,
+      editing: true
+    })
+    expect(service.beginEdit(topicId, item.id, 'window-2')).toBeNull()
+
+    expect(service.remove(topicId, item.id)).toBe(true)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+  })
+
+  it('steers a queued item through the normal stream dispatch path', async () => {
+    const item = service.enqueue({ topicId, draft, payload: payload() })
+
+    await expect(service.send(topicId, item.id)).resolves.toBe(true)
+
+    const [, request] = dispatch.mock.calls[0]
+    expect(request).toMatchObject({ trigger: 'submit-message', topicId })
+    expect(request.followUp).toBeUndefined()
+  })
+
+  it.each(['close', 'release'] as const)(
+    'drains a completed turn when the edit hold is released by %s without another status change',
+    async (releaseMode) => {
+      const item = service.enqueue({ topicId, draft, payload: payload() })
+      expect(service.beginEdit(topicId, item.id, 'window-1')).toMatchObject({ id: item.id })
+
+      completeTurn()
+      await Promise.resolve()
+      expect(dispatch).not.toHaveBeenCalled()
+
+      if (releaseMode === 'close') windows.destroy('window-1')
+      else expect(service.releaseEdit(topicId, item.id, 'window-1')).toBe(true)
+
+      await flush()
+      expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ topicId, trigger: 'submit-message' })
+    }
+  )
+
+  it('rejects an unknown consumed edit before subscribing a queue record', () => {
+    const subscriptions = statusListeners.size
+
+    expect(() =>
+      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: 'missing-edit' }, 'window-1')
+    ).toThrow('another window')
+
+    expect(statusListeners.size, 'validation must happen before creating the queue record').toBe(subscriptions)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+  })
+
+  it('consumes a held edit on successful requeue and preserves it when ownership validation fails', () => {
+    const original = service.enqueue({ topicId, draft, payload: payload() })
+    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
+
+    expect(() =>
+      service.enqueue({ topicId, draft, payload: payload(), consumeEditId: original.id }, 'window-2')
+    ).toThrow('another window')
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toHaveLength(1)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items[0]).toMatchObject({
+      id: original.id,
+      editing: true
+    })
+
+    const revision = service.enqueue(
+      {
+        topicId,
+        draft: { text: 'revision', tokens: [] },
+        payload: payload({ text: 'revision' }),
+        consumeEditId: original.id
+      },
+      'window-1'
+    )
+    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+    expect(snapshot?.items.map((item) => item.id)).toEqual([revision.id])
+    expect(snapshot?.items[0]).not.toHaveProperty('editing')
+  })
+
+  it('consumes a held edit only when releaseEdit is marked consume', () => {
+    const original = service.enqueue({ topicId, draft, payload: payload() })
+    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
+
+    expect(service.releaseEdit(topicId, original.id, 'window-1', { consume: true })).toBe(true)
+    expect(service.hasQueuedItems(topicId)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))).toBeUndefined()
+  })
+
+  it('preserves a held edit when releaseEdit is not marked consume', () => {
+    const original = service.enqueue({ topicId, draft, payload: payload() })
+    expect(service.beginEdit(topicId, original.id, 'window-1')).toMatchObject({ id: original.id })
+
+    expect(service.releaseEdit(topicId, original.id, 'window-1')).toBe(true)
+
+    const items = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items
+    expect(items).toEqual([expect.objectContaining({ id: original.id })])
+    expect(items?.[0]).not.toHaveProperty('editing')
+  })
+
+  it('rejects a cross-window incoming edit before changing or unlocking the outgoing item', () => {
+    const a = service.enqueue({ topicId, draft: { text: 'A', tokens: [] }, payload: payload({ text: 'A' }) })
+    const b = service.enqueue({ topicId, draft: { text: 'B', tokens: [] }, payload: payload({ text: 'B' }) })
+    expect(service.beginEdit(topicId, a.id, 'window-1')).toMatchObject({ id: a.id })
+    expect(service.beginEdit(topicId, b.id, 'window-2')).toMatchObject({ id: b.id })
+
+    const outgoing = {
+      id: a.id,
+      draft: { text: 'A edited', tokens: [] },
+      payload: payload({ text: 'A edited' })
+    }
+    expect(service.beginEdit(topicId, b.id, 'window-1', outgoing)).toBeNull()
+
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([
+      expect.objectContaining({ id: a.id, editing: true, draft: expect.objectContaining({ text: 'A' }) }),
+      expect.objectContaining({ id: b.id, editing: true, draft: expect.objectContaining({ text: 'B' }) })
+    ])
+  })
+
+  it('publishes an acceptance acknowledgement keyed to the dispatched queue item', async () => {
+    const item = service.enqueue({ topicId, draft, payload: payload() })
+
+    await expect(service.send(topicId, item.id)).resolves.toBe(true)
+
+    expect(cacheService.getShared(COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY(item.id))).toMatchObject({
+      acceptedAt: expect.any(Number)
+    })
+  })
+
+  it.each([
+    ['user', false],
+    ['system', true]
+  ] as const)('uses a direct workspace file reference only for a %s workspace', async (workspaceType, copied) => {
+    agentWorkspace.type = workspaceType
+    const agentTopicId = 'agent-session:session-1'
+    const path = '/workspace/system.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            path,
+            name: 'system.txt',
+            origin_name: 'system.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry.mock.calls.some(([input]) => input.source === 'path' && input.path === path)).toBe(
+      copied
+    )
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject(
+      copied ? { filename: 'system.txt' } : { url: 'file:///workspace/system.txt', filename: 'system.txt' }
+    )
+  })
+
+  it('materializes attachment bytes in main when dispatching a queued draft', async () => {
+    const item = service.enqueue({
+      topicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(topicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ source: 'bytes', name: 'notes.txt', cleanupPolicy: 'delete_when_unreferenced' })
+    )
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///internal/entry-1.txt',
+      mediaType: 'text/plain',
+      filename: 'notes.txt'
+    })
+  })
+
+  it('does not drain a second queued item while the head item is still preparing attachments', async () => {
+    let resolveEntry!: (entry: { id: string }) => void
+    createInternalEntry.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveEntry = resolve
+        })
+    )
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first with attachment', tokens: [] },
+      payload: payload({
+        text: 'first with attachment',
+        userMessageParts: [{ type: 'text', text: 'first with attachment' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second plain text', tokens: [] },
+      payload: payload({
+        text: 'second plain text',
+        userMessageParts: [{ type: 'text', text: 'second plain text' }]
+      })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
+
+    // Enqueuing a third follow-up while `first` is preparing attachments triggers maybeDrain
+    // before the stream status leaves `done`.
+    const third = service.enqueue({
+      topicId,
+      draft: { text: 'third', tokens: [] },
+      payload: payload({ text: 'third', userMessageParts: [{ type: 'text', text: 'third' }] })
+    })
+    await Promise.resolve()
+
+    expect(dispatch).not.toHaveBeenCalled()
+
+    resolveEntry({ id: 'entry-1' })
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(dispatch.mock.calls[0]?.[1]).toMatchObject({
+      topicId,
+      userMessageParts: [
+        { type: 'text', text: 'first with attachment' },
+        expect.objectContaining({ type: 'file', filename: 'notes.txt' })
+      ]
+    })
+
+    const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+    expect(snapshot?.paused).toBe(false)
+    expect(snapshot?.items.map((item) => item.id)).toEqual([second.id, third.id])
+    expect(first.id).toBeTruthy()
+  })
+
+  it('does not double-dispatch or spuriously pause when a drain trigger arrives during an in-flight dispatch', async () => {
+    let resolveDispatch!: (response: { mode: 'started' }) => void
+    dispatch.mockImplementationOnce(
+      () =>
+        new Promise<{ mode: 'started' }>((resolve) => {
+          resolveDispatch = resolve
+        })
+    )
+    dispatch.mockImplementationOnce(async () => ({ mode: 'blocked' }))
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first', tokens: [] },
+      payload: payload({ text: 'first', userMessageParts: [{ type: 'text', text: 'first' }] })
+    })
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second', userMessageParts: [{ type: 'text', text: 'second' }] })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(1))
+
+    const third = service.enqueue({
+      topicId,
+      draft: { text: 'third', tokens: [] },
+      payload: payload({ text: 'third', userMessageParts: [{ type: 'text', text: 'third' }] })
+    })
+    await Promise.resolve()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+
+    resolveDispatch({ mode: 'started' })
+    await vi.waitFor(() => {
+      const snapshot = cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))
+      expect(snapshot?.items.map((item) => item.id)).toEqual([second.id, third.id])
+    })
+
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.paused).toBe(false)
+    expect(first.id).toBeTruthy()
+  })
+
+  it('refuses to remove a queued item while its dispatch is already in flight', async () => {
+    let resolveEntry!: (entry: { id: string }) => void
+    createInternalEntry.mockImplementationOnce(
+      () =>
+        new Promise<{ id: string }>((resolve) => {
+          resolveEntry = resolve
+        })
+    )
+
+    const first = service.enqueue({
+      topicId,
+      draft: { text: 'first', tokens: [] },
+      payload: payload({
+        text: 'first',
+        userMessageParts: [{ type: 'text', text: 'first' }],
+        attachments: [
+          {
+            fileTokenSourceId: 'source-1',
+            data: Uint8Array.from([1, 2, 3]),
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 3,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    completeTurn()
+    await vi.waitFor(() => expect(createInternalEntry).toHaveBeenCalledTimes(1))
+
+    expect(service.remove(topicId, first.id)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items).toEqual([
+      expect.objectContaining({ id: first.id, sending: true })
+    ])
+
+    const second = service.enqueue({
+      topicId,
+      draft: { text: 'second', tokens: [] },
+      payload: payload({ text: 'second', userMessageParts: [{ type: 'text', text: 'second' }] })
+    })
+    await Promise.resolve()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    resolveEntry({ id: 'entry-1' })
+    await flush()
+
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(topicId))?.items.map((item) => item.id)).toEqual([
+      second.id
+    ])
+  })
+})

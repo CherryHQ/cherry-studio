@@ -17,7 +17,7 @@ import { expect, test } from '../fixture'
 import { builtinAssistantAgent, startNewAgentTask } from '../helpers/agents'
 import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
-import { dismissOnboarding, selectSidebarApp } from '../helpers/navigation'
+import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { closeSettings, openMcpServers, openSettingsSection } from '../helpers/settings'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
 import { toolSettings } from '../scenarios/toolSettings'
@@ -267,30 +267,31 @@ test(...caseDefinition('MCP-01'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('A-02'), async ({ app, mainWindow: page }) => {
   const providerId = await ensureCustomChatProvider(app, page)
+  // The installed resource card and the import dialog result list both render the skill name, so the
+  // installed state is keyed on the card heading alone.
+  const installedSkill = page.getByRole('heading', { name: 'cherry-regression-fixture', exact: true })
   await openSettingsSection(page, 'Skills')
-  if (
-    !(await page
-      .getByText('cherry-regression-fixture', { exact: true })
-      .isVisible()
-      .catch(() => false))
-  ) {
-    await page.getByRole('button', { name: 'Add Skill', exact: true }).click()
+  if (!(await installedSkill.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: /^(Add|Add Skill)$/ }).click()
     await page.getByText('Local import', { exact: true }).click()
-    await page.getByRole('button', { name: 'Install from directory', exact: true }).click()
+    const importDialog = page.getByRole('dialog').filter({
+      has: page.getByRole('heading', { name: 'Import skill', exact: true })
+    })
+    await importDialog.getByRole('button', { name: 'Install from directory', exact: true }).click()
     await page.waitForTimeout(1_000)
     chooseNativeFile(app.record.platform, app.paths, join(app.paths.fixtures, 'cherry-regression-fixture'))
-    await expect(page.getByText('cherry-regression-fixture', { exact: true })).toBeVisible({ timeout: 60_000 })
+    await expect(importDialog).toBeHidden({ timeout: 60_000 })
   }
+  await expect(installedSkill).toBeVisible()
 
   page = await app.restart('authenticated')
   await dismissOnboarding(page)
-  await openSettingsSection(page, 'Unified Gateway')
+  await openLaunchpadApp(page, 'Unified Gateway')
   const startGateway = page.getByRole('button', { name: 'Start', exact: true })
   const stopGateway = page.getByRole('button', { name: 'Stop', exact: true })
   await expect(startGateway.or(stopGateway)).toBeVisible()
   if (await startGateway.isVisible()) await startGateway.click()
   await expect(stopGateway).toBeVisible({ timeout: 30_000 })
-  await closeSettings(page)
   const assistant = await builtinAssistantAgent(page)
   await startNewAgentTask(page, assistant.name)
   const agentView = page.locator('[data-ui~="agent.view"]:visible')

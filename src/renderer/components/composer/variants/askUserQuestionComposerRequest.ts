@@ -43,8 +43,17 @@ export function findLatestPendingAskUserQuestionRequest(
     for (const part of parts) {
       if (!isToolUIPart(part as UIMessagePart<never, never>)) continue
 
-      const toolPart = part as AskUserQuestionToolPart
+      const toolPart = part as AskUserQuestionToolPart & { callProviderMetadata?: unknown }
       const approvalId = toolPart.approval?.id
+      const cherryMeta =
+        toolPart.callProviderMetadata &&
+        typeof toolPart.callProviderMetadata === 'object' &&
+        'cherry' in toolPart.callProviderMetadata
+          ? (toolPart.callProviderMetadata as { cherry?: { approval?: { options?: unknown[] } } }).cherry
+          : undefined
+      if (Array.isArray(cherryMeta?.approval?.options) && cherryMeta.approval.options.length > 0) {
+        continue
+      }
       if (!isAskUserQuestionToolName(getToolName(toolPart)) || toolPart.state !== APPROVAL_REQUESTED || !approvalId) {
         continue
       }

@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, notExists } from 'drizzle-orm'
 
 import { application } from '@application'
 import { agentProviderBindingTable as bindings, agentProviderTable as providers } from '@data/db/schemas/agentProvider'
+import { agentSessionContextTable as contexts } from '@data/db/schemas/agentSessionContext'
 import type { DbType } from '@data/db/types'
 import {
   getLocalAgentModelSelection,
@@ -47,7 +49,10 @@ function bindingConfiguration(binding: BindingRow, provider: ProviderRow): Local
     ...localAgentModelConfig(LocalAgentModelSelectionSchema.parse(binding.model)),
     enabled: binding.enabled,
     browserControl: binding.browserControl ?? undefined,
-    providerId: binding.providerId
+    providerId: binding.providerId,
+    providerCatalogFingerprint: createHash('sha256')
+      .update(JSON.stringify([provider.id, provider.encryptedEnv, provider.account]))
+      .digest('base64url')
   }
 }
 
@@ -101,7 +106,7 @@ class AgentProviderService {
   }
 
   setBindingTx(
-    tx: Pick<DbType, 'select' | 'insert' | 'update'>,
+    tx: Pick<DbType, 'select' | 'insert' | 'update' | 'delete'>,
     agentId: string,
     patch: LocalAgentBindingPatch,
     expected?: LocalAgentProviderPrecondition
@@ -190,7 +195,20 @@ class AgentProviderService {
       model: getLocalAgentModelSelection(config)
     }
     tx.insert(bindings).values(binding).onConflictDoUpdate({ target: bindings.agentId, set: binding }).run()
+    if (existing && existing.provider.id !== provider.id) this.pruneUnreferencedTx(tx)
     return bindingConfiguration(binding, provider)
+  }
+
+  /** Deletes connections no Agent binds and no session context resumes, with their protected environment. */
+  pruneUnreferencedTx(tx: Pick<DbType, 'select' | 'delete'>): void {
+    tx.delete(providers)
+      .where(
+        and(
+          notExists(tx.select({ id: bindings.agentId }).from(bindings).where(eq(bindings.providerId, providers.id))),
+          notExists(tx.select({ id: contexts.id }).from(contexts).where(eq(contexts.localProviderId, providers.id)))
+        )
+      )
+      .run()
   }
 
   private bindingRows(tx: ReadDb, agentIds: string[]) {

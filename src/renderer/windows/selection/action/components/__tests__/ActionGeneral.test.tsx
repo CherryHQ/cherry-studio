@@ -35,7 +35,7 @@ const resultContentChunk = vi.hoisted(() => ({ evaluated: vi.fn() }))
 vi.mock('../ActionResultContent', () => {
   resultContentChunk.evaluated()
   const MockActionResultContent = ({ message }: { message: { createdAt: string } }) => {
-    const elapsedMs = usePlaceholderElapsedMs(true, message.createdAt, 1000)
+    const elapsedMs = usePlaceholderElapsedMs(message.createdAt)
     const elapsedSeconds = Math.floor(elapsedMs / 1000)
     return <div>Processing {elapsedSeconds} seconds</div>
   }
@@ -204,7 +204,11 @@ describe('ActionGeneral', () => {
     render(<ActionGeneral sourceEntityId="test-session" action={createCustomAction({ prompt, selectedText })} />)
 
     await waitFor(() => expect(state.sendMessage).toHaveBeenCalledTimes(1))
-    expect(state.sendMessage).toHaveBeenCalledWith({ text: `Before ${selectedText} / ${selectedText} after` })
+    // One-shot: the window cannot send a follow-up, so main leaves out inline UI.
+    expect(state.sendMessage).toHaveBeenCalledWith(
+      { text: `Before ${selectedText} / ${selectedText} after` },
+      { body: { oneShot: true } }
+    )
   })
 
   it('waits for a configured assistant before leasing and sending', async () => {

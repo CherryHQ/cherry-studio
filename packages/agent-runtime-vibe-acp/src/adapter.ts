@@ -1,5 +1,5 @@
 import { acpConfigRecord, tomlModelField } from '@cherrystudio/agent-runtime-acp/profile'
-import type { AcpAccountReader } from '@cherrystudio/agent-runtime-acp/v1'
+import type { AcpAccountReader, AcpHarnessAdapter } from '@cherrystudio/agent-runtime-acp/v1'
 
 import { vibeCli } from './cli'
 
@@ -15,4 +15,15 @@ export const readVibeAccount: AcpAccountReader = async (agent) => {
   )
     return { status: 'signed-in' }
   return { status: 'unknown' }
+}
+
+export const vibeAcpAdapter: AcpHarnessAdapter = {
+  bind: () => ({
+    // Vibe's ACP controller sets this exact hint on every user-invocable Skill.
+    describeCommand: ({ name, input }) => {
+      if (input?.hint === 'instructions for the skill') return { skill: true }
+      if (name === 'compact' || name === 'retry') return { argsAsMessage: true }
+      return undefined
+    }
+  })
 }

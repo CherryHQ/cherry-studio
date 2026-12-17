@@ -67,6 +67,7 @@ import type {
   MessageStats
 } from '@shared/data/types/message'
 import type { Currency } from '@shared/data/types/model'
+import { settleCherryInPricingSnapshot } from '@shared/utils/providerBilling'
 import { computeLanguageCost } from '@shared/utils/usagePricing'
 
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
@@ -125,8 +126,11 @@ export interface RecordAiInvocationInput {
     noCacheTokens?: number
     cacheReadTokens?: number
     cacheWriteTokens?: number
+    /** Duration-weighted writes for cost calculation only. */
+    cacheWriteBillableTokens?: number
   }
   imageCount?: number
+  localEstimate?: { amount: number; breakdown: AiUsageCostBreakdown } | null
   providerCost?: {
     amount: number
     currency: Currency
@@ -541,6 +545,8 @@ function aggregateOrder(metric: AiUsageRecordMetric, currency: Currency | undefi
 function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageResponse {
   const db = application.get('DbService').getDb()
   const field = query.scope === 'turn' ? 'localTurnUsage' : 'localSessionCost'
+  // Literal paths: SQLite matches the local-usage expression indexes only against constants, never bound params.
+  const path = (suffix = '') => sql.raw(`'$.${field}${suffix}'`)
   const cursor = decodeListCursor(query.cursor, asNumericKey, 'local-agent-usage')
   const ordering = keysetOrdering(sql`reportedAt`, sql`scope || ':' || id`, { major: 'desc', tie: 'desc' })
   const rows = db.all<{
@@ -555,18 +561,19 @@ function listLocalAgentUsage(query: LocalAgentUsageQuery): LocalAgentUsageRespon
   }>(sql`
     WITH native AS (
       SELECT m.id, m.session_id AS sessionId, s.name AS sessionName, json_extract(m.message_snapshot, '$.name') AS agentName,
-        json_extract(m.data, ${`$.${field}.model`}) AS model,
-        json_extract(m.data, ${`$.${field}.reportedAt`}) AS reportedAt,
-        json_extract(m.data, ${`$.${field}`}) AS payload,
+        json_extract(m.data, ${path('.model')}) AS model,
+        m.data ->> ${path('.reportedAt')} AS reportedAt,
+        json_extract(m.data, ${path()}) AS payload,
         ${query.scope} AS scope,
         row_number() OVER (
-          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${`$.${field}.nativeSessionId`}),
+          PARTITION BY COALESCE(s.agent_id, s.id), json_extract(m.data, ${path('.nativeSessionId')}),
             CASE WHEN ${query.scope} = 'turn' THEN m.id ELSE '' END
-          ORDER BY json_extract(m.data, ${`$.${field}.reportedAt`}) DESC, m.id DESC
+          ORDER BY m.data ->> ${path('.reportedAt')} DESC, m.id DESC
         ) AS rank
       FROM agent_session_message m JOIN agent_session s ON s.id = m.session_id
-      WHERE json_extract(m.data, ${`$.${field}.reportedAt`}) BETWEEN ${query.from} AND ${query.to}
-        AND (${query.scope} = 'session-cost' OR m.role = 'assistant') AND json_type(m.data, ${`$.${field}`}) = 'object'
+      WHERE m.data ->> ${path('.reportedAt')} BETWEEN ${query.from} AND ${query.to}
+        AND (${query.scope} = 'session-cost' OR m.role = 'assistant')
+        AND json_valid(m.data) AND json_type(m.data, ${path()}) = 'object'
     ), observations AS (
       SELECT id, sessionId, sessionName, agentName, model, reportedAt, payload, scope FROM native WHERE rank = 1
       UNION ALL
@@ -1260,6 +1267,7 @@ function computedCost(
 ): { amount: number; breakdown: AiUsageCostBreakdown } | undefined {
   if (!pricing) return undefined
 
+  if (input.localEstimate !== undefined) return input.localEstimate ?? undefined
   if (input.modality === 'image') {
     if (!pricing.perImage || pricing.perImage.unit !== 'image' || input.imageCount === undefined) return undefined
     const amount = input.imageCount * pricing.perImage.price
@@ -1269,6 +1277,14 @@ function computedCost(
 
   const usage = input.usage
   if (!usage) return undefined
+  const cacheWriteBillableTokens = pricing.billing?.source === 'cherryin' ? usage.cacheWriteBillableTokens : undefined
+  if (
+    pricing.billing?.source === 'cherryin' &&
+    (usage.cacheWriteTokens ?? 0) > 0 &&
+    cacheWriteBillableTokens === undefined
+  ) {
+    return undefined
+  }
   const computed = computeLanguageCost(
     {
       inputTokens: usage.inputTokens,
@@ -1276,7 +1292,8 @@ function computedCost(
       inputTokenDetails: {
         noCacheTokens: usage.noCacheTokens,
         cacheReadTokens: usage.cacheReadTokens,
-        cacheWriteTokens: usage.cacheWriteTokens
+        cacheWriteTokens: usage.cacheWriteTokens,
+        cacheWriteBillableTokens
       }
     },
     pricing
@@ -1297,6 +1314,8 @@ function completeProviderBreakdown(
 
 function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow {
   const { context, usage, metrics } = input
+  const completedAt = requiredTimestamp(input.completedAt, 'completedAt')
+  const pricingSnapshot = settleCherryInPricingSnapshot(context.pricingSnapshot, context.modelId, completedAt)
   const providerCost =
     context.trustProviderReportedCost &&
     input.providerCost &&
@@ -1304,7 +1323,7 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     input.providerCost.amount >= 0
       ? input.providerCost
       : undefined
-  const localCost = providerCost ? undefined : computedCost(input, context.pricingSnapshot)
+  const localCost = providerCost ? undefined : computedCost(input, pricingSnapshot)
   const cost = providerCost?.amount ?? localCost?.amount
   const credential = context.credentialReceipt
 
@@ -1339,16 +1358,16 @@ function invocationToRow(input: RecordAiInvocationInput): InsertAiUsageRecordRow
     cacheWriteTokens: optionalCount(usage?.cacheWriteTokens, 'cacheWriteTokens'),
     imageCount: input.modality === 'image' ? optionalCount(input.imageCount ?? 0, 'imageCount') : null,
     cost: cost ?? null,
-    costCurrency: providerCost?.currency ?? (localCost ? context.pricingSnapshot?.currency : null) ?? null,
+    costCurrency: providerCost?.currency ?? (localCost ? pricingSnapshot?.currency : null) ?? null,
     costSource: providerCost ? 'provider' : localCost ? 'computed' : null,
     costBreakdown: providerCost
       ? completeProviderBreakdown(providerCost.amount, providerCost.breakdown)
       : (localCost?.breakdown ?? null),
-    pricingSnapshot: context.pricingSnapshot,
+    pricingSnapshot,
     timeFirstTokenMs: optionalCount(metrics?.timeFirstTokenMs, 'timeFirstTokenMs'),
     timeCompletionMs: optionalCount(metrics?.timeCompletionMs, 'timeCompletionMs'),
     timeThinkingMs: optionalCount(metrics?.timeThinkingMs, 'timeThinkingMs'),
-    createdAt: requiredTimestamp(input.completedAt, 'completedAt')
+    createdAt: completedAt
   }
 }
 

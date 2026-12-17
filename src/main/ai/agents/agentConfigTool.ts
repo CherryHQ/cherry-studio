@@ -49,6 +49,7 @@ import type { AssistantReplyLanguage } from '@shared/data/types/assistant'
 import { type Model, parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
+import { type CherryIpColorId, type CherryIpOutfitId, parseCherryIpAvatarSpec } from '@shared/utils/cherryIpAvatar'
 import { toAvatarEmoji } from '@shared/utils/emoji'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isNonChatModel } from '@shared/utils/model'
@@ -224,7 +225,7 @@ function applySettingsInput(
     patch.mcps = unique(input.mcpServerIds)
   }
   if (input.disabledTools !== undefined) {
-    const isPi = agentType === 'pi' || agentType === 'pi-durable'
+    const isPi = agentType === 'pi-durable'
     const requested = input.disabledTools.map((id) => (isPi ? normalizePiDisabledToolId(id) : id))
     const catalog = builtinToolIds(agentType)
     assertKnownIds(
@@ -405,10 +406,45 @@ function differingExcerpts(before: string, after: string): [string, string] {
   return collapsed[0] === collapsed[1] ? excerpts(before, after, (text) => JSON.stringify(text)) : collapsed
 }
 
+const AVATAR_OUTFIT_LABEL: Record<CherryIpOutfitId, () => string> = {
+  sprout: () => t('agent.config_tool.value.avatar_outfits.sprout'),
+  flame: () => t('agent.config_tool.value.avatar_outfits.flame'),
+  whale: () => t('agent.config_tool.value.avatar_outfits.whale'),
+  orbit: () => t('agent.config_tool.value.avatar_outfits.orbit'),
+  spirit: () => t('agent.config_tool.value.avatar_outfits.spirit'),
+  ghost: () => t('agent.config_tool.value.avatar_outfits.ghost'),
+  spark: () => t('agent.config_tool.value.avatar_outfits.spark'),
+  mochi: () => t('agent.config_tool.value.avatar_outfits.mochi'),
+  visor: () => t('agent.config_tool.value.avatar_outfits.visor'),
+  fox: () => t('agent.config_tool.value.avatar_outfits.fox'),
+  cloud: () => t('agent.config_tool.value.avatar_outfits.cloud')
+}
+
+const AVATAR_COLOR_LABEL: Record<CherryIpColorId, () => string> = {
+  cherry: () => t('agent.config_tool.value.avatar_colors.cherry'),
+  cobalt: () => t('agent.config_tool.value.avatar_colors.cobalt'),
+  ink: () => t('agent.config_tool.value.avatar_colors.ink'),
+  emerald: () => t('agent.config_tool.value.avatar_colors.emerald'),
+  amber: () => t('agent.config_tool.value.avatar_colors.amber'),
+  violet: () => t('agent.config_tool.value.avatar_colors.violet'),
+  cyan: () => t('agent.config_tool.value.avatar_colors.cyan'),
+  pink: () => t('agent.config_tool.value.avatar_colors.pink')
+}
+
+function formatAvatarDisplayValue(avatar: string): string {
+  if (!avatar) return t('agent.config_tool.value.none')
+  const spec = parseCherryIpAvatarSpec(avatar)
+  if (!spec) return avatar
+  return t('agent.config_tool.value.avatar_preset', {
+    outfit: AVATAR_OUTFIT_LABEL[spec.outfit](),
+    color: AVATAR_COLOR_LABEL[spec.color]()
+  })
+}
+
 function displayValue(field: SummaryField, form: AgentFormState): string {
   switch (field) {
     case 'avatar':
-      return form.avatar || t('agent.config_tool.value.none')
+      return formatAvatarDisplayValue(form.avatar)
     case 'name':
     case 'description':
     case 'instructions':

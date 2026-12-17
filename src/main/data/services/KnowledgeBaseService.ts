@@ -37,6 +37,7 @@ import {
 
 import { registerDataService } from './dataServiceRegistry'
 import { groupService } from './GroupService'
+import { pluginStorageService } from './PluginStorageService'
 import { asNumericKey, asStringKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { applyMoves, insertWithOrderKey } from './utils/orderKey'
 import { nullsToUndefined, timestampToISO } from './utils/rowMappers'
@@ -626,6 +627,7 @@ export class KnowledgeBaseService {
     let affectedAgentIds: string[] = []
     application.get('DbService').withWriteTx((tx) => {
       affectedAgentIds = agentService.removeKnowledgeBaseFromAllAgentsTx(tx, id)
+      pluginStorageService.purgeForEntityTx(tx, 'knowledge', id)
       tx.delete(knowledgeBaseTable).where(eq(knowledgeBaseTable.id, id)).run()
     })
 

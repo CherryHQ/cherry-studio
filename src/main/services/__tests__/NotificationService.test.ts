@@ -187,7 +187,7 @@ function changeBudgetPreference(key: string, value: number | boolean): void {
 }
 
 describe('NotificationService', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   let service: InstanceType<typeof NotificationService>
   let conversationService: InstanceType<typeof ConversationNotificationService> | undefined
   let budgetService: InstanceType<typeof UsageBudgetNotificationService> | undefined
@@ -258,6 +258,7 @@ describe('NotificationService', () => {
         return { getWindowInfosByType: mocks.getWindowInfosByType, getWindowsByType: () => [] }
       if (name === 'IpcApiService') return { send: mocks.send, broadcastToType: mocks.broadcastToType }
       if (name === 'MainWindowService') return { showMainWindow: mocks.showMainWindow }
+      if (name === 'AgentJobsService') return { releaseRunSession: vi.fn() }
       if (name === 'PreferenceService') {
         return { get: mocks.preferenceGet, subscribeMultipleChanges: mocks.subscribeMultipleChanges }
       }
@@ -279,6 +280,7 @@ describe('NotificationService', () => {
   })
 
   describe('official announcement polling', () => {
+    const clientId = 'd5fc94dc-e58c-4324-8512-8d77f4cd88df'
     let announcements: InstanceType<typeof OfficialAnnouncementService>
     let scheduler: SchedulerService
     let preferenceChanged: () => void
@@ -306,6 +308,7 @@ describe('NotificationService', () => {
       mocks.focused = true
       mocks.focusListeners.clear()
       mocks.preferenceValues['app.language'] = 'en-US'
+      mocks.preferenceValues['app.user.id'] = clientId
       mocks.fetch.mockReset().mockImplementation(async () => respond())
       scheduler = new SchedulerService()
       const get = vi.mocked(application.get).getMockImplementation()!
@@ -461,7 +464,7 @@ describe('NotificationService', () => {
         expect(notificationRecordService.list({}).items[0]).toMatchObject({
           createdAt: Date.parse('2026-10-28T01:00:00Z'),
           readAt: null,
-          message: '**中文** 😀 <b>plain text</b>',
+          message: '中文 😀 <b>plain text</b>',
           target: { content: announcement('one').content }
         })
         await vi.advanceTimersByTimeAsync(interval - 1)
@@ -595,9 +598,13 @@ describe('NotificationService', () => {
         const publicationTime = remote.published_at
         const chineseOnly = await request(admin, {
           ...content,
+          client_ids: [clientId],
           translations: { zh: { title: '仅中文', content: '中文正文' }, en: { title: '', content: '' } }
         })
         await request(`${admin}/${chineseOnly.id}/publish`, { expected_revision: chineseOnly.revision })
+        const feed = `${endpoint}/api/announcements?product=community&platform=windows&language=zh`
+        const legacy = await fetch(feed)
+        expect(await legacy.json()).toMatchObject({ total: 1, items: [{ id: remote.id }] })
         const privateDraft = await request(admin, {
           ...content,
           translations: { zh: { title: '未发布草稿', content: '' }, en: { title: '', content: '' } }
@@ -655,7 +662,9 @@ describe('NotificationService', () => {
           await vi.waitFor(() => expect(responses).toHaveLength(previous + 1))
           expect(notificationRecordService.getById(original.id)).toBeNull()
         }
-        remote = await request(`${admin}/${remote.id}/unpublish`, { expected_revision: remote.revision })
+        await request(`${admin}/${remote.id}/unpublish`, { expected_revision: remote.revision })
+        // Unpublishing is terminal. A new notification needs a new draft.
+        remote = await request(admin, content)
         remote = await request(`${admin}/${remote.id}/publish`, { expected_revision: remote.revision })
         expect(remote.published_at).not.toBe(publicationTime)
         mocks.preferenceValues['app.language'] = 'zh-TW'
@@ -707,6 +716,11 @@ describe('NotificationService', () => {
       await announcements._doAllReady()
       await vi.advanceTimersByTimeAsync(5000)
       expect(notificationRecordService.unreadCount()).toBe(101)
+      for (const [url, init] of mocks.fetch.mock.calls) {
+        const headers = new Headers(init?.headers)
+        expect(headers.get('Client-Id')).toBe(clientId)
+        expect(String(url)).not.toContain(clientId)
+      }
       expect(new URL(String(mocks.fetch.mock.calls[1][0])).searchParams.get('offset')).toBe('100')
       mocks.fetch
         .mockImplementationOnce(async () => respond(first, 102))
@@ -1376,7 +1390,8 @@ describe('NotificationService', () => {
           scheduleId: 'schedule-result',
           scheduledAt: now - 1000,
           finishedAt: scenario === 'missing-finish' ? null : now,
-          input: {},
+          // Run notifications read the run audit, which records only jobs that name their Agent.
+          input: { agentId: 'a' },
           output: { kind: scenario === 'skipped' ? 'skipped' : 'executed', result: 'Completed' }
         })
         .run()
@@ -1429,7 +1444,7 @@ describe('NotificationService', () => {
           scheduleId: 'schedule-result',
           scheduledAt: now - 1000,
           finishedAt: now,
-          input: {},
+          input: { agentId: 'a' },
           cancelRequested,
           metadata,
           error: { code: 'JOB_HANDLER_THREW', message: '403 用户额度不足', retryable: false }
@@ -1883,7 +1898,7 @@ describe('NotificationService', () => {
 
 // Results must coexist with old history using only the prerequisite's production schema.
 describe('notification result storage compatibility', () => {
-  const dbh = setupTestDatabase()
+  const dbh = setupTestDatabase({ wal: true })
   it.each([
     null,
     { kind: 'conversation' as const, conversationType: 'assistant' as const, conversationId: 'old-topic' }
