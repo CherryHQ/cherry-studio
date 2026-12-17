@@ -11,6 +11,7 @@ import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
+  fileSelect: vi.fn(),
   navigate: vi.fn(),
   pathname: '/app/marketplace/plugins',
   pluginsCatalog: [] as Array<Record<string, unknown>>,
@@ -234,7 +235,7 @@ beforeEach(async () => {
   Object.assign(window, {
     api: {
       ...window.api,
-      file: { save: mocks.fileSave, select: vi.fn(), getPathForFile: vi.fn() }
+      file: { save: mocks.fileSave, select: mocks.fileSelect, getPathForFile: vi.fn() }
     }
   })
 })
@@ -596,31 +597,79 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('hands off valid mcp.json files dropped in InstallExtensionDialog to AddCustomMcpDialog', async () => {
-    const user = userEvent.setup()
-    const onOpenChange = vi.fn()
-    const onHandoffMcpJson = vi.fn()
-    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+  describe.each(['drop', 'picker', 'typed path'])('mcp.json via %s', (entry) => {
+    async function importFile(jsonText: string) {
+      const user = userEvent.setup()
+      const onOpenChange = vi.fn()
+      const onHandoffMcpJson = vi.fn()
+      render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+      await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
 
-    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
-    const jsonText = JSON.stringify({ mcpServers: { demo: { command: 'npx', args: ['-y', 'demo'] } } })
-    const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
-      text: async () => jsonText
-    })
-    const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
+      if (entry === 'drop') {
+        const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+          text: async () => jsonText
+        })
+        const dropzone = screen.getByRole('button', { name: /Drop or choose \.zip, \.dxt, \.mcpb, or mcp\.json/ })
 
-    fireEvent.drop(dropzone, {
-      dataTransfer: {
-        files: [file],
-        items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
-        types: ['Files']
+        fireEvent.drop(dropzone, {
+          dataTransfer: {
+            files: [file],
+            items: [{ kind: 'file', type: file.type, getAsFile: () => file }],
+            types: ['Files']
+          }
+        })
+      } else {
+        const path = '/tmp/mcp.json'
+        mocks.ipcRequest.mockResolvedValueOnce(jsonText)
+        if (entry === 'picker') {
+          mocks.fileSelect.mockResolvedValueOnce([{ path }])
+          await user.click(screen.getByRole('button', { name: 'Browse' }))
+        } else {
+          await user.type(screen.getByRole('textbox', { name: i18next.t('extensions.install.source_file') }), path)
+          await user.click(screen.getByRole('button', { name: 'Preview' }))
+        }
+        expect(mocks.ipcRequest).toHaveBeenCalledWith('file.read_text', { path })
       }
+      return { onOpenChange, onHandoffMcpJson }
+    }
+
+    it.each([{ type: 'inMemory' }, { type: 'inMemory', name: '@cherry/kling' }])(
+      'shows the Kling transport diagnostic for %j',
+      async (server) => {
+        const { onOpenChange, onHandoffMcpJson } = await importFile(
+          JSON.stringify({ mcpServers: { '@cherry/kling': server } })
+        )
+        const error = await screen.findByText(
+          /built-in MCP preset that only supports the HTTP \(streamableHttp\) transport type/
+        )
+        expect(error).toBeVisible()
+        expect(error).toHaveTextContent('mcpServers.@cherry/kling')
+        expect(error).toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+        expect(onHandoffMcpJson).not.toHaveBeenCalled()
+        expect(onOpenChange).not.toHaveBeenCalledWith(false)
+      }
+    )
+
+    it('shows only the JSON format error for malformed input', async () => {
+      const { onOpenChange, onHandoffMcpJson } = await importFile('{invalid')
+      expect(await screen.findByText(i18next.t('settings.mcp.addServer.importFrom.invalid'))).toBeVisible()
+      expect(onHandoffMcpJson).not.toHaveBeenCalled()
+      expect(onOpenChange).not.toHaveBeenCalledWith(false)
     })
 
-    await waitFor(() => {
-      expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText)
+    it('hands off valid transports with the original file contents', async () => {
+      const jsonText =
+        JSON.stringify({
+          mcpServers: {
+            demo: { type: 'stdio', command: 'npx', args: ['-y', 'demo'] },
+            events: { type: 'sse', url: 'https://example.org/sse' },
+            '@cherry/kling': { type: 'streamableHttp', url: 'https://example.org/mcp' }
+          }
+        }) + '\n'
+      const { onOpenChange, onHandoffMcpJson } = await importFile(jsonText)
+      await waitFor(() => expect(onHandoffMcpJson).toHaveBeenCalledWith(jsonText))
+      expect(onOpenChange).toHaveBeenCalledWith(false)
     })
-    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
   it.each([
