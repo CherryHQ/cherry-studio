@@ -190,7 +190,10 @@ describe('durable delivery native branch admission', () => {
     pa.setLinkedSession('target', true)
     messages.selectBranch('target', otherBranch)
     try {
-      const receipt = await dispatchWork(host.next('pa-turn'), { message: 'Continue B', target_session_id: 'target' })
+      const receipt = await dispatchWork(host.next('pa-turn', 'Continue B'), {
+        message: 'Continue B',
+        target_session_id: 'target'
+      })
       return messages.getSessionMessage('target', receipt.deliveryId)
     } finally {
       MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)

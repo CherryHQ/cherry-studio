@@ -10,6 +10,12 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
+import {
+  bindMaterialsTx,
+  coordinatorAttachmentLabels,
+  coordinatorMaterialPayload,
+  prepareMaterials
+} from '@main/ai/messages/coordinatorAttachments'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -17,8 +23,16 @@ import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 
 import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
 
+export class AttachmentCapabilityError extends Error {
+  constructor() {
+    super('The selected executor cannot read the selected attachments. Ask before assigning a different executor.')
+  }
+}
+
 export type WorkInput = {
   message: string
+  attachments?: readonly string[]
+  source_excerpts?: readonly string[]
   title?: string
   item?: number
   target_agent_id?: string
@@ -84,9 +98,45 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
     input.workspace_id,
     input.environment,
     input.workRef,
-    input.expectedRevision
+    input.expectedRevision,
+    input.attachments ?? [],
+    input.source_excerpts ?? []
   ])
   const db = application.get('DbService')
+  function existing(tx: DbOrTx) {
+    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
+    if (!row) return undefined
+    if (row.fingerprint !== fingerprint) conflict()
+    works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
+    return row
+  }
+  const accepted = existing(db.getDb())
+  if (accepted) return receipt(accepted)
+  const priorWork = input.workRef
+    ? currentWork(db.getDb(), origin.sessionId, input.workRef, input.expectedRevision)
+    : undefined
+  const scopedTarget =
+    input.target_session_id ||
+    input.target_agent_id ||
+    input.workspace_id ||
+    priorWork?.grantId ||
+    (priorWork && !works.isDefaultPrivateTargetTx(db.getDb(), priorWork))
+  const selected =
+    scopedTarget ||
+    input.attachments?.length ||
+    input.source_excerpts?.length ||
+    messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts?.some((part) => part.type === 'file')
+  const linked = input.target_session_id
+    ? works.linkedTx(db.getDb(), origin.sessionId, input.target_session_id)
+    : undefined
+  const materials = selected
+    ? await prepareMaterials(origin, {
+        attachments: input.attachments,
+        source_excerpts: input.source_excerpts?.length ? input.source_excerpts : [message]
+      })
+    : []
+  signal?.throwIfAborted()
+  const payload = materials.length ? coordinatorMaterialPayload(materials) : { content: message }
   const defaults =
     !input.workRef &&
     !input.target_session_id &&
@@ -97,12 +147,8 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
 
   const result = db.withWriteTx((tx) => {
     assertAvailable(origin)
-    const replay = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
-    if (replay) {
-      if (replay.fingerprint !== fingerprint) conflict()
-      works.verifyTx(tx, replay, origin.sessionId, replay.sessionId, false)
-      return { row: replay }
-    }
+    const replay = existing(tx)
+    if (replay) return { row: replay }
     const previous = input.workRef
       ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
       : undefined
@@ -120,7 +166,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
         sessionId,
         {
           agentId,
-          name: title,
+          name: materials.length ? '' : title,
           workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
         },
         { type: 'conversation', purpose: 'worker' },
@@ -132,7 +178,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
     }
     const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, previous)
     if (
-      (existingId && !previous && !target.grantId) ||
+      (existingId && !previous && (!target.grantId || linked?.grantId !== target.grantId)) ||
       (input.target_session_id && input.target_session_id !== sessionId) ||
       (input.target_agent_id && input.target_agent_id !== target.agentId) ||
       (input.workspace_id && target.workspaceId !== input.workspace_id) ||
@@ -141,6 +187,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
     )
       conflict()
 
+    if (input.attachments?.length && target.agentType !== 'pi-durable') throw new AttachmentCapabilityError()
     const prior = previous && works.verifyTx(tx, previous, origin.sessionId, sessionId)
     const anchor = prior?.replyId ?? previous?.deliveryId ?? target.anchorId
     const request = messages.acceptCoordinatorDeliveryTx(tx, {
@@ -150,7 +197,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
       receiverSessionId: sessionId,
       receiverPurpose: target.purpose,
       parentId: anchor,
-      content: message
+      ...payload
     })
     const row = works.recordTx(tx, {
       deliveryId: request.id,
@@ -167,6 +214,7 @@ export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal
       environmentId: target.environmentId,
       grantId: target.grantId
     })
+    if (materials.length) bindMaterialsTx(tx, request.id, materials)
     return { row, request, seeded }
   })
 
@@ -239,6 +287,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   }
   const locations = works.locations()
   const visible = {
+    materials: coordinatorAttachmentLabels(messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts),
     requests: (origin.sourceRefs ?? [origin.sourceRef]).map((id) => coordinatorInputRef(origin.sessionId, id)),
     work,
     agents: agentService

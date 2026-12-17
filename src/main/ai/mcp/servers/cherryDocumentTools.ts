@@ -10,6 +10,12 @@ import { loggerService } from '@logger'
 import { resolveLocalFile, resolveWorkspaceFile } from '@main/ai/channels'
 import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
+import {
+  liveCoordinatedAttachments,
+  liveCoordinatorDeliveryId,
+  readLiveCoordinatorMaterial
+} from '@main/ai/messages/coordinatorAttachments'
+import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import { isWinArm64 } from '@main/core/platform'
 import { t } from '@main/i18n'
 import type { FileAttachment } from '@main/utils/downloadAsBase64'
@@ -56,6 +62,7 @@ function loadAnydocModule(): Promise<AnydocModule> {
 async function isAuthorizedOutsideWorkspace(context: CherryDocumentContext, requestedPath: string): Promise<boolean> {
   const agentDataRoot = await realpath(AbsoluteFilePathSchema.parse(context.agentDataPath)).catch(() => null)
   if (agentDataRoot && isSameOrInside(requestedPath, agentDataRoot)) return true
+  if (liveCoordinatorDeliveryId(context.sessionId)) return false
 
   const fileManager = application.get('FileManager')
   for (const attachment of listAgentSessionAttachments(context.sessionId)) {
@@ -70,18 +77,38 @@ async function isAuthorizedOutsideWorkspace(context: CherryDocumentContext, requ
  * Anything else keeps the workspace guard's rejection — this tool is auto-approved, so an
  * unauthorized path must fail here rather than reach the converter.
  */
-async function resolveDocumentSource(context: CherryDocumentContext, sourcePath: string): Promise<FileAttachment> {
+async function resolveDocumentSource(
+  context: CherryDocumentContext,
+  sourcePath: string
+): Promise<{ source: FileAttachment; selectedPath?: string }> {
+  if (/^file_[a-f0-9]{16}$/.test(sourcePath) && liveCoordinatorDeliveryId(context.sessionId)) {
+    const attachments = await liveCoordinatedAttachments(context.sessionId)
+    const selected = attachments?.find(({ handle }) => handle === sourcePath)
+    if (!selected) throw new Error('Attachment is unavailable')
+    const selectedPath = application.get('FileManager').getPhysicalPath(selected.fileEntryId)
+    const source = await readLiveCoordinatorMaterial(context.sessionId, selectedPath)
+    if (!source) throw new Error('Attachment is unavailable')
+    return { source, selectedPath }
+  }
   try {
-    return await resolveWorkspaceFile(context.workspacePath, sourcePath)
+    return { source: await resolveWorkspaceFile(context.workspacePath, sourcePath) }
   } catch (workspaceError) {
-    const requestedPath = await realpath(
-      AbsoluteFilePathSchema.parse(path.resolve(context.workspacePath, sourcePath))
-    ).catch(() => null)
+    const absolutePath = path.resolve(context.workspacePath, sourcePath)
+    const selected = await readLiveCoordinatorMaterial(context.sessionId, absolutePath)
+    if (selected) return { source: selected, selectedPath: absolutePath }
+    const requestedPath = await realpath(AbsoluteFilePathSchema.parse(absolutePath)).catch(() => null)
     if (requestedPath && (await isAuthorizedOutsideWorkspace(context, requestedPath))) {
-      return resolveLocalFile(context.workspacePath, sourcePath)
+      return { source: await resolveLocalFile(context.workspacePath, sourcePath) }
     }
     throw workspaceError
   }
+}
+
+async function assertDocumentMaterial(sessionId: string, selectedPath: string) {
+  const entries = await liveCoordinatedAttachments(sessionId)
+  const files = application.get('FileManager')
+  if (!entries?.some(({ fileEntryId }) => files.getPhysicalPath(fileEntryId) === selectedPath))
+    throw new Error('Attachment is unavailable')
 }
 
 async function cleanupStaleOutputs(directory: string): Promise<void> {
@@ -163,6 +190,15 @@ export function registerDocumentTools(
     TO_MARKDOWN_TOOL_NAME,
     { description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
     async ({ path: sourcePath }, ctx) => {
+      const signal = ctx.mcpReq.signal
+      const scope = getLiveCoordinatorToolScope(context.sessionId)
+      const { source, selectedPath } = await resolveDocumentSource(context, sourcePath)
+      signal.throwIfAborted()
+
+      const assertCurrent = async () => {
+        if (scope && !scope.isCurrent()) throw new Error('Attachment is unavailable')
+        if (selectedPath) await assertDocumentMaterial(context.sessionId, selectedPath)
+      }
       const writeOutput = async (markdownText: string, signal: AbortSignal) => {
         const markdown = markdownText.trim()
         if (!markdown) throw new Error('Document conversion produced no text')
@@ -175,14 +211,17 @@ export function registerDocumentTools(
         })
 
         const outputPath = path.join(outputDirectory, `${randomUUID()}.md`)
+        await assertCurrent()
         await writeFile(outputPath, markdown, { encoding: 'utf-8', flag: 'wx', signal })
+        try {
+          await assertCurrent()
+        } catch (error) {
+          await rm(outputPath, { force: true })
+          throw error
+        }
         const output = toMarkdownOutputSchema.parse({ path: outputPath, chars: markdown.length })
         return { content: [{ type: 'text' as const, text: JSON.stringify(output) }] }
       }
-
-      const signal = ctx.mcpReq.signal
-      const source = await resolveDocumentSource(context, sourcePath)
-      signal.throwIfAborted()
 
       const bytes = Buffer.from(source.data, 'base64')
       const converted = await convertWithAnydoc(bytes, path.extname(source.filename).toLowerCase())
@@ -191,7 +230,7 @@ export function registerDocumentTools(
       }
 
       // Scanned PDF requires OCR via FileProcessingService; elevate to an MCP Task when supported.
-      if (tasks) {
+      if (tasks && !scope) {
         return tasks.runAsTaskIfSupported(
           ctx,
           { pollIntervalMs: 2_000, ttlMs: 15 * 60_000, statusMessage: 'Running OCR on scanned PDF...' },

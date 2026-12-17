@@ -6,6 +6,11 @@ sources:
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
   - src/main/ai/mcp/servers/coordinatorTools.ts
+  - src/main/ai/messages/coordinatorAttachments.ts
+  - src/main/data/services/assistantMaterials.ts
+  - src/main/ai/runtime/piDurable/durableCoordinatorMcp.ts
+  - src/main/ai/runtime/piDurable/durableCoordinatorToolScope.ts
+  - src/main/ai/runtime/piDurable/durableRootToolAuthority.ts
   - src/main/ai/runtime/piDurable/durableCoordinatorTools.ts
   - src/main/data/services/AssistantWorkService.ts
   - src/main/ai/agentSession/recoverCoordinatorInput.ts
@@ -505,6 +510,33 @@ native input and preserves an already committed result. A paused native
 delivery waits for confirmation of the original outcome. Ordinary delivery
 queries omit managed requests and receipts. The local conversation can show
 handed-off instructions without publishing internal addresses.
+
+### Selected work materials
+
+The coordinator can enumerate the files attached to one request through
+`list_work`. Labels such as `f2` refer to positions in that input, including
+when two uploads share a name. `dispatch_work` accepts those labels and
+verbatim `source_excerpts`. When the target is a selected executor, linked
+conversation, or workspace, Main verifies the excerpts against the original
+user text. Selected excerpts replace free-form handoff text. File selection
+is part of the intent fingerprint. The transaction rechecks the actual
+delivery, source, destination grant and attachment references together.
+
+A managed Pi delivery presents file handles for `read_file` and `to_markdown`.
+The active root tool call must still own the delivery. The host verifies each
+handle against that input, without scanning older attachments. Uploaded files
+retain their stored bytes. A directly referenced workspace file is read at
+its authorized path at execution time. A changed binding, escaping symlink,
+removed source or revoked grant prevents another authorized read. Saving a
+copy also rechecks the grant during publication. An executor without this
+material path cannot accept an attachment.
+
+The worker reports files explicitly through `report_artifacts`. Only files
+under its execution workspace can become retained snapshots. A successful
+completion carries the authorized last response and registered outputs.
+Working notes, tool arguments and other file parts stay with the worker.
+The registration survives reopening the database and removing the original
+workspace copy. Revocation cannot retract bytes already read.
 
 ### Follow-up admission
 

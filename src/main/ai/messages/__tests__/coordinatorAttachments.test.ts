@@ -1,0 +1,603 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { McpServer } from '@modelcontextprotocol/server'
+import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainDbServiceUtils } from '@test-mocks/main/DbService'
+import Database from 'better-sqlite3'
+import { and, count, eq } from 'drizzle-orm'
+import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { fileEntryTable } from '@data/db/schemas/file'
+import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
+import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { coordinatorResultFilePartsTx } from '@data/services/assistantMaterials'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
+import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
+import { runWithCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { BaseService } from '@main/core/lifecycle'
+import { FileManager } from '@main/services/file/FileManager'
+import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/types/message'
+import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { toFileUrl } from '@shared/utils/file'
+
+import { createAssistantFileAttachmentHandle } from '../assistantFileAttachments'
+import {
+  bindMaterialsTx,
+  coordinatorMaterialPayload,
+  prepareMaterials,
+  readLiveCoordinatorMaterial,
+  registerCoordinatorArtifacts,
+  type PreparedMaterial
+} from '../coordinatorAttachments'
+
+describe('coordinator attachment delivery', () => {
+  const db = setupTestDatabase()
+  let host: ReturnType<typeof seedCoordinatorTurn>
+  let files: FileManager
+  let root: string
+  let source: string
+  let target: string
+  let targetId: string
+
+  beforeEach(async () => {
+    BaseService.resetInstances()
+    root = await realpath(await mkdtemp(path.join(tmpdir(), 'coordinator-materials-')))
+    source = path.join(root, 'source')
+    target = path.join(root, 'target')
+    const storage = path.join(root, 'managed')
+    await Promise.all([mkdir(source), mkdir(target), mkdir(storage)])
+    vi.mocked(application.getPath).mockImplementation((_key, filename) =>
+      filename ? path.join(storage, filename) : storage
+    )
+    files = new FileManager()
+    MockApplicationUtils.setService('FileManager', files)
+    host = seedCoordinatorTurn(db.db)
+    const { workspaceId } = db.db
+      .select({ workspaceId: agentSessionTable.workspaceId })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, host.sessionId))
+      .get()!
+    db.db.update(agentWorkspaceTable).set({ path: source }).where(eq(agentWorkspaceTable.id, workspaceId)).run()
+    db.db
+      .insert(agentTable)
+      .values({
+        id: 'worker-agent',
+        type: 'pi-durable',
+        configuration: { builtin_role: 'assistant' },
+        name: 'Analyst',
+        instructions: '',
+        orderKey: 'a2'
+      })
+      .run()
+    db.db.insert(agentWorkspaceTable).values({ id: 'target', name: 'Target', path: target, orderKey: 'b2' }).run()
+    targetId = sessions.create({
+      agentId: 'worker-agent',
+      name: 'Analyst',
+      workspace: { type: 'user', workspaceId: 'target' }
+    }).id
+  })
+
+  afterEach(async () => {
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  function setSource(turn: TrustedTurn, parts: CherryMessagePart[], fileIds: string[] = []) {
+    replaceAgentSessionMessagePartsTx(db.db, {
+      sessionId: turn.sessionId,
+      messageId: turn.sourceRef,
+      parts,
+      timestampMs: Date.now()
+    })
+    for (const fileEntryId of fileIds)
+      db.db
+        .insert(agentSessionMessageFileRefTable)
+        .values({
+          fileEntryId,
+          sourceId: turn.sourceRef,
+          role: 'attachment'
+        })
+        .run()
+  }
+
+  async function managed(name: string, content: string): Promise<FileUIPart> {
+    const file = await files.createInternalEntry({
+      source: 'bytes',
+      data: Buffer.from(content),
+      name,
+      ext: 'csv',
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    return withCherryMeta(
+      {
+        type: 'file',
+        url: files.getUrl(file.id),
+        mediaType: 'text/csv',
+        filename: name + '.csv'
+      },
+      { fileEntryId: file.id, originalPath: AbsoluteFilePathSchema.parse(path.join(target, 'private-input.csv')) }
+    )
+  }
+
+  function direct(filePath: string, token: string): FileUIPart {
+    return withCherryMeta(
+      {
+        type: 'file',
+        url: toFileUrl(AbsoluteFilePathSchema.parse(filePath)),
+        mediaType: 'text/csv',
+        filename: path.basename(filePath)
+      },
+      { originalPath: AbsoluteFilePathSchema.parse(filePath), fileTokenSourceId: token }
+    )
+  }
+
+  function textWithFile(text: string, token: string): TextUIPart {
+    return withCherryMeta(
+      { type: 'text', text },
+      {
+        composer: {
+          version: 1,
+          tokens: [{ id: 'file:' + token, kind: 'file', label: 'quote.csv', index: 0, textOffset: 0 }]
+        }
+      }
+    )
+  }
+
+  function accept(turn: TrustedTurn, prepared: readonly PreparedMaterial[]) {
+    return db.db.transaction((tx) => {
+      const grant = assistantWorkService.linkTx(tx, turn.sessionId, targetId)
+      const delivery = messages.acceptCoordinatorDeliveryTx(tx, {
+        senderAgentId: turn.agentId,
+        senderSessionId: turn.sessionId,
+        senderMessageId: turn.turnRef,
+        receiverSessionId: targetId,
+        receiverPurpose: 'ordinary',
+        ...coordinatorMaterialPayload(prepared)
+      })
+      assistantWorkService.recordTx(tx, {
+        deliveryId: delivery.id,
+        workRef: delivery.id,
+        revision: 1,
+        ownerSessionId: turn.sessionId,
+        sourceId: turn.sourceRef,
+        item: 1,
+        fingerprint: 'same-work',
+        title: 'Review quotation',
+        sessionId: targetId,
+        agentId: 'worker-agent',
+        workspaceId: 'target',
+        grantId: grant.grantId
+      })
+      bindMaterialsTx(tx, delivery.id, prepared)
+      return delivery
+    })
+  }
+
+  it('retains only the selected managed upload and sends only the selected authored words', async () => {
+    const unrelated = await managed('quote', 'wrong bytes')
+    const selected = await managed('quote', 'right bytes')
+    const selectedId = readCherryMeta(selected)!.fileEntryId!
+    const old = host.next('earlier')
+    setSource(
+      old,
+      [{ type: 'text', text: 'historical private marker' }, unrelated],
+      [readCherryMeta(unrelated)!.fileEntryId!]
+    )
+    const turn = host.next('current')
+    setSource(turn, [{ type: 'text', text: 'Compare five units. Other-work private marker.' }, selected], [selectedId])
+
+    const delivery = accept(
+      turn,
+      await prepareMaterials(turn, { attachments: ['f1'], source_excerpts: ['Compare five units.'] })
+    )
+    const targetText = buildAgentUserContent(delivery)
+    const targetFile = delivery.data.parts!.find((part): part is FileUIPart => part.type === 'file')!
+    expect(targetText).toContain('Compare five units.')
+    expect(targetText).not.toContain('private marker')
+    expect(readCherryMeta(targetFile)).toEqual({ fileEntryId: selectedId })
+    expect(await readFile(fileURLToPath(targetFile.url))).toEqual(Buffer.from('right bytes'))
+    expect(
+      db.db
+        .select({ id: agentSessionMessageFileRefTable.fileEntryId })
+        .from(agentSessionMessageFileRefTable)
+        .where(eq(agentSessionMessageFileRefTable.sourceId, delivery.id))
+        .all()
+    ).toEqual([{ id: selectedId }])
+    await expect(prepareMaterials(turn, { attachments: [readCherryMeta(unrelated)!.fileEntryId!] })).rejects.toThrow()
+    await expect(prepareMaterials(turn, { source_excerpts: ['historical private marker'] })).rejects.toThrow()
+  })
+
+  it('revalidates direct workspace bytes at read time and leaves stored retention after source removal', async () => {
+    const original = path.join(source, 'quote.csv')
+    await Promise.all([writeFile(original, 'before'), writeFile(path.join(target, 'quote.csv'), 'wrong workspace')])
+    const turn = host.next('live-file')
+    setSource(turn, [textWithFile('Read the quotation', 'quote'), direct(original, 'quote')])
+    const delivery = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    claim(delivery.id)
+    const selected = (requested: string) =>
+      runWithCoordinatorToolScope({ sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true }, () =>
+        readLiveCoordinatorMaterial(targetId, requested)
+      )
+    const deliveredFile = delivery.data.parts!.find((part): part is FileUIPart => part.type === 'file')!
+    const entryId = readCherryMeta(deliveredFile)!.fileEntryId!
+    await writeFile(original, 'after')
+    expect(await selected(fileURLToPath(deliveredFile.url))).toMatchObject({
+      data: Buffer.from('after').toString('base64')
+    })
+    expect(await selected(path.join(target, 'quote.csv'))).toBeUndefined()
+    setSource(turn, [{ type: 'text', text: 'Attachment removed' }])
+    expect(await selected(fileURLToPath(deliveredFile.url))).toBeUndefined()
+    expect(await files.findById(entryId)).not.toBeNull()
+    expect(
+      db.db
+        .select()
+        .from(agentSessionMessageFileRefTable)
+        .where(
+          and(
+            eq(agentSessionMessageFileRefTable.sourceId, delivery.id),
+            eq(agentSessionMessageFileRefTable.fileEntryId, entryId)
+          )
+        )
+        .get()
+    ).toBeDefined()
+  })
+
+  it('does not retarget a prepared direct reference when that entry is rebound', async () => {
+    const otherDir = path.join(source, 'other')
+    await mkdir(otherDir)
+    const selected = path.join(source, 'quote.csv')
+    const omitted = path.join(otherDir, 'quote.csv')
+    await Promise.all([writeFile(selected, 'selected bytes'), writeFile(omitted, 'omitted bytes')])
+    const turn = host.next('direct-rebound')
+    setSource(turn, [
+      textWithFile('Compare the first quotation', 'selected'),
+      textWithFile('Another quotation for a different work item', 'omitted'),
+      direct(selected, 'selected'),
+      direct(omitted, 'omitted')
+    ])
+    const delivery = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    claim(delivery.id)
+    const file = delivery.data.parts?.find((part): part is FileUIPart => part.type === 'file')
+    const id = file && readCherryMeta(file)?.fileEntryId
+    expect(id).toBeDefined()
+    const read = (path: string) =>
+      runWithCoordinatorToolScope(
+        {
+          sessionId: targetId,
+          deliveryId: delivery.id,
+          isCurrent: () => true
+        },
+        () => readLiveCoordinatorMaterial(targetId, path)
+      )
+
+    expect((await read(selected))?.data).toBe(Buffer.from('selected bytes').toString('base64'))
+    db.db.update(fileEntryTable).set({ externalPath: omitted }).where(eq(fileEntryTable.id, id!)).run()
+    expect(await read(omitted)).toBeUndefined()
+  })
+
+  it('rejects a symlink escaping the source workspace even with an active source part', async () => {
+    const other = path.join(target, 'quote.csv')
+    const alias = path.join(source, 'quote.csv')
+    await writeFile(other, 'other workspace')
+    await symlink(other, alias)
+    const turn = host.next('escaped')
+    setSource(turn, [textWithFile('Read this file', 'alias'), direct(alias, 'alias')])
+    await expect(prepareMaterials(turn, { attachments: ['f1'] })).rejects.toThrow()
+  })
+
+  it('rolls back the delivery when a selected managed ref disappears after preparation', async () => {
+    const selected = await managed('template', 'selected template')
+    const selectedId = readCherryMeta(selected)!.fileEntryId!
+    const turn = host.next('removed')
+    setSource(turn, [{ type: 'text', text: 'Read this file' }, selected], [selectedId])
+    const prepared = await prepareMaterials(turn, { attachments: ['f1'] })
+    db.db
+      .delete(agentSessionMessageFileRefTable)
+      .where(eq(agentSessionMessageFileRefTable.sourceId, turn.sourceRef))
+      .run()
+    const deliveryCount = () =>
+      db.db
+        .select({ count: count() })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.sessionId, targetId))
+        .get()!.count
+    const before = deliveryCount()
+    expect(() => accept(turn, prepared)).toThrow()
+    expect(deliveryCount()).toBe(before)
+  })
+  function claim(deliveryId: string, parts: CherryMessagePart[] = []) {
+    const turnRef = randomUUID()
+    insertAgentSessionMessages(db.db, {
+      id: turnRef,
+      sessionId: targetId,
+      parentId: deliveryId,
+      role: 'assistant',
+      status: 'success',
+      data: { parts }
+    })
+    messages.linkReply(targetId, [deliveryId], turnRef)
+    expect(messages.claimSessionDeliveryTx(db.db, targetId, deliveryId, turnRef)).not.toBeNull()
+    host.setWorkerTurn(turnRef)
+    return turnRef
+  }
+
+  it('passes exact selected bytes through the production document tool and rejects them after unlinking', async () => {
+    const text = 'name,total\nselected quote,453\n'
+    const selected = await managed('quote', text)
+    const selectedId = readCherryMeta(selected)!.fileEntryId!
+    const turn = host.next('document-tool')
+    setSource(turn, [{ type: 'text', text: 'Convert quotation' }, selected], [selectedId])
+    const delivery = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    claim(delivery.id)
+    const agentDataPath = path.join(root, 'agent')
+    await mkdir(agentDataPath)
+    const client = await connectMcpTestClient(() => {
+      const server = new McpServer({ name: 'documents', version: '1.0.0' })
+      registerDocumentTools(server, { sessionId: targetId, workspacePath: target, agentDataPath })
+      return server
+    })
+    try {
+      const physical = files.getPhysicalPath(selectedId)
+      const handle = createAssistantFileAttachmentHandle(selectedId)
+      const impostor = 'file_0000000000000000'
+      await writeFile(path.join(target, impostor), 'A same-named workspace file is not an attachment handle')
+      const call = (path: string) => client.callTool({ name: 'to_markdown', arguments: { path } })
+      const scoped = (path: string) =>
+        runWithCoordinatorToolScope({ sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true }, () =>
+          call(path)
+        )
+      expect((await call(physical)).isError).toBe(true)
+      expect((await scoped(physical)).isError).toBeFalsy()
+      expect(await scoped(impostor)).toMatchObject({ isError: true, content: [{ text: 'Attachment is unavailable' }] })
+      const converted = await scoped(handle)
+      expect(converted.isError).toBeFalsy()
+      const content = converted.content
+      if (!Array.isArray(content) || content[0]?.type !== 'text') throw Error('Missing converted Markdown path')
+      const output = JSON.parse(content[0].text)
+      expect(await readFile(output.path, 'utf-8')).toContain('selected quote')
+      expect(await readFile(output.path, 'utf-8')).toContain('453')
+      assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+      expect((await scoped(handle)).isError).toBe(true)
+      expect((await scoped(physical)).isError).toBe(true)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('publishes only registered managed outputs and reopens the fixed bytes from persisted state', async () => {
+    const unrelated = await managed('forged', 'private outside source')
+    const turn = host.next('artifact-output', 'Produce a summary')
+    const delivery = accept(turn, await prepareMaterials(turn, { source_excerpts: ['Produce a summary'] }))
+    const turnRef = claim(delivery.id, [
+      { type: 'text', text: 'Private worker history' },
+      { type: 'step-start' },
+      { type: 'text', text: 'Total is 453.' },
+      unrelated
+    ])
+    const outfile = path.join(target, 'summary.csv')
+    const escaped = path.join(target, 'elsewhere.csv')
+    await Promise.all([
+      writeFile(outfile, 'published version'),
+      symlink(files.getPhysicalPath(readCherryMeta(unrelated)!.fileEntryId!), escaped)
+    ])
+
+    const context = { sessionId: targetId, agentId: 'worker-agent' }
+    const signal = new AbortController().signal
+    const scope = { deliveryId: delivery.id, isCurrent: () => true }
+    await expect(registerCoordinatorArtifacts(context, { artifacts: [{ path: outfile }] }, signal)).rejects.toThrow()
+    await expect(
+      registerCoordinatorArtifacts(context, { artifacts: [{ path: escaped }] }, signal, scope)
+    ).rejects.toThrow()
+    const registered = await registerCoordinatorArtifacts(
+      context,
+      {
+        artifacts: [{ path: outfile, description: 'Untrusted model description' }]
+      },
+      signal,
+      scope
+    )
+    expect(messages.getSessionMessage(targetId, delivery.id).data).not.toHaveProperty('coordinatorArtifacts')
+    const receipt = messages.finalizeSessionDelivery({
+      requestSessionId: targetId,
+      requestMessageId: delivery.id,
+      assistantMessageId: turnRef,
+      outcome: 'success'
+    })!
+    const receiptParts = receipt.data.parts!.filter((part): part is FileUIPart => part.type === 'file')
+    expect(receiptParts.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual(registered)
+    expect(receipt.data.parts).toContainEqual({ type: 'text', text: 'Total is 453.' })
+    expect(JSON.stringify(receipt.data.parts)).not.toContain('Private worker history')
+    expect(JSON.stringify(receipt.data.parts)).not.toContain('Untrusted model description')
+    const retained = messages.getSessionMessage(targetId, delivery.id)
+    const forged = { ...retained.data, coordinatorArtifacts: [{ fileEntryId: readCherryMeta(unrelated)!.fileEntryId }] }
+    messages.updateSessionMessage(targetId, delivery.id, { data: forged })
+    expect(messages.getSessionMessage(targetId, delivery.id).data).not.toHaveProperty('coordinatorArtifacts')
+    const receiptTurn = host.receive(receipt.id)
+    host.setWorkerTurn(receiptTurn.turnRef)
+    const readReceipt = () =>
+      runWithCoordinatorToolScope(
+        {
+          sessionId: turn.sessionId,
+          deliveryId: receipt.id,
+          isCurrent: () => true
+        },
+        () => readLiveCoordinatorMaterial(turn.sessionId, fileURLToPath(receiptParts[0].url))
+      )
+    expect((await readReceipt())?.data).toBe(Buffer.from('published version').toString('base64'))
+    await rm(outfile)
+
+    const reopened = new Database(db.sqlite.name, { readonly: true })
+    try {
+      const restored = drizzle({ client: reopened, casing: 'snake_case' })
+      MockMainDbServiceUtils.setDb(restored)
+      BaseService.resetInstances()
+      files = new FileManager()
+      MockApplicationUtils.setService('FileManager', files)
+      const parts = coordinatorResultFilePartsTx(restored, delivery.id)
+      expect(parts.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual(registered)
+      expect(await readFile(fileURLToPath(parts[0].url))).toEqual(Buffer.from('published version'))
+    } finally {
+      MockMainDbServiceUtils.setDb(db.db)
+      reopened.close()
+    }
+    assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+    await expect(readReceipt()).resolves.toBeUndefined()
+  })
+  it('keeps failed worker provider messages and partial text out of the coordinator receipt', async () => {
+    const turn = host.next('failed-worker', 'Collect sales totals')
+    const delivery = accept(turn, await prepareMaterials(turn, { source_excerpts: ['Collect sales totals'] }))
+    const turnRef = claim(delivery.id, [
+      { type: 'text', text: 'This incomplete analysis contains private data' },
+      { type: 'data-error', data: { message: 'provider failed with private path', stack: 'private stack' } }
+    ])
+    const result = messages.finalizeSessionDelivery({
+      requestSessionId: targetId,
+      requestMessageId: delivery.id,
+      assistantMessageId: turnRef,
+      outcome: 'failed'
+    })
+    expect(result?.delivery).toMatchObject({
+      outcome: 'failed',
+      error: { code: 'TARGET_EXECUTION_FAILED', message: 'Coordinated work could not be completed.' }
+    })
+    expect(JSON.stringify(result)).not.toContain('private')
+  })
+
+  it('does not give the file tool old, omitted or revoked delivery attachments', async () => {
+    const fullName = 'quote'
+    const omitted = await managed(fullName, 'Other work')
+    const selected = await managed(fullName, 'This work')
+    const oldId = readCherryMeta(omitted)!.fileEntryId!
+    const selectedId = readCherryMeta(selected)!.fileEntryId!
+    const ordinary = messages.saveMessage({
+      sessionId: targetId,
+      message: { role: 'user', status: 'success', data: { parts: [omitted] } }
+    })
+    const turn = host.next('file-tool')
+    setSource(turn, [{ type: 'text', text: 'Use selected quote' }, selected], [selectedId])
+    const delivery = accept(turn, await prepareMaterials(turn, { attachments: ['f1'] }))
+    claim(delivery.id)
+    const client = await connectMcpTestClient(() =>
+      createAssistantFileToolsServer({ sessionId: targetId, workspacePath: target, workspaceType: 'user' })
+    )
+    const scope = { sessionId: targetId, deliveryId: delivery.id, isCurrent: () => true }
+    const copy = (id: string, output_path: string) =>
+      client.callTool({
+        name: 'save_attachment',
+        arguments: { filename: createAssistantFileAttachmentHandle(id), output_path }
+      })
+    try {
+      expect((await copy(selectedId, 'unscoped.csv')).isError).toBe(true)
+      expect((await runWithCoordinatorToolScope(scope, () => copy(oldId, 'wrong.csv'))).isError).toBe(true)
+      expect((await runWithCoordinatorToolScope(scope, () => copy(selectedId, 'selected.csv'))).isError).toBeFalsy()
+      expect(await readFile(path.join(target, 'selected.csv'), 'utf-8')).toBe('This work')
+      const copyToTemp = files.withTempCopy.bind(files)
+      vi.spyOn(files, 'withTempCopy').mockImplementationOnce((id, finish) =>
+        copyToTemp(id, async (tempPath) => {
+          assistantWorkService.unlinkTx(db.db, turn.sessionId, targetId)
+          return finish(tempPath)
+        })
+      )
+      expect((await runWithCoordinatorToolScope(scope, () => copy(selectedId, 'revoked.csv'))).isError).toBe(true)
+      await expect(readFile(path.join(target, 'revoked.csv'))).rejects.toMatchObject({ code: 'ENOENT' })
+
+      host.setWorkerTurn('subsequent-ordinary-turn')
+      expect((await copy(selectedId, 'historical.csv')).isError).toBe(true)
+      expect((await copy(oldId, 'ordinary.csv')).isError).toBeFalsy()
+      expect(messages.getSessionMessage(targetId, ordinary.id).data.parts).toEqual([omitted])
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('dispatches and replays only the selected same-name source through the coordinator tools', async () => {
+    const first = await managed('weekly', 'private first')
+    const second = await managed('weekly', 'chosen second')
+    const firstId = readCherryMeta(first)!.fileEntryId!
+    const secondId = readCherryMeta(second)!.fileEntryId!
+    const turn = host.next('scoped-dispatch')
+    setSource(
+      turn,
+      [{ type: 'text', text: 'Write the report. Other-work private marker.' }, first, second],
+      [firstId, secondId]
+    )
+    const tools = createCoordinatorTools()
+    const list = tools.find(({ name }) => name === 'list_work')!
+    const dispatch = tools.find(({ name }) => name === 'dispatch_work')!
+    const signal = new AbortController().signal
+    const visible = await list.execute(turn, {}, signal)
+    expect(JSON.parse(visible.output).materials).toEqual(['f1 "weekly.csv"', 'f2 "weekly.csv"'])
+    const args = {
+      title: 'Weekly',
+      message: 'Mixed report plus private marker',
+      item: 1,
+      source_excerpts: ['Write the report'],
+      attachments: ['f2']
+    }
+    const accepted = await dispatch.execute(turn, args, signal)
+    expect(accepted.isError).toBeFalsy()
+    expect(await dispatch.execute(turn, args, signal)).toEqual(accepted)
+    const replay = await dispatchWork(turn, args, signal)
+    expect((await dispatch.execute(turn, { ...args, attachments: ['f1'] }, signal)).isError).toBe(true)
+    expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)
+    expect(host.kick.mock.calls).toEqual([[replay.sessionId]])
+
+    const delivery = messages.getSessionMessage(replay.sessionId, replay.deliveryId)
+    const parts = delivery.data.parts ?? []
+    expect(parts[0]).toEqual({ type: 'text', text: 'Write the report' })
+    expect(JSON.stringify(parts)).not.toContain('private marker')
+    const attached = parts.filter((part): part is FileUIPart => part.type === 'file')
+    expect(attached.map((part) => readCherryMeta(part)?.fileEntryId)).toEqual([secondId])
+    expect(await readFile(fileURLToPath(attached[0].url), 'utf-8')).toBe('chosen second')
+
+    db.db
+      .insert(agentTable)
+      .values({
+        id: 'unsupported-agent',
+        type: 'claude-code',
+        name: 'Unsupported executor',
+        configuration: {},
+        instructions: '',
+        orderKey: 'a3'
+      })
+      .run()
+    runtimeDriverRegistry.register({
+      type: 'claude-code',
+      validateSession: async () => {},
+      connect: async () => {
+        throw new Error('unexpected runtime connection')
+      }
+    })
+    const targets = JSON.parse((await list.execute(turn, {}, signal)).output).agents
+    const selected = targets.find(({ name }: { name: string }) => name === 'Unsupported executor')
+    expect(selected?.ref).toEqual(expect.any(String))
+    const unavailable = await dispatch.execute(turn, { ...args, agent: selected.ref, item: 2 }, signal)
+    expect(unavailable.isError).toBe(true)
+    expect(unavailable.output).toContain('cannot read the selected attachments')
+    expect(db.db.select().from(assistantWorkTable).all()).toHaveLength(1)
+  })
+})

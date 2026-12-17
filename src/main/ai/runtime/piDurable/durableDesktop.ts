@@ -34,6 +34,7 @@ import {
 import { createDurableMcp } from './durableMcp'
 import { createDurableMediaExtension, resolvePiDurableMediaPolicy } from './durableMediaExtension'
 import { buildDurablePrompt, isGlobalCoordinatorSession } from './durablePrompt'
+import type { DurableToolPolicy } from './durableRootToolAuthority'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
@@ -136,6 +137,22 @@ export async function prepareDurableDesktop(
     skillPaths: snapshot.additionalSkillPaths,
     mcpInstructions: snapshot.mcpInstructions
   })
+  const toolPolicy: DurableToolPolicy = {
+    getInteractionState: () =>
+      application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
+    getPermissionMode: () => permissionMode,
+    isDisabled: (name) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
+  }
+  const durableRoot =
+    root?.getNativeRootThreadId && root.readSubmission
+      ? {
+          agentId: agent.id,
+          sessionId: session.id,
+          contextId: root.contextId,
+          getNativeRootThreadId: root.getNativeRootThreadId,
+          readSubmission: root.readSubmission
+        }
+      : undefined
   const mcp = await createDurableMcp(
     buildAgentMcpServers(
       session,
@@ -151,6 +168,7 @@ export async function prepareDurableDesktop(
     ),
     {
       reservedToolNames: coordinatorToolNames,
+      coordinator: durableRoot && { root: durableRoot, policy: toolPolicy },
       interactionContext: {
         sessionId: session.id,
         agentId: agent.id,
@@ -170,7 +188,7 @@ export async function prepareDurableDesktop(
       agentDataPath,
       shellEnv
     })
-    const isDisabled = (name: string) => isPiToolDisabled(disabled, name, mcp.metadata.get(name))
+    const { isDisabled } = toolPolicy
     const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
       const meta = mcp.metadata.get(toolName)
       if (!meta) return undefined
@@ -195,12 +213,9 @@ export async function prepareDurableDesktop(
       workspacePath: cwd,
       agentDataPath,
       emit,
-      getInteractionState: () =>
-        application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
-      getPermissionMode: () => permissionMode,
+      ...toolPolicy,
       builtinRole: agent.configuration?.builtin_role,
       sandboxed: sandbox !== undefined,
-      isDisabled,
       getExternalMcpApproval,
       additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
       autoApprovedTools: policies('auto'),
@@ -240,21 +255,8 @@ export async function prepareDurableDesktop(
     registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
-    if (root?.readSubmission && getCoordinatorRootThreadId) {
-      registry.install(
-        createDurableCoordinatorTools(
-          native,
-          {
-            agentId: agent.id,
-            sessionId: session.id,
-            contextId: root.contextId,
-            getNativeRootThreadId: getCoordinatorRootThreadId,
-            readSubmission: root.readSubmission
-          },
-          approval,
-          coordinatorTools
-        )
-      )
+    if (durableRoot && getCoordinatorRootThreadId) {
+      registry.install(createDurableCoordinatorTools(native, durableRoot, approval, coordinatorTools))
     }
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'

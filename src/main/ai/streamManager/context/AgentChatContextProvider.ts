@@ -319,7 +319,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
-      shouldAutoNameInitialTurn: !coordinatorInput && !coordinatorReceipt && shouldAutoNameInitialTurn
+      shouldAutoNameInitialTurn: !coordinatorInput && !coordinatorReceipt && !coordinated && shouldAutoNameInitialTurn
     }
   }
 

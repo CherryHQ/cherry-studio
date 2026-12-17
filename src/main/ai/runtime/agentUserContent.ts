@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
+import { collectAssistantFileAttachments } from '@main/ai/messages/assistantFileAttachments'
 import { defangSystemReminderTags } from '@main/ai/untrustedContent'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -16,13 +17,20 @@ export function withAgentContext(
 }
 
 /**
- * Build the user-turn content sent to an agent runtime. Agent runtimes are
- * filesystem agents (they have no native multimodal channel here), so attached
- * files are forwarded as their original filenames and absolute paths appended
- * to the text — the agent reads them with its own tools. Driver-neutral: shared
- * by the agent drivers to keep attachment handling consistent.
+ * Build model-facing input. A managed delivery exposes only the selected files as handles.
+ * Ordinary filesystem agents keep the filenames and local paths from the composer.
  */
 export function buildAgentUserContent(message: AgentSessionMessageEntity, context?: CherryMessagePart[]): string {
+  if (message.delivery?.coordinated) {
+    const parts = message.data.parts ?? []
+    const text = extractAgentMessageText(parts)
+    const files = collectAssistantFileAttachments([{ id: message.id, role: 'user', parts }])
+    const rows = files.map(({ handle, displayName }) => `- ${handle} ${JSON.stringify(displayName)}`)
+    const body = rows.length
+      ? [text, 'Use these handles as the filename for read_file or the path for to_markdown.', ...rows].join('\n')
+      : text
+    return wrapAgentSessionDeliveryContent(message, body)
+  }
   message = withAgentContext(message, context)
   const text = extractAgentMessageText(message.data?.parts)
   const content = appendAgentAttachmentPaths(text, extractAttachments(message))

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -132,7 +133,7 @@ export function createTrustedTurn<Permission extends object>(
       } else if (source.envelope || source.status !== null || source.inReplyTo !== null) {
         return undefined
       }
-    } else if (source.purpose === 'worker') {
+    } else if (source.purpose === 'worker' || (source.purpose === 'ordinary' && source.envelope?.coordinated)) {
       if (
         !headless ||
         source.status !== 'delivering' ||
@@ -140,7 +141,12 @@ export function createTrustedTurn<Permission extends object>(
         source.inReplyTo !== null
       )
         return undefined
-      assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
+      if (source.envelope?.coordinated) {
+        const tx = application.get('DbService').getDb()
+        const work = assistantWorkService.byDeliveryTx(tx, sourceRef)
+        if (!work || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId) return undefined
+        assistantWorkService.verifyTx(tx, work, binding.mainSessionId, sessionId)
+      } else assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
     } else {
       return undefined
     }

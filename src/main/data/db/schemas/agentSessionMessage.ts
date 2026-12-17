@@ -124,12 +124,21 @@ export type CoordinatorInputOptions = Pick<
   'reasoningEffort' | 'serviceTier' | 'fastMode' | 'followUp'
 >
 
+export interface CoordinatorArtifactRegistration {
+  path: string
+  fileEntryId: string
+  url: string
+  mediaType: string
+}
+
 export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   deliveryReplyAnchor?: string
   nativePlaced?: true
   locallyHandled?: boolean
   stagedFollowup?: true
   coordinatorInput?: CoordinatorInputOptions
+  /** Main-registered results on the work request, kept outside public message data. */
+  coordinatorArtifacts?: readonly CoordinatorArtifactRegistration[]
 } & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect
