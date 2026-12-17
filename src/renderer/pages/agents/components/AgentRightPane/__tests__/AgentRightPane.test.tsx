@@ -776,7 +776,6 @@ function renderStatusTasks(tasks: StatusTaskFixture[], { openPanel = true }: { o
 
   if (openPanel) {
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
   }
 }
 
@@ -926,6 +925,45 @@ describe('AgentRightPane', () => {
       else expect(context).not.toBeInTheDocument()
     }
   )
+
+  it('dismisses the overview popover when a plugin action opens a right panel or file', async () => {
+    const user = userEvent.setup()
+    resolveArtifactPaneFileSelectionMock.mockReturnValue({ workspacePath: '/workspace', filePath: 'source.ts' })
+
+    function PluginPanelTriggers() {
+      const { openRightPanel, openFileInEditor } = useAgentSessionActions()
+      return (
+        <>
+          <button type="button" onClick={() => openRightPanel('files')}>
+            plugin open panel
+          </button>
+          <button type="button" onClick={() => openFileInEditor('source.ts', 12)}>
+            plugin open file
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <TestAgentRightPane sessionId="session-a" workspacePath="/workspace" messages={[]} partsByMessageId={{}}>
+        <AgentRightPane.Shortcuts />
+        <PluginPanelTriggers />
+        <AgentRightPane.Viewport />
+      </TestAgentRightPane>
+    )
+
+    const detailsToggle = () => screen.getByRole('button', { name: 'agent.right_pane.tabs.details' })
+
+    await user.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('button', { name: 'plugin open panel' }))
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+
+    await user.click(detailsToggle())
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('button', { name: 'plugin open file' }))
+    expect(detailsToggle()).toHaveAttribute('aria-expanded', 'false')
+  })
 
   it('navigates repeatedly within one file and clears locations for a plain open', async () => {
     resolveArtifactPaneFileSelectionMock.mockImplementation((workspacePath: string, filePath: string) => ({
@@ -1269,7 +1307,9 @@ describe('AgentRightPane', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    expect(screen.queryByText('Collect context')).toBeNull()
+    expect(
+      within(screen.getByRole('region', { name: 'agent.right_pane.info.plan' })).getByText('Collect context')
+    ).toBeVisible()
   })
 
   it('infers the first pending task as active only while the assistant turn is running', () => {
@@ -2973,7 +3013,6 @@ describe('AgentRightPane', () => {
     )
     const view = render(content('session-a'))
     await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    await user.click(screen.getByRole('button', { name: /agent.right_pane.info.desktop_control.title/ }))
     expect(screen.getByText('First app')).toBeVisible()
     expect(screen.queryByText('Second app')).toBeNull()
     await user.click(screen.getByRole('button', { name: 'agent.right_pane.info.desktop_control.stop' }))
@@ -2999,7 +3038,6 @@ describe('AgentRightPane', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.subagents/ }))
     const taskButton = screen.getByRole('button', { name: /Inspect task state/ })
     fireEvent.click(taskButton)
 
@@ -3079,8 +3117,8 @@ describe('AgentRightPane', () => {
       within(screen.getByTestId('agent-task-progress-details')).getByText('Patching scheduler')
     ).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.plan/ }))
-    expect(screen.getByText('Patch scheduler')).toBeInTheDocument()
+    const plan = screen.getByText('Collect diagnostics', { selector: 'ol li span' }).closest('ol')!
+    expect(within(plan).getByText('Patching scheduler')).toBeInTheDocument()
 
     const synthesizedPlan = planPart([
       { id: 'todo:0:Verify canonical steps', content: 'Verify canonical steps', status: 'in_progress' }
@@ -3159,7 +3197,6 @@ describe('AgentRightPane', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.workflows/ }))
     expect(screen.getByText('review-pr')).toBeInTheDocument()
     expect(screen.getByText('Reviewing renderer files')).toBeInTheDocument()
     expect(await screen.findByText('Checking citation rendering', {}, { timeout: 2500 })).toBeInTheDocument()
@@ -3199,7 +3236,6 @@ describe('AgentRightPane', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.artifacts/ }))
     expect(screen.getByText('index.html')).toBeInTheDocument()
   })
 

@@ -97,6 +97,28 @@ describe('AgentSessionService', () => {
     expect(agentSessionService.getById(session.id)).toMatchObject({ name: 'My title', isNameManuallyEdited: true })
   })
 
+  it('assertConversationsAvailable rejects background or missing sessions with Session error resource', async () => {
+    const conv = await createSession('Conversation')
+    const bg = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'Background', workspace: { type: 'system' } },
+      'background'
+    )
+
+    expect(() => agentSessionService.assertConversationsAvailable([conv.id])).not.toThrow()
+    expect(() => agentSessionService.assertConversationsAvailable([conv.id, bg.id])).toThrowError(
+      expect.objectContaining({
+        code: 'NOT_FOUND',
+        details: expect.objectContaining({ resource: 'Session', id: bg.id })
+      })
+    )
+    expect(() => agentSessionService.assertConversationsAvailable([conv.id, 'missing-session'])).toThrowError(
+      expect.objectContaining({
+        code: 'NOT_FOUND',
+        details: expect.objectContaining({ resource: 'Session', id: 'missing-session' })
+      })
+    )
+  })
+
   async function insertSessionMessage(sessionId: string, id: string) {
     insertAgentSessionMessages(dbh.db, {
       parentId: seedSessionRoot(dbh.db, sessionId),

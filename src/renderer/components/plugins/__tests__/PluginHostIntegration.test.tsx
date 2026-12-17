@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { defineEvent, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { defineEvent, PluginError, type PluginDescriptorSummary, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { AgentSessionPluginProvider, PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import {
   appLaunchpadPageSlot,
@@ -35,6 +35,7 @@ import { useCommandContextSnapshot } from '@renderer/hooks/command'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
+import type * as registerBuiltinUiPlugins from '@renderer/services/plugins/registerBuiltinUiPlugins'
 import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
@@ -54,13 +55,9 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   }
 })
 
-vi.mock('@renderer/services/plugins/uiPluginRegistry', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>()
-  return {
-    ...actual,
-    bootstrapBuiltinUiPlugins: vi.fn()
-  }
-})
+vi.mock('@renderer/services/plugins/registerBuiltinUiPlugins', () => ({
+  getBuiltinUiPlugins: vi.fn(() => [])
+}))
 
 describe('Renderer plugin host bridges', () => {
   beforeEach(() => {
@@ -1546,5 +1543,131 @@ describe('Renderer plugin host bridges', () => {
     regDisabledSettings.dispose()
     expect(registry.getPluginIcon('fixture.icon-top')).toBeUndefined()
     expect(registry.getPluginIcon('fixture.icon-settings')).toBeUndefined()
+  })
+
+  it('bootstraps real built-in UI plugins inside CherryPluginUiHostProvider, activates on plugin.list, and disposes on unmount', async () => {
+    const actualBootstrap = await vi.importActual<typeof registerBuiltinUiPlugins>(
+      '@renderer/services/plugins/registerBuiltinUiPlugins'
+    )
+    const registry = new UiPluginRegistry()
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') {
+        return actualBootstrap.getBuiltinUiPlugins().map((mod, index) => ({
+          id: mod.id,
+          version: '0.0.1',
+          builtin: true,
+          installState: 'installed-enabled' as const,
+          runtimeState: 'active' as const,
+          generation: index + 1
+        })) satisfies PluginDescriptorSummary[]
+      }
+      return undefined
+    })
+
+    const view = render(
+      <CherryPluginUiHostProvider registry={registry} getBuiltins={actualBootstrap.getBuiltinUiPlugins}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => {
+        expect(registry.isEnabled('builtin.vcs')).toBe(true)
+        expect(registry.isEnabled('builtin.github')).toBe(true)
+      })
+      expect(registry.getSettingsPage('builtin.vcs')?.contribution.titleKey).toBe('plugin.title')
+      expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
+      expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
+      expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+
+      view.unmount()
+      expect(registry.isRegistered('builtin.vcs')).toBe(false)
+      expect(registry.isRegistered('builtin.github')).toBe(false)
+      expect(registry.getSettingsPage('builtin.vcs')).toBeUndefined()
+      expect(registry.getSettingsPage('builtin.github')).toBeUndefined()
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('re-bootstraps and re-syncs without duplicate-registration errors when HMR swaps getBuiltins or registry', async () => {
+    const pluginId = 'fixture.hmr'
+    const makeList = (generation: number): PluginDescriptorSummary[] => [
+      {
+        id: pluginId,
+        version: '1.0.0',
+        builtin: true,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation
+      }
+    ]
+    let generation = 1
+    vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+      if (route === 'plugin.list') return makeList(generation)
+      return undefined
+    })
+
+    const setupV1 = vi.fn()
+    const setupV2 = vi.fn()
+    const getBuiltinsV1 = () => [
+      defineUiPlugin({
+        id: pluginId,
+        settings: { titleKey: 'v1.title' },
+        setup: setupV1
+      })
+    ]
+    const getBuiltinsV2 = () => [
+      defineUiPlugin({
+        id: pluginId,
+        settings: { titleKey: 'v2.title' },
+        setup: setupV2
+      })
+    ]
+
+    const registryA = new UiPluginRegistry()
+    const registryB = new UiPluginRegistry()
+    const view = render(
+      <CherryPluginUiHostProvider registry={registryA} getBuiltins={getBuiltinsV1}>
+        <div>host</div>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      await waitFor(() => {
+        expect(registryA.isEnabled(pluginId)).toBe(true)
+      })
+      expect(registryA.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v1.title')
+      expect(setupV1).toHaveBeenCalledTimes(1)
+
+      generation = 2
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registryA} getBuiltins={getBuiltinsV2}>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+
+      await waitFor(() => {
+        expect(registryA.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v2.title')
+      })
+      expect(registryA.isEnabled(pluginId)).toBe(true)
+      expect(setupV2).toHaveBeenCalledTimes(1)
+
+      generation = 3
+      view.rerender(
+        <CherryPluginUiHostProvider registry={registryB} getBuiltins={getBuiltinsV2}>
+          <div>host</div>
+        </CherryPluginUiHostProvider>
+      )
+
+      await waitFor(() => {
+        expect(registryB.isEnabled(pluginId)).toBe(true)
+      })
+      expect(registryA.isRegistered(pluginId)).toBe(false)
+      expect(registryB.getSettingsPage(pluginId)?.contribution.titleKey).toBe('v2.title')
+      expect(setupV2).toHaveBeenCalledTimes(2)
+    } finally {
+      view.unmount()
+    }
   })
 })

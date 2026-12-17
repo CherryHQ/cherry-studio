@@ -1,5 +1,14 @@
 import { useNavigate } from '@tanstack/react-router'
-import { ArrowLeft, ChevronRight, ExternalLink, MoreHorizontal, Trash2 } from 'lucide-react'
+import {
+  AlertCircle,
+  FolderOpen,
+  RotateCcw,
+  ArrowLeft,
+  ChevronRight,
+  ExternalLink,
+  MoreHorizontal,
+  Trash2
+} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -17,12 +26,17 @@ import {
   DropdownMenuTrigger,
   EmptyState,
   Input,
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-  Switch
+  Switch,
+  Tooltip
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
@@ -52,6 +66,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
@@ -60,6 +75,27 @@ const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
 
 function isSubtitleTruncated(element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): boolean {
   return element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX
+}
+
+interface SchemaSection {
+  readonly sectionKey: string
+  readonly fields: readonly SettingsFieldSchema[]
+}
+
+function groupSchemaFields(schema: readonly SettingsFieldSchema[]): readonly SchemaSection[] {
+  const sections: { sectionKey: string; fields: SettingsFieldSchema[] }[] = []
+  const byKey = new Map<string, { sectionKey: string; fields: SettingsFieldSchema[] }>()
+  for (const field of schema) {
+    const key = field.sectionKey ?? ''
+    let section = byKey.get(key)
+    if (!section) {
+      section = { sectionKey: key, fields: [] }
+      byKey.set(key, section)
+      sections.push(section)
+    }
+    section.fields.push(field)
+  }
+  return sections
 }
 
 interface PluginSchemaFieldRowProps {
@@ -82,6 +118,7 @@ function PluginSchemaFieldRow({
   onChange
 }: PluginSchemaFieldRowProps) {
   const { t } = usePluginNamespaceTranslation(pluginId)
+  const { t: tApp } = useTranslation()
   const resolvedValue = value !== undefined ? value : field.defaultValue
   const stringValue = typeof resolvedValue === 'string' ? resolvedValue : ''
   const textValue =
@@ -129,6 +166,51 @@ function PluginSchemaFieldRow({
     }, 250)
   }
 
+  const handleReset = () => {
+    if (pendingTimerRef.current !== null) {
+      window.clearTimeout(pendingTimerRef.current)
+      pendingTimerRef.current = null
+    }
+    if (field.type === 'number') {
+      setDraft(typeof field.defaultValue === 'number' ? String(field.defaultValue) : '')
+    } else if (field.type === 'string') {
+      setDraft(typeof field.defaultValue === 'string' ? field.defaultValue : '')
+    }
+    onEdit(field.key, generation, false)
+    onChange(field.defaultValue)
+  }
+
+  const handlePickDirectory = async () => {
+    try {
+      const parsedPath = AbsoluteFilePathSchema.safeParse(draft.trim())
+      const selected = await ipcApi.request(
+        'file.select_folder',
+        parsedPath.success ? { defaultPath: parsedPath.data } : {}
+      )
+      if (selected) {
+        if (pendingTimerRef.current !== null) {
+          window.clearTimeout(pendingTimerRef.current)
+          pendingTimerRef.current = null
+        }
+        setDraft(selected)
+        onEdit(field.key, generation, false)
+        if (selected !== resolvedValue) onChange(selected)
+      }
+    } catch {
+      // Ignore native folder dialog errors or cancellations.
+    }
+  }
+
+  const isDefault =
+    field.type === 'number'
+      ? Number(resolvedValue) === Number(field.defaultValue)
+      : field.type === 'string'
+        ? (typeof resolvedValue === 'string' ? resolvedValue : '') ===
+          (typeof field.defaultValue === 'string' ? field.defaultValue : '')
+        : resolvedValue === field.defaultValue
+  const canReset = field.type !== 'boolean' && !isDefault
+  const isMono = field.inputKind === 'code' || field.inputKind === 'path'
+
   return (
     <SettingRow>
       <div className="min-w-0 flex-1">
@@ -138,18 +220,53 @@ function PluginSchemaFieldRow({
         )}
       </div>
       <div className="shrink-0">
+        {canReset && (
+          <Tooltip content={tApp('settings.plugins.resetField')} asChild>
+            <Button
+              disabled={disabled}
+              variant="ghost"
+              size="sm"
+              aria-label={tApp('settings.plugins.resetField')}
+              onClick={handleReset}>
+              <RotateCcw className="size-3.5" />
+            </Button>
+          </Tooltip>
+        )}
         {field.type === 'boolean' && (
           <Switch
             size="sm"
-            disabled={disabled}
             checked={Boolean(resolvedValue)}
+            disabled={disabled}
             onCheckedChange={(checked) => onChange(checked)}
           />
         )}
-        {field.type === 'string' && (
+        {field.type === 'string' && field.inputKind === 'directory' && (
+          <InputGroup className={cn('h-8 bg-transparent dark:bg-input/30', settingsControlClasses.field)}>
+            <InputGroupInput
+              className="font-mono text-xs"
+              placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
+              value={draft}
+              disabled={disabled}
+              onChange={(event) => scheduleCommitText(event.target.value)}
+              onBlur={() => commitText(draft)}
+            />
+            <InputGroupAddon align="inline-end">
+              <Tooltip content={tApp('settings.plugins.chooseDirectory')} asChild>
+                <InputGroupButton
+                  size="icon-xs"
+                  aria-label={tApp('settings.plugins.chooseDirectory')}
+                  disabled={disabled}
+                  onClick={() => void handlePickDirectory()}>
+                  <FolderOpen className="size-3.5" />
+                </InputGroupButton>
+              </Tooltip>
+            </InputGroupAddon>
+          </InputGroup>
+        )}
+        {field.type === 'string' && field.inputKind !== 'directory' && (
           <Input
             disabled={disabled}
-            className={cn('h-8 text-sm', settingsControlClasses.field)}
+            className={cn('h-8 text-sm', isMono && 'font-mono', settingsControlClasses.field)}
             placeholder={field.placeholderKey ? t(field.placeholderKey) : undefined}
             value={draft}
             onChange={(event) => scheduleCommitText(event.target.value)}
@@ -211,6 +328,7 @@ export function PluginSettingsDetail(props: PluginSettingsDetailProps) {
 
 function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: PluginSettingsDetailProps) {
   const { t } = useTranslation()
+  const { t: tPlugin } = usePluginNamespaceTranslation(pluginId)
   const navigate = useNavigate()
   const snapshot = useUiPluginRegistrySnapshot(registry)
   void snapshot.version
@@ -232,6 +350,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const subtitleRef = useRef<HTMLParagraphElement>(null)
   const [subtitleOverflowing, setSubtitleOverflowing] = useState(false)
   const [subtitleExpanded, setSubtitleExpanded] = useState(false)
+  const [settingsRevision, setSettingsRevision] = useState(0)
   const [settings, setSettings] = useState<OutputFor<'plugin.settings.get'> | null>(null)
   const currentSettings = useRef(settings)
   const [settingsReady, setSettingsReady] = useState(false)
@@ -285,9 +404,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       )
     : undefined
   const CustomComponent = entry?.contribution.component
+  const componentPlacement = entry?.contribution.componentPlacement ?? 'bottom'
+  const schemaSections = entry?.contribution.schema ? groupSchemaFields(entry.contribution.schema) : []
   const hasContent = Boolean(entry || catalogItem)
   const notFound = !loading && !hasContent
-  const hasSchema = Boolean(entry?.contribution.schema && entry.contribution.schema.length > 0)
 
   const reloadCatalogItem = useCallback(async () => {
     try {
@@ -404,6 +524,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     updateSettings({ generation, values: { ...current.values, [key]: nextValue } })
     try {
       await ipcApi.request('plugin.settings.set', { pluginId, key, value: nextValue, generation })
+      setSettingsRevision((rev) => rev + 1)
     } catch {
       const latest = currentSettings.current
       if (latest?.generation !== generation) return
@@ -452,6 +573,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       await ipcApi.request('plugin.clear_data', { pluginId })
       clearPluginUiPersistCache(pluginId, 'data')
       await reloadSettings()
+      setSettingsRevision((rev) => rev + 1)
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
     } catch {
@@ -493,6 +615,20 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
+  const customCard = CustomComponent ? (
+    <section className="mt-8 px-4 first:mt-6">
+      {entry?.contribution.componentTitleKey && (
+        <div className="mb-2.5">
+          <SettingTitle>{tPlugin(entry.contribution.componentTitleKey)}</SettingTitle>
+        </div>
+      )}
+      <ErrorBoundary>
+        <PluginScopeProvider pluginId={pluginId}>
+          <CustomComponent pluginId={pluginId} enabled={isEnabled} settingsRevision={settingsRevision} />
+        </PluginScopeProvider>
+      </ErrorBoundary>
+    </section>
+  ) : null
 
   const lastSubtitleTextRef = useRef(subtitleText)
 
@@ -687,6 +823,15 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
         <EmptyState compact title={t('settings.plugins.notFound')} className="py-16" />
       ) : (
         <div>
+          {catalogItem?.runtimeState === 'faulted' && catalogItem.lastError && (
+            <div className="mt-6 flex items-start gap-2.5 px-4 text-xs text-error">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <div className="min-w-0 break-all">{catalogItem.lastError}</div>
+            </div>
+          )}
+
+          {componentPlacement === 'top' && customCard}
+
           {display?.starterPrompts && display.starterPrompts.length > 0 && (
             <SettingGroup variant="plain" className="mt-6 border-t-0 px-4 pt-0">
               <SettingTitle>{t('settings.plugins.starterPrompts')}</SettingTitle>
@@ -855,34 +1000,31 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
             </SettingGroup>
           )}
 
-          {hasSchema && entry?.contribution.schema && settings && (
-            <SettingGroup variant="plain" className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
-              {entry.contribution.schema.map((field) => (
-                <div key={field.key}>
-                  <PluginSchemaFieldRow
-                    pluginId={pluginId}
-                    field={field}
-                    value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
-                    generation={settings.generation}
-                    disabled={!settingsReady}
-                    onEdit={handleSettingEdit}
-                    onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
-                  />
-                  <SettingDivider className={settingsFlatDividerClassName} />
-                </div>
-              ))}
-            </SettingGroup>
-          )}
+          {settings &&
+            schemaSections.map((section) => (
+              <SettingGroup
+                key={section.sectionKey || '__default'}
+                variant="plain"
+                className="mt-8 border-t-0 px-4 pt-0 first:mt-6">
+                {section.sectionKey && <SettingTitle>{tPlugin(section.sectionKey)}</SettingTitle>}
+                {section.fields.map((field) => (
+                  <div key={field.key}>
+                    <PluginSchemaFieldRow
+                      pluginId={pluginId}
+                      field={field}
+                      value={Object.hasOwn(settings.values, field.key) ? settings.values[field.key] : undefined}
+                      generation={settings.generation}
+                      disabled={!settingsReady}
+                      onEdit={handleSettingEdit}
+                      onChange={(nextValue) => void handleSettingChange(field.key, nextValue, settings.generation)}
+                    />
+                    <SettingDivider className={settingsFlatDividerClassName} />
+                  </div>
+                ))}
+              </SettingGroup>
+            ))}
 
-          {CustomComponent && (
-            <div className="mt-8 px-4 first:mt-6">
-              <ErrorBoundary>
-                <PluginScopeProvider pluginId={pluginId}>
-                  <CustomComponent pluginId={pluginId} />
-                </PluginScopeProvider>
-              </ErrorBoundary>
-            </div>
-          )}
+          {componentPlacement === 'bottom' && customCard}
         </div>
       )}
 

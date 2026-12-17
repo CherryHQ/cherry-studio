@@ -2,14 +2,19 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { CurrentBranchInput } from '../../server/rpcContract'
+import { REF_LIST_LIMIT } from '../../shared/refList'
 import { GitBranchStatusPill } from '../GitBranchStatusPill'
+import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
 const mockGetCurrentBranch = vi.fn()
+const mockGetCachedRefs = vi.fn()
 const mockListRefs = vi.fn()
 const mockNotify = vi.fn()
 const mockRpcClient = {
   worktree: {
     getCurrentBranch: (...args: unknown[]) => mockGetCurrentBranch(...args),
+    getCachedRefs: (...args: unknown[]) => mockGetCachedRefs(...args),
     listRefs: (...args: unknown[]) => mockListRefs(...args)
   },
   branch: {
@@ -26,7 +31,10 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
 
 describe('GitBranchStatusPill', () => {
   beforeEach(() => {
+    // jsdom has no layout, so give the virtualizer the popover viewport height.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
     mockGetCurrentBranch.mockReset()
+    mockGetCachedRefs.mockReset().mockResolvedValue(null)
     mockListRefs.mockReset()
     mockNotify.mockReset()
     mockRpcClient.branch.inspectSwitch.mockReset()
@@ -35,6 +43,62 @@ describe('GitBranchStatusPill', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it('requests a preload and replaces the cached branch with a live read without opening the menu', async () => {
+    const fresh = Promise.withResolvers<{ branch: string }>()
+    mockGetCurrentBranch.mockImplementation(({ readMode }: CurrentBranchInput) =>
+      readMode === 'refresh' ? fresh.promise : Promise.resolve({ branch: 'cached', shouldRevalidate: true })
+    )
+    render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    await act(async () => {})
+    const trigger = screen.getByTestId('git-branch-switcher-trigger')
+    expect(trigger.textContent).toBe('cached')
+    expect(mockGetCurrentBranch).toHaveBeenCalledWith(
+      { workspacePath: '/repo', readMode: 'prefer-cache', preloadLimit: expect.any(Number) },
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
+    await act(async () => {
+      fresh.resolve({ branch: 'live' })
+    })
+    expect(trigger.textContent).toBe('live')
+    expect(mockListRefs).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late refresh from another workspace and skips preloading a read-only picker', async () => {
+    const late = Promise.withResolvers<{ branch: string }>()
+    mockGetCurrentBranch.mockImplementation(({ workspacePath, readMode }: CurrentBranchInput) => {
+      if (workspacePath === '/other') return Promise.resolve({ branch: 'other' })
+      return readMode === 'refresh' ? late.promise : Promise.resolve({ branch: 'cached', shouldRevalidate: true })
+    })
+    const { rerender } = render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    await act(async () => {})
+    expect(mockGetCurrentBranch).toHaveBeenCalledWith(
+      expect.objectContaining({ workspacePath: '/repo', readMode: 'refresh' }),
+      expect.anything()
+    )
+    rerender(<GitBranchStatusPill workspacePath="/other" isIsolated />)
+    await act(async () => {})
+    expect(screen.getByTestId('git-branch-readonly-pill').textContent).toBe('other')
+    await act(async () => {
+      late.resolve({ branch: 'obsolete' })
+    })
+    expect(mockGetCurrentBranch.mock.calls.at(-1)?.[0].preloadLimit).toBeUndefined()
+    expect(screen.getByTestId('git-branch-readonly-pill').textContent).toBe('other')
+  })
+
+  it('reuses the branch picker preload limit when switching to an explicit worktree base', async () => {
+    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
+    const { rerender } = render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    await act(async () => {})
+    const { preloadLimit } = mockGetCurrentBranch.mock.calls[0][0]
+    expect(preloadLimit).toBeGreaterThan(0)
+    rerender(<WorktreeBaseRefPicker parentPath="/repo" value={{ baseRef: 'refs/heads/chosen' }} onChange={vi.fn()} />)
+    await act(async () => {})
+    expect(mockGetCurrentBranch.mock.calls[1][0]).toMatchObject({ workspacePath: '/repo', preloadLimit })
+    expect(screen.getByTestId('worktree-base-ref-trigger').textContent).toBe('chosen')
+    expect(mockListRefs).not.toHaveBeenCalled()
   })
 
   it('checks the live checkout before treating the displayed branch as a no-op', async () => {
@@ -47,7 +111,11 @@ describe('GitBranchStatusPill', () => {
       isWorktree: false
     }
     mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
-    mockListRefs.mockResolvedValue({ items: [item], totalCount: 1, currentBranch: 'main' })
+    mockListRefs.mockResolvedValue({
+      items: [{ name: item.name, local: item, remotes: [] }],
+      totalCount: 1,
+      currentBranch: 'main'
+    })
     mockRpcClient.branch.inspectSwitch
       .mockResolvedValueOnce({ isCurrent: true, dirtyCount: 1, targetBranchName: 'main' })
       .mockResolvedValueOnce({ isCurrent: false, dirtyCount: 0, targetBranchName: 'main' })
@@ -77,12 +145,16 @@ describe('GitBranchStatusPill', () => {
     mockListRefs.mockRejectedValueOnce(new Error('transient listRefs failure')).mockResolvedValueOnce({
       items: [
         {
-          ref: 'refs/heads/feature/refreshed',
           name: 'feature/refreshed',
-          kind: 'local',
-          isCurrent: true,
-          isDefault: false,
-          isWorktree: false
+          remotes: [],
+          local: {
+            ref: 'refs/heads/feature/refreshed',
+            name: 'feature/refreshed',
+            kind: 'local',
+            isCurrent: true,
+            isDefault: false,
+            isWorktree: false
+          }
         }
       ],
       totalCount: 1,
@@ -101,6 +173,11 @@ describe('GitBranchStatusPill', () => {
     fireEvent.click(trigger)
     await act(async () => {})
     expect(mockListRefs).toHaveBeenCalledTimes(1)
+    const { preloadLimit } = mockGetCurrentBranch.mock.calls[0][0]
+    expect(preloadLimit).toBeGreaterThan(0)
+    expect(preloadLimit).toBeLessThanOrEqual(REF_LIST_LIMIT)
+    expect(mockGetCachedRefs.mock.calls[0][0].limit).toBe(preloadLimit)
+    expect(mockListRefs.mock.calls[0][0].limit).toBe(preloadLimit)
     expect(screen.getByTestId('git-branch-switcher-trigger').textContent).toBe('main')
 
     // Close and reopen: successful listRefs refreshes currentBranch.

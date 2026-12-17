@@ -5,7 +5,9 @@ import type {
   AccountIssueList,
   AccountPullRequestDetail,
   AccountPullRequestInbox,
-  GhAuthStatus
+  GhAuthStatus,
+  PullRequestSummary,
+  WorkspaceGitHubStatus
 } from '../server/rpcContract'
 import { reviewDraftStore } from './prReviewDraftStore'
 
@@ -168,9 +170,57 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
   }
 }
 
+export interface SessionOverviewPrEntry {
+  readonly host?: string
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+  readonly title: string
+  readonly state: PullRequestSummary['state']
+  readonly isDraft: boolean
+  readonly checksFailed: number
+  readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
+export function sessionOverviewPrKey(entry: {
+  readonly host?: string
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+}): string {
+  const host = entry.host?.trim().toLowerCase()
+  if (entry.owner && entry.repo) {
+    const repoPart = `${entry.owner}/${entry.repo}#${entry.number}`
+    return host ? `${host}\0${repoPart}` : repoPart
+  }
+  return `#${entry.number}`
+}
+
+export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
+  const seen = new Set<string>()
+  const result: SessionOverviewPrEntry[] = []
+  for (const entry of entries) {
+    const key = sessionOverviewPrKey(entry).toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(entry)
+  }
+  return result
+}
+
 export const authStatusCache = createSwrCache<GhAuthStatus>({
   staleTimeMs: 60_000,
   maxMemory: 4
+})
+
+export const workspaceStatusCache = createSwrCache<WorkspaceGitHubStatus>({
+  staleTimeMs: 30_000,
+  maxMemory: 30
+})
+
+export const sessionPrListCache = createSwrCache<readonly SessionOverviewPrEntry[]>({
+  staleTimeMs: 30_000,
+  maxMemory: 50
 })
 
 export const prInboxCache = createSwrCache<AccountPullRequestInbox>({
@@ -217,6 +267,8 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
     authStatusCache.clear()
     lastActiveIdentityKey = null
   }
+  workspaceStatusCache.clear()
+  sessionPrListCache.clear()
   prInboxCache.clear()
   prDetailCache.clear()
   prDiffCache.clear()
@@ -323,7 +375,20 @@ export function issueDetailCacheKey(identityKey: string, owner: string, repo: st
   return `${identityKey}\0${owner}/${repo}#${number}`
 }
 
+export function workspaceStatusCacheKey(workspacePath: string, sessionId?: string | null): string {
+  return `${workspacePath}\0${sessionId ?? ''}`
+}
+
+export function sessionPrListCacheKey(
+  sessionId: string | null | undefined,
+  workspacePath: string | null | undefined
+): string {
+  return `${sessionId ?? ''}\0${workspacePath ?? ''}`
+}
+
 export function invalidatePrCaches(detailKey?: string): void {
+  workspaceStatusCache.clear()
+  sessionPrListCache.clear()
   prInboxCache.clear()
   if (detailKey) {
     prDetailCache.delete(detailKey)

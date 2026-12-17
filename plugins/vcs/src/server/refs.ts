@@ -2,13 +2,13 @@ import { realpath } from 'node:fs/promises'
 
 import type { Git } from './git'
 import { currentHeadRef, readRepo } from './repo'
-import type { GitRefItem, InspectSwitchResult, ListRefsInput, RefListResult } from './rpcContract'
+import type { BranchRow, GitRefItem, InspectSwitchResult, ListRefsInput, RefListResult } from './rpcContract'
 import { parseStatus } from './worktreeProvisioner'
 import { listWorktrees } from './worktrees'
 
 const DEFAULT_REF_LIMIT = 100
 
-type RefListOptions = Readonly<Pick<ListRefsInput, 'query' | 'limit'>>
+type RefListOptions = Readonly<Pick<ListRefsInput, 'query' | 'limit'> & { forPicker?: boolean }>
 
 export interface SwitchBranchResult {
   readonly branch: string | null
@@ -42,8 +42,8 @@ export async function listGitRefs(
 
   const head = pickerBranchName(git, repo.root, signal)
   const rows = listCheckoutRefs(git, repo.root, opts, head, signal)
-  // Keep unfiltered reads best-effort. A failed search must not erase a cached match.
-  if (opts.query) return rows
+  // Let the picker retry failed pages instead of treating errors as the end of the list.
+  if (opts.query || opts.forPicker) return rows
   return rows.catch(async () => ({ items: [], totalCount: 0, currentBranch: await head }))
 }
 
@@ -60,7 +60,7 @@ export async function listCheckoutRefs(
       [
         'for-each-ref',
         '--sort=-committerdate',
-        '--format=%(refname)%09%(refname:lstrip=2)%09%(symref)',
+        '--format=%(refname)%09%(refname:lstrip=2)%09%(symref)%09%(upstream:remotename)%09%(upstream:remoteref)',
         'refs/heads',
         'refs/remotes'
       ],
@@ -72,16 +72,24 @@ export async function listCheckoutRefs(
   ])
 
   const worktreeBranches = new Set(worktrees.flatMap(({ head }) => (head.kind === 'branch' ? [head.name] : [])))
-  const rawItems: Array<{ refname: string; shortName: string; isCurrent: boolean; kind: 'local' | 'remote' }> = []
+  const rawItems: Array<{
+    refname: string
+    shortName: string
+    isCurrent: boolean
+    kind: 'local' | 'remote'
+    upstream?: GitRefItem['upstream']
+  }> = []
   for (const line of refsStdout.split('\n')) {
     if (!line.trim()) continue
-    const [refname, shortName, symref] = line.split('\t')
+    const [refname, shortName, symref, remote, ref] = line.split('\t')
     if (!refname || !shortName) continue
     if (symref?.trim()) continue
     const kind = refname.startsWith('refs/remotes/') ? 'remote' : 'local'
     rawItems.push({
       refname,
       shortName,
+      upstream:
+        kind === 'local' && remote && remote !== '.' && ref?.startsWith('refs/heads/') ? { remote, ref } : undefined,
       isCurrent: kind === 'local' && shortName === branch,
       kind
     })
@@ -94,12 +102,15 @@ export async function listCheckoutRefs(
     ref: item.refname,
     name: item.shortName,
     kind: item.kind,
+    upstream: item.upstream,
     isCurrent: item.isCurrent,
     isDefault: item.kind === 'local' && defaultBranch !== null && item.shortName === defaultBranch,
     isWorktree: item.kind === 'local' && !item.isCurrent && worktreeBranches.has(item.shortName)
   }))
 
-  items.sort((a, b) => refTier(a) - refTier(b))
+  // Keep recency across sources in the picker. The provider API still lists local refs first.
+  const tier = opts.forPicker ? (item: GitRefItem) => Math.min(refTier(item), 3) : refTier
+  items.sort((a, b) => tier(a) - tier(b))
 
   const normalizedQuery = opts.query?.trim().toLowerCase() ?? ''
   const filtered = normalizedQuery ? items.filter((item) => item.name.toLowerCase().includes(normalizedQuery)) : items
@@ -110,6 +121,49 @@ export async function listCheckoutRefs(
     totalCount: filtered.length,
     currentBranch: branch
   }
+}
+
+export function groupGitRefs(items: readonly GitRefItem[], activeRef?: string): BranchRow[] {
+  const branches = new Map<string, BranchRow>()
+  let active: BranchRow | undefined
+  for (const item of items) {
+    const name = item.kind === 'remote' ? item.name.slice(item.name.indexOf('/') + 1) : item.name
+    let row = branches.get(name)
+    if (!row) {
+      row = { name, remotes: [] }
+      branches.set(name, row)
+    }
+    if (item.kind === 'local') row.local = item
+    else row.remotes.push(item)
+    if (item.ref === activeRef) active = row
+  }
+  const rows = Array.from(branches.values())
+  if (active) {
+    const pinned = rows.filter((row) => row.local?.isCurrent || row.local?.isDefault)
+    return Array.from(new Set([...pinned, active, ...rows]))
+  }
+  return rows
+}
+
+export async function listBranchPage(git: Git, input: ListRefsInput, signal?: AbortSignal) {
+  const { parentPath, query, offset = 0, limit = DEFAULT_REF_LIMIT, activeRef } = input
+  const { items, currentBranch } = await listGitRefs(
+    git,
+    parentPath,
+    { query, limit: Number.MAX_SAFE_INTEGER, forPicker: true },
+    signal
+  )
+  return branchPage({ items, currentBranch }, limit, offset, activeRef)
+}
+
+export function branchPage(
+  { items, currentBranch }: Pick<RefListResult, 'items' | 'currentBranch'>,
+  limit: number,
+  offset = 0,
+  activeRef?: string
+) {
+  const rows = groupGitRefs(items, activeRef)
+  return { items: rows.slice(offset, offset + limit), totalCount: rows.length, currentBranch }
 }
 
 export function probeWorkspaceHead(git: Git, workspacePath: string, signal?: AbortSignal) {

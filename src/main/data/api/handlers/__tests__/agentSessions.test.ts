@@ -26,18 +26,27 @@ vi.mock('@application', async () => {
   }
 })
 
-const { getConversationByIdMock, getLatestActiveMock, updateMock, moveMock, reorderMock, reorderBatchMock } =
-  vi.hoisted(() => ({
-    getConversationByIdMock: vi.fn(),
-    getLatestActiveMock: vi.fn(),
-    updateMock: vi.fn(),
-    moveMock: vi.fn(),
-    reorderMock: vi.fn(),
-    reorderBatchMock: vi.fn()
-  }))
+const {
+  assertConversationsAvailableMock,
+  getConversationByIdMock,
+  getLatestActiveMock,
+  updateMock,
+  moveMock,
+  reorderMock,
+  reorderBatchMock
+} = vi.hoisted(() => ({
+  assertConversationsAvailableMock: vi.fn(),
+  getConversationByIdMock: vi.fn(),
+  getLatestActiveMock: vi.fn(),
+  updateMock: vi.fn(),
+  moveMock: vi.fn(),
+  reorderMock: vi.fn(),
+  reorderBatchMock: vi.fn()
+}))
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
+    assertConversationsAvailable: assertConversationsAvailableMock,
     getConversationById: getConversationByIdMock,
     getLatestActive: getLatestActiveMock,
     update: updateMock,
@@ -140,7 +149,7 @@ describe('agentSessionHandlers', () => {
 
   describe('/agent-sessions/order:batch', () => {
     it('rejects when any moved session is out of scope and reorders nothing', async () => {
-      getConversationByIdMock.mockImplementationOnce(() => {
+      assertConversationsAvailableMock.mockImplementationOnce(() => {
         throw new Error('not found')
       })
 
@@ -155,6 +164,7 @@ describe('agentSessionHandlers', () => {
         })
       ).rejects.toThrow('not found')
 
+      expect(assertConversationsAvailableMock).toHaveBeenCalledWith(['session-1', 'session-bg'])
       expect(reorderBatchMock).not.toHaveBeenCalled()
     })
   })

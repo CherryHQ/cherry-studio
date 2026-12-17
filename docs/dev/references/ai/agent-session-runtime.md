@@ -2,6 +2,7 @@
 description: Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer
 sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/renderer/pages/agents/messages
   - src/main/ai/agentSession/sessionHistory.ts
   - src/main/ai/agentSession/import
@@ -373,6 +374,22 @@ Selecting a Cherry-managed model from the desktop conversation composer updates 
    building a generic `Agent`.
 8. `openTurnStream()` ensures there is a runtime connection and admits
    the turn by calling `connection.send({ message })`.
+
+### Plugin turn observers
+
+Fresh submissions and queued replies that require a host send share the
+`admitTurn()` boundary. Before sending, Main gives `agent.turn.before`
+observers up to three seconds in parallel, then rechecks the active turn and
+connection. Cancellation ends the wait. Observer failures and timeouts leave
+the turn free to proceed. A runtime that already started work can only report
+its start after the fact. The hook distinguishes `timing: 'before-send'` from
+`timing: 'already-running'`. Only the first permits a pre-edit baseline.
+
+Only a terminal event with `boundary === 'turn'` dispatches `agent.turn.after`.
+The event identifies the session, assistant message, workspace and outcome.
+Neither hook carries prompt text. Observers that publish derived data should
+notify their own consumers once the write completes. Stream completion alone
+does not establish that the data is ready.
 
 ## Live follow-up
 
@@ -930,7 +947,7 @@ failed, `agent_session_context.native_thread_id` still records that token so the
 connection can recover from the newest driver-known state.
 
 User rows do not need a resume token. Branch resolution walks `parentId` ancestors
-along `agent_session_message.context_id` (via `resolvePreTurnBranchHeadTx` and
+along `agent_session_message.context_id` (via `inspectTurnBranchTx` and
 `resolveBranchContextTx`), rather than relying on the globally newest assistant row or
 duplicated message-level runtime tokens. An edited Pi input carries its intended
 native identity and resolves through its branch binding in `agent_session_context`,
@@ -1492,7 +1509,7 @@ existing migration below.
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
 `AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
 input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
-`resolvePreTurnBranchHeadTx` and `resolveExecutionTransition`). The generic
+`inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
 `readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
 `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
 input and unfinished deliveries, and retains role labels, reasoning, tool names,

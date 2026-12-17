@@ -430,7 +430,7 @@ export type AgentSchemas = {
     }
   }
 
-  /** List runs across every scheduled task, newest planned time first (paginated) */
+  /** Page task runs by descending start time, using scheduled time until a run starts. */
   '/agent-task-runs': {
     GET: {
       query?: ListAgentTaskRunsQuery
