@@ -116,6 +116,24 @@ export class CallBackServer {
     return this.server
   }
 
+  /** Accepts a pasted callback URL so authorization can finish when loopback redirect fails. */
+  submitCallbackUrl(rawUrl: string): void {
+    let parsed: URL
+    try {
+      parsed = new URL(rawUrl.trim())
+    } catch {
+      throw new Error(t('settings.mcp.oauth.callback.invalid_url'))
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(t('settings.mcp.oauth.callback.invalid_url'))
+    }
+    if (!parsed.searchParams.has('code') && !parsed.searchParams.has('error')) {
+      throw new Error(t('settings.mcp.oauth.callback.missing_params'))
+    }
+    this.authCallback = new URLSearchParams(parsed.searchParams)
+    this.events.emit('auth-callback-received', this.authCallback)
+  }
+
   async close(): Promise<void> {
     const server = await this.server.catch(() => undefined)
     if (!server?.listening) return

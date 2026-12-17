@@ -4,12 +4,14 @@ import os from 'os'
 import path from 'path'
 
 import {
+  AuthorizationServerMismatchError,
   Client,
   IssuerMismatchError,
   OAuthError,
   OAuthErrorCode,
   StreamableHTTPClientTransport,
   UnauthorizedError,
+  auth,
   type OAuthDiscoveryState,
   type StoredOAuthClientInformation,
   type StoredOAuthTokens
@@ -23,6 +25,9 @@ import {
   MCP_OAUTH_CLIENT_METADATA_URL_ENV,
   McpOAuthClientProvider
 } from '../provider'
+
+const { openMock } = vi.hoisted(() => ({ openMock: vi.fn() }))
+vi.mock('open', () => ({ default: openMock }))
 
 // The provider constructor reads application.getPath('feature.mcp.oauth'); the
 // unified mock supplies a deterministic path so construction never touches Electron.
@@ -747,5 +752,199 @@ describe('McpOAuthClientProvider CIMD support', () => {
       })
       await transport.close()
     })
+  })
+})
+
+describe('McpOAuthClientProvider pre-configured OAuth & manual fallback', () => {
+  let configDir: string
+
+  beforeEach(async () => {
+    openMock.mockReset()
+    configDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oauth-provider-config-'))
+  })
+
+  afterEach(async () => {
+    await fs.rm(configDir, { recursive: true, force: true })
+  })
+
+  it('uses pre-configured clientId, clientSecret, callbackPort, and scopes with issuer binding and rejects cross-issuer reuse', async () => {
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'preconfig-1',
+      configDir,
+      callbackPort: 8080,
+      clientId: ' preconfig-client ',
+      clientSecret: 'preconfig-secret',
+      scopes: ' read write '
+    })
+
+    expect(provider.redirectUrl).toBe('http://127.0.0.1:8080/oauth/callback')
+    expect(provider.clientMetadata).toMatchObject({
+      redirect_uris: ['http://127.0.0.1:8080/oauth/callback'],
+      token_endpoint_auth_method: 'client_secret_basic',
+      scope: 'read write'
+    })
+    // Before any issuer is bound, first use returns the configured client without stamping ctx.issuer.
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret'
+    })
+
+    // Ignores dynamic registration info that does not match the configured clientId.
+    await provider.saveClientInformation({ client_id: 'dynamic-client', issuer: 'https://auth.example.com' })
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret'
+    })
+
+    // Once bound to issuer A, subsequent reads match issuer A and reject issuer B without leaking secrets.
+    await provider.saveClientInformation(
+      { client_id: 'preconfig-client', issuer: 'https://auth.example.com' },
+      { issuer: 'https://auth.example.com' }
+    )
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com/' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret',
+      issuer: 'https://auth.example.com'
+    })
+    await expect(provider.clientInformation({ issuer: 'https://other-as.example.com' })).rejects.toBeInstanceOf(
+      AuthorizationServerMismatchError
+    )
+
+    // After invalidating credentials, the configured client can bind cleanly again.
+    await provider.invalidateCredentials('all')
+    expect(await provider.clientInformation({ issuer: 'https://other-as.example.com' })).toEqual({
+      client_id: 'preconfig-client',
+      client_secret: 'preconfig-secret'
+    })
+  })
+
+  it('rejects advertised authorization server changes before sending pre-configured clientSecret to a new issuer', async () => {
+    const serverUrl = 'https://mcp-pinned.example.com/mcp'
+    const issuerA = 'https://auth-a.example.com'
+    const issuerB = 'https://auth-b.example.com'
+    let activeIssuer = issuerA
+    const bRequests: string[] = []
+
+    const fetchFn = async (input: RequestInfo | URL) => {
+      const url = input.toString()
+      if (url.startsWith(issuerB)) bRequests.push(url)
+      if (url.startsWith('https://mcp-pinned.example.com/.well-known/oauth-protected-resource')) {
+        return Response.json({ resource: serverUrl, authorization_servers: [activeIssuer] })
+      }
+      if (url === `${activeIssuer}/.well-known/oauth-authorization-server`) {
+        return Response.json({
+          issuer: activeIssuer,
+          authorization_endpoint: `${activeIssuer}/authorize`,
+          token_endpoint: `${activeIssuer}/token`,
+          response_types_supported: ['code'],
+          grant_types_supported: ['authorization_code'],
+          code_challenge_methods_supported: ['S256'],
+          token_endpoint_auth_methods_supported: ['client_secret_basic']
+        })
+      }
+      throw new Error(`Unexpected request: ${url}`)
+    }
+
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'preconfig-issuer-isolation',
+      configDir,
+      clientId: 'pinned-client',
+      clientSecret: 'super-secret'
+    })
+    provider.prepareAuthorization = async () => undefined
+    openMock.mockResolvedValue(undefined)
+
+    expect(await provider.withAuthorizationFlow(() => auth(provider, { serverUrl, fetchFn }))).toBe('REDIRECT')
+
+    activeIssuer = issuerB
+    await expect(provider.withAuthorizationFlow(() => auth(provider, { serverUrl, fetchFn }))).rejects.toBeInstanceOf(
+      AuthorizationServerMismatchError
+    )
+    expect(bRequests).toEqual([`${issuerB}/.well-known/oauth-authorization-server`])
+  })
+
+  it('prefers pre-configured clientId over default CIMD metadata URL during authorization', async () => {
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'preconfig-over-cimd',
+      configDir,
+      clientId: 'static-client-id',
+      clientSecret: 'static-client-secret'
+    })
+
+    expect(provider.redirectUrl).toBe(DEFAULT_MCP_OAUTH_REDIRECT_URL)
+    expect(provider.clientMetadataUrl).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+    expect(await provider.clientInformation({ issuer: 'https://auth.example.com' })).toEqual({
+      client_id: 'static-client-id',
+      client_secret: 'static-client-secret'
+    })
+  })
+
+  it('rejects non-HTTPS authServerMetadataUrl and resolves configured HTTPS metadata with callback issuer binding', async () => {
+    expect(
+      () =>
+        new McpOAuthClientProvider({
+          serverUrlHash: 'bad-meta',
+          configDir,
+          authServerMetadataUrl: 'http://insecure.example.com/.well-known/openid-configuration'
+        })
+    ).toThrow(/HTTPS/i)
+
+    const customMetadataUrl = 'https://proxy.example.com/custom-as-metadata.json'
+    const fetchFn = vi.fn(async (input: RequestInfo | URL) => {
+      expect(input.toString()).toBe(customMetadataUrl)
+      return Response.json({
+        issuer: 'https://auth.example.com',
+        authorization_endpoint: 'https://auth.example.com/authorize',
+        token_endpoint: 'https://auth.example.com/token',
+        response_types_supported: ['code'],
+        scopes_supported: ['openid', 'offline_access']
+      })
+    })
+    const provider = new McpOAuthClientProvider({
+      serverUrlHash: 'custom-meta',
+      configDir,
+      authServerMetadataUrl: customMetadataUrl,
+      fetchFn
+    })
+
+    await provider.withAuthorizationFlow(async () => {
+      const state = await provider.discoveryState()
+      expect(state?.authorizationServerUrl).toBe('https://auth.example.com')
+      expect(state?.authorizationServerMetadata?.token_endpoint).toBe('https://auth.example.com/token')
+      await provider.state()
+    })
+
+    const callbackReader = new McpOAuthClientProvider({
+      serverUrlHash: 'custom-meta',
+      configDir,
+      authServerMetadataUrl: customMetadataUrl,
+      fetchFn
+    })
+    await callbackReader.withAuthorizationCallback(async () => {
+      const bound = await callbackReader.discoveryState()
+      expect(bound?.authorizationServerMetadata?.issuer).toBe('https://auth.example.com')
+    })
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports authorizationUrl when open succeeds or fails while onAuthorizationUrl is registered', async () => {
+    const provider = new McpOAuthClientProvider({ serverUrlHash: 'manual-fallback', configDir })
+    provider.prepareAuthorization = async () => undefined
+    const seen: Array<{ url: string; browserOpened: boolean }> = []
+    provider.onAuthorizationUrl = (info) => seen.push(info)
+
+    openMock.mockResolvedValueOnce(undefined)
+    await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?client_id=abc'))
+    expect(seen).toEqual([{ url: 'https://auth.example.com/authorize?client_id=abc', browserOpened: true }])
+
+    openMock.mockRejectedValueOnce(new Error('No browser available'))
+    await provider.redirectToAuthorization(new URL('https://auth.example.com/authorize?client_id=def'))
+    expect(seen[1]).toEqual({ url: 'https://auth.example.com/authorize?client_id=def', browserOpened: false })
+
+    provider.onAuthorizationUrl = undefined
+    openMock.mockRejectedValueOnce(new Error('Still no browser'))
+    await expect(provider.redirectToAuthorization(new URL('https://auth.example.com/authorize'))).rejects.toThrow(
+      'Still no browser'
+    )
   })
 })

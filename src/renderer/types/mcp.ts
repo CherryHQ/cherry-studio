@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { PRESET_MCP_SERVERS } from '@shared/data/presets/mcpServers'
-import { McpConfigSampleSchema } from '@shared/data/types/mcpServer'
+import { McpConfigSampleSchema, McpOAuthConfigSchema } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName, isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
 /**
@@ -91,6 +91,11 @@ export const McpServerConfigSchema = z
      * 可选。用于设置请求时的自定义headers。
      */
     headers: z.record(z.string(), z.string()).optional().describe('Custom headers configuration'),
+    /**
+     * OAuth 配置
+     * 可选。用于配置自定义 OAuth 客户端凭证、回调端口、权限范围和元数据发现地址。
+     */
+    oauth: McpOAuthConfigSchema.optional().describe('Per-server OAuth configuration'),
     /**
      * provider 名称
      * 可选。用于指定服务器的提供商。

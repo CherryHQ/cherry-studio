@@ -5,7 +5,13 @@ import path from 'path'
 import type { StoredOAuthClientInformation, StoredOAuthTokens } from '@modelcontextprotocol/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { deleteOAuthStorage, JsonFileStorage, type OAuthSecretCipher } from '../storage'
+import {
+  deleteOAuthStorage,
+  JsonFileStorage,
+  oauthServerUrlHash,
+  oauthStorageKey,
+  type OAuthSecretCipher
+} from '../storage'
 
 const cipher: OAuthSecretCipher = {
   isAvailable: () => true,
@@ -341,5 +347,43 @@ describe('JsonFileStorage round-trip', () => {
     const reloaded = new JsonFileStorage(serverUrlHash, configDir, cipher)
     await expect(reloaded.getDiscoveryState()).resolves.toEqual({ authorizationServerUrl: 'https://auth.example.com' })
     await expect(reloaded.getTokens()).resolves.toEqual(tokens)
+  })
+})
+
+describe('oauthStorageKey & getBoundClientIssuer', () => {
+  let configDir: string
+
+  beforeEach(async () => {
+    configDir = await fs.mkdtemp(path.join(os.tmpdir(), 'oauth-storage-key-test-'))
+  })
+
+  afterEach(async () => {
+    await fs.rm(configDir, { recursive: true, force: true })
+  })
+
+  it('keeps default callbackPort compatible with oauthServerUrlHash and partitions custom callbackPort values', () => {
+    const serverUrl = 'https://mcp.example.com/mcp'
+    const baseHash = oauthServerUrlHash(serverUrl)
+
+    expect(oauthStorageKey(serverUrl)).toBe(baseHash)
+    expect(oauthStorageKey(serverUrl, { callbackPort: 12346 })).toBe(baseHash)
+
+    const customPortKey = oauthStorageKey(serverUrl, { callbackPort: 23456 })
+    const otherPortKey = oauthStorageKey(serverUrl, { callbackPort: 34567 })
+    expect(customPortKey).not.toBe(baseHash)
+    expect(otherPortKey).not.toBe(customPortKey)
+  })
+
+  it('returns bound issuer only for matching non-legacy client IDs', async () => {
+    const storage = new JsonFileStorage('bound-issuer-test', configDir, cipher)
+    await storage.saveClientInformation({ client_id: 'legacy-only' })
+    await expect(storage.getBoundClientIssuer('legacy-only')).resolves.toBeUndefined()
+
+    await storage.saveClientInformation(
+      { client_id: 'static-client', issuer: 'https://issuer-a.example.com' },
+      { issuer: 'https://issuer-a.example.com' }
+    )
+    await expect(storage.getBoundClientIssuer('static-client')).resolves.toBe('https://issuer-a.example.com')
+    await expect(storage.getBoundClientIssuer('other-client')).resolves.toBeUndefined()
   })
 })

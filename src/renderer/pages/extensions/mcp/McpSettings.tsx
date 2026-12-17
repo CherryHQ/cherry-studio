@@ -1,11 +1,22 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, SaveIcon } from 'lucide-react'
+import { ArrowLeft, Copy, SaveIcon } from 'lucide-react'
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { Alert, Button, Flex, Form, ScrollArea, SegmentedControl, Switch, Tabs, TabsContent } from '@cherrystudio/ui'
+import {
+  Alert,
+  Button,
+  Flex,
+  Form,
+  Input,
+  ScrollArea,
+  SegmentedControl,
+  Switch,
+  Tabs,
+  TabsContent
+} from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
@@ -15,6 +26,7 @@ import {
   McpFormGrid,
   type McpFormValues,
   McpIdentityFields,
+  McpOAuthFields,
   McpRuntimeFields,
   McpTransportFields,
   resolveMcpConfigInstallSource,
@@ -85,7 +97,12 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   })
   const [loading, setLoading] = useState(false)
   const [isFormChanged, setIsFormChanged] = useState(false)
+  const { isDirty } = form.formState
+  const hasUnsavedChanges = isFormChanged || isDirty
   const [loadingServer, setLoadingServer] = useState<string | null>(null)
+  const [callbackUrlInput, setCallbackUrlInput] = useState('')
+  const [showManualCallback, setShowManualCallback] = useState(false)
+  const [submittingCallback, setSubmittingCallback] = useState(false)
   const [activeTab, setActiveTab] = useState<TabKey>('settings')
   const [toolSearchText, setToolSearchText] = useState('')
   const tools =
@@ -346,6 +363,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
           const saved = await updateMcpServer({ body: mcpServerDto })
           if (saved.isActive) await ipcApi.request('mcp.server.restart', { serverId: server.id })
           toast.success(t('settings.mcp.updateSuccess'))
+          form.reset(form.getValues())
           setIsFormChanged(false)
         } catch (error: any) {
           toast.errorFromException(error, { category: 'mcp', mcpServer: server })
@@ -353,6 +371,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
       } else {
         await updateMcpServer({ body: mcpServerDto })
         toast.success(t('settings.mcp.updateSuccess'))
+        form.reset(form.getValues())
         setIsFormChanged(false)
       }
       setLoading(false)
@@ -388,7 +407,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
   const onToggleActive = async (active: boolean) => {
     if (!server) return
-    if (isFormChanged && active) {
+    if (hasUnsavedChanges && active) {
       await onSave()
       return
     }
@@ -537,6 +556,43 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
   const authRequired = server.isActive && runtimeStatus.state === 'error' && Boolean(runtimeStatus.authRequired)
   const runtimeError = server.isActive && runtimeStatus.state === 'error' ? runtimeStatus.lastError : undefined
   const authorizing = server.isActive && runtimeStatus.state === 'connecting' && runtimeStatus.authorizing
+  const authorizationUrl = authorizing ? runtimeStatus.authorizationUrl : undefined
+  const browserOpenFailed = Boolean(authorizing && runtimeStatus.browserOpenFailed)
+  const manualCallbackExpanded = browserOpenFailed || showManualCallback
+
+  useEffect(() => {
+    if (!authorizing) {
+      setCallbackUrlInput('')
+      setShowManualCallback(false)
+    }
+  }, [authorizing, serverId])
+
+  const handleCopyAuthUrl = async () => {
+    if (!authorizationUrl) return
+    try {
+      await navigator.clipboard.writeText(authorizationUrl)
+      toast.success(t('settings.mcp.oauth.manualFallback.copiedAuthUrl'))
+    } catch {
+      toast.error(t('common.copy_failed'))
+    }
+  }
+
+  const handleSubmitCallbackUrl = async () => {
+    const trimmed = callbackUrlInput.trim()
+    if (!trimmed || submittingCallback) return
+    setSubmittingCallback(true)
+    try {
+      await ipcApi.request('mcp.server.submit_oauth_callback', {
+        serverId: server.id,
+        callbackUrl: trimmed
+      })
+      setCallbackUrlInput('')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t('settings.mcp.oauth.manualFallback.submitCallbackError'))
+    } finally {
+      setSubmittingCallback(false)
+    }
+  }
   const runtimeStatusLabel = {
     disabled: t('settings.mcp.runtimeStatus.disabled', 'Disabled'),
     connecting: authorizing
@@ -590,6 +646,10 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   <McpEndpointField {...fieldsProps} />
                   <McpTransportFields {...fieldsProps} />
                 </McpFormGrid>
+              </McpFormSection>
+
+              <McpFormSection>
+                <McpOAuthFields {...fieldsProps} />
               </McpFormSection>
             </fieldset>
 
@@ -796,6 +856,71 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
 
             className="min-h-0 flex-1">
             <div className="mx-auto w-full max-w-5xl">
+              {authorizing && authorizationUrl && (
+                <Alert
+                  type={browserOpenFailed ? 'warning' : 'info'}
+                  showIcon
+                  className={cn('mb-4', !manualCallbackExpanded && 'items-center')}
+                  message={
+                    browserOpenFailed
+                      ? t('settings.mcp.oauth.manualFallback.browserOpenFailedTitle')
+                      : t('settings.mcp.oauth.manualFallback.title')
+                  }
+                  action={
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 shrink-0"
+                        onClick={() => void handleCopyAuthUrl()}>
+                        <Copy size={12} />
+                        {t('settings.mcp.oauth.manualFallback.copyAuthUrl')}
+                      </Button>
+                      {!browserOpenFailed && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 shrink-0"
+                          aria-expanded={manualCallbackExpanded}
+                          onClick={() => setShowManualCallback((prev) => !prev)}>
+                          {t('settings.mcp.oauth.manualFallback.pasteCallback')}
+                        </Button>
+                      )}
+                    </div>
+                  }
+                  description={
+                    manualCallbackExpanded ? (
+                      <div className="flex flex-col gap-2 pt-1">
+                        <p className="text-xs">
+                          {browserOpenFailed
+                            ? t('settings.mcp.oauth.manualFallback.browserOpenFailedDescription')
+                            : t('settings.mcp.oauth.manualFallback.description')}
+                        </p>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            value={callbackUrlInput}
+                            onChange={(e) => setCallbackUrlInput(e.target.value)}
+                            placeholder={t('settings.mcp.oauth.manualFallback.callbackUrlPlaceholder')}
+                            className="h-8 flex-1 font-mono text-xs"
+                            disabled={submittingCallback}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-8 shrink-0"
+                            disabled={!callbackUrlInput.trim() || submittingCallback}
+                            loading={submittingCallback}
+                            onClick={() => void handleSubmitCallbackUrl()}>
+                            {t('settings.mcp.oauth.manualFallback.submitCallback')}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : undefined
+                  }
+                />
+              )}
               {tabs.map((tab) => (
                 <TabsContent key={tab.key} value={tab.key} className="mt-0 min-h-0">
                   {tab.children}
@@ -824,7 +949,7 @@ const McpSettingsContent: React.FC<McpSettingsContentProps> = ({ server, updateM
                   size="sm"
                   variant="default"
                   onClick={onSave}
-                  disabled={loading || !isFormChanged}
+                  disabled={loading || !hasUnsavedChanges}
                   className="rounded-full">
                   <SaveIcon size={14} />
                   {t('common.save')}
