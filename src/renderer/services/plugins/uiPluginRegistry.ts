@@ -64,6 +64,9 @@ export class UiPluginRegistry {
     const slot = this.snapshot.slots.get(point.id)
     return slot?.point === point ? (slot.entries as RegisteredExtension<T>[]) : []
   }
+  getApi(id: string) {
+    return this.modules.get(id)?.active?.api
+  }
   getSettingsPage(id: string) {
     return this.snapshot.settings.get(id)
   }

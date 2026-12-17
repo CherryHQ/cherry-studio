@@ -25,8 +25,13 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { useAgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
+import {
+  useAgent,
+  useHostActions,
+  usePersistCache,
+  usePluginRpcClient,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -226,7 +231,7 @@ export function GitHubPrInboxPage() {
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
-  const agentHost = useAgentClient()
+  const agentApi = useAgent()
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false)
   const [prAgentSessions] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
   const activePrLinkedSessionCount = activeKey ? (prAgentSessions[activeKey]?.length ?? 0) : 0
@@ -1783,7 +1788,7 @@ export function GitHubPrInboxPage() {
                       </button>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        {agentHost && (
+                        {agentApi && (
                           <Button
                             type="button"
                             variant={agentDrawerOpen ? 'secondary' : 'outline'}
@@ -2161,7 +2166,7 @@ export function GitHubPrInboxPage() {
                   </Tabs>
                 </ResizablePanel>
 
-                {agentDrawerOpen && agentHost && (
+                {agentDrawerOpen && agentApi && (
                   <>
                     <ResizableHandle className="cursor-col-resize" />
                     <ResizablePanel
