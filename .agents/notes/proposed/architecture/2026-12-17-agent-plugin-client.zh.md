@@ -24,9 +24,11 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 ### 拆分客户端契约和 React 接入
 
-可信渲染进程插件在 `setup` 中获得 `ctx.api`。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
+可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。只有渲染进程插件获得 `api.ui`。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
 
-插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。`@cherrystudio/plugin-sdk/ui/agent` 中的 `useAgentClient` 保留旧调用形式。
+服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
+
+渲染进程插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。`@cherrystudio/plugin-sdk/ui/agent` 中的 `useAgentClient` 保留旧调用形式。
 
 目标是在 `packages/plugin-sdk/src/api/` 中按所有者定义客户端。以下路径表示源码归属。对外导入路径以包导出表为准。
 
