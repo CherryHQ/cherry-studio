@@ -331,7 +331,10 @@ test('persists an uploaded agent avatar and updates past message avatars after r
   await card.click()
   dialog = page.getByRole('dialog', { name: 'Edit Agent', exact: true })
   await dialog.getByRole('button', { name: 'Choose avatar', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Remove image', exact: true }).click()
+  await dialog
+    .locator('[data-slot="popover-content"]')
+    .getByRole('button', { name: 'Remove image', exact: true })
+    .click()
   await expect.poll(async () => (await readAgent(page, agent.id)).avatarFileId).toBeUndefined()
   expect((await readAgent(page, agent.id)).configuration?.avatar?.trim() || '🤖').toBe(emoji)
   await closeAgentDialog(page)
