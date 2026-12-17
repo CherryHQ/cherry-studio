@@ -125,14 +125,15 @@ export class UiPluginRegistry {
     if (previous?.active !== next?.active) previous?.active?.store.dispose()
   }
 
-  private activate(module: UiModule) {
+  private activate(module: UiModule, generation = 0) {
     const record: UiRegistration = { module }
     record.active = activateUiPlugin(
       module,
       () => ++this.sequence,
       () => {
         if (this.modules.get(module.id) === record) this.publish(module.id, record)
-      }
+      },
+      generation
     )
     try {
       this.publish(module.id, record)
@@ -176,7 +177,15 @@ export class UiPluginRegistry {
   }
 
   /** Retain removals until window teardown so an old list cannot resurrect a package. */
-  async sync({ id, installState, revision }: { id: string; installState: string; revision?: number }, initial = false) {
+  async sync(
+    {
+      id,
+      installState,
+      revision,
+      generation
+    }: { id: string; installState: string; revision?: number; generation?: number },
+    initial = false
+  ) {
     const previous = this.revisions.get(id)
     if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
     const current = { revision: revision ?? -1 }
@@ -186,8 +195,10 @@ export class UiPluginRegistry {
     const builtin = existing && 'setup' in existing.module
     try {
       if (builtin) {
-        if (enabled) this.enablePlugin(id)
-        else this.disablePlugin(id)
+        if (!enabled) this.disablePlugin(id)
+        else if (!existing.active || (generation !== undefined && existing.active.generation !== generation)) {
+          this.activate(existing.module, generation)
+        }
         return
       }
       const source = enabled ? await ipcApi.request('plugin.ui_manifest', { pluginId: id }) : null

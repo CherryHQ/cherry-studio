@@ -26,7 +26,13 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. The renderer adds window commands to the owning domains. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
 
-The shared client lives in `plugin-sdk/src/api`. Both runtimes pass `PluginHost` operations and an activation signal to `createPluginApi`. The SDK chooses plain or provisioned session creation, forwards progress, handles cancellation, copies page context at submission and reports turn acceptance. The host validates inputs, maps database rows and resolves stream topics. The main process calls services directly. The renderer uses DataApi and IPC and refreshes window caches.
+The ES-only client lives in `plugin-sdk/src/api`. Each domain declares one operation contract such as `AgentHostContract`. The SDK composes these into `HostApiContract`. A typed tuple path determines the input, result and progress type. The SDK snapshots page context on submission, binds cancellation and isolates progress callback errors. Each domain composes its own window commands.
+
+### Host calls and extension boundaries
+
+- Server plugins call locally with a `headless` interaction context. Trusted renderer code uses `plugin.host.*`. Main derives the interaction window from the sender and verifies the built-in plugin ID and activation generation. A restart revokes old requests. Host pages use a separate binding. Isolated plugins have no entry point.
+- Both paths use the same Agent and Workspace handlers in Main. `sessions.create` receives the full `CreateAgentSessionInput`. Main chooses whether to provision an environment, checks session eligibility, projects public fields, translates errors and resolves live stream topics. Submission reports acceptance only. DataApi notifies windows of committed changes.
+- An operation changes its domain contract, client and handler. A new domain also requires explicit composition in the SDK and Main. Transports carry calls, cancellation and progress. Adding a transport leaves domain operations unchanged. Plugin RPC continues to use `plugin.rpc.*`.
 
 Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
 
@@ -66,7 +72,7 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### Enforce boundaries
 
-Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer and resource cleanup. `plugin-contract/client-owner` checks for client factories outside the SDK API, inline copies of the domain client and retired SDK aliases.
+Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer, domain extension, server/renderer parity, and resource cleanup. `plugin-contract/client-owner` checks for client factories or duplicate domain contracts outside the SDK API, retired flat host interfaces, inline copies of the domain client, and retired SDK aliases. `plugin-contract/host-boundary` keeps host runtime, transports, registry, and IPC plumbing independent of business domains, forbids IPC-schema-derived domain contracts, and rejects untyped `plugin.host.*` / `invokeWire` / `any` escape hatches.
 
 ## Alternatives considered
 

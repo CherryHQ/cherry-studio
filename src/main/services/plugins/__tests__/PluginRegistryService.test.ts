@@ -263,7 +263,11 @@ describe('PluginRegistryService', () => {
       vi.spyOn(application, 'get').mockImplementation((name) => {
         if (name === 'PluginRegistryService') return service
         if (name === 'WindowManager')
-          return { onWindowDestroyed: destroyed.event, onWindowReleasedToPool: pooled.event } as never
+          return {
+            getWindow: () => ({ isDestroyed: () => false }),
+            onWindowDestroyed: destroyed.event,
+            onWindowReleasedToPool: pooled.event
+          } as never
         return baseGet(name)
       })
       const entries = [Promise.withResolvers<AbortSignal>(), Promise.withResolvers<AbortSignal>()]

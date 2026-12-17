@@ -40,6 +40,7 @@ import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
 import { HookRegistry } from './HookRegistry'
+import type { ResolvedPluginCaller } from './host/ipcTransport'
 import { createServerPluginApi } from './serverPluginApi'
 
 const logger = loggerService.withContext('PluginRegistryService')
@@ -259,6 +260,34 @@ export class PluginRegistryService extends BaseService {
     } finally {
       session.inFlightOperations.delete(done.promise)
       done.resolve()
+    }
+  }
+
+  resolveTrustedPluginCaller(pluginId: string, generation: number): ResolvedPluginCaller {
+    const record = this.plugins.get(pluginId)
+    if (!record || record.module.execution !== 'trusted-worker') {
+      return {
+        ok: false,
+        error: new PluginError(
+          PluginErrorCode.PERMISSION_DENIED,
+          `Plugin "${pluginId}" is not authorized to invoke Host APIs`,
+          { outcome: 'not-dispatched' }
+        )
+      }
+    }
+    const session = record.activeSession
+    if (record.runtimeState !== 'active' || !session || session.disposed || session.generation !== generation) {
+      return {
+        ok: false,
+        error: new PluginError(PluginErrorCode.UNAVAILABLE, `Plugin "${pluginId}" is not active`, {
+          outcome: 'not-dispatched'
+        })
+      }
+    }
+    return {
+      ok: true,
+      caller: { kind: 'plugin', pluginId, generation: session.generation },
+      lifetime: session.lifetime.signal
     }
   }
 
@@ -490,7 +519,12 @@ export class PluginRegistryService extends BaseService {
 
     return {
       pluginId,
-      api: createServerPluginApi(session.lifetime.signal),
+      api: createServerPluginApi({
+        pluginId,
+        generation,
+        lifetime: session.lifetime.signal,
+        isStale
+      }),
       version: record.version,
       logger: {
         debug: (msg, meta) => pluginLogger.debug(msg, meta),

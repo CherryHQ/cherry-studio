@@ -1,10 +1,18 @@
 import { expect, it, vi } from 'vitest'
 
-import { createPluginApi, type PluginHost } from '../../src/api'
+import {
+  createPluginApi,
+  type AgentSessionSummary,
+  type CreateAgentSessionInput,
+  type HostApiContract,
+  type HostApiTransport,
+  type HostOperation,
+  type WorkspaceEnvironmentProgress
+} from '../../src/api'
 
 function fixture() {
   const lifetime = new AbortController()
-  const session = {
+  const session: AgentSessionSummary = {
     id: 's',
     name: 'Test',
     agentId: 'a',
@@ -14,75 +22,110 @@ function fixture() {
     environmentName: null,
     updatedAt: 'now'
   }
-  const pending = Promise.withResolvers<typeof session>()
-  const cancel = vi.fn()
-  const host: PluginHost = {
-    listAgents: vi.fn(async () => []),
-    getSession: vi.fn(async () => null),
-    createSession: vi.fn(async () => session),
-    provision: vi.fn(() => ({ result: pending.promise, cancel })),
-    submit: vi.fn(async () => ({ mode: 'blocked' as const })),
-    cancel: vi.fn(async () => {}),
-    listWorkspaces: vi.fn(async () => []),
-    registerWorkspace: vi.fn(async (path: string) => ({ id: 'w', path, name: 'repo' }))
+  const pending = Promise.withResolvers<AgentSessionSummary>()
+  const onAbort = vi.fn()
+  let lastProgress: ((progress: WorkspaceEnvironmentProgress) => void) | undefined
+  let submitResult = false
+  const calls: Array<{ path: readonly string[]; input: unknown }> = []
+
+  async function dispatch(
+    path: readonly string[],
+    input: unknown,
+    options?: {
+      readonly signal?: { addEventListener(type: 'abort', cb: () => void, opts?: { once?: boolean }): void }
+      readonly onProgress?: (progress: WorkspaceEnvironmentProgress) => void
+    }
+  ): Promise<unknown> {
+    calls.push({ path, input })
+    const key = path.join('.')
+    if (key === 'agent.list') return []
+    if (key === 'agent.sessions.get') return null
+    if (key === 'agent.sessions.create') {
+      const createInput = input as CreateAgentSessionInput
+      if (!createInput.provisioner) return session
+      lastProgress = options?.onProgress
+      options?.signal?.addEventListener('abort', onAbort, { once: true })
+      return pending.promise
+    }
+    if (key === 'agent.turns.submit') return submitResult
+    if (key === 'agent.turns.cancel') return undefined
+    if (key === 'workspace.list') return []
+    if (key === 'workspace.register') {
+      const { path: dir, name } = input as { path: string; name?: string }
+      return { id: 'w', path: dir, name: name ?? 'repo' }
+    }
+    throw new Error(`Unexpected path: ${key}`)
   }
-  return { host, lifetime, session, pending, cancel }
+
+  const transport = { call: dispatch } as unknown as HostApiTransport<HostApiContract>
+
+  return {
+    transport,
+    lifetime,
+    session,
+    pending,
+    onAbort,
+    calls,
+    emitProgress: (progress: WorkspaceEnvironmentProgress) => lastProgress?.(progress),
+    setSubmitResult: (value: boolean) => {
+      submitResult = value
+    }
+  }
 }
 
-it('runs domain commands against a host with no Electron, database or React bindings', async () => {
-  const { host, lifetime, session } = fixture()
-  const { agent, workspace } = createPluginApi(host, lifetime.signal)
-  const input = { agentId: 'a', name: 'Test' }
+it('runs domain commands through one typed HostApiTransport without Electron, database or React bindings', async () => {
+  const { transport, lifetime, session, calls } = fixture()
+  const { agent, workspace } = createPluginApi(transport, lifetime.signal)
+  const input: CreateAgentSessionInput = { agentId: 'a', name: 'Test' }
   expect(await agent.sessions.create(input)).toEqual(session)
-  expect(host.createSession).toHaveBeenCalledWith(input)
-  expect(host.provision).not.toHaveBeenCalled()
+  expect(calls[0]).toEqual({ path: ['agent', 'sessions', 'create'], input })
   expect(await agent.turns.submit('s', 'Hello')).toBe(false)
-  expect(await workspace.register('/repo')).toMatchObject({ path: '/repo' })
+  expect(await workspace.register('/repo')).toMatchObject({ path: '/repo', name: 'repo' })
   const list = workspace.list
   lifetime.abort()
   await expect(list()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
-  expect(host.listWorkspaces).not.toHaveBeenCalled()
+  expect(calls.some((call) => call.path.join('.') === 'workspace.list')).toBe(false)
 })
 
-it('forwards progress until cancelled and cancels the host operation only once', async () => {
-  const { host, lifetime, cancel, pending } = fixture()
-  const { agent } = createPluginApi(host, lifetime.signal)
+it('forwards CreateAgentSessionInput directly, cancels once, and isolates progress observer errors', async () => {
+  const { transport, lifetime, onAbort, pending, calls, emitProgress } = fixture()
+  const { agent } = createPluginApi(transport, lifetime.signal)
   const user = new AbortController()
-  const onProgress = vi.fn()
-  const request = agent.sessions.create(
-    {
-      agentId: 'a',
-      name: 'Test',
-      workspaceId: 'w',
-      provisioner: { pluginId: 'p', provisionerId: 'checkout', options: { branch: 'main' } }
-    },
-    { signal: user.signal, onProgress }
-  )
-  const [input, progress] = vi.mocked(host.provision).mock.calls[0]
-  expect(input).toEqual({
+  const observed: string[] = []
+  const onProgress = vi.fn((progress: WorkspaceEnvironmentProgress) => {
+    observed.push(progress.stageKey)
+    if (progress.stageKey === 'boom') throw new Error('observer failure')
+  })
+  const provisionInput: CreateAgentSessionInput = {
     agentId: 'a',
     name: 'Test',
     workspaceId: 'w',
-    pluginId: 'p',
-    provisionerId: 'checkout',
-    options: { branch: 'main' }
-  })
-  progress({ stageKey: 'starting' })
+    provisioner: { pluginId: 'p', provisionerId: 'checkout', options: { branch: 'main' } }
+  }
+  const request = agent.sessions.create(provisionInput, { signal: user.signal, onProgress })
+  expect(calls[0]).toEqual({ path: ['agent', 'sessions', 'create'], input: provisionInput })
+  emitProgress({ stageKey: 'boom' })
+  emitProgress({ stageKey: 'still-running' })
   user.abort()
   lifetime.abort()
-  progress({ stageKey: 'late' })
+  emitProgress({ stageKey: 'late' })
   pending.reject(new Error('cancelled'))
   await expect(request).rejects.toThrow('cancelled')
-  expect(cancel).toHaveBeenCalledOnce()
-  expect(onProgress).toHaveBeenCalledOnce()
-  expect(host.createSession).not.toHaveBeenCalled()
+  expect(observed).toEqual(['boom', 'still-running'])
+  expect(onAbort).toHaveBeenCalledOnce()
 })
 
-it('snapshots the selection before dispatch and releases provisioning listeners on completion', async () => {
-  const { host, lifetime, pending, session, cancel } = fixture()
-  const { agent } = createPluginApi(host, lifetime.signal)
+it('snapshots page context before dispatch, detaches listeners after completion, and scopes renderer window commands by domain', async () => {
+  const { transport, lifetime, pending, session, onAbort, calls, emitProgress, setSubmitResult } = fixture()
+  const open = vi.fn()
+  const requestDeletion = vi.fn(async () => true)
+  const pickDirectory = vi.fn(async () => '/picked')
+  const api = createPluginApi(transport, lifetime.signal, {
+    agent: { sessions: { open, requestDeletion } },
+    files: { pickDirectory }
+  })
   const progress = vi.fn()
-  const created = agent.sessions.create(
+  const created = api.agent.sessions.create(
     {
       agentId: 'a',
       name: 'Review',
@@ -93,14 +136,42 @@ it('snapshots the selection before dispatch and releases provisioning listeners 
   )
   pending.resolve(session)
   await expect(created).resolves.toBe(session)
-  vi.mocked(host.provision).mock.calls[0][1]({ stageKey: 'late' })
+  emitProgress({ stageKey: 'late' })
   expect(progress).not.toHaveBeenCalled()
+
   const page = [{ id: 'file', content: 'first' }]
-  vi.mocked(host.submit).mockResolvedValueOnce({ mode: 'started' })
-  const accepted = agent.turns.submit('s', 'Review', page)
+  setSubmitResult(true)
+  const accepted = api.agent.turns.submit('s', 'Review', page)
   page[0].content = 'changed'
   await expect(accepted).resolves.toBe(true)
-  expect(host.submit).toHaveBeenCalledWith('s', 'Review', [{ id: 'file', content: 'first' }])
+  expect(calls.at(-1)).toEqual({
+    path: ['agent', 'turns', 'submit'],
+    input: { sessionId: 's', text: 'Review', context: [{ id: 'file', content: 'first' }] }
+  })
+
+  api.agent.sessions.open('s')
+  expect(open).toHaveBeenCalledWith('s')
+  expect(await api.agent.sessions.requestDeletion('s')).toBe(true)
+  expect(await api.files.pickDirectory()).toBe('/picked')
+
   lifetime.abort()
-  expect(cancel).not.toHaveBeenCalled()
+  expect(onAbort).not.toHaveBeenCalled()
+  expect(() => api.agent.sessions.open('s')).toThrow()
+  await expect(api.agent.sessions.requestDeletion('s')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+  await expect(api.files.pickDirectory()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+})
+
+it('supports extending custom host domains via HostApiTransport without changing SDK root', async () => {
+  type NotesContract = {
+    readonly read: HostOperation<{ readonly id: string }, { readonly title: string }>
+  }
+  const seen: Array<{ path: readonly string[]; input: unknown }> = []
+  const transport: HostApiTransport<{ readonly notes: NotesContract }> = {
+    async call(path, input) {
+      seen.push({ path, input })
+      return { title: `Note ${input.id}` }
+    }
+  }
+  await expect(transport.call(['notes', 'read'], { id: '42' })).resolves.toEqual({ title: 'Note 42' })
+  expect(seen).toEqual([{ path: ['notes', 'read'], input: { id: '42' } }])
 })

@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
+import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { defineServerPlugin, type ServerPluginContext } from '@cherrystudio/plugin-sdk/server'
 import {
   type AgentWorkspaceProvisioner,
@@ -183,7 +184,7 @@ describe('WorkspaceEnvironmentService', () => {
     await vi.waitFor(() => expect(provisioner.provision).toHaveBeenCalled())
     await registry.deactivatePlugin('fixture.caller')
     gate.resolve()
-    await expect(pending).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.CANCELLED })
+    await expect(pending).rejects.toMatchObject({ code: PluginErrorCode.CANCELLED })
     expect(provisioner.rollback).toHaveBeenCalledOnce()
     expect(envRows()).toHaveLength(0)
   })

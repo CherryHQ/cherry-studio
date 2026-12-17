@@ -1,33 +1,19 @@
 import { type DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { createPluginApi, type PluginApi, type AgentSessionInteractions } from '@cherrystudio/plugin-sdk/api'
-import { dataApiService } from '@data/DataApiService'
-import { loggerService } from '@logger'
-import { cacheService } from '@renderer/data/CacheService'
-import { ipcApi } from '@renderer/ipc'
-import { resolveSessionStream } from '@shared/ai/agentSessionStreamTopic'
 import {
-  sessionInput,
-  provisionInput,
-  readSessionSummary,
-  summarizeAgents,
-  summarizeWorkspaces,
-  toSessionSummary,
-  toWorkspaceSummary,
-  submissionRequest
-} from '@shared/ai/pluginAgent'
-import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
-import { RegisterAgentWorkspaceSchema } from '@shared/data/api/schemas/agentWorkspaces'
+  type AgentWindowCommands,
+  createPluginApi,
+  type HostApiContract,
+  type PluginApi
+} from '@cherrystudio/plugin-sdk/api'
+import { ipcApi } from '@renderer/ipc'
+import type { PluginHostCaller } from '@shared/ipc/schemas/plugin'
 
-const logger = loggerService.withContext('PluginApiService')
-
-interface WindowBindings extends AgentSessionInteractions {
-  invalidate(keys: string | string[]): Promise<void>
-}
+import { createIpcHostApiTransport } from './hostApiTransport'
 
 class PluginApiService {
-  private window?: WindowBindings
+  private window?: AgentWindowCommands
 
-  attach(bindings: WindowBindings) {
+  attach(bindings: AgentWindowCommands) {
     this.window = bindings
     return () => {
       if (this.window === bindings) this.window = undefined
@@ -39,81 +25,27 @@ class PluginApiService {
     return this.window
   }
 
-  activate(store: DisposableStore) {
+  activate(pluginId: string, generation: number, store: DisposableStore): PluginApi {
     const lifetime = new AbortController()
     store.addCleanup(() => lifetime.abort())
-    return this.host(lifetime.signal)
+    return this.create(lifetime.signal, { kind: 'plugin', pluginId, generation })
   }
 
   host(lifetime = new AbortController().signal): PluginApi {
-    const invalidate = (keys: string | string[]) => this.window?.invalidate(keys)
-    return createPluginApi(
-      {
-        async listAgents() {
-          const page = await dataApiService.get('/agents', { query: { limit: AGENTS_MAX_LIMIT } })
-          return summarizeAgents(page.items ?? [])
-        },
-        getSession: (id) => readSessionSummary(() => dataApiService.get(`/agent-sessions/${id}`)),
-        async createSession(input) {
-          const created = await dataApiService.post('/agent-sessions', { body: sessionInput(input) })
-          await invalidate('/agent-sessions')
-          return toSessionSummary(created)
-        },
-        provision(request, progress) {
-          const input = provisionInput(request)
-          const off = ipcApi.on('agent.workspace.environment.progress', (event) => {
-            if (event.operationId === input.operationId) progress(event.progress)
-          })
-          let listening = true
-          const detach = () => {
-            if (!listening) return false
-            listening = false
-            off()
-            return true
-          }
-          async function provision() {
-            try {
-              return await ipcApi.request('agent.workspace.environment.create_session', input)
-            } finally {
-              detach()
-            }
-          }
-          const result = provision().then(async (created) => {
-            await invalidate(['/agent-sessions', '/agent-workspaces'])
-            return toSessionSummary(created)
-          })
-          return {
-            result,
-            cancel() {
-              if (!detach()) return
-              void ipcApi
-                .request('agent.workspace.environment.cancel', { operationId: input.operationId })
-                .catch((error) => logger.warn('Unable to cancel workspace creation', { error }))
-            }
-          }
-        },
-        listWorkspaces: async () => summarizeWorkspaces(await dataApiService.get('/agent-workspaces')),
-        async registerWorkspace(path, name) {
-          const input = RegisterAgentWorkspaceSchema.parse({ path, name })
-          const created = await ipcApi.request('ai.agent.workspace.register', input)
-          await invalidate('/agent-workspaces')
-          return toWorkspaceSummary(created)
-        },
-        submit: (id, text, context) => ipcApi.request('ai.stream.open', submissionRequest(id, text, context)),
-        async cancel(id) {
-          const topicId = resolveSessionStream(id, (key) => cacheService.getShared(key))
-          await ipcApi.request('ai.stream.abort', { topicId })
+    return this.create(lifetime, { kind: 'host' })
+  }
+
+  private create(lifetime: AbortSignal, caller: PluginHostCaller): PluginApi {
+    const transport = createIpcHostApiTransport<HostApiContract>(caller)
+    return createPluginApi(transport, lifetime, {
+      agent: {
+        sessions: {
+          open: (id) => this.requireWindow().sessions.open(id),
+          requestDeletion: async (id) => this.requireWindow().sessions.requestDeletion(id)
         }
       },
-      lifetime,
-      {
-        sessions: {
-          open: (id) => this.requireWindow().open(id),
-          requestDeletion: async (id) => this.requireWindow().requestDeletion(id)
-        },
-        files: { pickDirectory: () => ipcApi.request('file.select_folder', {}) }
-      }
-    )
+      files: { pickDirectory: () => ipcApi.request('file.select_folder', {}) }
+    })
   }
 }
 

@@ -1,4 +1,17 @@
-import type { AgentPageContext, PluginApi, ServerPluginApi } from '@cherrystudio/plugin-sdk/api'
+import type { AbortSignalLike } from '@cherrystudio/plugin-sdk'
+import type {
+  AgentPageContext,
+  AgentSessionSummary,
+  CreateAgentSessionInput,
+  HostApiContract,
+  HostOperationHandler,
+  HostApiTransport,
+  HostOperation,
+  PluginApi,
+  ServerPluginApi,
+  WorkspaceEnvironmentProgress
+} from '@cherrystudio/plugin-sdk/api'
+import { createPluginApi } from '@cherrystudio/plugin-sdk/api'
 
 // Compiled with ES libraries only, without a renderer or React bindings.
 export async function submitSelection({ agent, workspace }: ServerPluginApi, selection: AgentPageContext) {
@@ -20,4 +33,61 @@ export function checkWindowCommands(server: ServerPluginApi, renderer: PluginApi
   renderer.ui.openSession('s')
   renderer.agent.sessions.open('s')
   return renderer.agent.sessions.requestDeletion('s')
+}
+
+export async function checkTypedTransport(transport: HostApiTransport<HostApiContract>, lifetime: AbortSignalLike) {
+  const accepted: boolean = await transport.call(['agent', 'turns', 'submit'], {
+    sessionId: 's',
+    text: 'Review'
+  })
+  const session: AgentSessionSummary = await transport.call(
+    ['agent', 'sessions', 'create'],
+    { agentId: 'a', name: 'Review', workspaceId: 'w' },
+    {
+      onProgress(progress: WorkspaceEnvironmentProgress) {
+        void progress.stageKey
+      }
+    }
+  )
+
+  const agents = await transport.call(['agent', 'list'], undefined)
+
+  // @ts-expect-error A dynamic path cannot select a public host operation.
+  void transport.call(['agent', String('list')], undefined)
+  // @ts-expect-error Undeclared operation path must fail typecheck.
+  void transport.call(['agent', 'unknown'], undefined)
+  // @ts-expect-error Non-leaf domain group path must fail typecheck.
+  void transport.call(['agent', 'sessions'], undefined)
+  // @ts-expect-error Input shape is strictly tied to the operation path.
+  void transport.call(['agent', 'sessions', 'get'], { wrong: 's' })
+  // @ts-expect-error Non-progress operations reject onProgress callbacks.
+  void transport.call(['agent', 'list'], undefined, { onProgress: () => {} })
+  // @ts-expect-error Output type is correlated with the operation path.
+  const wrongOutput: string = await transport.call(['agent', 'turns', 'submit'], { sessionId: 's', text: 'hi' })
+  // @ts-expect-error Provisioning requires an explicit workspaceId.
+  const invalidSessionInput: CreateAgentSessionInput = {
+    agentId: 'a',
+    name: 'Invalid',
+    provisioner: { pluginId: 'p', provisionerId: 'env', options: {} }
+  }
+  const serverApi = createPluginApi(transport, lifetime)
+  // @ts-expect-error Server createPluginApi returns ServerPluginApi without files.
+  void serverApi.files
+
+  return { accepted, session, agents, wrongOutput, invalidSessionInput }
+}
+
+type NotesHostContract = {
+  readonly read: HostOperation<{ readonly noteId: string }, { readonly title: string }>
+}
+
+export async function checkDomainExtension(
+  transport: HostApiTransport<{ readonly notes: NotesHostContract }>,
+  read: HostOperationHandler<NotesHostContract['read'], { readonly requestId: string }>
+) {
+  const note = await transport.call(['notes', 'read'], { noteId: 'n1' })
+  const direct = await read({ noteId: 'n1' }, { requestId: 'r1' })
+  // @ts-expect-error Unrelated paths are rejected on custom domain contracts.
+  void transport.call(['notes', 'delete'], { noteId: 'n1' })
+  return { title: note.title, directTitle: direct.title }
 }
