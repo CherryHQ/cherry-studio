@@ -134,7 +134,7 @@ import { McpServerSchema } from '@shared/data/types/mcpServer'
 import { ENDPOINT_TYPE, ModelSchema } from '@shared/data/types/model'
 import { ProviderSchema } from '@shared/data/types/provider'
 import type { SpanEntity } from '@shared/data/types/trace'
-import { withCherryMeta, withKnowledgeScopePart } from '@shared/data/types/uiParts'
+import { readCherryMeta, withCherryMeta, withKnowledgeScopePart } from '@shared/data/types/uiParts'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 import type { McpTool } from '@shared/types/mcp'
 
@@ -1010,6 +1010,160 @@ describe('desktop Pi Durable connection', () => {
         expect(facts[0].ref).not.toBe(workRef)
       }
     )
+
+    it('returns correctable dispatch errors to the model and approves the repaired batch separately', async () => {
+      await selectCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: uuid(),
+          name: 'Cherry Assistant',
+          type: 'pi-durable',
+          instructions: '',
+          orderKey: 'a2',
+          configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+        })
+        .run()
+
+      const files = new FileManager()
+      MockApplicationUtils.setService('FileManager', files)
+      const filenames = ['quotes.csv', 'checkout.csv']
+      const excerpts = ['Review the quotation total.', 'Review the checkout total.']
+      const uploads = await Promise.all(
+        filenames.map((filename, index) =>
+          files.createInternalEntry({
+            source: 'bytes',
+            data: Buffer.from('source,value\n' + filename + ',' + index + '\n'),
+            name: filename.replace('.csv', ''),
+            ext: 'csv',
+            cleanupPolicy: 'delete_when_unreferenced'
+          })
+        )
+      )
+      const user = messages.saveMessage({
+        sessionId: input.sessionId,
+        message: {
+          id: uuid(),
+          role: 'user',
+          status: 'success',
+          data: {
+            parts: [
+              { type: 'text', text: excerpts.join('\n') },
+              ...uploads.map(({ id }, index) =>
+                withCherryMeta(
+                  { type: 'file' as const, url: files.getUrl(id), filename: filenames[index], mediaType: 'text/csv' },
+                  { fileEntryId: id }
+                )
+              )
+            ]
+          }
+        }
+      })
+      const job = (index: number, label: string, excerpt = excerpts[index]) => ({
+        item: index + 1,
+        title: filenames[index],
+        message: excerpt,
+        source_excerpts: [excerpt],
+        attachments: [label]
+      })
+      script = respondingModel((_request, index) => {
+        if (index === 1)
+          return assistantReply(
+            [
+              toolCallPart('batch-list', 'mcp__cherry_tools__list_work'),
+              toolCallPart('bad-label', dispatch, job(0, 'f99')),
+              toolCallPart('bad-excerpt', dispatch, job(1, 'f2', 'Review the checkout total!')),
+              toolCallPart('bad-schema', dispatch, { ...job(0, 'f1'), message: '   ' })
+            ],
+            'toolUse'
+          )
+        if (index === 2) {
+          const listed = findToolOutput('batch-list')
+          if (listed?.role !== 'toolResult' || listed.isError) throw new Error('Expected the current material labels')
+          const { materials } = JSON.parse(messageText(listed)) as { materials: string[] }
+          expect(materials).toEqual(['f1 "quotes.csv"', 'f2 "checkout.csv"'])
+          for (const [id, guidance] of [
+            ['bad-label', /list_work.*f[0-9]+/i],
+            ['bad-excerpt', /verbatim.*source_excerpts/i],
+            ['bad-schema', /arguments.*fields/i]
+          ] as const) {
+            const result = findToolOutput(id)
+            if (!result) throw new Error('Expected a tool result for ' + id)
+            expect(result).toMatchObject({ isError: true })
+            expect(messageText(result)).toMatch(guidance)
+          }
+          return assistantReply(
+            materials.map((material, item) =>
+              toolCallPart('repaired-' + item, dispatch, job(item, material.split(' ', 1)[0]))
+            ),
+            'toolUse'
+          )
+        }
+        return assistantReply('The two requests were assigned.')
+      })
+
+      const existing = application.get('WindowManager')
+      MockApplicationUtils.setService('WindowManager', {
+        ...existing,
+        getWindow: (windowId: string) =>
+          windowId === 'pa-window' ? { webContents: { isDestroyed: () => false } } : existing.getWindow(windowId),
+        getWindowType: (windowId: string) => (windowId === 'pa-window' ? 'main' : undefined)
+      })
+      const { settled } = await mainTurn(user, 'default')
+      const { IpcRouter } = await import('@main/ipc/IpcRouter')
+      const { aiRequestSchemas } = await import('@shared/ipc/schemas/ai')
+      const { aiHandlers } = await import('@main/ipc/handlers/ai')
+      const router = new IpcRouter(aiRequestSchemas, aiHandlers)
+      const context = { senderId: 'pa-window' }
+      const list = () => router.dispatch('ai.personal_assistant.approvals.list', undefined, context)
+      await expect.poll(async () => ((await list()) as unknown[]).length, APPROVAL_WAIT).toBeGreaterThanOrEqual(2)
+      const pending = (await list()) as Array<{ approvalId: string; preview: { kind: string; workTitle?: string } }>
+      expect(pending.map(({ preview }) => preview.kind)).toEqual(['dispatch-work', 'dispatch-work'])
+      expect(pending).toEqual(
+        expect.arrayContaining(
+          filenames.map((name, index) =>
+            expect.objectContaining({
+              preview: expect.objectContaining({
+                kind: 'dispatch-work',
+                workTitle: name,
+                excerpts: [excerpts[index]],
+                attachments: [{ name, position: index + 1 }]
+              })
+            })
+          )
+        )
+      )
+      expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+      expect(kick).not.toHaveBeenCalled()
+
+      for (const title of [...filenames].reverse()) {
+        const { approvalId } = pending.find(({ preview }) => preview.workTitle === title)!
+        await expect(
+          router.dispatch('ai.personal_assistant.approvals.respond', { approvalId, approved: true }, context)
+        ).resolves.toEqual({ ok: true })
+      }
+      expect((await settled).threw).toBeUndefined()
+      expect(await list()).toEqual([])
+      const work = dbh.db.select().from(assistantWorkTable).all()
+      expect(work).toHaveLength(2)
+      expect(new Set(work.map(({ sessionId }) => sessionId)).size).toBe(2)
+      for (const [index, title] of filenames.entries()) {
+        expect(findToolOutput('repaired-' + index)).toMatchObject({ isError: false })
+        const delivery = work.find((row) => row.title === title)!
+        expect(delivery).toMatchObject({ item: index + 1, ownerSessionId: input.sessionId, sourceId: user.id })
+        const parts = messages.getSessionMessage(delivery.sessionId, delivery.deliveryId).data.parts!
+        expect(parts).toEqual([
+          { type: 'text', text: excerpts[index] },
+          expect.objectContaining({ type: 'file', filename: title })
+        ])
+        const file = parts[1]
+        if (file.type !== 'file') throw new Error('Expected a selected file')
+        expect(readCherryMeta(file)?.fileEntryId).toBe(uploads[index].id)
+      }
+    })
 
     it('gives a placed Steer its own work item and rejects missing or unplaced input references', async () => {
       await selectCoordinator()

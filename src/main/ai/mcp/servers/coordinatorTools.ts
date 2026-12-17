@@ -19,7 +19,10 @@ import {
 import { publishToUser, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
 import { AssignmentChoiceRequired, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
+
+export class DispatchInputCorrection extends Error {}
 
 export interface CoordinatorTool {
   interactiveOnly?: boolean
@@ -268,7 +271,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
     {
       ...tool(
         'dispatch_work',
-        'Assign one independent deliverable asynchronously or revise existing work. Use current list_work references. Acceptance does not mean completion.',
+        'Assign one independent deliverable asynchronously or revise existing work. For references and attachments, call list_work first and wait for its result. Use its f labels and copy verbatim user excerpts. Acceptance does not mean completion.',
         dispatch,
         async (origin, args, signal, approvedIdentity) => {
           const { input } = resolveDispatchInput(origin, args)
@@ -277,7 +280,19 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         }
       ),
       describeApproval(origin, args) {
-        return describeDispatchWork(origin, resolveDispatchInput(origin, dispatch.parse(args)).input)
+        const parsed = dispatch.safeParse(args)
+        if (!parsed.success)
+          throw new DispatchInputCorrection('Invalid dispatch arguments. Use the listed fields and required values.')
+        try {
+          return describeDispatchWork(origin, resolveDispatchInput(origin, parsed.data).input)
+        } catch (error) {
+          if (!(error instanceof InvalidWorkMaterialError)) throw error
+          throw new DispatchInputCorrection(
+            error.field === 'attachments'
+              ? 'Attachment selection is unavailable. Wait for list_work and pass only the f labels, such as f1, for the current request.'
+              : 'The instruction does not match the current request. Copy verbatim user text into source_excerpts.'
+          )
+        }
       }
     },
     {

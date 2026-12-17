@@ -15,7 +15,11 @@ import {
   mayDispatchScheduledWork,
   type TrustedTurn
 } from '@main/ai/agentSession/paAccess'
-import type { CoordinatorTool, createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import {
+  type CoordinatorTool,
+  type createCoordinatorTools,
+  DispatchInputCorrection
+} from '@main/ai/mcp/servers/coordinatorTools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 
 import {
@@ -236,7 +240,8 @@ export function createDurableCoordinatorTools(
                   }
                 }
               })
-            } catch {
+            } catch (error) {
+              if (error instanceof DispatchInputCorrection) return { block: error.message }
               // An unreviewable call still enters the existing approval gate as deny-only.
             }
           }
