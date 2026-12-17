@@ -26,7 +26,7 @@ export interface AutomationExecution {
     operation: string
     target?: string
     status: 'completed' | 'failed'
-    receipt?: { delivery?: string; assessment?: { outcome: string; commit: string } }
+    receipt?: { dispatched?: boolean; delivery?: string; assessment?: { outcome: string; commit: string } }
     error?: { code: string; effect: string; message: string }
   }>
   omitted: number

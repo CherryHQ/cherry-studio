@@ -827,28 +827,12 @@ describe('AiService', () => {
   describe('CherryIN imageCompression middleware wiring', () => {
     afterEach(() => vi.restoreAllMocks())
 
-    async function makeTexturedPng(width: number, height: number) {
-      const raw = Buffer.allocUnsafe(width * height * 4)
-      let seed = 0x55aa55aa
-      for (let y = 0; y < height; y++) {
-        for (let x = 0; x < width; x++) {
-          seed = (Math.imul(seed, 1664525) + 1013904223) | 0
-          const offset = (y * width + x) * 4
-          const noise = (seed >>> 24) & 0x3f
-          raw[offset] = ((x >> 2) * 5 + noise) & 0xff
-          raw[offset + 1] = ((y >> 2) * 3 + noise) & 0xff
-          raw[offset + 2] = (((x + y) >> 3) * 7 + noise) & 0xff
-          raw[offset + 3] = 255
-        }
-      }
-      return sharp(raw, { raw: { width, height, channels: 4 } })
-        .png({ compressionLevel: 1 })
-        .toBuffer()
-    }
-
     async function runStreamAndInspectCompression(providerId: string, contextOwner?: 'caller') {
       const service = createService()
-      const png = await makeTexturedPng(2880, 1800)
+      // Keep the image large in pixels but below the shared outbound media compaction threshold.
+      const png = await sharp({ create: { width: 2880, height: 1800, channels: 4, background: 'white' } })
+        .png({ compressionLevel: 1 })
+        .toBuffer()
       const originalDataUrl = `data:image/png;base64,${png.toString('base64')}`
       const messages: NonNullable<AiStreamRequest['messages']> = [
         {
