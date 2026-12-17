@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 
 import { app, type BrowserWindow, dialog, session, webContents } from 'electron'
 
@@ -11,6 +12,7 @@ import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase
 import { sanitizeRemoteUrl } from '@main/utils/remoteUrlSafety'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type {
+  BrowserCredentialApprovalRequest,
   BrowserDownloadApprovalRequest,
   BrowserSiteDataSummary,
   BrowserSitePermissionDecision,
@@ -26,6 +28,7 @@ import { captureBrowserFavicon, clearBrowserFavicons } from './browserFavicons'
 import { BrowserGuestRegistry, type BrowserGuestTarget } from './BrowserGuestRegistry'
 import type { SessionOwnership } from './browserUse'
 import { BrowserDownloadManager, type DownloadApprovalRequest } from './download/BrowserDownloadManager'
+import { BrowserExtensionManager } from './extensions/BrowserExtensionManager'
 import { NativeBrowserHistoryBridge } from './history/NativeBrowserHistoryBridge'
 import { listBrowserProfiles } from './import/browserProfiles'
 import { emptyImportResult, importBrowserData } from './import/importBrowserData'
@@ -39,6 +42,7 @@ import {
   subscribeWebContentsSecurityState,
   toBrowserSecurityStateDto
 } from './native/nativeSecurityAdapter'
+import { BrowserPasswordManager } from './passwords/BrowserPasswordManager'
 import { BrowserPermissionManager } from './permissions/BrowserPermissionManager'
 import { BrowserSessionError } from './session/BrowserSessionError'
 import { GuestSession } from './session/GuestSession'
@@ -88,6 +92,12 @@ interface PendingDownloadApprovalEntry {
   cancel: AbortController
 }
 
+interface PendingCredentialApprovalEntry {
+  request: BrowserCredentialApprovalRequest
+  windowId: string
+  cancel: AbortController
+}
+
 @Injectable('BrowserSessionService')
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['WindowManager', 'ConversationNavigationService'])
@@ -99,6 +109,7 @@ export class BrowserSessionService extends BaseService {
   private faviconCapture = new AbortController()
   private readonly guestClaims = new Map<Electron.WebContents, BrowserGuestTarget>()
   private readonly pendingDownloadApprovals = new Map<string, PendingDownloadApprovalEntry>()
+  private readonly pendingCredentialApprovals = new Map<string, PendingCredentialApprovalEntry>()
   readonly agentBrowser = new AgentBrowserRegistry(this.guestClaims)
   readonly topicBrowser = new BrowserGuestRegistry(
     (id) => topicService.getById(id).assistantId ?? '',
@@ -108,8 +119,19 @@ export class BrowserSessionService extends BaseService {
   private readonly agentServers = new Set<BrowserControlSession>()
   private readonly servers = new Set<BrowserServer | BrowserControlSession>()
   private readonly sessions = new Map<number, SessionEntry>()
+  private readonly ordinaryGuests = new Map<number, Electron.WebContents>()
+  private readonly shellTabOwners = new Map<number, { shellTabId: string; windowId: string }>()
+  private readonly pendingExtensionTabWaiters = new Map<
+    string,
+    {
+      resolve: (id: number) => void
+      timer: ReturnType<typeof setTimeout>
+    }
+  >()
   readonly downloads = new BrowserDownloadManager(undefined, (req) => this.requestDownloadApproval(req))
+  readonly extensions = new BrowserExtensionManager()
   readonly history = new NativeBrowserHistoryBridge()
+  readonly passwords = new BrowserPasswordManager()
   readonly permissions = new BrowserPermissionManager()
 
   protected onInit(): void {
@@ -128,6 +150,50 @@ export class BrowserSessionService extends BaseService {
       })
     )
     this.registerDisposable(this.history.attachSession(ordinary))
+    this.registerDisposable(
+      this.extensions.attachSession(ordinary, {
+        openTab: async ({ url, active }) => {
+          if (this.shutdown.signal.aborted) return -1
+          let shellTabId: string
+          try {
+            shellTabId = application
+              .get('MainWindowService')
+              .openBrowserTab(url, active === false ? { active: false } : undefined)
+          } catch (error) {
+            logger.debug('Failed to open extension tab via MainWindowService', { error, url })
+            return -1
+          }
+          if (!shellTabId) return -1
+          return await new Promise<number>((resolve) => {
+            const existing = this.pendingExtensionTabWaiters.get(shellTabId)
+            if (existing) {
+              clearTimeout(existing.timer)
+              existing.resolve(-1)
+            }
+            const timer = setTimeout(() => {
+              this.pendingExtensionTabWaiters.delete(shellTabId)
+              resolve(-1)
+            }, 5000)
+            this.pendingExtensionTabWaiters.set(shellTabId, { resolve, timer })
+          })
+        },
+        closeTab: (tabId) => {
+          return this.dispatchTabHostAction('close', tabId)
+        },
+        activateTab: (tabId) => {
+          return this.dispatchTabHostAction('activate', tabId)
+        }
+      })
+    )
+    this.registerDisposable(
+      this.extensions.subscribe(({ extensions, webviewId, cleanMode }) => {
+        try {
+          application.get('IpcApiService').broadcast('browser.extensions.updated', { extensions, webviewId, cleanMode })
+        } catch {
+          // Minimal unit-test containers may not register IpcApiService.
+        }
+      })
+    )
     const promptWindows = new Map<string, string>()
     this.registerDisposable(
       this.permissions.attachSession(ordinary, {
@@ -155,6 +221,66 @@ export class BrowserSessionService extends BaseService {
             // Host window or IpcApiService may already be tearing down.
           }
         }
+      })
+    )
+    const passwordSavePromptWindows = new Map<string, string>()
+    const autofillRequestWindows = new Map<string, string>()
+    const sendToGuestHost = (
+      guest: Electron.WebContents,
+      key: string,
+      trackingMap: Map<string, string>,
+      channel: 'browser.passwords.save_prompt' | 'browser.passwords.autofill_suggestions',
+      payload: unknown
+    ) => {
+      const hostWc = guest.hostWebContents
+      if (!hostWc || hostWc.isDestroyed()) return false
+      try {
+        const windowId = application.get('WindowManager').getWindowIdByWebContents(hostWc)
+        if (!windowId) return false
+        trackingMap.set(key, windowId)
+        application.get('IpcApiService').send(windowId, channel, payload as never)
+        return true
+      } catch {
+        trackingMap.delete(key)
+        return false
+      }
+    }
+    const clearFromGuestHost = (
+      key: string,
+      trackingMap: Map<string, string>,
+      channel: 'browser.passwords.save_prompt_cleared' | 'browser.passwords.autofill_suggestions_cleared',
+      info: unknown
+    ) => {
+      const windowId = trackingMap.get(key)
+      trackingMap.delete(key)
+      if (!windowId) return
+      try {
+        application.get('IpcApiService').send(windowId, channel, info as never)
+      } catch {
+        // Host window or IpcApiService may already be tearing down.
+      }
+    }
+    this.registerDisposable(
+      this.passwords.attachSession(ordinary, {
+        onSavePrompt: (prompt, guest) =>
+          sendToGuestHost(guest, prompt.promptId, passwordSavePromptWindows, 'browser.passwords.save_prompt', prompt),
+        onSavePromptCleared: (info) =>
+          clearFromGuestHost(info.promptId, passwordSavePromptWindows, 'browser.passwords.save_prompt_cleared', info),
+        onAutofillSuggestions: (request, guest) =>
+          sendToGuestHost(
+            guest,
+            request.requestId,
+            autofillRequestWindows,
+            'browser.passwords.autofill_suggestions',
+            request
+          ),
+        onAutofillSuggestionsCleared: (info) =>
+          clearFromGuestHost(
+            info.requestId,
+            autofillRequestWindows,
+            'browser.passwords.autofill_suggestions_cleared',
+            info
+          )
       })
     )
     const profiles = [
@@ -196,12 +322,28 @@ export class BrowserSessionService extends BaseService {
         this.faviconTasks.add(task)
         void task.finally(() => this.faviconTasks.delete(task))
       }
-      const releaseHistory =
-        guest.session !== ordinary
-          ? () => {}
-          : this.history.isNativeActive
-            ? trackFaviconsOnly(guest, captureFavicon)
-            : trackBrowserHistory(guest, true, captureFavicon)
+      const isOrdinary = guest.session === ordinary
+      const releaseHistory = !isOrdinary
+        ? () => {}
+        : this.history.isNativeActive
+          ? trackFaviconsOnly(guest, captureFavicon)
+          : trackBrowserHistory(guest, true, captureFavicon)
+      const syncExtensionTab = (_event: Electron.Event, url: string, _isInPlace: boolean, isMainFrame: boolean) => {
+        if (!isOrdinary || !isMainFrame) return
+        if (url.startsWith('chrome-extension://')) {
+          this.extensions.unregisterGuestTab(guest)
+        } else {
+          this.extensions.registerGuestTab(guest)
+        }
+      }
+      if (isOrdinary) {
+        if (!guest.getURL().startsWith('chrome-extension://')) {
+          this.ordinaryGuests.set(guest.id, guest)
+          this.extensions.registerGuestTab(guest)
+        }
+        guest.on('did-start-navigation', syncExtensionTab)
+      }
+      const releasePasswords = isOrdinary ? this.passwords.trackGuest(guest) : () => {}
       const releaseSecurity = subscribeWebContentsSecurityState(guest, (state) => {
         const hostWc = guest.hostWebContents
         if (!hostWc || hostWc.isDestroyed()) return
@@ -219,7 +361,14 @@ export class BrowserSessionService extends BaseService {
       })
       const dispose = () => {
         if (!guest.isDestroyed()) guest.setWindowOpenHandler(() => ({ action: 'deny' }))
+        if (isOrdinary) {
+          this.ordinaryGuests.delete(guest.id)
+          this.shellTabOwners.delete(guest.id)
+          if (!guest.isDestroyed()) guest.removeListener('did-start-navigation', syncExtensionTab)
+          this.extensions.unregisterGuestTab(guest)
+        }
         releaseHistory()
+        releasePasswords()
         releaseSecurity()
         guest.removeListener('destroyed', dispose)
         guests.delete(guest)
@@ -594,6 +743,107 @@ export class BrowserSessionService extends BaseService {
     return Boolean(toolApprovalRegistry.dispatch(approvalId, { approved }))
   }
 
+  private emitPendingCredentialApprovals(windowId: string): void {
+    try {
+      application.get('IpcApiService').send(windowId, 'browser.passwords.approvals_changed', {
+        approvals: this.listPendingCredentialApprovals(windowId)
+      })
+    } catch {
+      // Minimal unit-test containers or closing windows may lack IpcApiService.
+    }
+  }
+
+  async requestCredentialFillApproval(req: {
+    webContentsId?: number
+    origin: string
+    credentialId: string
+    username?: string
+    signal?: AbortSignal
+  }): Promise<boolean> {
+    if (this.shutdown.signal.aborted) return false
+    const guest =
+      req.webContentsId !== undefined
+        ? (this.ordinaryGuests.get(req.webContentsId) ?? webContents.fromId(req.webContentsId))
+        : undefined
+    if (!guest || guest.isDestroyed()) return false
+
+    const claim = this.guestClaims.get(guest)
+    let windowId = claim?.windowId ?? this.shellTabOwners.get(guest.id)?.windowId
+    if (!windowId && guest.hostWebContents && !guest.hostWebContents.isDestroyed()) {
+      try {
+        windowId = application.get('WindowManager').getWindowIdByWebContents(guest.hostWebContents) ?? undefined
+      } catch {
+        windowId = undefined
+      }
+    }
+    if (!windowId) return false
+
+    const approvalId = randomUUID()
+    const cancel = new AbortController()
+    const timeoutSignal = AbortSignal.timeout(60_000)
+    const signals = [this.shutdown.signal, cancel.signal, timeoutSignal]
+    if (req.signal) signals.push(req.signal)
+    if (claim?.abort.signal) signals.push(claim.abort.signal)
+    const combinedSignal = AbortSignal.any(signals)
+
+    const onDestroyed = () => cancel.abort()
+    if (typeof guest.once === 'function') guest.once('destroyed', onDestroyed)
+
+    const request: BrowserCredentialApprovalRequest = {
+      approvalId,
+      webviewId: guest.id,
+      origin: req.origin,
+      ...(req.username ? { username: req.username } : {}),
+      credentialId: req.credentialId
+    }
+
+    const decision = Promise.withResolvers<DispatchDecision>()
+    this.pendingCredentialApprovals.set(approvalId, { request, windowId, cancel })
+    const registered = toolApprovalRegistry.register({
+      approvalId,
+      sessionId: claim?.sessionId ?? `browser-credential:${guest.id}`,
+      toolCallId: approvalId,
+      toolName: 'fill_credential',
+      originalInput: {
+        origin: req.origin,
+        credentialId: req.credentialId,
+        ...(req.username ? { username: req.username } : {})
+      },
+      presentation: 'application',
+      signal: combinedSignal,
+      resolve: decision.resolve
+    })
+
+    if (!registered) {
+      this.pendingCredentialApprovals.delete(approvalId)
+      if (typeof guest.removeListener === 'function') guest.removeListener('destroyed', onDestroyed)
+      return false
+    }
+
+    this.emitPendingCredentialApprovals(windowId)
+    try {
+      const answer = await decision.promise
+      return Boolean(answer.approved)
+    } finally {
+      this.pendingCredentialApprovals.delete(approvalId)
+      if (typeof guest.removeListener === 'function') guest.removeListener('destroyed', onDestroyed)
+      this.emitPendingCredentialApprovals(windowId)
+    }
+  }
+
+  listPendingCredentialApprovals(windowId: string | null): BrowserCredentialApprovalRequest[] {
+    if (!windowId) return []
+    return [...this.pendingCredentialApprovals.values()]
+      .filter((entry) => entry.windowId === windowId)
+      .map((entry) => entry.request)
+  }
+
+  respondToCredentialApproval(approvalId: string, approved: boolean, senderWindowId: string | null): boolean {
+    const pending = this.pendingCredentialApprovals.get(approvalId)
+    if (!pending || pending.windowId !== senderWindowId || pending.cancel.signal.aborted) return false
+    return Boolean(toolApprovalRegistry.dispatch(approvalId, { approved }))
+  }
+
   getSitePermissions(webContentsId: number): BrowserSitePermissionsSummary | null {
     const guest = webContents.fromId(webContentsId)
     if (!guest || guest.isDestroyed() || !this.isAgentBrowserGuest(guest)) return null
@@ -632,6 +882,150 @@ export class BrowserSessionService extends BaseService {
 
   searchHistory(options: { query?: string; limit?: number; startTime?: number; endTime?: number }) {
     return this.history.search(options)
+  }
+
+  listExtensions(webviewId?: number) {
+    return this.extensions.list(webviewId)
+  }
+
+  installUnpackedExtension(dirPath: string) {
+    return this.extensions.installUnpacked(dirPath)
+  }
+
+  installCrxExtension(crxPath: string) {
+    return this.extensions.installCrx(crxPath)
+  }
+
+  pickAndInstallUnpackedExtension(parentWindow: BrowserWindow) {
+    return this.extensions.pickAndInstallUnpacked(parentWindow)
+  }
+
+  pickAndInstallCrxExtension(parentWindow: BrowserWindow) {
+    return this.extensions.pickAndInstallCrx(parentWindow)
+  }
+
+  setExtensionEnabled(extensionId: string, enabled: boolean) {
+    return this.extensions.setEnabled(extensionId, enabled)
+  }
+
+  removeExtension(extensionId: string) {
+    return this.extensions.remove(extensionId)
+  }
+
+  triggerExtensionAction(extensionId: string, webviewId: number) {
+    return this.extensions.triggerAction(extensionId, webviewId)
+  }
+
+  setExtensionCleanMode(active: boolean) {
+    return this.extensions.setCleanMode(active)
+  }
+
+  registerExtensionShellTab(shellTabId: string, webviewId: number, senderWindowId?: string | null): void {
+    const guest = this.ordinaryGuests.get(webviewId) ?? webContents.fromId(webviewId)
+    if (!guest || guest.isDestroyed()) return
+    const resolvedWindowId =
+      senderWindowId ??
+      (guest.hostWebContents && !guest.hostWebContents.isDestroyed()
+        ? application.get('WindowManager').getWindowIdByWebContents(guest.hostWebContents)
+        : undefined)
+    if (resolvedWindowId) {
+      this.shellTabOwners.set(webviewId, { shellTabId, windowId: resolvedWindowId })
+    }
+    const waiter = this.pendingExtensionTabWaiters.get(shellTabId)
+    if (waiter) {
+      this.pendingExtensionTabWaiters.delete(shellTabId)
+      clearTimeout(waiter.timer)
+      waiter.resolve(webviewId > 0 ? webviewId : -1)
+    }
+  }
+
+  private dispatchTabHostAction(action: 'close' | 'activate', tabId: number): boolean {
+    const guest = this.ordinaryGuests.get(tabId)
+    if (!guest || guest.isDestroyed()) return false
+    const shellOwner = this.shellTabOwners.get(tabId)
+    const claim = this.guestClaims.get(guest)
+    if (!shellOwner && !claim) return false
+
+    const targetWindowId = shellOwner?.windowId ?? claim?.windowId
+    if (!targetWindowId) return false
+
+    if (action === 'activate') {
+      guest.focus()
+      this.extensions.setActiveTab(tabId)
+    }
+    try {
+      application.get('IpcApiService').send(targetWindowId, 'browser.tab.action', {
+        action,
+        webviewId: tabId,
+        ...(shellOwner ? { shellTabId: shellOwner.shellTabId } : {}),
+        ...(claim
+          ? {
+              sessionId: claim.sessionId,
+              scope:
+                this.agentBrowser.get({ ownerId: claim.ownerId, sessionId: claim.sessionId }, claim.tabId)?.guest ===
+                guest
+                  ? 'agent'
+                  : 'topic',
+              pageId: claim.pageId
+            }
+          : {})
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  setActiveExtensionTab(webviewId: number, index?: number) {
+    this.extensions.setActiveTab(webviewId, index)
+  }
+
+  isAllowedExtensionPopupUrl(url: string): boolean {
+    return this.extensions.isAllowedExtensionPopupUrl(url)
+  }
+
+  listPasswords(origin?: string) {
+    return this.passwords.listSummaries(origin)
+  }
+
+  savePassword(entry: { origin: string; username: string; password: string; displayName?: string }) {
+    return this.passwords.saveCredential(entry)
+  }
+
+  removePassword(id: string) {
+    return this.passwords.removeCredential(id)
+  }
+
+  revealPasswordSecret(id: string) {
+    return this.passwords.revealSecret(id, 'reveal a saved browser password')
+  }
+
+  generatePassword(length?: number) {
+    return this.passwords.generatePassword(length)
+  }
+
+  async importPasswordsCsv(csvPath: string) {
+    const content = await readFile(csvPath, 'utf8')
+    return this.passwords.parseAndImportCsv(content)
+  }
+
+  async pickAndImportPasswordsCsv(parentWindow: BrowserWindow) {
+    const picked = await dialog.showOpenDialog(parentWindow, {
+      properties: ['openFile'],
+      filters: [{ name: 'CSV Passwords', extensions: ['csv'] }]
+    })
+    if (picked.canceled || !picked.filePaths[0]) {
+      return { cancelled: true, imported: 0, skipped: 0, failed: 0 }
+    }
+    return this.importPasswordsCsv(picked.filePaths[0])
+  }
+
+  respondToPasswordSavePrompt(promptId: string, action: 'accept' | 'reject' | 'never'): boolean {
+    return this.passwords.respondToSavePrompt(promptId, action)
+  }
+
+  respondToPasswordAutofill(requestId: string, action: 'select' | 'dismiss', itemId?: string): boolean {
+    return this.passwords.respondToAutofillSuggestion(requestId, action, itemId)
   }
 
   release(guest: Electron.WebContents, owner: string): void {
@@ -703,10 +1097,20 @@ export class BrowserSessionService extends BaseService {
 
   protected async onStop(): Promise<void> {
     this.shutdown.abort()
+    for (const waiter of this.pendingExtensionTabWaiters.values()) {
+      clearTimeout(waiter.timer)
+      waiter.resolve(-1)
+    }
+    this.pendingExtensionTabWaiters.clear()
+    this.shellTabOwners.clear()
     for (const pending of this.pendingDownloadApprovals.values()) {
       pending.cancel.abort()
     }
     this.pendingDownloadApprovals.clear()
+    for (const pending of this.pendingCredentialApprovals.values()) {
+      pending.cancel.abort()
+    }
+    this.pendingCredentialApprovals.clear()
     await Promise.allSettled([...this.faviconTasks, ...(this.dataOperation ? [this.dataOperation] : [])])
     const results = await Promise.allSettled([...this.servers].map((server) => server.close()))
     this.servers.clear()

@@ -30,6 +30,7 @@ export function BrowserPage({ initialUrl }: { initialUrl?: string }) {
         initialUrl?.startsWith('file:') ? WebviewSecurityProfile.AgentHtmlArtifact : WebviewSecurityProfile.AgentBrowser
       }
       startPageContext={`standalone:${getWebviewPartition(WebviewSecurityProfile.AgentBrowser)}`}
+      shellTabId={tab?.id}
       target={{ id: `browser:${tab?.id ?? id}`, label: t('settings.browser.title') }}
       isHostActive={isActive}
       onNavigate={handleUrlChange}

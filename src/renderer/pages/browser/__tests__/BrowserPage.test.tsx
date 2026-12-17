@@ -56,6 +56,7 @@ describe('Browser tab restoration', () => {
     ['/app/browser?url=%20%20', 'https://custom.test/start?q=1#section'],
     ['/app/browser?url=123', 'https://custom.test/start?q=1#section'],
     ['/app/browser?url=about%3Ablank', 'about:blank'],
+    ['/app/browser?url=chrome-extension%3A%2F%2Fext-1%2Foptions.html', 'chrome-extension://ext-1/options.html'],
     ['/app/browser?url=https%3A%2F%2Frestored.test%2Fsaved', 'https://restored.test/saved']
   ])('applies the configured custom start only when %s has no explicit destination', async (href, expected) => {
     mockPreferenceState.set('app.browser.start_page.mode', 'custom')
@@ -67,6 +68,7 @@ describe('Browser tab restoration', () => {
   it('rejects an invalid explicit destination instead of treating it as a start-page request', () => {
     const validate = BrowserRoute.options.validateSearch as (search: Record<string, unknown>) => { url?: string }
     expect(() => validate({ url: 'javascript:alert(1)' })).toThrow('Unsupported browser URL')
+    expect(() => validate({ url: 'chrome-extension://' })).toThrow()
   })
 
   it('preserves the local HTML guest when fragment navigation is synchronized to the route', async () => {

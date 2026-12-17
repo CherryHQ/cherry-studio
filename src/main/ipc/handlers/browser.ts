@@ -72,5 +72,66 @@ export const browserHandlers: IpcHandlersFor<typeof browserRequestSchemas> = {
     cleared: application.get('BrowserSessionService').clearCompletedDownloads()
   }),
   'browser.history.autocomplete': async ({ prefix, limit }) =>
-    application.get('BrowserSessionService').autocompleteHistory(prefix, limit)
+    application.get('BrowserSessionService').autocompleteHistory(prefix, limit),
+  'browser.extensions.list': async ({ webviewId }) =>
+    application.get('BrowserSessionService').listExtensions(webviewId),
+  'browser.extensions.set_clean_mode': async ({ active }) =>
+    application.get('BrowserSessionService').setExtensionCleanMode(active),
+  'browser.extensions.register_shell_tab': async ({ shellTabId, webviewId }, { senderId }) => {
+    application.get('BrowserSessionService').registerExtensionShellTab(shellTabId, webviewId, senderId)
+  },
+  'browser.extensions.install_unpacked': async ({ dirPath }, { senderId }) => {
+    const svc = application.get('BrowserSessionService')
+    if (dirPath) {
+      return { cancelled: false, extension: await svc.installUnpackedExtension(dirPath) }
+    }
+    const window = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
+    if (!window) throw new Error('Installing an extension requires an app window')
+    return svc.pickAndInstallUnpackedExtension(window)
+  },
+  'browser.extensions.install_crx': async ({ crxPath }, { senderId }) => {
+    const svc = application.get('BrowserSessionService')
+    if (crxPath) {
+      return { cancelled: false, extension: await svc.installCrxExtension(crxPath) }
+    }
+    const window = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
+    if (!window) throw new Error('Installing a CRX extension requires an app window')
+    return svc.pickAndInstallCrxExtension(window)
+  },
+  'browser.extensions.set_enabled': async ({ extensionId, enabled }) =>
+    application.get('BrowserSessionService').setExtensionEnabled(extensionId, enabled),
+  'browser.extensions.remove': async ({ extensionId }) =>
+    application.get('BrowserSessionService').removeExtension(extensionId),
+  'browser.extensions.trigger_action': async ({ extensionId, webviewId }) =>
+    application.get('BrowserSessionService').triggerExtensionAction(extensionId, webviewId),
+  'browser.extensions.tab_active': async ({ webviewId, index }) => {
+    application.get('BrowserSessionService').setActiveExtensionTab(webviewId, index)
+  },
+  'browser.passwords.list': async ({ origin }) => application.get('BrowserSessionService').listPasswords(origin),
+  'browser.passwords.save': async (entry) => application.get('BrowserSessionService').savePassword(entry),
+  'browser.passwords.remove': async ({ id }) => ({
+    removed: await application.get('BrowserSessionService').removePassword(id)
+  }),
+  'browser.passwords.reveal': async ({ id }) => application.get('BrowserSessionService').revealPasswordSecret(id),
+  'browser.passwords.approvals.list': async (_input, { senderId }) =>
+    application.get('BrowserSessionService').listPendingCredentialApprovals(senderId),
+  'browser.passwords.approvals.respond': async ({ approvalId, approved }, { senderId }) => ({
+    handled: application.get('BrowserSessionService').respondToCredentialApproval(approvalId, approved, senderId)
+  }),
+  'browser.passwords.generate': async ({ length }) => ({
+    password: application.get('BrowserSessionService').generatePassword(length)
+  }),
+  'browser.passwords.import_csv': async ({ csvPath }, { senderId }) => {
+    const svc = application.get('BrowserSessionService')
+    if (csvPath) return svc.importPasswordsCsv(csvPath)
+    const window = senderId ? application.get('WindowManager').getWindow(senderId) : undefined
+    if (!window) throw new Error('Importing passwords requires an app window')
+    return svc.pickAndImportPasswordsCsv(window)
+  },
+  'browser.passwords.save_prompt.respond': async ({ promptId, action }) => ({
+    handled: application.get('BrowserSessionService').respondToPasswordSavePrompt(promptId, action)
+  }),
+  'browser.passwords.autofill.respond': async ({ requestId, action, itemId }) => ({
+    handled: application.get('BrowserSessionService').respondToPasswordAutofill(requestId, action, itemId)
+  })
 }

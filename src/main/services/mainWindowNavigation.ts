@@ -202,7 +202,9 @@ export function openTabInMainWindow(tab: Tab): void {
       // dropping the event; flush happens when it reports ready.
       pendingTabAttachQueue.push(tab)
     }
-    mainWindowService.showMainWindow()
+    if (tab.metadata?.activate !== false) {
+      mainWindowService.showMainWindow()
+    }
     return
   }
 
