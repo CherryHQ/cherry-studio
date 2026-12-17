@@ -6420,7 +6420,7 @@
   "settings.plugins.showLess": "Mostra meno",
   "settings.plugins.showMore": "Mostra altri {{count}}",
   "settings.plugins.skillsCountBadge": "{{count}} skill",
-  "settings.plugins.skillsSection": "Skill ({{count}})",
+  "settings.plugins.skillsSection": "Competenze ({{count}})",
   "settings.plugins.sourceLocalFolder": "Cartella locale",
   "settings.plugins.sourceLocalFolderPlaceholder": "Seleziona o inserisci una directory locale del plugin",
   "settings.plugins.sourceUrl": "URL",
