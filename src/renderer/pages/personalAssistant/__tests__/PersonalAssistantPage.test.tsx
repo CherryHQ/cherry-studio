@@ -11,15 +11,17 @@ import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import type { WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import type { PersonalAssistantComposerProps } from '../PersonalAssistantComposer'
 import PersonalAssistantPage from '../PersonalAssistantPage'
 
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
+const { openFilePreview } = vi.hoisted(() => ({ openFilePreview: vi.fn() }))
 vi.mock('@renderer/components/FilePreview', () => ({
-  useOpenFilePreviewTab: () => vi.fn()
+  useOpenFilePreviewTab: () => openFilePreview
 }))
 // The separate editor suite covers IME, uploads and keyboard submission.
 vi.mock('../PersonalAssistantComposer', () => ({
@@ -58,12 +60,24 @@ const makeWork = (workRef: string, revision: number): WorkCardData => ({
   createdAt: 500,
   artifacts: []
 })
-async function openPage(url = '/app/personal-assistant', failAgentOnce = false) {
+async function openPage({
+  url = '/app/personal-assistant',
+  failAgentOnce = false,
+  attachments = [],
+  work = [makeWork('first', 1), makeWork('second', 2)],
+  approval
+}: {
+  url?: string
+  failAgentOnce?: boolean
+  attachments?: WorkArtifact[]
+  work?: WorkCardData[]
+  approval?: PersonalAssistantApprovalPreview | Promise<PersonalAssistantApprovalPreview>
+} = {}) {
   MockDataApiUtils.resetMocks()
   MockDataApiUtils.setCustomResponse('/pa/scopes/ensure', 'POST', { agentId: 'pa', mainSessionId: 'root' })
   const conversation = {
-    entries: [{ id: 'msg', kind: 'input', text: 'Make the reports', attachments: [], createdAt: 300 }],
-    work: [makeWork('first', 1), makeWork('second', 2)]
+    entries: [{ id: 'msg', kind: 'input', text: 'Make the reports', attachments, createdAt: 300 }],
+    work
   }
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
@@ -111,9 +125,13 @@ async function openPage(url = '/app/personal-assistant', failAgentOnce = false) 
     if (!(path in reads)) throw Error('Unexpected request to ' + path)
     return reads[path] as never
   })
-  const send = vi
-    .spyOn(ipcApi, 'request')
-    .mockImplementation(async (route) => (route === 'ai.personal_assistant.approvals.list' ? [] : { mode: 'accepted' }))
+  const send = vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
+    if (route === 'ai.personal_assistant.approvals.list') {
+      return approval ? [{ approvalId: 'preview', preview: await approval }] : []
+    }
+    if (route === 'file.get_physical_path') return '/tmp/selected.pdf'
+    return { mode: 'accepted' }
+  })
   const root = createRootRoute()
   const route = createRoute({
     getParentRoute: () => root,
@@ -175,7 +193,7 @@ it('does not silently retarget a selected version after another window publishes
   expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.submit', expect.anything())
 })
 it('opens a read-only deep link with no extra composer or access to a worker session', async () => {
-  await openPage('/app/personal-assistant?workRef=second')
+  await openPage({ url: '/app/personal-assistant?workRef=second' })
   const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
   expect(within(dialog).getByText('Version 2')).toBeInTheDocument()
   expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument()
@@ -183,7 +201,7 @@ it('opens a read-only deep link with no extra composer or access to a worker ses
 })
 it('retries the agent lookup when configuration failed to load', async () => {
   const user = userEvent.setup()
-  await openPage('/app/personal-assistant', true)
+  await openPage({ failAgentOnce: true })
   const alert = await screen.findByRole('alert')
   await user.click(within(alert).getByRole('button', { name: en['common.retry'] }))
   expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
@@ -240,4 +258,108 @@ it('links an ordinary conversation only after the user selects it', async () => 
       expect.objectContaining({ body: { linked: true } })
     )
   )
+})
+
+it('matches duplicate attachment positions to the files a user can preview', async () => {
+  const user = userEvent.setup()
+  const approval = Promise.withResolvers<PersonalAssistantApprovalPreview>()
+  const { send } = await openPage({
+    attachments: [
+      { fileEntryId: 'a', name: 'Report.pdf', mediaType: 'application/pdf', position: 2 },
+      { fileEntryId: 'b', name: 'Report.pdf', mediaType: 'application/pdf', position: 4 }
+    ],
+    approval: approval.promise
+  })
+  const log = await screen.findByRole('log')
+  const secondFile = within(log).getByRole('button', { name: '#2 Report.pdf' })
+  expect(within(secondFile).getByText('Report.pdf', { exact: true })).toBeInTheDocument()
+  await user.click(secondFile)
+  expect(send).toHaveBeenCalledWith('file.get_physical_path', { id: 'a' })
+  await waitFor(() => expect(openFilePreview).toHaveBeenCalledWith('/tmp/selected.pdf', 'Report.pdf'))
+  expect(within(log).getByRole('button', { name: '#4 Report.pdf' })).toBeVisible()
+  await act(async () => {
+    approval.resolve({
+      kind: 'dispatch-work',
+      effect: 'create',
+      scope: 'private',
+      workTitle: 'Figures',
+      agentName: 'Reports',
+      excerpts: [],
+      attachments: [
+        { name: 'Report.pdf', position: 2 },
+        { name: 'Report.pdf', position: 4 }
+      ]
+    })
+  })
+  const region = await screen.findByRole('region', { name: 'Approval required' })
+  const files = within(region).getByRole('list', { name: 'Attachments' })
+  expect(
+    within(files)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent?.trim())
+  ).toEqual(['#2 Report.pdf', '#4 Report.pdf'])
+  expect(within(files).getAllByText('Report.pdf', { exact: true })).toHaveLength(2)
+})
+
+it.each([undefined, 'Quarterly updates'])(
+  'uses the same conversation marker on the approval and the conversation picker (%s)',
+  async (conversationName) => {
+    const user = userEvent.setup()
+    const { reads } = await openPage({
+      approval: {
+        kind: 'dispatch-work',
+        effect: 'linked-conversation',
+        scope: 'linked',
+        workTitle: 'Figures',
+        agentName: 'Reports',
+        agentLabel: 'abc123ef',
+        conversationName,
+        conversationLabel: 'ser-chat',
+        excerpts: [],
+        attachments: []
+      }
+    })
+    const sessions = reads['/agent-sessions'] as { items: { id: string; name: string }[] }
+    if (conversationName) sessions.items.forEach((item) => (item.name = conversationName))
+    reads['/pa/links'] = [{ id: 'user-chat', name: conversationName ?? '' }]
+    const region = await screen.findByRole('region', { name: 'Approval required' })
+    expect(within(region).getByText(/Reports #abc123ef/)).toBeVisible()
+    expect(within(region).getByText(conversationName ?? 'Untitled conversation')).toBeVisible()
+    expect(within(region).getByText('#ser-chat')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Manage linked conversations' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Linked conversations' })
+    expect(await within(dialog).findByText('#ser-chat')).toBeVisible()
+    expect(within(dialog).getByText('#ond-chat')).toBeVisible()
+    await user.type(within(dialog).getByRole('textbox', { name: 'Search conversations' }), '#ser-chat')
+    expect(within(dialog).queryByText('#ond-chat')).not.toBeInTheDocument()
+    await user.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+    expect(dataApiService.put).toHaveBeenCalledWith(
+      '/pa/links/user-chat',
+      expect.objectContaining({ body: { linked: false } })
+    )
+  }
+)
+
+it('opens the exact work named in a revision approval for two same-name, same-version tasks', async () => {
+  const user = userEvent.setup()
+  const { send } = await openPage({
+    work: [makeWork('work-first-accepted', 2), { ...makeWork('work-second-abc123ef', 2), owner: 'Research' }],
+    approval: {
+      kind: 'dispatch-work',
+      effect: 'revise',
+      scope: 'private',
+      workTitle: 'Weekly report',
+      agentName: 'Reports',
+      revision: 2,
+      workRef: 'work-second-abc123ef',
+      excerpts: [],
+      attachments: []
+    }
+  })
+  const region = await screen.findByRole('region', { name: 'Approval required' })
+  await user.click(within(region).getByRole('button', { name: 'Work details #abc123ef' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Weekly report' })
+  expect(within(dialog).getByText('Research')).toBeVisible()
+  expect(within(dialog).getByText('#abc123ef')).toBeVisible()
+  expect(send).not.toHaveBeenCalledWith('ai.personal_assistant.approvals.respond', expect.anything())
 })

@@ -66,7 +66,7 @@ function Timeline({
 }: {
   conversation: AssistantConversation
   onContinue: (work: WorkCardData) => void
-  onPreview: (work: WorkCardData) => void
+  onPreview: (workRef: string) => void
 }) {
   const { t } = useTranslation()
   const viewport = useRef<HTMLDivElement>(null)
@@ -132,9 +132,9 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
     setSelected(item)
     setMessage(undefined)
   }
-  const preview = (item?: WorkCardData) => {
+  const preview = (ref?: string) => {
     setWorkOpen(false)
-    void navigate({ to: '/app/personal-assistant', search: item ? { workRef: item.workRef } : {}, replace: true })
+    void navigate({ to: '/app/personal-assistant', search: ref ? { workRef: ref } : {}, replace: true })
   }
   const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts) => {
     if (stale || !agent?.model) return false
@@ -216,7 +216,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
                     variant="ghost"
                     key={work.workRef}
                     className="flex h-auto w-full items-start justify-start gap-3 py-2"
-                    onClick={() => preview(work)}>
+                    onClick={() => preview(work.workRef)}>
                     <span className="min-w-0 flex-1 truncate text-left">{work.title}</span>
                     <span className="text-xs text-muted-foreground">{t(workStatusKeys[work.status])}</span>
                   </Button>
@@ -236,7 +236,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
         <Timeline conversation={data} onContinue={select} onPreview={preview} />
       )}
       <div className="mx-auto w-full max-w-[52rem] shrink-0 px-3 pb-4">
-        <PersonalAssistantApprovals />
+        <PersonalAssistantApprovals onPreviewWork={preview} />
         {!agent.model ? (
           <p className="mb-2 text-center text-sm text-muted-foreground" role="status">
             {t('personal_assistant.model_required')}

@@ -27,7 +27,12 @@ const workScopeKeys = {
   workspace: 'personal_assistant.approval.work_scope.workspace'
 } as const
 
-function Preview({ preview }: { preview: PersonalAssistantApprovalPreview }) {
+type PreviewProps = {
+  preview: PersonalAssistantApprovalPreview
+  onPreviewWork: (workRef: string) => void
+}
+
+function Preview({ preview, onPreviewWork }: PreviewProps) {
   const { t } = useTranslation()
   if (preview.kind === 'preview-unavailable') return <p>{t('personal_assistant.approval.preview_unavailable')}</p>
   if (preview.kind === 'shell')
@@ -43,17 +48,31 @@ function Preview({ preview }: { preview: PersonalAssistantApprovalPreview }) {
         <PermissionRiskSummary effects={preview.risks} />
       </>
     )
+  const { workRef } = preview
   return (
     <>
       <p className="break-words">
         {t(effectKeys[preview.effect], {
           name: preview.workTitle,
-          agent: preview.agentName,
+          agent: preview.agentLabel ? `${preview.agentName} #${preview.agentLabel}` : preview.agentName,
           revision: preview.revision
         })}
       </p>
       <p className="text-xs text-muted-foreground">{t(workScopeKeys[preview.scope])}</p>
-      {preview.conversationName ? <p className="break-all">{preview.conversationName}</p> : null}
+      {preview.conversationName || preview.conversationLabel ? (
+        <p className="flex flex-wrap items-baseline gap-x-2 break-all">
+          <span>{preview.conversationName || t('personal_assistant.link.untitled')}</span>
+          {preview.conversationLabel ? (
+            <span className="font-mono text-xs text-muted-foreground">#{preview.conversationLabel}</span>
+          ) : null}
+        </p>
+      ) : null}
+      {workRef ? (
+        <Button variant="link" size="sm" className="px-0" onClick={() => onPreviewWork(workRef)}>
+          {t('personal_assistant.work.details')}
+          <span className="font-mono text-muted-foreground">#{workRef.slice(-8)}</span>
+        </Button>
+      ) : null}
       {preview.workingDirectory ? <p className="font-mono text-xs break-all">{preview.workingDirectory}</p> : null}
       {preview.excerpts.length ? (
         <div className="border-l-2 pl-3">
@@ -66,9 +85,10 @@ function Preview({ preview }: { preview: PersonalAssistantApprovalPreview }) {
       ) : null}
       {preview.attachments.length ? (
         <ul aria-label={t('personal_assistant.attachments')} className="list-inside list-disc">
-          {preview.attachments.map((name, index) => (
+          {preview.attachments.map(({ name, position }, index) => (
             <li className="break-all" key={index}>
-              {name}
+              {position ? <span className="font-mono text-xs text-muted-foreground">#{position} </span> : null}
+              <span>{name}</span>
             </li>
           ))}
         </ul>
@@ -77,7 +97,7 @@ function Preview({ preview }: { preview: PersonalAssistantApprovalPreview }) {
   )
 }
 
-export function PersonalAssistantApprovals() {
+export function PersonalAssistantApprovals({ onPreviewWork }: Pick<PreviewProps, 'onPreviewWork'>) {
   const { t } = useTranslation()
   const [pending, setPending] = useState<string>()
   const { data, error, mutate } = useSWR(
@@ -122,7 +142,7 @@ export function PersonalAssistantApprovals() {
             {t('personal_assistant.approval.title')}
           </h3>
           <div className="max-h-40 space-y-1.5 overflow-auto p-0.5">
-            <Preview preview={preview} />
+            <Preview preview={preview} onPreviewWork={onPreviewWork} />
           </div>
           <div className="mt-3 flex justify-end gap-2">
             <Button variant="outline" disabled={!!pending} onClick={() => void respond(approvalId, false)}>

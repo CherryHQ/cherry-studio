@@ -669,6 +669,14 @@ describe('coordinator attachment delivery', () => {
       source_excerpts: ['Write the report'],
       attachments: ['f2']
     }
+    publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
+    const display = (label: string) => dispatch.describeApproval!(turn, { ...args, attachments: [label] }).preview
+    expect(display('f1')).toMatchObject({ attachments: [{ name: 'weekly.csv', position: 1 }] })
+    expect(display('f2')).toMatchObject({ attachments: [{ name: 'weekly.csv', position: 2 }] })
+    expect(publications.conversation().entries[0].attachments).toMatchObject([
+      { position: 1, fileEntryId: firstId },
+      { position: 2, fileEntryId: secondId }
+    ])
     const accepted = await dispatch.execute(turn, args, signal)
     expect(accepted.isError).toBeFalsy()
     expect(await dispatch.execute(turn, args, signal)).toEqual(accepted)

@@ -40,9 +40,16 @@ export function LinkedConversations({ onClose }: { onClose: () => void }) {
       .join(' · ')
     rows.set(session.id, { id: session.id, name: session.name, linked: rows.get(session.id)?.linked ?? false, details })
   }
-  const visible = [...rows.values()].filter((row) =>
-    [row.name, row.details].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
-  )
+  const titleCounts = new Map<string, number>()
+  for (const { name } of rows.values()) titleCounts.set(name, (titleCounts.get(name) ?? 0) + 1)
+  const visible = [...rows.values()]
+    .map((row) => ({
+      ...row,
+      label: row.linked || !row.name || (titleCounts.get(row.name) ?? 0) > 1 ? `#${row.id.slice(-8)}` : undefined
+    }))
+    .filter((row) =>
+      [row.name, row.details, row.label].join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())
+    )
   const change = async (sessionId: string, linked: boolean) => {
     try {
       await trigger({ params: { sessionId }, body: { linked } })
@@ -92,7 +99,12 @@ export function LinkedConversations({ onClose }: { onClose: () => void }) {
                 {visible.map((row) => (
                   <li key={row.id} className="flex items-center justify-between gap-3 py-2">
                     <div className="min-w-0">
-                      <p className="truncate text-sm">{row.name || t('personal_assistant.link.untitled')}</p>
+                      <p className="flex items-baseline gap-2 text-sm">
+                        <span className="truncate">{row.name || t('personal_assistant.link.untitled')}</span>
+                        {row.label ? (
+                          <span className="shrink-0 font-mono text-xs text-muted-foreground">{row.label}</span>
+                        ) : null}
+                      </p>
                       {row.details ? (
                         <p className="mt-0.5 truncate text-xs text-muted-foreground" title={row.details}>
                           {row.details}

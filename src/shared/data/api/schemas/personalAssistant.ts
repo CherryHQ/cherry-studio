@@ -6,7 +6,7 @@ export type PersonalAssistantBinding = {
 }
 
 export type WorkSelection = { workRef: string; expectedRevision: number }
-export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string }
+export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
 export type WorkCardData = {
   workRef: string
   revision: number

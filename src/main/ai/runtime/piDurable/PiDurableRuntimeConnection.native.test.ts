@@ -778,17 +778,10 @@ describe('desktop Pi Durable connection', () => {
           })
           .run()
         const user = message('Write an independent figures report')
+        const args = { message: 'Check the figures', title: 'Figures report', item: 1 }
         setScript([
-          assistantReply(
-            [
-              toolCallPart('dispatch-real-work', dispatch, {
-                message: 'Check the figures',
-                title: 'Figures report',
-                item: 1
-              })
-            ],
-            'toolUse'
-          ),
+          assistantReply([toolCallPart('dispatch-real-work', dispatch, args)], 'toolUse'),
+          ...(!revoked ? [assistantReply([toolCallPart('replay-real-work', dispatch, args)], 'toolUse')] : []),
           assistantReply('I assigned the figures report.')
         ])
         const existing = application.get('WindowManager')
@@ -837,6 +830,14 @@ describe('desktop Pi Durable connection', () => {
             await expect(respond(true)).resolves.toEqual({ ok: true })
           }
         }
+        if (!revoked && permissionMode === 'default') {
+          await expect
+            .poll(
+              async () => ((await list()) as unknown[]).length > 0 || !!findToolOutput('replay-real-work'),
+              APPROVAL_WAIT
+            )
+            .toBe(true)
+        }
         await expect(list()).resolves.toEqual([])
         if (revoked) {
           expect((await settled).threw).toBeUndefined()
@@ -853,6 +854,9 @@ describe('desktop Pi Durable connection', () => {
           throw new Error('The Pi tool did not accept the work')
         const output = toolResult.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
         expect(JSON.parse(output)).toEqual({ accepted: true, work: expect.stringMatching(/^w[\w-]+$/) })
+        const replayed = findToolOutput('replay-real-work')
+        expect(replayed).toMatchObject({ isError: false })
+        expect(messageText(replayed!)).toBe(output)
         const work = dbh.db.select().from(assistantWorkTable).all()
         expect(work).toMatchObject([
           { ownerSessionId: input.sessionId, sourceId: user.id, agentId: worker, revision: 1 }

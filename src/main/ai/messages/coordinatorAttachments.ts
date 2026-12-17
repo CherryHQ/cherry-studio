@@ -208,9 +208,13 @@ export function describeSelectedMaterials(origin: TrustedTurn, input: MaterialSe
   const db = application.get('DbService').getDb()
   const body = readMaterialSourcePartsTx(db, { sessionId: origin.sessionId, sourceRef: origin.sourceRef })
   const { excerpts, selected } = selectMaterials(body, input)
+  const multiple = body.filter((part) => part.type === 'file').length > 1
   return {
     excerpts: excerpts.map((text) => text.trim()),
-    attachments: selected.map(({ filePart }) => filePart.filename ?? ''),
+    attachments: selected.map(({ id, filePart }) => ({
+      name: filePart.filename ?? 'file',
+      ...(multiple && { position: Number(id.slice(1)) })
+    })),
     materialIdentity: selected.map(({ filePart }) => [
       filePart.filename,
       readCherryMeta(filePart)?.fileEntryId ?? workspacePartPath(filePart)

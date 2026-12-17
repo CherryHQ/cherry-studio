@@ -316,9 +316,16 @@ requires approval.
 The existing Pi policy decides whether a call needs a decision. Under
 the default policy, `dispatch_work` waits for a reviewed delegation.
 Main shows the authorized destination, selected material and work
-revision. It checks the native call, current input, policy and recipient
-again when a decision arrives. A changed directory or replaced grant
+revision. Linked conversations have a matching short label in the picker
+and preview. File numbers refer to the original input, even when only
+one of several files is selected. Main checks the native call, current
+input, policy and recipient again when a decision arrives. A changed directory or replaced grant
 invalidates the old preview. Unsupported requests permit denial only.
+
+An exact replay of previously accepted work reads its receipt without
+asking again. Main checks the original sender, input, item, argument
+fingerprint and current grant before returning it. A changed request
+cannot reuse the receipt.
 
 The local publication tool `send_to_user` cannot address an external
 recipient. It does not satisfy a separate tool's approval requirement.

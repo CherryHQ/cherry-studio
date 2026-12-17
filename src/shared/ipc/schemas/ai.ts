@@ -265,12 +265,15 @@ const personalAssistantApprovalPreviewSchema = z.discriminatedUnion('kind', [
     effect: z.enum(['create', 'linked-conversation', 'revise']),
     scope: z.enum(['private', 'workspace', 'linked']),
     agentName: z.string(),
+    agentLabel: z.string().optional(),
     workTitle: z.string(),
+    workRef: z.string().optional(),
     revision: z.int().positive().optional(),
     conversationName: z.string().optional(),
+    conversationLabel: z.string().optional(),
     workingDirectory: z.string().optional(),
     excerpts: z.array(z.string()),
-    attachments: z.array(z.string())
+    attachments: z.array(z.strictObject({ name: z.string(), position: z.int().positive().optional() }))
   }),
   z.strictObject({ kind: z.literal('preview-unavailable') })
 ])

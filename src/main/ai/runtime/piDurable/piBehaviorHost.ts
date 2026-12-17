@@ -258,10 +258,10 @@ export function createPiInteractionPorts(
       const work = name === coordinatorToolRuntimeName('dispatch_work') && options.workApprovals?.get(call.key)
       const preview =
         call.thread === root
-          ? work
-            ? work.view.preview
-            : coordinatorApprovalPreview(name, args, approval)
+          ? (work && work.view.preview) || coordinatorApprovalPreview(name, args, approval)
           : ({ kind: 'preview-unavailable' } as const)
+      // Only a verified, already accepted request can return a receipt without a second prompt.
+      if (preview.kind === 'work-receipt') return work && work.canApprove() ? { approved: true } : undefined
       const policy = durableToolPolicySnapshot(approval, name)
       coordinator = {
         contextId,

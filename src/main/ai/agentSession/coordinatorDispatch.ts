@@ -87,10 +87,54 @@ function directoryIdentity(path: string) {
   return [canonical, String(info.dev), String(info.ino)]
 }
 
+function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
+  const item = input.item ?? 1
+  const title = (input.title ?? input.message.slice(0, 140)).trim()
+  const message = input.message.trim()
+  if (
+    !message ||
+    !title ||
+    title.length > 140 ||
+    !Number.isSafeInteger(item) ||
+    item < 1 ||
+    item > 64 ||
+    (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
+    (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
+  )
+    conflict()
+  const fingerprint = digest([
+    message,
+    title,
+    input.target_agent_id,
+    input.target_session_id,
+    input.workspace_id,
+    input.environment,
+    input.workRef,
+    input.expectedRevision,
+    input.attachments ?? [],
+    input.source_excerpts ?? []
+  ])
+  function existing(tx: DbOrTx) {
+    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
+    if (!row) return undefined
+    if (row.fingerprint !== fingerprint) conflict()
+    works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
+    return row
+  }
+  return { item, title, message, fingerprint, existing }
+}
+
 /** Read the exact recipient and selected material using the original native input's authority. */
 export function describeDispatchWork(origin: TrustedTurn, input: WorkInput) {
   assertAvailable(origin)
   const tx = application.get('DbService').getDb()
+  const accepted = dispatchIntent(origin, input).existing(tx)
+  if (accepted) {
+    return {
+      preview: { kind: 'work-receipt' as const },
+      identity: digest(['work-receipt', origin.turnRef, accepted.deliveryId, accepted.fingerprint])
+    }
+  }
   assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
   const prior = input.workRef ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision) : undefined
   const sessionId = prior?.sessionId ?? input.target_session_id
@@ -144,9 +188,13 @@ export function describeDispatchWork(origin: TrustedTurn, input: WorkInput) {
           ? 'workspace'
           : 'private',
     agentName: agent?.name ?? 'Cherry Assistant',
+    ...(input.target_agent_id && { agentLabel: input.target_agent_id.slice(-8) }),
     workTitle: prior?.title ?? (input.title ?? input.message.slice(0, 140)).trim(),
-    ...(prior && { revision: prior.revision }),
-    ...(target?.purpose === 'ordinary' && { conversationName: target.name }),
+    ...(prior && { revision: prior.revision, workRef: prior.workRef }),
+    ...(target?.purpose === 'ordinary' && {
+      conversationName: target.name,
+      conversationLabel: target.sessionId.slice(-8)
+    }),
     ...(session && (session.workspace.type !== 'system' || session.environment)
       ? { workingDirectory: getSessionWorkingDirectory(session) }
       : environment || workspace
@@ -183,40 +231,8 @@ export async function dispatchWork(
 ): Promise<WorkReceipt> {
   assertAvailable(origin)
   signal?.throwIfAborted()
-  const item = input.item ?? 1
-  const title = (input.title ?? input.message.slice(0, 140)).trim()
-  const message = input.message.trim()
-  if (
-    !message ||
-    !title ||
-    title.length > 140 ||
-    !Number.isSafeInteger(item) ||
-    item < 1 ||
-    item > 64 ||
-    (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
-    (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
-  )
-    conflict()
-  const fingerprint = digest([
-    message,
-    title,
-    input.target_agent_id,
-    input.target_session_id,
-    input.workspace_id,
-    input.environment,
-    input.workRef,
-    input.expectedRevision,
-    input.attachments ?? [],
-    input.source_excerpts ?? []
-  ])
+  const { item, title, message, fingerprint, existing } = dispatchIntent(origin, input)
   const db = application.get('DbService')
-  function existing(tx: DbOrTx) {
-    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
-    if (!row) return undefined
-    if (row.fingerprint !== fingerprint) conflict()
-    works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
-    return row
-  }
   const accepted = existing(db.getDb())
   if (accepted) return receipt(accepted)
   const priorWork = input.workRef

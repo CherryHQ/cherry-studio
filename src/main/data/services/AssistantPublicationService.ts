@@ -274,7 +274,7 @@ class AssistantPublicationService {
     for (const { row, replyId, status, data } of rows) {
       if (row.kind === 'correction') continue
       const { id, kind, text, createdAt, workRef, revision, sourceId } = row
-      const attachments = row.files.flatMap((id) => {
+      const attachments = row.files.flatMap((id, index) => {
         if (kind === 'input' && !hasMaterialFileRefTx(tx, sourceId, id)) return []
         if (
           kind !== 'input' &&
@@ -284,7 +284,9 @@ class AssistantPublicationService {
           )
         )
           return []
-        return fileTx(tx, id) ?? []
+        const file = fileTx(tx, id)
+        if (!file) return []
+        return kind === 'input' && row.files.length > 1 ? { ...file, position: index + 1 } : file
       })
       const entry: AssistantEntry = {
         id,

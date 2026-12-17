@@ -21,7 +21,13 @@ import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
-import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
+import {
+  cancelWork,
+  describeDispatchWork,
+  dispatchWork,
+  listWorkTargets,
+  type WorkReceipt
+} from '../coordinatorDispatch'
 import { readCoordinatorFacts } from '../paAccess'
 import { recoverSessionDeliveries } from '../recoverSessionDeliveries'
 
@@ -287,6 +293,20 @@ describe('coordinator work dispatch', () => {
     expect(messages.getSessionMessage(sessionId, deliveryId).delivery?.status).toBe('consumed')
     expect(host.kick).toHaveBeenCalledOnce()
   })
+  it('distinguishes two linked destinations with the same name and agent before approval', () => {
+    const origin = host.next('linked', 'Check this.')
+    const targets = Array.from({ length: 2 }, () =>
+      sessions.create({ agentId: 'assistant', name: 'Review', workspace: { type: 'system' } })
+    )
+    for (const target of targets) pa.setLinkedSession(target.id, true)
+    const views = targets.map(
+      ({ id }) => describeDispatchWork(origin, { target_session_id: id, message: 'Check this.' }).preview
+    )
+    expect(views).toMatchObject(
+      targets.map(({ id }) => ({ conversationName: 'Review', conversationLabel: id.slice(-8) }))
+    )
+    expect(views[0]).not.toEqual(views[1])
+  })
   it('replays an acknowledged tool revision once even after its short reference was superseded', async () => {
     const first = await dispatchWork(host.next('first'), { message: 'Write report' })
     finish(first)
@@ -294,8 +314,12 @@ describe('coordinator work dispatch', () => {
     const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
     const signal = new AbortController().signal
     const args = { title: 'Weekly', message: 'Translate', work: listWorkTargets(origin).visible.work[0].ref, item: 1 }
+    expect(tool.describeApproval!(origin, args).preview).toMatchObject({ workRef: first.workRef, revision: 1 })
     const original = await tool.execute(origin, args, signal)
-    expect(await tool.execute(origin, args, signal)).toEqual(original)
+    const replay = tool.describeApproval!(origin, args)
+    expect(replay.preview.kind).toBe('work-receipt')
+    expect(await tool.execute(origin, args, signal, replay.identity)).toEqual(original)
+    expect(() => tool.describeApproval!(origin, { ...args, message: 'Send' })).toThrow()
     expect(await tool.execute(origin, { ...args, message: 'Send' }, signal)).toMatchObject({ isError: true })
     expect(rows().map((r) => r.revision)).toEqual([1, 2])
   })

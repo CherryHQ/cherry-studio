@@ -474,11 +474,22 @@ async function assign(page: Page, model: PersonalAssistantModel, prompt: string,
     expect(toolText(next, denied)).toMatch(/denied|declined|rejected/i)
   }
   const id = model.call(next, 'dispatch selected work', paTools.dispatch, args)
-  if (file) await expect(approval.getByRole('list', { name: 'Attachments' })).toHaveText(file, { timeout })
+  if (file) {
+    const files = approval.getByRole('list', { name: 'Attachments' })
+    await expect(files.getByRole('listitem')).toHaveCount(1, { timeout })
+    await expect(files.getByText(file, { exact: true })).toBeVisible()
+    if (options.materials.length > 1) await expect(files).toContainText('#1')
+  }
   await approval.getByRole('button', { name: 'Approve', exact: true }).click({ timeout })
   const accepted = await model.follow('approved dispatch result', id)
-  toolJson(accepted, id, acceptedShape)
-  model.answer(accepted, 'settle coordinator assignment', privateText)
+  const receipt = toolJson(accepted, id, acceptedShape)
+  if (revise) {
+    const replay = await callTool(model, accepted, 'retrieve previously accepted revision', paTools.dispatch, args)
+    expect(toolJson(replay.request, replay.call, acceptedShape)).toEqual(receipt)
+    model.answer(replay.request, 'settle coordinator revision', privateText)
+  } else {
+    model.answer(accepted, 'settle coordinator assignment', privateText)
+  }
   return workerRequest(model, prompt)
 }
 

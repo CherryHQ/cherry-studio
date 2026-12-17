@@ -60,9 +60,10 @@ export function AttachmentButtons({
   return (
     <ul className="flex flex-wrap gap-2" aria-label={t('personal_assistant.attachments')}>
       {files.map((file) => (
-        <li key={file.fileEntryId} className="min-w-0 max-w-full">
+        <li key={file.position ?? file.fileEntryId} className="min-w-0 max-w-full">
           <Button variant="outline" size="sm" className="max-w-full font-normal" onClick={() => void open(file)}>
             <FileText aria-hidden />
+            {file.position ? <span className="font-mono text-muted-foreground">#{file.position}</span> : null}
             <span className="truncate">{file.name}</span>
           </Button>
         </li>
@@ -71,7 +72,7 @@ export function AttachmentButtons({
   )
 }
 
-type WorkActions = { onContinue: (work: WorkCardData) => void; onPreview: (work: WorkCardData) => void }
+type WorkActions = { onContinue: (work: WorkCardData) => void; onPreview: (workRef: string) => void }
 function Status({ work }: { work: WorkCardData }) {
   const { t } = useTranslation()
   const Icon = statusIcons[work.status]
@@ -133,7 +134,7 @@ export function WorkCard({ work, onContinue, onPreview }: { work: WorkCardData }
       <Button
         className="h-auto min-w-0 justify-between gap-3 px-0 py-0 text-left whitespace-normal"
         variant="ghost"
-        onClick={() => onPreview(work)}>
+        onClick={() => onPreview(work.workRef)}>
         <span className="break-words [overflow-wrap:anywhere]">{title}</span>
         <ArrowUpRight className="text-muted-foreground" aria-hidden />
       </Button>
@@ -157,8 +158,9 @@ export function WorkDetails({
       <DialogContent className="max-h-[80vh] overflow-auto">
         <DialogHeader>
           <DialogTitle className="break-words">{work?.title || t('personal_assistant.work.details')}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="flex flex-wrap items-baseline gap-x-2">
             {work ? t('personal_assistant.work.details') : t('personal_assistant.work.unavailable')}
+            {work ? <span className="font-mono text-xs">#{work.workRef.slice(-8)}</span> : null}
           </DialogDescription>
         </DialogHeader>
         {work ? (
