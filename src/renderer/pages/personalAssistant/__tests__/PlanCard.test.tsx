@@ -64,7 +64,7 @@ const saved: PlanCardData = {
   actions: ['edit', 'pause', 'run', 'remove']
 }
 
-function setup(initial: PlanCardData[] = [saved], workspaceId = saved.workspaceId) {
+function setup(initial: PlanCardData[] = [saved], workspaceId: string | null | undefined = saved.workspaceId) {
   const current = { plans: initial }
   dataRequest.mockImplementation(async (req) =>
     req.method === 'GET' && req.path === '/pa/schedules' ? dataReply(req.id, current.plans) : missingFixture(req)
@@ -80,7 +80,7 @@ function setup(initial: PlanCardData[] = [saved], workspaceId = saved.workspaceI
     const [open, setOpen] = useState(false)
     return (
       <PlanCardsDialog
-        workspaceId={workspaceId}
+        workspaceId={workspaceId ?? undefined}
         open={open}
         onOpenChange={setOpen}
         trigger={<button type="button">Plans</button>}
@@ -139,6 +139,30 @@ it('reads scoped plans on request and displays only the projected target, source
   expect(within(card).queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument()
   expect(within(card).queryByRole('button', { name: 'Run now' })).not.toBeInTheDocument()
   expect(within(card).getByRole('definition', { name: 'Next Run' })).toHaveTextContent('None')
+})
+
+it('identifies same-instruction plans by the owning project and updates only the selected plan', async () => {
+  const first = { ...saved, projectName: 'Alpha' }
+  const second = { ...saved, id: 'another-plan', workspaceId: 'another-project', projectName: 'Bravo' }
+  const pa = setup([first, second], null)
+  pa.whenChanged(async () => {
+    const paused = { ...first, state: 'paused' as const, actions: ['resume' as const] }
+    pa.current.plans = [paused, second]
+    return commandReply(paused)
+  })
+  const panel = await pa.open()
+  const cards = await within(panel).findAllByRole('article')
+  const alpha = cards.find((card) => within(card).queryByText('Alpha'))
+  const bravo = cards.find((card) => within(card).queryByText('Bravo'))
+  expect(alpha).toBeDefined()
+  expect(bravo).toBeDefined()
+  await pa.user.click(within(alpha!).getByRole('button', { name: 'Pause' }))
+  expect(commandRequest).toHaveBeenCalledWith(
+    'ai.pa.schedule.change',
+    expect.objectContaining({ id: first.id, action: 'pause' })
+  )
+  expect(await within(alpha!).findByText('Paused')).toBeVisible()
+  expect(within(bravo!).getByText('Active')).toBeVisible()
 })
 
 it('rechecks a linked target when reopening plans immediately after unlinking', async () => {

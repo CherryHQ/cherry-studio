@@ -287,6 +287,12 @@ export function PlanCard({ plan, reference, onRefresh, pendingRuns }: PlanCardPr
         className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm [&_dd]:break-words [&_dt]:break-words [&_dt]:text-muted-foreground">
         <dt>{t('personal_assistant.plan.owner.label')}</dt>
         <dd>{t(owners[plan.owner])}</dd>
+        {plan.projectName ? (
+          <>
+            <dt>{t('personal_assistant.project.scope')}</dt>
+            <dd dir="auto">{plan.projectName}</dd>
+          </>
+        ) : null}
         {plan.target ? (
           <>
             <dt>{t('personal_assistant.plan.target')}</dt>

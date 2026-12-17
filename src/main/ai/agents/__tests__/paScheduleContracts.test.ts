@@ -332,6 +332,79 @@ describe('PA schedule contracts', () => {
     })
   })
 
+  it.each(['card', 'writer'] as const)('retains the remaining cron budget across a timing edit via %s', async (via) => {
+    const start = Date.UTC(2026, 11, 18, 0, 0)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      const host = seedCoordinatorTurn(fixture.db)
+      const limited = { ...input, trigger: { kind: 'cron', expr: '0 9 * * *', limit: 2 } } as const
+      const { id } = savePaPlan(host.next('limited', instruction), limited)
+      const edit = async (expectedRevision: number, timezone: string) => {
+        if (via === 'writer')
+          return savePaPlan(host.next('edit-' + expectedRevision, instruction), {
+            ...limited,
+            id,
+            expectedRevision,
+            timezone
+          })
+        return invokeChange({ id, expectedRevision, action: 'edit', patch: { timezone } }, { senderId: 'live-pa' })
+      }
+      const fire = () => {
+        const due = jobScheduleService.getById(id)!
+        expect(due.nextRun).toBeTruthy()
+        clock.mockReturnValue(Date.parse(due.nextRun!) + 1)
+        expect(registerDuePaRun(due, Date.now())).toBeTruthy()
+      }
+      fire()
+      const updated = await edit(1, 'UTC')
+      expect(updated).toMatchObject({ revision: 2, nextRun: new Date(Date.UTC(2026, 11, 18, 9, 0)).toISOString() })
+      expect(jobScheduleService.getById(id)?.metadata.paCronRemaining).toBe(1)
+      fire()
+      expect(jobScheduleService.getById(id)?.nextRun).toBeNull()
+      await expect(edit(2, 'Europe/Paris')).resolves.toMatchObject({ state: 'completed', nextRun: null, revision: 3 })
+      const exhausted = jobScheduleService.getById(id)!
+      expect(exhausted.metadata.paCronRemaining).toBe(0)
+      expect(registerDuePaRun(exhausted, start + 7 * 86_400_000)).toBeNull()
+      expect(fixture.db.select().from(jobTable).all()).toHaveLength(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('distinguishes identical reminders from different projects on the global turn', async () => {
+    const projects = ['Alpha', 'Bravo'].map((name) => {
+      const row = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-' + name)
+      return personalAssistantService.enableProject({ workspaceId: row.id })
+    })
+    const host = seedCoordinatorTurn(fixture.db)
+    for (const { workspaceId } of projects) {
+      const origin = host.next('request-' + workspaceId, instruction)
+      assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspaceId)
+      await expect(create(origin, { ...input, owner: 'project' })).resolves.not.toHaveProperty('isError')
+    }
+    const quote = 'Pause the reminder for ' + projects[0].name
+    const turn = host.next('identify-reminder', quote)
+    const list = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
+    const plans: { projectName: string; project: string; ref: string; revision: number }[] = JSON.parse(list.output)
+    expect(plans).toHaveLength(2)
+    const { workspaces } = JSON.parse((await scheduleTool('list_work').execute(turn, {}, signal)).output)
+    for (const { workspaceId, name } of projects) {
+      expect(list.output).not.toContain(workspaceId)
+      const entry = plans.find((card) => card.projectName === name)
+      expect(entry).toBeDefined()
+      expect(workspaces).toContainEqual(expect.objectContaining({ ref: entry!.project, name }))
+    }
+    const selected = plans.find((card) => card.projectName === projects[0].name)!
+    await expect(
+      scheduleTool('change_schedule_plan').execute(
+        turn,
+        { plan: selected.ref, expectedRevision: selected.revision, action: 'pause', quote },
+        signal
+      )
+    ).resolves.not.toHaveProperty('isError')
+    expect(projects.map(({ workspaceId }) => listPaPlans(workspaceId)[0].state)).toEqual(['paused', 'active'])
+  })
+
   it('blocks the linked target on revocation and invalidates other windows after the commit', async () => {
     const origin = seedCoordinatorTurn(fixture.db).next('linked-request', instruction)
     const agentId = 'registered-worker'

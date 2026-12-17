@@ -74,7 +74,10 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
   const available = verifyPaPlanTx(tx, schedule, plan)
   const firstObservedAt = available ? firstPaObservedAtTx(tx, schedule.id, plan) : undefined
   const { revision, owner, workspaceId, execution, timezone, awareness, delivery, condition, instruction } = plan
-  const completed = schedule.trigger.kind === 'once' && schedule.lastRun !== null && schedule.nextRun === null
+  const completed =
+    schedule.nextRun === null &&
+    ((schedule.trigger.kind === 'once' && schedule.lastRun !== null) ||
+      (schedule.trigger.kind === 'cron' && schedule.metadata.paCronRemaining === 0))
   const missed =
     schedule.trigger.kind === 'once' &&
     schedule.nextRun === null &&
@@ -85,6 +88,7 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
     revision,
     owner,
     workspaceId,
+    ...(workspaceId && { projectName: readProjectTx(tx, workspaceId).scope.name }),
     execution,
     timezone,
     awareness,
@@ -111,6 +115,35 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
 
 function scheduleTrigger(input: PlanInput): TimeTrigger {
   return input.trigger.kind === 'cron' ? { ...input.trigger, timezone: input.timezone } : input.trigger
+}
+
+/** Retain the number of firings already consumed when editing a limited cron schedule. */
+export function updatePaTimingMetadata(
+  metadata: Record<string, unknown>,
+  previous: JobScheduleSnapshot['trigger'] | undefined,
+  trigger: TimeTrigger
+): void {
+  delete metadata.paMissedOnceAt
+  delete metadata.paPauseWindow
+  const remaining = metadata.paCronRemaining
+  delete metadata.paCronRemaining
+  if (
+    previous?.kind === 'cron' &&
+    previous.limit !== undefined &&
+    trigger.kind === 'cron' &&
+    trigger.limit !== undefined &&
+    typeof remaining === 'number'
+  ) {
+    const used = Math.max(0, previous.limit - remaining)
+    metadata.paCronRemaining = Math.max(0, trigger.limit - used)
+  }
+}
+
+export function rearmPaPlanTx(tx: DbOrTx, schedule: JobScheduleSnapshot, now: number): void {
+  const { trigger, metadata } = schedule
+  const exhausted = trigger.kind === 'cron' && metadata.paCronRemaining === 0
+  const next = exhausted ? null : trigger.kind === 'once' ? trigger.at : nextPaScheduleOccurrence(trigger, now)
+  schedules.setNextRunTx(tx, schedule.id, next)
 }
 
 export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardData {
@@ -226,7 +259,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
 
     const metadata: Record<string, unknown> = { ...existing?.metadata, [PA_PLAN_METADATA_KEY]: plan }
     const rearm = !existing || !triggersEqual(existing.trigger, trigger)
-    if (rearm) delete metadata.paCronRemaining
+    if (rearm) updatePaTimingMetadata(metadata, existing?.trigger, trigger)
     const id =
       existing?.id ??
       jobManager.registerJobScheduleTx(tx, {
@@ -242,12 +275,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
       ...(existing && rearm ? { trigger } : {})
     })
     if (!saved) unavailable()
-    if (rearm)
-      schedules.setNextRunTx(
-        tx,
-        id,
-        trigger.kind === 'once' ? trigger.at : nextPaScheduleOccurrence(trigger, Date.now())
-      )
+    if (rearm) rearmPaPlanTx(tx, saved, Date.now())
     if (!prior && plan.observeOnCreate) {
       if (!registerRunTx(tx, id, plan.revision, { kind: 'initialize', operationId: operationKey })) unavailable()
     }

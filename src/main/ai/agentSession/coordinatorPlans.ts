@@ -52,6 +52,9 @@ function modelCard(origin: TrustedTurn, plan: PlanCardData) {
   return {
     ...omit(plan, ['id', 'workspaceId', 'target']),
     ref: reference(origin, plan.id, plan.revision),
+    ...(plan.workspaceId && {
+      project: coordinatorRef('p', origin.sessionId, origin.sourceRef, plan.workspaceId, undefined)
+    }),
     target: plan.target?.name
   }
 }

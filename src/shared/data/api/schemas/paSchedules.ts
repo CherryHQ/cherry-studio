@@ -189,6 +189,7 @@ export type PlanCardData = Pick<
   | 'instruction'
 > & {
   id: string
+  projectName?: string
   target?: PlanReference
   sources: PlanReference[]
   trigger: z.infer<typeof TimeTriggerSchema>

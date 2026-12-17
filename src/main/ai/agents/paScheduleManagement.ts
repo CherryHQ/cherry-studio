@@ -16,10 +16,9 @@ import {
 } from '@shared/data/api/schemas/paSchedules'
 
 import { notifyPaPlanCards } from './paScheduleNotifications'
-import { paPlanActions, toPlanCard } from './paSchedulePlans'
+import { paPlanActions, rearmPaPlanTx, toPlanCard, updatePaTimingMetadata } from './paSchedulePlans'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { changePaScheduleTx, recoverPlan } from './paScheduleRecovery'
-import { nextPaScheduleOccurrence } from './paScheduleRuns'
 
 function scopeAllowsPlanTx(tx: DbOrTx, plan: PaPlan, requestedWorkspaceId?: string): boolean {
   const global = pa.getGlobalBindingTx(tx)
@@ -68,23 +67,14 @@ function editPlanTx(
   if (!rearm && timezone === plan.timezone) return { changed: false, rearm: false }
   const current = { ...plan, timezone, revision: plan.revision + 1 }
   const metadata: Record<string, unknown> = { ...schedule.metadata, [PA_PLAN_METADATA_KEY]: current }
-  if (rearm) {
-    delete metadata.paCronRemaining
-    delete metadata.paMissedOnceAt
-    delete metadata.paPauseWindow
-  }
+  if (rearm) updatePaTimingMetadata(metadata, schedule.trigger, trigger)
   delete metadata.paExecutionFailures
   const saved = application.get('JobManager').updateJobScheduleTx(tx, schedule.id, {
     metadata,
     ...(rearm && { trigger })
   })
   if (!saved) throw DataApiErrorFactory.notFound('Plan', schedule.id)
-  if (rearm)
-    jobScheduleService.setNextRunTx(
-      tx,
-      schedule.id,
-      trigger.kind === 'once' ? trigger.at : nextPaScheduleOccurrence(trigger, now)
-    )
+  if (rearm) rearmPaPlanTx(tx, saved, now)
   return { changed: true, rearm }
 }
 
