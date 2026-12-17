@@ -50,24 +50,48 @@ export function getReplayRouteId(
     ('baseURL' in settings ? settings.baseURL : undefined) ||
     ('url' in settings ? settings.url : undefined)
   const url = typeof configuredUrl === 'string' ? URL.parse(configuredUrl) : null
-  const query = (endpointType && config.endpointQueries?.[endpointType]) ?? config.baseQuery
+  const endpointQuery = (endpointType && config.endpointQueries?.[endpointType]) ?? config.baseQuery
+  const query = url && url.search.length > 1 ? url.searchParams : new URLSearchParams(endpointQuery)
+  const pathname = url?.pathname.replace(/\/+$/, '')
+  const isAzure = config.providerId === 'azure' || config.providerId === 'azure-responses'
+  const useDeploymentBasedUrls = 'useDeploymentBasedUrls' in settings && settings.useDeploymentBasedUrls === true
+  const isOfficialAzureHost =
+    url?.hostname.endsWith('.openai.azure.com') ||
+    url?.hostname.endsWith('.services.ai.azure.com') ||
+    url?.hostname.endsWith('.cognitiveservices.azure.com')
+  const isFoundryProject = url?.hostname.endsWith('.services.ai.azure.com') && pathname?.startsWith('/api/projects/')
+  const isAzureVersioned = isOfficialAzureHost && pathname?.toLowerCase().endsWith('/openai/v1')
+  // Deployment URLs always set the version. Cherry also sets it for custom Azure gateways.
+  const overridesApiVersion = isAzure && (useDeploymentBasedUrls || (!isFoundryProject && !isAzureVersioned))
   const settingsApiVersion = 'apiVersion' in settings ? settings.apiVersion : undefined
-  const queryApiVersion = url?.searchParams.get('api-version') ?? new URLSearchParams(query).get('api-version')
-  const overridesApiVersion =
-    (config.providerId === 'azure' || config.providerId === 'azure-responses') &&
-    !(url?.hostname.endsWith('.services.ai.azure.com') && url.pathname.startsWith('/api/projects/'))
+  const queryApiVersion = query.get('api-version')
   // Omit the implicit Azure v1 default to keep existing unversioned replay IDs stable.
-  const apiVersion = overridesApiVersion ? settingsApiVersion || undefined : (queryApiVersion ?? settingsApiVersion)
+  const apiVersion = overridesApiVersion
+    ? settingsApiVersion || undefined
+    : (queryApiVersion ?? (isAzure ? undefined : settingsApiVersion))
+
+  // Keep the first version in its historical slot. Stable key sorting preserves repeated values in wire order.
+  const extraQuery: [string, string][] = []
+  let seenVersion = false
+  for (const entry of query) {
+    if (entry[0] === 'api-version' && (overridesApiVersion || !seenVersion)) {
+      seenVersion = true
+      continue
+    }
+    extraQuery.push(entry)
+  }
+  extraQuery.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const route = [
     connectionId,
     endpointType,
     config.providerId,
     config.modelId,
     url?.origin,
-    url?.pathname.replace(/\/+$/, ''),
+    pathname,
     apiVersion,
     'project' in settings ? settings.project : undefined,
-    'location' in settings ? settings.location : undefined
+    'location' in settings ? settings.location : undefined,
+    ...(extraQuery.length ? [extraQuery] : [])
   ]
   return createHash('sha256').update(JSON.stringify(route)).digest('hex')
 }

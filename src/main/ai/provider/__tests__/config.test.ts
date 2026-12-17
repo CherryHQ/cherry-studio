@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 
+import { createAzure, type AzureOpenAIProviderSettings } from '@ai-sdk/azure'
 import { createOpenAI, type OpenAIProviderSettings } from '@ai-sdk/openai'
 import { createOpenAICompatible, type OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible'
 import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
@@ -32,6 +33,8 @@ import type { AuthConfig } from '@shared/data/types/provider'
 
 import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
+import { resolveReplayContract } from '../../replay/contracts'
+import { createReplayMiddleware } from '../../replay/middleware'
 import { getReplayRouteId } from '../../replay/routePolicy'
 import { splitParamValues } from '../../utils/imageOptions'
 import { createAihubmix } from '../custom/aihubmix/aihubmixProvider'
@@ -3184,3 +3187,82 @@ it('separates Azure Responses replay routes by the version sent over the gateway
   }
   expect(routes.size).toBe(4)
 })
+
+it('tracks the version sent by Azure deployment chat on a Foundry project', async () => {
+  const endpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
+  const project = 'https://resource.services.ai.azure.com/api/projects/demo'
+  const baseUrl = project + '?api-version=old'
+  const model = makeModel({ providerId: 'azure-openai', apiModelId: 'gpt-4o', endpointTypes: [endpointType] })
+  const routes = new Set<string>()
+  for (const apiVersion of ['2024-10-21', '2025-01-01']) {
+    const provider = makeProvider({
+      id: 'azure-openai',
+      authType: 'iam-azure',
+      settings: { apiVersion },
+      defaultChatEndpoint: endpointType,
+      endpointConfigs: { [endpointType]: { baseUrl, adapterFamily: 'azure' } }
+    })
+    const { providerSettings } = await providerToAiSdkConfig(provider, model)
+    vi.mocked(net.fetch).mockResolvedValueOnce(
+      Response.json({ choices: [{ index: 0, message: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })
+    )
+    await createAzure(providerSettings as AzureOpenAIProviderSettings)
+      .chat('gpt-4o')
+      .doGenerate({ prompt: [] })
+    expect(String(vi.mocked(net.fetch).mock.calls.at(-1)![0])).toBe(
+      project + '/openai/deployments/gpt-4o/chat/completions?api-version=' + apiVersion
+    )
+    routes.add(await resolveReplayRouteId(provider, model, { endpointType, baseUrl }))
+  }
+  expect(routes.size).toBe(2)
+})
+
+it.each([
+  [ENDPOINT_TYPE.OPENAI_RESPONSES, 'openai', 'gpt-5', { itemId: 'item-A', reasoningEncryptedContent: 'encrypted-A' }],
+  [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'anthropic', 'claude-sonnet-4', { signature: 'signature-A' }]
+] as const)(
+  'isolates %s reasoning when the same connection changes tenant',
+  async (endpointType, adapterFamily, apiModelId, opaque) => {
+    const model = makeModel({ providerId: 'custom', apiModelId, endpointTypes: [endpointType] })
+    const route = (query: string) => {
+      const baseUrl = 'https://relay.test/v1' + query
+      const provider = makeProvider({
+        id: 'custom',
+        defaultChatEndpoint: endpointType,
+        endpointConfigs: { [endpointType]: { baseUrl, adapterFamily } }
+      })
+      return resolveReplayRouteId(provider, model, { endpointType, baseUrl })
+    }
+    const [a, b, plain] = await Promise.all(['?tenant=A', '?tenant=B', ''].map(route))
+    expect.soft(new Set([a, b, plain]).size).toBe(3)
+    const contract = resolveReplayContract({
+      model,
+      endpointType,
+      request: {},
+      sdkConfig: { providerId: adapterFamily, providerOptionsKey: adapterFamily, modelId: apiModelId }
+    })
+    assert(contract)
+    const reasoning = {
+      type: 'reasoning' as const,
+      text: 'private',
+      providerOptions: { cherry: { replayRouteId: a }, [adapterFamily]: opaque }
+    }
+    const answer = { type: 'text' as const, text: 'answer' }
+    const replay = async (target: string) => {
+      const middleware = createReplayMiddleware(target, contract)
+      const result = await middleware.transformParams!({
+        type: 'generate',
+        model: {} as never,
+        params: {
+          prompt: [
+            { role: 'assistant', content: [reasoning, answer] },
+            { role: 'user', content: [{ type: 'text', text: 'next' }] }
+          ]
+        }
+      })
+      return result.prompt[0].content
+    }
+    expect(await replay(a)).toEqual([reasoning, answer])
+    expect(await replay(b)).toEqual([answer])
+  }
+)
