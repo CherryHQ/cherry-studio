@@ -6,9 +6,14 @@ import type { PropsWithChildren, ReactNode } from 'react'
 import { Activity } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { PluginApi } from '@cherrystudio/plugin-sdk/api'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import { cherryPluginWindowCommands } from '@renderer/components/plugins/cherryPluginWindowCommands'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
 import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { UiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
+import { popup } from '@renderer/services/popup'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { WorkspaceEnvironmentProgress } from '@shared/ipc/schemas/agent'
@@ -959,5 +964,92 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     expect(onEnvironmentSessionUpdated).not.toHaveBeenCalled()
     expect(mocks.sendMessage).not.toHaveBeenCalled()
     expect(requestSpy).not.toHaveBeenCalledWith('ai.stream.open', expect.anything())
+  })
+
+  it('provisions pending worktree before dispatching confirmed plugin turn submissions and blocks unconfirmed/hidden sends', async () => {
+    const callOrder: string[] = []
+    const onEnvironmentSessionUpdated = vi.fn()
+    vi.spyOn(ipcApi, 'request').mockImplementation((route, input) => {
+      if (route === 'agent.workspace.environment.list_provisioners') {
+        return Promise.resolve([{ pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree' }]) as never
+      }
+      if (route === 'agent.workspace.environment.list_by_workspace') {
+        return Promise.resolve({ workspacePath: workspace.path, environments: [] }) as never
+      }
+      if (route === 'agent.workspace.environment.create_session') {
+        callOrder.push('create_session')
+        return Promise.resolve({ ...baseSession, environmentId: 'env-plugin-1' }) as never
+      }
+      if (route === 'plugin.host.call') {
+        const payload = input as { path: string[] }
+        if (payload.path.join('.') === 'agent.turns.submit') {
+          callOrder.push('plugin.agent.turns.submit')
+          return Promise.resolve({ ok: true, data: true }) as never
+        }
+      }
+      return Promise.resolve(undefined) as never
+    })
+
+    let pluginApi!: PluginApi
+    const registration = new UiPluginRegistry(undefined, cherryPluginWindowCommands).registerPlugin(
+      defineUiPlugin({
+        id: 'github',
+        setup({ api }) {
+          pluginApi = api
+        }
+      })
+    )
+    const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const user = userEvent.setup()
+
+    const { rerender, unmount } = render(
+      <Activity mode="visible">
+        <AgentChat
+          conversationBootstrap={bootstrap}
+          onSessionWorkspaceChange={vi.fn()}
+          onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+          showResourceListControls={false}
+        />
+      </Activity>
+    )
+
+    try {
+      await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
+
+      // Dismissing confirmation aborts before provisioning or dispatching.
+      await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(false)
+      expect(confirmSpy).toHaveBeenCalledTimes(1)
+      expect(callOrder).toEqual([])
+
+      // Approving confirmation provisions pending worktree before dispatching plugin turn.
+      await expect(pluginApi.agent.turns.submit(baseSession.id, 'Fix CI prompt')).resolves.toBe(true)
+      expect(confirmSpy).toHaveBeenCalledTimes(2)
+      expect(callOrder).toEqual(['create_session', 'plugin.agent.turns.submit'])
+      expect(onEnvironmentSessionUpdated).toHaveBeenCalledTimes(1)
+
+      // Hidden empty session with a new pending worktree selection must not bypass provisioning.
+      agentWorkspaceProvisioningService.setPendingProvision(baseSession.id, workspace.id, {
+        pluginId: 'vcs',
+        provisionerId: 'worktree',
+        labelKey: 'New worktree',
+        options: {}
+      })
+      rerender(
+        <Activity mode="hidden">
+          <AgentChat
+            conversationBootstrap={bootstrap}
+            onSessionWorkspaceChange={vi.fn()}
+            onEnvironmentSessionUpdated={onEnvironmentSessionUpdated}
+            showResourceListControls={false}
+          />
+        </Activity>
+      )
+      await expect(pluginApi.agent.turns.submit(baseSession.id, 'Stale prompt')).resolves.toBe(false)
+      expect(confirmSpy).toHaveBeenCalledTimes(2)
+      expect(callOrder).toEqual(['create_session', 'plugin.agent.turns.submit'])
+    } finally {
+      unmount()
+      registration.dispose()
+    }
   })
 })

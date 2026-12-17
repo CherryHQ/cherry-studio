@@ -100,10 +100,12 @@ async function invokePluginRpc(
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
-  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
+  options?: { readonly requirePublic?: boolean }
 ): () => void {
   return ipcApi.on('plugin.event', (envelope) => {
     if (envelope.pluginId !== pluginId || envelope.event !== event) return
+    if (options?.requirePublic && envelope.visibility !== 'public') return
     listener(envelope.payload as TPayload, envelope.scope)
   })
 }

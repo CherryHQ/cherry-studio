@@ -1,5 +1,6 @@
-import { type DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { type AbortSignalLike, type DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
+  type AgentPageContext,
   type AgentWindowCommands,
   createPluginApi,
   type PluginApi,
@@ -18,7 +19,30 @@ const logger = loggerService.withContext('rendererPluginApi')
 export interface RendererWindowCommandOverrides {
   readonly agent?: {
     readonly sessions?: Partial<AgentWindowCommands['sessions']>
+    readonly turns?: {
+      submit?(input: {
+        readonly pluginId: string
+        readonly sessionId: string
+        readonly text: string
+        readonly context?: readonly AgentPageContext[]
+        readonly signal?: AbortSignalLike
+        readonly dispatch: () => Promise<boolean>
+      }): Promise<boolean>
+    }
   }
+}
+
+export interface RendererPluginApiOptions {
+  readonly isUserActive?: () => boolean
+  readonly now?: () => number
+  readonly externalUrlCooldowns?: Map<string, number>
+}
+
+const EXTERNAL_URL_COOLDOWN_MS = 1000
+const defaultExternalUrlCooldowns = new Map<string, number>()
+
+export function resetExternalUrlCooldownsForTest(): void {
+  defaultExternalUrlCooldowns.clear()
 }
 
 const NOTIFICATION_LEVELS = new Set(['info', 'success', 'warn', 'error'])
@@ -102,10 +126,12 @@ function parseSessionId(sessionId: unknown): string {
 export function createRendererPluginApi(
   lifetime: AbortSignal,
   caller: PluginHostCaller,
-  windowOverrides?: RendererWindowCommandOverrides
+  windowOverrides?: RendererWindowCommandOverrides,
+  options?: RendererPluginApiOptions
 ): PluginApi {
   const transport = createIpcHostApiTransport(caller)
   const sessionOverrides = windowOverrides?.agent?.sessions
+  const turnSubmitOverride = caller.kind === 'plugin' ? windowOverrides?.agent?.turns?.submit : undefined
   return createPluginApi(transport, lifetime, {
     agent: {
       sessions: {
@@ -131,7 +157,19 @@ export function createRendererPluginApi(
           }
           return sessionOverrides.requestDeletion(sessionId)
         }
-      }
+      },
+      ...(turnSubmitOverride
+        ? {
+            turns: {
+              submit: (input) =>
+                turnSubmitOverride({
+                  ...input,
+                  pluginId: caller.kind === 'plugin' ? caller.pluginId : '',
+                  sessionId: parseSessionId(input.sessionId)
+                })
+            }
+          }
+        : {})
     },
     files: { pickDirectory: () => ipcApi.request('file.select_folder', {}) },
     window: {
@@ -143,7 +181,27 @@ export function createRendererPluginApi(
         else toast.info({ title, description })
       },
       async openExternalUrl(url) {
-        await openExternalWebsite(parseExternalUrl(url))
+        const validatedUrl = parseExternalUrl(url)
+        if (caller.kind === 'plugin') {
+          const active = options?.isUserActive
+            ? options.isUserActive()
+            : globalThis.navigator?.userActivation?.isActive === true
+          if (!active) {
+            throw new PluginError(PluginErrorCode.PERMISSION_DENIED, 'User activation required', {
+              outcome: 'not-dispatched'
+            })
+          }
+          const cooldowns = options?.externalUrlCooldowns ?? defaultExternalUrlCooldowns
+          const currentNow = (options?.now ?? (() => performance.now()))()
+          const lastOpen = cooldowns.get(caller.pluginId) ?? -Infinity
+          if (currentNow - lastOpen < EXTERNAL_URL_COOLDOWN_MS) {
+            throw new PluginError(PluginErrorCode.RATE_LIMITED, 'External URL requests are rate limited', {
+              outcome: 'not-dispatched'
+            })
+          }
+          cooldowns.set(caller.pluginId, currentNow)
+        }
+        await openExternalWebsite(validatedUrl)
       }
     }
   })
@@ -154,17 +212,19 @@ export function activatePluginApi(
   pluginId: string,
   generation: number,
   store: DisposableStore,
-  windowOverrides?: RendererWindowCommandOverrides
+  windowOverrides?: RendererWindowCommandOverrides,
+  options?: RendererPluginApiOptions
 ): PluginApi {
   const lifetime = new AbortController()
   store.addCleanup(() => lifetime.abort())
-  return createRendererPluginApi(lifetime.signal, { kind: 'plugin', pluginId, generation }, windowOverrides)
+  return createRendererPluginApi(lifetime.signal, { kind: 'plugin', pluginId, generation }, windowOverrides, options)
 }
 
 /** Build a host-privileged `PluginApi` bound to an explicit caller-owned `AbortSignal`. */
 export function createHostPluginApi(
   lifetime: AbortSignal,
-  windowOverrides?: RendererWindowCommandOverrides
+  windowOverrides?: RendererWindowCommandOverrides,
+  options?: RendererPluginApiOptions
 ): PluginApi {
-  return createRendererPluginApi(lifetime, { kind: 'host' }, windowOverrides)
+  return createRendererPluginApi(lifetime, { kind: 'host' }, windowOverrides, options)
 }

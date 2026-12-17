@@ -33,7 +33,8 @@ export interface PluginUiHostBridge {
   subscribeEvent<TPayload>(
     pluginId: string,
     event: string,
-    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+    listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
+    options?: { readonly requirePublic?: boolean }
   ): () => void
   usePersistCache<T>(pluginId: string, key: string, initialValue: T): readonly [T, (next: T | ((prev: T) => T)) => void]
   useContextKey(key: `plugin.${string}`, value: boolean | number | string | undefined): void
@@ -125,11 +126,21 @@ export function PluginScopeProvider({
           return activeBridge.subscribeEvent<TPayload>(pluginId, event, listener)
         }
         if (isDefinedPluginEvent(event)) {
-          return activeBridge.subscribeEvent<TPayload>(event.pluginId, event.event, listener)
+          if (event.pluginId === pluginId) {
+            return activeBridge.subscribeEvent<TPayload>(pluginId, event.event, listener)
+          }
+          if (event.visibility !== 'public') {
+            throw new PluginError(
+              PluginErrorCode.PERMISSION_DENIED,
+              'Cross-plugin event subscriptions require a public token from defineEvent()',
+              { outcome: 'not-dispatched' }
+            )
+          }
+          return activeBridge.subscribeEvent<TPayload>(event.pluginId, event.event, listener, { requirePublic: true })
         }
         throw new PluginError(
           PluginErrorCode.PERMISSION_DENIED,
-          'Cross-plugin event subscriptions require a token from defineEvent()',
+          'Cross-plugin event subscriptions require a public token from defineEvent()',
           { outcome: 'not-dispatched' }
         )
       },

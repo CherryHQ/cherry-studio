@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { AgentSurfaceProvider, PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { AgentChatSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 
 import ChatSlot from '../AgentChatSlot'
 
@@ -65,18 +66,20 @@ it('does not grant host commands to a plugin scope without an activation', () =>
   expect(screen.queryByRole('button', { name: /Writer/ })).toBeNull()
 })
 
-it('aborts an in-flight host session creation when the slot unmounts', async () => {
+it('aborts an in-flight host session creation when the slot unmounts without showing an error toast', async () => {
   const pending = Promise.withResolvers<{ ok: false; error: { code: string; message: string } }>()
   const request = vi.spyOn(ipcApi, 'request').mockImplementation(async (channel) => {
     if (channel === 'plugin.host.call') return pending.promise
     if (channel === 'plugin.host.cancel') return { cancelled: true }
     throw new Error(`Unexpected IPC channel: ${channel}`)
   })
+  const errorToastSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  const onSessionCreated = vi.fn()
 
   const user = userEvent.setup()
   const view = render(
     <AgentSurfaceProvider value={{ ChatSlot, Conversation: () => null }}>
-      <AgentChatSlot resourceId="note-abort" name="Review" />
+      <AgentChatSlot resourceId="note-abort" name="Review" onSessionCreated={onSessionCreated} />
     </AgentSurfaceProvider>
   )
 
@@ -88,4 +91,7 @@ it('aborts an in-flight host session creation when the slot unmounts', async () 
   expect(request).toHaveBeenCalledWith('plugin.host.cancel', { callId: callPayload.callId })
   pending.resolve({ ok: false, error: { code: 'CANCELLED', message: 'cancelled' } })
   await Promise.resolve()
+  await Promise.resolve()
+  expect(onSessionCreated).not.toHaveBeenCalled()
+  expect(errorToastSpy).not.toHaveBeenCalled()
 })

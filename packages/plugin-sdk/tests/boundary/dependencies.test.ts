@@ -251,6 +251,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
         if (isExportDeclaration(node) && node.exportClause && isNamedExports(node.exportClause)) {
           for (const spec of node.exportClause.elements) {
             names.add(spec.name.text)
+            if (spec.propertyName) names.add(spec.propertyName.text)
           }
         }
         if (

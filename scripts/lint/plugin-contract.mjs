@@ -229,8 +229,14 @@ export default {
             checkName(node.id, node)
           },
           ExportSpecifier(node) {
+            const exportedName = identifierName(node.exported)
             checkName(node.exported)
-            checkHostOnlySymbol(node.exported, identifierName(node.exported), true)
+            checkHostOnlySymbol(node.exported, exportedName, true)
+            const localName = identifierName(node.local)
+            if (localName && localName !== exportedName) {
+              checkName(node.local)
+              checkHostOnlySymbol(node.local, localName, true)
+            }
           },
           ImportSpecifier(node) {
             const name = identifierName(node.imported)

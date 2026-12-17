@@ -377,9 +377,12 @@ it('blocks host entrypoint imports, retired escape hatches, DOM storage/event by
       'export const leaked = [PluginScopeProvider, useOptionalPluginUiHostBridge]'
     ].join('\n'),
     'packages/plugin-sdk/src/ui/index.ts': [
-      "export { PluginScopeProvider, useOptionalPluginUiHostBridge } from './scope'",
+      "export { PluginScopeProvider, PluginScopeProvider as Scope, useOptionalPluginUiHostBridge } from './scope'",
       'export function useHostActions() { return null }'
     ].join('\n'),
+    'packages/plugin-sdk/src/ui/agent/index.ts': ["export { AgentSurfaceProvider as Surface } from './scope'"].join(
+      '\n'
+    ),
     'packages/plugin-sdk/src/host/index.ts': [
       "export { PluginScopeProvider, useOptionalPluginUiHostBridge } from '../ui/scope'"
     ].join('\n')
@@ -394,6 +397,7 @@ it('blocks host entrypoint imports, retired escape hatches, DOM storage/event by
   expect(byCodeAndFile('eslint(no-restricted-properties)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(2)
   expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(4)
   expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostSymbolProbe.tsx')).toHaveLength(2)
-  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/index.ts')).toHaveLength(3)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/index.ts')).toHaveLength(4)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/agent/index.ts')).toHaveLength(1)
   expect(diagnostics.filter((d) => d.filename === 'packages/plugin-sdk/src/host/index.ts')).toEqual([])
 })

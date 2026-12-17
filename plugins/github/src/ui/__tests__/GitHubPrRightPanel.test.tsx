@@ -493,4 +493,38 @@ describe('GitHubPrRightPanel', () => {
     await waitFor(() => expect(screen.getByText('pr.reviews.load_error')).toBeTruthy())
     expect(screen.getByText('GraphQL timeout')).toBeTruthy()
   })
+
+  it('aborts delayed Autofix submission if the panel becomes inactive while checkLog is in flight', async () => {
+    let resolveLog!: (value: { log: string; truncated: boolean; scope: 'run' }) => void
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(makeDetail())
+    mockCheckLog.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveLog = resolve
+        })
+    )
+
+    const { rerender } = render(
+      <GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />
+    )
+    await waitFor(() => expect(screen.getByRole('button', { name: 'pr.checks.autofix' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: 'pr.checks.autofix' }))
+    await waitFor(() => expect(mockCheckLog).toHaveBeenCalledTimes(1))
+
+    rerender(
+      <GitHubPrRightPanel
+        active={false}
+        panelId="github-pr"
+        scope={{ sessionId: 's1', workspacePath: '/ws' } as never}
+      />
+    )
+    await act(async () => {
+      resolveLog({ log: 'late failure log', truncated: false, scope: 'run' })
+    })
+
+    expect(mockSubmitTurn).not.toHaveBeenCalled()
+    expect(mockNotify).not.toHaveBeenCalled()
+  })
 })

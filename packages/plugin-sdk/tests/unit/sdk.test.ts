@@ -363,10 +363,15 @@ describe('AgentSessionPluginProvider', () => {
 describe('defineEvent and BoundPluginScope isolation', () => {
   it('validates defineEvent tokens and rejects forged plain objects', () => {
     const token = defineEvent<{ count: number }>('fixture.alpha', 'status')
-    expect(token).toEqual({ pluginId: 'fixture.alpha', event: 'status' })
+    expect(token).toEqual({ pluginId: 'fixture.alpha', event: 'status', visibility: 'private' })
     expect(Object.isFrozen(token)).toBe(true)
     expect(isDefinedPluginEvent(token)).toBe(true)
-    expect(isDefinedPluginEvent({ pluginId: 'fixture.alpha', event: 'status' })).toBe(false)
+    const publicToken = defineEvent<{ count: number }>('fixture.alpha', 'publicStatus', { visibility: 'public' })
+    expect(publicToken).toEqual({ pluginId: 'fixture.alpha', event: 'publicStatus', visibility: 'public' })
+    expect(Object.isFrozen(publicToken)).toBe(true)
+    expect(isDefinedPluginEvent(publicToken)).toBe(true)
+    expect(isDefinedPluginEvent({ pluginId: 'fixture.alpha', event: 'status', visibility: 'private' })).toBe(false)
+    expect(isDefinedPluginEvent({ pluginId: 'fixture.alpha', event: 'status', visibility: 'public' })).toBe(false)
     expect(() => defineEvent('Invalid_ID', 'status')).toThrow()
     expect(() => defineEvent('fixture.alpha', '   ')).toThrow()
   })
@@ -381,6 +386,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     })
     const invokeRpc = vi.fn(async () => ({ ok: true }))
     const useContextKey = vi.fn()
+    const subscribeEvent = vi.fn(() => () => {})
     const usePersistCacheHost = vi.fn(
       (_pluginId: string, _key: string, initial: unknown) => [initial, vi.fn()] as const
     )
@@ -389,7 +395,7 @@ describe('defineEvent and BoundPluginScope isolation', () => {
     const bridge: PluginUiHostBridge = {
       getApi: (pluginId) => (pluginId === 'fixture.alpha' ? alphaApi : undefined),
       invokeRpc,
-      subscribeEvent: () => () => {},
+      subscribeEvent,
       usePersistCache: usePersistCacheHost,
       useContextKey,
       useTranslation: useTranslationHost
@@ -446,5 +452,17 @@ describe('defineEvent and BoundPluginScope isolation', () => {
 
     alphaWindow?.notify({ level: 'success', title: 'Done' })
     expect(notify).toHaveBeenCalledWith({ level: 'success', title: 'Done' })
+
+    const ownPrivateEvent = defineEvent('fixture.alpha', 'internal')
+    const foreignPrivateEvent = defineEvent('fixture.beta', 'secret')
+    const foreignPublicEvent = defineEvent('fixture.beta', 'ready', { visibility: 'public' })
+    const forgedForeignEvent = { pluginId: 'fixture.beta', event: 'ready', visibility: 'public' }
+
+    expect(() => boundScope!.subscribeEvent(foreignPrivateEvent, vi.fn())).toThrow()
+    expect(() => boundScope!.subscribeEvent(forgedForeignEvent as never, vi.fn())).toThrow()
+
+    boundScope!.subscribeEvent(ownPrivateEvent, vi.fn())
+    boundScope!.subscribeEvent(foreignPublicEvent, vi.fn())
+    expect(subscribeEvent).toHaveBeenCalledTimes(2)
   })
 })

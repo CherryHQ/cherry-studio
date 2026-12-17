@@ -252,6 +252,7 @@ describe('PluginRegistryService', () => {
 
   it('enforces defineEvent token ownership on events.emit', async () => {
     const ownEvent = defineEvent<{ count: number }>('fixture.owner', 'updated')
+    const publicEvent = defineEvent<{ count: number }>('fixture.owner', 'announced', { visibility: 'public' })
     const foreignEvent = defineEvent<{ count: number }>('fixture.foreign', 'updated')
     let ownerCtx!: ServerPluginContext
 
@@ -268,12 +269,21 @@ describe('PluginRegistryService', () => {
     expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
       pluginId: 'fixture.owner',
       event: 'updated',
+      visibility: 'private',
       payload: { count: 1 },
       scope: { resourceId: 'r1' }
     })
 
+    ownerCtx.events.emit(publicEvent, { count: 4 })
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
+      pluginId: 'fixture.owner',
+      event: 'announced',
+      visibility: 'public',
+      payload: { count: 4 }
+    })
+
     broadcastSpy.mockClear()
-    const forgedToken = { pluginId: 'fixture.owner', event: 'updated' }
+    const forgedToken = { pluginId: 'fixture.owner', event: 'updated', visibility: 'private' }
     expect(() => ownerCtx.events.emit(forgedToken as typeof ownEvent, { count: 2 })).toThrow(PluginError)
     try {
       ownerCtx.events.emit(foreignEvent, { count: 3 })

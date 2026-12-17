@@ -608,9 +608,11 @@ export class PluginRegistryService extends BaseService {
             }
           }
           const eventName = typeof event === 'string' ? event : event.event
+          const visibility = typeof event === 'string' ? 'private' : event.visibility
           application.get('IpcApiService').broadcast('plugin.event', {
             pluginId,
             event: eventName,
+            visibility,
             payload,
             ...(scope !== undefined ? { scope } : {})
           })

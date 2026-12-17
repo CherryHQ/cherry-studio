@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import { usePluginScopeId } from '@cherrystudio/plugin-sdk/host'
 import { useAgent } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentChatSlotProps } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -48,15 +49,20 @@ export default function AgentChatSlot({
     )
   async function start(agentId: string) {
     setPending(true)
+    const signal = (hostAbortRef.current ??= new AbortController()).signal
     try {
-      const agent = scopedAgent ?? createHostPluginApi((hostAbortRef.current ??= new AbortController()).signal).agent
-      const session = await agent.sessions.create({ agentId, name })
+      const agent = scopedAgent ?? createHostPluginApi(signal).agent
+      const session = await agent.sessions.create({ agentId, name }, { signal })
+      if (signal.aborted) return
       setCreated(session.id)
       onSessionCreated?.(session)
-    } catch {
+    } catch (error) {
+      if (signal.aborted || (error instanceof PluginError && error.code === PluginErrorCode.CANCELLED)) {
+        return
+      }
       toast.error(t('agent.session.create.error.failed'))
     } finally {
-      setPending(false)
+      if (!signal.aborted) setPending(false)
     }
   }
   return (

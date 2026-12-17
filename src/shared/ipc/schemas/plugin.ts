@@ -270,6 +270,7 @@ export type PluginEventSchemas = {
   'plugin.event': {
     readonly pluginId: string
     readonly event: string
+    readonly visibility?: 'private' | 'public'
     readonly payload: unknown
     readonly scope?: Readonly<Record<string, string>>
   }

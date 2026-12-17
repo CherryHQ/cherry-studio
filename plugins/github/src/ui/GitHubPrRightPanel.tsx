@@ -152,6 +152,17 @@ export function GitHubPrRightPanel({
   const [detail, setDetail] = useState<PullRequestDetail | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
+  const mountedRef = useRef(true)
+  const activeRef = useRef(active)
+  const latestSessionIdRef = useRef(scope.sessionId)
+  activeRef.current = active
+  latestSessionIdRef.current = scope.sessionId
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const loadSeqRef = useRef(0)
   const detailTargetRef = useRef<string | null>(null)
   const createDraftTouchedRef = useRef(false)
@@ -472,19 +483,22 @@ export function GitHubPrRightPanel({
     }
   }
 
-  const submitAgentPrompt = async (prompt: string) => {
+  const submitAgentPrompt = async (prompt: string, targetSessionId = scope.sessionId) => {
+    if (!mountedRef.current || !activeRef.current || latestSessionIdRef.current !== targetSessionId) return
     if (!agentApi) {
       notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
       return
     }
     try {
-      const sent = await agentApi.turns.submit(scope.sessionId, prompt)
+      const sent = await agentApi.turns.submit(targetSessionId, prompt)
+      if (!mountedRef.current) return
       if (!sent) {
         notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
         return
       }
       notify({ level: 'info', title: t('toast.sent_to_agent') })
     } catch (err) {
+      if (!mountedRef.current) return
       notify({
         level: 'error',
         title: t('toast.action_failed'),
@@ -495,6 +509,7 @@ export function GitHubPrRightPanel({
 
   const handleAutofixCheck = async (check: PullRequestCheck) => {
     if (!detail) return
+    const targetSessionId = scope.sessionId
     const cachedLog = expandedLogs[check.id]
     let logExcerpt = cachedLog?.log
     let logScope = cachedLog?.scope
@@ -512,6 +527,7 @@ export function GitHubPrRightPanel({
         // Proceed without log excerpt if log fetch fails.
       }
     }
+    if (!mountedRef.current || !activeRef.current || latestSessionIdRef.current !== targetSessionId) return
     const prompt = buildAutofixPrompt({
       prNumber: detail.number,
       prTitle: detail.title,
@@ -519,7 +535,7 @@ export function GitHubPrRightPanel({
       logExcerpt,
       logScope
     })
-    await submitAgentPrompt(prompt)
+    await submitAgentPrompt(prompt, targetSessionId)
   }
 
   const handleReplyThread = async (threadId: string) => {

@@ -46,6 +46,7 @@ import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSes
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
+import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
   agentWorkspaceProvisioningService,
   type PendingEnvironmentProvision,
@@ -482,10 +483,27 @@ const AgentChat = ({
     onEnvironmentSessionUpdated
   }
 
-  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
-    async (message, options) => {
+  const runTurnWithProvision = useCallback(
+    async (dispatch: () => Promise<boolean>): Promise<boolean> => {
       const live = liveSessionRef.current
       const targetSession = live.session
+      if (!targetSession) return false
+      return agentWorkspaceProvisioningService.sendWithProvision({
+        session: targetSession,
+        isEmptyConversation: live.isEmptyConversation,
+        onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
+        onProvisionError: () => {
+          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
+        },
+        dispatch
+      })
+    },
+    [t]
+  )
+
+  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      const targetSession = liveSessionRef.current.session
       if (!targetSession) return false
       const page = getPageContext?.()
       if (page?.length && !options?.body?.resendUnsentMessageId) {
@@ -496,20 +514,13 @@ const AgentChat = ({
           }
         else message = { text: (message?.text ?? '') + pageContextText(page) }
       }
-      return agentWorkspaceProvisioningService.sendWithProvision({
-        session: targetSession,
-        isEmptyConversation: live.isEmptyConversation,
-        onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
-        onProvisionError: () => {
-          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
-        },
-        dispatch: () =>
-          liveSessionRef.current.runtimeSessionId === targetSession.id
-            ? liveSessionRef.current.sendMessage(message, options)
-            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
-      })
+      return runTurnWithProvision(() =>
+        liveSessionRef.current.runtimeSessionId === targetSession.id
+          ? liveSessionRef.current.sendMessage(message, options)
+          : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
+      )
     },
-    [t, getPageContext]
+    [getPageContext, runTurnWithProvision]
   )
 
   const handleSelectEnvironment = useCallback(
@@ -719,6 +730,7 @@ const AgentChat = ({
         environmentBusy={environmentBusy}
         provisioning={provisioning}
         sendMessageWithProvision={sendMessageWithProvision}
+        runTurnWithProvision={runTurnWithProvision}
         onPendingProvisionChange={handlePendingProvisionChange}
         onSelectEnvironment={handleSelectEnvironment}
         onCancelProvision={handleCancelProvision}
@@ -840,6 +852,7 @@ interface AgentChatSessionCenterProps {
   environmentBusy?: boolean
   provisioning: SessionProvisioningSnapshot
   sendMessageWithProvision: AgentChatRuntimeState['sendMessage']
+  runTurnWithProvision: (dispatch: () => Promise<boolean>) => Promise<boolean>
   onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
   onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   onCancelProvision: () => void
@@ -872,6 +885,7 @@ const AgentChatSessionCenter = ({
   environmentBusy = false,
   provisioning,
   sendMessageWithProvision,
+  runTurnWithProvision,
   onPendingProvisionChange,
   onSelectEnvironment,
   onCancelProvision
@@ -902,6 +916,49 @@ const AgentChatSessionCenter = ({
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
+  const turnGateRef = useRef({
+    sessionName: session.name,
+    isActive: !tabId || isActiveTab,
+    isEligible:
+      (!tabId || isActiveTab) &&
+      !session.deletedAt &&
+      !composerPending &&
+      !environmentBusy &&
+      !historyOnly &&
+      !checkingRestore &&
+      !runtime.editing &&
+      !runtime.editBusy &&
+      !runtime.isLoading &&
+      !runtime.isPending,
+    runWithProvision: runTurnWithProvision
+  })
+  turnGateRef.current = {
+    sessionName: session.name,
+    isActive: !tabId || isActiveTab,
+    isEligible:
+      (!tabId || isActiveTab) &&
+      !session.deletedAt &&
+      !composerPending &&
+      !environmentBusy &&
+      !historyOnly &&
+      !checkingRestore &&
+      !runtime.editing &&
+      !runtime.editBusy &&
+      !runtime.isLoading &&
+      !runtime.isPending,
+    runWithProvision: runTurnWithProvision
+  }
+  useEffect(
+    () =>
+      registerAgentSessionTurnTarget({
+        sessionId,
+        getSessionName: () => turnGateRef.current.sessionName,
+        isActive: () => turnGateRef.current.isActive,
+        isEligible: () => turnGateRef.current.isEligible,
+        runWithProvision: (dispatch) => turnGateRef.current.runWithProvision(dispatch)
+      }),
+    [sessionId]
+  )
   const canActivateRuntime =
     (!tabId || isActiveTab) &&
     !onStartNewTaskConversation &&

@@ -14,10 +14,22 @@ import { toast } from '@renderer/services/toast'
 import * as websiteService from '@renderer/services/website'
 
 import { createIpcHostApiTransport } from '../hostApiTransport'
-import { createHostPluginApi } from '../rendererPluginApi'
+import { createHostPluginApi, resetExternalUrlCooldownsForTest } from '../rendererPluginApi'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
-afterEach(() => vi.restoreAllMocks())
+function setUserActivation(isActive: boolean): () => void {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive } })
+  return () => {
+    if (original) Object.defineProperty(navigator, 'userActivation', original)
+    else Reflect.deleteProperty(navigator, 'userActivation')
+  }
+}
+
+afterEach(() => {
+  resetExternalUrlCooldownsForTest()
+  vi.restoreAllMocks()
+})
 
 it('routes trusted setup session creation and turn submission through controlled plugin.host.call with pluginId', async () => {
   const session = {
@@ -370,6 +382,10 @@ it('validates window.notify and window.openExternalUrl inputs and revokes them o
     })
   )
 
+  const restoreActivation = setUserActivation(true)
+  let now = 10_000
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+
   try {
     api.window.notify({ level: 'info', title: 'Info' })
     api.window.notify({ level: 'warn', title: 'Warn', description: 'careful' })
@@ -393,6 +409,16 @@ it('validates window.notify and window.openExternalUrl inputs and revokes them o
     await expect(api.window.openExternalUrl('https://example.org/docs')).resolves.toBeUndefined()
     expect(openWebsiteSpy).toHaveBeenCalledWith('https://example.org/docs')
 
+    // Rapid second open within 1s fails with RATE_LIMITED without opening browser.
+    await expect(api.window.openExternalUrl('https://example.org/second')).rejects.toMatchObject({
+      code: PluginErrorCode.RATE_LIMITED
+    })
+
+    // Advancing past the 1s cooldown permits another open.
+    now += 1_000
+    await expect(api.window.openExternalUrl('https://example.org/after-cooldown')).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledTimes(2)
+
     await expect(api.window.openExternalUrl('javascript:alert(1)')).rejects.toMatchObject({
       code: PluginErrorCode.INVALID_ARGUMENT
     })
@@ -402,8 +428,22 @@ it('validates window.notify and window.openExternalUrl inputs and revokes them o
     await expect(api.window.openExternalUrl(' https://example.org/docs')).rejects.toMatchObject({
       code: PluginErrorCode.INVALID_ARGUMENT
     })
-    expect(openWebsiteSpy).toHaveBeenCalledTimes(1)
+
+    // Missing transient user activation fails with PERMISSION_DENIED and does not consume cooldown.
+    const restoreInactive = setUserActivation(false)
+    try {
+      now += 1_000
+      await expect(api.window.openExternalUrl('https://example.org/unactivated')).rejects.toMatchObject({
+        code: PluginErrorCode.PERMISSION_DENIED
+      })
+    } finally {
+      restoreInactive()
+    }
+    setUserActivation(true)
+    await expect(api.window.openExternalUrl('https://example.org/reactivated')).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledTimes(3)
   } finally {
+    restoreActivation()
     registration.dispose()
   }
 
@@ -413,4 +453,29 @@ it('validates window.notify and window.openExternalUrl inputs and revokes them o
   await expect(api.window.openExternalUrl('https://example.org/late')).rejects.toMatchObject({
     code: PluginErrorCode.UNAVAILABLE
   })
+})
+
+it('blocks plugin openExternalUrl during setup without user activation while allowing host callers', async () => {
+  const openWebsiteSpy = vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+  const restoreActivation = setUserActivation(false)
+  let setupPromise!: Promise<void>
+  const registration = new UiPluginRegistry().registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.setup-open',
+      setup({ api }) {
+        setupPromise = api.window.openExternalUrl('https://example.org/during-setup')
+      }
+    })
+  )
+
+  try {
+    await expect(setupPromise).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    await expect(
+      createHostPluginApi(new AbortController().signal).window.openExternalUrl('https://example.org/host')
+    ).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledExactlyOnceWith('https://example.org/host')
+  } finally {
+    restoreActivation()
+    registration.dispose()
+  }
 })

@@ -197,21 +197,29 @@ export function defineProvider<TProvider>(id: string): ProviderToken<TProvider> 
 
 const REGISTERED_EVENTS = new WeakSet<object>()
 
+export type PluginEventVisibility = 'private' | 'public'
+
 export interface PluginEventToken<TPayload = unknown> {
   readonly pluginId: string
   readonly event: string
+  readonly visibility: PluginEventVisibility
   readonly __payload?: TPayload
 }
 
-/** Creates an unforgeable event token scoped to `pluginId` for cross-plugin subscription checks. */
-export function defineEvent<TPayload = unknown>(pluginId: string, event: string): PluginEventToken<TPayload> {
+/** Creates an unforgeable event token scoped to `pluginId` for emission and subscription checks. */
+export function defineEvent<TPayload = unknown>(
+  pluginId: string,
+  event: string,
+  options?: { readonly visibility?: PluginEventVisibility }
+): PluginEventToken<TPayload> {
   assertValidPluginId(pluginId)
   if (typeof event !== 'string' || event.trim().length === 0) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin event name must be a non-empty string', {
       outcome: 'not-dispatched'
     })
   }
-  const token: PluginEventToken<TPayload> = Object.freeze({ pluginId, event })
+  const visibility: PluginEventVisibility = options?.visibility === 'public' ? 'public' : 'private'
+  const token: PluginEventToken<TPayload> = Object.freeze({ pluginId, event, visibility })
   REGISTERED_EVENTS.add(token)
   return token
 }

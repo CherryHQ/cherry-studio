@@ -6,7 +6,10 @@ import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversati
 import * as useDataApi from '@renderer/data/hooks/useDataApi'
 import { subscribeCloseConversationTabs } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
+import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import * as agentTurns from '@renderer/services/agentTurns'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
+import { popup } from '@renderer/services/popup'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 
@@ -137,5 +140,174 @@ describe('cherryPluginWindowCommands', () => {
       'disk offline'
     )
     expect(useDataApi.invalidateDataApiCache).toHaveBeenCalledTimes(2)
+  })
+
+  it('confirms active eligible turn submissions and provisions before dispatching', async () => {
+    const events: string[] = []
+    const dispatch = vi.fn(async () => {
+      events.push('dispatch')
+      return true
+    })
+    const unregister = registerAgentSessionTurnTarget({
+      sessionId: 'session-1',
+      getSessionName: () => 'Review Session',
+      isActive: () => true,
+      isEligible: () => true,
+      runWithProvision: async (fn) => {
+        events.push('provision')
+        return fn()
+      }
+    })
+    const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValueOnce(true)
+
+    try {
+      const sent = await cherryPluginWindowCommands.agent?.turns?.submit?.({
+        pluginId: 'github',
+        sessionId: 'session-1',
+        text: 'Fix CI',
+        dispatch
+      })
+      expect(sent).toBe(true)
+      expect(confirmSpy).toHaveBeenCalledTimes(1)
+      expect(events).toEqual(['provision', 'dispatch'])
+    } finally {
+      unregister()
+    }
+  })
+
+  it('rejects inactive, dismissed, or hidden-with-pending-provision turn submissions', async () => {
+    const dispatch = vi.fn(async () => true)
+    const confirmSpy = vi.spyOn(popup, 'confirm').mockResolvedValue(false)
+
+    const unregisterInactive = registerAgentSessionTurnTarget({
+      sessionId: 'session-1',
+      getSessionName: () => 'Review Session',
+      isActive: () => false,
+      isEligible: () => false,
+      runWithProvision: async (fn) => fn()
+    })
+    try {
+      await expect(
+        cherryPluginWindowCommands.agent?.turns?.submit?.({
+          pluginId: 'github',
+          sessionId: 'session-1',
+          text: 'Fix CI',
+          dispatch
+        })
+      ).resolves.toBe(false)
+      expect(confirmSpy).not.toHaveBeenCalled()
+    } finally {
+      unregisterInactive()
+    }
+
+    vi.spyOn(agentWorkspaceProvisioningService, 'getSnapshot').mockReturnValueOnce({
+      workspaceId: 'ws-1',
+      pendingProvision: { pluginId: 'vcs', provisionerId: 'worktree', labelKey: 'New worktree', options: {} },
+      operationId: null,
+      progress: null,
+      environmentSwitching: false
+    })
+    await expect(
+      cherryPluginWindowCommands.agent?.turns?.submit?.({
+        pluginId: 'github',
+        sessionId: 'session-hidden',
+        text: 'Fix CI',
+        dispatch
+      })
+    ).resolves.toBe(false)
+    expect(confirmSpy).not.toHaveBeenCalled()
+
+    const unregisterActive = registerAgentSessionTurnTarget({
+      sessionId: 'session-1',
+      getSessionName: () => 'Review Session',
+      isActive: () => true,
+      isEligible: () => true,
+      runWithProvision: async (fn) => fn()
+    })
+    try {
+      await expect(
+        cherryPluginWindowCommands.agent?.turns?.submit?.({
+          pluginId: 'github',
+          sessionId: 'session-1',
+          text: 'Fix CI',
+          dispatch
+        })
+      ).resolves.toBe(false)
+      expect(confirmSpy).toHaveBeenCalledTimes(1)
+      expect(dispatch).not.toHaveBeenCalled()
+    } finally {
+      unregisterActive()
+    }
+  })
+
+  it('aborts confirmed submission when target unregisters or lifetime aborts while popup.confirm is open', async () => {
+    const runWithProvision = vi.fn(async (fn: () => Promise<boolean>) => fn())
+    const dispatch = vi.fn(async () => true)
+
+    let resolveFirstConfirm!: (confirmed: boolean) => void
+    const confirmSpy = vi
+      .spyOn(popup, 'confirm')
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveFirstConfirm = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            resolveSecondConfirm = resolve
+          })
+      )
+    let resolveSecondConfirm!: (confirmed: boolean) => void
+
+    const unregister1 = registerAgentSessionTurnTarget({
+      sessionId: 'session-race',
+      getSessionName: () => 'Review Session',
+      isActive: () => true,
+      isEligible: () => true,
+      runWithProvision
+    })
+
+    const unmountPending = cherryPluginWindowCommands.agent?.turns?.submit?.({
+      pluginId: 'github',
+      sessionId: 'session-race',
+      text: 'Fix CI',
+      dispatch
+    })
+    await Promise.resolve()
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    unregister1()
+    resolveFirstConfirm(true)
+    await expect(unmountPending).resolves.toBe(false)
+    expect(runWithProvision).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+
+    const unregister2 = registerAgentSessionTurnTarget({
+      sessionId: 'session-abort',
+      getSessionName: () => 'Review Session',
+      isActive: () => true,
+      isEligible: () => true,
+      runWithProvision
+    })
+    const controller = new AbortController()
+    try {
+      const abortPending = cherryPluginWindowCommands.agent?.turns?.submit?.({
+        pluginId: 'github',
+        sessionId: 'session-abort',
+        text: 'Fix CI',
+        signal: controller.signal,
+        dispatch
+      })
+      await Promise.resolve()
+      expect(confirmSpy).toHaveBeenCalledTimes(2)
+      controller.abort()
+      resolveSecondConfirm(true)
+      await expect(abortPending).resolves.toBe(false)
+      expect(runWithProvision).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+    } finally {
+      unregister2()
+    }
   })
 })

@@ -282,10 +282,17 @@ describe('Renderer plugin host bridges', () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
     vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
-    const eventHandlers = new Set<(payload: { pluginId: string; event: string; payload: unknown }) => void>()
+    const eventHandlers = new Set<
+      (payload: { pluginId: string; event: string; visibility?: 'private' | 'public'; payload: unknown }) => void
+    >()
     vi.spyOn(ipcApi, 'on').mockImplementation((channel, handler) => {
       if (channel === 'plugin.event') {
-        const typed = handler as (payload: { pluginId: string; event: string; payload: unknown }) => void
+        const typed = handler as (payload: {
+          pluginId: string
+          event: string
+          visibility?: 'private' | 'public'
+          payload: unknown
+        }) => void
         eventHandlers.add(typed)
         return () => eventHandlers.delete(typed)
       }
@@ -301,13 +308,17 @@ describe('Renderer plugin host bridges', () => {
     })
 
     const regAlpha = uiPluginRegistry.registerPlugin(defineUiPlugin({ id: 'fixture.alpha', setup() {} }))
-    const betaEvent = defineEvent<{ count: number }>('fixture.beta', 'ping')
+    const betaEvent = defineEvent<{ count: number }>('fixture.beta', 'ping', { visibility: 'public' })
+    const privateBetaEvent = defineEvent<{ count: number }>('fixture.beta', 'secret')
+    const fabricatedBetaPublicToken = defineEvent<{ count: number }>('fixture.beta', 'secret', { visibility: 'public' })
     let alphaWindow: ReturnType<typeof useWindow> = null
     let alphaAgent: ReturnType<typeof useAgent> = null
     let betaWindow: ReturnType<typeof useWindow> = null
     let betaAgent: ReturnType<typeof useAgent> = null
     const receivedBetaEvents: number[] = []
+    const receivedFabricatedSecretEvents: number[] = []
     let capturedBoundaryError: unknown = null
+    let capturedPrivateBoundaryError: unknown = null
 
     class EventErrorBoundary extends Component<{ readonly children: ReactNode }, { readonly hasError: boolean }> {
       override state = { hasError: false }
@@ -320,13 +331,31 @@ describe('Renderer plugin host bridges', () => {
       }
     }
 
+    class PrivateEventErrorBoundary extends Component<
+      { readonly children: ReactNode },
+      { readonly hasError: boolean }
+    > {
+      override state = { hasError: false }
+      static getDerivedStateFromError(err: unknown) {
+        capturedPrivateBoundaryError = err
+        return { hasError: true }
+      }
+      override render() {
+        return this.state.hasError ? <span data-testid="private-cross-event-rejected" /> : this.props.children
+      }
+    }
+
     function AlphaPanel() {
       alphaWindow = useWindow()
       alphaAgent = useAgent()
       const handleBetaPing = useCallback((payload: { count: number }) => {
         receivedBetaEvents.push(payload.count)
       }, [])
+      const handleFabricatedSecret = useCallback((payload: { count: number }) => {
+        receivedFabricatedSecretEvents.push(payload.count)
+      }, [])
       usePluginEvent(betaEvent, handleBetaPing)
+      usePluginEvent(fabricatedBetaPublicToken, handleFabricatedSecret)
       return null
     }
 
@@ -338,7 +367,13 @@ describe('Renderer plugin host bridges', () => {
 
     function ForgedEventSubscriber() {
       const noop = useCallback(() => {}, [])
-      usePluginEvent({ pluginId: 'fixture.beta', event: 'ping' }, noop)
+      usePluginEvent({ pluginId: 'fixture.beta', event: 'ping', visibility: 'public' }, noop)
+      return null
+    }
+
+    function PrivateCrossEventSubscriber() {
+      const noop = useCallback(() => {}, [])
+      usePluginEvent(privateBetaEvent, noop)
       return null
     }
 
@@ -349,6 +384,9 @@ describe('Renderer plugin host bridges', () => {
           <EventErrorBoundary>
             <ForgedEventSubscriber />
           </EventErrorBoundary>
+          <PrivateEventErrorBoundary>
+            <PrivateCrossEventSubscriber />
+          </PrivateEventErrorBoundary>
         </PluginScopeProvider>
         <PluginScopeProvider pluginId="fixture.beta">
           <BetaDisabledPanel />
@@ -365,6 +403,9 @@ describe('Renderer plugin host bridges', () => {
       expect(screen.getByTestId('forged-event-rejected')).toBeInTheDocument()
       expect(capturedBoundaryError).toBeInstanceOf(PluginError)
       expect((capturedBoundaryError as PluginError).code).toBe(PluginErrorCode.PERMISSION_DENIED)
+      expect(screen.getByTestId('private-cross-event-rejected')).toBeInTheDocument()
+      expect(capturedPrivateBoundaryError).toBeInstanceOf(PluginError)
+      expect((capturedPrivateBoundaryError as PluginError).code).toBe(PluginErrorCode.PERMISSION_DENIED)
 
       alphaWindow!.notify({ level: 'info', title: 'Scoped toast' })
       expect(infoSpy).toHaveBeenCalledWith({ title: 'Scoped toast', description: undefined })
@@ -382,9 +423,13 @@ describe('Renderer plugin host bridges', () => {
 
       act(() => {
         for (const handler of eventHandlers) {
-          handler({ pluginId: 'fixture.beta', event: 'ping', payload: { count: 7 } })
+          handler({ pluginId: 'fixture.beta', event: 'secret', visibility: 'private', payload: { count: 99 } })
+          handler({ pluginId: 'fixture.beta', event: 'secret', payload: { count: 100 } })
+          handler({ pluginId: 'fixture.beta', event: 'ping', visibility: 'private', payload: { count: 101 } })
+          handler({ pluginId: 'fixture.beta', event: 'ping', visibility: 'public', payload: { count: 7 } })
         }
       })
+      expect(receivedFabricatedSecretEvents).toEqual([])
       expect(receivedBetaEvents).toEqual([7])
 
       const capturedWindow = alphaWindow!
