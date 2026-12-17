@@ -744,6 +744,60 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(hints.hasMovedDock).toBe(true)
   })
 
+  it('hands focus to New tab and replaces it with Browser on B despite inactive overlays', async ({
+    onTestFinished
+  }) => {
+    onTestFinished(() => browserRuntime.close('session-wb'))
+    terminalState.resources = []
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        extraChildren={
+          <>
+            <div role="dialog" data-state="closed" hidden inert />
+            <div role="menu" data-state="closed" />
+            <div style={{ display: 'none' }}>
+              <div role="dialog" />
+            </div>
+            <div role="dialog" data-onboarding-guide="test" />
+          </>
+        }
+      />
+    )
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+    await openLauncherViaPlus(user)
+
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(/^files,new-tab:right$/)
+    expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus()
+    await user.keyboard('b')
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(/^files,browser:[^,]+$/)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent(/^browser:/)
+  })
+
+  it.each(['dialog', 'alertdialog', 'menu'])('keeps focus in an open %s when New tab is requested', async (role) => {
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness extraChildren={<div role={role} data-state="open" tabIndex={-1} />} />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+
+    const overlay = screen.getByRole(role)
+    overlay.focus()
+    fireEvent.click(screen.getByTestId('agent-resources-plus'))
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+    expect(overlay).toHaveFocus()
+  })
+
+  it('hands focus to New tab when leaving the terminal dock hint', async () => {
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    expect(await screen.findByTestId('workbench-terminal-dock-hint')).toBeInTheDocument()
+    await openLauncherViaPlus(user)
+    expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus()
+  })
+
   it('AC4: progressive discovery hints show once anchored to the terminal tab without stealing focus, stop after dismissal/use/opt-out, and tab tooltip describes drag & menus', async () => {
     const user = userEvent.setup()
     const view = render(<TestWorkbenchHarness />)
