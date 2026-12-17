@@ -11,6 +11,7 @@ import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@ch
 import {
   type CallContext,
   defineCollectorHook,
+  defineEvent,
   defineProvider,
   defineServerPlugin,
   implement,
@@ -247,6 +248,40 @@ describe('PluginRegistryService', () => {
       pluginId: 'fixture.alpha',
       scope: 'cache'
     })
+  })
+
+  it('enforces defineEvent token ownership on events.emit', async () => {
+    const ownEvent = defineEvent<{ count: number }>('fixture.owner', 'updated')
+    const foreignEvent = defineEvent<{ count: number }>('fixture.foreign', 'updated')
+    let ownerCtx!: ServerPluginContext
+
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.owner',
+        setup(ctx) {
+          ownerCtx = ctx
+        }
+      })
+    )
+
+    ownerCtx.events.emit(ownEvent, { count: 1 }, { resourceId: 'r1' })
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
+      pluginId: 'fixture.owner',
+      event: 'updated',
+      payload: { count: 1 },
+      scope: { resourceId: 'r1' }
+    })
+
+    broadcastSpy.mockClear()
+    const forgedToken = { pluginId: 'fixture.owner', event: 'updated' }
+    expect(() => ownerCtx.events.emit(forgedToken as typeof ownEvent, { count: 2 })).toThrow(PluginError)
+    try {
+      ownerCtx.events.emit(foreignEvent, { count: 3 })
+      expect.unreachable('expected PERMISSION_DENIED for foreign defineEvent token')
+    } catch (error) {
+      expect(error).toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    }
+    expect(broadcastSpy).not.toHaveBeenCalled()
   })
 
   describe('RPC ownership', () => {

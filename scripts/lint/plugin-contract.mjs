@@ -40,7 +40,29 @@ const clientFactories = new Set([
   'createPluginApi',
   'createAgentApi',
   'createWorkspaceApi',
-  'createFilesApi'
+  'createFilesApi',
+  'createWindowApi'
+])
+const retiredEscapeHatches = new Set([
+  'useHostActions',
+  'PluginHostActions',
+  'sendAgentPrompt',
+  'PluginHostBridge',
+  'PluginSessionHost',
+  'useRegisterPluginSender'
+])
+const hostOnlySdkSymbols = new Set([
+  'PluginUiHostBridge',
+  'PluginUiHostProvider',
+  'PluginScopeProvider',
+  'useOptionalPluginUiHostBridge',
+  'usePluginScopeId',
+  'useCurrentPluginId',
+  'createPluginRpcClient',
+  'AgentSessionPluginProvider',
+  'AgentSessionPluginBridgeValue',
+  'AgentSurface',
+  'AgentSurfaceProvider'
 ])
 
 const domainAgnosticHostInfra = new Set([
@@ -95,11 +117,19 @@ function isBusinessDomainImport(file, spec) {
   return false
 }
 
+function identifierName(node) {
+  if (!node) return undefined
+  if (node.type === 'Identifier') return node.name
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value
+  return undefined
+}
+
 export const overrides = [
   {
     files: [
       'src/shared/**/*.{ts,tsx}',
       'src/{main,renderer}/services/plugins/**/*.{ts,tsx}',
+      'src/renderer/components/plugins/**/*.{ts,tsx}',
       'src/main/{ai,features,services}/**/*PluginApi.ts',
       'packages/plugin-sdk/src/**/*.{ts,tsx}',
       'plugins/*/src/**/*.{ts,tsx}'
@@ -128,48 +158,111 @@ export default {
         const file = path.relative(root, context.filename).split(path.sep).join('/')
         const api = file.startsWith('packages/plugin-sdk/src/api/')
         const sdk = file.startsWith('packages/plugin-sdk/src/')
-        function checkName(id) {
-          if (!id) return
-          if (sdk && legacyClients.has(id.name))
+        const isPublicSdkUiEntry =
+          file === 'packages/plugin-sdk/src/ui/index.ts' || file === 'packages/plugin-sdk/src/ui/agent/index.ts'
+        const isPluginSource = /^plugins\/[^/]+\/src\//.test(file)
+        function isExportedDecl(node) {
+          return (
+            node.parent?.type === 'ExportNamedDeclaration' ||
+            (node.type === 'VariableDeclarator' && node.parent?.parent?.type === 'ExportNamedDeclaration')
+          )
+        }
+        function checkRetiredSymbol(node, name) {
+          if (!name) return
+          if (retiredEscapeHatches.has(name)) {
+            context.report({
+              node,
+              message: `Do not reference retired plugin host escape hatch \`${name}\`; use scoped @cherrystudio/plugin-sdk/ui capability hooks.`
+            })
+          }
+        }
+        function checkHostOnlySymbol(node, name, exported) {
+          if (!name || !hostOnlySdkSymbols.has(name)) return
+          if (isPublicSdkUiEntry && exported) {
+            context.report({
+              node,
+              message: `Do not export host-assembly symbol \`${name}\` from plugin-sdk/ui; expose it only from @cherrystudio/plugin-sdk/host.`
+            })
+          }
+        }
+        function checkName(id, node) {
+          const name = identifierName(id)
+          if (!name) return
+          if (sdk && legacyClients.has(name))
             context.report({
               node: id,
               message: 'Use the scoped domain API. Keep client compatibility aliases out of the SDK.'
             })
-          if (retiredFlatHosts.has(id.name))
+          if (retiredFlatHosts.has(name))
             context.report({
               node: id,
               message: 'Do not reintroduce flat Host interfaces. Derive calls from typed HostApiTransport contracts.'
             })
-          if (!api && ownedContracts.test(id.name))
+          if (!api && ownedContracts.test(name))
             context.report({
               node: id,
               message: 'Define Host API domain contracts once under packages/plugin-sdk/src/api.'
             })
-          if (
-            !api &&
-            (clientFactories.has(id.name) || id.name === 'PluginCommandTransport' || id.name === 'PluginCommands')
-          )
+          if (!api && (clientFactories.has(name) || name === 'PluginCommandTransport' || name === 'PluginCommands'))
             context.report({
               node: id,
               message:
                 'Implement domain clients in plugin-sdk/src/api. Host adapters supply a typed HostApiTransport to createPluginApi.'
             })
+          checkRetiredSymbol(id, name)
+          if (node) checkHostOnlySymbol(id, name, isExportedDecl(node))
         }
         return {
           FunctionDeclaration(node) {
-            checkName(node.id)
+            checkName(node.id, node)
+          },
+          ClassDeclaration(node) {
+            checkRetiredSymbol(node.id ?? node, identifierName(node.id))
           },
           VariableDeclarator(node) {
-            checkName(node.id)
+            checkName(node.id, node)
           },
           TSInterfaceDeclaration(node) {
-            checkName(node.id)
+            checkName(node.id, node)
           },
           TSTypeAliasDeclaration(node) {
-            checkName(node.id)
+            checkName(node.id, node)
           },
           ExportSpecifier(node) {
             checkName(node.exported)
+            checkHostOnlySymbol(node.exported, identifierName(node.exported), true)
+          },
+          ImportSpecifier(node) {
+            const name = identifierName(node.imported)
+            checkRetiredSymbol(node.imported, name)
+            if (isPluginSource && name && hostOnlySdkSymbols.has(name)) {
+              context.report({
+                node: node.imported,
+                message: `Plugins must not import host-assembly symbol \`${name}\`.`
+              })
+            }
+          },
+          TSPropertySignature(node) {
+            if (!node.computed) checkRetiredSymbol(node.key, identifierName(node.key))
+          },
+          TSMethodSignature(node) {
+            if (!node.computed) checkRetiredSymbol(node.key, identifierName(node.key))
+          },
+          Property(node) {
+            if (!node.computed) checkRetiredSymbol(node.key, identifierName(node.key))
+          },
+          MethodDefinition(node) {
+            if (!node.computed) checkRetiredSymbol(node.key, identifierName(node.key))
+          },
+          MemberExpression(node) {
+            if (!node.computed && node.property.type === 'Identifier') {
+              checkRetiredSymbol(node.property, node.property.name)
+            }
+          },
+          CallExpression(node) {
+            if (node.callee.type === 'Identifier') {
+              checkRetiredSymbol(node.callee, node.callee.name)
+            }
           },
           ObjectExpression(node) {
             if (api) return
@@ -224,6 +317,7 @@ export default {
             outside ||
             /^@(?:renderer|main|shared|preload|application|data|cherrystudio\/protocol)(?:\/|$)/.test(spec) ||
             /^@pierre\/diffs(?:\/|$)/.test(spec) ||
+            /^@cherrystudio\/plugin-sdk\/host(?:\/|$)/.test(spec) ||
             /^@cherrystudio\/plugin-(?!sdk(?:\/|$))[^/]+(?!(?:\/contract)?$)(?:\/.*)?$/.test(spec)
           ) {
             context.report({

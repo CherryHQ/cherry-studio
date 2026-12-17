@@ -2,7 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { lazy, type ReactNode, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { AgentSurfaceProvider } from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSurfaceProvider } from '@cherrystudio/plugin-sdk/host'
 import { dataApiService } from '@data/DataApiService'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'

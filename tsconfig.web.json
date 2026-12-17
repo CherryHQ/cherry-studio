@@ -37,6 +37,7 @@
       "@cherrystudio/protocol/ui/menu": ["./packages/protocol/src/ui/menu.ts"],
       "@cherrystudio/protocol/ui/right-panel": ["./packages/protocol/src/ui/rightPanel.ts"],
       "@cherrystudio/plugin-sdk/api": ["./packages/plugin-sdk/src/api/index.ts"],
+      "@cherrystudio/plugin-sdk/host": ["./packages/plugin-sdk/src/host/index.ts"],
       "@cherrystudio/plugin-sdk": ["./packages/plugin-sdk/src/shared/index.ts"],
       "@cherrystudio/plugin-sdk/ui": ["./packages/plugin-sdk/src/ui/index.ts"],
       "@cherrystudio/plugin-sdk/ui/agent": ["./packages/plugin-sdk/src/ui/agent/index.ts"],
@@ -97,6 +98,7 @@
     "packages/protocol/src/**/*",
     "packages/plugin-sdk/src/shared/**/*",
     "packages/plugin-sdk/src/api/**/*",
+    "packages/plugin-sdk/src/host/**/*",
     "packages/plugin-sdk/src/ui/**/*",
     "plugins/*/src/ui/**/*"
   ]

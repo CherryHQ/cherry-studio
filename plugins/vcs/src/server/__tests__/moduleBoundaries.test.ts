@@ -29,12 +29,15 @@ describe('plugin-vcs TypeScript module boundaries', () => {
     const diagnostics = diagnoseProbes('tsconfig.server.json', {
       'src/server/__probe_main__.ts': "import { app } from '@main/core/application'\nexport const x = app\n",
       'src/server/__probe_renderer__.ts': "import { store } from '@renderer/store'\nexport const x = store\n",
+      'src/server/__probe_host__.ts':
+        "import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'\nexport const x = PluginScopeProvider\n",
       'src/server/__probe_dom__.ts': 'export const url = window.location.href\n',
       'src/server/__probe_node__.ts': 'export const cwd = process.cwd()\n'
     })
 
     expect(diagnostics['src/server/__probe_main__.ts'].join('\n')).toContain('@main/core/application')
     expect(diagnostics['src/server/__probe_renderer__.ts'].join('\n')).toContain('@renderer/store')
+    expect(diagnostics['src/server/__probe_host__.ts'].join('\n')).toContain('@cherrystudio/plugin-sdk/host')
     expect(diagnostics['src/server/__probe_dom__.ts'].join('\n')).toMatch(/Cannot find name 'window'/)
     expect(diagnostics['src/server/__probe_node__.ts']).toEqual([])
   })
@@ -43,12 +46,15 @@ describe('plugin-vcs TypeScript module boundaries', () => {
     const diagnostics = diagnoseProbes('tsconfig.ui.json', {
       'src/ui/__probe_main__.tsx': "import { app } from '@main/core/application'\nexport const x = app\n",
       'src/ui/__probe_renderer__.tsx': "import { store } from '@renderer/store'\nexport const x = store\n",
+      'src/ui/__probe_host__.tsx':
+        "import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'\nexport const x = PluginScopeProvider\n",
       'src/ui/__probe_node__.tsx': 'export const cwd = process.cwd()\n',
       'src/ui/__probe_dom__.tsx': 'export const url = window.location.href\n'
     })
 
     expect(diagnostics['src/ui/__probe_main__.tsx'].join('\n')).toContain('@main/core/application')
     expect(diagnostics['src/ui/__probe_renderer__.tsx'].join('\n')).toContain('@renderer/store')
+    expect(diagnostics['src/ui/__probe_host__.tsx'].join('\n')).toContain('@cherrystudio/plugin-sdk/host')
     expect(diagnostics['src/ui/__probe_node__.tsx'].join('\n')).toMatch(/Cannot find name 'process'/)
     expect(diagnostics['src/ui/__probe_dom__.tsx']).toEqual([])
   })

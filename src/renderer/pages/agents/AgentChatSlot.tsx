@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useAgent, usePluginScopeId } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginScopeId } from '@cherrystudio/plugin-sdk/host'
+import { useAgent } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentChatSlotProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import { useAgents } from '@renderer/hooks/agent/useAgent'

@@ -8,6 +8,7 @@ import {
   assertValidPluginSettingKey,
   type Disposable,
   DisposableStore,
+  isDefinedPluginEvent,
   isValidPluginSettingKey,
   PLUGIN_SETTINGS_KEY_PREFIX,
   COMMAND_REPLACEMENT_SETTING,
@@ -593,9 +594,23 @@ export class PluginRegistryService extends BaseService {
       events: {
         emit: (event, payload, scope) => {
           if (isStale()) return
+          if (typeof event !== 'string') {
+            if (!isDefinedPluginEvent(event) || event.pluginId !== pluginId) {
+              const owner =
+                typeof event === 'object' && event !== null && 'pluginId' in event
+                  ? String((event as { pluginId?: unknown }).pluginId)
+                  : 'unknown'
+              throw new PluginError(
+                PluginErrorCode.PERMISSION_DENIED,
+                `Plugin "${pluginId}" cannot emit event owned by "${owner}"`,
+                { outcome: 'not-dispatched' }
+              )
+            }
+          }
+          const eventName = typeof event === 'string' ? event : event.event
           application.get('IpcApiService').broadcast('plugin.event', {
             pluginId,
-            event,
+            event: eventName,
             payload,
             ...(scope !== undefined ? { scope } : {})
           })

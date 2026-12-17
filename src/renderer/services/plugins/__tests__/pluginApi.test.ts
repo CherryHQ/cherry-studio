@@ -10,6 +10,8 @@ import type {
 } from '@cherrystudio/plugin-sdk/api'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import * as websiteService from '@renderer/services/website'
 
 import { createIpcHostApiTransport } from '../hostApiTransport'
 import { pluginApiService } from '../PluginApiService'
@@ -315,4 +317,58 @@ it('binds createIpcHostApiTransport to HostApiContract and rejects fake contract
   vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: sample })
   const agents: readonly AgentSummary[] = await transport.call(['agent', 'list'], undefined)
   expect(agents).toEqual(sample)
+})
+
+it('validates window.notify and window.openExternalUrl inputs and revokes them on disposal', async () => {
+  const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
+  const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+  const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '')
+  const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  const openWebsiteSpy = vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+
+  let api!: PluginApi
+  const registration = new UiPluginRegistry().registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.window',
+      setup(ctx) {
+        api = ctx.api
+      }
+    })
+  )
+
+  try {
+    api.window.notify({ level: 'info', title: 'Info' })
+    api.window.notify({ level: 'warn', title: 'Warn', description: 'careful' })
+    api.window.notify({ level: 'success', title: 'Done' })
+    api.window.notify({ level: 'error', title: 'Failed' })
+
+    expect(infoSpy).toHaveBeenCalledWith({ title: 'Info', description: undefined })
+    expect(warnSpy).toHaveBeenCalledWith({ title: 'Warn', description: 'careful' })
+    expect(successSpy).toHaveBeenCalledWith({ title: 'Done', description: undefined })
+    expect(errorSpy).toHaveBeenCalledWith({ title: 'Failed', description: undefined })
+
+    expect(() => api.window.notify({ level: 'info', title: '' })).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+
+    await expect(api.window.openExternalUrl('https://example.org/docs')).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledWith('https://example.org/docs')
+
+    await expect(api.window.openExternalUrl('javascript:alert(1)')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    await expect(api.window.openExternalUrl('file:///etc/passwd')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    expect(openWebsiteSpy).toHaveBeenCalledTimes(1)
+  } finally {
+    registration.dispose()
+  }
+
+  expect(() => api.window.notify({ level: 'info', title: 'After dispose' })).toThrowError(
+    expect.objectContaining({ code: PluginErrorCode.UNAVAILABLE })
+  )
+  await expect(api.window.openExternalUrl('https://example.org/late')).rejects.toMatchObject({
+    code: PluginErrorCode.UNAVAILABLE
+  })
 })

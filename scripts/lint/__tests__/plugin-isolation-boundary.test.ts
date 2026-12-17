@@ -359,3 +359,41 @@ it('blocks raw invokeWire across ordinary Main business files and catches static
     ].sort()
   )
 })
+
+it('blocks host entrypoint imports, retired escape hatches, DOM storage/event bypasses, and ui host re-exports', () => {
+  const files = {
+    'plugins/demo/src/ui/HostImportProbe.tsx': [
+      "import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'",
+      "import { useHostActions } from '@cherrystudio/plugin-sdk/ui'",
+      'export function Probe(session: { sendAgentPrompt: (p: string) => void }) {',
+      "  window.dispatchEvent(new CustomEvent('demo'))",
+      "  void window.localStorage.getItem('k')",
+      "  session.sendAgentPrompt('hi')",
+      '  return [PluginScopeProvider, useHostActions]',
+      '}'
+    ].join('\n'),
+    'plugins/demo/src/ui/HostSymbolProbe.tsx': [
+      "import { PluginScopeProvider, useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/ui'",
+      'export const leaked = [PluginScopeProvider, useOptionalPluginUiHostBridge]'
+    ].join('\n'),
+    'packages/plugin-sdk/src/ui/index.ts': [
+      "export { PluginScopeProvider, useOptionalPluginUiHostBridge } from './scope'",
+      'export function useHostActions() { return null }'
+    ].join('\n'),
+    'packages/plugin-sdk/src/host/index.ts': [
+      "export { PluginScopeProvider, useOptionalPluginUiHostBridge } from '../ui/scope'"
+    ].join('\n')
+  }
+
+  const { diagnostics } = lintSources(files, { denyWarnings: true })
+  const byCodeAndFile = (code: string, filename: string) =>
+    diagnostics.filter((d) => d.code === code && d.filename === filename)
+
+  expect(byCodeAndFile('eslint(no-restricted-imports)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(1)
+  expect(byCodeAndFile('plugin-contract(contract-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(1)
+  expect(byCodeAndFile('eslint(no-restricted-properties)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(2)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(4)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostSymbolProbe.tsx')).toHaveLength(2)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/index.ts')).toHaveLength(3)
+  expect(diagnostics.filter((d) => d.filename === 'packages/plugin-sdk/src/host/index.ts')).toEqual([])
+})

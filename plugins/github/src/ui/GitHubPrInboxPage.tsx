@@ -26,7 +26,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePersistCache, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -196,7 +196,23 @@ const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
 
 export function GitHubPrInboxPage() {
   const { t } = usePluginTranslation()
-  const { notify, openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
+  const openExternalUrl = useCallback(
+    (url: string) => {
+      void windowApi?.openExternalUrl(url).catch(() => {})
+    },
+    [windowApi]
+  )
   const client = usePluginRpcClient<GitHubRpcContract>()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
@@ -1848,7 +1864,7 @@ export function GitHubPrInboxPage() {
                         onSetAutoMerge={handleSetAutoMerge}
                         onRevert={handleRevert}
                         onDeleteBranch={handleDeleteBranch}
-                        onOpenExternal={() => void openExternalUrl(activeDetail.url)}
+                        onOpenExternal={() => openExternalUrl(activeDetail.url)}
                         onCopyText={(value) => void copyText(value)}
                         t={t}
                       />

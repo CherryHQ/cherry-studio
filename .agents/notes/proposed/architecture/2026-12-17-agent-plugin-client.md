@@ -26,7 +26,9 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. The renderer adds window commands to the owning domains. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
 
-The ES-only client lives in `plugin-sdk/src/api`. Each domain declares one operation contract such as `AgentHostContract`. The SDK composes these into `HostApiContract`. A typed tuple path determines the input, result and progress type. The SDK snapshots page context on submission, binds cancellation and isolates progress callback errors. Each domain composes its own window commands.
+The ES-only client lives in `plugin-sdk/src/api`. Each domain declares one operation contract such as `AgentHostContract`. The SDK composes these into `HostApiContract`. A typed tuple path determines the input, result and progress type. The SDK snapshots page context on submission, binds cancellation and isolates progress callback errors. Each domain composes its own window commands, alongside [`api/window`](../../../../packages/plugin-sdk/src/api/window/index.ts) (`window.notify` and `window.openExternalUrl`) validated by the renderer host adapter.
+
+Host assembly providers and low-level bridges (`PluginUiHostProvider`, `PluginScopeProvider`, `useOptionalPluginUiHostBridge`, `usePluginScopeId`, `createPluginRpcClient`, `AgentSessionPluginProvider`, and `AgentSurfaceProvider`) live under `@cherrystudio/plugin-sdk/host` (gated behind the custom `cherry-host` export condition so plugins cannot resolve it). `<PluginScopeProvider>` freezes one capability-scoped `BoundPluginScope` in closure so hooks under `@cherrystudio/plugin-sdk/ui` accept no `explicitPluginId` escape hatch, and legacy bridges (`useHostActions`, `AgentSessionActions.sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`) are removed. Cross-plugin event subscriptions and host event emissions use forge-proof `defineEvent()` tokens checked by `PluginRegistryService`.
 
 ### Host calls and extension boundaries
 
@@ -38,7 +40,7 @@ Clearing data for an enabled built-in deactivates the old instance. After attemp
 
 Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
 
-Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope.
+Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent`, `useWorkspace` and `useWindow` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope.
 
 Client implementations are grouped by domain under `packages/plugin-sdk/src/api/`. The package export map determines public imports.
 
@@ -47,7 +49,9 @@ Client implementations are grouped by domain under `packages/plugin-sdk/src/api/
 | `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references. Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
 | `api/workspace` | `workspace.list` and `workspace.register`. Request an environment through `agent.sessions.create`. Progress and cancellation belong to that call |
 | `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
-| `ui/agent` | `AgentSurfaceProvider` supplies chat components only. A slot in an inactive plugin scope cannot fall back to host page permissions |
+| `api/window` | Renderer plugins call `window.notify` and `window.openExternalUrl` (validated with Zod in `PluginApiService`) through `useWindow()`, replacing `useHostActions()` |
+| `host` | Host-only assembly entry (`@cherrystudio/plugin-sdk/host` under `cherry-host`): `PluginUiHostProvider`, `PluginScopeProvider`, `AgentSessionPluginProvider`, `AgentSurfaceProvider`, `createPluginRpcClient`, `useOptionalPluginUiHostBridge`, and `usePluginScopeId` |
+| `ui/agent` | Consumes the bound context from `host` (`AgentSurfaceProvider` supplies chat components only); inactive plugin scopes cannot fall back to host page permissions |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
 
 Define values in `protocol` and expose them through `@cherrystudio/plugin-sdk/api`. Before publishing the SDK, migrate all in-repository callers with each contract change. Exercise the client against a fake host without React, Electron or a database.
@@ -74,8 +78,8 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### Enforce boundaries
 
-- **Compile consumers.** The production IPC client binds to `HostApiContract`. A path, its input and progress must match together. Callers cannot specify arbitrary result types. SDK fixtures cover missing operations and mismatched arguments. Run the [VCS module boundary tests](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) to check that TypeScript compiles each standalone server and UI project before probing forbidden imports.
-- **Review dependencies.** Keep `api/` ES-only. `plugin-contract/contract-owner` checks package imports, provider identities and some copied protocol fields. `plugin-contract/client-owner` checks duplicate clients, contracts and retired aliases. `plugin-contract/host-boundary` restricts raw transport calls and business dependencies. Static checks cannot decide whether two names represent the same business concept.
+- **Compile consumers.** The production IPC client binds to `HostApiContract`. A path, its input and progress must match together. Callers cannot specify arbitrary result types. SDK fixtures cover missing operations and mismatched arguments. Run the [VCS module boundary tests](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) and [GitHub module boundary tests](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts) to check that TypeScript compiles each standalone server and UI project and rejects `@cherrystudio/plugin-sdk/host` before probing forbidden imports.
+- **Review dependencies.** Keep `api/` ES-only. `plugin-contract/contract-owner` checks package imports (including `@cherrystudio/plugin-sdk/host` in plugins), provider identities and some copied protocol fields. `plugin-contract/client-owner` checks duplicate clients, contracts, host-only re-exports from `plugin-sdk/src/ui`, and retired escape hatches (`useHostActions`, `PluginHostActions`, `sendAgentPrompt`, `PluginHostBridge`, `PluginSessionHost`, `useRegisterPluginSender`). `plugin-contract/host-boundary` restricts raw transport calls and business dependencies. Static checks cannot decide whether two names represent the same business concept.
 - **Verify behavior.** Compare server and window results for the same input. Keep two windows open across a plugin restart and check that new clients work, old references fail and only the initiating window receives progress. Distinguish cancellation during validation, cancellation in flight and a turn already accepted by its session.
 
 ## Alternatives considered

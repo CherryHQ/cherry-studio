@@ -8,12 +8,8 @@ import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncE
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type PluginHostActions,
-  type PluginUiHostBridge,
-  PluginUiHostProvider,
-  defineUiPlugin
-} from '@cherrystudio/plugin-sdk/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -414,18 +410,7 @@ function WebviewFocusProbe({ focused }: { focused: boolean }) {
   return null
 }
 
-const testPluginHostActions: PluginHostActions = {
-  apiVersion: 1,
-  has: () => false,
-  notify: () => {},
-  openExternalUrl: async () => {},
-  saveFile: async () => {},
-  sendMessage: async () => {},
-  updateResource: async () => {}
-}
-
 const testPluginHostBridge: PluginUiHostBridge = {
-  useHostActions: () => testPluginHostActions,
   invokeRpc: async () => null,
   subscribeEvent: () => () => {},
   usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,

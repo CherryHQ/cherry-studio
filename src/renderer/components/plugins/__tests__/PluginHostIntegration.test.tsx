@@ -1,31 +1,31 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18n, { createInstance } from 'i18next'
-import type { ReactNode } from 'react'
+import { Component, type ReactNode } from 'react'
 import { useCallback, useState } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { defineEvent, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { AgentSessionPluginProvider, PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import {
   appLaunchpadPageSlot,
   defineUiPlugin,
   getPluginContextKey,
   getPluginI18nNamespace,
   PluginDiffView,
-  PluginScopeProvider,
   usePluginContextKey,
-  useHostActions,
   useAgent,
   useWorkspace,
   usePluginApi,
+  usePluginEvent,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentRightPanelSlot,
   agentSessionDetailsSlot,
   agentSessionHeaderSlot,
-  AgentSessionPluginProvider,
   type AgentSessionScope,
   useAgentSessionActions
 } from '@cherrystudio/plugin-sdk/ui/agent'
@@ -36,14 +36,14 @@ import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
 import { ipcApi } from '@renderer/ipc'
 import { parseUiManifest } from '@renderer/services/plugins/pluginManifest'
 import { attachPluginI18nBridge, UiPluginRegistry, uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
-import { popup } from '@renderer/services/popup'
+import { toast } from '@renderer/services/toast'
+import * as websiteService from '@renderer/services/website'
 
 import { AgentSessionDetailsSlots } from '../AgentSessionDetailsSlots'
 import { AgentSessionHeaderSlots } from '../AgentSessionHeaderSlots'
 import { CherryPluginUiHostProvider } from '../CherryPluginUiHostProvider'
 import { PluginAppPage } from '../PluginAppPage'
 import { PluginIcon, PluginPageTabIcon } from '../PluginIcon'
-import { PluginPanelSessionContext, PluginSessionHost, useRegisterPluginSender } from '../PluginSessionHost'
 import { usePluginRightPanelCapabilities } from '../usePluginRightPanelCapabilities'
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
@@ -193,69 +193,129 @@ describe('Renderer plugin host bridges', () => {
     expect(registry.isRegistered(id)).toBe(false)
   })
 
-  it.each(['send', 'rename', 'foreign', 'cancel', 'stale', 'editor'])(
-    'authorizes only confirmed actions for the current session (%s)',
-    async (kind) => {
-      const id = 'fixture.actions-' + kind
-      const registration = uiPluginRegistry.registerPlugin(defineUiPlugin({ id, setup() {} }))
-      const confirm = vi.spyOn(popup, 'confirm').mockResolvedValue(kind !== 'cancel')
-      const rename = vi.fn(async () => {})
-      const send = vi.fn(async () => true)
-      let actions!: ReturnType<typeof useHostActions>
-      function Panel() {
-        useRegisterPluginSender('one', kind === 'send' ? send : undefined)
-        actions = useHostActions()
-        return null
+  it('isolates scoped useWindow/useAgent capabilities per plugin, revokes on disable, and enforces defineEvent tokens', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
+    vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+    const eventHandlers = new Set<(payload: { pluginId: string; event: string; payload: unknown }) => void>()
+    vi.spyOn(ipcApi, 'on').mockImplementation((channel, handler) => {
+      if (channel === 'plugin.event') {
+        const typed = handler as (payload: { pluginId: string; event: string; payload: unknown }) => void
+        eventHandlers.add(typed)
+        return () => eventHandlers.delete(typed)
       }
-      const { unmount } = render(
-        <CherryPluginUiHostProvider>
-          <PluginSessionHost session={{ id: 'one', name: 'One' }} rename={rename}>
-            <PluginScopeProvider pluginId={id}>
-              <PluginPanelSessionContext value={kind === 'editor' ? undefined : 'one'}>
-                <Panel />
-              </PluginPanelSessionContext>
-            </PluginScopeProvider>
-          </PluginSessionHost>
-        </CherryPluginUiHostProvider>
-      )
-      const original = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
-      Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive: true } })
-      try {
-        expect(actions.has('sendMessage')).toBe(kind === 'send')
-        expect(actions.has('updateResource')).toBe(kind !== 'editor')
-        if (kind === 'editor') {
-          await expect(actions.sendMessage({ sessionId: 'one', text: 'hi' })).rejects.toMatchObject({
-            code: 'PERMISSION_DENIED'
-          })
-          expect(confirm).not.toHaveBeenCalled()
-          return
-        }
-        if (kind === 'send') {
-          await actions.sendMessage({ sessionId: 'one', text: 'hi' })
-          expect(send).toHaveBeenCalledExactlyOnceWith({ text: 'hi' })
-        } else {
-          const request = actions.updateResource({
-            resourceId: kind === 'foreign' ? 'two' : 'one',
-            value: { name: 'New' }
-          })
-          if (kind === 'rename') {
-            await request
-            expect(rename).toHaveBeenCalledExactlyOnceWith('one', 'New')
-          } else {
-            if (kind === 'stale') unmount()
-            await expect(request).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
-            expect(rename).not.toHaveBeenCalled()
-          }
-        }
-        expect(confirm).toHaveBeenCalledTimes(kind === 'foreign' || kind === 'stale' ? 0 : 1)
-      } finally {
-        if (original) Object.defineProperty(navigator, 'userActivation', original)
-        else Reflect.deleteProperty(navigator, 'userActivation')
-        unmount()
-        registration.dispose()
+      return () => {}
+    })
+    const requestSpy = vi.spyOn(ipcApi, 'request').mockImplementation(async (route, input) => {
+      if (route === 'plugin.host.call') {
+        const payload = input as { path: string[] }
+        if (payload.path.join('.') === 'agent.turns.submit') return { ok: true, data: true }
+      }
+      if (route === 'plugin.list') return []
+      return { ok: false, error: { code: PluginErrorCode.NOT_FOUND, message: 'unknown' } }
+    })
+
+    const regAlpha = uiPluginRegistry.registerPlugin(defineUiPlugin({ id: 'fixture.alpha', setup() {} }))
+    const betaEvent = defineEvent<{ count: number }>('fixture.beta', 'ping')
+    let alphaWindow: ReturnType<typeof useWindow> = null
+    let alphaAgent: ReturnType<typeof useAgent> = null
+    let betaWindow: ReturnType<typeof useWindow> = null
+    let betaAgent: ReturnType<typeof useAgent> = null
+    const receivedBetaEvents: number[] = []
+    let capturedBoundaryError: unknown = null
+
+    class EventErrorBoundary extends Component<{ readonly children: ReactNode }, { readonly hasError: boolean }> {
+      override state = { hasError: false }
+      static getDerivedStateFromError(err: unknown) {
+        capturedBoundaryError = err
+        return { hasError: true }
+      }
+      override render() {
+        return this.state.hasError ? <span data-testid="forged-event-rejected" /> : this.props.children
       }
     }
-  )
+
+    function AlphaPanel() {
+      alphaWindow = useWindow()
+      alphaAgent = useAgent()
+      const handleBetaPing = useCallback((payload: { count: number }) => {
+        receivedBetaEvents.push(payload.count)
+      }, [])
+      usePluginEvent(betaEvent, handleBetaPing)
+      return null
+    }
+
+    function BetaDisabledPanel() {
+      betaWindow = useWindow()
+      betaAgent = useAgent()
+      return null
+    }
+
+    function ForgedEventSubscriber() {
+      const noop = useCallback(() => {}, [])
+      usePluginEvent({ pluginId: 'fixture.beta', event: 'ping' }, noop)
+      return null
+    }
+
+    const view = render(
+      <CherryPluginUiHostProvider>
+        <PluginScopeProvider pluginId="fixture.alpha">
+          <AlphaPanel />
+          <EventErrorBoundary>
+            <ForgedEventSubscriber />
+          </EventErrorBoundary>
+        </PluginScopeProvider>
+        <PluginScopeProvider pluginId="fixture.beta">
+          <BetaDisabledPanel />
+        </PluginScopeProvider>
+      </CherryPluginUiHostProvider>
+    )
+
+    try {
+      expect(alphaWindow).not.toBeNull()
+      expect(alphaAgent).not.toBeNull()
+      expect(betaWindow).toBeNull()
+      expect(betaAgent).toBeNull()
+
+      expect(screen.getByTestId('forged-event-rejected')).toBeInTheDocument()
+      expect(capturedBoundaryError).toBeInstanceOf(PluginError)
+      expect((capturedBoundaryError as PluginError).code).toBe(PluginErrorCode.PERMISSION_DENIED)
+
+      alphaWindow!.notify({ level: 'info', title: 'Scoped toast' })
+      expect(infoSpy).toHaveBeenCalledWith({ title: 'Scoped toast', description: undefined })
+
+      const accepted = await alphaAgent!.turns.submit('sess-a', 'Run check')
+      expect(accepted).toBe(true)
+      expect(requestSpy).toHaveBeenCalledWith(
+        'plugin.host.call',
+        expect.objectContaining({
+          caller: { kind: 'plugin', pluginId: 'fixture.alpha', generation: expect.any(Number) },
+          path: ['agent', 'turns', 'submit'],
+          input: { sessionId: 'sess-a', text: 'Run check' }
+        })
+      )
+
+      act(() => {
+        for (const handler of eventHandlers) {
+          handler({ pluginId: 'fixture.beta', event: 'ping', payload: { count: 7 } })
+        }
+      })
+      expect(receivedBetaEvents).toEqual([7])
+
+      const capturedWindow = alphaWindow!
+      regAlpha.dispose()
+      expect(() => capturedWindow.notify({ level: 'info', title: 'Stale' })).toThrowError(
+        expect.objectContaining({ code: PluginErrorCode.UNAVAILABLE })
+      )
+      await expect(capturedWindow.openExternalUrl('https://example.org/')).rejects.toMatchObject({
+        code: PluginErrorCode.UNAVAILABLE
+      })
+    } finally {
+      view.unmount()
+      regAlpha.dispose()
+      errorSpy.mockRestore()
+    }
+  })
 
   it('bridges plugin right-panel slots into RightPanelProvider and isolates render crashes in ErrorBoundary', () => {
     const registry = new UiPluginRegistry()
@@ -373,7 +433,7 @@ describe('Renderer plugin host bridges', () => {
     let capturedErrorCode = ''
 
     function RpcConsumer() {
-      const client = usePluginRpcClient('fixture.alpha') as unknown as {
+      const client = usePluginRpcClient() as unknown as {
         status: {
           get(input: { root: string }): Promise<{ label: string }>
           fail(input: { root: string }): Promise<void>
@@ -399,7 +459,9 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <RpcConsumer />
+          <PluginScopeProvider pluginId="fixture.alpha">
+            <RpcConsumer />
+          </PluginScopeProvider>
         </CherryPluginUiHostProvider>
       </CommandContextKeyProvider>
     )
@@ -904,7 +966,6 @@ describe('Renderer plugin host bridges', () => {
     const registry = new UiPluginRegistry()
     const openRightPanel = vi.fn()
     const openFileInEditor = vi.fn()
-    const sendAgentPrompt = vi.fn(async () => {})
     const scope: AgentSessionScope = {
       sessionId: 'sess-2',
       workspaceId: 'ws-2',
@@ -926,9 +987,6 @@ describe('Renderer plugin host bridges', () => {
           </button>
           <button type="button" onClick={() => actions.openFileInEditor('src/app.ts', 42)}>
             Open File
-          </button>
-          <button type="button" onClick={() => void actions.sendAgentPrompt('Fix CI', { sessionId: s.sessionId })}>
-            Send Prompt
           </button>
         </div>
       )
@@ -961,7 +1019,7 @@ describe('Renderer plugin host bridges', () => {
     render(
       <CommandContextKeyProvider>
         <CherryPluginUiHostProvider>
-          <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor, sendAgentPrompt }}>
+          <AgentSessionPluginProvider scope={scope} actions={{ openRightPanel, openFileInEditor }}>
             <AgentSessionHeaderSlots registry={registry} />
           </AgentSessionPluginProvider>
         </CherryPluginUiHostProvider>
@@ -971,11 +1029,9 @@ describe('Renderer plugin host bridges', () => {
     expect(screen.getByTestId('header-scope-session')).toHaveTextContent('sess-2')
     fireEvent.click(screen.getByText('Open Panel'))
     fireEvent.click(screen.getByText('Open File'))
-    fireEvent.click(screen.getByText('Send Prompt'))
 
     expect(openRightPanel).toHaveBeenCalledWith('panel-a')
     expect(openFileInEditor).toHaveBeenCalledWith('src/app.ts', 42)
-    expect(sendAgentPrompt).toHaveBeenCalledWith('Fix CI', { sessionId: 'sess-2' })
     spy.mockRestore()
   })
 

@@ -5,11 +5,20 @@ import { fileURLToPath } from 'node:url'
 import { type Node, ScriptKind, SyntaxKind } from '@typescript/native/ast'
 import {
   isCallExpression,
+  isClassDeclaration,
   isExportDeclaration,
+  isExportKeyword,
+  isFunctionDeclaration,
   isIdentifier,
   isImportDeclaration,
+  isInterfaceDeclaration,
+  isNamedExports,
   isNoSubstitutionTemplateLiteral,
-  isStringLiteral
+  isPropertySignatureDeclaration,
+  isMethodSignatureDeclaration,
+  isStringLiteral,
+  isTypeAliasDeclaration,
+  isVariableStatement
 } from '@typescript/native/ast/is'
 import { API, JsxEmit, ModuleKind, ScriptTarget } from '@typescript/native/sync'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -110,11 +119,13 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
     expect(Object.keys(manifest.exports ?? {})).toEqual([
       '.',
       './api',
+      './host',
       './server',
       './server/agent',
       './ui',
       './ui/agent'
     ])
+    expect(Object.keys((manifest.exports?.['./host'] as Record<string, unknown>) ?? {})).toEqual(['cherry-host'])
   })
 
   it('keeps the callable host API independent of external runtime imports', () => {
@@ -181,7 +192,10 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       '../../src/server/index.ts',
       '../../src/server/agent/index.ts',
       '../../src/ui/index.ts',
+      '../../src/ui/scope.ts',
       '../../src/ui/agent/index.ts',
+      '../../src/ui/agent/scope.ts',
+      '../../src/host/index.ts',
       '../../../../src/main/data/db/schemas/pluginStorage.ts',
       '../../../../src/main/data/services/PluginStorageService.ts',
       '../../../../src/main/services/plugins/PluginRegistryService.ts',
@@ -209,5 +223,75 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
         forbiddenCoreTokens
       )
     }
+  })
+
+  it('keeps host-assembly and retired escape-hatch symbols out of public plugin-sdk/ui entrypoints', () => {
+    const forbiddenExports = [
+      'PluginUiHostBridge',
+      'PluginUiHostProvider',
+      'PluginScopeProvider',
+      'useOptionalPluginUiHostBridge',
+      'usePluginScopeId',
+      'useCurrentPluginId',
+      'createPluginRpcClient',
+      'AgentSessionPluginProvider',
+      'AgentSessionPluginBridgeValue',
+      'AgentSurface',
+      'AgentSurfaceProvider',
+      'useHostActions',
+      'PluginHostActions',
+      'sendAgentPrompt',
+      'PluginHostBridge',
+      'PluginSessionHost',
+      'useRegisterPluginSender'
+    ]
+    const collectExports = (entryPath: string): Set<string> => {
+      const names = new Set<string>()
+      visitSource(entryPath, read(entryPath), (node) => {
+        if (isExportDeclaration(node) && node.exportClause && isNamedExports(node.exportClause)) {
+          for (const spec of node.exportClause.elements) {
+            names.add(spec.name.text)
+          }
+        }
+        if (
+          (isFunctionDeclaration(node) ||
+            isInterfaceDeclaration(node) ||
+            isTypeAliasDeclaration(node) ||
+            isClassDeclaration(node)) &&
+          node.name &&
+          node.modifiers?.some(isExportKeyword)
+        ) {
+          names.add(node.name.text)
+        }
+        if (isVariableStatement(node) && node.modifiers?.some(isExportKeyword)) {
+          for (const decl of node.declarationList.declarations) {
+            if (isIdentifier(decl.name)) names.add(decl.name.text)
+          }
+        }
+      })
+      return names
+    }
+
+    for (const entry of ['../../src/ui/index.ts', '../../src/ui/agent/index.ts']) {
+      const exported = collectExports(entry)
+      for (const symbol of forbiddenExports) {
+        expect(exported.has(symbol), `${entry} must not export ${symbol}`).toBe(false)
+      }
+    }
+
+    const sessionActionMembers = new Set<string>()
+    visitSource('../../src/ui/agent/scope.ts', read('../../src/ui/agent/scope.ts'), (node) => {
+      if (isInterfaceDeclaration(node) && node.name.text === 'AgentSessionActions') {
+        for (const member of node.members) {
+          if (
+            (isPropertySignatureDeclaration(member) || isMethodSignatureDeclaration(member)) &&
+            isIdentifier(member.name)
+          ) {
+            sessionActionMembers.add(member.name.text)
+          }
+        }
+      }
+    })
+    expect(sessionActionMembers.has('sendAgentPrompt')).toBe(false)
   })
 })

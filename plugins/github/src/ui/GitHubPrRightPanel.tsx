@@ -20,7 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { useAgent, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Badge,
@@ -125,7 +125,24 @@ export function GitHubPrRightPanel({
 }) {
   const { t } = usePluginTranslation()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const { notify, openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
+  const agentApi = useAgent()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
+  const openExternalUrl = useCallback(
+    (url: string) => {
+      void windowApi?.openExternalUrl(url).catch(() => {})
+    },
+    [windowApi]
+  )
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
@@ -455,6 +472,27 @@ export function GitHubPrRightPanel({
     }
   }
 
+  const submitAgentPrompt = async (prompt: string) => {
+    if (!agentApi) {
+      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
+      return
+    }
+    try {
+      const sent = await agentApi.turns.submit(scope.sessionId, prompt)
+      if (!sent) {
+        notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
+        return
+      }
+      notify({ level: 'info', title: t('toast.sent_to_agent') })
+    } catch (err) {
+      notify({
+        level: 'error',
+        title: t('toast.action_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
+
   const handleAutofixCheck = async (check: PullRequestCheck) => {
     if (!detail) return
     const cachedLog = expandedLogs[check.id]
@@ -481,12 +519,7 @@ export function GitHubPrRightPanel({
       logExcerpt,
       logScope
     })
-    const sent = await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
-    if (sent === false) {
-      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
-      return
-    }
-    notify({ level: 'info', title: t('toast.sent_to_agent') })
+    await submitAgentPrompt(prompt)
   }
 
   const handleReplyThread = async (threadId: string) => {
@@ -554,12 +587,7 @@ export function GitHubPrRightPanel({
       prTitle: detail.title,
       thread
     })
-    const sent = await sessionActions.sendAgentPrompt(prompt, { sessionId: scope.sessionId })
-    if (sent === false) {
-      notify({ level: 'warn', title: t('toast.agent_prompt_rejected') })
-      return
-    }
-    notify({ level: 'info', title: t('toast.sent_to_agent') })
+    await submitAgentPrompt(prompt)
   }
 
   const visibleThreads = useMemo(() => {

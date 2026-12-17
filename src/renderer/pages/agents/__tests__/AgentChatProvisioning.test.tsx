@@ -25,9 +25,7 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   stop: vi.fn(async () => {}),
   sendMessage: vi.fn<AgentChatRuntimeState['sendMessage']>(async () => true),
-  onSendAgentPrompt: undefined as
-    | ((prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean>)
-    | undefined
+  sendViaComposer: undefined as AgentChatRuntimeState['sendMessage'] | undefined
 }))
 
 const defaultQuery = mockUseQuery.getMockImplementation()!
@@ -65,32 +63,27 @@ vi.mock('../AgentComposerSlot', () => ({
     belowControls?: ReactNode
     sendDisabled?: boolean
     sendMessage: AgentChatRuntimeState['sendMessage']
-  }) => (
-    <div>
-      {aboveControls}
-      <button
-        type="button"
-        data-testid="composer-send"
-        disabled={sendDisabled}
-        onClick={() => void sendMessage({ text: 'From composer' })}>
-        Send
-      </button>
-      {belowControls}
-    </div>
-  )
+  }) => {
+    mocks.sendViaComposer = sendMessage
+    return (
+      <div>
+        {aboveControls}
+        <button
+          type="button"
+          data-testid="composer-send"
+          disabled={sendDisabled}
+          onClick={() => void sendMessage({ text: 'From composer' })}>
+          Send
+        </button>
+        {belowControls}
+      </div>
+    )
+  }
 }))
 
 vi.mock('../components/AgentRightPane', () => ({
   AgentRightPane: {
-    Scope: ({
-      children,
-      onSendAgentPrompt
-    }: PropsWithChildren<{
-      onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean>
-    }>) => {
-      mocks.onSendAgentPrompt = onSendAgentPrompt
-      return <>{children}</>
-    },
+    Scope: ({ children }: PropsWithChildren) => <>{children}</>,
     DetailsLayout: ({ children }: PropsWithChildren) => <>{children}</>,
     Viewport: () => null,
     BottomViewport: () => null,
@@ -181,7 +174,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     MockUseCacheUtils.resetMocks()
     MockUseDataApiUtils.resetMocks()
     mocks.sendMessage.mockReset().mockResolvedValue(true)
-    mocks.onSendAgentPrompt = undefined
+    mocks.sendViaComposer = undefined
     mockUseQuery.mockImplementation((path, options) => {
       const result = defaultQuery(path, options)
       return path === '/agent-workspaces' ? { ...result, data: [workspace] } : result
@@ -189,7 +182,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     await i18n.changeLanguage('en-US')
   })
 
-  it('sends only one create_session IPC when sendAgentPrompt is double-invoked and lets Cancel abort cleanly', async () => {
+  it('sends only one create_session IPC when composer send is double-invoked and lets Cancel abort cleanly', async () => {
     const createRequests: Array<{ operationId: string }> = []
     let rejectCreate: ((error: unknown) => void) | undefined
     const cancelRequests: Array<{ operationId: string }> = []
@@ -227,15 +220,13 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
 
-    const sendAgentPrompt = mocks.onSendAgentPrompt!
-    expect(await sendAgentPrompt('   ')).toBe(false)
-    expect(await sendAgentPrompt('Fix CI', { sessionId: 'other-session' })).toBe(false)
+    const sendViaComposer = mocks.sendViaComposer!
 
     let firstPromise!: Promise<boolean>
     let secondPromise!: Promise<boolean>
     act(() => {
-      firstPromise = sendAgentPrompt('Fix CI')
-      secondPromise = sendAgentPrompt('Fix CI')
+      firstPromise = sendViaComposer({ text: 'Fix CI' })
+      secondPromise = sendViaComposer({ text: 'Fix CI' })
     })
 
     expect(await secondPromise).toBe(false)
@@ -298,7 +289,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     let result = false
     let pendingResult!: Promise<boolean>
     act(() => {
-      pendingResult = mocks.onSendAgentPrompt!('Fix CI')
+      pendingResult = mocks.sendViaComposer!({ text: 'Fix CI' })
     })
     result = await pendingResult
 
@@ -357,7 +348,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     let pending!: Promise<boolean>
     act(() => {
-      pending = mocks.onSendAgentPrompt!('Fix CI')
+      pending = mocks.sendViaComposer!({ text: 'Fix CI' })
     })
 
     const nextBootstrap: AgentConversationBootstrap = {
@@ -434,7 +425,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     let pending!: Promise<boolean>
     act(() => {
-      pending = mocks.onSendAgentPrompt!('Fix CI')
+      pending = mocks.sendViaComposer!({ text: 'Fix CI' })
     })
 
     rerender(
@@ -722,7 +713,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     await waitFor(() => expect(screen.getByTestId('composer-send')).toBeEnabled())
   })
 
-  it('routes a delayed sendAgentPrompt while hidden through the session worktree provisioner instead of bypassing into the original workspace', async () => {
+  it('routes a delayed send while hidden through the session worktree provisioner instead of bypassing into the original workspace', async () => {
     const createRequests: Array<{ operationId: string }> = []
     let resolveCreate: ((value: AgentSessionEntity) => void) | undefined
     let rejectCreate: ((error: unknown) => void) | undefined
@@ -773,7 +764,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
     )
 
     await user.click(await screen.findByRole('checkbox', { name: 'New worktree' }))
-    const capturedSend = mocks.onSendAgentPrompt!
+    const capturedSend = mocks.sendViaComposer!
 
     rerender(
       <Activity mode="hidden">
@@ -788,7 +779,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     let cancelledHidden!: Promise<boolean>
     act(() => {
-      cancelledHidden = capturedSend('Autofix CI', { sessionId: 'session-1' })
+      cancelledHidden = capturedSend({ text: 'Autofix CI' })
     })
     await waitFor(() => expect(createRequests).toHaveLength(1))
     expect(mocks.sendMessage).not.toHaveBeenCalled()
@@ -802,7 +793,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     let pendingHidden!: Promise<boolean>
     act(() => {
-      pendingHidden = capturedSend('Autofix CI', { sessionId: 'session-1' })
+      pendingHidden = capturedSend({ text: 'Autofix CI' })
     })
     await waitFor(() => expect(createRequests).toHaveLength(2))
     expect(mocks.sendMessage).not.toHaveBeenCalled()
@@ -945,7 +936,7 @@ describe('AgentChat concurrent worktree provisioning guard', () => {
 
     let pending!: Promise<boolean>
     act(() => {
-      pending = mocks.onSendAgentPrompt!('Fix CI')
+      pending = mocks.sendViaComposer!({ text: 'Fix CI' })
     })
 
     const nextBootstrap: AgentConversationBootstrap = {

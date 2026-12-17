@@ -42,7 +42,7 @@ Renderer calls
   CherryPluginUiHostProvider -> UiPluginRegistry
   Menu / Keybinding -> read-only contribution index
   Selected action -> CommandService.execute
-  PluginSessionHost -> PluginHostBridge -> scoped host actions
+  PluginScopeProvider -> BoundPluginScope -> PluginApiService (api.window / api.agent)
 ```
 
 Keep the existing [manager dependencies](../../../../src/main/features/plugins/PluginManagerService.ts). The manager stops accepting changes before dependencies shut down. The manager reserves built-in IDs from the bootstrap list even before registration. It reads Preference to decide which modules to activate at startup and after clearing data. It combines that choice with the runtime snapshot from `getRuntime`. Activation failure changes runtime status while preserving user intent. Initial catalog publication follows reconciliation. The registry never calls back into the manager for installation policy. Consumers that need ready providers must wait for reconciliation or subscribe to activation and retry pending cleanup.
@@ -83,7 +83,7 @@ The SDK exports types, authoring helpers and local disposal primitives. The host
 
 #### Publication and disposal in a window
 
-1. **Parse at entry.** Main verifies package integrity, origin and execution profile. The renderer decodes the static IPC result. Derive the permitted location type and runtime validator from one explicit public subset of `MenuId`. Include `resource.context`, reject `resource.other`, and keep internal locations private. The [host bridge](../../../../src/renderer/services/plugins/PluginHostBridge.ts) checks privileges again when an action crosses the trust boundary.
+1. **Parse at entry.** Main verifies package integrity, origin and execution profile. The renderer decodes the static IPC result. Derive the permitted location type and runtime validator from one explicit public subset of `MenuId`. Include `resource.context`, reject `resource.other`, and keep internal locations private. When a UI call invokes window or agent capabilities, [`PluginScopeProvider`](../../../../packages/plugin-sdk/src/ui/scope.ts) binds one immutable `pluginId` scope and [`PluginApiService`](../../../../src/renderer/services/plugins/PluginApiService.ts) validates inputs with Zod and checks the activation lifetime.
 2. **Compile before publication.** Resolve local IDs, command references, conditions, shortcuts, ownership and quotas in pure functions. Check collisions against the current snapshot before swapping. A rejected candidate emits no change. Preserve the prior valid snapshot only while its source and grants remain authorized.
 3. **Publish once per window.** Apply only newer revisions, including removal. Retain the last revision after removal to reject stale replies. Reconcile list responses with events by revision. Prepare the UI snapshot and the command, shortcut and menu indexes before notifying their readers. Failed setup publishes no entries or locale changes. Report a failing subscriber independently so other readers and the removal handle survive. Existing React views retain local handlers. Cherry and native menus read the same projection.
 4. **Dispatch once.** Check the view before invoking its handler. Strip `viewId` from plugin targets. A replacement that times out before dispatch may fall back. After dispatch, request cancellation and report uncertain completion if needed. Never start the default action merely because the timer expired. Keep transactional commands outside the replacement allowlist.

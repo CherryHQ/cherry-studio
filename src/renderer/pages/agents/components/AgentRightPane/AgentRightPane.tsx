@@ -17,11 +17,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import {
-  type AgentSessionActions,
-  AgentSessionPluginProvider,
-  type AgentSessionScope
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSessionPluginProvider } from '@cherrystudio/plugin-sdk/host'
+import type { AgentSessionActions, AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import type { DiffReviewTarget } from '@cherrystudio/protocol/ui/diff'
 import {
   Badge,
@@ -460,7 +457,6 @@ interface AgentRightPaneScopeProps extends Omit<AgentRightPaneMeta, 'conversatio
   defaultOpen?: boolean
   onOpenChange?: (open: boolean) => void
   onFileNavigationRequestChange?: (request: AgentFileNavigationRequest | null) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
   userOpenIntentSeq?: number
   revealRequest?: ResourceListRevealRequest
   isStreaming?: boolean
@@ -547,7 +543,6 @@ interface AgentRightPaneActionsProviderProps {
   workspaceCurrent: boolean
   pluginSessionScope: AgentSessionScope | null
   requestDiffReviewTarget: (target?: DiffReviewTarget) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean | void>
 }
 
 function AgentRightPaneActionsProvider({
@@ -572,8 +567,7 @@ function AgentRightPaneActionsProvider({
   setFileTreeSearchKeyword,
   workspaceCurrent,
   pluginSessionScope,
-  requestDiffReviewTarget,
-  onSendAgentPrompt
+  requestDiffReviewTarget
 }: AgentRightPaneActionsProviderProps) {
   const { t } = useTranslation()
   const [openLinksInBrowser] = usePreference('app.browser.open_links_in_browser')
@@ -847,11 +841,6 @@ function AgentRightPaneActionsProvider({
     ]
   )
 
-  const onSendPromptRef = useRef(onSendAgentPrompt)
-  useLayoutEffect(() => {
-    onSendPromptRef.current = onSendAgentPrompt
-  })
-
   const pluginSessionActions = useMemo<AgentSessionActions>(
     () => ({
       openRightPanel: (panelId: string) => {
@@ -862,9 +851,7 @@ function AgentRightPaneActionsProvider({
       openDiffReview,
       openFileInEditor: (filePath: string, line?: number) => {
         openArtifactFile(filePath, line !== undefined ? { line } : undefined)
-      },
-      sendAgentPrompt: async (prompt: string, opts?: { readonly sessionId?: string }) =>
-        (await onSendPromptRef.current?.(prompt, opts)) ?? false
+      }
     }),
     [openArtifactFile, openDiffReview, panelActions]
   )
@@ -903,7 +890,6 @@ function AgentRightPaneStateProvider({
   defaultOpen = false,
   onOpenChange,
   onFileNavigationRequestChange,
-  onSendAgentPrompt,
   userOpenIntentSeq,
   revealRequest,
   isStreaming = false,
@@ -1591,8 +1577,7 @@ function AgentRightPaneStateProvider({
                   setFileTreeSearchKeyword={setFileTreeSearchKeyword}
                   workspaceCurrent={fileWorkspace.key === workspaceKey}
                   pluginSessionScope={pluginSessionScope}
-                  requestDiffReviewTarget={requestDiffReviewTarget}
-                  onSendAgentPrompt={onSendAgentPrompt}>
+                  requestDiffReviewTarget={requestDiffReviewTarget}>
                   <TerminalResourcesProvider sessionId={sessionId ?? ''} active={present} extraVisible={bottomOpen}>
                     {editableFileTabs.map((item) => (
                       <FileTabEditSessionBridge
