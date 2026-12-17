@@ -9,6 +9,7 @@ import launchpadPrReviewSvg from './assets/launchpad-pr-review.svg'
 import { clearAllGitHubUiCaches } from './githubDataCache'
 import { GitHubHeaderControl } from './GitHubHeaderControl'
 import { GitHubIssuesPage } from './GitHubIssuesPage'
+import { GitHubLogoIcon } from './GitHubLogoIcon'
 import { GitHubPrInboxPage } from './GitHubPrInboxPage'
 import { GitHubPrRightPanel } from './GitHubPrRightPanel'
 import { GITHUB_PR_PANEL_ID, GitHubPrSummarySection } from './GitHubPrSummarySection'
@@ -31,29 +32,16 @@ export const githubUiPlugin = defineUiPlugin({
   settings: {
     titleKey: 'plugin.title',
     descriptionKey: 'plugin.description',
-    icon: GitPullRequest,
+    icon: GitHubLogoIcon,
     svgIcon: githubPluginSvg,
     component: GitHubSettingsCard,
+    componentPlacement: 'top',
+    componentTitleKey: 'settings.status.title',
     schema: [
-      {
-        key: 'gh.executablePath',
-        type: 'string',
-        labelKey: 'settings.gh_path.label',
-        descriptionKey: 'settings.gh_path.description',
-        placeholderKey: 'settings.gh_path.placeholder',
-        defaultValue: ''
-      },
-      {
-        key: 'github.host',
-        type: 'string',
-        labelKey: 'settings.host.label',
-        descriptionKey: 'settings.host.description',
-        placeholderKey: 'settings.host.placeholder',
-        defaultValue: 'github.com'
-      },
       {
         key: 'pr.defaultDraft',
         type: 'boolean',
+        sectionKey: 'settings.section.workflow',
         labelKey: 'settings.default_draft.label',
         descriptionKey: 'settings.default_draft.description',
         defaultValue: false
@@ -61,6 +49,7 @@ export const githubUiPlugin = defineUiPlugin({
       {
         key: 'pr.defaultMergeMethod',
         type: 'select',
+        sectionKey: 'settings.section.workflow',
         labelKey: 'settings.default_merge.label',
         descriptionKey: 'settings.default_merge.description',
         defaultValue: 'squash',
@@ -73,9 +62,30 @@ export const githubUiPlugin = defineUiPlugin({
       {
         key: 'agent.injectContext',
         type: 'boolean',
+        sectionKey: 'settings.section.workflow',
         labelKey: 'settings.inject_context.label',
         descriptionKey: 'settings.inject_context.description',
         defaultValue: true
+      },
+      {
+        key: 'github.host',
+        type: 'string',
+        sectionKey: 'settings.section.connection',
+        inputKind: 'code',
+        labelKey: 'settings.host.label',
+        descriptionKey: 'settings.host.description',
+        placeholderKey: 'settings.host.placeholder',
+        defaultValue: 'github.com'
+      },
+      {
+        key: 'gh.executablePath',
+        type: 'string',
+        sectionKey: 'settings.section.connection',
+        inputKind: 'path',
+        labelKey: 'settings.gh_path.label',
+        descriptionKey: 'settings.gh_path.description',
+        placeholderKey: 'settings.gh_path.placeholder',
+        defaultValue: ''
       }
     ]
   },
@@ -106,6 +116,7 @@ export const githubUiPlugin = defineUiPlugin({
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: GITHUB_PR_PANEL_ID,
+      order: 40,
       icon: GitPullRequest,
       titleKey: 'panel.title',
       widthPreset: 'inspector',

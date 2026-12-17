@@ -40,13 +40,22 @@ const mockRpcClient = {
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk', () => ({
-  PluginErrorCode: { UNAVAILABLE: 'UNAVAILABLE' }
-}))
+vi.mock('@cherrystudio/plugin-sdk', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
+    PluginErrorCode: {
+      ...(actual.PluginErrorCode as Record<string, string>),
+      UNAVAILABLE: 'UNAVAILABLE'
+    }
+  }
+})
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useAgent: () => ({ turns: { submit: (...args: unknown[]) => mockSubmitTurn(...args) } }),
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
+  usePersistCache: <T,>(_key: string, initial: T) => [initial, vi.fn()] as const,
+  usePluginEvent: () => {},
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
@@ -132,6 +141,9 @@ vi.mock('@cherrystudio/ui', () => {
 
   return {
     Badge,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Skeleton: () => <div />,
+    Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div>,
     Button,
     Checkbox,
     Dialog,
@@ -236,6 +248,13 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
     mockWorkspaceStatus.mockReset()
     mockPrDetail.mockReset()
     mockCheckLog.mockReset()
@@ -245,6 +264,7 @@ describe('GitHubPrRightPanel', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     cleanup()
   })
 
@@ -489,7 +509,7 @@ describe('GitHubPrRightPanel', () => {
 
     // Review thread load error surface
     mockPrDetail.mockResolvedValueOnce(makeDetail({ reviewThreadsError: 'GraphQL timeout', reviewThreads: [] }))
-    fireEvent.click(screen.getByTitle('common.refresh'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
     await waitFor(() => expect(screen.getByText('pr.reviews.load_error')).toBeTruthy())
     expect(screen.getByText('GraphQL timeout')).toBeTruthy()
   })

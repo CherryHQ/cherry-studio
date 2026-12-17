@@ -91,6 +91,7 @@ describe('PluginRegistryService', () => {
   }
 
   afterEach(() => {
+    vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
@@ -1215,5 +1216,21 @@ describe('PluginRegistryService', () => {
     await expect(capturedCtx.system.shellEnv()).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
+  })
+
+  it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
+    const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
+    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+
+    for (const mod of builtins) {
+      const summary = await service.registerPlugin(mod)
+      expect(summary.runtimeState, `${mod.id} faulted: ${summary.lastError ?? 'unknown error'}`).toBe('active')
+      expect(summary.lastError).toBeUndefined()
+    }
+
+    for (const mod of builtins) {
+      await service.deactivatePlugin(mod.id)
+      expect(service.getRuntime(mod.id).runtimeState).toBe('disposed')
+    }
   })
 })
