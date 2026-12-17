@@ -51,6 +51,26 @@ describe('getKnowledgeItemFailureReason', () => {
       'O modelo de OCR local ainda não foi transferido. Transfira-o em Configurações → Modelos Locais → OCR Local e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
     const portuguese =
       'O modelo de OCR local ainda não foi descarregado. Em Configurações → Modelos Locais → OCR Local, clique em «Descarregar» e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
+    const reindexPrefixes = [
+      'Po resetování se nepodařilo naplánovat nové indexování: ',
+      'Die erneute Indexierung konnte nach dem Zurücksetzen nicht eingeplant werden: ',
+      'Δεν ήταν δυνατός ο προγραμματισμός της εκ νέου ευρετηρίασης μετά την επαναφορά: ',
+      'Failed to schedule reindex after reset: ',
+      'No se pudo programar la reindexación tras el restablecimiento: ',
+      'Impossible de planifier la réindexation après la réinitialisation\u00A0: ',
+      'Impossibile pianificare la reindicizzazione dopo il ripristino: ',
+      'リセット後に再インデックス作成をスケジュールできませんでした：',
+      '초기화 후 재색인 일정을 예약하지 못했습니다: ',
+      'Nie udało się zaplanować ponownego indeksowania po zresetowaniu: ',
+      'Não foi possível agendar a reindexação após a reposição: ',
+      'Nu s-a putut programa reindexarea după resetare: ',
+      'Не удалось запланировать повторную индексацию после сброса: ',
+      'ไม่สามารถกำหนดเวลาสร้างดัชนีใหม่หลังจากรีเซ็ตได้: ',
+      'Sıfırlamadan sonra yeniden dizine ekleme planlanamadı: ',
+      'Không thể lên lịch lập chỉ mục lại sau khi đặt lại: ',
+      '重置后调度重新索引失败：',
+      '重設後無法排程重新索引：'
+    ]
     const i18n = createInstance()
     await i18n.init({
       lng: 'en-US',
@@ -70,6 +90,8 @@ describe('getKnowledgeItemFailureReason', () => {
         chinese,
         originalGreek,
         `Failed to schedule reindex after reset: ${originalGreek}`,
+        ...reindexPrefixes.map((prefix) => prefix + originalPortuguese),
+        `Não foi possível agendar a reindexação após a reposição: ${portuguese}`,
         originalPortuguese,
         portuguese,
         'local_ocr_model_not_downloaded',
@@ -83,6 +105,9 @@ describe('getKnowledgeItemFailureReason', () => {
       }
       for (const error of [
         `Parser error: ${english}`,
+        'enqueue failed',
+        'Não foi possível agendar a reindexação após a reposição: unknown',
+        '重置后调度重新索引失败：unknown',
         'Failed to schedule reindex after reset: unknown',
         'Failed to schedule knowledge child item job: unknown',
         'File processing task fp-task-1 failed: unknown'
