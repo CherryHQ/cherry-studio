@@ -19,8 +19,7 @@ import type { DbOrTx } from '@data/db/types'
 import {
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
-  agentTaskRunService,
-  isHeartbeatTaskInput
+  agentTaskRunService
 } from '@data/services/AgentTaskRunService'
 import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -101,7 +100,6 @@ function recordRunSettled(jobId: string): void {
 
 function recordRunsMissed(event: JobMissEvent): void {
   const template = jobScheduleService.getById(event.scheduleId)?.jobInputTemplate
-  if (isHeartbeatTaskInput(template)) return
   const agentId =
     typeof template === 'object' && template !== null ? (template as { agentId?: unknown }).agentId : undefined
   if (typeof agentId !== 'string') return
@@ -174,6 +172,7 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
         .withWriteTx((tx) =>
           agentTaskService.completeMissedRunTx(tx, event.scheduleId!, event.jobId, Date.now(), event.output)
         )
+      application.get('AgentJobsService').releaseRunSession(event.jobId)
     }
     if (event.scheduleId) {
       agentTaskService.notifyRunChange(event.scheduleId, event.jobId, 'projection')
@@ -200,9 +199,8 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput> = {
       window: RECENT_TERMINAL_WINDOW
     })
     try {
-      // Pause and mark in one transaction: a heartbeat sync landing between a
-      // separate pause commit and marker write would re-arm the schedule. The
-      // post-commit timer sync disposes the armed timer (same two-step pattern
+      // Pause and mark in one transaction, so no schedule write lands between
+      // the pause and its marker. The post-commit timer sync disposes the armed timer (same two-step pattern
       // as the other schedule mutations).
       application.get('DbService').withWriteTx((tx) => {
         const snapshot = jobScheduleService.getByIdTx(tx, scheduleId)

@@ -1069,6 +1069,11 @@ describe('EditModelDrawer', () => {
     expect.soft(screen.queryAllByText('$ / models.price.million_tokens')).toHaveLength(8)
     expect.soft(currency).toHaveAttribute('aria-invalid', 'true')
     expect(currency).toHaveAccessibleDescription('models.price.currency_save_blocked')
+    // Destructive action text falls below 4.5:1 on the dark pricing surface.
+    const warning = screen.getByText('models.price.currency_save_blocked')
+    expect(warning).toHaveRole('alert')
+    expect(warning).toHaveClass('text-error')
+    expect(warning).not.toHaveClass('text-destructive')
     expect(price).toHaveAccessibleDescription('models.price.validation_price')
 
     await user.clear(price)

@@ -1,8 +1,3 @@
-import {
-  clampHeartbeatIntervalMinutes,
-  isHeartbeatEnabled,
-  normalizeHeartbeatTimeoutMinutes
-} from '@shared/ai/agentHeartbeat'
 import { normalizePermissionMode } from '@shared/ai/agentPermissionMode'
 import {
   type AgentPromptOverrides,
@@ -57,9 +52,6 @@ export interface AgentFormState {
   envVarsText: string
   /** `configuration.stream_output`; absent means on. */
   streamOutput: boolean
-  heartbeatEnabled: boolean
-  heartbeatInterval: number
-  heartbeatTimeoutMinutes: number
   /** Tri-state driver for `configuration.language`: inherit (undefined), off (null), custom (string). */
   languageMode: AgentLanguageMode
   /** Draft label; only meaningful when `languageMode` is custom. */
@@ -132,9 +124,6 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     permissionMode: asString(cfg.permission_mode),
     envVarsText: envVarsToText(cfg.env_vars),
     streamOutput: cfg.stream_output !== false,
-    heartbeatEnabled: isHeartbeatEnabled(cfg),
-    heartbeatInterval: clampHeartbeatIntervalMinutes(cfg.heartbeat_interval),
-    heartbeatTimeoutMinutes: normalizeHeartbeatTimeoutMinutes(cfg.heartbeat_timeout_minutes),
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
     promptOverrides: { ...cfg.prompt_overrides }
@@ -256,21 +245,6 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
     cfgPatch.stream_output = next.streamOutput
     cfgDirty = true
   }
-  if (baseline.heartbeatEnabled !== next.heartbeatEnabled) {
-    cfgPatch.heartbeat_enabled = next.heartbeatEnabled
-    cfgDirty = true
-  }
-  if (baseline.heartbeatInterval !== next.heartbeatInterval) {
-    if (next.heartbeatEnabled) {
-      cfgPatch.heartbeat_enabled = true
-    }
-    cfgPatch.heartbeat_interval = next.heartbeatInterval
-    cfgDirty = true
-  }
-  if (baseline.heartbeatTimeoutMinutes !== next.heartbeatTimeoutMinutes) {
-    cfgPatch.heartbeat_timeout_minutes = normalizeHeartbeatTimeoutMinutes(next.heartbeatTimeoutMinutes)
-    cfgDirty = true
-  }
   if (baseline.claudeCodeNativePromptEnabled !== next.claudeCodeNativePromptEnabled) {
     cfgPatch.claude_code_native_prompt_enabled = next.claudeCodeNativePromptEnabled
     cfgDirty = true
@@ -297,16 +271,8 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
   return { dto }
 }
 
-/** Reply language, heartbeat and env vars in the edit form's shape, so create saves what edit would. */
-export type AgentCreateSettings = Pick<
-  AgentFormState,
-  | 'languageMode'
-  | 'languageCustom'
-  | 'heartbeatEnabled'
-  | 'heartbeatInterval'
-  | 'heartbeatTimeoutMinutes'
-  | 'envVarsText'
-> &
+/** Reply language and env vars in the edit form's shape, so create saves what edit would. */
+export type AgentCreateSettings = Pick<AgentFormState, 'languageMode' | 'languageCustom' | 'envVarsText'> &
   Partial<Pick<AgentFormState, 'claudeCodeNativePromptEnabled'>>
 
 /**
