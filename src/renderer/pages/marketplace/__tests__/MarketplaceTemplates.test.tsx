@@ -146,6 +146,7 @@ describe('MarketplaceTemplates create', () => {
 
 describe('MarketplaceTemplates description', () => {
   const copyName = 'marketplace.copy_description: Product manager'
+  const copyInstructionsName = 'marketplace.copy_instructions: Product manager'
 
   it('leaves the description selectable outside the details button', async () => {
     const user = userEvent.setup()
@@ -189,7 +190,11 @@ describe('MarketplaceTemplates description', () => {
     const user = userEvent.setup()
     const prompt = 'Plan products.\n\n  Review releases.'
     renderCard({ ...template, description, prompt })
-    await user.click(screen.getByRole('button', { name: copyName }))
+    const copy = screen.getByRole('button', { name: copyInstructionsName })
+    expect(copy).toHaveAttribute('title', 'marketplace.copy_instructions')
+    expect(screen.queryByRole('button', { name: copyName })).not.toBeInTheDocument()
+    await user.click(copy)
+    expect(copy).toHaveAttribute('title', 'common.copied')
     expect(await navigator.clipboard.readText()).toBe(prompt)
   })
 
@@ -197,7 +202,27 @@ describe('MarketplaceTemplates description', () => {
     renderCard({ ...template, description: '', prompt: '' })
     expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: copyName })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: copyInstructionsName })).not.toBeInTheDocument()
   })
+
+  it.each(['', '  \t\n'])(
+    'labels and copies full instructions in details when description is %j',
+    async (description) => {
+      const user = userEvent.setup()
+      const prompt = '  Plan products.\n\n  Review releases.\n'.repeat(40)
+      renderCard({ ...template, description, prompt })
+      await user.click(screen.getByText(template.name))
+      const dialog = within(screen.getByRole('dialog'))
+      const copy = dialog.getByRole('button', { name: 'marketplace.copy_instructions' })
+      expect(copy).toHaveTextContent('marketplace.copy_instructions')
+      expect(dialog.queryByRole('button', { name: 'marketplace.copy_description' })).not.toBeInTheDocument()
+
+      await user.click(copy)
+      expect(await navigator.clipboard.readText()).toBe(prompt)
+      expect(toast.success).toHaveBeenCalledWith('message.copy.success')
+      expect(dialog.getByRole('button', { name: 'common.copied' })).toBeVisible()
+    }
+  )
 
   it('allows selection and copying in details and restores focus before adding', async () => {
     const user = userEvent.setup()

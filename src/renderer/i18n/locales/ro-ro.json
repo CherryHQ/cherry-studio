@@ -3229,6 +3229,7 @@
   "marketplace.category.web_development": "Dezvoltare web",
   "marketplace.configure": "Configurare",
   "marketplace.copy_description": "Copiază descrierea",
+  "marketplace.copy_instructions": "Copiază instrucțiunile",
   "marketplace.curated": "Selecția",
   "marketplace.downloads": "Descărcări",
   "marketplace.included_skills": "Abilități incluse ({{total}})",
