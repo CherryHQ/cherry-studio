@@ -541,7 +541,8 @@ export class McpTaskService extends BaseService {
         statusMessage: null,
         pendingInputRequests: null,
         questionDigest: null,
-        pendingWakeStatus: null
+        pendingWakeStatus: null,
+        ...(meta.lastWokeStatus === 'input_required' ? { lastWokeStatus: null } : {})
       }
       jobService.setMetadataTx(tx, row.id, nextMeta)
       const updated = jobService.getByIdTx(tx, row.id)
@@ -962,7 +963,9 @@ export class McpTaskService extends BaseService {
         nextPollInterval !== current.pollIntervalMs ||
         resolvedExpiresAt !== current.expiresAt ||
         current.pendingInputRequests !== null ||
-        current.questionDigest !== null
+        current.questionDigest !== null ||
+        current.pendingWakeStatus === 'input_required' ||
+        current.lastWokeStatus === 'input_required'
 
       if (!persistentFieldsChanged) {
         if (nextStatusMessage !== current.statusMessage) {
@@ -983,7 +986,9 @@ export class McpTaskService extends BaseService {
           pollIntervalMs: detailed.pollIntervalMs ?? meta.pollIntervalMs,
           expiresAt: detailed.ttlMs !== undefined ? nextExpiresAt : meta.expiresAt,
           pendingInputRequests: null,
-          questionDigest: null
+          questionDigest: null,
+          ...(meta.pendingWakeStatus === 'input_required' ? { pendingWakeStatus: null } : {}),
+          ...(meta.lastWokeStatus === 'input_required' ? { lastWokeStatus: null } : {})
         }
         jobService.setMetadataTx(tx, taskId, nextMeta)
         const after = jobService.getByIdTx(tx, taskId)
@@ -1142,6 +1147,8 @@ export class McpTaskService extends BaseService {
     }
 
     const actionableInputRequests = Object.fromEntries(pendingEntries)
+    const partitioned = partitionTaskInputRequests(actionableInputRequests)
+    const hasInteractiveInput = partitioned.interactiveEntries.length > 0
     const digest = computeQuestionDigest(row.serverId, row.toolName, actionableInputRequests)
     const samePrompt = row.status === 'input_required' && row.questionDigest === digest
 
@@ -1149,7 +1156,8 @@ export class McpTaskService extends BaseService {
       !samePrompt ||
       resolvedExpiresAt !== row.expiresAt ||
       resolvedPollIntervalMs !== row.pollIntervalMs ||
-      resolvedStatusMessage !== row.statusMessage
+      resolvedStatusMessage !== row.statusMessage ||
+      (!hasInteractiveInput && row.pendingWakeStatus === 'input_required')
 
     let updated: McpTaskRecord | null = row
     if (hasFieldChange) {
@@ -1158,12 +1166,16 @@ export class McpTaskService extends BaseService {
         const current = snap ? jobToMcpTaskRecord(snap) : null
         if (!snap || !current || isTerminalTaskStatus(current.status)) return null
         const meta = extractMcpTaskJobMetadata(snap)
+        const alreadySamePrompt = current.status === 'input_required' && current.questionDigest === digest
+        const promptChanged =
+          current.status === 'input_required' && current.questionDigest !== null && current.questionDigest !== digest
         const needsDetachedWake =
-          !samePrompt &&
+          !alreadySamePrompt &&
+          hasInteractiveInput &&
           meta.detached &&
           Boolean(current.sessionId) &&
           Boolean(current.agentId) &&
-          meta.lastWokeStatus !== 'input_required'
+          (meta.lastWokeStatus !== 'input_required' || promptChanged)
         const nextMeta: McpTaskJobMetadata = {
           ...meta,
           taskStatus: 'input_required',
@@ -1176,7 +1188,11 @@ export class McpTaskService extends BaseService {
               : {}),
           pendingInputRequests: actionableInputRequests,
           questionDigest: digest,
-          ...(needsDetachedWake ? { pendingWakeStatus: 'input_required' } : {})
+          ...(needsDetachedWake
+            ? { pendingWakeStatus: 'input_required' }
+            : !hasInteractiveInput && meta.pendingWakeStatus === 'input_required'
+              ? { pendingWakeStatus: null }
+              : {})
         }
         jobService.setMetadataTx(tx, row.id, nextMeta)
         const after = jobService.getByIdTx(tx, row.id)
@@ -1189,10 +1205,8 @@ export class McpTaskService extends BaseService {
       this.emitTaskUpdated(updated)
     }
 
-    const partitioned = partitionTaskInputRequests(actionableInputRequests)
-
     // Auto-fulfill non-interactive requests asynchronously so TTL/status polling stays active.
-    if (partitioned.interactiveEntries.length === 0) {
+    if (!hasInteractiveInput) {
       if (monitorState) {
         for (const [key, rawRequest] of pendingEntries) {
           monitorState.inFlightInputKeys.set(key, JSON.stringify(rawRequest))
@@ -1576,6 +1590,9 @@ export class McpTaskService extends BaseService {
           const snap = jobService.getByIdTx(tx, row.id)
           if (!snap) throw new McpTaskWakeupAbortedError()
           const meta = extractMcpTaskJobMetadata(snap)
+          if (row.pendingWakeStatus && meta.pendingWakeStatus !== targetStatus) {
+            throw new McpTaskWakeupAbortedError()
+          }
           if (meta.lastWokeStatus === targetStatus && !meta.pendingWakeStatus) {
             throw new McpTaskWakeupAbortedError()
           }

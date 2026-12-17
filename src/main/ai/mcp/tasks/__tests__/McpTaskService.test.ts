@@ -1498,4 +1498,311 @@ describe('McpTaskService', () => {
     expect(drained.settled).toBe(true)
     hold.dispose()
   })
+
+  it('does not queue or deliver a wakeup for auto-fulfilled input_required on a detached task', async () => {
+    let startRoots!: () => void
+    let finishTask!: () => void
+    const rootsRequested = new Promise<void>((resolve) => {
+      startRoots = resolve
+    })
+    const taskDone = new Promise<void>((resolve) => {
+      finishTask = resolve
+    })
+    const requestRoots = vi.fn(async () => true)
+
+    const h = createHarness((server, tasks) => {
+      server.registerTool('detached_auto_roots_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 60_000 })
+        void (async () => {
+          try {
+            await rootsRequested
+            await handle.requestInput({ r1: { method: 'roots/list', params: {} } })
+            await taskDone
+            handle.complete({ content: [{ type: 'text', text: 'auto-input-done' }] })
+          } catch {
+            // Closed on teardown.
+          }
+        })()
+        return result as never
+      })
+    })
+    await h.start()
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'detached_auto_roots_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: {
+        agentId: 'agent-1',
+        sessionId: 'sess-auto-wake',
+        topicId: 't-auto-wake',
+        roots: [{ uri: 'file:///tmp/ws', name: 'ws' }],
+        requestRoots
+      }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    startRoots()
+    await vi.waitFor(() => expect(h.updateTaskSpy).toHaveBeenCalledTimes(1), { timeout: 3_000 })
+    expect(requestRoots).toHaveBeenCalledTimes(1)
+
+    const detail = await h.service.getTask(mcpTask.taskId, { refresh: true })
+    expect(detail?.status).toBe('working')
+
+    const rowAfterWorking = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaAfterWorking = extractMcpTaskJobMetadata(rowAfterWorking)
+    expect(metaAfterWorking.pendingWakeStatus).toBeNull()
+    expect(metaAfterWorking.lastWokeStatus).toBeNull()
+
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(0)
+
+    finishTask()
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('status=completed')
+    expect(h.deliveries[0].content).toContain('auto-input-done')
+  })
+
+  it('clears un-flushed input_required pendingWakeStatus when returning to working', async () => {
+    let createdTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('transient_wake_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 5_000, ttlMs: 60_000 })
+        createdTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'transient_wake_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-stale-wake', topicId: 't-stale-wake' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const acceptMock = application.get('AgentSessionDeliveryService').accept as ReturnType<typeof vi.fn>
+    acceptMock.mockImplementationOnce(() => {
+      throw new Error('transient delivery failure')
+    })
+
+    h.fireTaskUpdated({
+      taskId: createdTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 5_000,
+      statusMessage: 'Need confirm',
+      inputRequests: {
+        confirm: {
+          method: 'elicitation/create',
+          params: { mode: 'form', message: 'Confirm?', requestedSchema: { type: 'object', properties: {} } }
+        }
+      }
+    })
+
+    await vi.waitFor(
+      () => {
+        const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+        const meta = row ? extractMcpTaskJobMetadata(row) : undefined
+        expect(meta?.taskStatus).toBe('input_required')
+        expect(meta?.pendingWakeStatus).toBe('input_required')
+      },
+      { timeout: 2_000 }
+    )
+    expect(h.deliveries).toHaveLength(0)
+
+    h.fireTaskUpdated({
+      taskId: createdTaskId,
+      status: 'working',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 5_000,
+      statusMessage: 'Resumed remotely'
+    })
+
+    await vi.waitFor(
+      () => {
+        const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+        const meta = row ? extractMcpTaskJobMetadata(row) : undefined
+        expect(meta?.taskStatus).toBe('working')
+      },
+      { timeout: 2_000 }
+    )
+
+    const workingRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    expect(extractMcpTaskJobMetadata(workingRow).pendingWakeStatus).toBeNull()
+
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(0)
+  })
+
+  it('wakes a detached session for each distinct interactive input_required prompt without duplicating identical prompts', async () => {
+    let startFirstPrompt!: () => void
+    const firstPromptGate = new Promise<void>((resolve) => {
+      startFirstPrompt = resolve
+    })
+    let repromptTaskId = ''
+
+    const h = createHarness((server, tasks) => {
+      server.registerTool('multi_elicit_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 60_000 })
+        void (async () => {
+          try {
+            await firstPromptGate
+            await handle.requestInput({
+              step1: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'Approve step 1?',
+                  requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
+                }
+              }
+            })
+            await handle.requestInput({
+              step2: {
+                method: 'elicitation/create',
+                params: {
+                  mode: 'form',
+                  message: 'Approve step 2?',
+                  requestedSchema: { type: 'object', properties: { ok: { type: 'boolean' } } }
+                }
+              }
+            })
+            handle.complete({ content: [{ type: 'text', text: 'all-steps-done' }] })
+          } catch {
+            // Closed on teardown.
+          }
+        })()
+        return result as never
+      })
+      server.registerTool('reprompt_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        repromptTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'multi_elicit_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-multi-elicit', topicId: 't-multi-elicit' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as {
+      mcpTask: { taskId: string; remoteTaskId: string }
+    }
+
+    startFirstPrompt()
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 3_000 })
+    expect(h.deliveries[0].content).toContain('status=input_required')
+
+    const step1Row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const step1Digest = extractMcpTaskJobMetadata(step1Row).questionDigest!
+    expect(step1Digest).toHaveLength(16)
+
+    // Re-receiving the exact same prompt must not emit a duplicate wakeup.
+    await h.service.getTask(mcpTask.taskId, { refresh: true })
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(1)
+
+    await expect(
+      h.service.respondToTaskInput({
+        taskId: mcpTask.taskId,
+        decision: 'accept',
+        value: { ok: true },
+        questionDigest: step1Digest
+      })
+    ).resolves.toBe(true)
+
+    await vi.waitFor(
+      () => {
+        const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()
+        const meta = row ? extractMcpTaskJobMetadata(row) : undefined
+        expect(meta?.taskStatus).toBe('input_required')
+        expect(meta?.questionDigest).toBeTruthy()
+        expect(meta?.questionDigest).not.toBe(step1Digest)
+      },
+      { timeout: 3_000 }
+    )
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 2_000 })
+    expect(h.deliveries[1].content).toContain('status=input_required')
+
+    const step2Row = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const step2Digest = extractMcpTaskJobMetadata(step2Row).questionDigest!
+    await expect(
+      h.service.respondToTaskInput({
+        taskId: mcpTask.taskId,
+        decision: 'accept',
+        value: { ok: true },
+        questionDigest: step2Digest
+      })
+    ).resolves.toBe(true)
+
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(3), { timeout: 3_000 })
+    expect(h.deliveries[2].content).toContain('status=completed')
+    expect(h.deliveries[2].content).toContain('all-steps-done')
+
+    // Direct input_required -> input_required prompt replacement without an intermediate working poll.
+    const repromptDetached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'reprompt_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-reprompt', topicId: 't-reprompt' }
+    })
+    const { mcpTask: repromptTask } = JSON.parse((repromptDetached.content[0] as { text: string }).text) as {
+      mcpTask: { taskId: string }
+    }
+
+    h.fireTaskUpdated({
+      taskId: repromptTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt A',
+      inputRequests: {
+        promptA: {
+          method: 'elicitation/create',
+          params: { mode: 'form', message: 'Prompt A?', requestedSchema: { type: 'object', properties: {} } }
+        }
+      }
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(4), { timeout: 2_000 })
+
+    h.fireTaskUpdated({
+      taskId: repromptTaskId,
+      status: 'input_required',
+      createdAt: new Date().toISOString(),
+      lastUpdatedAt: new Date().toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt B',
+      inputRequests: {
+        promptB: {
+          method: 'elicitation/create',
+          params: { mode: 'form', message: 'Prompt B?', requestedSchema: { type: 'object', properties: {} } }
+        }
+      }
+    })
+    await vi.waitFor(
+      () => {
+        const row = dbh.db.select().from(jobTable).where(eq(jobTable.id, repromptTask.taskId)).get()
+        expect(row ? extractMcpTaskJobMetadata(row).statusMessage : undefined).toBe('Prompt B')
+      },
+      { timeout: 2_000 }
+    )
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(5), { timeout: 2_000 })
+    expect(h.deliveries[4].content).toContain('Prompt B')
+  })
 })
