@@ -6,6 +6,8 @@ import type { CherryMessagePart } from '@shared/data/types/message'
 import { parsePartialToolInput } from '../model/textBudget'
 import type { ToolCallView } from '../model/toolCallView'
 
+const TREND_ARROW = { up: '↑', down: '↓', flat: '→' } as const
+
 export function isGenUiToolResponse(view: ToolCallView): boolean {
   const { wireName, mcp } = view.identity
   return isGenUiToolName(mcp?.toolName ?? wireName, mcp?.serverId)
@@ -42,8 +44,9 @@ export function projectGenUiPartForCopy(part: CherryMessagePart): CherryMessageP
         lines.push(element.props.text)
         break
       case 'Metric': {
-        const { label, value, delta } = element.props
-        lines.push(`${label}: ${value}${delta ? ` (${delta})` : ''}`)
+        const { label, value, delta, trend } = element.props
+        const direction = trend ? `${TREND_ARROW[trend]} ` : ''
+        lines.push(`${label}: ${value}${delta ? ` (${direction}${delta})` : ''}`)
         break
       }
       case 'Progress': {

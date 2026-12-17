@@ -792,6 +792,35 @@ describe('messageMenuBarActions', () => {
     })
   })
 
+  it.each([
+    ['up', '↑ 4%'],
+    ['down', '↓ 4%'],
+    ['flat', '→ 4%'],
+    [undefined, '4%']
+  ])('preserves the Inline UI metric direction when copying trend %s', async (trend, expected) => {
+    const copyText = vi.fn()
+    const context = createActionContext({
+      actions: { copyText },
+      messageParts: [
+        {
+          type: 'tool-render_ui',
+          toolCallId: 'render-1',
+          state: 'output-available',
+          input: {
+            elements: [
+              { id: 'visitors', type: 'Metric', props: { label: 'Visitors', value: '1,250', delta: '4%', trend } }
+            ]
+          },
+          output: {}
+        }
+      ]
+    })
+
+    await executeMessageMenuBarAction('copy', context)
+
+    expect(copyText).toHaveBeenCalledWith(`Visitors: 1,250 (${expected})`, { successMessage: 'message.copied' })
+  })
+
   it.each([false, true])('does not report an empty Inline UI reply as copied (rich clipboard: %s)', async (rich) => {
     const copyText = vi.fn()
     const copyRichContent = vi.fn()
