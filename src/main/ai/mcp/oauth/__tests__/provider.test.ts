@@ -14,14 +14,12 @@ import {
   type StoredOAuthClientInformation,
   type StoredOAuthTokens
 } from '@modelcontextprotocol/client'
-import { OAuthClientMetadataSchema } from '@modelcontextprotocol/core'
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
   DEFAULT_MCP_OAUTH_REDIRECT_URL,
-  MCP_OAUTH_CLIENT_METADATA_DOCUMENT,
   MCP_OAUTH_CLIENT_METADATA_URL_ENV,
   McpOAuthClientProvider
 } from '../provider'
@@ -449,18 +447,6 @@ describe('McpOAuthClientProvider CIMD support', () => {
     else process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = previousEnvUrl
     vi.restoreAllMocks()
     await fs.rm(configDir, { recursive: true, force: true })
-  })
-
-  it('keeps the canonical client-metadata.json template consistent with McpOAuthClientProvider', () => {
-    const parsed = OAuthClientMetadataSchema.parse(MCP_OAUTH_CLIENT_METADATA_DOCUMENT)
-    const provider = new McpOAuthClientProvider({ serverUrlHash, configDir })
-
-    expect(MCP_OAUTH_CLIENT_METADATA_DOCUMENT.client_id).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
-    expect('client_secret' in MCP_OAUTH_CLIENT_METADATA_DOCUMENT).toBe(false)
-    expect(parsed.token_endpoint_auth_method).toBe('none')
-    expect(parsed.application_type).toBe('native')
-    expect(parsed.redirect_uris).toContain(provider.redirectUrl)
-    expect(parsed).toMatchObject(provider.clientMetadata)
   })
 
   describe('clientMetadataUrl resolution and validation', () => {

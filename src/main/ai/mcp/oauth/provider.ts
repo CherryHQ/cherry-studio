@@ -15,7 +15,6 @@ import { sanitizeUrl } from 'strict-url-sanitise'
 import { application } from '@application'
 import { loggerService } from '@logger'
 
-import clientMetadataDocument from './client-metadata.json'
 import { JsonFileStorage } from './storage'
 import type { OAuthProviderConfig, OAuthProviderOptions } from './types'
 
@@ -23,10 +22,11 @@ const logger = loggerService.withContext('Mcp:OAuthClientProvider')
 
 const DEFAULT_CALLBACK_PORT = 12346
 const DEFAULT_CALLBACK_PATH = '/oauth/callback'
+const DEFAULT_CLIENT_NAME = 'Cherry Studio'
+const DEFAULT_CLIENT_URI = 'https://cherryai.com'
 export const DEFAULT_MCP_OAUTH_REDIRECT_URL = `http://127.0.0.1:${DEFAULT_CALLBACK_PORT}${DEFAULT_CALLBACK_PATH}`
-export const DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL = clientMetadataDocument.client_id
+export const DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL = 'https://cherryai.com/oauth/client-metadata.json'
 export const MCP_OAUTH_CLIENT_METADATA_URL_ENV = 'CHERRY_MCP_OAUTH_CLIENT_METADATA_URL'
-export const MCP_OAUTH_CLIENT_METADATA_DOCUMENT = clientMetadataDocument
 
 const DISABLED_ENV_VALUES = new Set(['off', 'none', 'false'])
 
@@ -72,8 +72,8 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       callbackPort,
       callbackPath,
       configDir: options.configDir || configDir,
-      clientName: options.clientName || clientMetadataDocument.client_name,
-      clientUri: options.clientUri || clientMetadataDocument.client_uri,
+      clientName: options.clientName || DEFAULT_CLIENT_NAME,
+      clientUri: options.clientUri || DEFAULT_CLIENT_URI,
       clientMetadataUrl: resolveClientMetadataUrl(options.clientMetadataUrl, redirectUrl)
     }
     this.storage = new JsonFileStorage(this.config.serverUrlHash, this.config.configDir)
