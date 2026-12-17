@@ -18,7 +18,9 @@ vi.unmock('@cherrystudio/ui')
 const state = vi.hoisted(() => ({
   active: true,
   navigate: vi.fn(),
-  search: { taskId: 'task' } as Record<string, string>
+  search: { taskId: 'task' } as Record<string, string>,
+  activeTasks: { tasks: [] as Array<Record<string, unknown>>, total: 0 },
+  selectedTask: undefined as Record<string, unknown> | undefined
 }))
 vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
   ...(await importOriginal<typeof TabHooks>()),
@@ -30,9 +32,13 @@ vi.mock('@tanstack/react-router', () => ({
 }))
 vi.mock('@renderer/hooks/agent/useTasks', () => ({
   TASKS_PAGE_LIMIT: 50,
-  useAllTasks: () => ({ tasks: [] }),
-  useTask: () => ({ task: undefined }),
-  useCreateTask: () => ({ createTask: vi.fn() })
+  useAllTasks: (status?: unknown) => (status === 'active' ? state.activeTasks : { tasks: [] }),
+  useTask: () => ({ task: state.selectedTask }),
+  useCreateTask: () => ({ createTask: vi.fn() }),
+  useSetTaskEnabled: () => ({ setTaskEnabled: vi.fn() }),
+  useRunTask: () => ({ runTask: vi.fn() }),
+  useUpdateTask: () => ({ updateTask: vi.fn() }),
+  useDeleteTask: () => ({ deleteTask: vi.fn() })
 }))
 vi.mock('../components/ScheduledTaskSidebar', () => ({ ScheduledTaskGroup: () => null }))
 vi.mock('@renderer/components/chat/shell/ConversationShell', () => ({
@@ -87,6 +93,8 @@ beforeEach(() => {
 afterEach(() => {
   state.active = true
   state.search = { taskId: 'task' }
+  state.activeTasks = { tasks: [], total: 0 }
+  state.selectedTask = undefined
   state.navigate.mockReset()
   queryData.clear()
   MockUseDataApiUtils.resetMocks()
@@ -199,4 +207,100 @@ it('toggles the task sidebar through the command only while its tab is active', 
   view.rerender(page())
   act(() => screen.getByRole('button', { name: 'toggle sidebar' }).click())
   expect(pane()).toHaveAttribute('aria-expanded', 'false')
+})
+
+it('requests includeRunId when deep-linking to a run on the task page', () => {
+  const scrollIntoView = vi.fn()
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scrollIntoView
+  state.search = { taskId: 'task', runId: 'older-run' }
+  state.selectedTask = {
+    id: 'task',
+    agentId: 'agent',
+    name: 'Inbox check',
+    prompt: 'Check inbox',
+    status: 'active',
+    trigger: { kind: 'interval', ms: 60_000 },
+    workspace: { type: 'system' },
+    reuseSession: false,
+    reuseSessionId: null,
+    timeoutMinutes: 5,
+    channelIds: [],
+    enabled: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    nextRun: null,
+    lastRun: null
+  }
+  queryData.set('/agent-task-runs', {
+    items: [run({ id: 'older-run', result: 'Older report' })],
+    total: 80,
+    page: 1
+  })
+  try {
+    render(
+      <TabIdContext value="task-tab">
+        <ScheduledTasksPage />
+      </TabIdContext>
+    )
+    expect(mockUseQuery).toHaveBeenCalledWith(
+      '/agent-task-runs',
+      expect.objectContaining({
+        query: expect.objectContaining({ taskId: 'task', includeRunId: 'older-run' }),
+        enabled: true
+      })
+    )
+    expect(screen.getByText('Older report')).toBeInTheDocument()
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
+})
+
+it('queries globally earliest upcoming active tasks when active tasks exceed one page', () => {
+  state.search = {}
+  state.activeTasks = {
+    tasks: [
+      {
+        id: 'later-task',
+        agentId: 'agent-1',
+        name: 'Later task',
+        status: 'active',
+        nextRun: '2099-01-02T09:00:00.000Z'
+      }
+    ],
+    total: 51
+  }
+  queryData.set('/agent-tasks', {
+    items: [
+      {
+        id: 'earliest-page-2',
+        agentId: 'agent-2',
+        name: 'Earliest page-2 task',
+        status: 'active',
+        nextRun: '2099-01-01T08:00:00.000Z'
+      }
+    ],
+    total: 51,
+    page: 1
+  })
+  queryData.set('/agents', {
+    items: [{ id: 'agent-2', name: 'Helper Agent', configuration: {} }],
+    total: 1,
+    page: 1
+  })
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  expect(mockUseQuery).toHaveBeenCalledWith(
+    '/agent-tasks',
+    expect.objectContaining({
+      query: { status: 'active', sortBy: 'nextRun', limit: 3 },
+      enabled: true
+    })
+  )
+  expect(screen.getByText('Earliest page-2 task')).toBeInTheDocument()
+  expect(screen.getByText('Helper Agent')).toBeInTheDocument()
 })

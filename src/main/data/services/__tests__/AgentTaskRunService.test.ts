@@ -1,6 +1,6 @@
 import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
@@ -691,5 +691,86 @@ describe('AgentTaskRunService', () => {
       .run()
     expect(unread()).toEqual([])
     expect(agentTaskRunService.attention().unread).toEqual([])
+  })
+
+  // Catches a notification deep link past the first page omitting the target run or dropping its unread state.
+  it('includes a requested older run on page 1 without duplicating page-1 runs', () => {
+    const taskId = seedTask('Inbox check')
+    const otherTaskId = seedTask('Other task')
+    for (const [id, scheduledAt] of [
+      ['r1', 1000],
+      ['r2', 2000],
+      ['r3', 3000],
+      ['r4', 4000]
+    ] as const) {
+      dbh.db
+        .insert(agentTaskRunTable)
+        .values({
+          id,
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'completed',
+          scheduledAt,
+          ...(id === 'r1' ? { report: 'relayed' as const } : {})
+        })
+        .run()
+    }
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        id: 'other-run',
+        taskId: otherTaskId,
+        agentId: 'agent-1',
+        trigger: 'schedule',
+        status: 'completed',
+        scheduledAt: 500
+      })
+      .run()
+    notificationRecordService.create({
+      eventKey: 'task-result:r1',
+      category: 'system',
+      kind: 'task-result',
+      title: 'Inbox check',
+      message: 'done',
+      createdAt: Date.now(),
+      target: { kind: 'scheduled-task', taskId, runId: 'r1' }
+    })
+
+    const withOld = agentTaskRunService.listAll({ taskId, limit: 2, includeRunId: 'r1' })
+    expect(withOld.runs.map((run) => [run.id, run.unread])).toEqual([
+      ['r4', false],
+      ['r3', false],
+      ['r1', true]
+    ])
+    expect(agentTaskRunService.listAll({ taskId, limit: 2, includeRunId: 'r4' }).runs.map((run) => run.id)).toEqual([
+      'r4',
+      'r3'
+    ])
+    expect(
+      agentTaskRunService.listAll({ taskId, limit: 2, includeRunId: 'other-run' }).runs.map((run) => run.id)
+    ).toEqual(['r4', 'r3'])
+  })
+
+  // Catches attention() falling back to scanning every audit row with a correlated subquery against notifications.
+  it('plans attention unread lookup from notification_record index to agent_task_run primary key', () => {
+    const prepareSpy = vi.spyOn(dbh.sqlite, 'prepare')
+    agentTaskRunService.attention()
+    const unreadSql = prepareSpy.mock.calls
+      .map(([query]) => query)
+      .find((query) => query.includes('notification_record'))
+    prepareSpy.mockRestore()
+    expect(unreadSql).toBeDefined()
+
+    const details = dbh.sqlite
+      .prepare(`EXPLAIN QUERY PLAN ${unreadSql}`)
+      .all(...new Array(unreadSql!.match(/\?/g)?.length ?? 0).fill(0))
+      .map((row) => String((row as { detail: string }).detail))
+    expect(details.some((d) => /SCAN .*agent_task_run/.test(d))).toBe(false)
+    expect(details.some((d) => /CORRELATED/i.test(d))).toBe(false)
+    expect(details.some((d) => /notification_record_time_idx/.test(d))).toBe(true)
+    expect(
+      details.some((d) => /SEARCH .*agent_task_run USING.*PRIMARY KEY|sqlite_autoindex_agent_task_run/.test(d))
+    ).toBe(true)
   })
 })

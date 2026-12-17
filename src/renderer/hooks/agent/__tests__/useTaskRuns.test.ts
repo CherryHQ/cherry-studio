@@ -10,7 +10,7 @@ vi.unmock('@data/hooks/useDataApi')
 
 afterEach(() => vi.restoreAllMocks())
 
-type RunsQuery = { limit: number; taskId?: string }
+type RunsQuery = { limit: number; taskId?: string; includeRunId?: string }
 
 /** Serves `total` runs per task, holding a request while `hold` returns a promise. */
 function serveRuns(total: number, hold?: (query: RunsQuery) => Promise<void> | undefined) {
@@ -72,5 +72,20 @@ describe('useTaskRuns', () => {
     }
 
     expect(result.current.hasMore).toBe(false)
+  })
+
+  it('forwards includeRunId without resetting pagination', async () => {
+    const requests = serveRuns(200)
+    const { Wrapper } = createSWRTestWrapper()
+    const { result, rerender } = renderHook(
+      ({ taskId, includeRunId }: { taskId?: string; includeRunId?: string }) => useTaskRuns({ taskId, includeRunId }),
+      { wrapper: Wrapper, initialProps: { taskId: 'a', includeRunId: undefined as string | undefined } }
+    )
+    await waitFor(() => expect(result.current.runs).toHaveLength(50))
+    act(() => result.current.loadMore())
+    await waitFor(() => expect(result.current.runs).toHaveLength(100))
+
+    rerender({ taskId: 'a', includeRunId: 'old-run' })
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ taskId: 'a', limit: 100, includeRunId: 'old-run' }))
   })
 })

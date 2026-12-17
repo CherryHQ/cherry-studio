@@ -445,7 +445,12 @@ export class AgentTaskService {
   }
 
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
-  listAllTasks(options: ListOptions & { status?: ListTasksQuery['status'] } = {}): {
+  listAllTasks(
+    options: Omit<ListOptions, 'sortBy'> & {
+      status?: ListTasksQuery['status']
+      sortBy?: ListTasksQuery['sortBy']
+    } = {}
+  ): {
     tasks: ScheduledTaskListItem[]
     total: number
   } {
@@ -457,7 +462,13 @@ export class AgentTaskService {
     }
   }
 
-  queryTasks(options: ListOptions & { agentId?: string; status?: ListTasksQuery['status'] }): {
+  queryTasks(
+    options: Omit<ListOptions, 'sortBy'> & {
+      agentId?: string
+      status?: ListTasksQuery['status']
+      sortBy?: ListOptions['sortBy'] | ListTasksQuery['sortBy']
+    }
+  ): {
     tasks: ScheduledTaskEntity[]
     total: number
     activeTotal: number
@@ -488,7 +499,13 @@ export class AgentTaskService {
     })
 
     const sorted = [...filtered].sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+      options.sortBy === 'nextRun'
+        ? (a, b) => {
+            const aTime = a.nextRun ? Date.parse(a.nextRun) : Number.POSITIVE_INFINITY
+            const bTime = b.nextRun ? Date.parse(b.nextRun) : Number.POSITIVE_INFINITY
+            return aTime - bTime || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+          }
+        : (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
     )
     const sliced =
       limit !== undefined
@@ -532,7 +549,13 @@ export class AgentTaskService {
     )
   }
 
-  listAllRuns(options: { filter?: AgentTaskRunFilter; taskId?: string; limit: number; offset?: number }): {
+  listAllRuns(options: {
+    filter?: AgentTaskRunFilter
+    taskId?: string
+    includeRunId?: string
+    limit: number
+    offset?: number
+  }): {
     runs: AgentTaskRunListItem[]
     total: number
   } {
@@ -543,7 +566,9 @@ export class AgentTaskService {
   /** The reply texts and tool calls of a run's retained session, oldest first. */
   getRunProcess(runId: string): AgentTaskRunProcess {
     const run = agentTaskRunService.getById(runId)
-    if (!run?.runSessionId) throw DataApiErrorFactory.notFound('Task run session', runId)
+    if (!run?.runSessionId || run.runSessionKind !== 'background') {
+      throw DataApiErrorFactory.notFound('Task run session', runId)
+    }
     const messages: AgentSessionMessageEntity[] = []
     let cursor: string | undefined
     // Pages run newest first. A forked run session opens with its conversation's history, which
@@ -707,7 +732,8 @@ export class AgentTaskService {
     return {
       id: run.id,
       scheduleId: run.taskId,
-      sessionId: run.runSessionId,
+      // Only a background run session has a process to show.
+      sessionId: run.runSessionKind === 'background' ? run.runSessionId : null,
       // A missed record has no start; it is placed when the miss was detected, not at the last run before it.
       startedAt: timestampToISO(run.startedAt ?? run.scheduledAt),
       durationMs,
@@ -718,8 +744,13 @@ export class AgentTaskService {
       result: run.summary ?? (status === 'skipped' || status === 'coalesced' ? run.reason : null),
       error: settledWithoutResult ? run.reason : null,
       report: run.report,
-      // An archived conversation cannot be opened from the run until it is restored.
-      reportSessionId: run.reportSessionOpen ? run.reportSessionId : null,
+      // An archived conversation cannot be opened from the run until it is restored. A run from
+      // before background sessions ran in a conversation, which holds its result.
+      reportSessionId: run.reportSessionOpen
+        ? run.reportSessionId
+        : run.runSessionKind === 'conversation'
+          ? run.runSessionId
+          : null,
       reportMessageId: run.reportMessageId
     }
   }

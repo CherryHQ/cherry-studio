@@ -338,13 +338,15 @@ export type ListQuery = z.infer<typeof ListQuerySchema>
 export const ListTasksQuerySchema = ListQuerySchema.extend({
   status: z
     .union([ScheduledTaskEntitySchema.shape.status, z.array(ScheduledTaskEntitySchema.shape.status).min(1)])
-    .optional()
+    .optional(),
+  sortBy: z.enum(['createdAt', 'nextRun']).optional()
 })
 export type ListTasksQuery = z.infer<typeof ListTasksQuerySchema>
 
 export const ListAgentTaskRunsQuerySchema = ListQuerySchema.extend({
   filter: AgentTaskRunFilterSchema.optional(),
-  taskId: z.string().min(1).optional()
+  taskId: z.string().min(1).optional(),
+  includeRunId: z.string().min(1).optional()
 })
 export type ListAgentTaskRunsQuery = z.infer<typeof ListAgentTaskRunsQuerySchema>
 

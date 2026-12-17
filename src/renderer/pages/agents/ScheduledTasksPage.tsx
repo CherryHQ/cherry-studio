@@ -8,7 +8,7 @@ import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
-import { useQuery } from '@renderer/data/hooks/useDataApi'
+import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useTaskRunAttention, useTaskRuns } from '@renderer/hooks/agent/useTaskRuns'
 import { TASKS_PAGE_LIMIT, useAllTasks, useCreateTask, useTask } from '@renderer/hooks/agent/useTasks'
@@ -47,8 +47,25 @@ export default function ScheduledTasksPage() {
   const selectedTask = task?.id === taskId && !taskError ? task : null
   const [filter, setFilter] = useState<AgentTaskRunFilter>('all')
   const recent = useTaskRuns({ filter, enabled: mode === 'recent' })
-  const taskRuns = useTaskRuns({ taskId, enabled: mode === 'task' })
+  const taskRuns = useTaskRuns({ taskId, includeRunId: runId, enabled: mode === 'task' })
   const attention = useTaskRunAttention()
+  const hasMoreActiveTasks = (active.total ?? active.tasks.length) > active.tasks.length
+  const { data: upcomingQuery, refetch: refetchUpcoming } = useQuery('/agent-tasks', {
+    query: { status: 'active', sortBy: 'nextRun', limit: 3 },
+    enabled: mode === 'recent' && hasMoreActiveTasks,
+    swrOptions: { keepPreviousData: false }
+  })
+  useDataChange('/agent-tasks', () => {
+    if (mode === 'recent' && hasMoreActiveTasks) void refetchUpcoming()
+  })
+  const upcoming = useMemo(
+    () =>
+      (hasMoreActiveTasks ? (upcomingQuery?.items ?? []) : active.tasks)
+        .filter((item) => item.nextRun)
+        .sort((a, b) => new Date(a.nextRun!).getTime() - new Date(b.nextRun!).getTime())
+        .slice(0, 3),
+    [active.tasks, hasMoreActiveTasks, upcomingQuery?.items]
+  )
 
   const allTasks = useMemo(
     () => [...active.tasks, ...paused.tasks, ...completed.tasks],
@@ -59,8 +76,14 @@ export default function ScheduledTasksPage() {
     if (selectedTask) map.set(selectedTask.id, selectedTask)
     return map
   }, [allTasks, selectedTask])
-  const ids = useMemo(() => [...new Set(allTasks.map((item) => item.agentId))].sort(), [allTasks])
-  const { data: owners } = useQuery('/agents', { query: { ids, limit: 3 * TASKS_PAGE_LIMIT }, enabled: ids.length > 0 })
+  const ids = useMemo(
+    () => [...new Set([...allTasks, ...upcoming].map((item) => item.agentId))].sort(),
+    [allTasks, upcoming]
+  )
+  const { data: owners } = useQuery('/agents', {
+    query: { ids, limit: Math.max(3 * TASKS_PAGE_LIMIT, ids.length) },
+    enabled: ids.length > 0
+  })
   const agents = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent])), [owners])
   const names = useMemo(() => new Map(owners?.items.map((agent) => [agent.id, agent.name])), [owners])
   const agentLabels = useMemo(
@@ -79,14 +102,6 @@ export default function ScheduledTasksPage() {
   )
   const runningTasks = useMemo(() => new Set(attention?.running.map((run) => run.taskId)), [attention])
   const unreadTotal = attention?.unread.reduce((sum, entry) => sum + entry.count, 0) ?? 0
-  const upcoming = useMemo(
-    () =>
-      active.tasks
-        .filter((item) => item.nextRun)
-        .sort((a, b) => new Date(a.nextRun!).getTime() - new Date(b.nextRun!).getTime())
-        .slice(0, 3),
-    [active.tasks]
-  )
 
   const [clickedProcessRun, setProcessRun] = useState<AgentTaskRunListItem | null>(null)
   // The dialog follows the run as it settles; the clicked copy stands in once the run leaves the list.

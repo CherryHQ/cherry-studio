@@ -8,7 +8,12 @@ const RUNS_PAGE_SIZE = 50
 const RUNS_MAX_LIMIT = 500
 
 /** Runs across tasks, or of one task, newest first; `loadMore` widens the window. */
-export function useTaskRuns(options: { filter?: AgentTaskRunFilter; taskId?: string; enabled?: boolean }) {
+export function useTaskRuns(options: {
+  filter?: AgentTaskRunFilter
+  taskId?: string
+  includeRunId?: string
+  enabled?: boolean
+}) {
   const scope = `${options.filter ?? 'all'}:${options.taskId ?? ''}`
   const [page, setPage] = useState({ scope, limit: RUNS_PAGE_SIZE })
   // Another filter or task starts again from the first page.
@@ -17,7 +22,8 @@ export function useTaskRuns(options: { filter?: AgentTaskRunFilter; taskId?: str
     query: {
       limit,
       ...(options.filter && options.filter !== 'all' ? { filter: options.filter } : {}),
-      ...(options.taskId ? { taskId: options.taskId } : {})
+      ...(options.taskId ? { taskId: options.taskId } : {}),
+      ...(options.includeRunId ? { includeRunId: options.includeRunId } : {})
     },
     enabled: options.enabled !== false,
     swrOptions: { keepPreviousData: false }

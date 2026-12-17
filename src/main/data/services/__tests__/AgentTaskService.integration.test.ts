@@ -713,6 +713,59 @@ describe('AgentTaskService active-Agent read contract', () => {
     expect(page.total).toBe(105)
     expect(page.logs.map((log) => log.id)).toEqual(['run-4', 'run-3', 'run-2', 'run-1', 'run-0'])
   })
+
+  it('opens the conversation an earlier version ran a run in, not a process view', () => {
+    seedAgent('owner')
+    const taskId = seedTask('task', 'owner')
+    const conversation = agentSessionService.create({ agentId: 'owner', name: 'old', workspace: { type: 'system' } })
+    seedJob(taskId, 'legacy', { metadata: { sessionId: conversation.id } })
+    reconcileRuns()
+    const run = () => agentTaskService.listAllRuns({ limit: 10 }).runs[0]
+    const logs = () => agentTaskService.getTaskLogs(taskId).logs[0]
+    const refreshed = () =>
+      notifyDataApiDataChangeMock.mock.calls
+        .flatMap(([effects]) => effects)
+        .filter((effect) => effect.endpoint === '/agent-task-runs' || effect.endpoint.endsWith('/logs'))
+
+    expect(() => agentTaskService.getRunProcess('legacy')).toThrow()
+    expect(run()).toMatchObject({ sessionId: null, reportSessionId: conversation.id })
+    expect(logs()).toMatchObject({ sessionId: null, reportSessionId: conversation.id })
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.deleteWithImpact(conversation.id)
+    expect(refreshed().length).toBeGreaterThan(0)
+    expect(run().reportSessionId).toBeNull()
+
+    notifyDataApiDataChangeMock.mockClear()
+    agentSessionService.restore(conversation.id)
+    expect(refreshed().length).toBeGreaterThan(0)
+    expect(run().reportSessionId).toBe(conversation.id)
+  })
+
+  it('sorts active tasks by earliest nextRun across pages when sortBy is nextRun', async () => {
+    seedAgent('owner')
+    const base = Date.now()
+    for (let i = 0; i < 55; i++) {
+      const id = seedTask(`created-${i}`, 'owner')
+      dbh.db
+        .update(jobScheduleTable)
+        .set({ createdAt: base + i, nextRun: base + 100_000 + i * 1000 })
+        .where(eq(jobScheduleTable.id, id))
+        .run()
+    }
+    const earliestOnSecondPage = seedTask('earliest-oldest-created', 'owner')
+    dbh.db
+      .update(jobScheduleTable)
+      .set({ createdAt: base - 10_000, nextRun: base + 1000 })
+      .where(eq(jobScheduleTable.id, earliestOnSecondPage))
+      .run()
+
+    const upcoming = await agentHandlers['/agent-tasks'].GET({
+      query: { status: 'active', sortBy: 'nextRun', limit: 3 }
+    })
+    expect('items' in upcoming && upcoming.items.map((task) => task.id)[0]).toBe(earliestOnSecondPage)
+    expect('items' in upcoming && upcoming.items).toHaveLength(3)
+  })
 })
 
 describe('AgentTaskService ownership mutation contract', () => {
