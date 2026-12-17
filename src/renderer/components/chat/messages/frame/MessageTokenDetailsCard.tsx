@@ -10,7 +10,7 @@ import { useProviderDisplayName } from '@renderer/hooks/useProvider'
 import { shouldShowCallDetails } from '@renderer/utils/taskConfirm'
 import { createDurationFormatter } from '@renderer/utils/time'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
-import { type AiUsageRecordEntry, getAiUsageRecordTotalTokens } from '@shared/data/types/aiUsageRecord'
+import type { AiUsageRecordEntry } from '@shared/data/types/aiUsageRecord'
 
 import type { MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
@@ -460,7 +460,15 @@ const MessageTokenDetailsCard = ({
             </h3>
             <ol className="space-y-1">
               {records.map((record, index) => {
-                const total = getAiUsageRecordTotalTokens(record)
+                // A derived input+output sum is only a measured total when
+                // both components are known; with one side unknown it is a
+                // lower bound and must render as unavailable, not as the
+                // billed total.
+                const total =
+                  record.totalTokens ??
+                  (record.inputTokens !== null && record.outputTokens !== null
+                    ? record.inputTokens + record.outputTokens
+                    : null)
                 const modelLabel = record.modelName ?? record.modelId ?? `#${index + 1}`
                 return (
                   <li

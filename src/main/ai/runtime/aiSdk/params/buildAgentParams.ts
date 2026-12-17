@@ -254,7 +254,16 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
   // capability instead (AC1).
   const taskConfirm =
     request.contextOwner !== 'caller' && assistant
-      ? resolveTaskConfirmRequired(request, assistant, toolSignals, webToolPlan.routes, knowledgeBaseIds)
+      ? resolveTaskConfirmRequired(
+          request,
+          assistant,
+          toolSignals,
+          webToolPlan.routes,
+          knowledgeBaseIds,
+          // Same gates that enable the file-read tools in `resolveTools`:
+          // attachments enable `read_file`, persisted outputs enable `fs_read`.
+          hasFileAttachments || hasPersistedOutputs
+        )
       : { required: false, masterSwitchForced: false }
   const taskConfirmRequired = taskConfirm.required
   // #25333: a confirmed task must not expose provider-native web tools on the
@@ -1073,7 +1082,14 @@ function buildAgentOptions(
     : callerHeaders
   const toolCallLimit = resolveToolCallLimit(assistant)
   const baseStopWhen = createToolCallLimitStopCondition(toolCallLimit)
-  const tokenBudget = request.contextOwner === 'caller' ? undefined : resolveTaskTokenBudget(assistant)
+  // Scope: Assistant chat turns only. Caller-owned requests keep their own
+  // rules, and one-shot utility generations (translation, topic naming, ...)
+  // are not assistant tasks — an unbounded global budget must not fail them
+  // with `task_token_budget_reached` mid-generation.
+  const tokenBudget =
+    request.contextOwner === 'caller' || request.utilityTask || !assistant
+      ? undefined
+      : resolveTaskTokenBudget(assistant)
   // Prior-task usage only seeds an approval continuation: a fresh submit has
   // no recorded usage yet, and an in-place retry of a failed reply keeps the
   // reply id (and its failed attempt's usage) but must start a fresh budget.
@@ -1204,9 +1220,13 @@ export function resolveToolCallLimit(assistant: Assistant | undefined): number {
 }
 
 /**
- * Effective per-task token budget for #25333. Assistant opt-in wins;
- * otherwise the global `chat.task.token_budget` preference applies.
- * 0 / missing = unlimited. Fail-open: preference read errors mean unlimited.
+ * Effective per-task token budget for #25333. An enabled per-assistant
+ * override (`enableTaskTokenBudget`) replaces the global preference
+ * entirely — including an explicit `0`, which means "unlimited for this
+ * assistant" instead of silently inheriting the global cap. With the
+ * override disabled, the global `chat.task.token_budget` preference
+ * applies (0 / missing = unlimited there too). Fail-open: preference
+ * read errors mean unlimited.
  *
  * Scope: Assistant chat turns only. Caller-owned requests (Pi Agent, API
  * gateway) keep their existing uncapped behavior and never consult this.
@@ -1215,17 +1235,15 @@ export function resolveTaskTokenBudget(assistant: Assistant | undefined): number
   const assistantEnabled = assistant?.settings?.enableTaskTokenBudget ?? false
   const assistantBudget = assistant?.settings?.taskTokenBudget
   if (assistantEnabled) {
-    const resolved = resolveSharedTaskTokenBudget({ assistantBudget })
-    if (resolved !== undefined) return resolved
+    return resolveSharedTaskTokenBudget({ assistantBudget })
   }
   try {
     const globalBudget = application.get('PreferenceService').get('chat.task.token_budget') as unknown
     return resolveSharedTaskTokenBudget({
-      assistantBudget: assistantEnabled ? assistantBudget : undefined,
       globalBudget: typeof globalBudget === 'number' ? globalBudget : undefined
     })
   } catch {
-    return assistantEnabled ? resolveSharedTaskTokenBudget({ assistantBudget }) : undefined
+    return undefined
   }
 }
 
@@ -1254,7 +1272,8 @@ export function resolveTaskConfirmRequired(
   assistant: Assistant | undefined,
   toolSignals: Awaited<ReturnType<typeof resolveRequestToolSignals>> | undefined,
   webToolRoutes: WebToolRoutes,
-  knowledgeBaseIds: readonly string[]
+  knowledgeBaseIds: readonly string[],
+  hasFileTools: boolean = false
 ): { required: boolean; masterSwitchForced: boolean } {
   const notRequired = { required: false, masterSwitchForced: false }
   if (request.contextOwner === 'caller' || !assistant) return notRequired
@@ -1270,7 +1289,7 @@ export function resolveTaskConfirmRequired(
       mcpToolCount: toolSignals?.mcpToolIds.size ?? 0,
       mcpResourceServerCount: toolSignals?.mcpResourceServerIds.size ?? 0,
       hasKnowledgeBase: (toolSignals?.hasAnyKnowledgeBase ?? false) && knowledgeBaseIds.length > 0,
-      hasFileTools: false,
+      hasFileTools,
       hasDelegation: toolSignals?.browserEnabled === true || toolSignals?.computerUseEnabled === true,
       maxToolCalls: resolveToolCallLimit(assistant)
     })
@@ -1308,8 +1327,11 @@ function isTemporaryConversation(topicId: string | undefined): boolean {
  * Whether this request resumes a task paused on tool approval. The stream
  * dispatch carries `trigger: 'continue-conversation'`; when a caller drops
  * the trigger, the last assistant message still carries the answered
- * `approval-responded` tool part the SDK needs to replay the approved call.
- * Exported for unit testing.
+ * `approval-responded` tool part. Both decisions count: a denial replays
+ * no tool, but the SDK still opens another billed model call to continue
+ * the turn, so the task-wide budget baseline must carry across denials
+ * exactly as it does across approvals — otherwise repeated denials would
+ * reset the cap to zero each time. Exported for unit testing.
  */
 export function isTaskBudgetApprovalContinuation(request: BuildAgentParamsInput['request']): boolean {
   if (request.trigger === 'continue-conversation') return true
@@ -1318,8 +1340,8 @@ export function isTaskBudgetApprovalContinuation(request: BuildAgentParamsInput[
     const message = messages[index]
     if (message.role !== 'assistant') continue
     return (message.parts ?? []).some((part) => {
-      const candidate = part as unknown as { state?: unknown; approval?: { approved?: unknown } }
-      return candidate.state === 'approval-responded' && candidate.approval?.approved === true
+      const candidate = part as unknown as { state?: unknown }
+      return candidate.state === 'approval-responded'
     })
   }
   return false
@@ -1349,6 +1371,12 @@ export function assertTaskTokenBudgetAllowsApprovalReplay(input: {
  * budget stop with the persisted usage projection keeps the cap task-wide.
  * Only approval continuations consult this — see the caller in
  * `buildAgentOptions`. Fail-open: unreadable usage means starting from zero.
+ *
+ * An in-place retry reuses the same message row, so the projection also
+ * contains the failed attempt's usage. `resetAssistantForRetry` stamps that
+ * pre-retry total as a baseline on the row; subtracting it keeps the seed
+ * scoped to the current attempt (a retry that pauses for approval must not
+ * be pre-charged with the attempt that already failed).
  */
 function resolveTaskBudgetPriorUsedTokens(request: BuildAgentParamsInput['request']): number {
   const messageId = request.messageId
@@ -1356,7 +1384,9 @@ function resolveTaskBudgetPriorUsedTokens(request: BuildAgentParamsInput['reques
   try {
     const projection = aiUsageRecordService.getMessageUsageProjection({ kind: 'chat', id: messageId })
     const total = projection.totalTokens ?? (projection.inputTokens ?? 0) + (projection.outputTokens ?? 0)
-    return Number.isFinite(total) && total > 0 ? Math.floor(total) : 0
+    const baseline = aiUsageRecordService.getMessageTaskTokenBudgetBaseline({ kind: 'chat', id: messageId })
+    const attemptUsed = total - (Number.isFinite(baseline) && baseline > 0 ? baseline : 0)
+    return Number.isFinite(attemptUsed) && attemptUsed > 0 ? Math.floor(attemptUsed) : 0
   } catch (error) {
     logger.warn('Failed to read prior task token usage; starting budget from zero', { error })
     return 0

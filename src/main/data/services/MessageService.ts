@@ -1539,7 +1539,9 @@ export class MessageService {
    * The row identity, parent, sibling group, descendants, and topic active node are deliberately
    * untouched. Usage/cost projection fields stay intact; attempt-local runtime timing and all
    * descendant compaction/context anchors are cleared so later turns cannot reuse context derived
-   * from the failed attempt.
+   * from the failed attempt. The pre-retry usage total is stamped as the task-token-budget
+   * baseline so an approval continuation within the retried attempt seeds its budget from the
+   * retried attempt alone instead of every recorded attempt.
    */
   resetAssistantForRetry(id: string): Message {
     const { updated, affectedIds, topicId } = application.get('DbService').withWriteTx((tx) => {
@@ -1560,6 +1562,9 @@ export class MessageService {
         delete stats.timeFirstTokenMs
         delete stats.timeCompletionMs
         delete stats.timeThinkingMs
+        const baselineTokens = row.stats?.totalTokens ?? (row.stats?.inputTokens ?? 0) + (row.stats?.outputTokens ?? 0)
+        stats.taskTokenBudgetBaselineTokens =
+          Number.isFinite(baselineTokens) && baselineTokens > 0 ? Math.floor(baselineTokens) : 0
       }
       const data: MessageData = {
         parts: [],

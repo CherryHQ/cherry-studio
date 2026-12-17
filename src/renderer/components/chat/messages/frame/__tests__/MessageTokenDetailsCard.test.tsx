@@ -257,8 +257,17 @@ describe('call breakdown visibility', () => {
     const partial = [{ ...records[0], id: 'partial-record', inputTokens: 10, outputTokens: null, totalTokens: null }]
     render(<MessageTokenDetailsCard message={createMessage(usage)} records={partial} />)
 
-    // The known input still shows; the unknown output is unavailable, not zero.
-    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('10 in · — out · 10 total')
+    // The known input still shows; the unknown output is unavailable, not
+    // zero, and the partial input+0 sum is not presented as the total.
+    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('10 in · — out · — total')
+  })
+
+  it('derives the per-call total when both components are known but total is unreported', () => {
+    preferenceMocks.showCallDetails = true
+    const derived = [{ ...records[0], id: 'derived-record', inputTokens: 10, outputTokens: 5, totalTokens: null }]
+    render(<MessageTokenDetailsCard message={createMessage(usage)} records={derived} />)
+
+    expect(screen.getByTestId('message-call-breakdown')).toHaveTextContent('10 in · 5 out · 15 total')
   })
 
   it('keeps measured per-call zeros distinguishable from unknown usage', () => {

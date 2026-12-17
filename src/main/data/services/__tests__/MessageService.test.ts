@@ -626,7 +626,7 @@ describe('MessageService', () => {
         status: 'pending',
         data: { parts: [], modelSelection: 'explicit' }
       })
-      expect(reset.stats).toMatchObject({ totalTokens: 42, requestCount: 1 })
+      expect(reset.stats).toMatchObject({ totalTokens: 42, requestCount: 1, taskTokenBudgetBaselineTokens: 42 })
       expect(reset.stats).not.toHaveProperty('runtimeTiming')
       expect(reset.stats).not.toHaveProperty('contextTokens')
       expect(reset.stats).not.toHaveProperty('timeFirstTokenMs')

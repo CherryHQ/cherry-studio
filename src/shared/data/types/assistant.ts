@@ -96,8 +96,10 @@ export const AssistantSettingsSchema = z.object({
    */
   enableTaskConfirm: z.boolean().optional(),
   /**
-   * Per-task total-token budget. 0 / undefined = unlimited. Optional for the
-   * same backward-compat reason; enforced via a loop stop condition.
+   * Per-task total-token budget. When `enableTaskTokenBudget` is false this
+   * value is ignored and the global budget applies; when true it replaces
+   * the global entirely, with 0 = explicitly unlimited for this assistant.
+   * Optional for backward compat; enforced via a loop stop condition.
    */
   taskTokenBudget: z.number().int().nonnegative().optional(),
   enableTaskTokenBudget: z.boolean().optional(),

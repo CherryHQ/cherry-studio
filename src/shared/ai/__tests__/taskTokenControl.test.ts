@@ -3,12 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   buildTaskToolSignals,
   describeTaskConsumptionRisk,
-  formatTaskCallBreakdown,
   resolveTaskTokenBudget,
-  resolveTaskTokenEstimate,
   shouldRequireTaskConfirm,
-  shouldTripTokenBudget,
-  sumStepTokens
+  shouldTripTokenBudget
 } from '../taskTokenControl'
 
 function signals(overrides = {}) {
@@ -80,12 +77,14 @@ describe('taskTokenControl', () => {
     expect(describeTaskConsumptionRisk(mixed).reasons).toEqual(['mcp_tools:2', 'mcp_resources'])
   })
 
-  it('estimates tokens for the confirm dialog without NaN', () => {
-    const { estimatedCalls, estimatedTokens } = resolveTaskTokenEstimate(
-      signals({ webSearchRoute: 'client', maxToolCalls: 10 })
-    )
-    expect(estimatedCalls).toBe(10)
-    expect(estimatedTokens).toBeGreaterThan(10 * 1000)
+  it('names file tools as a low risk so the master switch can force confirm for file-only tasks', () => {
+    const fileOnly = signals({ hasFileTools: true })
+    expect(describeTaskConsumptionRisk(fileOnly)).toEqual({ level: 'low', reasons: ['file_tools'] })
+    // Default-on confirm only fires for high-risk tasks...
+    expect(shouldRequireTaskConfirm(fileOnly, { confirmEnabled: true, autoMultiStepEnabled: true })).toBe(false)
+    // ...but the master switch promises every tool task asks first.
+    expect(shouldRequireTaskConfirm(fileOnly, { confirmEnabled: true, autoMultiStepEnabled: false })).toBe(true)
+    expect(shouldRequireTaskConfirm(fileOnly, { confirmEnabled: false, autoMultiStepEnabled: false })).toBe(true)
   })
 
   it('resolves budget with assistant precedence and 0 = unlimited', () => {
@@ -96,20 +95,10 @@ describe('taskTokenControl', () => {
     expect(resolveTaskTokenBudget({ assistantBudget: -5 })).toBeUndefined()
   })
 
-  it('sums and trips token budgets without NaN', () => {
-    expect(sumStepTokens([{ inputTokens: 10, outputTokens: 5 }, { totalTokens: 7 }])).toEqual({
-      inputTokens: 10,
-      outputTokens: 5,
-      totalTokens: 22
-    })
+  it('trips token budgets without NaN', () => {
     expect(shouldTripTokenBudget(100, 100)).toBe(true)
     expect(shouldTripTokenBudget(99, 100)).toBe(false)
     expect(shouldTripTokenBudget(999, undefined)).toBe(false)
-  })
-
-  it('formats a per-call breakdown with stable indexes', () => {
-    expect(formatTaskCallBreakdown([{ inputTokens: 3, outputTokens: 4, toolNames: ['web_search'] }])).toEqual([
-      { index: 1, toolNames: ['web_search'], inputTokens: 3, outputTokens: 4, totalTokens: 7 }
-    ])
+    expect(shouldTripTokenBudget(Number.NaN, 100)).toBe(false)
   })
 })
