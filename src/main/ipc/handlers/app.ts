@@ -24,6 +24,12 @@ export const appHandlers: IpcHandlersFor<typeof appRequestSchemas> = {
     application.get('RuntimeQuitConfirmationService').acknowledgePrompt(requestId, senderId),
   'app.quit_confirmation.respond': async ({ requestId, decision }, { senderId }) =>
     application.get('RuntimeQuitConfirmationService').respondPrompt(requestId, decision, senderId),
+  'app.login_experiment.decide': async (action) =>
+    desktopRegionService.getEdition() === 'cn'
+      ? application.get('AnalyticsService').loginExperiment.decide(action)
+      : 'outside',
+  'app.login_experiment.event': async ({ kind, route }) =>
+    application.get('AnalyticsService').loginExperiment.track(kind, route),
   'app.edition.get': async () => desktopRegionService.getEdition(),
   'app.mobile.get_android_download_url': async () => getAndroidDownloadUrl(await regionService.getCountry()),
   'app.get_info': async () => ({

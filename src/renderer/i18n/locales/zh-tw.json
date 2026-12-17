@@ -4044,6 +4044,7 @@
   "onboarding.cloud.no_available_models": "目前帳戶沒有可用模型，請設定其他供應商後繼續。",
   "onboarding.privacy.accept_and_continue": "同意並繼續",
   "onboarding.privacy.accept_policy": "同意隱私權政策",
+  "onboarding.privacy.experiment": "是否同意傳送錯誤報告和使用統計，並將此次安裝識別碼與登入、使用及付款紀錄關聯，以評估新手引導？拒絕後仍可正常使用。",
   "onboarding.privacy.notice": "我已閱讀並同意",
   "onboarding.privacy.period": "",
   "onboarding.privacy.policy": "隱私權政策",

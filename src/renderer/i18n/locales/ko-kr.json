@@ -4044,6 +4044,7 @@
   "onboarding.cloud.no_available_models": "이 계정에서 사용할 수 있는 모델이 없습니다. 다른 제공자를 설정하여 계속하세요.",
   "onboarding.privacy.accept_and_continue": "동의하고 계속",
   "onboarding.privacy.accept_policy": "개인정보 처리방침에 동의",
+  "onboarding.privacy.experiment": "초기 설정 평가를 위해 오류 및 사용 통계 전송과 설치 ID를 로그인, 활동 및 결제 내역에 연결하는 데 동의하시나요? 거절해도 계속 사용할 수 있습니다.",
   "onboarding.privacy.notice": "다음 내용을 읽고 동의합니다:",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "개인정보 처리방침",

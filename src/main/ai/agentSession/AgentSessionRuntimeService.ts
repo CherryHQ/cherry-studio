@@ -5245,6 +5245,7 @@ export class AgentSessionRuntimeService extends BaseService {
         }
       : undefined
     return new PersistenceListener({
+      userAgentTurn: !currentTurn.origin && !currentTurn.headless && currentTurn.taskIds.length > 0,
       topicId: entry.topicId,
       modelId,
       prepareMessage: (message, status) => currentTurn.projection?.prepare(message, status),

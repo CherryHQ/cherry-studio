@@ -1,0 +1,143 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
+
+import { LoginExperiment, loginBucket } from '../LoginExperiment'
+
+const ctx = vi.hoisted(() => ({
+  client: '550e8400-e29b-41d4-a716-446655440000',
+  file: '',
+  fresh: true,
+  consent: false
+}))
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const mocked = mockApplicationFactory({
+    PreferenceService: {
+      get: (k: string) =>
+        ({
+          'app.privacy.policy_version': ctx.consent ? LATEST_PRIVACY_POLICY_VERSION : '',
+          'app.privacy.data_collection.enabled': ctx.consent,
+          'app.user.id': ctx.client,
+          'app.onboarding.provider_setup.status': 'pending'
+        })[k]
+    },
+    DbService: {
+      get createdProfile() {
+        return ctx.fresh
+      }
+    }
+  })
+  mocked.application.getPath.mockImplementation(() => ctx.file)
+  return mocked
+})
+vi.mock('@main/utils/systemInfo', () => ({ getClientId: () => ctx.client }))
+const remote = { experiment: 'login-ab-v1', revision: 4, enrollment_bps: 7000, state: 'running' }
+const server = vi.fn(async (url: string, init: RequestInit) => {
+  if (url.endsWith('/config')) return Response.json(remote)
+  const data = JSON.parse(String(init.body))
+  if (url.endsWith('/enroll'))
+    return Response.json({
+      experiment: remote.experiment,
+      assignment_id: data.assignment_id,
+      assigned_at: new Date().toISOString(),
+      arm: loginBucket(remote.experiment, 'arm', ctx.client) < 5000 ? 'A' : 'B'
+    })
+  return Response.json({ success: true })
+})
+let dir: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'login-test-'))
+  ctx.file = join(dir, 'state.json')
+  ctx.consent = false
+  ctx.fresh = true
+  ctx.client = '550e8400-e29b-41d4-a716-446655440000'
+  remote.state = 'running'
+  remote.enrollment_bps = 7000
+  remote.experiment = 'login-ab-v1'
+  server.mockClear()
+  vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'true')
+  vi.stubGlobal('fetch', server)
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  rmSync(dir, { recursive: true, force: true })
+})
+describe('login experiment', () => {
+  it('skips configuration altogether on upgrades and when the build flag is off', async () => {
+    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'false')
+    expect(await new LoginExperiment().decide('prepare')).toBe('outside')
+    vi.stubEnv('MAIN_VITE_LOGIN_EXPERIMENT', 'true')
+    ctx.fresh = false
+    expect(await new LoginExperiment().decide('prepare')).toBe('outside')
+    expect(server).not.toHaveBeenCalled()
+  })
+  it('recovers a lost acknowledgement without creating a new assignment', async () => {
+    const first = new LoginExperiment()
+    expect(await first.decide('prepare')).toBe('consent')
+    ctx.consent = true
+    server.mockRejectedValueOnce(new Error('timeout'))
+    expect(await first.decide('accept')).toBe('cherryin')
+    const original = JSON.parse(String(server.mock.calls[1][1].body))
+    expect(JSON.parse(String(server.mock.calls[2][1].body))).toEqual({ ...original, recover_only: true })
+  })
+  it('matches the shared Go hash vector and never resamples outside installs', async () => {
+    expect(loginBucket(remote.experiment, 'admission', ctx.client)).toBe(5602)
+    expect(loginBucket(remote.experiment, 'arm', ctx.client)).toBe(3988)
+    remote.enrollment_bps = 2000
+    expect(await new LoginExperiment().decide('prepare')).toBe('outside')
+    remote.enrollment_bps = 7000
+    expect(await new LoginExperiment().decide('prepare')).toBe('outside')
+    expect(server).toHaveBeenCalledTimes(1)
+  })
+  it('sends no identifier or event before consent, even under double mount', async () => {
+    const client = new LoginExperiment()
+    expect(await Promise.all([client.decide('prepare'), client.decide('prepare')])).toEqual(['consent', 'consent'])
+    expect(await client.decide('accept')).toBe('outside')
+    client.track('activated')
+    expect(server).toHaveBeenCalledTimes(1)
+    expect(server.mock.calls[0][1].body).toBeUndefined()
+  })
+  it('persists a B assignment, follows pause and rollback, stops after revocation', async () => {
+    remote.enrollment_bps = 10000
+    while (loginBucket(remote.experiment, 'arm', ctx.client) < 5000) ctx.client = crypto.randomUUID()
+    const first = new LoginExperiment()
+    expect(await first.decide('prepare')).toBe('consent')
+    ctx.consent = true
+    expect(await first.decide('accept')).toBe('cherryai')
+    remote.state = 'paused'
+    const restored = new LoginExperiment()
+    expect(await restored.decide('prepare')).toBe('cherryai')
+    remote.state = 'rollback'
+    expect(await restored.decide('check')).toBe('cherryin')
+    ctx.consent = false
+    restored.syncConsent(false)
+    await vi.waitFor(() =>
+      expect(server.mock.calls.some(([, init]) => String(init.body).includes('"withdraw":true'))).toBe(true)
+    )
+    const n = server.mock.calls.length
+    restored.track('activated')
+    expect(server).toHaveBeenCalledTimes(n)
+  })
+  it('uses CherryIN in AA, retries a failed event after restart and deduplicates activation', async () => {
+    remote.experiment = 'login-aa-v1'
+    remote.enrollment_bps = 10000
+    const first = new LoginExperiment()
+    expect(await first.decide('prepare')).toBe('consent')
+    ctx.consent = true
+    expect(await first.decide('accept')).toBe('cherryin')
+    server.mockRejectedValueOnce(new Error('offline'))
+    first.track('activated')
+    const second = new LoginExperiment()
+    second.syncConsent(true)
+    await vi.waitFor(() => expect(server).toHaveBeenCalledTimes(4))
+    expect(server.mock.calls[3][1].body).toBe(server.mock.calls[2][1].body)
+    second.track('activated')
+    expect(server).toHaveBeenCalledTimes(4)
+  })
+})

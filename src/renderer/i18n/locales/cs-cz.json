@@ -4048,6 +4048,7 @@
   "onboarding.cloud.no_available_models": "Pro tento účet nejsou k dispozici žádné modely. Nastavte jiného poskytovatele a pokračujte.",
   "onboarding.privacy.accept_and_continue": "Souhlasit a pokračovat",
   "onboarding.privacy.accept_policy": "Souhlasit se zásadami ochrany osobních údajů",
+  "onboarding.privacy.experiment": "Souhlasíte se statistikami chyb a používání a se spojením ID instalace s přihlášením, aktivitou a platbami pro vyhodnocení úvodního nastavení? Odmítnutí neomezí používání.",
   "onboarding.privacy.notice": "Přečetl(a) jsem si a souhlasím se",
   "onboarding.privacy.period": ".",
   "onboarding.privacy.policy": "zásadami ochrany osobních údajů",

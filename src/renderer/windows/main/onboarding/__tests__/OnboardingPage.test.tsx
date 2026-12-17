@@ -169,6 +169,7 @@ describe('OnboardingPage', () => {
     cloudMocks.appEdition = 'global'
     cloudMocks.statusListener = undefined
     cloudMocks.ipcRequest.mockImplementation(async (route: string) => {
+      if (route === 'app.login_experiment.decide') return 'outside'
       if (route === 'system.shell.open_external_website') return
       if (route === 'cherry_cloud.status.get') return { phase: 'signed-out', accountId: null, displayName: null }
       if (route === 'cherry_cloud.login.start') return { phase: 'authorizing', accountId: null, displayName: null }
@@ -633,15 +634,34 @@ describe('OnboardingPage', () => {
     expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(false)
   })
 
+  it.each([true, false])('waits for a neutral consent decision before showing a route (%s)', async (accept) => {
+    const user = userEvent.setup()
+    cloudMocks.appEdition = 'cn'
+    cloudMocks.ipcRequest.mockResolvedValueOnce('consent').mockResolvedValueOnce(accept ? 'cherryai' : 'outside')
+    render(<OnboardingPage />)
+    const choice = await screen.findByRole('button', {
+      name: accept ? 'onboarding.privacy.accept_and_continue' : 'common.decline'
+    })
+    expect(screen.queryByRole('button', { name: /onboarding.welcome.login/ })).toBeNull()
+    await user.click(choice)
+    expect(
+      await screen.findByRole('button', {
+        name: accept ? 'onboarding.welcome.login_cherry_cloud' : 'onboarding.welcome.login_cherryin'
+      })
+    ).toBeEnabled()
+    expect(cloudMocks.ipcRequest).toHaveBeenCalledWith('app.login_experiment.decide', accept ? 'accept' : 'decline')
+    expect(MockUsePreferenceUtils.getPreferenceValue('app.privacy.data_collection.enabled')).toBe(accept)
+  })
+
   it('uses CherryIN in the CN edition when Cherry Account onboarding is disabled', async () => {
     const user = userEvent.setup()
     cloudMocks.appEdition = 'cn'
     render(<OnboardingPage />)
 
-    await user.click(screen.getByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
+    await user.click(await screen.findByRole('button', { name: 'onboarding.welcome.login_cherryin' }))
 
     await waitFor(() => expect(oauthWithCherryInMock).toHaveBeenCalledTimes(1))
-    expect(cloudMocks.ipcRequest).not.toHaveBeenCalled()
+    expect(cloudMocks.ipcRequest.mock.calls).toEqual([['app.login_experiment.decide', 'prepare']])
   })
 
   it('keeps CherryIN in the global edition when Cherry Account onboarding is enabled', async () => {
