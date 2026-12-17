@@ -371,9 +371,9 @@ export function WorkspaceControl({
     : side === 'bottom'
       ? COMPOSER_BELOW_SELECTOR_BUTTON_CLASS
       : COMPOSER_SELECTOR_BUTTON_CLASS
-  const iconSize = compact ? 14 : 20
+  const iconSize = compact ? 14 : 16
   const chevronSize = compact ? 12 : 14
-  const iconWrapClass = compact ? 'size-4' : 'size-5'
+  const iconWrapClass = 'size-4'
   const labelMaxWidthClass = compact ? 'max-w-48' : 'max-w-40'
   const selectorValue = isSystemWorkspace ? null : workspaceId
   const workspaceLabel = isSystemWorkspace
@@ -384,7 +384,7 @@ export function WorkspaceControl({
     const openButtonContent = (
       <>
         {hasWarning ? (
-          <TriangleAlert size={iconSize} aria-hidden />
+          <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
         ) : (
           <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
             <WorkspaceIcon icon={workspace.icon} size={iconSize} className="text-muted-foreground" />
@@ -444,9 +444,14 @@ export function WorkspaceControl({
         if (!workspaceChanging) void onWorkspaceChange?.(null)
       }}>
       {hasWarning ? (
-        <TriangleAlert size={iconSize} aria-hidden />
+        <TriangleAlert size={iconSize} style={{ width: iconSize, height: iconSize }} aria-hidden />
       ) : isSystemWorkspace ? (
-        <CircleSlash size={iconSize} aria-hidden className="text-muted-foreground" />
+        <CircleSlash
+          size={iconSize}
+          style={{ width: iconSize, height: iconSize }}
+          aria-hidden
+          className="text-muted-foreground"
+        />
       ) : (
         <span className={cn('relative flex shrink-0 items-center justify-center', iconWrapClass)}>
           <WorkspaceIcon

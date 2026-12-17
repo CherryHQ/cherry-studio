@@ -82,7 +82,6 @@ import {
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
-  WorkspaceEnvironmentBadge,
   WorkspaceEnvironmentComposerBar
 } from './components/WorkspaceEnvironmentAction'
 import { locateAgentMessageInList, scrollAgentMessageListToEnd } from './messages/agentMessageListAdapter'
@@ -680,7 +679,6 @@ const AgentChat = ({
                 modelFilter={agentModelFilter}
                 onAgentDialogCloseAutoFocus={handleRestoreComposerFocus}
               />
-              {!isEmptyConversation && Boolean(sessionSnapshot.environment) && <WorkspaceEnvironmentBadge />}
             </div>
           ) : undefined
         }

@@ -112,9 +112,23 @@ export function WorkspaceIcon({ icon, open = false, size = 16, className }: Work
 
   if (parsed?.kind === 'lucide') {
     const Icon = parsed.id === 'folder' && open ? FolderOpen : WORKSPACE_LUCIDE_ICONS[parsed.id]
-    return <Icon aria-hidden="true" size={size} className={cn('shrink-0', className)} />
+    return (
+      <Icon
+        aria-hidden="true"
+        size={size}
+        style={{ width: size, height: size }}
+        className={cn('shrink-0', className)}
+      />
+    )
   }
 
   const DefaultFolderIcon = open ? FolderOpen : Folder
-  return <DefaultFolderIcon aria-hidden="true" size={size} className={cn('shrink-0', className)} />
+  return (
+    <DefaultFolderIcon
+      aria-hidden="true"
+      size={size}
+      style={{ width: size, height: size }}
+      className={cn('shrink-0', className)}
+    />
+  )
 }

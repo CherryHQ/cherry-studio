@@ -37,6 +37,7 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
+import { WorkspaceEditDialog } from '@renderer/components/resourceCatalog/dialogs/workspace'
 import { WorkspaceIcon } from '@renderer/components/resourceCatalog/WorkspaceIcon'
 import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
@@ -913,13 +914,13 @@ const Sessions = ({
   })
   const {
     deletingWorkspaceGroupId,
+    editingWorkspaceGroup,
     handleDeleteWorkdirGroup,
     handleOpenWorkdirGroup,
-    handleRenameWorkdirGroup,
-    handleStartRenameWorkdirGroup,
+    handleStartEditWorkdirGroup,
+    handleUpdateWorkdirGroup,
     isUpdatingWorkspace,
-    renamingWorkspaceGroup,
-    setRenamingWorkspaceGroup
+    setEditingWorkspaceGroup
   } = useWorkdirGroupHandlers({
     activeSessionId,
     refetchWorkspaces,
@@ -1719,7 +1720,7 @@ const Sessions = ({
                 workdirPath={workdirPath}
                 onDelete={handleDeleteWorkdirGroup}
                 onOpen={handleOpenWorkdirGroup}
-                onRename={handleStartRenameWorkdirGroup}
+                onRename={handleStartEditWorkdirGroup}
               />
             </Tooltip>
           )}
@@ -1759,7 +1760,7 @@ const Sessions = ({
       handleToggleAgentSidebar,
       handleDeleteWorkdirGroup,
       handleOpenWorkdirGroup,
-      handleStartRenameWorkdirGroup,
+      handleStartEditWorkdirGroup,
       handleToggleWorkspacePin,
       isWorkspacePinActionDisabled,
       pinnedGroupIds,
@@ -1829,7 +1830,7 @@ const Sessions = ({
         if (group.id === SESSION_NO_WORKDIR_GROUP_ID || group.id === SESSION_NO_PROJECT_GROUP_ID) return null
         // Open vs closed is the group's state, not a hover affordance — swapping it under the pointer
         // said "expanded" about a collapsed folder. The chevron is what answers "can I open this".
-        return <WorkspaceIcon icon={workdirDisplay.iconByGroupId.get(group.id)} open={!context.collapsed} size={13} />
+        return <WorkspaceIcon icon={workdirDisplay.iconByGroupId.get(group.id)} open={!context.collapsed} size={16} />
       }
 
       if (displayMode !== 'agent') return undefined
@@ -1953,7 +1954,7 @@ const Sessions = ({
         group,
         onDelete: handleDeleteWorkdirGroup,
         onOpen: handleOpenWorkdirGroup,
-        onRename: handleStartRenameWorkdirGroup,
+        onRename: handleStartEditWorkdirGroup,
         renameDisabled: isUpdatingWorkspace,
         t,
         workdirPath
@@ -1975,7 +1976,7 @@ const Sessions = ({
       permanentDeleteShortcut,
       handleDeleteWorkdirGroup,
       handleOpenWorkdirGroup,
-      handleStartRenameWorkdirGroup,
+      handleStartEditWorkdirGroup,
       handleToggleWorkspacePin,
       isWorkspacePinActionDisabled,
       pinnedGroupIds,
@@ -2173,13 +2174,15 @@ const Sessions = ({
           if (!open) setRenamingSessionId(null)
         }}
       />
-      <EditNameDialog
-        open={!!renamingWorkspaceGroup}
-        title={t('agent.session.workdir.rename.title')}
-        initialName={renamingWorkspaceGroup?.name ?? ''}
-        onSubmit={handleRenameWorkdirGroup}
+      <WorkspaceEditDialog
+        open={!!editingWorkspaceGroup}
+        initialName={editingWorkspaceGroup?.name ?? ''}
+        initialIcon={editingWorkspaceGroup?.icon ?? null}
+        workspacePath={editingWorkspaceGroup?.path ?? ''}
+        onSubmit={handleUpdateWorkdirGroup}
+        onOpenPath={handleOpenWorkdirGroup}
         onOpenChange={(open) => {
-          if (!open) setRenamingWorkspaceGroup(null)
+          if (!open) setEditingWorkspaceGroup(null)
         }}
       />
       <CreateGroupDialog

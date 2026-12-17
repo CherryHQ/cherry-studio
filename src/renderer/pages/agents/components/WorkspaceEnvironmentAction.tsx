@@ -53,16 +53,6 @@ function PluginLabel({ pluginId, labelKey }: { readonly pluginId: string; readon
   return <>{t(labelKey)}</>
 }
 
-export function WorkspaceEnvironmentBadge() {
-  const { t } = useTranslation()
-  return (
-    <span className="flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-muted-foreground text-xs">
-      <Copy className="size-3" />
-      {t('agent.session.derived_workspace.badge')}
-    </span>
-  )
-}
-
 export interface WorkspaceEnvironmentComposerBarProps {
   readonly session: AgentSessionEntity
   readonly leadingControl?: ReactNode
