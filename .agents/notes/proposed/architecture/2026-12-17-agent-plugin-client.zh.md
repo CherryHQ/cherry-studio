@@ -34,6 +34,8 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 - 两端共享主进程的 Agent 和 Workspace 实现。`sessions.create` 接收完整的 `CreateAgentSessionInput`，由主进程决定是否创建隔离环境。主进程校验会话资格、筛选公开字段、转换错误并解析实时流主题。提交结果只表示回合是否受理。数据变更由 DataApi 通知各窗口。
 - 增加操作时只改领域契约、客户端及其处理器。新增领域时在 SDK 和主进程显式装配。传输层负责请求、取消和进度。新增传输方式不会改动领域操作。插件间调用继续走 `plugin.rpc.*`。
 
+清除启用中的内置插件数据时，主进程先停用旧实例，再尝试重新激活。重启结束后向所有窗口发布最新状态与激活代次。窗口通过 `plugin.state_changed` 更换客户端，缓存清理事件只负责清缓存。旧客户端的引用保持失效。异步校验期间如果调用方失效，在进入领域处理器之前终止调用。已受理的回合继续由会话管理。
+
 服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
 
 渲染进程插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。
@@ -43,7 +45,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 | 目标目录 | 操作与边界 |
 |---|---|
 | `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用。渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
-| `api/workspace` | `workspace.list`、`workspace.register` 和环境操作。创建会话可附带环境请求，进度和取消只作用于该次操作 |
+| `api/workspace` | `workspace.list` 和 `workspace.register`。通过 `agent.sessions.create` 请求环境，进度和取消只作用于该次操作 |
 | `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
 | `ui/agent` | `AgentSurfaceProvider` 只提供聊天组件。插件作用域失效时，组件不能改用宿主页面权限 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
@@ -72,7 +74,9 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### 检查边界
 
-依赖测试检查包导出、运行环境和类型导入。`plugin-contract/contract-owner` 检查越界导入、重复的提供者标识及部分与协议字段匹配的类型声明。字段匹配只能发现部分重复，无法判断业务语义。通过正反例检查，禁止 `api/` 反向依赖 React 和 `ui/`。是否能接入第二个消费者、扩展新领域、保持两端等价以及正确释放资源，交给集成测试验证。`plugin-contract/client-owner` 检查 SDK 之外重复声明的客户端工厂与领域契约、已移除的扁平宿主接口、手写的领域 API 组合和 SDK 中已移除的兼容别名。`plugin-contract/host-boundary` 阻止宿主运行时、传输层、注册表与 IPC 通道依赖具体业务领域，禁止从 IPC schema 派生领域契约，并拦截绕过类型传输的 `plugin.host.*`、`invokeWire` 与 `any` 逃逸口。
+- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译服务端和 UI，再验证各自禁止的导入。
+- **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约和已移除的兼容入口。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
+- **验证行为**。用同一组输入核对服务端和窗口端的结果。让两个窗口跨越一次插件重启，验证新客户端可用、旧引用失效、进度只到达发起窗口。再验证校验中取消、执行中取消和已受理回合的不同结果。
 
 ## Alternatives considered
 

@@ -40,7 +40,9 @@ import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
 import { HookRegistry } from './HookRegistry'
-import type { ResolvedPluginCaller } from './host/ipcTransport'
+import { createHostApiDispatcher } from './host/hostApi'
+import type { HostApiIpcCaller, HostApiIpcRequest, ResolvedPluginCaller } from './host/ipcTransport'
+import type { HostApiCallResponse } from './host/runtime'
 import { createServerPluginApi } from './serverPluginApi'
 
 const logger = loggerService.withContext('PluginRegistryService')
@@ -100,11 +102,13 @@ export class PluginRegistryService extends BaseService {
     Map<string, { pluginId: string; providerId: string; provider: unknown }>
   >()
   private readonly activeCalls = new Map<string, AbortController>()
+  private readonly hostApiDispatcher = createHostApiDispatcher()
   private readonly settingsGenerations = new Map<string, number>()
   private readonly protectedDataPathProviders = new Set<(pluginId: string) => readonly string[]>()
 
   protected async onDestroy(): Promise<void> {
     this._onDidActivate.dispose()
+    this.hostApiDispatcher.dispose()
     for (const call of this.activeCalls.values()) call.abort()
     this.activeCalls.clear()
     for (const pluginId of [...this.plugins.keys()]) {
@@ -289,6 +293,20 @@ export class PluginRegistryService extends BaseService {
       caller: { kind: 'plugin', pluginId, generation: session.generation },
       lifetime: session.lifetime.signal
     }
+  }
+
+  dispatchHostApi(
+    request: HostApiIpcRequest,
+    caller: Omit<HostApiIpcCaller, 'resolvePluginCaller'>
+  ): Promise<HostApiCallResponse> {
+    return this.hostApiDispatcher.dispatch(request, {
+      ...caller,
+      resolvePluginCaller: (pluginId, generation) => this.resolveTrustedPluginCaller(pluginId, generation)
+    })
+  }
+
+  cancelHostApi(senderId: WindowId, callId: string): boolean {
+    return this.hostApiDispatcher.cancel(senderId, callId)
   }
 
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[] {

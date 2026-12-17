@@ -1,10 +1,17 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { PluginApi, WorkspaceEnvironmentProgress } from '@cherrystudio/plugin-sdk/api'
+import type {
+  AgentSummary,
+  HostApiTransport,
+  HostOperation,
+  PluginApi,
+  WorkspaceEnvironmentProgress
+} from '@cherrystudio/plugin-sdk/api'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
 
+import { createIpcHostApiTransport } from '../hostApiTransport'
 import { pluginApiService } from '../PluginApiService'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
@@ -238,4 +245,74 @@ it('renews the scoped API when Main restarts a still-enabled plugin', async () =
   } finally {
     registration.dispose()
   }
+})
+
+it('renews scoped APIs across two open windows after clear_data broadcasts a new revision and generation', async () => {
+  const windowA = new UiPluginRegistry()
+  const windowB = new UiPluginRegistry()
+  const id = 'fixture.multiwindow'
+  const plugin = defineUiPlugin({ id, setup() {} })
+  const regA = windowA.registerPlugin(plugin, { enabled: false })
+  const regB = windowB.registerPlugin(plugin, { enabled: false })
+  const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: [] })
+  const initial = { id, installState: 'installed-enabled', generation: 1, revision: 1 }
+  const afterClear = { id, installState: 'installed-enabled', generation: 3, revision: 2 }
+
+  try {
+    await Promise.all([windowA.sync(initial, true), windowB.sync(initial, true)])
+    const oldApiA = windowA.getApi(id)!
+    const oldApiB = windowB.getApi(id)!
+
+    await Promise.all([windowA.sync(afterClear), windowB.sync(afterClear)])
+    const newApiA = windowA.getApi(id)!
+    const newApiB = windowB.getApi(id)!
+
+    expect(newApiA).not.toBe(oldApiA)
+    expect(newApiB).not.toBe(oldApiB)
+    await expect(oldApiA.agent.list()).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+    await expect(oldApiB.agent.list()).rejects.toMatchObject({ code: PluginErrorCode.UNAVAILABLE })
+    expect(request).not.toHaveBeenCalled()
+
+    await newApiA.agent.list()
+    await newApiB.workspace.list()
+    expect(request).toHaveBeenNthCalledWith(
+      1,
+      'plugin.host.call',
+      expect.objectContaining({
+        caller: { kind: 'plugin', pluginId: id, generation: 3 },
+        path: ['agent', 'list']
+      })
+    )
+    expect(request).toHaveBeenNthCalledWith(
+      2,
+      'plugin.host.call',
+      expect.objectContaining({
+        caller: { kind: 'plugin', pluginId: id, generation: 3 },
+        path: ['workspace', 'list']
+      })
+    )
+  } finally {
+    regA.dispose()
+    regB.dispose()
+  }
+})
+
+it('binds createIpcHostApiTransport to HostApiContract and rejects fake contracts at compile time', async () => {
+  type FakeHostContract = {
+    readonly agent: {
+      readonly list: HostOperation<void, string>
+    }
+  }
+  const transport = createIpcHostApiTransport({ kind: 'host' })
+
+  // @ts-expect-error Production IPC transport is fixed to HostApiContract and accepts no contract type parameter.
+  void createIpcHostApiTransport<FakeHostContract>({ kind: 'host' })
+  // @ts-expect-error Production IPC transport cannot be typed as a fake contract with a mismatched return type.
+  const fakeTransport: HostApiTransport<FakeHostContract> = createIpcHostApiTransport({ kind: 'host' })
+  void fakeTransport
+
+  const sample: readonly AgentSummary[] = [{ id: 'a1', name: 'Assistant', model: null }]
+  vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: sample })
+  const agents: readonly AgentSummary[] = await transport.call(['agent', 'list'], undefined)
+  expect(agents).toEqual(sample)
 })

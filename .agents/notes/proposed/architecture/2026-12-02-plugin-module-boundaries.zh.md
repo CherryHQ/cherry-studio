@@ -63,6 +63,17 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 
 例如，GitHub 页面调用 Agent 创建会话时，宿主处理请求。宿主准备工作区时，会反过来调用 Git 注册的环境供应器。页面还可以挂载宿主会话组件。三条路径分别需要业务 API、扩展点和组件。把它们都塞进一个页面上下文，会迫使自绘页面先挂载聊天界面。
 
+用以下四种变更检查边界。每次扩展都应通过[客户端契约和消费方验证](2026-12-17-agent-plugin-client.md)。
+
+| 变更 | 需要修改 | 应当保持稳定 |
+|---|---|---|
+| 接入第二个同类插件 | 插件包、注册项和已声明扩展点的实现 | SDK、宿主领域处理器和 IPC 路由 |
+| 新增宿主领域 | 领域契约、客户端、主进程实现，以及 SDK 和主进程的显式装配 | 通用调用运行时与传输层 |
+| 为已有领域增加操作 | 领域契约、公开方法、校验和处理器 | 本地和 IPC 传输、插件注册表 |
+| 增加传输方式 | 调用方身份绑定、取消和进度投递 | 领域处理器及插件所用的方法签名 |
+
+窗口交互由所属领域提供。插件间的仓库、引用和评审标识由领域插件维护。宿主只把环境请求交给已注册的供应器。
+
 #### 目标目录与公开入口
 
 以下是源码的职责划分。以 [SDK 导出表](../../../../packages/plugin-sdk/package.json) 判断当前可用的导入路径。
@@ -71,9 +82,9 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 packages/protocol/src/{domain,ui}/
 packages/plugin-sdk/src/
   shared/
-  api/{agent,workspace,ui}/
+  api/{agent,workspace,files}/
   server/agent/
-  ui/{agent,diff}/
+  ui/{index.ts,agent/}
 plugins/vcs/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```

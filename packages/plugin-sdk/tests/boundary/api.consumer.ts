@@ -4,6 +4,7 @@ import type {
   AgentSessionSummary,
   CreateAgentSessionInput,
   HostApiContract,
+  HostOperationCallArgs,
   HostOperationHandler,
   HostApiTransport,
   HostOperation,
@@ -44,13 +45,35 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
     ['agent', 'sessions', 'create'],
     { agentId: 'a', name: 'Review', workspaceId: 'w' },
     {
-      onProgress(progress: WorkspaceEnvironmentProgress) {
-        void progress.stageKey
+      onProgress(progress) {
+        const stage: string = progress.stageKey
+        const typed: WorkspaceEnvironmentProgress = progress
+        void stage
+        void typed
       }
     }
   )
 
   const agents = await transport.call(['agent', 'list'], undefined)
+  const listOrGetPath = (Math.random() > 0.5 ? ['agent', 'list'] : ['agent', 'sessions', 'get']) as
+    | readonly ['agent', 'list']
+    | readonly ['agent', 'sessions', 'get']
+  const listOrCreatePath = (Math.random() > 0.5 ? ['agent', 'list'] : ['agent', 'sessions', 'create']) as
+    | readonly ['agent', 'list']
+    | readonly ['agent', 'sessions', 'create']
+  const listArgs: HostOperationCallArgs<HostApiContract, readonly ['agent', 'list']> = [['agent', 'list'], undefined]
+  const spreadResult = await transport.call(...listArgs)
+  const narrowedResult =
+    listOrGetPath[1] === 'list'
+      ? await transport.call(listOrGetPath, undefined)
+      : await transport.call(listOrGetPath, { sessionId: 's' })
+
+  // @ts-expect-error Union paths cannot pass undefined when a branch requires an input payload.
+  void transport.call(listOrGetPath, undefined)
+  // @ts-expect-error Union paths cannot pass a single branch's payload without correlating path and input.
+  void transport.call(listOrGetPath, { sessionId: 's' })
+  // @ts-expect-error Union paths cannot pass onProgress when a branch forbids progress reporting.
+  void transport.call(listOrCreatePath, undefined, { onProgress: () => {} })
 
   // @ts-expect-error A dynamic path cannot select a public host operation.
   void transport.call(['agent', String('list')], undefined)
@@ -74,7 +97,7 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
   // @ts-expect-error Server createPluginApi returns ServerPluginApi without files.
   void serverApi.files
 
-  return { accepted, session, agents, wrongOutput, invalidSessionInput }
+  return { accepted, session, agents, spreadResult, narrowedResult, wrongOutput, invalidSessionInput }
 }
 
 type NotesHostContract = {

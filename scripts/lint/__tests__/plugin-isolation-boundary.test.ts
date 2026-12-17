@@ -280,3 +280,82 @@ it('rejects unsafe transport casts and new domain leaks without enumerating doma
     'src/main/services/plugins/host/runtime.ts'
   ])
 })
+
+it('blocks raw invokeWire across ordinary Main business files and catches static channel bypasses in Renderer without flagging normal calls', () => {
+  const files = {
+    'src/main/features/notes/NotesService.ts': [
+      'export function bad(runtime: { invokeWire: (p: unknown) => unknown }) {',
+      "  const method = 'invokeWire'",
+      '  return [',
+      '    runtime.invokeWire({}),',
+      "    runtime['invokeWire']({}),",
+      '    runtime[`invokeWire`]({}),',
+      '    runtime[method]({})',
+      '  ]',
+      '}'
+    ].join('\n'),
+    'src/main/services/business/DestructureWire.ts': [
+      "import { invokeWire } from '@main/services/plugins/host/runtime'",
+      'export function bad(runtime: { invokeWire: (p: unknown) => unknown }) {',
+      '  const { invokeWire: run } = runtime',
+      '  return [invokeWire, run({})]',
+      '}'
+    ].join('\n'),
+    'src/main/services/business/NormalService.ts': [
+      "import { createHostLocalTransport } from '@main/services/plugins/host/hostApi'",
+      'export function ok(service: { invoke: (p: unknown) => unknown }) {',
+      '  return [createHostLocalTransport, service.invoke({})]',
+      '}'
+    ].join('\n'),
+    'src/renderer/pages/agents/ConstantBypass.ts': [
+      "import { ipcApi } from '@renderer/ipc'",
+      "const HOST_CALL = 'plugin.host.call'",
+      "const PREFIX = 'plugin.host'",
+      "const CHANNELS = { progress: 'plugin.host.progress' } as const",
+      'export function bad() {',
+      '  return [',
+      '    ipcApi.request(HOST_CALL, {}),',
+      '    ipcApi.request(`plugin.host.cancel`, {}),',
+      '    ipcApi.on(`${PREFIX}.progress`, () => {}),',
+      "    ipcApi.request('plugin.host.' + 'call', {}),",
+      '    ipcApi.on(CHANNELS.progress, () => {})',
+      '  ]',
+      '}'
+    ].join('\n'),
+    'src/renderer/pages/agents/NormalBusinessCalls.ts': [
+      "import { ipcApi } from '@renderer/ipc'",
+      "const LIST = 'plugin.list'",
+      "const STATE = 'plugin.state_changed'",
+      "const OUTER = 'plugin.host.call'",
+      'export function shadowed(OUTER: string) { return ipcApi.request(OUTER, {}) }',
+      "export function local() { const OUTER = 'plugin.list'; return ipcApi.request(OUTER) }",
+      'export function ok(dynamicChannel: string) {',
+      '  return [',
+      '    ipcApi.request(LIST),',
+      '    ipcApi.on(STATE, () => {}),',
+      '    ipcApi.request(`plugin.rpc.call`, {}),',
+      '    ipcApi.request(dynamicChannel, {})',
+      '  ]',
+      '}'
+    ].join('\n')
+  }
+
+  const { diagnostics } = lintSources(files)
+  const hostBoundary = diagnostics.filter((d) => d.code.includes('host-boundary')).map((d) => d.filename)
+
+  expect(hostBoundary.sort()).toEqual(
+    [
+      'src/main/features/notes/NotesService.ts',
+      'src/main/features/notes/NotesService.ts',
+      'src/main/features/notes/NotesService.ts',
+      'src/main/features/notes/NotesService.ts',
+      'src/main/services/business/DestructureWire.ts',
+      'src/main/services/business/DestructureWire.ts',
+      'src/renderer/pages/agents/ConstantBypass.ts',
+      'src/renderer/pages/agents/ConstantBypass.ts',
+      'src/renderer/pages/agents/ConstantBypass.ts',
+      'src/renderer/pages/agents/ConstantBypass.ts',
+      'src/renderer/pages/agents/ConstantBypass.ts'
+    ].sort()
+  )
+})

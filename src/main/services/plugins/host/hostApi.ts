@@ -2,17 +2,23 @@ import type { HostApiContract } from '@cherrystudio/plugin-sdk/api'
 import { agentPluginApi } from '@main/ai/agents/agentPluginApi'
 import { workspacePluginApi } from '@main/ai/agents/workspacePluginApi'
 
-import { createHostApiIpcDispatcher } from './ipcTransport'
+import { createHostApiIpcDispatcher, type HostApiIpcDispatcher } from './ipcTransport'
 import { createHostApiRuntime, type HostDomainRouter } from './runtime'
 
 /**
  * Single static composition root for host-owned plugin API domains.
- * Runtime and transports stay domain-agnostic; new host domains register here.
+ * Runtime and raw wire entrypoints stay module-private; callers only receive
+ * bound typed transports or lifecycle-managed IPC dispatchers.
  */
-export const hostApiRouter: HostDomainRouter<HostApiContract> = {
+const hostApiRouter: HostDomainRouter<HostApiContract> = {
   agent: agentPluginApi,
   workspace: workspacePluginApi
 }
 
-export const hostApiRuntime = createHostApiRuntime<HostApiContract>(hostApiRouter)
-export const hostApiIpcDispatcher = createHostApiIpcDispatcher(hostApiRuntime)
+const hostApiRuntime = createHostApiRuntime<HostApiContract>(hostApiRouter)
+
+export const createHostLocalTransport = hostApiRuntime.createLocalTransport
+
+export function createHostApiDispatcher(): HostApiIpcDispatcher {
+  return createHostApiIpcDispatcher(hostApiRuntime)
+}

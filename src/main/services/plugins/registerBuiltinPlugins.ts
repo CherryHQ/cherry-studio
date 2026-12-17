@@ -3,6 +3,7 @@ import { githubServerPlugin } from '@cherrystudio/plugin-github/server'
 import { assertValidPluginId, PLUGIN_ID_PATTERN } from '@cherrystudio/plugin-sdk'
 import { defineServerPlugin, type ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import { vcsServerPlugin } from '@cherrystudio/plugin-vcs/server'
+import type { PathKey } from '@main/core/paths/pathRegistry'
 import { createPluginManifestSchema } from '@shared/utils/pluginManifest'
 
 const pluginManifestSchema = createPluginManifestSchema(PLUGIN_ID_PATTERN)
@@ -13,19 +14,24 @@ export function parseServerPluginManifest(source: unknown) {
   return manifest
 }
 
+type BuiltinUserAssetsPathKey = Extract<PathKey, `feature.plugins.user_assets.${string}`>
+
 // Keep existing user checkouts outside disposable plugin data and private plugin storage.
-function withAssetDirectory(plugin: ServerPluginModule, directory: string): ServerPluginModule {
+function withAssetDirectory(plugin: ServerPluginModule, pathKey: BuiltinUserAssetsPathKey): ServerPluginModule {
   return defineServerPlugin({
     ...plugin,
     setup(ctx) {
       return plugin.setup?.({
         ...ctx,
-        paths: { ...ctx.paths, userAssets: application.getPath('cherry.home', directory) }
+        paths: { ...ctx.paths, userAssets: application.getPath(pathKey) }
       })
     }
   })
 }
-const builtins = [withAssetDirectory(vcsServerPlugin, 'worktrees'), withAssetDirectory(githubServerPlugin, 'repos')]
+const builtins = [
+  withAssetDirectory(vcsServerPlugin, 'feature.plugins.user_assets.worktrees'),
+  withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos')
+]
 
 /**
  * Single allowlisted bootstrap entry for first-party built-in server plugins.
