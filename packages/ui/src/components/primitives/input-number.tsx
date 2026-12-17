@@ -47,6 +47,8 @@ import { Input } from './input'
  * for. Stepping reports like typing does and still settles on blur/Enter. The
  * range rides along in `aria-value*`, without which a screen-reader user has no
  * way to know a bound exists until the silent clamp on blur moves their number.
+ * Only an empty field can start stepping from a bound or zero. Arrows leave
+ * incomplete, overflowing and underflowing drafts untouched.
  * The wheel is deliberately left alone: over a `type="text"` field it scrolls
  * the page, which is what someone scrolling past a form means.
  *
@@ -234,6 +236,7 @@ function InputNumber({
   const [draft, setDraft] = React.useState<string | null>(null)
   const text = draft ?? format(value)
   const current = toNumber(text)
+  const invalid = text !== '' && current === null
   // What the current edit started from. `value` has already moved for callers that
   // write on every `onValueChange`, so Escape cannot restore from the prop.
   const preEdit = React.useRef<number | null>(null)
@@ -261,7 +264,6 @@ function InputNumber({
   }
 
   const handleBlur = () => {
-    const invalid = text !== '' && current === null
     const settled = discarding.current || invalid ? preEdit.current : normalize(current, min, max, step, clampOnBlur)
     discarding.current = false
     const commit = onBlur?.(settled)
@@ -297,7 +299,7 @@ function InputNumber({
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       // Without this the caret jumps to the end of the text instead.
       event.preventDefault()
-      if (isEmptyRange(min, max)) return
+      if (isEmptyRange(min, max) || invalid) return
       const delta = (step ?? 1) * (event.key === 'ArrowUp' ? 1 : -1)
       // An empty field has no base to step from, so the first press lands on the
       // bound it is heading for — otherwise `min` itself is unreachable by arrow.
