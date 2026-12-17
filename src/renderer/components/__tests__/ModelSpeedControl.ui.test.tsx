@@ -9,10 +9,17 @@ import { type Model, MODEL_CAPABILITY, type ServiceTierSelection } from '@shared
 import {
   getModelSpeedSummary,
   ModelSpeedControl,
+  ModelSpeedControlPanel,
   ReasoningEffortControl,
+  ReasoningEffortPanel,
   resolveSupportedReasoningEffort,
   resolveSupportedServiceTier
 } from '../ModelSpeedControl'
+
+const { renderGpuTrack } = vi.hoisted(() => ({ renderGpuTrack: vi.fn(() => null) }))
+
+// GPU drawing is verified in Electron; this boundary checks which selection requests its exclusive effect.
+vi.mock('../ReasoningSliderVisual', () => ({ ReasoningSliderVisual: renderGpuTrack }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key })
@@ -108,6 +115,18 @@ const codexModel = {
   }
 } satisfies Model
 
+const ultraModel: Model = {
+  ...codexModel,
+  reasoning: {
+    defaultEffort: 'low',
+    selectableEfforts: ['low', 'medium', 'high', 'max', 'ultra']
+  }
+}
+
+function expectUltraEffect(ultraActive: boolean, ultraBurst: number) {
+  expect(renderGpuTrack).toHaveBeenLastCalledWith(expect.objectContaining({ ultraActive, ultraBurst }), undefined)
+}
+
 function ControlledSpeedControl({ model, initialEffort }: { model: Model; initialEffort: ThinkingOption }) {
   const [reasoningEffort, setReasoningEffort] = useState<ThinkingOption>(initialEffort)
   const [fastMode, setFastMode] = useState(false)
@@ -198,6 +217,97 @@ describe('ModelSpeedControl UI', () => {
     expect(screen.getByTestId('model-speed-effort-label')).toHaveTextContent(
       'assistants.settings.reasoning_effort.ultra'
     )
+  })
+
+  it('requests the exclusive effect only when entering a supported Ultra tier', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(<ControlledSpeedControl model={ultraModel} initialEffort="max" />)
+    expectUltraEffect(false, 0)
+
+    await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.ultra' }))
+    expectUltraEffect(true, 1)
+    await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.ultra' }))
+    expectUltraEffect(true, 1)
+
+    await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.max' }))
+    expectUltraEffect(false, 1)
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'End' })
+    expectUltraEffect(true, 2)
+
+    // A model without Ultra must not inherit its effect, even if the saved value is unsupported.
+    rerender(<ControlledSpeedControl model={codexModel} initialEffort="max" />)
+    fireEvent.keyDown(screen.getByRole('slider'), { key: 'End' })
+    expectUltraEffect(false, 2)
+  })
+
+  it('restores Ultra state without replaying its entry effect on mount or external updates', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    const panel = (reasoningEffort: ThinkingOption, resetSignal = 0) => (
+      <ModelSpeedControlPanel
+        model={ultraModel}
+        reasoningEffort={reasoningEffort}
+        resetSignal={resetSignal}
+        onReasoningEffortChange={onChange}
+      />
+    )
+    const { rerender } = render(panel('ultra'))
+    expectUltraEffect(true, 0)
+    rerender(panel('max'))
+    expectUltraEffect(false, 0)
+    await user.click(screen.getByRole('button', { name: 'assistants.settings.reasoning_effort.ultra' }))
+    expect(onChange).toHaveBeenLastCalledWith('ultra')
+    rerender(panel('ultra'))
+    expectUltraEffect(true, 1)
+    // A rejected optimistic selection returns to the runtime's value.
+    rerender(panel('max'))
+    expectUltraEffect(false, 1)
+    rerender(panel('ultra', 1))
+    expectUltraEffect(true, 0)
+  })
+
+  it('uses a declared Ultra default but never guesses Ultra for an unknown default', () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <ModelSpeedControlPanel
+        model={{ ...ultraModel, reasoning: { ...ultraModel.reasoning!, defaultEffort: 'ultra' } }}
+        reasoningEffort="default"
+        onReasoningEffortChange={onChange}
+      />
+    )
+    expectUltraEffect(true, 0)
+    rerender(
+      <ModelSpeedControlPanel
+        model={{ ...ultraModel, reasoning: { ...ultraModel.reasoning!, defaultEffort: undefined } }}
+        reasoningEffort="default"
+        onReasoningEffortChange={onChange}
+      />
+    )
+    expectUltraEffect(false, 0)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('identifies native Ultra by its tier while preserving opaque runtime values', async () => {
+    const user = userEvent.setup()
+    const options = [
+      { value: 'inherit', tier: 'default', label: 'Default' },
+      { value: 'runtime-normal', tier: 'medium', label: 'Normal' },
+      { value: 'runtime-deep', tier: ' ULTRA ', label: 'Deep' }
+    ]
+    const onChange = vi.fn()
+    const panel = (currentValue: string) => (
+      <ReasoningEffortPanel options={options} currentValue={currentValue} onChange={onChange} />
+    )
+    const { rerender } = render(panel('inherit'))
+    expectUltraEffect(false, 0)
+    await user.click(screen.getByRole('button', { name: 'Deep' }))
+    expect(onChange).toHaveBeenLastCalledWith('runtime-deep')
+    rerender(panel('runtime-deep'))
+    expectUltraEffect(true, 1)
+    await user.click(screen.getByRole('button', { name: 'Deep' }))
+    expectUltraEffect(true, 1)
+    rerender(panel('runtime-normal'))
+    expectUltraEffect(false, 1)
   })
 
   it("displays a stored Default at the model's declared default without changing its submitted value", () => {

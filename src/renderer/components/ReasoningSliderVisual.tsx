@@ -11,9 +11,12 @@ uniform vec2 resolution;
 uniform float progress;
 uniform float time;
 uniform float steps;
+uniform float ultra;
+uniform float burst;
 uniform vec3 blue;
 uniform vec3 violet;
 uniform vec3 rose;
+uniform vec3 gold;
 uniform vec3 track;
 uniform vec3 marker;
 void main() {
@@ -31,6 +34,22 @@ void main() {
   color = mix(color, rose, smoothstep(0.55, 1.0, blend));
   float ribbon = pow(0.5 + 0.5 * sin(x * 12.0 - time * 1.4 + p.y / resolution.y * 3.0), 8.0);
   color = min(color * 1.2 + ribbon * 0.14, vec3(1.0));
+  float y = p.y / resolution.y;
+  float flow = sin(x * 10.0 - time * 0.65 + y * 3.0);
+  float secondFlow = sin(x * 15.0 + time * 0.45 - y * 5.0);
+  vec3 charged = mix(violet, rose, 0.5 + flow * 0.35);
+  float vein = pow(0.5 + secondFlow * 0.5, 12.0);
+  charged = mix(charged, gold, vein * 0.65);
+  vec2 cell = vec2(x * 28.0, y * 7.0);
+  float seed = fract(sin(dot(floor(cell), vec2(127.1, 311.7))) * 43758.5453);
+  float star = (1.0 - smoothstep(0.015, 0.09, length(fract(cell) - 0.5)))
+    * step(0.86, seed) * pow(0.5 + 0.5 * sin(time * 1.2 + seed * 30.0), 6.0);
+  charged += star * mix(gold, vec3(1.0), 0.45) * 0.5;
+  color = mix(color, charged * 1.15, ultra);
+  float sweep = 1.0 - smoothstep(0.0, 0.10, abs(x - burst * 1.3));
+  float release = (1.0 - smoothstep(0.0, 0.3, 1.0 - x)) * sin(clamp((burst - 0.55) / 0.45, 0.0, 1.0) * 3.14159);
+  float ignition = step(0.0, burst) * (1.0 - smoothstep(0.8, 1.0, burst));
+  color += mix(gold, vec3(1.0), 0.5) * (sweep * 0.3 + release * 0.25) * ignition * ultra;
   float end = resolution.y * 0.5 + progress * (resolution.x - resolution.y);
   float fill = 1.0 - smoothstep(end - 1.0, end + 1.0, p.x);
   color = mix(track, color, fill);
@@ -43,8 +62,23 @@ void main() {
 `
 
 /** Animated GPU track; the shared Slider still owns pointer, keyboard and accessibility semantics. */
-export function ReasoningSliderVisual({ steps }: { steps: number }) {
+export function ReasoningSliderVisual({
+  steps,
+  ultraActive,
+  ultraBurst
+}: {
+  steps: number
+  ultraActive: boolean
+  ultraBurst: number
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const inputRef = useRef({ ultraActive, ultraBurst })
+  const scheduleRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    inputRef.current = { ultraActive, ultraBurst }
+    scheduleRef.current?.()
+  }, [ultraActive, ultraBurst])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -90,10 +124,20 @@ export function ReasoningSliderVisual({ steps }: { steps: number }) {
     gl.enableVertexAttribArray(position)
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0)
     const uniforms = Object.fromEntries(
-      ['resolution', 'progress', 'time', 'steps', 'blue', 'violet', 'rose', 'track', 'marker'].map((name) => [
-        name,
-        gl.getUniformLocation(program, name)
-      ])
+      [
+        'resolution',
+        'progress',
+        'time',
+        'steps',
+        'ultra',
+        'burst',
+        'blue',
+        'violet',
+        'rose',
+        'gold',
+        'track',
+        'marker'
+      ].map((name) => [name, gl.getUniformLocation(program, name)])
     )
     const colorCanvas = document.createElement('canvas')
     colorCanvas.width = colorCanvas.height = 1
@@ -109,6 +153,7 @@ export function ReasoningSliderVisual({ steps }: { steps: number }) {
         ['blue', '--chart-1'],
         ['violet', '--chart-3'],
         ['rose', '--chart-5'],
+        ['gold', '--chart-2'],
         ['track', '--muted'],
         ['marker', '--muted-foreground']
       ]) {
@@ -130,10 +175,38 @@ export function ReasoningSliderVisual({ steps }: { steps: number }) {
     let height = 0
     let currentProgress = 0
     let lost = false
+    let ultraIntensity = inputRef.current.ultraActive ? 1 : 0
+    let lastFrameTime = performance.now()
+    let seenBurst = inputRef.current.ultraBurst
+    let pendingBurstTime = -Infinity
+    let burstStart = -Infinity
+    let lastBurstTime = -Infinity
     const draw = (timestamp: number) => {
       frame = 0
       if (lost || document.hidden || !width || !height) return
+      const input = inputRef.current
+      if (input.ultraBurst !== seenBurst) {
+        seenBurst = input.ultraBurst
+        pendingBurstTime = seenBurst > 0 ? timestamp : -Infinity
+        if (seenBurst === 0) burstStart = -Infinity
+      }
+      if (motion.matches) pendingBurstTime = -Infinity
+      if (input.ultraActive && timestamp - pendingBurstTime < 1000) {
+        // Accept a delayed controlled selection, but suppress repeated flashes near the tier boundary.
+        if (timestamp - lastBurstTime >= 800) burstStart = lastBurstTime = timestamp
+        pendingBurstTime = -Infinity
+      }
+      if (!input.ultraActive || motion.matches) burstStart = -Infinity
+      const target = input.ultraActive ? 1 : 0
+      const delta = Math.min(1, Math.max(0, timestamp - lastFrameTime) / 200)
+      ultraIntensity = motion.matches
+        ? target
+        : ultraIntensity + Math.sign(target - ultraIntensity) * Math.min(Math.abs(target - ultraIntensity), delta)
+      lastFrameTime = timestamp
+      const burstPhase = (timestamp - burstStart) / 550
       gl.viewport(0, 0, canvas.width, canvas.height)
+      gl.uniform1f(uniforms.ultra, ultraIntensity)
+      gl.uniform1f(uniforms.burst, burstPhase <= 1 ? burstPhase : -1)
       gl.uniform1f(uniforms.progress, currentProgress)
       gl.uniform1f(uniforms.time, motion.matches ? 0 : timestamp / 1000)
       gl.uniform1f(uniforms.steps, Math.max(1, steps))
@@ -144,6 +217,7 @@ export function ReasoningSliderVisual({ steps }: { steps: number }) {
     const schedule = () => {
       if (!frame && !lost) frame = requestAnimationFrame(draw)
     }
+    scheduleRef.current = schedule
     const readProgress = () => {
       const min = Number(thumb.getAttribute('aria-valuemin'))
       const max = Number(thumb.getAttribute('aria-valuemax'))
@@ -184,6 +258,7 @@ export function ReasoningSliderVisual({ steps }: { steps: number }) {
     container.setAttribute('data-gpu-track', 'true')
     readProgress()
     return () => {
+      scheduleRef.current = null
       cancelAnimationFrame(frame)
       resize.disconnect()
       valueObserver.disconnect()
@@ -197,5 +272,12 @@ export function ReasoningSliderVisual({ steps }: { steps: number }) {
     }
   }, [steps])
 
-  return <canvas ref={canvasRef} aria-hidden="true" className="model-speed-gpu-track" />
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      data-ultra={ultraActive || undefined}
+      className="model-speed-gpu-track"
+    />
+  )
 }

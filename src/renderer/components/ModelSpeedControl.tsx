@@ -260,8 +260,8 @@ interface ReasoningEffortSectionProps {
   headerExtra?: ReactNode
   sliderOptions: readonly { value: string; label: string; isDefault?: boolean }[]
   currentIndex: number
-  isPeakEffort: boolean
-  peakBurst: number
+  ultraActive: boolean
+  ultraBurst: number
   onSliderValueChange: (index: number) => void
   radioValue?: string
   radioOptions: readonly { value: string; label: string }[]
@@ -279,8 +279,8 @@ function ReasoningEffortSection({
   headerExtra,
   sliderOptions,
   currentIndex,
-  isPeakEffort,
-  peakBurst,
+  ultraActive,
+  ultraBurst,
   onSliderValueChange,
   radioValue,
   radioOptions,
@@ -343,7 +343,6 @@ function ReasoningEffortSection({
               getThumbAriaValueText={() => effortLabel}
               className={cn(
                 'model-speed-effort-slider h-12',
-                isPeakEffort && 'model-speed-effort-slider-peak',
                 'cursor-pointer [&_[data-slot=slider-track]]:h-10 [&_[data-slot=slider-track]]:bg-border [&_[data-slot=slider-track]]:ring-1 [&_[data-slot=slider-track]]:ring-border-subtle [&_[data-slot=slider-track]]:ring-inset',
                 '[&_[data-slot=slider-thumb]]:cursor-grab data-[dragging=true]:cursor-grabbing data-[dragging=true]:[&_[data-slot=slider-thumb]]:cursor-grabbing',
                 '[&_[data-slot=slider-range]]:bg-primary',
@@ -354,16 +353,7 @@ function ReasoningEffortSection({
               )}
               onValueChange={([index]) => onSliderValueChange(index)}
             />
-            <ReasoningSliderVisual steps={sliderOptions.length - 1} />
-            {isPeakEffort && peakBurst > 0 ? (
-              <span key={peakBurst} aria-hidden="true" className="model-speed-effort-splash">
-                <span />
-                <span />
-                <span />
-                <span />
-                <span />
-              </span>
-            ) : null}
+            <ReasoningSliderVisual steps={sliderOptions.length - 1} ultraActive={ultraActive} ultraBurst={ultraBurst} />
           </WheelStepControl>
           <div
             className="mt-2 grid gap-1"
@@ -455,7 +445,7 @@ function computeModelSpeedState(
       : effectiveReasoningEffort
   const selectedIndex = sliderSelection === 'default' ? -1 : sliderEfforts.indexOf(sliderSelection)
   const currentIndex = selectedIndex >= 0 ? selectedIndex : 0
-  const isPeakEffort = effectiveReasoningEffort !== 'default' && currentIndex === sliderEfforts.length - 1
+  const ultraActive = sliderSelection === 'ultra' && sliderEfforts.includes('ultra')
   const displayedEffort = showEffortSlider ? effectiveReasoningEffort : selectedOption
   const effortLabel = displayedEffort ? reasoningEffortLabel(displayedEffort, t) : ''
   const effectiveServiceTier = resolveSupportedServiceTier(model, serviceTier)
@@ -500,7 +490,7 @@ function computeModelSpeedState(
     showEffortSlider,
     effectiveReasoningEffort,
     currentIndex,
-    isPeakEffort,
+    ultraActive,
     displayedEffort,
     effortLabel,
     effectiveServiceTier,
@@ -548,11 +538,11 @@ export function ModelSpeedControlPanel({
   resetSignal = 0
 }: ModelSpeedControlPanelProps) {
   const { t } = useTranslation()
-  const [peakBurstState, setPeakBurstState] = useState<{ resetSignal: number; count: number }>({
+  const [ultraBurstState, setUltraBurstState] = useState<{ resetSignal: number; count: number }>({
     resetSignal,
     count: 0
   })
-  const peakBurst = peakBurstState.resetSignal === resetSignal ? peakBurstState.count : 0
+  const ultraBurst = ultraBurstState.resetSignal === resetSignal ? ultraBurstState.count : 0
   const [serviceTierOpen, setServiceTierOpen] = useState(false)
   const state = useMemo(
     () =>
@@ -586,7 +576,7 @@ export function ModelSpeedControlPanel({
     defaultSliderEffort,
     showEffortSlider,
     currentIndex,
-    isPeakEffort,
+    ultraActive,
     displayedEffort,
     effortLabel,
     effectiveServiceTier,
@@ -597,8 +587,8 @@ export function ModelSpeedControlPanel({
   const handleSliderValueChange = (index: number) => {
     const effort = sliderEfforts[index]
     if (effort) {
-      if (index === sliderEfforts.length - 1 && !isPeakEffort) {
-        setPeakBurstState((prev) => ({
+      if (effort === 'ultra' && !ultraActive) {
+        setUltraBurstState((prev) => ({
           resetSignal,
           count: prev.resetSignal === resetSignal ? prev.count + 1 : 1
         }))
@@ -638,6 +628,7 @@ export function ModelSpeedControlPanel({
     <>
       {supportsReasoning || supportsFast ? (
         <ReasoningEffortSection
+          key={model.id}
           supportsReasoning={supportsReasoning}
           showEffortSlider={showEffortSlider}
           effortControlLabel={effortControlLabel}
@@ -650,8 +641,8 @@ export function ModelSpeedControlPanel({
             isDefault: effort === defaultSliderEffort
           }))}
           currentIndex={currentIndex}
-          isPeakEffort={isPeakEffort}
-          peakBurst={peakBurst}
+          ultraActive={ultraActive}
+          ultraBurst={ultraBurst}
           onSliderValueChange={handleSliderValueChange}
           radioValue={displayedEffort}
           radioOptions={compactEffortOptions}
@@ -861,11 +852,11 @@ export function ReasoningEffortPanel({
   resetSignal = 0
 }: ReasoningEffortPanelProps) {
   const { t } = useTranslation()
-  const [peakBurstState, setPeakBurstState] = useState<{ resetSignal: number; count: number }>({
+  const [ultraBurstState, setUltraBurstState] = useState<{ resetSignal: number; count: number }>({
     resetSignal,
     count: 0
   })
-  const peakBurst = peakBurstState.resetSignal === resetSignal ? peakBurstState.count : 0
+  const ultraBurst = ultraBurstState.resetSignal === resetSignal ? ultraBurstState.count : 0
   const orderedOptions = useMemo(() => sortEffortOptions(options), [options])
 
   if (orderedOptions.length <= 1) return null
@@ -886,8 +877,7 @@ export function ReasoningEffortPanel({
       ? sliderOptions.findIndex((option) => option.value === defaultSliderOption?.value)
       : sliderOptions.findIndex((option) => option.value === currentValue)
   const currentIndex = selectedIndex >= 0 ? selectedIndex : 0
-  const isPeakEffort =
-    currentOption?.normalizedTier !== 'default' && sliderOptions.length > 0 && currentIndex === sliderOptions.length - 1
+  const ultraActive = currentOption?.normalizedTier === 'ultra'
 
   const selectValue = (nextValue: string) => {
     if (disabled || nextValue === currentValue) return
@@ -898,8 +888,8 @@ export function ReasoningEffortPanel({
     if (disabled) return
     const nextOption = sliderOptions[index]
     if (!nextOption || nextOption.value === currentValue) return
-    if (index === sliderOptions.length - 1 && !isPeakEffort) {
-      setPeakBurstState((prev) => ({
+    if (nextOption.normalizedTier === 'ultra' && !ultraActive) {
+      setUltraBurstState((prev) => ({
         resetSignal,
         count: prev.resetSignal === resetSignal ? prev.count + 1 : 1
       }))
@@ -919,8 +909,8 @@ export function ReasoningEffortPanel({
           isDefault: Boolean(defaultOption) && option.value === defaultSliderOption?.value
         }))}
         currentIndex={currentIndex}
-        isPeakEffort={isPeakEffort}
-        peakBurst={peakBurst}
+        ultraActive={ultraActive}
+        ultraBurst={ultraBurst}
         onSliderValueChange={handleSliderValueChange}
         radioValue={currentValue}
         radioOptions={orderedOptions}

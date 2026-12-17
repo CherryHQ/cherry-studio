@@ -14,6 +14,8 @@ Use one slider panel for both trigger sizes. The shared Slider updates continuou
 
 A declared model default is marked at its effort step. Selecting it preserves provider Default. Without a declared default, graded efforts exclude Off and Auto; the middle effort becomes the application default, choosing the lower middle for an even count. Chat and Agent submissions explicitly send that fallback. Toggle-only models retain their existing default semantics. Native runtime controls place an unknown default at the middle step and send that concrete value when selected; merely opening their panel does not change runtime configuration.
 
+Only a supported, selected `ultra` tier receives the violet/rose/gold GPU treatment. Explicit entry plays a 550 ms sweep, then leaves slow intersecting light bands and sparse glints. Repeated selection and reopening do not replay it; an 800 ms cooldown limits boundary jitter. Known model defaults may resolve to Ultra; native unknown defaults never infer it from the slider position. Reduced motion retains the palette without animation, and context loss retains an Ultra-specific static gradient.
+
 ## Alternatives considered
 
 CSS compositing alone does not provide the requested GPU color animation. A new rendering framework adds unnecessary dependencies for a single shader. Persisting provider Default for an unknown model would leave the displayed fallback inconsistent with Chat and Agent submissions.
@@ -27,3 +29,5 @@ WebGL owns decoration only. Unavailable or lost contexts fall back to a static C
 - Regression — Slider tests exercise continuous movement, release, cancellation, track clicks, keyboard changes, reversed directions and disabled controls.
 - Regression — Panel and composer tests cover default restoration, explicit fallback submissions, Fast and service tiers; deliberate default-resolution faults fail four focused assertions.
 - Regression — An Electron component fixture verifies WebGL initialization, track clicks, default selection, dropdown closure, Fast, keyboard navigation and both themes. Captures and recordings live under `.context/cherry-electron-dev/reasoning-panel/`; this does not claim a live model request or packaged-build validation.
+
+- Regression — Ultra interaction tests distinguish real Ultra from a model’s highest tier, declared defaults, runtime tier aliases and rollback. Electron checks cover entry, cooldown, reduced motion and context-loss fallback with keyboard input still working.
