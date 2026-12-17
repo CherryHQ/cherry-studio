@@ -10,6 +10,7 @@ import { PartOverrides } from '@renderer/utils/message/messagePartRows'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import type { Model } from '@shared/data/types/model'
+import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import type MessageHeaderComponent from '../frame/MessageHeader'
 import type MessageMenuBarComponent from '../frame/MessageMenuBar'
@@ -171,7 +172,7 @@ vi.mock('@renderer/utils/dom', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key
+    t: (key: string, params?: { task?: string }) => (params?.task ? `${key}:${params.task}` : key)
   })
 }))
 
@@ -1351,6 +1352,124 @@ describe('MessageGroup', () => {
     fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByTestId('message-parts-content')).toBeVisible()
+  })
+
+  // AC4: a run's report is written for the Agent; the user sees a collapsed marker linked to the run record and can expand it.
+  it.each([
+    ['consumed', 'success', false, false],
+    ['failed', 'failed', true, false],
+    ['consumed', 'success', false, true]
+  ] as const)(
+    'renders a %s/%s scheduled run report collapsed by default and expands on click (failed: %s, multi-select: %s)',
+    (status, outcome, failed, multiSelect) => {
+      if (multiSelect) mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+      const navigateToRoute = vi.fn()
+      mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
+      mocks.settings.mockReturnValue({
+        multiModelMessageStyle: 'vertical',
+        gridColumns: 2,
+        gridPopoverTrigger: 'click',
+        messageFont: 'system',
+        fontSize: 14,
+        messageStyle: 'bubble',
+        showMessageOutline: false
+      })
+      const scheduledRun = {
+        taskId: 'task-1',
+        taskName: 'Digest',
+        runId: 'run-1',
+        firedAt: '2026-12-14T08:00:00.000Z'
+      }
+      const message = {
+        ...createMessage('report-1', 0, 'vertical'),
+        role: 'user',
+        presentation: 'marker',
+        delivery: {
+          version: 1,
+          scheduledRun,
+          sender: { agentId: 'agent-a', sessionId: 'run-session' },
+          receiver: { agentId: 'agent-a', sessionId: 'bound' },
+          // A runtime can retitle the run session during the run; the marker names the task.
+          senderSnapshot: { agentName: 'Agent A', sessionName: 'Checking open PRs' },
+          receiverSnapshot: { agentName: 'Agent A', sessionName: 'Bound' },
+          replyPolicy: 'none',
+          turnRef: null,
+          sourceMessageId: null,
+          outcome,
+          error: failed ? { code: 'TARGET_UNAVAILABLE', message: 'No model' } : null,
+          statusAt: new Date().toISOString(),
+          status,
+          inReplyTo: null
+        }
+      } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+      render(
+        <MessageGroup
+          messages={[message]}
+          partsByMessageId={{
+            'report-1': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+          }}
+        />
+      )
+
+      expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+      const marker = screen.getByTestId('scheduled-run-report-marker')
+      expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label:Digest')
+      expect(screen.queryByTestId('delivered-agent-message')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('message-parts-content')).not.toBeInTheDocument()
+      expect(within(marker).queryByText('agent.session_delivery.status.failed') !== null).toBe(failed)
+
+      const trigger = within(marker).getByRole('button', { expanded: false })
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      const content = screen.getByTestId('scheduled-run-report-content')
+      expect(content).toBeVisible()
+      expect(within(content).getByText(/PR #12 needs your review/)).toBeInTheDocument()
+      if (failed) {
+        expect(within(content).getByText('No model')).toBeInTheDocument()
+      }
+
+      fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
+      expect(navigateToRoute).toHaveBeenCalledWith({
+        path: '/app/scheduled-tasks',
+        query: { taskId: 'task-1', runId: 'run-1' }
+      })
+    }
+  )
+
+  // Catches a forked copy of a report, which has no delivery, falling back to showing the report text.
+  it('renders a forked copy of a scheduled run report collapsed and expands on click', () => {
+    mocks.settings.mockReturnValue({
+      multiModelMessageStyle: 'vertical',
+      gridColumns: 2,
+      gridPopoverTrigger: 'click',
+      messageFont: 'system',
+      fontSize: 14,
+      messageStyle: 'bubble',
+      showMessageOutline: false
+    })
+    const scheduledRun = { taskId: 'task-1', taskName: 'Digest', runId: 'run-1', firedAt: '2026-12-14T08:00:00.000Z' }
+    const message = {
+      ...createMessage('report-copy', 0, 'vertical'),
+      role: 'user',
+      presentation: 'marker',
+      scheduledRunReport: scheduledRun
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(
+      <MessageGroup
+        messages={[message]}
+        partsByMessageId={{
+          'report-copy': [createScheduledRunReportPart({ ...scheduledRun, report: 'PR #12 needs your review.' })]
+        }}
+      />
+    )
+
+    expect(screen.queryByText(/PR #12 needs your review/)).not.toBeInTheDocument()
+    const marker = screen.getByTestId('scheduled-run-report-marker')
+    expect(marker).toHaveTextContent('agent.session_delivery.scheduled_run.label:Digest')
+    fireEvent.click(within(marker).getByRole('button', { expanded: false }))
+    expect(screen.getByTestId('scheduled-run-report-content')).toHaveTextContent('PR #12 needs your review.')
   })
 
   it('starts failed delivered agent messages expanded with failed badge', () => {

@@ -13,8 +13,9 @@ sources:
   - src/main/ai/agents/runAgentTask.ts
   - src/main/ai/agents/taskRunSession.ts
   - src/main/ai/agents/taskRunResult.ts
-  - src/main/ai/agents/heartbeatSchedule.ts
-  - src/shared/ai/agentHeartbeat.ts
+  - src/main/ai/agents/agentTaskRunRetentionJobHandler.ts
+  - src/main/data/services/AgentTaskRunService.ts
+  - src/main/ai/agents/heartbeatConversion.ts
   - src/main/ai/runtime/types.ts
   - src/main/ai/runtime/claudeCode
   - src/main/ai/runtime/piDurable
@@ -144,22 +145,28 @@ MCP classification uses explicit origin metadata. Codemode-only tools are deferr
 bodies subsequently loaded through tools count as messages. Reads use committed provenance,
 not a new filesystem scan or prompt render. Older unannotated sections remain prompt estimates.
 
-## Heartbeat execution deadline
+## Retired heartbeat
 
-In the agent's heartbeat settings, **Maximum Execution Time (minutes)** controls
-one heartbeat turn, independently of the interval between ticks. The saved
-`configuration.heartbeat_timeout_minutes` accepts 1–1440 minutes; existing
-agents retain the two-minute default. Schedule creation and startup repair derive
-`jobInputTemplate.timeoutMinutes` from this configuration, and `runAgentTask`
-enforces that deadline. Editing the schedule row directly is not a persistent
-configuration change. Updating the deadline preserves a circuit-breaker pause;
-use the heartbeat toggle off/on to reset that pause explicitly.
+Agents have no heartbeat. At startup, before JobManager's recovery,
+`heartbeatConversion.ts` converts each schedule whose template still carries the
+reserved `__heartbeat__` prompt into an ordinary task in place:
+
+- The Agent's `heartbeat.md` checklist, without HTML comments, becomes the prompt.
+- The task is named `Heartbeat · <Agent name>`, made unique, and runs from one
+  bound conversation in the system workspace.
+- Its id, interval, timeout, enabled state and pause metadata are kept.
+
+A schedule whose checklist is empty, missing or unreadable, or whose Agent row is
+gone, is deleted. Unfinished jobs that carry the reserved prompt are cancelled.
+`heartbeat.md` stays on disk unread, and stored `heartbeat_*` configuration keys
+are ignored. A converted schedule no longer carries the reserved prompt, so a later
+startup finds nothing to convert.
 
 ## Background sessions and conversation navigation
 
 `agent_session.type` distinguishes `conversation` from `background`. Every
-scheduled run, heartbeat or task, runs in a new background session owned by its
-task (`taskId`); owned child archives also use this classification and an
+scheduled task run executes in a new background session owned by its task
+(`taskId`); owned child archives also use this classification and an
 `ownerSessionId` pointing to the root product session. The type is internal
 to Main and is not a renderer-controlled visibility flag.
 
@@ -189,10 +196,60 @@ prompt turns, and Pi Durable through a root-only `onYield` hook that asks once m
 A final reply that is still not a valid result keeps its text as the report and
 stores no summary.
 
+A completed run with a report delivers it as a [cross-session delivery](#cross-session-delivery)
+from the run session, with `replyPolicy: 'none'`, a `scheduledRun` envelope
+discriminator naming the task, the run and the fire time, and a structured
+`data-scheduled-run-report` part carrying the report text and run snapshot.
+Acceptance is idempotent per `runId` while the delivery row persists, so crash
+replay before job finalization returns the existing delivery without creating
+a second report or conversation. An existing-session run delivers to its bound
+conversation. A new-session run creates one ordinary conversation of the Agent,
+named after the task and the fire time, that references the run session's
+workspace and environment; the delivery is its first message. A null report or an
+empty final reply delivers nothing, and so does every run that did not complete.
+The receiving Agent relays the report in one turn. The renderer shows the delivery
+as a default-collapsed one-line marker linked to the run record that users can
+click to expand and inspect the raw report; global search and message exports leave
+reports out.
+
+The run's audit row links the delivery in the transaction that accepts it
+(`report: 'pending'`), settles with the relay turn (`relayed` when the turn succeeds
+or is stopped or interrupted, because the report already reached the conversation,
+and `relay-failed` when the turn fails, when the relay failed admission, or when the
+conversation or its Agent is deleted before the relay), and publishes run read-model
+invalidation when acceptance or settlement commits. A report whose delivery is not
+accepted is `undelivered` and stays only in the run session. Channels
+the task subscribes for its Agent receive the relay reply; the run's own stream
+reaches no channel. A run failure still sends the `[Task failed]` notice.
+
+Run sessions do not outlive their use. Once a run completes and its report is accepted,
+or it had none, `AgentJobsService.releaseRunSession` deletes its session through
+`AgentLifecycleService.deleteRunSessionsPermanently`. The delivery names its sender
+only by a soft reference, so it is still relayed and shown. The session of a run that
+did not complete, or whose report was `undelivered`, stays for 7 days so the failure
+can be read from the run record. A run replayed after a crash links a new session and
+deletes the one it replaces. The daily `agent.task-run-retention` job deletes those
+sessions, any completed run session that a busy runtime or a crash left behind, and
+orphaned background task sessions no audit record links after a one-hour grace period. It
+deletes them one at a time, so a busy session waits for the next sweep without holding
+back the rest. It also deletes audit rows older than 180 days once their run session is
+gone, or when they point at a conversation from before run sessions. Retention only
+deletes background sessions, never a bound or report conversation.
+
+The Agent reads a task's runs through the `cron` tool's `runs` action.
+`AgentTaskRunService.listAgentRuns` pages the task's audit rows that carry the calling
+Agent's id, newest planned time first, with an optional status filter; a task the Agent
+does not own is refused. `cron list` adds `pauseReason` to paused and missed tasks
+(`user`, `circuit-breaker`, `owner-unavailable` or `missed`), which `taskPauseReason`
+derives from the schedule. `session_read` reads background sessions like any other, so
+the Agent can open a retained run session through the run's `runSessionId`.
+
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
-`all-conversations` scope. Desktop DataApi chooses ordinary discovery; remote
-session lists include scheduled-task conversations so their saved results remain
-reachable. Both scopes retain background exclusion and pin ordering. Public request
+`all-conversations` scope. Desktop DataApi chooses ordinary discovery, which admits
+conversations without a task and a task's bound conversation (`isTaskReuseTarget`) and
+leaves out per-run task conversations. Unbinding a conversation clears its `taskId` with
+the flag, so it stays ordinary. Remote session lists include scheduled-task conversations
+so their saved results remain reachable. Both scopes retain background exclusion and pin ordering. Public request
 schemas do not expose this internal choice.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
@@ -615,6 +672,16 @@ reply policy, optional display snapshots, result provenance, outcome, error, and
 timestamp live in the Main-authored `delivery` JSON. Names are display-only snapshots and never
 participate in routing or authorization.
 
+Cross-session delivery accepts constrained `DeliveryPayload` inputs (plain `text`,
+`file`, or structured `data-scheduled-run-report` parts) while keeping envelope
+routing, role, and lifecycle columns main-authored. A scheduled task run's report
+carries `scheduledRun` (`taskId`, `taskName`, `runId`, `firedAt`) in the envelope
+and persists a `data-scheduled-run-report` part in `data.parts`. Main extracts its
+report text into the runtime prompt for the receiver while global search FTS and
+message exports naturally exclude non-`text` data parts, and the renderer keeps
+the raw report collapsed behind a clickable marker even after a fork strips
+live `delivery` metadata.
+
 Completion requests also retain a Main-private `deliveryReplyAnchor` in message
 data. Results and failure replies append to that sending branch's tip even if the
 caller later selects another branch. Public message reads omit this routing field.
@@ -774,12 +841,15 @@ execution is not exactly-once. There is no automatic replay after an ambiguous i
 there is no finite result-latency bound while the caller is blocked on interaction, and caller-side
 resubmission without a future idempotency key may create a distinct request.
 
-The Claude Code adapter prepends a versioned delivery envelope to the current SDK user input. Stable
+The Claude Code, Pi Durable and local runtime adapters (Codex, ACP and Cursor) prepend a versioned
+delivery envelope to the current user input. Stable
 delivery/content markers carry an unpredictable per-materialization boundary and an explicit notice
 that only the metadata is host-authored while the body is untrusted. Literal `system-reminder` tags
 are defanged without otherwise rewriting model-authored Unicode content. The envelope is
 informational context, not authority: database metadata remains the source of truth, and the random
-boundary prevents model text that imitates an envelope from changing trusted routing fields.
+boundary prevents model text that imitates an envelope from changing trusted routing fields. A
+scheduled run report adds a host-authored line telling the receiver that the raw
+report stays collapsed by default and asking it to tell the user what it means.
 
 ## Starting the next runtime turn
 

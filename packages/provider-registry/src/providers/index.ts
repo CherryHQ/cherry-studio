@@ -2,6 +2,7 @@ import p_302ai from './302ai'
 import p_aihubmix from './aihubmix'
 import p_aionly from './aionly'
 import p_alayanew from './alayanew'
+import p_amd_tokenlab from './amd-tokenlab'
 import p_anthropic from './anthropic'
 import p_aws_bedrock from './aws-bedrock'
 import p_azure_openai from './azure-openai'
@@ -91,6 +92,7 @@ export const PROVIDERS: Provider[] = [
   p_openrouter,
   p_ollama,
   p_radeon_cloud,
+  p_amd_tokenlab,
   p_tokendance,
   p_new_api,
   p_lmstudio,

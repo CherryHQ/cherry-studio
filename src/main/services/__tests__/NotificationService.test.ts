@@ -258,6 +258,7 @@ describe('NotificationService', () => {
         return { getWindowInfosByType: mocks.getWindowInfosByType, getWindowsByType: () => [] }
       if (name === 'IpcApiService') return { send: mocks.send, broadcastToType: mocks.broadcastToType }
       if (name === 'MainWindowService') return { showMainWindow: mocks.showMainWindow }
+      if (name === 'AgentJobsService') return { releaseRunSession: vi.fn() }
       if (name === 'PreferenceService') {
         return { get: mocks.preferenceGet, subscribeMultipleChanges: mocks.subscribeMultipleChanges }
       }
