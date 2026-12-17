@@ -13,11 +13,12 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as rows } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
-import { assistantAssignmentTable as assignments } from '@data/db/schemas/personalAssistant'
+import { assistantAssignmentTable as assignments, assistantProjectTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceService as spaces } from '@data/services/AgentWorkspaceService'
+import { openAssignmentsTx } from '@data/services/assistantAssignments'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import {
@@ -326,10 +327,11 @@ describe('private schedule coordinator receipts', () => {
     const turn = project.receive(start.id)
     return { f, project, start, turn, workspaceId }
   }
-  it.each([false, true])(
-    'rechecks an open project only while the schedule remains authorized (retired %s)',
-    async (retired) => {
-      const { f, project, start, turn } = projectStart()
+  it.each(['resumed', 'retired', 'retired during project pause'] as const)(
+    'rechecks an open assignment only while the schedule remains authorized (%s)',
+    async (state) => {
+      const retired = state !== 'resumed'
+      const { f, project, start, turn, workspaceId } = projectStart()
       dbh.db.update(rows).set({ status: 'success' }).where(eq(rows.id, turn.turnRef)).run()
       messages.finalizeSessionDelivery({
         requestSessionId: project.sessionId,
@@ -337,12 +339,31 @@ describe('private schedule coordinator receipts', () => {
         assistantMessageId: turn.turnRef,
         outcome: 'success'
       })
+      if (state === 'retired during project pause')
+        dbh.db
+          .update(assistantProjectTable)
+          .set({ state: 'paused' })
+          .where(eq(assistantProjectTable.workspaceId, workspaceId))
+          .run()
       if (retired) retireManagedScheduleContextsTx(dbh.db, f.sessionId)
+      else {
+        schedules.setEnabledTx(dbh.db, f.scope.taskId, false)
+        await reconcileAssignments()
+        expect(openAssignmentsTx(dbh.db)).toMatchObject([
+          { assignment: { needsReview: false, reviewDeliveryId: null } }
+        ])
+        schedules.setEnabledTx(dbh.db, f.scope.taskId, true)
+      }
       await reconcileAssignments()
       const assignment = dbh.db.select().from(assignments).where(eq(assignments.deliveryId, start.id)).get()
-      expect(assignment?.needsReview).toBe(retired)
-      if (retired) expect(assignment?.reviewDeliveryId).toBeNull()
-      else {
+      if (retired) {
+        expect(openAssignmentsTx(dbh.db)).toEqual([])
+        expect(assignment).toMatchObject({ reviewDeliveryId: null, outcome: 'cancelled', needsReview: false })
+        f.check(assignment!.finalDeliveryId!)
+        await reconcileAssignments()
+        expect(dbh.db.select().from(rows).where(eq(rows.deliveryInReplyTo, start.id)).all()).toHaveLength(1)
+      } else {
+        expect(assignment?.needsReview).toBe(false)
         const review = f.receipt(assignment!.reviewDeliveryId!)
         expect(review?.data.deliveryReplyAnchor).toBe(f.replyId)
         expect(review?.delivery?.projectEvent).toMatchObject({ kind: 'review', startId: start.id })
@@ -350,6 +371,13 @@ describe('private schedule coordinator receipts', () => {
       }
     }
   )
+  it('retains the project obligation while the original assigned turn is still running', async () => {
+    const { f, turn, start } = projectStart()
+    retireManagedScheduleContextsTx(dbh.db, f.sessionId)
+    await reconcileAssignments()
+    expect(openAssignmentsTx(dbh.db)).toMatchObject([{ assignment: { deliveryId: start.id, outcome: null } }])
+    expect(f.receipt(start.id)?.deliveryTurnRef).toBe(turn.turnRef)
+  })
   it('keeps the scheduled report and an ordinary report in separate reply choices on one project', async () => {
     const { f, project, start, turn, workspaceId } = projectStart()
     const ordinary = f.owner.next('ordinary-input', 'Prepare slides. Check slide numbers.')

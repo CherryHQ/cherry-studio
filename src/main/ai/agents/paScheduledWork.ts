@@ -70,7 +70,7 @@ export function scheduledReviewTx(tx: DbOrTx, run: AgentTaskRunRow): ScheduleRev
   const perItem = Math.min(16_000, Math.floor(48_000 / rows.length))
   const results: ScheduleReview['results'] = []
   for (const { work, assignment, receipt, source, request } of rows) {
-    if (assignment && !assignment.outcome && !assignment.needsReview) return
+    if (assignment && !assignment.outcome) return
     if (!assignment && (request?.deliveryStatus === 'accepted' || request?.deliveryStatus === 'delivering')) return
     const from = receipt?.delivery
     const sameBranch =

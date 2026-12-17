@@ -266,6 +266,21 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply): Pr
   return publish(report)
 }
 
+/** Private obligations have no public review card. Close an unresolvable one at its original private anchor. */
+export function closeExpiredScheduleAssignmentTx(
+  tx: DbOrTx,
+  work: AssistantWorkRow,
+  assignment: AssistantAssignmentRow
+) {
+  if (!workService.isScheduledDeliveryTx(tx, work.deliveryId) || assignment.deliveryId !== work.deliveryId)
+    unavailable()
+  return reportTx(tx, work, assignment, work.deliveryId, work.deliveryId, {
+    final: true,
+    outcome: 'cancelled',
+    message: 'The scheduled assignment could no longer be verified.'
+  })
+}
+
 export function closeCancelledAssignment(origin: TrustedTurn, work: AssistantWorkRow) {
   const report = application.get('DbService').withWriteTx((tx) => {
     assertCoordinatorTurn(origin, { interactiveOnly: true })
