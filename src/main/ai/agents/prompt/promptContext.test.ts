@@ -123,13 +123,26 @@ describe('PromptBuilder', () => {
     expect(base).toEqual({ kind: 'custom', content: '' })
   })
 
+  it.each(['system.md', 'SYSTEM.MD'])('reports how to recover when %s is a directory', async (name) => {
+    const workspace = posix('/workspace')
+    setupFiles({ [path.join(workspace, name, 'keep.txt')]: 'existing data' })
+
+    await expect(builder.buildPromptParts(workspace, undefined, false, workspace, 'Research')).rejects.toMatchObject({
+      message:
+        'Research: Could not read the workspace system.md prompt. Restore it as a regular Markdown file, or move the entry out of the workspace to use the default prompt.',
+      cause: { message: `Required agent prompt file is not a regular file: ${path.join(workspace, name)}` }
+    })
+    expect(mockedOpen).not.toHaveBeenCalled()
+  })
+
   it('fails prompt construction when an explicit system.md cannot be opened', async () => {
     setupFiles({ [posix('/workspace/system.md')]: 'Custom base' })
     mockedOpen.mockRejectedValueOnce(Object.assign(new Error('EACCES'), { code: 'EACCES' }))
 
-    await expect(builder.buildPromptParts(posix('/workspace'))).rejects.toThrow(
-      posix('Failed to read required agent prompt file: /workspace/system.md')
-    )
+    await expect(builder.buildPromptParts(posix('/workspace'))).rejects.toMatchObject({
+      message: expect.stringContaining('Could not read the workspace system.md prompt.'),
+      cause: { message: posix('Failed to read required agent prompt file: /workspace/system.md') }
+    })
   })
 
   it('fails prompt construction when an explicit system.md cannot be read', async () => {
@@ -142,9 +155,10 @@ describe('PromptBuilder', () => {
       close: async () => undefined
     } as any)
 
-    await expect(builder.buildPromptParts(posix('/workspace'))).rejects.toThrow(
-      posix('Failed to read required agent prompt file: /workspace/system.md')
-    )
+    await expect(builder.buildPromptParts(posix('/workspace'))).rejects.toMatchObject({
+      message: expect.stringContaining('Could not read the workspace system.md prompt.'),
+      cause: { message: posix('Failed to read required agent prompt file: /workspace/system.md') }
+    })
   })
 
   it('includes soul.md in memories section', async () => {
