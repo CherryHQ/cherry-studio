@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "Der Pfad des System-Arbeitsbereichs liegt außerhalb des verwalteten Arbeitsbereich-Stammverzeichnisses: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Die Verschiebung des System-Arbeitsbereichs erfordert eine Wiederherstellung: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Nicht unterstützter Arbeitsbereichstyp: {{type}}",
-  "agent.task.converted_heartbeat_name": "Heartbeat · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Heartbeat von {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown wird unter Windows ARM64 nicht unterstützt, da der mitgelieferte Dokumentkonverter keinen nativen Build für diese Plattform bietet. Eine Neuinstallation der Abhängigkeiten behebt diese Einschränkung nicht.",
   "ai.tool_schema.skipped_message": "Gemini kann die Schemaverweise dieser Werkzeuge nicht verwenden: {{tools}}. Das Gespräch wird ohne sie fortgesetzt.",
   "ai.tool_schema.skipped_title": "Einige Werkzeuge sind nicht verfügbar",

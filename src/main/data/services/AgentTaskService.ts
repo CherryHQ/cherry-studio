@@ -6,31 +6,46 @@
  * transaction primitives used by workspace deletion.
  */
 
+import { getToolName, isToolUIPart } from 'ai'
 import { and, eq, inArray, isNull } from 'drizzle-orm'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentProviderBindingTable } from '@data/db/schemas/agentProvider'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { type AgentTaskRunRecord, agentTaskRunService, taskReadModelEffects } from '@data/services/AgentTaskRunService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import {
+  type AgentTaskRunRecord,
+  agentTaskRunService,
+  runSessionClearsAt,
+  taskReadModelEffects
+} from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
+  AgentTaskRunAttention,
+  AgentTaskRunListItem,
+  AgentTaskRunProcess,
+  AgentTaskRunProcessStep,
   ListTasksQuery,
   ScheduledTaskEntity,
+  ScheduledTaskDetail,
   ScheduledTaskListItem,
   TaskRunLogEntity,
   TaskRunSummary
 } from '@shared/data/api/schemas/agents'
+import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity, ListAgentSessionsQuery } from '@shared/data/api/schemas/agentSessions'
-import type { AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
+import type { AgentTaskRunFilter, AgentTaskRunStatus } from '@shared/data/api/schemas/agentTaskRuns'
 import {
   AGENT_WORKSPACE_TYPE,
   type AgentSessionWorkspaceSource,
@@ -41,6 +56,10 @@ import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/sche
 import type { CursorPaginationResponse, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES } from './agentTaskDefaults'
+
+/** Only the latest messages of a longer run session are shown; a run this long is rare. */
+const RUN_PROCESS_MAX_MESSAGES = 1000
+const truncate = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 const AGENT_TASK_TYPE = 'agent.task' as const
 
@@ -208,6 +227,8 @@ function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['statu
   return 'active'
 }
 
+const RECENT_OUTCOMES_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
+
 export class AgentTaskService {
   completeMissedRunTx(tx: DbOrTx, taskId: string, jobId: string, finishedAt: number, output: unknown): boolean {
     if (isPlainRecord(output) && output.kind === 'skipped') return false
@@ -225,8 +246,8 @@ export class AgentTaskService {
     return true
   }
 
+  /** Delete the schedule; its audit records and conversation links cascade. */
   deleteScheduleTx(tx: DbOrTx, taskId: string): boolean {
-    agentSessionService.clearTaskScheduleTx(tx, taskId)
     return jobScheduleService.deleteTx(tx, taskId)
   }
 
@@ -344,11 +365,14 @@ export class AgentTaskService {
     if (entityIds.length === 0) return
     notifyDataApiDataChange([
       ...taskReadModelEffects(entityIds, kind),
+      // Run lists show the task's name, and deleting a task deletes its runs and their badges.
+      { endpoint: '/agent-task-runs', kind },
+      { endpoint: '/agent-task-runs/attention' },
       { endpoint: '/agent-workspaces', kind: 'membership' }
     ])
   }
 
-  /** Publish task and run-log projections together: membership on enqueue, projection on state changes. */
+  /** Publish task and run-list projections together: membership on enqueue, projection on state changes. */
   notifyRunChange(taskId: string, jobId: string, kind: 'membership' | 'projection'): void {
     agentTaskRunService.notifyRunChange(taskId, jobId, kind)
   }
@@ -394,10 +418,37 @@ export class AgentTaskService {
     return this.toScheduledTaskEntity(snapshot, agentSessionService.getByTaskScheduleId(snapshot.id)?.id ?? null)
   }
 
-  getTaskDetail(taskId: string): ScheduledTaskListItem | null {
+  /**
+   * Live conversations of the task's Agent that the task currently binds or delivered output into:
+   * what "also delete related conversations" removes.
+   */
+  listRelatedConversationIds(taskId: string): string[] {
+    const task = this.getTaskById(taskId)
+    if (!task) return []
+    const db = application.get('DbService').getDb()
+    return db
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
+      .where(
+        and(
+          inArray(agentSessionTable.id, agentTaskConversationService.linkedSessionIdsQuery(db, taskId)),
+          eq(agentSessionTable.agentId, task.agentId),
+          eq(agentSessionTable.type, 'conversation'),
+          isNull(agentSessionTable.deletedAt)
+        )
+      )
+      .all()
+      .map((row) => row.id)
+  }
+
+  getTaskDetail(taskId: string): ScheduledTaskDetail | null {
     const task = this.getTaskById(taskId)
     if (!task) return null
-    return { ...task, runSummary: this.getRunSummariesByScheduleIds([taskId]).get(taskId) ?? null }
+    return {
+      ...task,
+      runSummary: this.getRunSummariesByScheduleIds([taskId]).get(taskId) ?? null,
+      recentOutcomes: agentTaskRunService.countOutcomesSince(taskId, Date.now() - RECENT_OUTCOMES_WINDOW_MS)
+    }
   }
 
   /**
@@ -430,8 +481,22 @@ export class AgentTaskService {
     return this.queryTasks({ ...options, agentId })
   }
 
+  /** Tasks of active Agents that are bound to a conversation. */
+  listBoundTasks(): ScheduledTaskEntity[] {
+    const boundSessionIds = agentSessionService.getAllBoundTaskSessionIds()
+    if (boundSessionIds.size === 0) return []
+    return this.queryTasks({ scheduleIds: [...boundSessionIds.keys()] }).tasks.filter(
+      (task) => task.reuseSessionId !== null
+    )
+  }
+
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
-  listAllTasks(options: ListOptions & { status?: ListTasksQuery['status'] } = {}): {
+  listAllTasks(
+    options: Omit<ListOptions, 'sortBy'> & {
+      status?: ListTasksQuery['status']
+      sortBy?: ListTasksQuery['sortBy']
+    } = {}
+  ): {
     tasks: ScheduledTaskListItem[]
     total: number
   } {
@@ -443,15 +508,25 @@ export class AgentTaskService {
     }
   }
 
-  queryTasks(options: ListOptions & { agentId?: string; status?: ListTasksQuery['status'] }): {
+  queryTasks(
+    options: Omit<ListOptions, 'sortBy'> & {
+      agentId?: string
+      scheduleIds?: readonly string[]
+      status?: ListTasksQuery['status']
+      sortBy?: ListOptions['sortBy'] | ListTasksQuery['sortBy']
+    }
+  ): {
     tasks: ScheduledTaskEntity[]
     total: number
     activeTotal: number
   } {
-    const { agentId, limit, offset } = options
+    const { agentId, scheduleIds, limit, offset } = options
+    const scheduleSet = scheduleIds ? new Set(scheduleIds) : null
+    if (scheduleSet?.size === 0) return { tasks: [], total: 0, activeTotal: 0 }
     const all = jobScheduleService.listAll({ type: AGENT_TASK_TYPE })
 
     const candidates = all.filter((s) => {
+      if (scheduleSet && !scheduleSet.has(s.id)) return false
       const template = normalizeAgentTaskTemplate(s.jobInputTemplate)
       if (!template) return false
       if (agentId !== undefined && template.agentId !== agentId) return false
@@ -474,7 +549,13 @@ export class AgentTaskService {
     })
 
     const sorted = [...filtered].sort(
-      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
+      options.sortBy === 'nextRun'
+        ? (a, b) => {
+            const aTime = a.nextRun ? Date.parse(a.nextRun) : Number.POSITIVE_INFINITY
+            const bTime = b.nextRun ? Date.parse(b.nextRun) : Number.POSITIVE_INFINITY
+            return aTime - bTime || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+          }
+        : (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)
     )
     const sliced =
       limit !== undefined
@@ -483,9 +564,13 @@ export class AgentTaskService {
           : sorted.slice(0, limit)
         : sorted
 
-    const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(sliced.map((task) => task.id))
+    const slicedIds = sliced.map((task) => task.id)
+    const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(slicedIds)
+    const channelIdsByTaskId = agentChannelService.getSubscribedChannelIdsByTaskIds(slicedIds)
     return {
-      tasks: sliced.map((s) => this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null)),
+      tasks: sliced.map((s) =>
+        this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null, channelIdsByTaskId.get(s.id) ?? [])
+      ),
       total: filtered.length,
       activeTotal: filtered.filter((schedule) => deriveStatus(schedule) === 'active').length
     }
@@ -518,6 +603,65 @@ export class AgentTaskService {
     )
   }
 
+  listAllRuns(options: {
+    filter?: AgentTaskRunFilter
+    taskId?: string
+    includeRunId?: string
+    limit: number
+    offset?: number
+  }): {
+    runs: AgentTaskRunListItem[]
+    total: number
+  } {
+    const { runs, total } = agentTaskRunService.listAll(options)
+    return { runs: runs.map((run) => this.toTaskRunListItem(run)), total }
+  }
+
+  /** The reply texts and tool calls of a run's retained session, oldest first. */
+  getRunProcess(runId: string): AgentTaskRunProcess {
+    const run = agentTaskRunService.getById(runId)
+    if (!run?.runSessionId || run.runSessionKind !== 'background') {
+      throw DataApiErrorFactory.notFound('Task run session', runId)
+    }
+    const messages: AgentSessionMessageEntity[] = []
+    let cursor: string | undefined
+    // Pages run newest first. A forked run session opens with its conversation's history, which
+    // ends at the message holding the fork marker; only later messages are this run's.
+    do {
+      const page = agentSessionMessageService.listSessionMessages(run.runSessionId, {
+        cursor,
+        limit: 200,
+        deferToolOutputs: true
+      })
+      const boundary = page.items.findIndex((message) =>
+        message.data.parts?.some((part) => part.type === 'data-agent-session-fork')
+      )
+      messages.push(...(boundary === -1 ? page.items : page.items.slice(0, boundary)))
+      cursor = boundary === -1 ? page.nextCursor : undefined
+    } while (cursor && messages.length < RUN_PROCESS_MAX_MESSAGES)
+    const steps = messages
+      .reverse()
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.data.parts ?? [])
+      .flatMap((part): AgentTaskRunProcessStep[] => {
+        if (part.type === 'text')
+          return part.text.trim() ? [{ kind: 'text', text: truncate(part.text.trim(), 400) }] : []
+        if (!isToolUIPart(part)) return []
+        const input = part.input === undefined ? null : truncate(JSON.stringify(part.input), 160)
+        return [{ kind: 'tool', name: getToolName(part), input, failed: part.state === 'output-error' }]
+      })
+    const clearsAt = runSessionClearsAt(run)
+    return { steps, clearsAt: clearsAt === null ? null : new Date(clearsAt).toISOString() }
+  }
+
+  private toTaskRunListItem(run: AgentTaskRunRecord & { taskName: string; unread: boolean }): AgentTaskRunListItem {
+    return { ...this.toTaskRunLogEntity(run), taskName: run.taskName, agentId: run.agentId, unread: run.unread }
+  }
+
+  getRunAttention(): AgentTaskRunAttention {
+    return agentTaskRunService.attention()
+  }
+
   getTaskLogs(taskId: string, options: ListOptions = {}): { logs: TaskRunLogEntity[]; total: number } {
     const { runs, total } = agentTaskRunService.listByTask(taskId, options)
     return { logs: runs.map((run) => this.toTaskRunLogEntity(run)), total }
@@ -529,7 +673,7 @@ export class AgentTaskService {
   ): CursorPaginationResponse<AgentSessionEntity> {
     const task = this.getTaskById(taskId)
     if (!task || (query.agentId !== undefined && query.agentId !== task.agentId)) return { items: [] }
-    return agentSessionService.listByCursor({ ...query, scope: 'all-conversations', agentId: task.agentId, taskId })
+    return agentSessionService.listByCursor({ ...query, agentId: task.agentId, taskId })
   }
 
   listTaskRuns(taskId: string, options: { limit: number; offset?: number }): { runs: TaskRunRecord[]; total: number } {
@@ -560,7 +704,7 @@ export class AgentTaskService {
       ids.length === 0
         ? []
         : agentSessionService
-            .listByCursor({ scope: 'all-conversations', agentId: task.agentId, ids, limit: 100 })
+            .listByCursor({ agentId: task.agentId, ids, limit: 100 })
             .items.map((session) => session.id)
     )
     return runs.flatMap((run): TaskRunRecord[] => {
@@ -595,7 +739,11 @@ export class AgentTaskService {
   // Mappers (snapshot → entity)
   // ------------------------------------------------------------------
 
-  private toScheduledTaskEntity(snapshot: JobScheduleSnapshot, reuseSessionId: string | null): ScheduledTaskEntity {
+  private toScheduledTaskEntity(
+    snapshot: JobScheduleSnapshot,
+    reuseSessionId: string | null,
+    preloadedChannelIds?: readonly string[]
+  ): ScheduledTaskEntity {
     const tmpl = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
@@ -603,7 +751,10 @@ export class AgentTaskService {
     if (snapshot.trigger.kind === 'external') {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task trigger')
     }
-    const channelRows = agentChannelService.getSubscribedChannels(snapshot.id)
+    const channelIds =
+      preloadedChannelIds !== undefined
+        ? [...preloadedChannelIds]
+        : agentChannelService.getSubscribedChannels(snapshot.id).map((c) => c.id)
     const reuse = readTaskSessionReuse(snapshot.metadata)
     return {
       id: snapshot.id,
@@ -618,7 +769,7 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
-      channelIds: channelRows.map((c) => c.id),
+      channelIds,
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,
       enabled: snapshot.enabled,
@@ -643,7 +794,8 @@ export class AgentTaskService {
     return {
       id: run.id,
       scheduleId: run.taskId,
-      sessionId: run.runSessionId,
+      // Only a background run session has a process to show and a retention date.
+      sessionId: run.runSessionKind === 'background' ? run.runSessionId : null,
       // A missed record has no start; it is placed when the miss was detected, not at the last run before it.
       startedAt: timestampToISO(run.startedAt ?? run.scheduledAt),
       durationMs,
@@ -652,7 +804,16 @@ export class AgentTaskService {
       reasonCode: run.reasonCode,
       missedCount: run.missedCount,
       result: run.summary ?? (status === 'skipped' || status === 'coalesced' ? run.reason : null),
-      error: settledWithoutResult ? run.reason : null
+      error: settledWithoutResult ? run.reason : null,
+      report: run.report,
+      // An archived conversation cannot be opened from the run until it is restored. A run from
+      // before background sessions ran in a conversation, which holds its result.
+      reportSessionId: run.reportSessionOpen
+        ? run.reportSessionId
+        : run.runSessionKind === 'conversation'
+          ? run.runSessionId
+          : null,
+      reportMessageId: run.reportMessageId
     }
   }
 }

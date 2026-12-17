@@ -1,6 +1,13 @@
+import { createHash } from 'node:crypto'
+import { realpath } from 'node:fs/promises'
+import path from 'node:path'
+
 import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type {
+  VcsTargetBranch,
+  VcsTargetBranchOptions,
   VcsBranch,
   VcsCommit,
   VcsConflictFile,
@@ -10,21 +17,36 @@ import type {
   VcsRemoteInfo,
   VcsStatus
 } from '../contract'
+import { gitProviderId, parseTargetBranchRef } from '../contract'
 import { readDiffSummary, readFileDiff } from './diff'
 import type { Git } from './git'
 import { listGitRefs } from './refs'
-import { currentBranch, readRepo } from './repo'
+import { currentBranch, type GitRepo, readRepo } from './repo'
 import { captureTreeSnapshot } from './snapshot'
 import { type PorcelainEntry, readPorcelainStatus } from './status'
+import { readBranchFetchSource } from './worktreeProvisioner'
 import { createWorktree, listWorktrees, removeWorktree } from './worktrees'
 
 const DEFAULT_COMMIT_LIMIT = 50
 const MAX_COMMIT_LIMIT = 500
 const WRITE_TIMEOUT_MS = 60_000
 
+const WORKTREE_ENTITY_TYPE = 'session' as const
+const WORKTREE_ENTITY_NAMESPACE = 'worktree'
+
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
+  readonly storage?: PluginStorageHandle
+}
+
+export interface GitVcsProvider extends VcsProvider {
+  setSessionTargetBranch(
+    cwd: string,
+    sessionId: string,
+    targetBranch: string,
+    opts?: CallOptions
+  ): Promise<VcsTargetBranch>
 }
 
 /** `CallOptions.signal` is the cross-process signal shape; main-process callers pass a real `AbortSignal`. */
@@ -56,6 +78,22 @@ function assertSafeRef(ref: string, label: string): void {
       outcome: 'response-received'
     })
   }
+}
+
+function isSafeTargetBranchRef(ref: string): boolean {
+  if (!ref || ref.trim() !== ref || ref.startsWith('-') || /\s/.test(ref)) return false
+  for (let i = 0; i < ref.length; i += 1) {
+    const code = ref.charCodeAt(i)
+    if (code < 0x20 || code === 0x7f) return false
+  }
+  return true
+}
+
+async function computeRepoKey(commonDir: string): Promise<string> {
+  const resolved = path.resolve(commonDir)
+  const canonical = await realpath(resolved).catch(() => resolved)
+  const normalized = process.platform === 'win32' ? canonical.toLowerCase() : canonical
+  return createHash('sha256').update(normalized).digest('hex').slice(0, 16)
 }
 
 async function listRemotes(git: Git, cwd: string, signal?: AbortSignal): Promise<readonly VcsRemoteInfo[]> {
@@ -192,17 +230,52 @@ async function readPushConfig(
   }
 }
 
-export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions): VcsProvider {
-  const requireRoot = async (cwd: string, callOpts?: CallOptions): Promise<string> => {
+export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions): GitVcsProvider {
+  const targetWriteQueues = new Map<string, Promise<unknown>>()
+
+  const serializeTargetWrite = <T>(queueKey: string, task: () => Promise<T>): Promise<T> => {
+    const previous = targetWriteQueues.get(queueKey) ?? Promise.resolve()
+    const next = previous.then(task, task)
+    targetWriteQueues.set(queueKey, next)
+    return next.finally(() => {
+      if (targetWriteQueues.get(queueKey) === next) targetWriteQueues.delete(queueKey)
+    })
+  }
+
+  const classifyTargetRef = async (root: string, targetRef: string, signal?: AbortSignal): Promise<VcsTargetBranch> => {
+    const [fullRefName, remotesOutput] = await Promise.all([
+      git
+        .run(['rev-parse', '--symbolic-full-name', targetRef], { cwd: root, signal })
+        .then((out) => out.trim() || null)
+        .catch(() => null),
+      git
+        .run(['remote'], { cwd: root, signal })
+        .then((out) =>
+          out
+            .split(/\r?\n/)
+            .map((line) => line.trim())
+            .filter(Boolean)
+        )
+        .catch(() => [] as string[])
+    ])
+    return parseTargetBranchRef(targetRef, fullRefName, remotesOutput)
+  }
+
+  const requireRepo = async (cwd: string, callOpts?: CallOptions): Promise<GitRepo> => {
     const repo = await readRepo(git, cwd, toSignal(callOpts))
     if (!repo) {
       throw new PluginError('GIT_NOT_REPO', `Not a Git repository: ${cwd}`, { outcome: 'response-received' })
     }
+    return repo
+  }
+
+  const requireRoot = async (cwd: string, callOpts?: CallOptions): Promise<string> => {
+    const repo = await requireRepo(cwd, callOpts)
     return repo.root
   }
 
   return {
-    id: 'builtin.vcs',
+    id: gitProviderId,
 
     async detectRepository(cwd, callOpts) {
       const signal = toSignal(callOpts)
@@ -218,13 +291,17 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
     async getStatus(cwd, callOpts) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
+      const repo = await requireRepo(cwd, callOpts)
+      const { root } = repo
       const [branch, entries, tracking] = await Promise.all([
         currentBranch(git, root, signal),
         readPorcelainStatus(git, root, signal),
         readTracking(git, root, signal)
       ])
-      const pushConfig = await readPushConfig(git, root, branch, signal)
+      const [pushConfig, fetchSource] = await Promise.all([
+        readPushConfig(git, root, branch, signal),
+        repo.isLinkedWorktree && branch ? readBranchFetchSource(git, root, branch, signal) : null
+      ])
 
       const head: VcsHead = branch
         ? { kind: 'branch', name: branch }
@@ -232,6 +309,7 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
 
       const status: VcsStatus = {
         head,
+        fetchSource,
         upstream: tracking.upstream,
         ahead: tracking.ahead,
         behind: tracking.behind,
@@ -260,11 +338,86 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       return branches
     },
 
-    async resolveTargetBranch(cwd, callOpts) {
+    async resolveTargetBranch(cwd, callOpts?: VcsTargetBranchOptions) {
       const signal = toSignal(callOpts)
-      const root = await requireRoot(cwd, callOpts)
+      const repo = await requireRepo(cwd, callOpts)
+      const root = repo.root
+      const sessionId = callOpts?.sessionId?.trim()
+
+      if (opts.storage && sessionId) {
+        const repoKey = await computeRepoKey(repo.commonDir)
+        const stored = await opts.storage.entity
+          .get<Record<string, unknown>>(WORKTREE_ENTITY_TYPE, sessionId, WORKTREE_ENTITY_NAMESPACE, repoKey)
+          .catch(() => undefined)
+        const storedValue = stored?.value
+        const storedTarget =
+          storedValue && typeof storedValue === 'object' && !Array.isArray(storedValue)
+            ? storedValue.targetBranch
+            : undefined
+        if (
+          typeof storedTarget === 'string' &&
+          isSafeTargetBranchRef(storedTarget) &&
+          (await git.succeeds(['rev-parse', '--verify', '--quiet', `${storedTarget}^{commit}`], { cwd: root, signal }))
+        ) {
+          return classifyTargetRef(root, storedTarget, signal)
+        }
+      }
+
       const branch = await currentBranch(git, root, signal)
-      return resolveDefaultBranchName(git, root, branch, signal)
+      const defaultRef = await resolveDefaultBranchName(git, root, branch, signal)
+      if (!defaultRef) return null
+      return classifyTargetRef(root, defaultRef, signal)
+    },
+
+    async setSessionTargetBranch(cwd, sessionId, targetBranch, callOpts) {
+      const signal = toSignal(callOpts)
+      const normalizedSessionId = sessionId.trim()
+      if (!normalizedSessionId) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Invalid sessionId', {
+          outcome: 'response-received'
+        })
+      }
+      const normalizedBranch = targetBranch.trim()
+      if (!isSafeTargetBranchRef(normalizedBranch)) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid target branch: "${targetBranch}"`, {
+          outcome: 'response-received'
+        })
+      }
+
+      const repo = await requireRepo(cwd, callOpts)
+      const repoKey = await computeRepoKey(repo.commonDir)
+      return serializeTargetWrite(`${normalizedSessionId}\0${repoKey}`, async () => {
+        const exists = await git.succeeds(['rev-parse', '--verify', '--quiet', `${normalizedBranch}^{commit}`], {
+          cwd: repo.root,
+          signal
+        })
+        if (!exists) {
+          throw new PluginError(
+            PluginErrorCode.INVALID_ARGUMENT,
+            `Target branch does not resolve to a commit: "${normalizedBranch}"`,
+            { outcome: 'response-received' }
+          )
+        }
+
+        const classified = await classifyTargetRef(repo.root, normalizedBranch, signal)
+        if (opts.storage) {
+          const existing = await opts.storage.entity.get<Record<string, unknown>>(
+            WORKTREE_ENTITY_TYPE,
+            normalizedSessionId,
+            WORKTREE_ENTITY_NAMESPACE,
+            repoKey
+          )
+          const prev =
+            existing?.value && typeof existing.value === 'object' && !Array.isArray(existing.value)
+              ? existing.value
+              : {}
+          await opts.storage.entity.set(WORKTREE_ENTITY_TYPE, normalizedSessionId, WORKTREE_ENTITY_NAMESPACE, repoKey, {
+            ...prev,
+            targetBranch: normalizedBranch
+          })
+        }
+        return classified
+      })
     },
 
     async checkoutBranch(cwd, input, callOpts) {

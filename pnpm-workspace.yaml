@@ -49,6 +49,8 @@ overrides:
   "@smithy/types": "4.7.1"
   # CVE-2026-54673: cross-origin redirect leaks Authorization/PRIVATE-TOKEN headers (#388, #386).
   "builder-util-runtime@<9.7.0": "9.7.0"
+  # Keep direct and transitive cross-spawn on a patched release.
+  "cross-spawn@<7.1.1": "7.1.1"
   # All consumers accept this version; one core avoids repeated nested copies in release packages.
   "@smithy/core": "3.35.0"
   "@codemirror/state": "6.5.4"

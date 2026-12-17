@@ -440,7 +440,7 @@ function schemaForPartType(type: string): z.ZodTypeAny | null {
 }
 
 const KNOWLEDGE_SCOPE_PART_TYPE = 'data-knowledge-scope'
-const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
+export const CLEAR_CONTEXT_PART_TYPE = 'data-clear'
 const CHANNEL_CONTEXT_PART_TYPE = 'data-channel-context'
 export const SCHEDULED_RUN_REPORT_PART_TYPE = 'data-scheduled-run-report' as const
 
