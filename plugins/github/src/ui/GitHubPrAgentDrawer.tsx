@@ -16,14 +16,9 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
 import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import {
-  AgentConversation,
-  type AgentSessionSummary,
-  type AgentSummary,
-  type WorkspaceSummary,
-  useAgentClient
-} from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentConversation, useAgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
 import { gitReviewWorktree } from '@cherrystudio/plugin-vcs/contract'
 import {
   Badge,
