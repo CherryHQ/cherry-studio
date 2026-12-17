@@ -113,7 +113,7 @@ describe('coordinator work dispatch', () => {
     const first = await dispatchWork(host.next('first'), { message: 'Write report' })
     const { result, reply } = finish(first)
     expect(readCoordinatorFacts(host.sessionId, result.id)).toEqual([
-      { kind: 'result', ref: first.workRef, status: 'completed' }
+      { kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }
     ])
     const separate = messages.saveMessage({
       sessionId: first.sessionId,
@@ -258,7 +258,7 @@ describe('coordinator work dispatch', () => {
     const results = messages.listAcceptedSessionDeliveries(host.sessionId)
     expect(results).toHaveLength(1)
     expect(readCoordinatorFacts(host.sessionId, results[0].id)).toEqual([
-      { kind: 'result', ref: first.workRef, status: 'completed' }
+      { kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }
     ])
     expect(messages.getSessionMessage(sessionId, deliveryId).delivery?.status).toBe('consumed')
     expect(host.kick).toHaveBeenCalledOnce()
@@ -272,8 +272,22 @@ describe('coordinator work dispatch', () => {
     const args = { title: 'Weekly', message: 'Translate', work: listWorkTargets(origin).visible.work[0].ref, item: 1 }
     const original = await tool.execute(origin, args, signal)
     expect(await tool.execute(origin, args, signal)).toEqual(original)
-    await expect(tool.execute(origin, { ...args, message: 'Send' }, signal)).rejects.toThrow()
+    expect(await tool.execute(origin, { ...args, message: 'Send' }, signal)).toMatchObject({ isError: true })
     expect(rows().map((r) => r.revision)).toEqual([1, 2])
+  })
+  it('matches a receipt to one of two identically named works by its current short reference', async () => {
+    const origin = host.next('pair')
+    const args = { title: 'Weekly', message: 'Report' }
+    const first = await dispatchWork(origin, args)
+    await dispatchWork(origin, { ...args, item: 2 })
+    const { result } = finish(first)
+    const receipt = host.receive(result.id)
+    const [fact] = readCoordinatorFacts(host.sessionId, result.id)
+    const targets = listWorkTargets(receipt)
+    expect(targets.visible.work).toHaveLength(2)
+    expect(fact.ref).not.toBe(first.workRef)
+    expect(targets.work(fact.ref)?.deliveryId).toBe(first.deliveryId)
+    await expect(cancelWork(receipt, first.deliveryId)).rejects.toThrow()
   })
   it('rejects copied credentials, a stale turn, fabricated inputs and short references from another turn', async () => {
     const origin = host.next('first')

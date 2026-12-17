@@ -30,6 +30,7 @@ export function seedCoordinatorTurn(db: DbType) {
   const kick = vi.fn()
   const abort = vi.fn()
   let active: string | undefined
+  let headless = false
   let liveWorker: string | undefined
   MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
   MockApplicationUtils.setService('AiStreamManager', {
@@ -37,7 +38,7 @@ export function seedCoordinatorTurn(db: DbType) {
   })
   MockApplicationUtils.setService('AgentSessionRuntimeService', {
     inspect: (id: string) => (id === sessionId ? { status: 'active', assistantMessageId: active } : undefined),
-    getInteractionState: () => ({ currentTurn: 'interactive' }),
+    getInteractionState: () => ({ currentTurn: headless ? 'headless' : 'interactive' }),
     getLiveAssistantMessageId: () => liveWorker,
     interruptDelivery: async (session: string, turn: string) => {
       if (liveWorker !== turn) return false
@@ -54,6 +55,7 @@ export function seedCoordinatorTurn(db: DbType) {
       }
     })
   function next(sourceRef: string, text = 'Write a report') {
+    headless = false
     const turnRef = sourceRef + '-reply'
     if (active) db.update(messages).set({ status: 'success' }).where(eq(messages.id, active)).run()
     insertAgentSessionMessages(db, [
@@ -96,6 +98,36 @@ export function seedCoordinatorTurn(db: DbType) {
     agentId,
     kick,
     abort,
+    receive: (sourceRef: string) => {
+      if (active) db.update(messages).set({ status: 'success' }).where(eq(messages.id, active)).run()
+      const turnRef = sourceRef + '-answer'
+      insertAgentSessionMessages(db, {
+        id: turnRef,
+        sessionId,
+        role: 'assistant',
+        status: 'pending',
+        parentId: sourceRef,
+        data: { parts: [] }
+      })
+      db.update(messages)
+        .set({ inputContextId: contextId, deliveryStatus: 'delivering', deliveryTurnRef: turnRef, replyId: turnRef })
+        .where(eq(messages.id, sourceRef))
+        .run()
+      active = turnRef
+      headless = true
+      const origin = createTrustedTurn({
+        sessionId,
+        agentId,
+        sourceRef,
+        turnRef,
+        contextId,
+        nativeRoot,
+        headless,
+        permission: { getMode: () => 'default' }
+      })
+      if (!origin) throw new Error('Missing trusted receipt fixture')
+      return origin
+    },
     setWorkerTurn: (turn: string) => {
       liveWorker = turn
     }

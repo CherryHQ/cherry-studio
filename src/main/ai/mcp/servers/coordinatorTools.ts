@@ -5,6 +5,7 @@ import { cancelWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
 export interface CoordinatorTool {
+  requiresInputRef?: boolean
   name: string
   description: string
   parameters: Schema<Record<string, unknown>>
@@ -23,6 +24,7 @@ function tool<S extends z.ZodObject>(
 ): CoordinatorTool {
   return {
     name,
+    requiresInputRef: name === 'dispatch_work' || name === 'send_to_user',
     description,
     parameters: z.toJSONSchema(input, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     async execute(origin, args, signal) {
@@ -30,13 +32,26 @@ function tool<S extends z.ZodObject>(
       const parsed = input.safeParse(args)
       if (!parsed.success)
         return { isError: true, output: 'Invalid arguments. Use only the listed fields and current references.' }
-      return { output: JSON.stringify(await execute(origin, parsed.data, signal)) }
+      try {
+        return { output: JSON.stringify(await execute(origin, parsed.data, signal)) }
+      } catch {
+        signal.throwIfAborted()
+        return {
+          isError: true,
+          output:
+            'The operation could not be confirmed. Refresh the authorized references and check current work before retrying.'
+        }
+      }
     }
   }
 }
 
 const ref = z.string().min(1).max(40)
+const request = ref
+  .optional()
+  .describe('The request reference supplied with this input. Required when several requests share the same turn.')
 const dispatch = z.strictObject({
+  request,
   message: z.string().trim().min(1).describe('Only the authorized instructions for this deliverable.'),
   title: z.string().trim().min(1).max(140).describe('Short user-visible title for the work.'),
   item: z
@@ -57,7 +72,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
     tool(
       'list_work',
       'Find authorized work and available targets. Refresh references each turn. Never guess a recipient.',
-      z.strictObject({}),
+      z.strictObject({ request }),
       (origin) => listWorkTargets(origin).visible
     ),
     tool(
@@ -89,7 +104,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
     tool(
       'cancel_work',
       'Cancel the current request for one selected work item. Check the outcome before reporting success.',
-      z.strictObject({ work: ref }),
+      z.strictObject({ work: ref, request }),
       async (origin, args) => {
         const work = listWorkTargets(origin).work(args.work)!
         await cancelWork(origin, work.deliveryId)

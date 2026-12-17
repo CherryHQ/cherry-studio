@@ -285,10 +285,33 @@ class PersonalAssistantService {
     return {
       requestId: receipt.requestId,
       workRef: work?.workRef,
+      revision: work?.revision,
       outcome: request.envelope.error?.code === 'CANCELLED' ? ('interrupted' as const) : request.envelope.outcome,
       status: receipt.status,
       turnRef: receipt.turnRef
     }
+  }
+
+  isCoordinatorUserInput(sessionId: string, id: string): boolean {
+    const db = application.get('DbService').getDb()
+    if (this.readGlobalBinding(db, 'empty')?.mainSessionId !== sessionId) return false
+    const row = db
+      .select({ data: inputMessages.data })
+      .from(inputMessages)
+      .where(
+        and(
+          eq(inputMessages.sessionId, sessionId),
+          eq(inputMessages.id, id),
+          eq(inputMessages.role, 'user'),
+          eq(inputMessages.status, 'success'),
+          isNull(inputMessages.delivery),
+          isNull(inputMessages.deliveryStatus),
+          isNull(inputMessages.deliveryInReplyTo),
+          isNull(inputMessages.deliverySenderSessionId)
+        )
+      )
+      .get()
+    return Boolean(row && !row.data.wakeupKind && !row.data.locallyHandled)
   }
 
   getPiTurnSource(identifiers: {

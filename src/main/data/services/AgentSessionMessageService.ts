@@ -1023,9 +1023,19 @@ export class AgentSessionMessageService {
       .get()
   }
 
-  /** The original bindings of all inputs that can still write a pending Run. */
-  pendingReplyInputs(scope: { sessionId?: string; contextId?: string; runId?: string; durableOnly?: boolean } = {}) {
-    return application.get('DbService').getDb().all<{
+  /** Original Run inputs, including a paused reply whose delivery still owns its exact turn. */
+  pendingReplyInputs(
+    scope: {
+      sessionId?: string
+      contextId?: string
+      runId?: string
+      durableOnly?: boolean
+      deliveryInputId?: string
+    } = {},
+    db: DbOrTx = application.get('DbService').getDb()
+  ) {
+    const deliveryInputId = scope.sessionId && scope.runId ? scope.deliveryInputId : undefined
+    return db.all<{
       sessionId: string
       contextId: string
       runId: string
@@ -1035,10 +1045,22 @@ export class AgentSessionMessageService {
       nativeInputId: string | null
     }>(sql`
       WITH pending AS MATERIALIZED (
-        SELECT id, session_id, parent_id FROM agent_session_message
-        WHERE role = 'assistant' AND status = 'pending'
-        ${scope.sessionId ? sql`AND session_id = ${scope.sessionId}` : sql``}
-        ${scope.runId ? sql`AND id = ${scope.runId}` : sql``}
+        SELECT run.id, run.session_id, run.parent_id FROM agent_session_message run
+        WHERE run.role = 'assistant'
+        ${
+          deliveryInputId
+            ? sql`AND run.status IN ('pending', 'paused')
+              AND EXISTS (
+                SELECT 1 FROM agent_session_message request
+                WHERE request.id = ${deliveryInputId} AND request.session_id = run.session_id
+                  AND request.role = 'user' AND request.delivery_status = 'delivering'
+                  AND request.delivery_turn_ref = run.id
+                  AND (request.reply_id = run.id OR (request.reply_id IS NULL AND request.id = run.parent_id))
+              )`
+            : sql`AND run.status = 'pending'`
+        }
+        ${scope.sessionId ? sql`AND run.session_id = ${scope.sessionId}` : sql``}
+        ${scope.runId ? sql`AND run.id = ${scope.runId}` : sql``}
       ), inputs AS (
         SELECT r.id AS run_id, u.id FROM pending r CROSS JOIN agent_session_message u
           ON u.session_id = r.session_id AND u.reply_id = r.id
@@ -1078,6 +1100,7 @@ export class AgentSessionMessageService {
       runId: string
       contextId: string
       inputIds: readonly string[]
+      deliveryInputId?: string
       placedInputIds: readonly string[]
       timeline?: { lastPos: number }
       forkAnchor?: RuntimeForkAnchor
@@ -1088,7 +1111,7 @@ export class AgentSessionMessageService {
   ): boolean {
     const { sessionId, runId, contextId, inputIds } = target
     const result = application.get('DbService').withWriteTx((tx) => {
-      const current = this.pendingReplyInputs({ sessionId, runId })
+      const current = this.pendingReplyInputs({ sessionId, runId, deliveryInputId: target.deliveryInputId }, tx)
       const ids = new Set(inputIds)
       if (current.length !== ids.size || current.some((row) => row.contextId !== contextId || !ids.has(row.inputId)))
         return
@@ -4470,6 +4493,7 @@ export class AgentSessionMessageService {
       | {
           sessionId: string
           direction?: 'incoming' | 'outgoing'
+          ordinaryOnly?: boolean
           requestId?: string
           status?: AgentSessionDeliveryStatus
           limit?: number
@@ -4478,6 +4502,7 @@ export class AgentSessionMessageService {
   ): AgentSessionMessageEntity[] {
     const query = typeof input === 'string' ? { sessionId: input, limit: legacyLimit } : input
     const filters = [isNotNull(sessionMessagesTable.delivery)]
+    if (query.ordinaryOnly) filters.push(sql`json_extract(${sessionMessagesTable.delivery}, '$.coordinated') IS NULL`)
     if (query.requestId) {
       filters.push(
         or(eq(sessionMessagesTable.id, query.requestId), eq(sessionMessagesTable.deliveryInReplyTo, query.requestId))!
@@ -4677,7 +4702,10 @@ export class AgentSessionMessageService {
             id: uuidv7(),
             role: 'user',
             status: 'success',
-            data: terminalResultData(assistant, outcome, error ?? undefined),
+            data:
+              request.delivery.coordinated && outcome !== 'success'
+                ? terminalResultData(null, outcome)
+                : terminalResultData(assistant, outcome, error ?? undefined),
             delivery: resultEnvelope,
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
@@ -4759,7 +4787,9 @@ export class AgentSessionMessageService {
                   id: uuidv7(),
                   role: 'user',
                   status: 'success',
-                  data: terminalResultData(null, 'failed', error),
+                  data: request.delivery.coordinated
+                    ? terminalResultData(null, error.code === 'CANCELLED' ? 'interrupted' : 'failed')
+                    : terminalResultData(null, 'failed', error),
                   delivery: {
                     version: 1,
                     ...(request.delivery.coordinated && { coordinated: true as const }),

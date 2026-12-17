@@ -774,6 +774,7 @@ function listSessionDeliveries(
     .listSessionDeliveries({
       sessionId: ctx.sessionId,
       direction: args.direction ?? 'incoming',
+      ordinaryOnly: true,
       requestId: args.request_id?.trim(),
       status: args.status,
       limit: clampLimit(args.limit, 20)

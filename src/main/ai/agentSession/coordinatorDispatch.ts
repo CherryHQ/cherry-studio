@@ -15,7 +15,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 
-import { assertCoordinatorTurn, type TrustedTurn } from './paAccess'
+import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
 
 export type WorkInput = {
   message: string
@@ -214,8 +214,7 @@ function resolve<T>(entries: Map<string, T>, ref?: string) {
 /** References expire with this input and revision. They only select an entry, never authorize a write. */
 export function listWorkTargets(origin: TrustedTurn) {
   assertCoordinatorTurn(origin)
-  const key = (type: string, ...parts: unknown[]) =>
-    type + digest([origin.sessionId, origin.sourceRef, origin.turnRef, ...parts]).slice(0, 12)
+  const key = (type: string, ...parts: unknown[]) => coordinatorRef(type, origin.sessionId, origin.sourceRef, ...parts)
   const current = new Map<string, AssistantWorkRow>()
   const db = application.get('DbService').getDb()
   const work = works.listCurrent(origin.sessionId).flatMap(({ work, status, delivery }) => {
@@ -240,6 +239,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   }
   const locations = works.locations()
   const visible = {
+    requests: (origin.sourceRefs ?? [origin.sourceRef]).map((id) => coordinatorInputRef(origin.sessionId, id)),
     work,
     agents: agentService
       .listAgents()

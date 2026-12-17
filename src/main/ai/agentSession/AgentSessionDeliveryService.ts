@@ -537,6 +537,8 @@ export class AgentSessionDeliveryService extends BaseService {
       .listRecoverableSessionDeliveries(sessionId)
       .find((message) => message.delivery?.status === 'delivering')
     if (!delivering?.delivery?.turnRef) return false
+    const runtime = application.get('AgentSessionRuntimeService')
+    if (runtime.isDeliverySettlementPending(sessionId, delivering.delivery.turnRef)) return true
 
     let assistant: AgentSessionMessageEntity
     try {
@@ -552,25 +554,25 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       throw error
     }
-    if (assistant.status === 'pending') {
+    const target =
+      assistant.status === 'pending' || assistant.status === 'paused' ? durableDeliveryTarget(delivering) : undefined
+    if (target || assistant.status === 'pending') {
       const topicId = buildAgentSessionTopicId(sessionId)
       const manager = application.get('AiStreamManager')
       if (
-        application.get('AgentSessionRuntimeService').isSessionBusy(sessionId) ||
+        runtime.isSessionBusy(sessionId) ||
         manager.hasLiveStream(topicId) ||
         manager.hasTerminalPersistenceInFlight(topicId)
       ) {
         return true
       }
-      const target = durableDeliveryTarget(delivering)
       if (target) {
         if (!target.threadId) return true
-        await application
-          .get('AgentSessionRuntimeService')
-          .recoverPendingReplies({ sessionId, runId: assistant.id, deliveryInputId: delivering.id })
-      } else {
-        agentSessionMessageService.markAssistantMessageTerminalError(sessionId, assistant.id)
+        await runtime.recoverPendingReplies({ sessionId, runId: assistant.id, deliveryInputId: delivering.id })
+        // Native recovery emits the terminal event only after proving and committing the outcome.
+        return agentSessionMessageService.findDeliveringSessionDeliveryByTurnRef(assistant.id) !== null
       }
+      agentSessionMessageService.markAssistantMessageTerminalError(sessionId, assistant.id)
       assistant = agentSessionMessageService.getSessionMessage(sessionId, assistant.id)
       if (assistant.status === 'pending') return true
     }

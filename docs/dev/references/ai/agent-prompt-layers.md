@@ -40,9 +40,13 @@ Assistant definition for the verified global root and its prompt preview.
 The role directs replies to follow the user's language. The Agent role alone
 does not establish a coordinator binding.
 
+Each real user input gets a short request reference in a separate reminder.
+When several inputs share a model turn, the coordinator selects the intended
+request for each work item. The reference carries no permission.
+
 The original work receipt stays in native history. Its input ID locates the
 receipt even when two messages have identical text. For each model request,
-Main verifies the receipt and adds the authorized result reference and status
+Main verifies the receipt and adds the same work reference used by `list_work` and its status
 to a separate text block after the original input. The system prompt and tool
 order stay unchanged. Reopening a conversation can reconstruct that placement
 as long as the original input is still in context and authorized.

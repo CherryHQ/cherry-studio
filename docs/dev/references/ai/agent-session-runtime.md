@@ -476,8 +476,12 @@ inputs are excluded from this fallback.
 Only the live Pi root of a bound coordinator receives `list_work`,
 `dispatch_work` and `cancel_work`. Main checks the native conversation, input,
 tool call, pending reply and permission policy at execution. A model uses short
-references from the current turn to select an authorized target. A fork,
-a script or a guessed tool name cannot grant that access. Work dispatch and
+references from the current turn to select an authorized target. A turn can
+contain multiple user messages. Each keeps its own request reference, so
+dispatching the first item for a second request cannot reuse the first
+request's receipt. A fork,
+a script or a guessed tool name cannot grant that access. The host rejects a
+call when its approval policy changes before execution. Work dispatch and
 cancellation require an interactive coordinator turn.
 
 Main keys each accepted item by coordinator, original input and position in
@@ -497,7 +501,10 @@ neither unattended approval nor access to notification channels.
 Cancellation settles a queued request once. A running request needs a matching,
 independently interruptible turn. If ownership is unclear, Main leaves the
 turn alone and reports the unresolved request. Recovery checks the original
-native input and preserves an already committed result.
+native input and preserves an already committed result. A paused native
+delivery waits for confirmation of the original outcome. Ordinary delivery
+queries omit managed requests and receipts. The local conversation can show
+handed-off instructions without publishing internal addresses.
 
 ### Follow-up admission
 

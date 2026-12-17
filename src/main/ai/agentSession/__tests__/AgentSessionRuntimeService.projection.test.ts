@@ -37,6 +37,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 import { AsyncEventQueue } from '@shared/utils/async'
 import { markReportingHandled } from '@shared/utils/errorReporting'
 
+import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
 import { RootMessageProjection } from '../RootMessageProjection'
 
@@ -93,6 +94,7 @@ async function fixture(
         senderAgentId: 'agent',
         senderSessionId: 'sender',
         receiverSessionId: 'root',
+        replyPolicy: 'completion',
         content: 'Delivered work'
       })
     : messages.saveMessage({
@@ -1049,6 +1051,14 @@ describe('interrupting a delivery', () => {
     const requested = Promise.withResolvers<void>()
     const f = await deliveryFixture(async () => requested.resolve())
     await vi.waitFor(() => expect(f.connections.sent).toEqual([f.user.id]))
+    MockApplicationUtils.setService('AgentSessionRuntimeService', f.service)
+    const deliveries = new AgentSessionDeliveryService()
+    await deliveries._doInit()
+    onTestFinished(() => deliveries._doStop())
+    const receipts = () =>
+      messages
+        .listSessionDeliveries({ sessionId: 'sender', requestId: f.user.id })
+        .filter(({ delivery }) => delivery?.inReplyTo === f.user.id)
     const terminals: string[] = []
     f.service.onTurnTerminal((event) => void terminals.push(event.status))
     const stopping = f.service.interruptDelivery('root', f.reply.id)
@@ -1064,6 +1074,12 @@ describe('interrupting a delivery', () => {
     const paused: StreamPausedResult = { status: 'paused', finalMessage: (await f.done).finalMessage }
     await f.handle.listeners[0].onPaused(paused)
     await f.handle.listeners[1].onPaused(paused)
+    expect(messages.getSessionMessage('root', f.reply.id).status).toBe('paused')
+    deliveries.kick('root')
+    await deliveries.drainSessionQueues(['root'])
+    expect(receipts()).toEqual([])
+    expect(messages.getSessionMessage('root', f.user.id).delivery?.status).toBe('delivering')
+
     await f.emit({ type: 'stop-confirmed' })
 
     await stopping
@@ -1072,6 +1088,7 @@ describe('interrupting a delivery', () => {
       data: { parts: text('', 'Completed work').parts }
     })
     expect(terminals).toEqual(['success'])
+    expect(receipts()).toMatchObject([{ delivery: { outcome: 'success' } }])
   })
 
   it('leaves the running delivery and its connection intact after native rejection', async () => {

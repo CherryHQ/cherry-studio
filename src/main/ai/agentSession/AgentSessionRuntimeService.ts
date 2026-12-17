@@ -906,6 +906,12 @@ export class AgentSessionRuntimeService extends BaseService {
     return entry ? this.liveTurn(entry)?.runId : undefined
   }
 
+  isDeliverySettlementPending(sessionId: string, turnRef: string): boolean {
+    return Iterator.from(this.allEntries()).some(
+      (entry) => entry.sessionId === sessionId && entry.stopping?.input?.replyId === turnRef
+    )
+  }
+
   private currentTurn(entry: AgentSessionRuntimeEntry): AgentSessionRun | undefined {
     return getAgentSessionRuntimeCurrentTurn(entry.runtimeState)
   }

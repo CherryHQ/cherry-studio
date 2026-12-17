@@ -172,6 +172,7 @@ const runtime = {
   drainInFlight: async () => ({ stragglerIds: [] }),
   isSessionBusy: mocks.runtimeBusy,
   isSessionBusyForArchive: mocks.runtimeBusy,
+  isDeliverySettlementPending: () => false,
   closeSession: mocks.closeSession,
   closeSessionForArchive: mocks.closeSession,
   prepareBranch: mocks.prepareBranch,

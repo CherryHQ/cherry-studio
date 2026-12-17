@@ -9,6 +9,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { readHistoryActions } from '@main/ai/agentSession/fork'
 import { toDataApiError } from '@shared/data/api/errors'
 import {
+  type AgentSessionMessageEntity,
   AgentSessionMessageReadQuerySchema,
   type AgentSessionMessageSchemas,
   AgentSessionMessagesListQuerySchema,
@@ -16,6 +17,13 @@ import {
   UpdateAgentSessionMessageSchema
 } from '@shared/data/api/schemas/agentSessionMessages'
 import type { HandlersFor } from '@shared/data/api/types'
+
+function publicSessionMessage(message: AgentSessionMessageEntity) {
+  if (!message.delivery?.coordinated) return message
+  const visible = { ...message }
+  delete visible.delivery
+  return visible
+}
 
 export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas> = {
   '/agent-sessions/:sessionId/children/:toolCallId/history': {
@@ -55,7 +63,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
         session
       )
       const items = response.items.map((item) => ({
-        ...item,
+        ...publicSessionMessage(item),
         historyActions: actions.get(item.id)
       }))
       return { ...response, items }
@@ -68,7 +76,7 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       const session = agentSessionService.getConversationById(sessionId)
       const parsed = AgentSessionMessageReadQuerySchema.safeParse(query ?? {})
       if (!parsed.success) throw toDataApiError(parsed.error)
-      const row = agentSessionMessageService.getSessionMessage(sessionId, messageId, parsed.data)
+      const row = publicSessionMessage(agentSessionMessageService.getSessionMessage(sessionId, messageId, parsed.data))
       if (!parsed.data.deferToolOutputs) return row
       return { ...row, historyActions: readHistoryActions(sessionId, [messageId], session).get(messageId) }
     },
@@ -77,7 +85,9 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       agentSessionService.getConversationById(params.sessionId)
       const parsed = UpdateAgentSessionMessageSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
-      return agentSessionMessageService.updateSessionMessage(params.sessionId, params.messageId, parsed.data)
+      return publicSessionMessage(
+        agentSessionMessageService.updateSessionMessage(params.sessionId, params.messageId, parsed.data)
+      )
     },
 
     DELETE: async ({ params }) => {
