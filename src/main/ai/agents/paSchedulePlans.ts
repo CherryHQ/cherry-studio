@@ -130,9 +130,7 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     const sources =
       input.attachments === undefined && prior
         ? prior.sources
-        : [...new Set(input.attachments)].map((ref) =>
-            readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
-          )
+        : [...new Set(input.attachments)].map((ref) => readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref))
     const target = planTargetTx(tx, origin, input, owners)
     if (
       target?.targetSessionId &&

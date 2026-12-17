@@ -250,33 +250,15 @@ export function describeSelectedMaterials(origin: TrustedTurn, input: MaterialSe
   }
 }
 
-export function readPaPlanSourceTx(
-  tx: DbOrTx,
-  sessionId: string,
-  sourceRef: string,
-  ref: string,
-  workspaceId?: string
-): PaPlanSource {
+export function readPaPlanSourceTx(tx: DbOrTx, sessionId: string, sourceRef: string, ref: string): PaPlanSource {
   const body = readMaterialSourcePartsTx(tx, { sessionId, sourceRef })
   const {
     selected: [{ filePart }]
   } = selectMaterials(body, { attachments: [ref] })
   const source = { ref, name: filePart.filename ?? 'file', sessionId, sourceRef }
   const fileEntryId = readCherryMeta(filePart)?.fileEntryId
-  if (fileEntryId) {
-    if (!stillUploaded(tx, sourceRef, filePart, fileEntryId)) throw unavailableMaterial()
-    return { ...source, fileEntryId }
-  }
-  const workspacePath = workspacePartPath(filePart)
-  if (
-    !workspacePath ||
-    !workspaceId ||
-    personalAssistantService.getCoordinatorBindingTx(tx, sessionId)?.workspaceId !== workspaceId
-  )
-    throw unavailableMaterial()
-  const relative = path.relative(readMaterialWorkspaceTx(tx, sessionId), workspacePath)
-  if (!relative || isOutsidePath(relative)) throw unavailableMaterial()
-  return { ...source, workspacePath }
+  if (!fileEntryId || !stillUploaded(tx, sourceRef, filePart, fileEntryId)) throw unavailableMaterial()
+  return { ...source, fileEntryId }
 }
 
 export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelection): Promise<PreparedMaterial[]> {

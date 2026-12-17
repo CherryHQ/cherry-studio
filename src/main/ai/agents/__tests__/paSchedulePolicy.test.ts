@@ -2,17 +2,20 @@ import { mkdir, mkdtemp, realpath, rename, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { setupTestDatabase } from '@test-helpers/db'
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { MockMainCacheServiceExport } from '@test-mocks/main/CacheService'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentChannelTaskTable } from '@data/db/schemas/agentChannel'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -21,11 +24,13 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { JobManager } from '@main/core/job/JobManager'
+import { JOB_PROGRESS_KEY_PREFIX, JOB_STATE_KEY_PREFIX } from '@main/core/job/types'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
 import { type PlanInput, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import { AgentJobsService } from '../AgentJobsService'
+import { agentTaskJobHandler } from '../agentTaskJobHandler'
 import { toPlanCard } from '../paSchedulePlans'
 
 const AGENT_ID = 'fixed-executor'
@@ -59,6 +64,7 @@ describe('Personal Assistant schedule policy', () => {
     await service._doStop()
     await manager._doStop()
     await scheduler._doStop()
+    vi.restoreAllMocks()
     runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
     BaseService.resetInstances()
@@ -138,6 +144,93 @@ describe('Personal Assistant schedule policy', () => {
     } finally {
       await rm(root, { recursive: true, force: true })
     }
+  })
+
+  it('keeps plan jobs and progress out of shared window caches without hiding ordinary jobs', async () => {
+    vi.spyOn(agentTaskJobHandler, 'execute').mockImplementation(async (ctx) => {
+      ctx.reportProgress(50, 'private result')
+      return {}
+    })
+    const cache = MockMainCacheServiceExport.cacheService.setShared
+    const accepted = application
+      .get('DbService')
+      .withWriteTx((tx) => manager.enqueueTx(tx, 'agent.task', { paPlanId: 'internal-plan' }))
+    const other = manager.enqueue('agent.task', {
+      agentId: AGENT_ID,
+      prompt: 'Normal',
+      timeoutMinutes: 5,
+      reuseRevision: 0
+    })
+    const results = await Promise.all([accepted.finished, other.finished])
+    expect(results.map((r) => r.status)).toEqual(['completed', 'completed'])
+    const keys = cache.mock.calls.map(([name]) => name)
+    for (const prefix of [JOB_STATE_KEY_PREFIX, JOB_PROGRESS_KEY_PREFIX]) {
+      expect(keys).toContain(prefix + other.id)
+      expect(keys).not.toContain(prefix + accepted.id)
+    }
+  })
+
+  it('allows direct scheduling in an active unbound project without creating its coordinator', async () => {
+    const { id } = agentWorkspaceService.findOrCreateByPath('/tmp/direct-plan')
+    pa.enableProject({ workspaceId: id })
+    const prompt = 'Prepare the weekly report.'
+    const work = await dispatchWork(host.next('direct', prompt), {
+      message: prompt,
+      item: 1,
+      target_agent_id: AGENT_ID,
+      workspace_id: id
+    })
+    const accepted = service.savePlan(host.next('run-direct', prompt), {
+      ...planInput(),
+      execution: 'work',
+      target: { kind: 'work', ref: work.workRef }
+    })
+    expect(accepted).toMatchObject({ state: 'active', owner: 'global', target: { ref: work.workRef } })
+    expect(pa.listProjects()).toMatchObject([{ workspaceId: id, binding: 'unbound' }])
+    pa.updateProject(id, { expectedRevision: 1, state: 'paused' })
+    const schedule = jobScheduleService.getById(accepted.id)!
+    expect(toPlanCard(dbh.db, schedule, readPaPlan(schedule.metadata)!).state).not.toBe('active')
+  })
+
+  it('refuses a fixed work reference after the same session switches to an unrelated branch', async () => {
+    const prompt = 'Prepare the weekly report.'
+    const work = await dispatchWork(host.next('assigned', prompt), {
+      message: prompt,
+      target_agent_id: AGENT_ID,
+      item: 1
+    })
+    const { sessionId, deliveryId } = work
+    const reply = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Done' }] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], reply.id)
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, reply.id))
+    messages.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: deliveryId,
+      assistantMessageId: reply.id,
+      outcome: 'success'
+    })
+    const other = messages.saveMessage({
+      sessionId,
+      parentId: seedSessionRoot(dbh.db, sessionId),
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Other' }] } }
+    })
+    const choose = (id: string) =>
+      dbh.db.update(agentSessionTable).set({ activeNodeId: id }).where(eq(agentSessionTable.id, sessionId)).run()
+    const caller = host.next('bind', prompt)
+    const params: PlanInput = { ...planInput(), execution: 'work', target: { kind: 'work', ref: work.workRef } }
+    choose(other.id)
+    expect(() => service.savePlan(caller, params)).toThrow()
+    expect(jobScheduleService.listAll()).toEqual([])
+    choose(reply.id)
+    const receipt = service.savePlan(caller, params)
+    expect(receipt.state).toBe('active')
+    choose(other.id)
+    const current = jobScheduleService.getById(receipt.id)!
+    expect(toPlanCard(dbh.db, current, readPaPlan(current.metadata)!).state).toBe('blocked')
   })
 
   it('binds three plan owners and keeps fixed execution separate from a shared report destination', async () => {

@@ -4,7 +4,7 @@ import type { DbOrTx } from '@data/db/types'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { projectWorkTitleTx } from '@data/services/assistantMaterials'
-import { findProjectTx, readProjectTx } from '@data/services/assistantProjects'
+import { assertProjectWorkAllowedTx, findProjectTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
@@ -29,6 +29,9 @@ function currentWork(tx: DbOrTx, ref: string, authority: string, workspaceId?: s
   const work = works.currentTx(tx, ref)
   if (!work || (workspaceId && work.workspaceId !== workspaceId)) unavailable()
   const request = works.verifyTx(tx, work, authority, work.sessionId)
+  // A queued delivery has not advanced the recipient's branch yet.
+  if (request.status !== 'accepted' && !branchContains(tx, work.sessionId, request.replyId ?? work.deliveryId))
+    unavailable()
   if (
     work.environmentId &&
     agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
@@ -66,7 +69,7 @@ function workTarget(
 
   const branch = getAgentSessionHead(tx, sessionId)
   if (!branch || (target.anchorId && !branchContains(tx, sessionId, target.anchorId))) unavailable()
-  workspaceFor(tx, target.workspaceId)
+  assertProjectWorkAllowedTx(tx, target.workspaceId)
   return {
     targetSessionId: sessionId,
     targetAgentId: target.agentId,
@@ -186,7 +189,7 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
   }
 
   for (const source of plan.sources) {
-    const current = readPaPlanSourceTx(tx, source.sessionId, source.sourceRef, source.ref, plan.workspaceId)
+    const current = readPaPlanSourceTx(tx, source.sessionId, source.sourceRef, source.ref)
     if (!isDeepStrictEqual(source, current)) unavailable()
   }
 }

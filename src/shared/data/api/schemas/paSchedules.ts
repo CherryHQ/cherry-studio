@@ -79,8 +79,7 @@ const PaPlanSourceSchema = z.strictObject({
   name: z.string(),
   sessionId: ReferenceSchema,
   sourceRef: ReferenceSchema,
-  fileEntryId: ReferenceSchema.optional(),
-  workspacePath: z.string().optional()
+  fileEntryId: ReferenceSchema
 })
 
 const PaPlanSchema = z.object({

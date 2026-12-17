@@ -1932,6 +1932,7 @@ export class JobManager extends BaseService {
         row.metadata = merged
       },
       reportProgress: (progress, detail) => {
+        if (!jobService.canPublishToRenderer(row)) return
         application.get('CacheService').setShared(`${JOB_PROGRESS_KEY_PREFIX}${row.id}`, { progress, detail }, 60_000)
       },
       logger: loggerService.withContext('JobExec', { jobId: row.id, type: row.type })
@@ -2639,6 +2640,7 @@ export class JobManager extends BaseService {
 
   /** Push a job snapshot to the cross-window shared cache (renderer hooks read this). */
   private publishState(snapshot: JobSnapshot): void {
+    if (!jobService.canPublishToRenderer(snapshot)) return
     application.get('CacheService').setShared(`${JOB_STATE_KEY_PREFIX}${snapshot.id}`, snapshot, 60_000)
   }
 

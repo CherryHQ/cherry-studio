@@ -163,6 +163,16 @@ export class JobService {
     return r?.count ?? 0
   }
 
+  /** Shared cache entries must obey the same visibility filter as the renderer's job queries. */
+  canPublishToRenderer(job: Pick<JobSnapshot, 'type' | 'id'>): boolean {
+    if (job.type !== 'agent.task') return true
+    return !!this.getDb()
+      .select({ id: jobTable.id })
+      .from(jobTable)
+      .where(and(eq(jobTable.id, job.id), ordinaryJobCondition()))
+      .get()
+  }
+
   getById(id: string, ordinaryOnly = false): JobSnapshot | null {
     return this.getByIdTx(this.getDb(), id, ordinaryOnly)
   }
