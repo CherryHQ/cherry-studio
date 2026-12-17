@@ -272,6 +272,36 @@ describe('KnowledgeItemRow', () => {
     expect(screen.getByText('B\\␣')).toHaveAttribute('title', '/tmp/B\\ ')
   })
 
+  it.each(['relativePath', 'source'])('distinguishes literal markers from edge whitespace using %s', (pathField) => {
+    const directories = [
+      ['Glyph ', 'Glyph␣'],
+      ['Glyph␣', "Glyph'␣'"],
+      ['\tNote', '␉Note'],
+      ['␉Note', "'␉'Note"],
+      ['Glyph  ', 'Glyph␣␣'],
+      ['Glyph␣ ', "Glyph'␣'␣"],
+      ["Glyph'␣'", "Glyph''␣''"],
+      ['\t␉Note', "␉'␉'Note"],
+      ['\t\tNote', '␉␉Note']
+    ]
+
+    render(
+      <>
+        {directories.map(([name]) => {
+          const item = createDirectoryItem({ id: name, source: `/tmp/${name}` })
+          if (pathField === 'relativePath') item.data.relativePath = KnowledgeRelativePathSchema.parse(name)
+          return <KnowledgeItemRow key={name} item={item} {...defaultHandlers} />
+        })}
+      </>
+    )
+
+    for (const [name, label] of directories) {
+      const title = screen.getByText(label)
+      expect(title).toBeVisible()
+      expect(title).toHaveAttribute('title', `/tmp/${name}`)
+    }
+  })
+
   it.each([
     ['/tmp/parent/A\\ ', 'A\\␣'],
     ['/tmp/parent/\t', '␉'],
