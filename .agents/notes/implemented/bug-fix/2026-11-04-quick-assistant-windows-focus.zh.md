@@ -38,8 +38,8 @@ macOS 隐藏（26 以下版本的 `app.hide()`）、Linux 隐藏、置顶时的 
 
 ## 验证
 
-- Regression — `pnpm vitest run --project main src/main/services/__tests__/QuickAssistantService.test.ts src/main/services/__tests__/MainWindowService.test.ts src/main/ipc/handlers/__tests__/quickAssistant.test.ts --silent`：3 个文件 / 211 项测试通过，覆盖 Windows 先降级后 blur 的顺序（透明度 0、`setAlwaysOnTop(false)`、`blur()`、`hide()`）、已失焦时跳过 blur、按 Electron 45 真实契约建模（`isVisible() == false`、`isMinimized() == true`）的最小化窗口切换、旧最小化窗口不用 restore 的显示恢复、已隐藏时无操作，以及 macOS 关闭不调用 app.hide。
-- Regression — `pnpm vitest run --project main src/main/core/window/__tests__/WindowManager.quirks.test.ts --silent`：46 项测试通过，覆盖 `reapplyAlwaysOnTop` quirk 在 Windows 隐藏降级后于下一次显示重新置顶的行为。
+- Regression — `pnpm vitest run --project main src/main/services/__tests__/QuickAssistantService.test.ts src/main/services/__tests__/MainWindowService.test.ts src/main/core/window/__tests__/WindowManager.quirks.test.ts --silent`：3 个文件 / 211 项测试通过（12 + 153 + 46），覆盖 Windows 先降级后 blur 的顺序（透明度 0、`setAlwaysOnTop(false)`、`blur()`、`hide()`）、已失焦时跳过 blur、按 Electron 45 真实契约建模（`isVisible() == false`、`isMinimized() == true`）的最小化窗口切换、旧最小化窗口不用 restore 的显示恢复、已隐藏时无操作、macOS 关闭不调用 app.hide，以及 Windows 隐藏降级后在下一次显示重新置顶的 `reapplyAlwaysOnTop` quirk。
+- Fault evidence — 从 Windows 隐藏分支移除 `setAlwaysOnTop(false)` 降级行后，先降级后 blur 与 Windows 关闭两项测试失败（2 failed）；恢复后通过（2 passed）。
 - Regression — `pnpm exec oxlint src/main/services/QuickAssistantService.ts src/main/services/__tests__/QuickAssistantService.test.ts src/main/core/window/windowRegistry.ts --deny-warnings`：干净；同一批文件已运行 `pnpm exec oxfmt --write`。
 - Regression — `pnpm exec tsc --noEmit -p tsconfig.node.json --composite false`：干净。
 - 局限：没有可用的交互式 Windows 桌面，因此原生焦点交还本身（包括存在另一个可见置顶窗口或任务栏的情形）是依据 Chromium 156 / Electron 45.2.2 源码语义与上述模拟窗口调用顺序确立的，未经真实 GUI 运行验证。具备 Windows 桌面的审查者应确认：聚焦一个非置顶应用，呼出速记助手，用快捷键隐藏，检查输入无需点击或 Alt+Tab 即在该应用恢复——并在存在另一个可见置顶窗口时重复。
