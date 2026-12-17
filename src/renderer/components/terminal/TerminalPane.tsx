@@ -17,27 +17,38 @@ import { terminalTextSuffix } from './terminalText'
 
 export function TerminalPane({
   active,
-  renderHeader
+  resourceId,
+  cleanupId,
+  resizeSuspended,
+  renderHeader,
+  renderHeaderMenu
 }: {
   sessionId: string
   active: boolean
+  resourceId?: string | null
+  cleanupId?: string | null
+  resizeSuspended?: boolean
   renderHeader?: (controls: ReactNode) => ReactNode
+  renderHeaderMenu?: (menu: { items: ReactNode; onCloseAutoFocus?: (event: Event) => void }) => ReactNode
 }) {
   const { t } = useTranslation()
   const terminal = useTerminalResources()
   const panel = useRightPanelState()
-  const resource = terminal.resources.find((item) => item.id === terminal.tabs.selectedTerminalId)
-  const cleanup = terminal.cleanupTabs.find((item) => item.id === terminal.selectedCleanupId)
+  const explicitTarget = resourceId !== undefined || cleanupId !== undefined
+  const activeTerminalId = explicitTarget ? (resourceId ?? null) : terminal.tabs.selectedTerminalId
+  const activeCleanupId = explicitTarget ? (cleanupId ?? null) : terminal.selectedCleanupId
+  const resource = terminal.resources.find((item) => item.id === activeTerminalId)
+  const cleanup = terminal.cleanupTabs.find((item) => item.id === activeCleanupId)
   const lastTerminal = terminal.tabs.terminals
     .filter((item) => !terminal.tabs.hiddenTerminalIds.includes(item.id))
     .at(-1)
   const show = terminal.show
   useEffect(() => {
-    if (active && !terminal.tabs.selectedTerminalId && !terminal.selectedCleanupId && lastTerminal)
+    if (!explicitTarget && active && !terminal.tabs.selectedTerminalId && !terminal.selectedCleanupId && lastTerminal)
       show(lastTerminal.id, lastTerminal.title)
-  }, [active, terminal.tabs.selectedTerminalId, terminal.selectedCleanupId, lastTerminal, show])
+  }, [explicitTarget, active, terminal.tabs.selectedTerminalId, terminal.selectedCleanupId, lastTerminal, show])
   return (
-    <div className="flex size-full min-h-0 flex-col bg-background text-foreground">
+    <div data-terminal-surface="true" className="flex size-full min-h-0 flex-col text-foreground">
       {terminal.error && (
         <p role="alert" className="px-3 py-2 text-xs text-destructive">
           {terminal.error}
@@ -66,11 +77,12 @@ export function TerminalPane({
               resource={resource}
               presentation={terminal.presentation(resource)}
               active={active}
-              resizeSuspended={panel.layoutAnimationPending || panel.paneResizing}
+              resizeSuspended={resizeSuspended ?? (panel.layoutAnimationPending || panel.paneResizing)}
               onResource={terminal.update}
               takeControlOnAttach={terminal.claimId === resource.id}
               onAttached={terminal.clearClaim}
               renderHeader={renderHeader}
+              renderHeaderMenu={renderHeaderMenu}
               onClose={() => void terminal.close(resource.id)}
               closing={terminal.closingIds.includes(resource.id)}
             />
@@ -88,7 +100,7 @@ export function TerminalPane({
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-sm text-muted-foreground">
           <TerminalSquare className="size-8" aria-hidden />
-          <p>{t(terminal.tabs.selectedTerminalId ? 'terminal.unavailable' : 'terminal.empty')}</p>
+          <p>{t(activeTerminalId ? 'terminal.unavailable' : 'terminal.empty')}</p>
           <Button variant="outline" size="sm" disabled={terminal.creating} onClick={() => void terminal.create()}>
             {t('terminal.new_terminal')}
           </Button>
@@ -293,7 +305,10 @@ function TerminalOutput({
             setSelected(next)
             document.getElementById(`terminal-output-${resource.id}-${next}`)?.scrollIntoView({ block: 'center' })
           }}
-          onClose={() => setFindOpen(false)}
+          onClose={() => {
+            setFindOpen(false)
+            setSelected(0)
+          }}
         />
       )}
       {(resource.cleanup === 'unconfirmed' || resource.process.kind === 'lost') && (

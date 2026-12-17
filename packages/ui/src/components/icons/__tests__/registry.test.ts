@@ -121,6 +121,7 @@ describe('resolveIconRef — full fallback chain', () => {
 // New OpenAI model IDs must resolve to their own artwork instead of an older family fallback.
 describe('latest OpenAI model artwork', () => {
   it.each([
+    ['gpt-6.3-astra', 'gpt-6-3-astra'],
     ['gpt-6.2-astra', 'gpt-6-2-astra'],
     ['gpt-6.2-sol', 'gpt-6-2-sol'],
     ['gpt-6.1-sol', 'gpt-6-1-sol'],

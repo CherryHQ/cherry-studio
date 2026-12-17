@@ -29,6 +29,7 @@ import { removeEnvProxy } from '@main/utils/processRunner'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
+import { withMcpEventsHttpHeaders } from '../extensions/mcpParamHeaders'
 import { McpConfigurationError, normalizeMcpTransportError } from '../failureFacts'
 import { buildStdioEnvironment } from '../mcpLaunch'
 import { resolveStdioLaunch } from '../mcpStdioLaunch'
@@ -378,7 +379,7 @@ export async function createExternalMcpConnection({
       if (type === 'streamableHttp') {
         return wrapOAuthTransport(
           new StreamableHTTPClientTransport(serverUrl, {
-            fetch: fetchUrl,
+            fetch: withMcpEventsHttpHeaders(fetchUrl),
             requestInit: { headers: requestHeaders },
             ...(useOAuth ? { authProvider, onInsufficientScope: 'throw' as const } : {})
           })

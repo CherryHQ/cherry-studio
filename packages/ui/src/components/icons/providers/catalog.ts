@@ -18,6 +18,7 @@ import { AihubmixIcon } from './aihubmix'
 import { AionlabsIcon } from './aionlabs'
 import { AlayanewIcon } from './alayanew'
 import { AllenaiIcon } from './allenai'
+import { AmdTokenlabIcon } from './amd-tokenlab'
 import { AntAfuIcon } from './ant-afu/ant-afu'
 import { AnthropicIcon } from './anthropic'
 import { AtlaraIcon } from './atlara/atlara'
@@ -199,6 +200,7 @@ export const PROVIDER_ICON_CATALOG = {
   aionlabs: AionlabsIcon,
   alayanew: AlayanewIcon,
   allenai: AllenaiIcon,
+  'amd-tokenlab': AmdTokenlabIcon,
   'ant-afu': AntAfuIcon,
   anthropic: AnthropicIcon,
   atlara: AtlaraIcon,

@@ -3,7 +3,9 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { cn } from '@renderer/utils/style'
 
+import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
 import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSessionDetails'
 
 export function AgentSessionDetailsProvider({
@@ -55,9 +57,19 @@ export function AgentSessionDetailsProvider({
   )
 }
 
-export function AgentSessionDetailsToggle({ children }: { children: ReactNode }) {
+export function AgentSessionDetailsToggle({
+  children,
+  buttonClassName,
+  indicator
+}: {
+  children: ReactNode
+  buttonClassName?: string
+  indicator?: 'warning' | 'active' | null
+}) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
+  const sessionMcpActivity = useOptionalSessionMcpActivity()
+  const effectiveIndicator = indicator ?? sessionMcpActivity?.indicator
   if (!state.available) return null
   const label = t('agent.right_pane.tabs.details')
   const button = (
@@ -66,8 +78,18 @@ export function AgentSessionDetailsToggle({ children }: { children: ReactNode })
       size="icon-sm"
       variant="ghost"
       aria-label={label}
-      className="text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground">
+      className={cn(
+        'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
+        buttonClassName
+      )}>
       <ListCollapse className="size-3.5" />
+      {effectiveIndicator && (
+        <span
+          aria-hidden="true"
+          data-testid="agent-details-indicator"
+          className={`absolute top-1 right-1 size-1.5 rounded-full ${effectiveIndicator === 'warning' ? 'bg-warning' : 'bg-primary'}`}
+        />
+      )}
     </Button>
   )
   return (

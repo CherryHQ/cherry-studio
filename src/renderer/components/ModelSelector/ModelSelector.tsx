@@ -60,6 +60,7 @@ import type {
 import { useModelListKeyboardNav } from './useModelListKeyboardNav'
 import { useModelSelectorData } from './useModelSelectorData'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState } from './webSearchCapability'
 
 const logger = loggerService.withContext('ModelSelector')
 
@@ -266,6 +267,7 @@ function ModelRow({
   showPinActions,
   isPinActionDisabled,
   isSelected,
+  onNavigateToWebSearchSettings,
   t
 }: {
   item: ModelSelectorModelItem
@@ -282,6 +284,7 @@ function ModelRow({
   showPinActions: boolean
   isPinActionDisabled: boolean
   isSelected: boolean
+  onNavigateToWebSearchSettings?: () => void
   t: TFunction
 }) {
   const icon = useIcon(getModelLogoRef(item.model, item.provider.id))
@@ -349,10 +352,33 @@ function ModelRow({
       <Star className={cn('size-3', item.isPinned && 'fill-warning text-warning')} aria-hidden="true" />
     </ModelSelectorRowActionButton>
   )
+  // Keyboard-reachable shortcut for the external web-search path. The detail
+  // card's settings button lives inside a HoverCard portal whose Radix content
+  // sets tabindex="-1" on focusable descendants, so Tab skips it — this row
+  // button stays in the listbox tab order and opens the same settings tab.
+  const webSearchState = useMemo(
+    () => resolveWebSearchCapabilityState(item.model, item.provider),
+    [item.model, item.provider]
+  )
+  const webSearchSettingsAction =
+    webSearchState === 'external' && onNavigateToWebSearchSettings ? (
+      <ModelSelectorRowActionButton
+        aria-label={t('models.detail.web_search_open_settings')}
+        className="size-4 rounded-sm hover:bg-transparent"
+        pinned={false}
+        selected={isSelected}
+        onClick={(event) => {
+          event.stopPropagation()
+          onNavigateToWebSearchSettings()
+        }}>
+        <Settings2 className="size-3" />
+      </ModelSelectorRowActionButton>
+    ) : null
   const actions =
-    pinAction || hasDescription ? (
+    pinAction || webSearchSettingsAction || hasDescription ? (
       <>
         {pinAction}
+        {webSearchSettingsAction}
         {hasDescription ? (
           <span id={descriptionId} className="sr-only">
             {description}
@@ -1062,6 +1088,10 @@ export function ModelSelector(props: ModelSelectorProps) {
     closeBeforeSettingsNavigation('/settings/provider')
   }, [closeBeforeSettingsNavigation])
 
+  const handleNavigateToWebSearchSettings = useCallback(() => {
+    closeBeforeSettingsNavigation('/settings/websearch')
+  }, [closeBeforeSettingsNavigation])
+
   const handleSelectNone = useCallback(() => {
     emitSelection([])
     setOpen(false)
@@ -1451,6 +1481,7 @@ export function ModelSelector(props: ModelSelectorProps) {
             onSelect={handleSelectItem}
             showCheckbox={multiple && multiSelectMode}
             showPinActions={showPinActions}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
             t={t}
           />
         </div>
@@ -1460,6 +1491,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       focusedItemKey,
       getModelPresentation,
       handleNavigateToProviderSettings,
+      handleNavigateToWebSearchSettings,
       handleRowPointerEnter,
       handleRowPointerLeave,
       handleSelectItem,
@@ -1685,6 +1717,7 @@ export function ModelSelector(props: ModelSelectorProps) {
               onSelect: (effort) => handleSelectModelWithReasoning(activeDetailItem.model, effort)
             }
           : undefined
+      const webSearchState = resolveWebSearchCapabilityState(activeDetailItem.model, activeDetailItem.provider)
 
       return (
         <ModelSelectorDetailSidePanel
@@ -1704,6 +1737,8 @@ export function ModelSelector(props: ModelSelectorProps) {
             model={activeDetailItem.model}
             description={presentation.description}
             reasoningSelection={reasoningSelection}
+            webSearchState={webSearchState}
+            onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
           />
         </ModelSelectorDetailSidePanel>
       )
@@ -1712,6 +1747,7 @@ export function ModelSelector(props: ModelSelectorProps) {
       activeDetailItem,
       getModelPresentation,
       handleCloseDetailSidePanel,
+      handleNavigateToWebSearchSettings,
       handleSelectModelWithReasoning,
       handleSidePanelPointerEnter,
       hoveredDetail,

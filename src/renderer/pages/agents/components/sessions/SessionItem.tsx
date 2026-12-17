@@ -1,17 +1,23 @@
 import dayjs from 'dayjs'
-import { Archive, Folder, PinIcon } from 'lucide-react'
+import { Folder, PinIcon } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { memo, useCallback, useEffect, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Kbd, Tooltip } from '@cherrystudio/ui'
+import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceListActionContextMenu } from '@renderer/components/chat/actions/ResourceListActionContextMenu'
 import type {
   SessionActionContext,
   SessionCustomGroupTarget,
-  SessionExportMenuOptions
+  SessionItemMenuActions
 } from '@renderer/components/chat/actions/sessionItemActions'
-import { useSessionMenuActions } from '@renderer/components/chat/actions/useSessionMenuActions'
+import {
+  resolveSessionCommand,
+  resolveSessionMenuActions,
+  sessionCommandIds
+} from '@renderer/components/chat/actions/sessionItemActions'
+import { useCommandView } from '@renderer/components/chat/actions/useCommandView'
 import { useOptionalRightPanelActions, useOptionalRightPanelState } from '@renderer/components/chat/panes/Shell'
 import {
   CONVERSATION_ROW_STATUS_TITLE_CLASS,
@@ -31,6 +37,8 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { classifyTurn } from '@shared/ai/transport'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
+
+import { useForkTargets } from '../../contributions/forkTargets'
 
 interface SessionItemProps {
   shortcutHint?: string
@@ -58,27 +66,7 @@ interface SessionItemProps {
   sessionMenuActions: SessionItemMenuActions
 }
 
-export interface SessionItemMenuActions {
-  exportMenuOptions: SessionExportMenuOptions
-  onAutoRename: (session: AgentSessionEntity) => void | Promise<void>
-  onCopyId: (session: AgentSessionEntity) => void | Promise<void>
-  onCopyImage: (session: AgentSessionEntity) => void | Promise<void>
-  onCopyMarkdown: (session: AgentSessionEntity) => void | Promise<void>
-  onCopyPlainText: (session: AgentSessionEntity) => void | Promise<void>
-  onCopyTitle: (session: AgentSessionEntity) => void | Promise<void>
-  onCopyWorkspacePath: (session: AgentSessionEntity) => void | Promise<void>
-  onExportImage: (session: AgentSessionEntity) => void | Promise<void>
-  onExportJoplin: (session: AgentSessionEntity) => void | Promise<void>
-  onExportMarkdown: (session: AgentSessionEntity) => void | Promise<void>
-  onExportMarkdownReason: (session: AgentSessionEntity) => void | Promise<void>
-  onExportNotion: (session: AgentSessionEntity) => void | Promise<void>
-  onExportObsidian: (session: AgentSessionEntity) => void | Promise<void>
-  onExportSiyuan: (session: AgentSessionEntity) => void | Promise<void>
-  onExportWord: (session: AgentSessionEntity) => void | Promise<void>
-  onExportYuque: (session: AgentSessionEntity) => void | Promise<void>
-  onSaveToKnowledge: (session: AgentSessionEntity) => void | Promise<void>
-  onSaveToNotes: (session: AgentSessionEntity) => void | Promise<void>
-}
+export type { SessionItemMenuActions }
 
 const SessionItem = ({
   active = false,
@@ -171,112 +159,81 @@ const SessionItem = ({
   const showPinAction = !rowState.renaming && !!onTogglePin
   const showLeadingSlot = reserveLeadingIconSlot || !!channelIcon
   const startInlineEdit = useCallback(() => actions.startRename(session.id), [actions, session.id])
-  const startMenuEdit = useCallback(() => onOpenRenameDialog(session), [onOpenRenameDialog, session])
-  const handleDelete = useCallback(() => onDelete(session.id), [onDelete, session.id])
-  const handleDeletePermanently = useMemo(
-    () => (onDeletePermanently ? () => onDeletePermanently(session.id) : undefined),
-    [onDeletePermanently, session.id]
-  )
   const handleTogglePin = useCallback(() => {
     void onTogglePin?.(session.id)
   }, [onTogglePin, session.id])
-  const handleToggleSidebar = useCallback(() => {
-    onToggleSidebar?.(session)
-  }, [onToggleSidebar, session])
   const handleOpenInNewTab = useCallback(() => {
     onOpenInNewTab?.(session)
   }, [onOpenInNewTab, session])
-  const handleOpenInNewWindow = useCallback(() => {
-    onOpenInNewWindow?.(session)
-  }, [onOpenInNewWindow, session])
-  const handleCreateCustomGroup = useCallback(() => {
-    onCreateCustomGroup?.(session)
-  }, [onCreateCustomGroup, session])
-  const handleMoveToCustomGroup = useCallback(
-    (groupId: string | null) => onMoveToCustomGroup?.(session, groupId),
-    [onMoveToCustomGroup, session]
-  )
 
-  const actionContext = useMemo<SessionActionContext>(
-    () => ({
-      currentGroupId: session.groupId ?? null,
-      customGroupTargets,
-      exportMenuOptions: sessionMenuActions.exportMenuOptions,
-      isRenaming,
-      onAutoRename: () => sessionMenuActions.onAutoRename(session),
-      onCreateCustomGroup: onCreateCustomGroup ? handleCreateCustomGroup : undefined,
-      onMoveToCustomGroup: onMoveToCustomGroup ? handleMoveToCustomGroup : undefined,
-      onCopyId: () => sessionMenuActions.onCopyId(session),
-      onCopyImage: () => sessionMenuActions.onCopyImage(session),
-      onCopyMarkdown: () => sessionMenuActions.onCopyMarkdown(session),
-      onCopyPlainText: () => sessionMenuActions.onCopyPlainText(session),
-      onCopyTitle: () => sessionMenuActions.onCopyTitle(session),
-      onCopyWorkspacePath: primaryWorkdir ? () => sessionMenuActions.onCopyWorkspacePath(session) : undefined,
-      onDelete: handleDelete,
-      onDeletePermanently: handleDeletePermanently,
-      permanentDeleteShortcut,
-      isDeleting,
-      isBusy: isStreamPending || showAwaitingApprovalBadge,
-      onExportImage: () => sessionMenuActions.onExportImage(session),
-      onExportJoplin: () => sessionMenuActions.onExportJoplin(session),
-      onExportMarkdown: () => sessionMenuActions.onExportMarkdown(session),
-      onExportMarkdownReason: () => sessionMenuActions.onExportMarkdownReason(session),
-      onExportNotion: () => sessionMenuActions.onExportNotion(session),
-      onExportObsidian: () => sessionMenuActions.onExportObsidian(session),
-      onExportSiyuan: () => sessionMenuActions.onExportSiyuan(session),
-      onExportWord: () => sessionMenuActions.onExportWord(session),
-      onExportYuque: () => sessionMenuActions.onExportYuque(session),
-      onOpenInNewTab: onOpenInNewTab ? handleOpenInNewTab : undefined,
-      onOpenInNewWindow: onOpenInNewWindow ? handleOpenInNewWindow : undefined,
-      onSaveToKnowledge: () => sessionMenuActions.onSaveToKnowledge(session),
-      onSaveToNotes: () => sessionMenuActions.onSaveToNotes(session),
-      onSetPanePosition,
-      onTogglePin: onTogglePin ? handleTogglePin : undefined,
-      onToggleSidebar: onToggleSidebar ? handleToggleSidebar : undefined,
-      panePosition,
-      pinned,
-      sidebarPinned,
-      sessionName,
-      startEdit: startMenuEdit,
-      t
-    }),
-    [
-      handleDelete,
-      handleDeletePermanently,
-      permanentDeleteShortcut,
-      isDeleting,
-      isStreamPending,
-      showAwaitingApprovalBadge,
-      handleCreateCustomGroup,
-      handleMoveToCustomGroup,
-      handleOpenInNewTab,
-      handleOpenInNewWindow,
-      handleTogglePin,
-      handleToggleSidebar,
-      customGroupTargets,
-      isRenaming,
-      onCreateCustomGroup,
-      onMoveToCustomGroup,
-      onOpenInNewTab,
-      onOpenInNewWindow,
-      onSetPanePosition,
-      onTogglePin,
-      onToggleSidebar,
-      panePosition,
-      pinned,
-      primaryWorkdir,
-      sidebarPinned,
-      session,
-      sessionMenuActions,
-      sessionName,
-      startMenuEdit,
-      t
-    ]
-  )
-
-  const { getActions: getMenuActions, handleMenuAction } = useSessionMenuActions(actionContext)
-  const isDeleteDisabled = isStreamPending || showAwaitingApprovalBadge
-
+  const isBusy = isStreamPending || showAwaitingApprovalBadge
+  const forkTargets = useForkTargets(t, session)
+  const commands = forkTargets(
+    undefined,
+    !isBusy && !isDeleting,
+    isBusy ? t('agent_session_fork.not_turn_boundary') : undefined
+  )!
+  const state: SessionActionContext = {
+    t,
+    currentGroupId: session.groupId,
+    customGroupTargets,
+    exportMenuOptions: sessionMenuActions.exportMenuOptions,
+    supported: sessionMenuActions.supported,
+    hasWorkspacePath: !!primaryWorkdir,
+    isRenaming,
+    permanentDeleteShortcut,
+    isDeleting,
+    isBusy,
+    panePosition,
+    pinned,
+    sidebarPinned,
+    canCreateCustomGroup: !!onCreateCustomGroup,
+    canMoveToCustomGroup: !!onMoveToCustomGroup,
+    canDeletePermanently: !!onDeletePermanently,
+    canOpenInNewTab: !!onOpenInNewTab,
+    canOpenInNewWindow: !!onOpenInNewWindow,
+    canSetPanePosition: !!onSetPanePosition,
+    canTogglePin: !!onTogglePin,
+    canToggleSidebar: !!onToggleSidebar
+  }
+  const target = useCommandView(commands.target, sessionCommandIds, (id, args, origin) => {
+    if (id === commands.command) return { run: () => commands.run(origin, args) }
+    const action = resolveSessionCommand(state, typeof args === 'string' ? args : id)
+    if (!action || action.command !== id) return
+    return {
+      run: async () => {
+        switch (id) {
+          case 'session.rename':
+            return onOpenRenameDialog(session)
+          case 'session.delete':
+            return onDelete(session.id)
+          case 'session.delete-permanently':
+            return onDeletePermanently?.(session.id)
+          case 'session.toggle-pin':
+            return onTogglePin?.(session.id)
+          case 'session.toggle-sidebar':
+            return onToggleSidebar?.(session)
+          case 'session.open-in-new-tab':
+            return onOpenInNewTab?.(session)
+          case 'session.open-in-new-window':
+            return onOpenInNewWindow?.(session)
+          case 'session.position-left':
+            return onSetPanePosition?.('left')
+          case 'session.position-right':
+            return onSetPanePosition?.('right')
+          case 'session.move-to-group.create':
+            return onCreateCustomGroup?.(session)
+          case 'session.move-to-group.remove':
+            return onMoveToCustomGroup?.(session, null)
+          case 'session.move-to-group':
+            if (action.destination) return onMoveToCustomGroup?.(session, action.destination)
+            return
+          default:
+            return sessionMenuActions.execute(id, session)
+        }
+      }
+    }
+  })
   const handlePress = useCallback(
     (event: MouseEvent) => {
       // ⌘/Ctrl-click opens the session in a new tab (browser-style), matching the hover action.
@@ -408,24 +365,16 @@ const SessionItem = ({
             </ResourceList.ItemAction>
           </Tooltip>
         )}
-        <Tooltip title={t('common.archive')} delay={500}>
-          <ResourceList.ItemAction
-            aria-label={t('common.archive')}
-            disabled={isDeleteDisabled}
-            onClick={(event) => {
-              event.stopPropagation()
-              const deleteAction = getMenuActions().find((action) => action.id === 'session.delete')
-              if (deleteAction) void handleMenuAction(deleteAction)
-            }}>
-            <Archive size={14} className="size-3.5!" />
-          </ResourceList.ItemAction>
-        </Tooltip>
       </ResourceList.ItemActions>
     </ResourceList.Item>
   )
 
   return (
-    <ResourceListActionContextMenu item={session} getActions={getMenuActions} onAction={handleMenuAction}>
+    <ResourceListActionContextMenu
+      item={session}
+      binding={menuEntries('agent.session.context', target, () => resolveSessionMenuActions(state), commands, {
+        'row.selected': isActive
+      })}>
       {row}
     </ResourceListActionContextMenu>
   )

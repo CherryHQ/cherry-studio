@@ -16,6 +16,7 @@ import { meta as aihubmixMeta } from './aihubmix/meta'
 import { meta as aionlabsMeta } from './aionlabs/meta'
 import { meta as alayanewMeta } from './alayanew/meta'
 import { meta as allenaiMeta } from './allenai/meta'
+import { meta as amdTokenlabMeta } from './amd-tokenlab/meta'
 import { meta as antAfuMeta } from './ant-afu/meta'
 import { meta as anthropicMeta } from './anthropic/meta'
 import { meta as atlaraMeta } from './atlara/meta'
@@ -196,6 +197,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   aionlabs: aionlabsMeta,
   alayanew: alayanewMeta,
   allenai: allenaiMeta,
+  'amd-tokenlab': amdTokenlabMeta,
   'ant-afu': antAfuMeta,
   anthropic: anthropicMeta,
   atlara: atlaraMeta,

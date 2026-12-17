@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-17-website-reference-snapshots.md
+2026-12-17-website-reference-snapshots.md: 1219b4635ff965cd6b316bd37360cc8942ca3f74
+2026-12-17-website-reference-snapshots.zh.md: 0dbbe9874546de536271a13f9f953d79e89742d4

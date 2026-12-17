@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 
-import { useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { resolveMcpSourceToolAccess } from '@shared/ai/tools/mcpSourcePolicy'
@@ -12,7 +12,9 @@ import type { McpTool } from '@shared/types/mcp'
  * MCP servers list hook — data fetching with optional filters and create mutation.
  */
 export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: boolean } = {}) => {
-  const { data, isLoading, error, mutate } = useQuery('/mcp-servers', { query, enabled: options.enabled })
+  const { data, isLoading, error, mutate, refetch } = useQuery('/mcp-servers', { query, enabled: options.enabled })
+
+  useDataChange(options.enabled === false ? [] : '/mcp-servers', () => void refetch())
 
   const mcpServers = useMemo(() => data?.items ?? [], [data])
 
@@ -21,6 +23,18 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
   })
 
   const addMcpServer = useCallback((dto: CreateMcpServerDto) => createMcpServer({ body: dto }), [createMcpServer])
+
+  const { trigger: importTrigger } = useMutation('POST', '/mcp-servers/import', {
+    refresh: ['/mcp-servers']
+  })
+
+  const importMcpServers = useCallback(
+    (servers: CreateMcpServerDto[]) => {
+      const idempotencyKey = crypto.randomUUID()
+      return importTrigger({ body: { servers, idempotencyKey } })
+    },
+    [importTrigger]
+  )
 
   const { trigger: reorderTrigger } = useMutation('PATCH', '/mcp-servers', {
     refresh: ['/mcp-servers']
@@ -42,6 +56,7 @@ export const useMcpServers = (query?: ListMcpServersQuery, options: { enabled?: 
     error,
     isLoading,
     addMcpServer,
+    importMcpServers,
     reorderMcpServers,
     refetch: mutate
   }
@@ -77,9 +92,13 @@ export const useScopedMcpServers = (
  * use refresh: ['/mcp-servers'] to auto-invalidate all /mcp-servers caches.
  */
 export const useMcpServer = (id: string) => {
-  const { data, isLoading } = useQuery('/mcp-servers', {
+  const { data, isLoading, refetch } = useQuery('/mcp-servers', {
     query: { id },
     enabled: !!id
+  })
+
+  useDataChange(id ? '/mcp-servers/:id' : [], (effects) => {
+    if (effects.some((effect) => !effect.entityIds || effect.entityIds.includes(id))) void refetch()
   })
 
   const { updateMcpServer } = useMcpServerMutations(id)

@@ -35,7 +35,7 @@ import {
 } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { usePreference } from '@data/hooks/usePreference'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import {} from '@renderer/components/icons/CliIcon'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentUpgradeControl } from '@renderer/components/localAgent/AgentUpgradeControl'
@@ -169,7 +169,7 @@ export function LocalAgentDirectory({
   getRowMenuItems
 }: {
   routePath?: '/app/local-agents' | '/settings/local-agents'
-  getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly CommandContextMenuExtraItem[]
+  getRowMenuItems?: (id: string, tool: CodeCli | undefined, name: string) => readonly MenuAction[]
   renderCliConfig?: (tool: string) => ReactNode
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
 }) {
@@ -456,12 +456,12 @@ export function LocalAgentDirectory({
                   const agent = e.agent
                   if (!e.preset && agent && !agent.deletedAt) {
                     menuItems.push({
-                      type: 'item',
+                      type: 'command',
                       id: `local-agent.delete.${agent.id}`,
                       label: t('common.delete'),
                       icon: <Trash2 size={14} />,
                       destructive: true,
-                      onSelect: () => void archiveAgent(agent)
+                      run: () => void archiveAgent(agent)
                     })
                   }
                   const hasMenu = menuItems.length > 0
@@ -519,8 +519,9 @@ export function LocalAgentDirectory({
                             />
                           )}
                           <CommandPopupMenu
-                            location="webcontents.context"
-                            extraItems={menuItems}
+                            location="resource.context"
+                            target={{ resourceId: e.id }}
+                            contributions={menuItems}
                             open={menuOpen}
                             onOpenChange={(open) =>
                               setOpenMenuId((current) => (open ? e.id : current === e.id ? undefined : current))
@@ -542,7 +543,10 @@ export function LocalAgentDirectory({
                     </div>
                   )
                   return hasMenu ? (
-                    <CommandContextMenu location="webcontents.context" extraItems={menuItems}>
+                    <CommandContextMenu
+                      location="resource.context"
+                      target={{ resourceId: e.id }}
+                      contributions={menuItems}>
                       {row}
                     </CommandContextMenu>
                   ) : (
@@ -993,7 +997,7 @@ export function LocalAgentDetails({
       if (initial.enabled && !configuration.enabled && agent) {
         if (
           !(await popup.confirm({
-            title: t('local_agents.disable_archive.title', { name: savedName }),
+            title: t('local_agents.disable_archive.title', { name: displayName }),
             content: t('local_agents.disable_archive.description'),
             okText: t('local_agents.disable_archive.confirm')
           }))
@@ -1035,7 +1039,7 @@ export function LocalAgentDetails({
           showError(t('code.web_ui.stop_failed'))
           return false
         }
-        toast.success(t('common.archived', { name: savedName }))
+        toast.success(t('common.archived', { name: displayName }))
         return true
       }
       if (configuration.enabled || (!preset && !agent)) {

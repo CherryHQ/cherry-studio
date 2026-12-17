@@ -1312,7 +1312,70 @@ describe('AgentSessionService', () => {
     expect(agentSessionService.getById(session.id)).not.toHaveProperty('taskId')
   })
 
-  it('retains every owned session when the reuse target changes', async () => {
+  // AC10: catches run sessions or per-run history in the Agent's lists, or a bound or report conversation missing there.
+  it('treats bound and report conversations as the Agent own and keeps run sessions and per-run history out', async () => {
+    const task = createTaskSchedule()
+    const workspace = await createWorkspace('task-workspace')
+    const create = (name: string, type: 'conversation' | 'background', taskId: string | null) =>
+      agentSessionService.create(
+        { agentId: 'agent-session-test', name, workspace: { type: 'user', workspaceId: workspace.id } },
+        type,
+        taskId
+      )
+    const bound = create('Bound', 'conversation', task.id)
+    bindTaskSession(bound.id, task.id)
+    const report = create('Report', 'conversation', null)
+    const perRun = create('Per-run', 'conversation', task.id)
+    const run = create('Run', 'background', task.id)
+    for (const [id, lastActivityAt] of [
+      [report.id, 100],
+      [bound.id, 200],
+      [perRun.id, 300],
+      [run.id, 400]
+    ] as const) {
+      dbh.db.update(agentSessionTable).set({ lastActivityAt }).where(eq(agentSessionTable.id, id)).run()
+    }
+
+    expect(
+      agentSessionService
+        .listByCursor({ scope: 'ordinary' })
+        .items.map((s) => s.id)
+        .sort()
+    ).toEqual([bound.id, report.id].sort())
+    expect(agentSessionService.getLatestActive()?.id).toBe(bound.id)
+    expect(agentSessionService.getConversationById(bound.id, { excludeTaskSessions: true }).id).toBe(bound.id)
+    expect(() => agentSessionService.getConversationById(perRun.id, { excludeTaskSessions: true })).toThrow()
+    expect([bound, report, perRun, run].map((s) => agentSessionService.isOrdinaryConversation(s.id))).toEqual([
+      true,
+      true,
+      false,
+      false
+    ])
+    expect(agentService.getStats('agent-session-test')?.sessionCount).toBe(2)
+  })
+
+  // Catches unbinding at archive time releasing every per-run conversation of the task into the lists.
+  it('restores an archived bound conversation to the list without its per-run history', async () => {
+    const task = createTaskSchedule()
+    const bound = await createSession('Bound')
+    bindTaskSession(bound.id, task.id)
+    const perRun = agentSessionService.create(
+      { agentId: 'agent-session-test', name: 'Per-run', workspace: { type: 'user', workspaceId: bound.workspaceId } },
+      'conversation',
+      task.id
+    )
+
+    dbh.db.transaction((tx) => {
+      agentSessionService.trashByIdsTx(tx, [bound.id, perRun.id], { deletedAt: 5 })
+      agentSessionService.restoreTrashedWithAgentTx(tx, 'agent-session-test', 5)
+    })
+
+    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((s) => s.id)).toEqual([bound.id])
+    expect(agentSessionService.listTaskSessionIds(task.id)).toEqual([perRun.id])
+  })
+
+  // AC10: catches a bound conversation missing from the Agent's list, or vanishing once its task stops reusing it.
+  it('lists the bound conversation and keeps it listed after the task unbinds it', async () => {
     const task = createTaskSchedule()
     const first = await createSession('First task run')
     const second = agentSessionService.create(
@@ -1320,17 +1383,19 @@ describe('AgentSessionService', () => {
       'conversation',
       task.id
     )
+    const ordinaryIds = () => agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((s) => s.id)
     bindTaskSession(first.id, task.id)
     expect(agentSessionService.listTaskSessionIds(task.id).sort()).toEqual([first.id, second.id].sort())
+    expect(ordinaryIds()).toEqual([first.id])
 
     dbh.db.transaction((tx) => agentSessionService.clearTaskScheduleTx(tx, task.id))
     expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
-    expect(agentSessionService.listTaskSessionIds(task.id).sort()).toEqual([first.id, second.id].sort())
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items).toEqual([])
+    expect(agentSessionService.listTaskSessionIds(task.id)).toEqual([second.id])
+    expect(ordinaryIds()).toEqual([first.id])
 
     bindTaskSession(second.id, task.id)
     expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(second.id)
-    expect(agentSessionService.listTaskSessionIds(task.id).sort()).toEqual([first.id, second.id].sort())
+    expect(ordinaryIds().sort()).toEqual([first.id, second.id].sort())
   })
 
   it('rejects a reuse target owned by another task', async () => {
@@ -2428,7 +2493,10 @@ describe('task session ownership migration', () => {
     ).toEqual([{ created_at: 1, updated_at: 1, last_activity_at: 1 }])
     dbh.db.delete(jobTable).run()
     expect(agentSessionService.listTaskSessionIds('task').sort()).toEqual(['metadata', 'output', 'sticky'])
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((s) => s.id)).toEqual(['ordinary'])
+    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((s) => s.id)).toEqual([
+      'ordinary',
+      'sticky'
+    ])
     expect(agentSessionService.getByTaskScheduleId('task')?.id).toBe('sticky')
     dbh.db.transaction((tx) => agentTaskService.deleteScheduleTx(tx, 'task'))
     expect(agentSessionService.listTaskSessionIds('task')).toEqual([])

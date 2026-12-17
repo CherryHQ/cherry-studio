@@ -19,6 +19,7 @@ export const PROVIDER_ICON_LOADERS = {
   aionlabs: () => import('./aionlabs').then(({ AionlabsIcon }) => AionlabsIcon),
   alayanew: () => import('./alayanew').then(({ AlayanewIcon }) => AlayanewIcon),
   allenai: () => import('./allenai').then(({ AllenaiIcon }) => AllenaiIcon),
+  'amd-tokenlab': () => import('./amd-tokenlab').then(({ AmdTokenlabIcon }) => AmdTokenlabIcon),
   'ant-afu': () => import('./ant-afu/ant-afu').then(({ AntAfuIcon }) => AntAfuIcon),
   anthropic: () => import('./anthropic').then(({ AnthropicIcon }) => AnthropicIcon),
   atlara: () => import('./atlara/atlara').then(({ AtlaraIcon }) => AtlaraIcon),

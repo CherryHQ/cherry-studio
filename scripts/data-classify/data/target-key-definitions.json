@@ -489,6 +489,13 @@
       "description": "Exponential backoff between retry attempts (v2 新增，非迁移)"
     },
     {
+      "targetKey": "image.retry.max_attempts",
+      "type": "number",
+      "defaultValue": 2,
+      "status": "classified",
+      "description": "Max direct image-generation retries for transient errors; 0 disables retries (v2 新增，非迁移)"
+    },
+    {
       "targetKey": "chat.context_settings.enabled",
       "type": "boolean",
       "defaultValue": true,
@@ -1617,6 +1624,79 @@
       "description": "Command shortcut: agent.workspace.open (unified command system)"
     },
     {
+      "targetKey": "shortcut.agent.workbench.toggle_bottom",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.toggle_bottom (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.new_tab",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.new_tab (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_terminal",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "enabled": true
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_terminal (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_files",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_files (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_changes",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_changes (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_browser",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_browser (unified command system)"
+    },
+    {
+      "targetKey": "shortcut.agent.workbench.open_trace",
+      "type": "PreferenceTypes.PreferenceShortcutType",
+      "defaultValue": {
+        "binding": [],
+        "enabled": false
+      },
+      "status": "classified",
+      "description": "Command shortcut: agent.workbench.open_trace (unified command system)"
+    },
+    {
       "targetKey": "agent.details.sections",
       "type": "PreferenceTypes.AgentDetailsSectionConfig[]",
       "defaultValue": [
@@ -1626,6 +1706,10 @@
         },
         {
           "id": "desktop_control",
+          "visible": true
+        },
+        {
+          "id": "mcp_servers",
           "visible": true
         },
         {
@@ -1659,6 +1743,31 @@
       ],
       "status": "classified",
       "description": "Ordered session details sections and their visibility"
+    },
+    {
+      "targetKey": "agent.workbench.config",
+      "type": "PreferenceTypes.AgentWorkbenchConfig",
+      "defaultValue": {
+        "order": ["files", "changes", "browser", "terminal", "trace"],
+        "pinnedIds": [],
+        "hiddenIds": [],
+        "dockPosition": "right"
+      },
+      "status": "classified",
+      "description": "Agent workbench tool order, pinned toolbar shortcuts, hidden tools, and dock placement"
+    },
+    {
+      "targetKey": "agent.workbench.hints",
+      "type": "PreferenceTypes.AgentWorkbenchHintsConfig",
+      "defaultValue": {
+        "launcherHintDismissed": false,
+        "terminalDockHintDismissed": false,
+        "hasMovedDock": false,
+        "tipsDisabled": false,
+        "seenToolIds": null
+      },
+      "status": "classified",
+      "description": "Per-user progressive discovery hint state and seen tool inventory for Agent workbench"
     },
     {
       "targetKey": "chat.topics.sort",

@@ -579,4 +579,53 @@ describe('RightPanel', () => {
       )
     ).toThrow('Duplicate right-panel id: first')
   })
+
+  it('exposes toggleMaximized and minimizes cleanly when active entry sets canMaximize to false', () => {
+    const toggleableCapabilities: RightPanelCapability<TestScope>[] = [
+      capabilities[0],
+      {
+        component: capabilities[0].component,
+        resolve: (scope) => ({
+          id: 'restricted',
+          instanceKey: `restricted:${scope.firstKey}`,
+          title: 'Restricted Panel',
+          readiness: 'ready',
+          canMaximize: false
+        })
+      }
+    ]
+
+    function MaxProbe() {
+      const state = useRightPanelState()
+      const actions = useRightPanelActions()
+      return (
+        <>
+          <output data-testid="probe-maximized">{String(state.presentationMaximized)}</output>
+          <output data-testid="probe-entry-key">{actions.getEntryIdentity?.('first')?.instanceKey ?? ''}</output>
+          <button type="button" onClick={() => actions.toggleMaximized()}>
+            toggle max
+          </button>
+          <button type="button" onClick={() => actions.tryOpen('restricted')}>
+            open restricted
+          </button>
+        </>
+      )
+    }
+
+    render(
+      <RightPanelProvider capabilities={toggleableCapabilities} scope={readyScope} defaultOpen defaultPanelId="first">
+        <MaxProbe />
+        <RightPanelViewport>
+          <RightPanel />
+        </RightPanelViewport>
+      </RightPanelProvider>
+    )
+
+    expect(screen.getByTestId('probe-entry-key')).toHaveTextContent('first')
+    fireEvent.click(screen.getByRole('button', { name: 'toggle max' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'open restricted' }))
+    expect(screen.getByTestId('probe-maximized')).toHaveTextContent('false')
+  })
 })
