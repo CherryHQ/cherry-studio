@@ -83,8 +83,8 @@ describe('portable registry', () => {
           adapterFamily: 'openai-compatible',
           baseUrl: 'https://api.x-apikey.com/v1'
         },
-        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://api.x-apikey.com/v1' },
-        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://api.x-apikey.com/v1' }
+        'openai-responses': { adapterFamily: 'openai' },
+        'anthropic-messages': { adapterFamily: 'anthropic' }
       },
       metadata: {
         website: {

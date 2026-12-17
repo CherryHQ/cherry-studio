@@ -6,17 +6,17 @@ export default defineProvider({
   availableInEditions: ['global'],
   defaultChatEndpoint: 'openai-chat-completions',
   endpointConfigs: {
-    'anthropic-messages': {
-      adapterFamily: 'anthropic',
-      baseUrl: 'https://api.x-apikey.com/v1'
-    },
     'openai-chat-completions': {
       adapterFamily: 'openai-compatible',
       baseUrl: 'https://api.x-apikey.com/v1'
     },
+    // Secondary endpoints omit baseUrl so they inherit the effective default host; an API Host
+    // override to a relay never leaks credentials or prompts to api.x-apikey.com.
+    'anthropic-messages': {
+      adapterFamily: 'anthropic'
+    },
     'openai-responses': {
-      adapterFamily: 'openai',
-      baseUrl: 'https://api.x-apikey.com/v1'
+      adapterFamily: 'openai'
     }
   },
   metadata: {

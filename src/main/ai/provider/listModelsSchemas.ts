@@ -286,37 +286,40 @@ export const CommandCodeModelsResponseSchema = z.object({
 // === X-APIKEY (OpenAI-compatible / New API with advertised endpoint routes or types) ===
 
 const XApiKeyModelSchema = z.looseObject({
-  id: z.string(),
+  id: z.string().min(1),
+  // Keep every optional extension field tolerant so unexpected upstream types (e.g. a
+  // stringified context_length) never cause a valid model ID to be dropped and flagged stale.
   name: z
-    .string()
-    .nullable()
+    .unknown()
     .optional()
-    .transform((v) => v ?? undefined),
+    .transform((v) => (typeof v === 'string' && v.length > 0 ? v : undefined)),
   created: z
-    .number()
-    .nullable()
+    .unknown()
     .optional()
-    .transform((v) => v ?? undefined),
+    .transform((v) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)),
   owned_by: z
-    .string()
-    .nullable()
+    .unknown()
     .optional()
-    .transform((v) => v ?? undefined),
+    .transform((v) => (typeof v === 'string' && v.length > 0 ? v : undefined)),
   context_length: z
-    .number()
-    .nullable()
+    .unknown()
     .optional()
-    .transform((v) => v ?? undefined),
+    .transform((v) => {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v
+      if (typeof v === 'string' && v.trim() !== '') {
+        const parsed = Number(v.trim())
+        if (Number.isFinite(parsed) && parsed > 0) return parsed
+      }
+      return undefined
+    }),
   supported_endpoints: z
-    .array(z.string())
-    .nullable()
+    .unknown()
     .optional()
-    .transform((v) => v ?? undefined),
+    .transform((v) => (Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : undefined)),
   supported_endpoint_types: z
-    .array(z.string())
-    .nullable()
+    .unknown()
     .optional()
-    .transform((v) => v ?? undefined)
+    .transform((v) => (Array.isArray(v) ? v.filter((item): item is string => typeof item === 'string') : undefined))
 })
 
 const XApiKeyModelItemSchema = z.unknown().transform((model) => {

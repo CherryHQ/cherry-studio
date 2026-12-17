@@ -2487,8 +2487,8 @@ describe('listModels — X-APIKEY advertised routes', () => {
       [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
         baseUrl: 'https://api.x-apikey.com/v1'
       },
-      [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.x-apikey.com/v1' },
-      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.x-apikey.com/v1' }
+      [ENDPOINT_TYPE.OPENAI_RESPONSES]: {},
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {}
     }
   })
 
@@ -2627,8 +2627,8 @@ describe('listModels — X-APIKEY advertised routes', () => {
           // Simulate a merged preset modelsApiUrls alongside a user-overridden baseUrl.
           modelsApiUrls: { default: 'https://api.x-apikey.com/v1/models' }
         },
-        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://api.x-apikey.com/v1' },
-        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.x-apikey.com/v1' }
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {},
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {}
       },
       settings: { extraHeaders: { 'X-Custom': 'keep' } }
     })
@@ -2644,7 +2644,49 @@ describe('listModels — X-APIKEY advertised routes', () => {
     expect(new Headers(request.headers).get('x-custom')).toBe('keep')
   })
 
-  it('isolates malformed rows and nullable fields through the production response validator', async () => {
+  it('routes secondary inference endpoints (/v1/messages, /v1/responses) to the overridden API Host instead of api.x-apikey.com', async () => {
+    const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
+    aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
+    const fetchMock = vi.fn<typeof fetch>(async () =>
+      Response.json({
+        object: 'list',
+        data: [
+          {
+            id: 'claude-relay-only',
+            name: 'Claude Relay Only',
+            owned_by: 'relay',
+            context_length: 200000,
+            supported_endpoints: ['/v1/messages']
+          }
+        ]
+      })
+    )
+    const relayProvider = makeProvider({
+      id: 'xapikey',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://relay.example.test/v1'
+        },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: {},
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {}
+      }
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const { models } = await listModels(relayProvider, undefined, { throwOnError: true })
+      expect(models).toHaveLength(1)
+      expect(models[0].endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+      expect(resolveEffectiveEndpoint(relayProvider, makeModel({ ...models[0] }))).toMatchObject({
+        endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+        baseUrl: 'https://relay.example.test/v1'
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('preserves saved models even when optional fields have unexpected types (e.g. stringified context_length) and drops only invalid ids', async () => {
     const actual = await vi.importActual<typeof AiSdkProviderUtils>('@ai-sdk/provider-utils')
     aiSdkGetFromApiMock.mockImplementationOnce(actual.getFromApi)
     const fetchMock = vi.fn<typeof fetch>(async () =>
@@ -2652,6 +2694,7 @@ describe('listModels — X-APIKEY advertised routes', () => {
         object: 'list',
         extra: true,
         data: [
+          { id: 'text-embedding-3-large', context_length: '8192', supported_endpoints: ['/v1/embeddings'] },
           { id: 'bad-context', context_length: 'not-a-number', supported_endpoints: ['/v1/chat/completions'] },
           { id: 'bad-endpoints', supported_endpoints: '/v1/responses' },
           { name: 'missing-id' },
@@ -2678,14 +2721,34 @@ describe('listModels — X-APIKEY advertised routes', () => {
     vi.stubGlobal('fetch', fetchMock)
     try {
       const { models } = await listModels(provider, undefined, { throwOnError: true })
-      expect(models.map((m) => m.apiModelId)).toEqual(['gpt-6-astra', 'deepseek-v4.1-flash-1017'])
+      expect(models.map((m) => m.apiModelId)).toEqual([
+        'text-embedding-3-large',
+        'bad-context',
+        'bad-endpoints',
+        'gpt-6-astra',
+        'deepseek-v4.1-flash-1017'
+      ])
       expect(models[0]).toMatchObject({
+        apiModelId: 'text-embedding-3-large',
+        contextWindow: 8192,
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_EMBEDDINGS]
+      })
+      expect(models[1]).toMatchObject({
+        apiModelId: 'bad-context',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      expect(models[1].contextWindow).toBeUndefined()
+      expect(models[2]).toMatchObject({
+        apiModelId: 'bad-endpoints',
+        endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+      })
+      expect(models[3]).toMatchObject({
         apiModelId: 'gpt-6-astra',
         name: 'gpt-6-astra',
         endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
       })
-      expect(models[0].contextWindow).toBeUndefined()
-      expect(models[1]).toMatchObject({
+      expect(models[3].contextWindow).toBeUndefined()
+      expect(models[4]).toMatchObject({
         apiModelId: 'deepseek-v4.1-flash-1017',
         name: 'DeepSeek V4.1 Flash',
         ownedBy: 'deepseek',
