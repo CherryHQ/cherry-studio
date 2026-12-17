@@ -1,6 +1,7 @@
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
+import { mockUsePreference, MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +10,7 @@ import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
 
 import SettingsPage from '../SettingsPage'
 
@@ -154,6 +156,39 @@ describe('SettingsPage', () => {
     rerender(minimalPage())
     expect(screen.getByRole('button', { name: '本地模型' })).toBeInTheDocument()
     expect(screen.queryByPlaceholderText('settings.search.placeholder')).not.toBeInTheDocument()
+  })
+
+  it('locks both interface modes during a save and allows retry after a failure', async () => {
+    const user = userEvent.setup()
+    const pending = Promise.withResolvers<void>()
+    const save = vi.fn().mockReturnValueOnce(pending.promise).mockResolvedValue(undefined)
+    const preference = mockUsePreference.getMockImplementation()!
+    locationMock.pathname = '/settings'
+    await mockUsePreference.withImplementation(
+      (key, options) => (key === 'ui.mode' ? ['minimal', save] : preference(key, options)),
+      async () => {
+        render(
+          <MinimalModeContext value={{ enabled: true }}>
+            <SettingsPage />
+          </MinimalModeContext>
+        )
+        const efficiency = screen.getByRole('radio', { name: 'settings.labs.efficiency' })
+        const minimal = screen.getByRole('radio', { name: 'settings.labs.minimal' })
+        await user.click(efficiency)
+        expect(efficiency).toBeDisabled()
+        expect(minimal).toBeDisabled()
+        expect(minimal).toBeChecked()
+
+        await act(async () => pending.reject(new Error('Save failed')))
+        expect(toast.error).toHaveBeenCalledWith('settings.labs.save_error')
+        expect(minimal).toBeChecked()
+        expect(efficiency).toBeEnabled()
+        await user.click(efficiency)
+        expect(save).toHaveBeenCalledTimes(2)
+        expect(save).toHaveBeenLastCalledWith('efficiency')
+        expect(minimal).toBeEnabled()
+      }
+    )
   })
 
   it('leaves completion notifications in full settings', () => {

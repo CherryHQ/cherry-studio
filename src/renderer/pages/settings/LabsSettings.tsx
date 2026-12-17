@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SegmentedControl } from '@cherrystudio/ui'
@@ -19,19 +20,28 @@ import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './sett
 export function InterfaceModeControl({ labelledBy, size }: { labelledBy: string; size?: 'sm' | 'default' }) {
   const { t } = useTranslation()
   const [mode, setMode] = usePreference('ui.mode', { optimistic: false })
+  const [isSaving, setIsSaving] = useState(false)
 
   return (
     <SegmentedControl<'efficiency' | 'minimal'>
       aria-labelledby={labelledBy}
       size={size}
       className="shrink-0"
+      disabled={isSaving}
       value={mode}
       options={[
         { value: 'efficiency', label: t('settings.labs.efficiency') },
         { value: 'minimal', label: t('settings.labs.minimal') }
       ]}
-      onValueChange={(value) => {
-        void setMode(value).catch(() => toast.error(t('settings.labs.save_error')))
+      onValueChange={async (value) => {
+        setIsSaving(true)
+        try {
+          await setMode(value)
+        } catch {
+          toast.error(t('settings.labs.save_error'))
+        } finally {
+          setIsSaving(false)
+        }
       }}
     />
   )
