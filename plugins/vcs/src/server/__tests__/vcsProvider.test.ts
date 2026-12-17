@@ -1,9 +1,12 @@
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import type { PluginStorageHandle } from '@cherrystudio/plugin-sdk/server'
 
 import type { VcsChangedFile, VcsProvider } from '../../contract'
 import { createGit } from '../git'
@@ -35,6 +38,38 @@ const git = createGit({
 
 const byPath = (files: readonly VcsChangedFile[]) => [...files].sort((a, b) => a.path.localeCompare(b.path))
 
+function createMemoryStorage(): PluginStorageHandle {
+  const entities = new Map<string, { value: unknown; revision: number; updatedAt: number }>()
+  const entityKey = (entityType: string, entityId: string, namespace: string, key: string) =>
+    `${entityType}\0${entityId}\0${namespace}\0${key}`
+  return {
+    kv: {
+      get: async () => undefined,
+      set: async () => ({ revision: 1 }),
+      delete: async () => {},
+      list: async () => []
+    },
+    entity: {
+      get: async <T>(entityType: string, entityId: string, namespace: string, key: string) =>
+        entities.get(entityKey(entityType, entityId, namespace, key)) as
+          | { value: T; revision: number; updatedAt: number }
+          | undefined,
+      set: async <T>(entityType: string, entityId: string, namespace: string, key: string, value: T) => {
+        const k = entityKey(entityType, entityId, namespace, key)
+        const revision = (entities.get(k)?.revision ?? 0) + 1
+        entities.set(k, { value, revision, updatedAt: Date.now() })
+        return { revision }
+      },
+      delete: async (entityType, entityId, namespace, key) => {
+        entities.delete(entityKey(entityType, entityId, namespace, key))
+      },
+      listByEntity: async () => [],
+      listByEntities: async () => ({})
+    },
+    batch: async () => {}
+  }
+}
+
 describe('createGitVcsProvider', () => {
   let tmp: string
   let repo: string
@@ -64,6 +99,57 @@ describe('createGitVcsProvider', () => {
     await rm(tmp, { recursive: true, force: true })
   })
 
+  it('persists session-scoped targetBranch overrides, shares across worktrees, validates refs, and falls back when deleted', async () => {
+    sh(repo, 'checkout', '-b', 'release')
+    sh(repo, 'checkout', 'main')
+    const linkedWt = path.join(tmp, 'linked-wt')
+    sh(repo, 'worktree', 'add', '-b', 'feat/wt', linkedWt, 'main')
+
+    const commonDir = await realpath(path.join(repo, '.git'))
+    const normalizedCommonDir = process.platform === 'win32' ? commonDir.toLowerCase() : commonDir
+    const expectedRepoKey = createHash('sha256').update(normalizedCommonDir).digest('hex').slice(0, 16)
+
+    const storage = createMemoryStorage()
+    await storage.entity.set('session', 'sess-a', 'worktree', expectedRepoKey, { existingField: 1 })
+
+    const p1 = createGitVcsProvider(git, { tempDir: path.join(tmp, 'tmp-1'), storage })
+    expect(await p1.setSessionTargetBranch(repo, 'sess-a', 'release')).toMatchObject({ ref: 'release' })
+
+    const saved = await storage.entity.get<Record<string, unknown>>('session', 'sess-a', 'worktree', expectedRepoKey)
+    expect(saved?.value).toEqual({ existingField: 1, targetBranch: 'release' })
+
+    // Reload via a second provider instance and from a linked worktree sharing commonDir.
+    const p2 = createGitVcsProvider(git, { tempDir: path.join(tmp, 'tmp-2'), storage })
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({ ref: 'release' })
+    expect(await p2.resolveTargetBranch(linkedWt, { sessionId: 'sess-a' })).toMatchObject({ ref: 'release' })
+
+    // Session isolation and omitted sessionId still resolve the repository default.
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-b' })).toMatchObject({ ref: 'main' })
+    expect(await p2.resolveTargetBranch(repo)).toMatchObject({ ref: 'main' })
+
+    // Invalid inputs are rejected.
+    await expect(p1.setSessionTargetBranch(repo, '   ', 'main')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', '-upload-pack=evil')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', 'bad branch')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', 'bad\nbranch')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+    await expect(p1.setSessionTargetBranch(repo, 'sess-a', 'does-not-exist')).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT'
+    })
+
+    // Corrupted stored targetBranch is ignored cleanly.
+    await storage.entity.set('session', 'sess-bad', 'worktree', expectedRepoKey, { targetBranch: '-bad' })
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-bad' })).toMatchObject({ ref: 'main' })
+
+    // Deleting the persisted target branch falls back cleanly to repo default.
+    sh(repo, 'branch', '-D', 'release')
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({ ref: 'main' })
+  })
   it('detects the repository and reports a clean tracking status', async () => {
     expect(await provider.detectRepository(tmp)).toBeNull()
 
@@ -202,7 +288,7 @@ describe('createGitVcsProvider', () => {
   })
 
   it('lists branches, resolves the target branch, and checks out a new branch', async () => {
-    expect(await provider.resolveTargetBranch(repo)).toBe('main')
+    expect(await provider.resolveTargetBranch(repo)).toMatchObject({ ref: 'main' })
 
     await provider.checkoutBranch(repo, { branch: 'feat/new', create: true })
     const branches = await provider.listBranches(repo)
@@ -619,5 +705,76 @@ describe('createGitVcsProvider', () => {
     const localTracking = await provider.getStatus(repo)
     expect(localTracking.upstream).toBe('main')
     expect(localTracking.pushTarget).toBeNull()
+  })
+
+  it('keeps text diffs mentioning binary patch markers non-binary while still classifying real binary patches', async () => {
+    const existingText = await readFile(path.join(repo, 'a.txt'), 'utf8')
+    await writeFile(
+      path.join(repo, 'a.txt'),
+      `${existingText}const marker = 'GIT binary patch'\nGIT binary patch\nBinary files a/a.txt and b/a.txt differ\n`
+    )
+    await writeFile(path.join(repo, 'notes.txt'), 'mentions GIT binary patch\n')
+    await writeFile(path.join(repo, 'bin.dat'), Buffer.from([0x00, 0x01, 0x02, 0xff]))
+
+    const untrackedBinary = await provider.getFileDiff(repo, { kind: 'working' }, 'bin.dat')
+    expect(untrackedBinary).toEqual({
+      path: 'bin.dat',
+      previousPath: null,
+      kind: 'untracked',
+      binary: true,
+      patch: '',
+      truncated: false
+    })
+
+    sh(repo, 'add', 'bin.dat')
+    sh(repo, 'commit', '-m', 'add binary fixture')
+    await writeFile(path.join(repo, 'bin.dat'), Buffer.from([0x00, 0x03, 0x04, 0xfe]))
+
+    const summary = await provider.getDiffSummary(repo, { kind: 'working' })
+    expect(summary.find((entry) => entry.path === 'a.txt')?.binary).toBe(false)
+    expect(summary.find((entry) => entry.path === 'notes.txt')?.binary).toBe(false)
+    expect(summary.find((entry) => entry.path === 'bin.dat')?.binary).toBe(true)
+
+    const textDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
+    expect(textDiff).toMatchObject({ path: 'a.txt', kind: 'modified', binary: false, truncated: false })
+    expect(textDiff.patch).toContain("+const marker = 'GIT binary patch'")
+    expect(textDiff.patch).toContain('+GIT binary patch')
+
+    const untrackedTextDiff = await provider.getFileDiff(repo, { kind: 'working' }, 'notes.txt')
+    expect(untrackedTextDiff).toMatchObject({ path: 'notes.txt', kind: 'untracked', binary: false, truncated: false })
+    expect(untrackedTextDiff.patch).toContain('+mentions GIT binary patch')
+
+    const trackedBinary = await provider.getFileDiff(repo, { kind: 'working' }, 'bin.dat')
+    expect(trackedBinary).toEqual({
+      path: 'bin.dat',
+      previousPath: null,
+      kind: 'modified',
+      binary: true,
+      patch: '',
+      truncated: false
+    })
+
+    // Also verify real `GIT binary patch` headers (emitted with `--binary`) remain classified as binary.
+    const binaryPatchGit: typeof git = {
+      ...git,
+      run: (args, opts) => {
+        const patchIdx = args.indexOf('--patch')
+        const nextArgs =
+          patchIdx >= 0 ? [...args.slice(0, patchIdx + 1), '--binary', ...args.slice(patchIdx + 1)] : args
+        return git.run(nextArgs, opts)
+      }
+    }
+    const binaryPatchProvider = createGitVcsProvider(binaryPatchGit, { tempDir: path.join(tmp, 'tmp-bin') })
+    expect(await binaryPatchProvider.getFileDiff(repo, { kind: 'working' }, 'bin.dat')).toEqual({
+      path: 'bin.dat',
+      previousPath: null,
+      kind: 'modified',
+      binary: true,
+      patch: '',
+      truncated: false
+    })
+    const binaryModeTextDiff = await binaryPatchProvider.getFileDiff(repo, { kind: 'working' }, 'a.txt')
+    expect(binaryModeTextDiff.binary).toBe(false)
+    expect(binaryModeTextDiff.patch).toContain('+GIT binary patch')
   })
 })

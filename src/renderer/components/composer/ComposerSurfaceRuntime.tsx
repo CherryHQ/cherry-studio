@@ -41,11 +41,12 @@ import type {
   QuickPanelOpenOptions,
   QuickPanelTriggerInfo
 } from '@renderer/components/QuickPanel'
-import { QuickPanelView, useQuickPanel } from '@renderer/components/QuickPanel'
+import { QuickPanelView, useQuickPanel, useQuickPanelSession } from '@renderer/components/QuickPanel'
 import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRichTextEditorKernel'
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
+import { useLatest } from '@renderer/hooks/useLatest'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
@@ -90,7 +91,12 @@ import { ComposerPromptSuggestion } from './ComposerPromptSuggestion'
 import { ComposerSurfaceFrame } from './ComposerSurfaceFrame'
 import { createComposerTokenContent } from './composerTokenMarkers'
 import { COMPOSER_TOKEN_NODE_NAME, type ComposerTokenRenderer } from './ComposerTokenNode'
-import { ComposerToolFooterActionsSync, ComposerToolMenu, useComposerPinnedTools } from './ComposerToolRuntime'
+import {
+  ComposerToolFooterActionsSync,
+  ComposerToolMenu,
+  useComposerPinnedTools,
+  useComposerToolDispatch
+} from './ComposerToolRuntime'
 import type { ComposerInputFilePreviewAction } from './filePreview'
 import { createComposerFolderToken } from './folderToken'
 import { type InputHistoryDirection, shouldHandleInputHistoryNavigation } from './inputHistoryNavigation'
@@ -273,6 +279,12 @@ export interface ComposerSurfaceEditingState {
   onSave?: (draft: ComposerSerializedDraft) => void | Promise<void>
   /** Editable reasoning above the main text, when the edited message has unsigned reasoning. */
   reasoning?: ComposerSurfaceEditingReasoning
+}
+
+// Tab follows the visible panel immediately, before deferred tool data is ready.
+function EditorPromptSuggestion(props: React.ComponentProps<typeof ComposerPromptSuggestion>) {
+  const { isVisible } = useQuickPanel()
+  return isVisible ? null : <ComposerPromptSuggestion {...props} />
 }
 
 function EditingReasoningSection({ reasoning }: { reasoning: ComposerSurfaceEditingReasoning }) {
@@ -762,16 +774,20 @@ export default function ComposerSurfaceRuntime({
   const [pasteLongTextAsFile] = usePreference('chat.input.paste_long_text_as_file')
   const [pasteLongTextThreshold] = usePreference('chat.input.paste_long_text_threshold')
   const { t } = useTranslation()
-  const quickPanel = useQuickPanel()
+  const quickPanel = useQuickPanelSession()
+  const { getSnapshot: getQuickPanel } = quickPanel
   const layerActive = useComposerLayerActive()
   const quickPanelEnabled = enableQuickPanel && layerActive
   const suggestionPanelActiveRef = useRef(quickPanelEnabled)
   const previousLayerActiveRef = useRef(layerActive)
+  const {
+    triggers: { getFooterActions }
+  } = useComposerToolDispatch()
   const pinnedLauncherIds = useComposerPinnedTools()
   const pinnedLauncherIdSet = useMemo(() => new Set(pinnedLauncherIds), [pinnedLauncherIds])
+  const [composing, setComposing] = useState(false)
   const promptSuggestionRef = useRef({ text: promptSuggestion, dismiss: onDismissPromptSuggestion })
   promptSuggestionRef.current = { text: promptSuggestion, dismiss: onDismissPromptSuggestion }
-  const quickPanelRef = useRef(quickPanel)
   const { setTimeoutTimer, clearTimeoutTimer } = useTimer()
   const [isEditingBorderHighlighted, setEditingBorderHighlighted] = useState(false)
   const editorRef = useRef<Editor | null>(null)
@@ -807,7 +823,6 @@ export default function ComposerSurfaceRuntime({
   const editingHighlightKey = editingState?.highlightKey
 
   useLayoutEffect(() => {
-    quickPanelRef.current = quickPanel
     isExpandedRef.current = isExpanded
     filesCountRef.current = filesCount
     sendDisabledRef.current = sendDisabled
@@ -831,7 +846,6 @@ export default function ComposerSurfaceRuntime({
     onInputHistoryNavigate,
     onSendDraft,
     onShiftTab,
-    quickPanel,
     sendBlockedReason,
     sendDisabled,
     sendMessageShortcut,
@@ -848,8 +862,9 @@ export default function ComposerSurfaceRuntime({
   useLayoutEffect(() => {
     if (previousLayerActiveRef.current === layerActive) return
     previousLayerActiveRef.current = layerActive
-    if (quickPanelRef.current.isVisible) quickPanelRef.current.close('composer_override')
-  }, [layerActive])
+    const panel = getQuickPanel()
+    if (panel.isVisible) panel.close('composer_override')
+  }, [getQuickPanel, layerActive])
 
   useEffect(() => {
     textRef.current = text
@@ -1137,9 +1152,8 @@ export default function ComposerSurfaceRuntime({
 
       if (options?.resetHistory) {
         resetManualHeight()
-        if (quickPanelRef.current.isVisible) {
-          quickPanelRef.current.close('external')
-        }
+        const panel = getQuickPanel()
+        if (panel.isVisible) panel.close('external')
         const currentDraft = serializeComposerDocument(editor)
         const bothEmpty =
           currentDraft.text === '' && currentDraft.tokens.length === 0 && draft.text === '' && draft.tokens.length === 0
@@ -1173,7 +1187,7 @@ export default function ComposerSurfaceRuntime({
       trackedTokenSignatureRef.current = getTrackedTokenSignature(draft.tokens)
       return true
     },
-    [markdownLivePreview, resetManualHeight]
+    [getQuickPanel, markdownLivePreview, resetManualHeight]
   )
 
   useEffect(() => {
@@ -1209,53 +1223,27 @@ export default function ComposerSurfaceRuntime({
       }
     | undefined
   >(undefined)
-  const [unifiedResourceItems, setUnifiedResourceItems] = useState<QuickPanelListItem[]>([])
+  const [unifiedResourceItems, setUnifiedResourceItems] = useState<QuickPanelListItem[]>()
   // Per-pluginKey record of the last generation the source itself was active at.
   // Read by onExit so a stale exit cannot borrow another source's active generation
   // (e.g. when two root sources' onActiveChange/onExit interleave across microtasks).
   const lastActiveRootSuggestionSessionGenByPluginKeyRef = useRef<Record<string, number>>({})
-  const activeRootSuggestionSessionRef = useRef<{ pluginKey: string; generation: number } | null>(null)
+  const activeRootSuggestionSessionRef = useRef<{ pluginKey: string; generation: number; exit: () => void } | null>(
+    null
+  )
   const pendingRootSuggestionExitRef = useRef<{ pluginKey: string; generation: number } | null>(null)
   const refreshSlashCompletionRef = useRef<(() => void) | undefined>(undefined)
   const hasAgentSlashCompletion = agentSlashCommands !== undefined
-  const rootSuggestionStateRef = useRef({
+  const rootSuggestionStateRef = useLatest({
     agentSlashCommands,
     getToolLaunchers,
     onRootPanelOpen,
     onToolLauncherSelect,
-    quickPanel,
     resourceProvider,
     rootPanelLeadingItems,
     rootPanelAdditionalItems,
-    pinnedLauncherIdSet,
-    unifiedResourceItems
+    pinnedLauncherIdSet
   })
-
-  useLayoutEffect(() => {
-    rootSuggestionStateRef.current = {
-      agentSlashCommands,
-      getToolLaunchers,
-      onRootPanelOpen,
-      onToolLauncherSelect,
-      quickPanel,
-      resourceProvider,
-      rootPanelLeadingItems,
-      rootPanelAdditionalItems,
-      pinnedLauncherIdSet,
-      unifiedResourceItems
-    }
-  }, [
-    agentSlashCommands,
-    getToolLaunchers,
-    onRootPanelOpen,
-    onToolLauncherSelect,
-    pinnedLauncherIdSet,
-    quickPanel,
-    resourceProvider,
-    rootPanelAdditionalItems,
-    rootPanelLeadingItems,
-    unifiedResourceItems
-  ])
 
   useLayoutEffect(() => {
     refreshSlashCompletionRef.current?.()
@@ -1281,7 +1269,6 @@ export default function ComposerSurfaceRuntime({
         getToolLaunchers,
         onToolLauncherSelect,
         pinnedLauncherIdSet,
-        quickPanel,
         rootPanelAdditionalItems,
         rootPanelLeadingItems
       } = rootSuggestionStateRef.current
@@ -1291,7 +1278,7 @@ export default function ComposerSurfaceRuntime({
       return createUnifiedQuickPanelOpenOptions(launchers, {
         onToolLauncherSelect,
         inputAdapter,
-        quickPanel,
+        quickPanel: getQuickPanel(),
         title: t('settings.quickPanel.title'),
         leadingItems: rootPanelLeadingItems,
         additionalItems: rootPanelAdditionalItems,
@@ -1302,7 +1289,7 @@ export default function ComposerSurfaceRuntime({
         excludedLauncherIds: isButtonRoot && !includePinnedLaunchers ? pinnedLauncherIdSet : undefined
       })
     },
-    [t]
+    [getQuickPanel, rootSuggestionStateRef, t]
   )
 
   const loadUnifiedResourceItems = useCallback(
@@ -1319,11 +1306,12 @@ export default function ComposerSurfaceRuntime({
     }) => {
       const trimmedQuery = searchText.trim()
       const requestId = ++unifiedResourceRequestRef.current
-      const { quickPanel, resourceProvider } = rootSuggestionStateRef.current
+      const { resourceProvider } = rootSuggestionStateRef.current
+      const quickPanel = getQuickPanel()
       const panelGeneration = quickPanel.getPanelGeneration()
 
       if (!resourceProvider || trimmedQuery.length === 0) {
-        setUnifiedResourceItems([])
+        setUnifiedResourceItems(undefined)
         return
       }
 
@@ -1346,7 +1334,7 @@ export default function ComposerSurfaceRuntime({
           return
         }
 
-        setUnifiedResourceItems([])
+        setUnifiedResourceItems(undefined)
         quickPanel.updateList(
           createUnifiedPanelOptions({
             inputAdapter,
@@ -1366,7 +1354,7 @@ export default function ComposerSurfaceRuntime({
         return
       }
 
-      setUnifiedResourceItems(resourceItems)
+      setUnifiedResourceItems(resourceItems.length ? resourceItems : undefined)
       quickPanel.updateList(
         createUnifiedPanelOptions({
           inputAdapter,
@@ -1376,7 +1364,7 @@ export default function ComposerSurfaceRuntime({
         }).list
       )
     },
-    [createUnifiedPanelOptions]
+    [createUnifiedPanelOptions, getQuickPanel, rootSuggestionStateRef]
   )
 
   const openUnifiedComposerPanel = useCallback(
@@ -1384,31 +1372,28 @@ export default function ComposerSurfaceRuntime({
       initialSearchText,
       inputAdapter,
       queryAnchor,
-      requestRootPanelOpen = true,
+      onClose,
       triggerInfo
     }: {
       initialSearchText?: string
       inputAdapter?: QuickPanelInputAdapter
       queryAnchor?: number
-      requestRootPanelOpen?: boolean
-      triggerInfo?: QuickPanelTriggerInfo
+      onClose?: QuickPanelOpenOptions['onClose']
+      triggerInfo: QuickPanelTriggerInfo
     }) => {
-      const { onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
-      if (requestRootPanelOpen) {
-        onRootPanelOpen?.()
-      }
-      setUnifiedResourceItems([])
-      quickPanel.open(
-        createUnifiedPanelOptions({
-          initialSearchText,
-          inputAdapter,
-          queryAnchor,
-          resourceItems: [],
-          triggerInfo
-        })
-      )
+      const { onRootPanelOpen } = rootSuggestionStateRef.current
+      if (triggerInfo.type === 'button' && onRootPanelOpen) startTransition(onRootPanelOpen)
+      setUnifiedResourceItems(undefined)
+      const options = createUnifiedPanelOptions({
+        initialSearchText,
+        inputAdapter,
+        queryAnchor,
+        resourceItems: [],
+        triggerInfo
+      })
+      getQuickPanel().open({ ...options, onClose, footerActions: getFooterActions(options.symbol) })
     },
-    [createUnifiedPanelOptions]
+    [createUnifiedPanelOptions, getFooterActions, getQuickPanel, rootSuggestionStateRef]
   )
 
   const openUnifiedComposerLauncherSubmenu = useCallback(
@@ -1425,7 +1410,7 @@ export default function ComposerSurfaceRuntime({
       searchText?: string
       triggerInfo?: QuickPanelTriggerInfo
     }) => {
-      const { quickPanel } = rootSuggestionStateRef.current
+      const quickPanel = getQuickPanel()
       // Opening a specific launcher is an explicit request, so it should not be filtered out by
       // the pinned-launcher dedup that applies to the browsable root panel.
       const rootPanelOptions = createUnifiedPanelOptions({
@@ -1450,7 +1435,7 @@ export default function ComposerSurfaceRuntime({
       })
       return true
     },
-    [createUnifiedPanelOptions]
+    [createUnifiedPanelOptions, getQuickPanel]
   )
 
   const rootSuggestionSources = useMemo<ComposerSuggestionSource[]>(
@@ -1466,7 +1451,8 @@ export default function ComposerSurfaceRuntime({
         onActiveChange: function updateSuggestion({ editor, query, range, text, exit }) {
           if (!suggestionPanelActiveRef.current) return
           refreshSlashCompletionRef.current = undefined
-          const { agentSlashCommands, getToolLaunchers, onRootPanelOpen, quickPanel } = rootSuggestionStateRef.current
+          const { agentSlashCommands, getToolLaunchers, onRootPanelOpen } = rootSuggestionStateRef.current
+          const quickPanel = getQuickPanel()
           const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } = getComposerSuggestionTriggerContext(
             editor,
             {
@@ -1517,7 +1503,8 @@ export default function ComposerSurfaceRuntime({
           lastActiveRootSuggestionSessionGenByPluginKeyRef.current[pluginKey] = lastActiveGenForThisPluginKey
           activeRootSuggestionSessionRef.current = {
             pluginKey,
-            generation: lastActiveGenForThisPluginKey
+            generation: lastActiveGenForThisPluginKey,
+            exit
           }
 
           const triggerInfo = {
@@ -1528,13 +1515,14 @@ export default function ComposerSurfaceRuntime({
 
           if (!rootPanelOpenRefreshRequestedRef.current || isRestartingExitedRootSource) {
             rootPanelOpenRefreshRequestedRef.current = true
-            onRootPanelOpen?.()
+            if (onRootPanelOpen) startTransition(onRootPanelOpen)
           }
 
           const isCommandQuery = agentSlashCommands && char === ComposerPanelSymbol.Root && !textBeforeTrigger.trim()
-          if (isCommandQuery && query) {
+          if (isCommandQuery) {
             refreshSlashCompletionRef.current = () => {
-              const panel = rootSuggestionStateRef.current.quickPanel
+              if (!query) return
+              const panel = getQuickPanel()
               if (
                 editor.isDestroyed ||
                 editor.state.selection.from !== range.to ||
@@ -1547,6 +1535,10 @@ export default function ComposerSurfaceRuntime({
               }
               updateSuggestion({ editor, query, range, text, items: [], exit })
             }
+          }
+          // A catalog refresh must not reactivate a slash query the user dismissed.
+          const onClose: QuickPanelOpenOptions['onClose'] = ({ action }) => {
+            if (action === 'esc' || action === 'outsideclick' || action === 'screenshot') exit()
           }
           const completion = isCommandQuery && query ? getSlashCompletion(agentSlashCommands, query, t) : undefined
           if (completion || /\s/.test(query) || query.includes(char)) {
@@ -1597,23 +1589,32 @@ export default function ComposerSurfaceRuntime({
               symbol: COMMAND_COMPLETION_PANEL,
               triggerInfo,
               manageListExternally: true,
-              onClose: ({ action }) => {
-                if (action === 'esc' || action === 'outsideclick') exit()
-              }
+              onClose
             })
             return
           }
 
+          // The open root already refreshes its list in place. Reopening the same query resets keyboard selection.
+          if (
+            quickPanel.isVisible &&
+            quickPanel.symbol === ComposerPanelSymbol.Root &&
+            quickPanel.triggerInfo?.type === 'input' &&
+            quickPanel.triggerInfo.position === queryAnchor &&
+            quickPanel.triggerInfo.originalText === triggerText
+          )
+            return
+
           openUnifiedComposerPanel({
             inputAdapter: createComposerInputAdapter(editor),
             queryAnchor,
-            requestRootPanelOpen: false,
+            onClose: isCommandQuery ? onClose : undefined,
             triggerInfo
           })
         },
         onKeyDown: ({ event }) => {
           if (!suggestionPanelActiveRef.current) return false
-          const { quickPanel, agentSlashCommands } = rootSuggestionStateRef.current
+          const { agentSlashCommands } = rootSuggestionStateRef.current
+          const quickPanel = getQuickPanel()
           if (
             isExactCommandCompletionPanel(quickPanel, agentSlashCommands) &&
             !shouldDispatchToExactCommandPanel(event)
@@ -1623,7 +1624,7 @@ export default function ComposerSurfaceRuntime({
         },
         onExit: () => {
           if (char === ComposerPanelSymbol.Root) refreshSlashCompletionRef.current = undefined
-          const panelGeneration = quickPanelRef.current.getPanelGeneration()
+          const panelGeneration = getQuickPanel().getPanelGeneration()
           // Read this pluginKey's own last-active generation. @tiptap/suggestion
           // only fires onExit when prev.active was true, so this should be at
           // least 1; ?? 0 is a defensive fallback for the type system, not a
@@ -1658,7 +1659,7 @@ export default function ComposerSurfaceRuntime({
               pendingRootSuggestionExitRef.current = null
             }
 
-            const { quickPanel } = rootSuggestionStateRef.current
+            const quickPanel = getQuickPanel()
             if (
               suggestionPanelActiveRef.current &&
               quickPanel.getPanelGeneration() === panelGeneration &&
@@ -1670,14 +1671,8 @@ export default function ComposerSurfaceRuntime({
           }, 0)
         }
       })),
-    [hasAgentSlashCompletion, openUnifiedComposerPanel, t]
+    [getQuickPanel, hasAgentSlashCompletion, openUnifiedComposerPanel, rootSuggestionStateRef, t]
   )
-
-  const suggestionPanelStateRef = useRef({ quickPanel })
-
-  useLayoutEffect(() => {
-    suggestionPanelStateRef.current = { quickPanel }
-  }, [quickPanel])
 
   const quickPanelSuggestionSources = useMemo<ComposerSuggestionSource[]>(
     () =>
@@ -1688,7 +1683,7 @@ export default function ComposerSurfaceRuntime({
           if (!suggestionPanelActiveRef.current) return
           source.onActiveChange?.(options)
 
-          const { quickPanel } = suggestionPanelStateRef.current
+          const quickPanel = getQuickPanel()
           const { cursorOffset, queryAnchor, textBeforeTrigger, triggerText } = getComposerSuggestionTriggerContext(
             options.editor,
             {
@@ -1735,16 +1730,16 @@ export default function ComposerSurfaceRuntime({
         },
         onKeyDown: (props) => {
           if (!suggestionPanelActiveRef.current) return false
-          const handledByQuickPanel = suggestionPanelStateRef.current.quickPanel.dispatchKeyDown(props.event)
+          const handledByQuickPanel = getQuickPanel().dispatchKeyDown(props.event)
           if (handledByQuickPanel) return true
           return source.onKeyDown?.(props) ?? false
         },
         onExit: (options) => {
           source.onExit?.(options)
-          const panelGeneration = quickPanelRef.current.getPanelGeneration()
+          const panelGeneration = getQuickPanel().getPanelGeneration()
 
           window.setTimeout(() => {
-            const { quickPanel } = suggestionPanelStateRef.current
+            const quickPanel = getQuickPanel()
             if (
               suggestionPanelActiveRef.current &&
               quickPanel.getPanelGeneration() === panelGeneration &&
@@ -1756,7 +1751,7 @@ export default function ComposerSurfaceRuntime({
           }, 0)
         }
       })),
-    [suggestionSources]
+    [getQuickPanel, suggestionSources]
   )
 
   const activeSuggestionSources = useMemo(
@@ -1858,8 +1853,9 @@ export default function ComposerSurfaceRuntime({
       handleKeyDown: (view: EditorView, event: KeyboardEvent) => {
         const isEnterPressed = (event.key === 'Enter' || event.key === 'NumpadEnter') && !event.isComposing
         const isNewlinePressed = isEnterPressed && matchesComposerShortcut(event, newlineShortcutRef.current)
-        const qp = quickPanelRef.current
-        const exactCommandPanel = isExactCommandCompletionPanel(qp, rootSuggestionStateRef.current.agentSlashCommands)
+        const qp = getQuickPanel()
+        const { agentSlashCommands } = rootSuggestionStateRef.current
+        const exactCommandPanel = isExactCommandCompletionPanel(qp, agentSlashCommands)
         if (
           (!exactCommandPanel || shouldDispatchToExactCommandPanel(event)) &&
           ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Tab', 'Enter', 'NumpadEnter', 'Escape'].includes(event.key)
@@ -1925,7 +1921,6 @@ export default function ComposerSurfaceRuntime({
             event.preventDefault()
             event.stopPropagation()
             if (!event.repeat) editorRef.current?.commands.insertContent({ type: 'text', text: suggestion.text })
-            suggestion.dismiss?.()
             return true
           }
         }
@@ -2050,7 +2045,7 @@ export default function ComposerSurfaceRuntime({
           return true
         },
         compositionstart: () => {
-          promptSuggestionRef.current.dismiss?.()
+          setComposing(true)
           const editor = editorRef.current
           if (!editor || editor.isDestroyed) return false
           const selectedPromptVariable = getSelectedPromptVariableToken(editor)
@@ -2072,6 +2067,7 @@ export default function ComposerSurfaceRuntime({
           return true
         },
         compositionend: (_view, event) => {
+          setComposing(false)
           scheduleCompositionEndInputNotify()
           const editor = editorRef.current
           const composingToken = promptVariableCompositionRef.current
@@ -2092,7 +2088,7 @@ export default function ComposerSurfaceRuntime({
         }
       }
     }),
-    [scheduleCompositionEndInputNotify, submitDraft]
+    [getQuickPanel, rootSuggestionStateRef, scheduleCompositionEndInputNotify, submitDraft]
   )
 
   const memoizedHandlePaste = useCallback(
@@ -2376,11 +2372,12 @@ export default function ComposerSurfaceRuntime({
       : undefined
   useEffect(() => {
     if (!openLauncherSubmenuId) return
-    const { getToolLaunchers, onToolLauncherSelect, quickPanel } = rootSuggestionStateRef.current
+    const { getToolLaunchers, onToolLauncherSelect } = rootSuggestionStateRef.current
+    const quickPanel = getQuickPanel()
     const launcher = getToolLaunchers?.().find(({ id }) => id === openLauncherSubmenuId)
     if (!launcher?.submenu?.length) return
     quickPanel.updateList(createUnifiedPanelSubmenuItems(launcher, { inputAdapter, onToolLauncherSelect, quickPanel }))
-  }, [inputAdapter, openLauncherSubmenuId, toolLaunchersVersion])
+  }, [getQuickPanel, inputAdapter, openLauncherSubmenuId, rootSuggestionStateRef, toolLaunchersVersion])
 
   const rootQuickPanelQueryAnchor = quickPanel.queryAnchor
   const rootQuickPanelTriggerInfo = quickPanel.triggerInfo
@@ -2393,7 +2390,7 @@ export default function ComposerSurfaceRuntime({
       return
     }
 
-    const currentQuickPanel = quickPanelRef.current
+    const currentQuickPanel = getQuickPanel()
     const nextList = createUnifiedPanelOptions({
       inputAdapter,
       resourceItems: unifiedResourceItems,
@@ -2425,6 +2422,7 @@ export default function ComposerSurfaceRuntime({
     currentQuickPanel.updateList(nextList)
   }, [
     createUnifiedPanelOptions,
+    getQuickPanel,
     inputAdapter,
     isRootQuickPanelVisible,
     rootQuickPanelInitialSearchText,
@@ -2442,7 +2440,7 @@ export default function ComposerSurfaceRuntime({
 
     if (!resourceProvider) {
       unifiedResourceRequestRef.current += 1
-      setUnifiedResourceItems((items) => (items.length === 0 ? items : []))
+      setUnifiedResourceItems(undefined)
       return
     }
 
@@ -2542,7 +2540,7 @@ export default function ComposerSurfaceRuntime({
       open: (options) => {
         if (!unifiedPanelAvailable) return
 
-        const { quickPanel } = rootSuggestionStateRef.current
+        const quickPanel = getQuickPanel()
         const requestedSearchText = options?.searchText ?? ''
         const isButtonPanelVisible = quickPanel.isVisible && quickPanel.triggerInfo?.type === 'button'
         // A launcher's action may open a panel whose symbol differs from its id (e.g.
@@ -2562,6 +2560,8 @@ export default function ComposerSurfaceRuntime({
           return
         }
 
+        // A button takes over the editor without blurring it or dismissing the previous panel.
+        activeRootSuggestionSessionRef.current?.exit()
         const queryAnchor = inputAdapter?.getCursorOffset?.() ?? textRef.current.length
         const triggerInfo = {
           type: 'button',
@@ -2594,6 +2594,7 @@ export default function ComposerSurfaceRuntime({
       inputAdapter,
       openUnifiedComposerLauncherSubmenu,
       openUnifiedComposerPanel,
+      getQuickPanel,
       unifiedPanelAvailable
     ]
   )
@@ -2817,8 +2818,17 @@ export default function ComposerSurfaceRuntime({
               }}
             />
           </ScrollArea>
-          {!text && tokens.length === 0 && editable && !quickPanel.isVisible && (
-            <ComposerPromptSuggestion text={promptSuggestion ?? ''} fontSize={fontSize} compact={isCompact} />
+          {promptSuggestion && !composing && !text && tokens.length === 0 && editable && (
+            <EditorPromptSuggestion
+              text={promptSuggestion}
+              fontSize={fontSize}
+              compact={isCompact}
+              onAccept={() => {
+                if (!editor || editor.view.composing || !editor.isEmpty) return
+                editor.commands.insertContent({ type: 'text', text: promptSuggestion })
+                focusEditor('end')
+              }}
+            />
           )}
           <ComposerFocusShortcut focus={focusEditor} editable={editable} />
         </div>
@@ -2884,7 +2894,7 @@ export default function ComposerSurfaceRuntime({
           : {})
       }}>
       <div className="pointer-events-auto w-full">
-        <ComposerToolFooterActionsSync />
+        {layerActive && <ComposerToolFooterActionsSync />}
         <div
           className="inputbar relative z-2 flex flex-col pt-0"
           onDragEnter={handleDragEnter}

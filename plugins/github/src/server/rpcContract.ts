@@ -26,7 +26,9 @@ export const GhAuthStatusSchema = z.object({
 export type GhAuthStatus = z.infer<typeof GhAuthStatusSchema>
 
 export const PullRequestStateSchema = z.enum(['OPEN', 'CLOSED', 'MERGED'])
+export type PullRequestState = z.infer<typeof PullRequestStateSchema>
 export const ReviewDecisionSchema = z.enum(['APPROVED', 'CHANGES_REQUESTED', 'REVIEW_REQUIRED']).nullable()
+export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>
 export const CheckConclusionSchema = z.enum(['SUCCESS', 'FAILURE', 'PENDING', 'SKIPPED', 'CANCELLED', 'NEUTRAL'])
 
 export const AccountPrCategorySchema = z.enum(['authored', 'review_requested', 'assigned', 'mentioned', 'other'])
@@ -112,6 +114,7 @@ export const WorkspaceGitHubStatusSchema = z.object({
   repo: z.string().optional(),
   branch: z.string().nullable(),
   defaultBranch: z.string().nullable(),
+  targetBranch: z.string().nullable().optional(),
   isDefaultBranch: z.boolean(),
   hasUpstream: z.boolean(),
   ahead: z.number().int().nonnegative(),
@@ -138,7 +141,10 @@ export const PullRequestCheckSchema = z.object({
   detailsUrl: z.string().nullable(),
   runId: z.string().nullable(),
   jobId: z.string().optional(),
-  workflowName: z.string().nullable()
+  workflowName: z.string().nullable(),
+  startedAt: z.string().nullable().optional(),
+  completedAt: z.string().nullable().optional(),
+  description: z.string().nullable().optional()
 })
 export type PullRequestCheck = z.infer<typeof PullRequestCheckSchema>
 
@@ -453,7 +459,9 @@ export const githubRpcContract = {
     status: oc
       .input(
         z.object({
-          workspacePath: z.string().min(1)
+          workspacePath: z.string().min(1),
+          sessionId: z.string().optional(),
+          force: z.boolean().optional()
         })
       )
       .output(WorkspaceGitHubStatusSchema)
@@ -463,14 +471,19 @@ export const githubRpcContract = {
       .input(
         z.object({
           workspacePath: z.string().min(1),
-          number: z.number().int().positive().optional()
+          number: z.number().int().positive().optional(),
+          sessionId: z.string().optional(),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(PullRequestDetailSchema.nullable()),
     checkLog: oc
       .input(
         z.object({
-          workspacePath: z.string().min(1),
+          workspacePath: z.string().min(1).optional(),
+          host: z.string().min(1).optional(),
+          owner: z.string().min(1).optional(),
+          repo: z.string().min(1).optional(),
           runId: z.string().min(1),
           jobId: z.string().min(1).optional(),
           jobName: z.string().optional()
@@ -542,6 +555,7 @@ export const githubRpcContract = {
       .input(
         z.object({
           workspacePath: z.string().min(1),
+          sessionId: z.string().optional(),
           action: StackedActionKindSchema,
           expectedBranch: z.string().optional(),
           commitMessage: z.string().optional(),
@@ -590,6 +604,7 @@ export const githubRpcContract = {
     detail: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -628,6 +643,7 @@ export const githubRpcContract = {
     review: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -644,6 +660,7 @@ export const githubRpcContract = {
     comment: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -654,6 +671,7 @@ export const githubRpcContract = {
     replyThread: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -665,6 +683,7 @@ export const githubRpcContract = {
     resolveThread: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           threadId: z.string().min(1),
           resolved: z.boolean()
         })
@@ -791,6 +810,7 @@ export const githubRpcContract = {
     merge: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -824,7 +844,23 @@ export const githubRpcContract = {
           comment: z.string().trim().min(1).optional()
         })
       )
-      .output(z.object({ ok: z.boolean() }))
+      .output(z.object({ ok: z.boolean() })),
+    matchLocalWorkspaces: oc
+      .input(
+        z.object({
+          owner: z.string().min(1),
+          repo: z.string().min(1),
+          workspacePaths: z.array(z.string().min(1)).max(200)
+        })
+      )
+      .output(
+        z.object({
+          matches: z.array(z.object({ path: z.string(), remoteName: z.string() }))
+        })
+      ),
+    cloneRepo: oc
+      .input(z.object({ owner: z.string().min(1), repo: z.string().min(1) }))
+      .output(z.object({ path: z.string(), reused: z.boolean() }))
   },
   issues: {
     list: oc

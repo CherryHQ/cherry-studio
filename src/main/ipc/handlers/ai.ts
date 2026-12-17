@@ -25,7 +25,6 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
-import { PathStaleVersionError } from '@main/utils/file'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -34,7 +33,6 @@ import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shar
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
-import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
@@ -571,16 +569,6 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
 
   // ── Agent scheduled-task commands — thin delegation to the owning AgentJobsService. ──
-  'ai.agent.heartbeat.read': ({ agentId }) => application.get('AgentJobsService').readHeartbeatDocument(agentId),
-  'ai.agent.heartbeat.write': async ({ agentId, ...document }) => {
-    try {
-      return await application.get('AgentJobsService').writeHeartbeatDocument(agentId, document)
-    } catch (error) {
-      if (error instanceof PathStaleVersionError) throw new IpcError(fileErrorCodes.STALE_VERSION, error.message)
-      throw error
-    }
-  },
-  'ai.agent.heartbeat.run': ({ agentId }) => application.get('AgentJobsService').runHeartbeat(agentId),
   'ai.agent.task.create': ({ agentId, ...form }) =>
     exposeAgentTaskError(() => application.get('AgentJobsService').createTask(agentId, form)),
   'ai.agent.task.update': ({ agentId, taskId, patch }) =>
@@ -599,8 +587,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     if (!resumed) throw agentTaskNotFound(taskId)
     return resumed
   },
-  'ai.agent.task.delete': async ({ agentId, taskId }) => {
-    const deleted = await application.get('AgentJobsService').deleteTask(agentId, taskId)
+  'ai.agent.task.delete': async ({ agentId, taskId, deleteConversations }) => {
+    const deleted = await exposeAgentSessionArchiveError(() =>
+      application.get('AgentJobsService').deleteTask(agentId, taskId, { deleteConversations })
+    )
     if (!deleted) throw agentTaskNotFound(taskId)
   },
   'ai.agent.task.run': async ({ agentId, taskId }) => {

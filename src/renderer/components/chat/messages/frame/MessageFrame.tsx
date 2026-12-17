@@ -402,6 +402,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           footerSlot={userFooter ?? assistantFooter}
         />
       )}
+      {isUserMessage && !isMultiSelectMode && !isEditing && messageFooter}
     </div>
   )
 }
