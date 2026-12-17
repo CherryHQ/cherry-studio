@@ -55,7 +55,7 @@ Cherry 的插件体系采用双向**端口与适配器（六边形架构）**：
 | 能力 | 谁决定行为 | 开发者从哪里接入 |
 |---|---|---|
 | 平台基础能力 | 插件平台管理注册、权限、通信和资源释放 | SDK 的注册原语、RPC、事件、存储与缓存 |
-| 宿主业务 API | Agent、工作区等业务域处理请求 | 源码目录为 `api/agent`、`api/workspace` 和 `api/ui`，分别负责会话、环境和交互操作 |
+| 宿主业务 API | 按业务域组织，运行环境决定可用操作 | `api/agent`、`api/workspace` 和 `api/files` 分别管理会话、工作区和文件选择 |
 | 宿主 UI | 宿主控制组件渲染与交互 | 页面挂载 `AgentChatSlot`、`AgentConversation` 或 `PluginDiffView` |
 | 宿主扩展点 | 宿主声明何时、在何处调用插件 | 插件注册 Slot、Hook、环境供应器或 Diff 数据源 |
 | 插件领域 API | 提供能力的插件维护兼容性 | 其他插件通过 `@cherrystudio/plugin-vcs/contract` 等公开入口依赖它 |
@@ -78,7 +78,7 @@ plugins/vcs/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```
 
-宿主和 SDK 通过类型导入共享 `protocol` 中的值结构，插件从 SDK 取得这些类型。业务域实现操作，SDK 描述调用契约。目录 `api/ui` 放目录选择、导航与确认等命令，`ui/` 放需要 React 的组件、绑定和可视扩展点。客户端契约不能反向导入组件、宿主服务或 Electron IPC。
+宿主和 SDK 通过类型导入共享 `protocol` 中的值结构。会话导航和删除请求归 Agent，目录选择归 Files。两端共用业务实现，适配器负责本地调用或 IPC。React 组件、绑定和可视扩展点放在 `ui/`。客户端契约不能导入组件、宿主私有服务或 Electron IPC。
 
 新增同类插件只需注册实现，新增消费页面只需组合现有能力。只有宿主提供了可独立复用的新行为，才扩充 SDK。详见[客户端和边界验收](2026-12-17-agent-plugin-client.md)与 [Git 和 GitHub 协作](../feature/2026-12-03-git-github-plugins.md)。
 
