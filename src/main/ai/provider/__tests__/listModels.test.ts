@@ -20,7 +20,7 @@ import { makeModel } from '../../__tests__/fixtures/model'
 import { makeProvider } from '../../__tests__/fixtures/provider'
 import { resolveEffectiveEndpoint } from '../endpoint'
 import { DEFAULT_VERTEX_MODEL_PUBLISHERS } from '../listModels/vertex'
-<import {
+import {
   AIHubMixModelsResponseSchema,
   ModelRushModelsResponseSchema,
   OpenAIModelsResponseSchema
