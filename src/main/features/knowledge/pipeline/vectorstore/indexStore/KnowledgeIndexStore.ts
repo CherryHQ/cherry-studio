@@ -559,16 +559,23 @@ export class KnowledgeIndexStore {
 
   /** Brute-force cosine scan over the plain-BLOB embedding column (no ANN index). */
   private vectorSearch(queryEmbedding: number[], topK: number): KnowledgeIndexSearchMatch[] {
-    // Rank embeddings in a CTE before joining search_text/search_unit so SQLite sorts
+    // Rank live embeddings in a CTE before joining search_text/search_unit so SQLite sorts
     // only (embedding_text_hash, dist) and fetches body text only for the top-K hits.
-    // `WHERE dist IS NOT NULL` drops degenerate (zero-norm) vectors whose cosine distance
-    // is NaN/NULL and would otherwise sort first under `ORDER BY dist`.
+    // The indexed EXISTS excludes embeddings transiently orphaned during deleteMaterials yields.
     const result = this.driver.execute(
       `WITH top_embeddings AS (
          SELECT e.embedding_text_hash,
                 ${this.vectorIndex.buildDistanceExpression('e.vector_blob')} AS dist
          FROM embedding e
          WHERE dist IS NOT NULL
+           AND EXISTS (
+             SELECT 1
+             FROM search_text st
+             JOIN search_unit su ON su.unit_id = st.target_id
+             WHERE st.embedding_text_hash = e.embedding_text_hash
+               AND st.target_type = 'search_unit'
+               AND st.kind = 'body'
+           )
          ORDER BY dist
          LIMIT ?
        )

@@ -1,4 +1,3 @@
-import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { artifactService } from '@data/services/ArtifactService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -27,7 +26,7 @@ export const artifactHandlers: HandlersFor<ArtifactSchemas> = {
   '/assistants/:id/artifacts': {
     GET: async ({ params, query }) => {
       const parsed = parseQuery(query)
-      assistantDataService.assertActiveTx(application.get('DbService').getDb(), params.id)
+      assistantDataService.assertActive(params.id)
       return artifactService.list({ assistantId: params.id }, parsed)
     }
   }

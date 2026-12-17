@@ -410,6 +410,10 @@ export class MessageService {
     const activeNodeId = topic.activeNodeId
 
     // Project only truncated preview + booleans in SQL to avoid reading/JSON.parsing full `data` blobs for the whole topic.
+    // Match ECMAScript String.prototype.trim() whitespace characters in SQLite trim().
+    const jsWhitespaceSql = sql.raw(
+      'char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)'
+    )
     const rows = db
       .select({
         id: messageTable.id,
@@ -423,10 +427,10 @@ export class MessageService {
           WHEN ${messageTable.searchableText} = '' THEN ''
           WHEN json_extract(${messageTable.data}, '$.parts[0].type') = 'text'
             AND json_type(${messageTable.data}, '$.parts[0].text') = 'text'
-            AND trim(json_extract(${messageTable.data}, '$.parts[0].text')) != ''
-            THEN substr(trim(json_extract(${messageTable.data}, '$.parts[0].text')), 1, ${PREVIEW_LENGTH + 1})
+            AND trim(json_extract(${messageTable.data}, '$.parts[0].text'), ${jsWhitespaceSql}) != ''
+            THEN substr(trim(json_extract(${messageTable.data}, '$.parts[0].text'), ${jsWhitespaceSql}), 1, ${PREVIEW_LENGTH + 1})
           ELSE (
-            SELECT substr(trim(part_text), 1, ${PREVIEW_LENGTH + 1})
+            SELECT substr(trim(part_text, ${jsWhitespaceSql}), 1, ${PREVIEW_LENGTH + 1})
             FROM (
               SELECT CASE
                 WHEN json_extract(value, '$.type') = 'text' AND json_type(value, '$.text') = 'text'
@@ -444,7 +448,7 @@ export class MessageService {
               END AS part_text
               FROM json_each(json_extract(${messageTable.data}, '$.parts'))
             )
-            WHERE part_text IS NOT NULL AND trim(part_text) != ''
+            WHERE part_text IS NOT NULL AND trim(part_text, ${jsWhitespaceSql}) != ''
             LIMIT 1
           )
         END`.as('preview_raw'),
@@ -678,7 +682,8 @@ export class MessageService {
         const hasNullParent = groupsToQuery.some((g) => g.parentId === null)
         const allowedGroupKeys = new Set(groupsToQuery.map((g) => groupKeyFor(g.parentId, g.siblingsGroupId)))
 
-        // Use (topic_id, parent_id) index via IN (...) instead of MULTI-INDEX OR scanning the entire topic per group.
+        // Seek via (topic_id, parent_id) index, then filter exact (parent_id, siblings_group_id)
+        // in SQL with +parent_id so SQLite skips unrelated group bodies without MULTI-INDEX OR.
         const parentFilter =
           nonNullParentIds.length > 0 && hasNullParent
             ? or(inArray(messageTable.parentId, nonNullParentIds), isNull(messageTable.parentId))
@@ -686,10 +691,17 @@ export class MessageService {
               ? inArray(messageTable.parentId, nonNullParentIds)
               : isNull(messageTable.parentId)
 
+        const pairFilters = groupsToQuery.map((g) =>
+          g.parentId === null
+            ? and(sql`+${messageTable.parentId} IS NULL`, eq(messageTable.siblingsGroupId, g.siblingsGroupId))
+            : and(sql`+${messageTable.parentId} = ${g.parentId}`, eq(messageTable.siblingsGroupId, g.siblingsGroupId))
+        )
+        const groupFilter = pairFilters.length === 1 ? pairFilters[0] : or(...pairFilters)
+
         const siblingsRows = db
           .select()
           .from(messageTable)
-          .where(and(eq(messageTable.topicId, topicId), parentFilter, isNull(messageTable.deletedAt)))
+          .where(and(eq(messageTable.topicId, topicId), parentFilter, groupFilter, isNull(messageTable.deletedAt)))
           .all()
 
         for (const row of siblingsRows) {

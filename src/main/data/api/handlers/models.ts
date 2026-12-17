@@ -47,24 +47,16 @@ const parseOrValidationError = (uniqueModelId: string) => {
 }
 
 async function enrichCreateItems(dtos: CreateModelDto[]) {
-  const canReuseContext =
-    typeof providerRegistryService.getEffectiveProviderContext === 'function' &&
-    typeof providerRegistryService.resolveModel === 'function'
   const providerContextCache = new Map<string, ReasoningProviderContext>()
 
   return dtos.map((dto) => {
     try {
-      let registryData
-      if (canReuseContext) {
-        let providerContext = providerContextCache.get(dto.providerId)
-        if (!providerContext) {
-          providerContext = providerRegistryService.getEffectiveProviderContext(dto.providerId)
-          providerContextCache.set(dto.providerId, providerContext)
-        }
-        registryData = providerRegistryService.resolveModel(providerContext, dto.modelId)
-      } else {
-        registryData = providerRegistryService.lookupModel(dto.providerId, dto.modelId)
+      let providerContext = providerContextCache.get(dto.providerId)
+      if (!providerContext) {
+        providerContext = providerRegistryService.getEffectiveProviderContext(dto.providerId)
+        providerContextCache.set(dto.providerId, providerContext)
       }
+      const registryData = providerRegistryService.resolveModel(providerContext, dto.modelId)
       return {
         dto,
         registryData

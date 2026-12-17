@@ -316,79 +316,65 @@ export class AgentImportService extends BaseService {
       return value
     })
     if (receipt.published) return receipt
-    let filesDirty = false
-    let published = false
-    try {
-      const source = await archive.load(sourceId, {
-        signal,
-        files: receipt.files,
-        saveFile: (id, entryId) => {
-          Object.defineProperty(receipt.files, id, {
-            value: entryId,
-            enumerable: true,
-            configurable: true,
-            writable: true
-          })
-          filesDirty = true
-        }
-      })
-      const productId = (id: string) => uuid(id, receipt.sessionId)
-      signal.throwIfAborted()
-      this.assertAgentExists(operation.agentId)
-      application.get('DbService').withWriteTx((tx) => {
-        agentSessionService.createTx(
-          tx,
-          receipt.sessionId,
-          { agentId: operation.agentId, name: source.name, workspace: { type: 'system' } },
-          'conversation',
-          source.createdAt
-        )
-        const orderedTimes = new Map<string, number>()
-        const rows = source.messages.map((message) => {
-          const id = productId(message.sourceId)
-          const parentTime = message.parentSourceId === null ? undefined : orderedTimes.get(message.parentSourceId)
-          const sourceTime = message.createdAt
-          const createdAt = parentTime === undefined ? sourceTime : Math.max(sourceTime, parentTime + 1)
-          orderedTimes.set(message.sourceId, createdAt)
-          return {
-            id,
-            parentId: message.parentSourceId === null ? null : productId(message.parentSourceId),
-            role: message.role,
-            status: message.status,
-            data: { ...message.data, parts: message.data.parts ?? [] },
-            messageSnapshot:
-              message.role === 'assistant' && message.model
-                ? {
-                    id: operation.agentId,
-                    name: importer.name,
-                    emoji: importer.emoji,
-                    model: message.model
-                  }
-                : null,
-            createdAt,
-            updatedAt: createdAt
-          }
+    const source = await archive.load(sourceId, {
+      signal,
+      files: receipt.files,
+      saveFile: (id, entryId) => {
+        Object.defineProperty(receipt.files, id, {
+          value: entryId,
+          enumerable: true,
+          configurable: true,
+          writable: true
         })
-        agentSessionMessageService.insertImportedMessagesTx(
-          tx,
-          receipt.sessionId,
-          rows,
-          source.activeSourceId === null ? null : productId(source.activeSourceId)
-        )
-        agentSessionService.finishHistoryImportTx(tx, receipt.sessionId, source.updatedAt)
-        writeState(tx, key, { ...receipt, published: true })
-      })
-      published = true
-    } catch (error) {
-      if (filesDirty && !published) {
-        try {
-          application.get('DbService').withWriteTx((tx) => writeState(tx, key, receipt))
-        } catch (flushError) {
-          logger.warn('Failed to persist imported file receipt after error', { error: flushError })
-        }
+        application.get('DbService').withWriteTx((tx) => writeState(tx, key, receipt))
       }
-      throw error
-    }
+    })
+    const productId = (id: string) => uuid(id, receipt.sessionId)
+    signal.throwIfAborted()
+    this.assertAgentExists(operation.agentId)
+    application.get('DbService').withWriteTx((tx) => {
+      agentSessionService.createTx(
+        tx,
+        receipt.sessionId,
+        { agentId: operation.agentId, name: source.name, workspace: { type: 'system' } },
+        'conversation',
+        source.createdAt
+      )
+      const orderedTimes = new Map<string, number>()
+      const rows = source.messages.map((message) => {
+        const id = productId(message.sourceId)
+        const parentTime = message.parentSourceId === null ? undefined : orderedTimes.get(message.parentSourceId)
+        const sourceTime = message.createdAt
+        const createdAt = parentTime === undefined ? sourceTime : Math.max(sourceTime, parentTime + 1)
+        orderedTimes.set(message.sourceId, createdAt)
+        return {
+          id,
+          parentId: message.parentSourceId === null ? null : productId(message.parentSourceId),
+          role: message.role,
+          status: message.status,
+          data: { ...message.data, parts: message.data.parts ?? [] },
+          messageSnapshot:
+            message.role === 'assistant' && message.model
+              ? {
+                  id: operation.agentId,
+                  name: importer.name,
+                  emoji: importer.emoji,
+                  model: message.model
+                }
+              : null,
+          createdAt,
+          updatedAt: createdAt
+        }
+      })
+      agentSessionMessageService.insertImportedMessagesTx(
+        tx,
+        receipt.sessionId,
+        rows,
+        source.activeSourceId === null ? null : productId(source.activeSourceId)
+      )
+      agentSessionService.finishHistoryImportTx(tx, receipt.sessionId, source.updatedAt)
+      writeState(tx, key, { ...receipt, published: true })
+    })
     try {
       agentSessionService.notifyReadModelChange([receipt.sessionId], 'membership')
     } catch (error) {

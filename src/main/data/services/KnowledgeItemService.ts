@@ -943,12 +943,10 @@ export class KnowledgeItemService {
             : 'completed'
       const nextError = nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null
 
-      if (containerRow.status !== nextStatus || containerRow.error !== nextError) {
-        tx.update(knowledgeItemTable)
-          .set({ status: nextStatus, error: nextError })
-          .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
-          .run()
-      }
+      tx.update(knowledgeItemTable)
+        .set({ status: nextStatus, error: nextError })
+        .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
+        .run()
 
       if (containerRow.groupId) {
         queue.push(containerRow.groupId)

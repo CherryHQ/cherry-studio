@@ -566,17 +566,10 @@ export class AgentTaskService {
 
     const slicedIds = sliced.map((task) => task.id)
     const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(slicedIds)
-    const channelIdsByTaskId =
-      typeof agentChannelService.getSubscribedChannelIdsByTaskIds === 'function'
-        ? agentChannelService.getSubscribedChannelIdsByTaskIds(slicedIds)
-        : undefined
+    const channelIdsByTaskId = agentChannelService.getSubscribedChannelIdsByTaskIds(slicedIds)
     return {
       tasks: sliced.map((s) =>
-        this.toScheduledTaskEntity(
-          s,
-          sessionIds.get(s.id) ?? null,
-          channelIdsByTaskId ? (channelIdsByTaskId.get(s.id) ?? []) : undefined
-        )
+        this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null, channelIdsByTaskId.get(s.id) ?? [])
       ),
       total: filtered.length,
       activeTotal: filtered.filter((schedule) => deriveStatus(schedule) === 'active').length

@@ -116,41 +116,48 @@ export type InsertMessageRow = typeof messageTable.$inferInsert
  *
  * All statements should be idempotent (IF NOT EXISTS / DROP IF EXISTS / rebuild-safe).
  */
-const searchableTextExpression = (dataExpression: string) => `COALESCE((
-  SELECT group_concat(part_text, ' ')
-  FROM (
-    SELECT CASE
-      WHEN json_extract(value, '$.type') = 'text'
-        AND json_extract(value, '$.text') IS NOT NULL
-        AND trim(json_extract(value, '$.text')) != ''
-        THEN json_extract(value, '$.text')
-      WHEN json_extract(value, '$.type') IN ('data-code', 'data-translation')
-        AND json_extract(value, '$.data.content') IS NOT NULL
-        AND trim(json_extract(value, '$.data.content')) != ''
-        THEN json_extract(value, '$.data.content')
-      WHEN json_extract(value, '$.type') = 'data-compact' THEN
-        CASE
-          WHEN json_extract(value, '$.data.content') IS NOT NULL
-            AND trim(json_extract(value, '$.data.content')) != ''
-            AND json_extract(value, '$.data.compactedContent') IS NOT NULL
-            AND trim(json_extract(value, '$.data.compactedContent')) != ''
-            THEN json_extract(value, '$.data.content') || ' ' || json_extract(value, '$.data.compactedContent')
-          WHEN json_extract(value, '$.data.content') IS NOT NULL
-            AND trim(json_extract(value, '$.data.content')) != ''
-            THEN json_extract(value, '$.data.content')
-          WHEN json_extract(value, '$.data.compactedContent') IS NOT NULL
-            AND trim(json_extract(value, '$.data.compactedContent')) != ''
-            THEN json_extract(value, '$.data.compactedContent')
-        END
-      WHEN json_extract(value, '$.type') = 'data-error'
-        AND json_extract(value, '$.data.message') IS NOT NULL
-        AND trim(json_extract(value, '$.data.message')) != ''
-        THEN json_extract(value, '$.data.message')
-    END AS part_text
-    FROM json_each(json_extract(${dataExpression}, '$.parts'))
+const searchableTextExpression = (dataExpression: string) => `(
+  SELECT concat_ws(
+    ' ',
+    group_concat(
+      CASE
+        WHEN json_extract(value, '$.type') = 'text'
+          AND json_extract(value, '$.text') IS NOT NULL
+          AND trim(json_extract(value, '$.text')) != ''
+          THEN json_extract(value, '$.text')
+      END,
+      ' '
+    ),
+    group_concat(
+      CASE
+        WHEN json_extract(value, '$.type') IN ('data-code', 'data-translation', 'data-compact')
+          AND json_extract(value, '$.data.content') IS NOT NULL
+          AND trim(json_extract(value, '$.data.content')) != ''
+          THEN json_extract(value, '$.data.content')
+      END,
+      ' '
+    ),
+    group_concat(
+      CASE
+        WHEN json_extract(value, '$.type') = 'data-compact'
+          AND json_extract(value, '$.data.compactedContent') IS NOT NULL
+          AND trim(json_extract(value, '$.data.compactedContent')) != ''
+          THEN json_extract(value, '$.data.compactedContent')
+      END,
+      ' '
+    ),
+    group_concat(
+      CASE
+        WHEN json_extract(value, '$.type') = 'data-error'
+          AND json_extract(value, '$.data.message') IS NOT NULL
+          AND trim(json_extract(value, '$.data.message')) != ''
+          THEN json_extract(value, '$.data.message')
+      END,
+      ' '
+    )
   )
-  WHERE part_text IS NOT NULL
-), '')`
+  FROM json_each(json_extract(${dataExpression}, '$.parts'))
+)`
 
 export const MESSAGE_FTS_STATEMENTS: string[] = [
   // FTS5 external-content virtual table keyed on the stable `fts_rowid` column, NOT the implicit

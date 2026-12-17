@@ -617,7 +617,7 @@ export class AgentSessionService {
     }
     for (const id of ids) {
       if (!found.has(id)) {
-        throw DataApiErrorFactory.notFound('Agent session', id)
+        throw DataApiErrorFactory.notFound('Session', id)
       }
     }
   }

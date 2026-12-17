@@ -539,12 +539,10 @@ class AgentSessionContextService {
       if (!root) continue
       const deleted = Object.keys(root.sources).filter((id) => removedMessages.has(root.sources[id].messageId))
       if (!deleted.length) continue
-      tx.update(contexts)
-        .set({
-          projectionState: { ...context.projectionState, root: { ...root, removed: [...root.removed, ...deleted] } }
-        })
-        .where(eq(contexts.id, context.id))
-        .run()
+      this.saveRootProjectionTx(tx, sessionId, {
+        contextId: context.id,
+        root: { ...root, removed: [...root.removed, ...deleted] }
+      })
     }
   }
 
