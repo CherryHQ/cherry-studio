@@ -40,7 +40,7 @@ export class SeedRunner {
 
       seeder.run(this.db)
 
-      // oxlint-disable-next-line repository/no-restricted-syntax -- the onConflictDoUpdate here upserts the internal journal key (`seed:<name>`), not user state
+      // oxlint-disable-next-line syntax/no-restricted-syntax -- the onConflictDoUpdate here upserts the internal journal key (`seed:<name>`), not user state
       this.db
         .insert(appStateTable)
         .values({

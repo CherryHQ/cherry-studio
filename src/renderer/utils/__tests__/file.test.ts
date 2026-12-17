@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   anyFileExt,
   excludeFileExt,
+  formatAttachmentFileSize,
   formatFileSize,
   getFileDirectory,
   getFileExtension,
+  getFileMetadataByPath,
   isSupportedExtension,
   isSupportedFile,
   removeFileExtension,
@@ -118,6 +120,35 @@ describe('file', () => {
     })
   })
 
+  describe('formatAttachmentFileSize', () => {
+    it.each([null, undefined, Number.NaN, Number.POSITIVE_INFINITY])('handles unavailable sizes (%s)', (size) => {
+      expect(formatAttachmentFileSize(size)).toBe('—')
+    })
+
+    it.each([
+      [500, '500 B'],
+      [1023, '1023 B'],
+      [1024, '1.0 KiB (1,024 B)'],
+      [1024 ** 2 - 513, '1023 KiB (1,048,063 B)'],
+      [1024 ** 2 - 512, '1.0 MiB (1,048,064 B)'],
+      [1024 ** 3, '1.0 GiB (1,073,741,824 B)'],
+      [1024 ** 4, '1.0 TiB (1,099,511,627,776 B)']
+    ])('labels %i bytes with the corresponding binary unit', (size, expected) => {
+      expect(formatAttachmentFileSize(size)).toBe(expected)
+    })
+
+    it.each([39_321_576, 39_321_577, 39_321_600, 40_000_000])('preserves %i bytes across MiB rounding', (size) => {
+      const label = formatAttachmentFileSize(size, 'en-US')
+      const match = /^(\d+) MiB \(([\d,]+) B\)$/.exec(label)
+      expect(Number(match?.[1])).toBe(Math.round(size / 1024 ** 2))
+      expect(Number(match?.[2].replaceAll(',', ''))).toBe(size)
+    })
+
+    it('groups exact bytes using the selected locale', () => {
+      expect(formatAttachmentFileSize(40_000_000, 'de-DE')).toBe('38 MiB (40.000.000 B)')
+    })
+  })
+
   describe('formatFileSize', () => {
     it('renders missing or non-finite sizes as a dash', () => {
       expect(formatFileSize(null)).toBe('—')
@@ -196,6 +227,62 @@ describe('file', () => {
       expect(await isSupportedFile('/tmp/photo.PNG', supportExts)).toBe(false)
       expect(await isSupportedFile('/tmp/clip.mp3', supportExts)).toBe(false)
       expect(await isSupportedFile('/tmp/data.sqlite', supportExts)).toBe(true)
+    })
+  })
+
+  describe('getFileMetadataByPath', () => {
+    const onDisk = {
+      kind: 'file',
+      type: 'image',
+      size: 2048,
+      createdAt: 1_780_000_000_000,
+      modifiedAt: 0,
+      mime: 'image/png'
+    }
+
+    it('describes a file in the legacy shape under a fresh id', async () => {
+      mocks.request.mockResolvedValue(onDisk)
+      const path = '/tmp/shots/Photo.final.PNG'
+
+      const first = await getFileMetadataByPath(path)
+      const second = await getFileMetadataByPath(path)
+
+      expect(mocks.request).toHaveBeenCalledWith('file.get_metadata', { kind: 'path', path })
+      expect(first).toEqual({
+        id: expect.any(String),
+        name: 'Photo.final.PNG',
+        origin_name: 'Photo.final.PNG',
+        path,
+        created_at: new Date(1_780_000_000_000).toISOString(),
+        size: 2048,
+        ext: '.PNG',
+        type: 'image',
+        count: 1
+      })
+      expect(second?.id).not.toBe(first?.id)
+    })
+
+    it.each(['/tmp/LICENSE', '/tmp/.env', '/srv/app.d/run'])('reports no extension for %s', async (path) => {
+      mocks.request.mockResolvedValue(onDisk)
+      expect((await getFileMetadataByPath(path))?.ext).toBe('')
+    })
+
+    it('describes a directory without a file type', async () => {
+      mocks.request.mockResolvedValue({ kind: 'directory', size: 96, createdAt: 0, modifiedAt: 0 })
+      expect(await getFileMetadataByPath('/tmp/Project Notes')).toMatchObject({
+        name: 'Project Notes',
+        type: 'other',
+        size: 96
+      })
+    })
+
+    it('resolves null when nothing is there, and never asks about a relative path', async () => {
+      mocks.request.mockResolvedValue(null)
+      expect(await getFileMetadataByPath('/tmp/gone.txt')).toBeNull()
+
+      mocks.request.mockClear()
+      expect(await getFileMetadataByPath('notes/draft.md')).toBeNull()
+      expect(mocks.request).not.toHaveBeenCalled()
     })
   })
 

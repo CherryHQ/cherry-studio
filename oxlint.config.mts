@@ -1,15 +1,24 @@
 import { defineConfig } from 'oxlint'
 
+import { overrides as barrelOverrides } from './scripts/lint/barrel.mjs'
+import { overrides as copyOverrides, ruleSettings as copyRules } from './scripts/lint/copy.mjs'
+import { overrides as dataSchemaKeyOverrides } from './scripts/lint/data-schema-key.mjs'
+import { overrides as filepathBrandOverrides } from './scripts/lint/filepath-brand.mjs'
+import { overrides as highlightBoundaryOverrides } from './scripts/lint/highlight-boundary.mjs'
+import { overrides as i18nOverrides } from './scripts/lint/i18n.mjs'
+import { overrides as importBoundaryOverrides } from './scripts/lint/import-boundaries.mjs'
+import { overrides as importLayoutOverrides, ruleSettings as importLayoutRules } from './scripts/lint/import-layout.mjs'
+import { overrides as incrementalProjectionOverrides } from './scripts/lint/incremental-projection.mjs'
+import { overrides as lifecycleOverrides } from './scripts/lint/lifecycle.mjs'
+import { overrides as namingOverrides } from './scripts/lint/naming.mjs'
 import {
-  mainImportPatterns,
-  MAIN_UTILITY_CHILD_FILES,
-  overrides as repositoryOverrides,
-  rendererImportPatterns,
-  structuredCloneGlobal,
-  structuredCloneProperties,
-  utilityImportPatterns,
-  workspaceImportPatterns
-} from './scripts/lint/repository-rules.mjs'
+  overrides as nativePlatformOverrides,
+  ruleSettings as nativePlatformRules
+} from './scripts/lint/native-platform.mjs'
+import { overrides as restrictedSyntaxOverrides } from './scripts/lint/restricted-syntax.mjs'
+import { overrides as scrollAreaOverrides } from './scripts/lint/scroll-area.mjs'
+import { overrides as transactionBoundaryOverrides } from './scripts/lint/transaction-boundary.mjs'
+import { overrides as uiCompositionOverrides } from './scripts/lint/ui-composition.mjs'
 
 export default defineConfig({
   categories: {},
@@ -21,16 +30,22 @@ export default defineConfig({
   globals: {},
   jsPlugins: [
     '@shadcn/lint',
+    './scripts/lint/barrel.mjs',
     './scripts/lint/copy.mjs',
-    './scripts/lint/scroll-area.mjs',
-    './scripts/lint/ui-composition.mjs',
+    './scripts/lint/data-schema-key.mjs',
+    './scripts/lint/filepath-brand.mjs',
+    './scripts/lint/highlight-boundary.mjs',
+    './scripts/lint/i18n.mjs',
+    './scripts/lint/import-boundaries.mjs',
     './scripts/lint/import-layout.mjs',
-    './scripts/lint/native-platform.mjs',
     './scripts/lint/incremental-projection.mjs',
-    {
-      name: 'repository',
-      specifier: './scripts/lint/repository-rules.mjs'
-    },
+    './scripts/lint/lifecycle.mjs',
+    './scripts/lint/naming.mjs',
+    './scripts/lint/native-platform.mjs',
+    './scripts/lint/restricted-syntax.mjs',
+    './scripts/lint/scroll-area.mjs',
+    './scripts/lint/transaction-boundary.mjs',
+    './scripts/lint/ui-composition.mjs',
     {
       name: '@eslint-react',
       specifier: './scripts/lint/react-rules.mjs'
@@ -67,7 +82,22 @@ export default defineConfig({
     typeAware: true
   },
   overrides: [
-    ...repositoryOverrides,
+    ...restrictedSyntaxOverrides,
+    ...barrelOverrides,
+    ...copyOverrides,
+    ...dataSchemaKeyOverrides,
+    ...filepathBrandOverrides,
+    ...highlightBoundaryOverrides,
+    ...i18nOverrides,
+    ...importBoundaryOverrides,
+    ...importLayoutOverrides,
+    ...incrementalProjectionOverrides,
+    ...lifecycleOverrides,
+    ...namingOverrides,
+    ...nativePlatformOverrides,
+    ...scrollAreaOverrides,
+    ...transactionBoundaryOverrides,
+    ...uiCompositionOverrides,
     {
       files: ['resources/devtools/**/*.js'],
       globals: {
@@ -88,659 +118,8 @@ export default defineConfig({
       }
     },
     {
-      files: ['src/main/core/application/**/*.{test,spec}.ts', 'src/main/services/file/**/*.{test,spec}.ts'],
-      rules: {
-        'native-platform/no-posix-path-mock': 'error'
-      }
-    },
-    {
-      files: ['src/renderer/**/*.{ts,tsx}'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...rendererImportPatterns,
-              {
-                regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-                message: 'Renderer code must not import internal harness checkpoint schemas.'
-              }
-            ]
-          }
-        ]
-      },
-      excludeFiles: ['src/renderer/**/*.test.*', 'src/renderer/**/__tests__/**', 'src/renderer/**/__mocks__/**']
-    },
-    {
-      files: [
-        'src/renderer/**/*.test.{ts,tsx}',
-        'src/renderer/**/__tests__/**/*.{ts,tsx}',
-        'src/renderer/**/__mocks__/**/*.{ts,tsx}'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...workspaceImportPatterns,
-              {
-                regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-                message: 'Renderer code must not import internal harness checkpoint schemas.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/renderer/pages/code/**/*.{ts,tsx}'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...rendererImportPatterns,
-              {
-                regex:
-                  '^@cherrystudio/agent-runtime-[^/]+(?:$|/(?:launcher|app-server-client|installer|terminal|v1|v2)(?:/|$))',
-                message: "Use the package's browser-safe /cli declarations."
-              },
-              {
-                regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-                message: 'Renderer code must not import internal harness checkpoint schemas.'
-              }
-            ]
-          }
-        ]
-      },
-      excludeFiles: ['src/renderer/**/*.test.*', 'src/renderer/**/__tests__/**', 'src/renderer/**/__mocks__/**']
-    },
-    {
-      files: [
-        'src/renderer/pages/code/**/*.test.{ts,tsx}',
-        'src/renderer/pages/code/**/__tests__/**/*.{ts,tsx}',
-        'src/renderer/pages/code/**/__mocks__/**/*.{ts,tsx}',
-        'src/shared/ai/localAgent.ts'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...workspaceImportPatterns,
-              {
-                regex:
-                  '^@cherrystudio/agent-runtime-[^/]+(?:$|/(?:launcher|app-server-client|installer|terminal|v1|v2)(?:/|$))',
-                message: "Use the package's browser-safe /cli declarations."
-              },
-              {
-                regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-                message: 'Renderer code must not import internal harness checkpoint schemas.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: [
-        'src/main/services/codeCli/{LocalAgentInstallService,installRecipe,installPolicy,installBinary,uninstall}.ts'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                regex:
-                  '^@agentclientprotocol/sdk(?:/|$)|(?:^|/)runtime/(?:acp|claudeCode|codex|cursor)/|(?:^|/)cli/cliProgram$',
-                message: 'Installers use package component declarations and installed CLI discovery.'
-              },
-              {
-                regex: '^@cherrystudio/agent-runtime-[^/]+(?:$|/(?:launcher|app-server-client|terminal|v1|v2)(?:/|$))',
-                message: "Use the package's /cli or /installer entry for installation.",
-                allowTypeImports: true
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/main/**/*.{js,mjs,cjs,ts,tsx,mts,cts}'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-                message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-              },
-              {
-                regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-                message:
-                  'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-              }
-            ]
-          }
-        ]
-      },
-      excludeFiles: MAIN_UTILITY_CHILD_FILES
-    },
-    {
-      files: MAIN_UTILITY_CHILD_FILES,
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...utilityImportPatterns,
-              {
-                group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-                message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-              },
-              {
-                regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-                message:
-                  'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: [
-        'src/main/ai/agents/agentOrphanSweep.ts',
-        'src/main/ai/runtime/piDurable/PiDurableRuntimeDriver.ts',
-        'src/main/ai/runtime/registerDrivers.ts',
-        'src/main/**/__tests__/*.test.ts',
-        'src/main/**/*.test.ts'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-                message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/main/data/services/AgentSessionService.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-                message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-              },
-              {
-                regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-                message:
-                  'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-              },
-              {
-                regex: '(?:^|/)agentSessionContextCheckpoint(?:\\.[cm]?[jt]s)?$',
-                message: 'AgentSessionService must not query harness checkpoint internals directly.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/main/data/services/AgentSessionMessageService.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-                message: 'Use @cherrystudio/agent-runtime-acp/v1 for desktop ACP sessions and host callbacks.'
-              },
-              {
-                regex: '(?:^|/)verifiedStorageUnlink(?:\\.[cm]?[jt]s)?$',
-                message:
-                  'Physical storage unlink requires a VerifiedStorageReclaim proof inside orphan sweep or driver autoGC.'
-              },
-              {
-                regex: '^@main/ai/runtime(?:/|$)',
-                message: 'AgentSessionMessageService stays decoupled from runtime drivers.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/main/ai/runtime/{claudeCode,codex,cursor}/**/*.{ts,tsx}'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                group: ['@agentclientprotocol/sdk', '@agentclientprotocol/sdk/**'],
-                message: 'Use the runtime package for protocol operations.'
-              },
-              {
-                group: [
-                  '@main/ai/runtime/acp/**',
-                  '../acp/**',
-                  '../../acp/**',
-                  '@cherrystudio/agent-runtime-acp',
-                  '@cherrystudio/agent-runtime-acp/**'
-                ],
-                message: "Use the runtime's own driver and shared desktop host operations."
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: [
-        'src/main/ai/agentSession/childTimelines.ts',
-        'src/main/ai/agentSession/childArchive.ts',
-        'src/main/ai/agentSession/fork/readHistoryActions.ts',
-        'src/main/data/api/handlers/agentSessionMessages.ts',
-        'src/main/ai/messages/ProjectionSubscriptions.ts'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...mainImportPatterns,
-              {
-                regex:
-                  '(^|/)(application|@application|AgentSessionRuntimeService|durableNativeContext|recoverDurableReplies|PiDurableRuntimeDriver|DurableBackend|pi-durable)(/|$)|/runtime/(pi|claudeCode|piDurable)/',
-                message:
-                  'Archive reads and subscriptions only access product history, checkpoints and projection sources.'
-              },
-              {
-                regex: '.*',
-                importNames: ['application', 'runtimeDriverRegistry', 'createPiDurableRuntime', 'openDurableStorage'],
-                message: 'History readers receive only the read capability.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: [
-        'packages/agent-runtime/src/textPartUpdates.ts',
-        'packages/agent-runtime-pi-durable/src/previewTextAppends.ts',
-        'packages/agent-runtime-pi-durable/src/toolOutputOps.ts'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...workspaceImportPatterns,
-              {
-                regex:
-                  '(^|/)(pi-durable|content|projection|runtime|observation|messageObservation|ThreadMessageProjection|RootMessageProjection|ChildThreadProjection)([/.]|$)',
-                message:
-                  'Preview decoding takes native operations only. Use the projection owner for snapshots and reconciliation.'
-              },
-              {
-                regex: '.*',
-                importNames: [
-                  'ThreadFeed',
-                  'ThreadSnapshot',
-                  'RuntimeMessage',
-                  'CherryUIMessage',
-                  'MessageProjection',
-                  'messageObservation',
-                  'applyMessageParts'
-                ],
-                message: 'A part operation takes one target. Reconcile a source in its owner.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['packages/agent-runtime/src/stagePartUpdate.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...workspaceImportPatterns,
-              {
-                group: ['**', '!ai', '!./contracts', '!./acceptedToolPart', '!./immutable', '!./textPartUpdates']
-              }
-            ],
-            paths: [
-              {
-                name: 'ai',
-                allowImportNames: ['isToolUIPart']
-              },
-              {
-                name: './contracts',
-                allowImportNames: ['LivePartInput', 'RuntimePart', 'RuntimePartEdit']
-              },
-              {
-                name: './acceptedToolPart',
-                allowImportNames: ['snapshotToolPart']
-              },
-              {
-                name: './immutable',
-                allowImportNames: ['immutable']
-              },
-              {
-                name: './textPartUpdates',
-                allowImportNames: ['partEdits']
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['packages/agent-runtime/src/observation.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['publishPart']]
-      }
-    },
-    {
-      files: ['packages/agent-runtime-claude-code/src/observation.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['publish']]
-      }
-    },
-    {
-      files: ['src/main/ai/agentSession/ThreadMessageProjection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['stageParts']]
-      }
-    },
-    {
-      files: ['src/main/ai/streamManager/TopicMessageProjection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['relayAgentPart']]
-      }
-    },
-    {
-      files: ['packages/agent-runtime-claude-code/src/projection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['partial', 'applyResult', 'deny', 'spawnCall']]
-      }
-    },
-    {
-      files: ['packages/agent-runtime-pi-durable/src/projection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': [
-          'error',
-          ['appendPreview', 'updatePreviewParts', 'previewTools', 'commitToolResult']
-        ]
-      }
-    },
-    {
-      files: ['src/main/ai/agentSession/RootMessageProjection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['changePart']]
-      }
-    },
-    {
-      files: ['src/main/ai/agentSession/ChildThreadProjection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['applyParts']]
-      }
-    },
-    {
-      files: ['src/main/ai/messages/MessageProjection.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['queuePart', 'publishParts']]
-      }
-    },
-    {
-      files: ['packages/agent-runtime/src/textPartUpdates.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...workspaceImportPatterns,
-              {
-                group: ['**', '!./contracts']
-              }
-            ],
-            paths: [
-              {
-                name: './contracts',
-                allowImportNames: [
-                  'LivePartInput',
-                  'MessageObservation',
-                  'NativePartUpdate',
-                  'RuntimePartEdit',
-                  'ObservationPayload',
-                  'ProjectionEvents'
-                ]
-              }
-            ]
-          }
-        ],
-        'no-restricted-properties': [
-          'error',
-          {
-            property: 'snapshot'
-          },
-          {
-            property: 'readMessage'
-          },
-          {
-            property: 'materialize'
-          },
-          {
-            property: 'message'
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/renderer/hooks/useHistoryReplies.ts', 'src/renderer/hooks/useHistoryRowUpdates.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...rendererImportPatterns,
-              {
-                regex:
-                  '(^|/)(swr|DataApiService|useDataApi|useTopicMessages|useAgentSessionParts|useConversationHistoryQuery)(/|$)',
-                message: 'Terminal handoff reads one committed reply through ReplyHistory.'
-              }
-            ]
-          }
-        ],
-        'no-restricted-properties': [
-          'error',
-          {
-            property: 'refresh'
-          },
-          {
-            property: 'mutate'
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/renderer/services/aiTransport/MessageProjectionService.ts'],
-      rules: {
-        'incremental-projection/addressed-writes': ['error', ['commitParts']]
-      }
-    },
-    {
-      files: ['src/renderer/components/chat/messages/blocks/MessagePartsRenderer.tsx'],
-      rules: {
-        'incremental-projection/addressed-writes': [
-          'error',
-          ['useAddressedMessageParts', 'AddressedProcessHistory', 'AddressedHistoryRun', 'ToolPartView']
-        ]
-      }
-    },
-    {
-      files: ['src/renderer/services/aiTransport/applyLiveParts.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...rendererImportPatterns,
-              {
-                group: [
-                  '**',
-                  '!@renderer/types/message',
-                  '!@shared/ai/messageProjection',
-                  '!@shared/data/types/message'
-                ]
-              }
-            ],
-            paths: [
-              {
-                name: '@renderer/types/message',
-                allowImportNames: ['MessageTextChange']
-              },
-              {
-                name: '@shared/ai/messageProjection',
-                allowImportNames: ['LivePartPatch', 'PartPlacement', 'updatedPartValue']
-              },
-              {
-                name: '@shared/data/types/message',
-                allowImportNames: ['CherryMessagePart']
-              }
-            ]
-          }
-        ],
-        'no-restricted-properties': [
-          'error',
-          {
-            property: 'snapshot'
-          },
-          {
-            property: 'readMessage'
-          },
-          {
-            property: 'materialize'
-          }
-        ]
-      }
-    },
-    {
-      files: ['src/renderer/hooks/agent/useProjectionPart.ts'],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...rendererImportPatterns,
-              {
-                group: ['**', '!react', '!@renderer/types/message', '!@shared/data/types/message']
-              }
-            ],
-            paths: [
-              {
-                name: '@renderer/types/message',
-                allowImportNames: ['ProjectionPartReader']
-              },
-              {
-                name: 'react',
-                allowImportNames: ['createContext', 'useCallback', 'use', 'useSyncExternalStore']
-              },
-              {
-                name: '@shared/data/types/message',
-                allowImportNames: ['CherryMessagePart']
-              }
-            ]
-          }
-        ],
-        'no-restricted-properties': [
-          'error',
-          {
-            property: 'snapshot'
-          },
-          {
-            property: 'readMessage'
-          },
-          {
-            property: 'materialize'
-          }
-        ]
-      }
-    },
-    {
-      files: [
-        'src/renderer/pages/agents/useAgentChatRuntimeState.ts',
-        'src/renderer/services/voice/AutoReadService.ts'
-      ],
-      rules: {
-        'no-restricted-imports': [
-          'error',
-          {
-            patterns: [
-              ...rendererImportPatterns,
-              {
-                regex: '(^|/)MessageProjectionService(\\.[cm]?[jt]s)?$',
-                message: 'Subscribe to execution snapshots and text appends through the overlay.'
-              },
-              {
-                regex: '.*',
-                importNames: ['MessageProjectionService', 'messageProjectionService'],
-                message: 'Subscribe to execution snapshots and text appends through the overlay.'
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      files: ['**/*.test.*', '**/*.spec.*', '**/__tests__/**'],
-      rules: {
-        'import/first': 'off'
-      }
-    },
-    {
-      files: [
-        '**/*.test.*',
-        '**/*.spec.*',
-        '**/__tests__/**',
-        '**/tests/**',
-        'packages/provider-registry/compat/*-validator.mjs'
-      ],
-      rules: {
-        'copy/no-json-roundtrip': 'off'
-      }
-    },
-    {
       files: ['src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}', 'packages/file-preview/src/**/*.{ts,tsx}'],
       rules: {
-        'cherry-scroll-area/no-container-padding': 'error',
-        'cherry-ui/dropdown-consistent-inset': 'error',
-        'cherry-ui/no-dark-variant-shadowing': 'error',
-        'cherry-ui/no-header-in-setting-group': 'error',
-        'cherry-ui/no-popover-menu': 'error',
         'shadcn/no-restyle': [
           'error',
           {
@@ -749,9 +128,15 @@ export default defineConfig({
             contracts: [
               {
                 pattern: '^(?:DropdownMenu|ContextMenu)(?:Content|SubContent)$',
-                deny: ['rounded-*', 'shadow-*', 'border-*', 'bg-*', 'p-*', 'px-*', 'py-*'],
+                deny: ['rounded-*', 'shadow-*', 'border', 'border-*', 'ring', 'ring-*', 'bg-*', 'p-*', 'px-*', 'py-*'],
                 message:
-                  'Menu surface radius, shadow, border, background, and padding are owned by @cherrystudio/ui. Keep consumer classes limited to layout sizing (e.g. w-*, min-w-*, max-h-*).'
+                  'Menu surface radius, shadow, border, ring, background, and padding are owned by @cherrystudio/ui. Keep consumer classes limited to layout sizing (e.g. w-*, min-w-*, max-h-*).'
+              },
+              {
+                pattern: '^PopoverContent$',
+                deny: ['rounded-*', 'shadow-*', 'border', 'border-*', 'ring', 'ring-*', 'bg-*'],
+                message:
+                  'Popover surface radius, shadow, border, ring, and background are owned by @cherrystudio/ui. Keep consumer classes limited to layout/padding (e.g. w-*, max-h-*, p-*), or pass surface="bare" to render a custom surface inside.'
               },
               {
                 pattern: '^Switch$',
@@ -770,6 +155,24 @@ export default defineConfig({
                 deny: ['bg-*', 'border-*', 'rounded-*', 'p-*', 'px-*', 'py-*', 'text-*', 'font-*'],
                 message:
                   'SettingTitle typography, color, and padding are owned by SettingsPrimitives. Keep className limited to layout alignment (e.g. justify-start, gap-*).'
+              },
+              {
+                pattern: '^(?:Checkbox|RadioGroupItem)$',
+                deny: ['m-*', 'mt-*', 'mb-*', 'my-*', 'translate-y-*', 'self-*'],
+                message:
+                  'Do not vertically offset Checkbox or RadioGroupItem via className (m-*, mt-*, mb-*, my-*, translate-y-*, self-*). Align inline controls with ControlRow or ControlSlot from @cherrystudio/ui.'
+              },
+              {
+                pattern: '^ControlRow$',
+                deny: ['items-*'],
+                message:
+                  'ControlRow owns first-line alignment via items-start and ControlSlot (h-[1lh]). Do not override align-items (e.g. items-center) via className.'
+              },
+              {
+                pattern: '^ControlSlot$',
+                deny: ['h-*', 'm-*', 'mt-*', 'mb-*', 'my-*', 'translate-y-*', 'items-*', 'self-*'],
+                message:
+                  'ControlSlot owns single-line (h-[1lh]) vertical centering. Do not override height, alignment, or vertical offsets via className.'
               }
             ]
           }
@@ -840,6 +243,41 @@ export default defineConfig({
       files: ['**/__tests__/*.test.{ts,tsx}', 'tests/**']
     },
     {
+      // Limit the #24205 pilot to the nine repaired tests and the three reviewed Vitest rules.
+      files: [
+        'src/main/services/file/__tests__/FileManager.ipc-v2.test.ts',
+        'src/main/data/services/__tests__/FileEntryService.test.ts',
+        'src/main/data/db/seeding/seeders/__tests__/translateLanguageSeeder.test.ts',
+        'src/shared/data/types/__tests__/uiParts.test.ts',
+        'src/shared/data/api/schemas/__tests__/knowledges.test.ts',
+        'src/renderer/utils/translate/__tests__/scrollSync.test.ts',
+        'src/renderer/windows/main/onboarding/__tests__/OnboardingPage.test.tsx',
+        'packages/file-preview/src/plugins/spreadsheet/__tests__/parser.parseWorkbook.test.ts',
+        'packages/file-preview/src/plugins/spreadsheet/__tests__/formula.evaluator.test.ts'
+      ],
+      plugins: ['vitest'],
+      rules: {
+        'vitest/expect-expect': 'off',
+        'vitest/hoisted-apis-on-top': 'off',
+        'vitest/no-conditional-tests': 'off',
+        'vitest/no-disabled-tests': 'off',
+        'vitest/no-focused-tests': 'off',
+        'vitest/no-standalone-expect': 'off',
+        'vitest/prefer-snapshot-hint': 'off',
+        'vitest/require-awaited-expect-poll': 'off',
+        'vitest/require-local-test-context-for-concurrent-snapshots': 'off',
+        'vitest/require-mock-type-parameters': 'off',
+        'vitest/require-to-throw-message': 'off',
+        'vitest/valid-describe-callback': 'off',
+        'vitest/valid-expect-in-promise': 'off',
+        'vitest/valid-title': 'off',
+        'vitest/warn-todo': 'off',
+        'vitest/valid-expect': 'error',
+        'vitest/no-conditional-expect': 'error',
+        'vitest/no-identical-title': 'error'
+      }
+    },
+    {
       env: {
         browser: true,
         node: true
@@ -855,16 +293,13 @@ export default defineConfig({
   ],
   plugins: ['unicorn', 'typescript', 'oxc', 'import', 'react'],
   rules: {
-    'copy/no-json-roundtrip': 'error',
-    'import/first': 'error',
-    'import-layout/no-block-comments-between-imports': 'error',
-    'native-platform/explicit-tags': 'error',
+    ...copyRules,
+    ...importLayoutRules,
+    ...nativePlatformRules,
     'no-array-constructor': 'off',
     'no-caller': 'error',
     'no-eval': 'error',
     'no-fallthrough': 'error',
-    'no-restricted-globals': ['error', structuredCloneGlobal],
-    'no-restricted-properties': ['error', ...structuredCloneProperties],
     'no-unassigned-vars': 'error',
     'no-unused-expressions': 'off',
     'no-unused-vars': [
@@ -891,7 +326,8 @@ export default defineConfig({
     'typescript/consistent-type-imports': 'error',
     'typescript/no-array-constructor': 'error',
     'typescript/no-array-delete': 'error',
-    'typescript/no-base-to-string': 'off', // TODO: warn
+    'typescript/no-base-to-string': 'off',
+    // TODO: warn
     'typescript/no-duplicate-enum-values': 'error',
     'typescript/no-duplicate-type-constituents': 'error',
     'typescript/no-empty-object-type': 'off',
@@ -899,13 +335,16 @@ export default defineConfig({
     'typescript/no-extra-non-null-assertion': 'error',
     'typescript/no-floating-promises': 'error',
     'typescript/no-for-in-array': 'error',
-    'typescript/no-implied-eval': 'off', // TODO: warn
+    'typescript/no-implied-eval': 'off',
+    // TODO: warn
     'typescript/no-meaningless-void-operator': 'error',
     'typescript/no-misused-new': 'error',
-    'typescript/no-misused-spread': 'off', // TODO: warn
+    'typescript/no-misused-spread': 'off',
+    // TODO: warn
     'typescript/no-namespace': 'error',
     'typescript/no-non-null-asserted-optional-chain': 'off',
-    'typescript/no-redundant-type-constituents': 'off', // TODO: warn
+    'typescript/no-redundant-type-constituents': 'off',
+    // TODO: warn
     'typescript/no-require-imports': 'off',
     'typescript/no-this-alias': 'error',
     'typescript/no-unnecessary-parameter-property-assignment': 'error',
@@ -919,10 +358,13 @@ export default defineConfig({
     'typescript/no-wrapper-object-types': 'error',
     'typescript/prefer-as-const': 'error',
     'typescript/prefer-namespace-keyword': 'error',
-    'typescript/require-array-sort-compare': 'off', // TODO: warn
-    'typescript/restrict-template-expressions': 'off', // TODO: warn
+    'typescript/require-array-sort-compare': 'off',
+    // TODO: warn
+    'typescript/restrict-template-expressions': 'off',
+    // TODO: warn
     'typescript/triple-slash-reference': 'error',
-    'typescript/unbound-method': 'off', // TODO: warn
+    'typescript/unbound-method': 'off',
+    // TODO: warn
     'unicorn/no-await-in-promise-methods': 'error',
     'unicorn/no-empty-file': 'off',
     'unicorn/no-invalid-fetch-options': 'error',

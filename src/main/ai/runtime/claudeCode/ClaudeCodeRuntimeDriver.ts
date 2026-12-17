@@ -9,7 +9,9 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { loggerService } from '@logger'
 import { resolveBranchOwnership } from '@main/ai/agentSession/threadOwnership'
 import { logAiFailure } from '@main/ai/errorReporting'
+import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/claudeCode/agentTools'
+import { t } from '@main/i18n'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { isUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 
@@ -34,6 +36,7 @@ import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
 import { ClaudeForkCheckpointSchema } from './forkCheckpoint'
 import { resolveClaudeConfigDirectory } from './queryOptions'
+import { assertSandboxSettingsUnchanged } from './sandboxSettings'
 import {
   AgentSessionWorkspaceError,
   disposeToolPolicySnapshot,
@@ -59,6 +62,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
   private toolPolicySnapshot?: ClaudeAgentToolPolicySnapshot
   /** Staleness identity captured by the materialized request; live facts advance during reconcile. */
   private connectionConfig?: ConnectionConfig
+  private sandboxed = false
   /** Serializes reconciles per connection so push/pull can't interleave SDK and snapshot writes. */
   private reconcileChain: Promise<unknown> = Promise.resolve()
 
@@ -88,7 +92,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       this.input.knowledgeBaseIds,
       this.input.serviceTier,
       this.input.headless === true,
-      this.input.permissionModeOverride
+      this.input.permissionModeOverride,
+      this.input.useAgentDefaultModel === true
     )
     if (!request) {
       throw new Error(`Unable to build Claude Code query options for agent session ${this.input.sessionId}`)
@@ -96,6 +101,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.connectionConfig = request.connectionConfig
     this.approvalEmitter = request.settings.approvalEmitter
     this.assistantFileToolsEnabled = Boolean(request.settings.mcpServers?.['assistant-files'])
+    this.sandboxed = request.options.sandbox !== undefined
     const configDir = resolveClaudeConfigDirectory(request.options.env)
     const claudeResume = resolveClaudeResumeToken(this.input.sessionId, configDir, this.input.branchHead)
     const nativeCandidate =
@@ -149,7 +155,7 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     this.sdkModelId = request.sdkModelId
     this.mcpToolMetadata = request.settings.mcpToolMetadata
     this.toolPolicySnapshot = request.settings.toolPolicySnapshot
-    this.toolPolicySnapshot?.setPermissionMode(request.connectionConfig?.live.toolPolicy.permissionMode ?? undefined)
+    if (this.toolPolicySnapshot) this.toolPolicySnapshot.permissionModePending = 'startup'
     registerMcpSessionCatalogSync(
       this.input.sessionId,
       this.input.agentId,
@@ -189,7 +195,8 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
       input.knowledgeBaseIds,
       input.serviceTier,
       input.headless === true,
-      input.permissionModeOverride
+      input.permissionModeOverride,
+      input.useAgentDefaultModel === true
     )
     if (!derived.ok) return 'invalid'
     const baseline = this.connectionConfig
@@ -206,12 +213,17 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
         if (!agent) return 'invalid'
         const permissionMode = fresh.live.toolPolicy.permissionMode ?? 'default'
         if (baseline.live.toolPolicy.permissionMode !== fresh.live.toolPolicy.permissionMode) {
+          if (this.toolPolicySnapshot) this.toolPolicySnapshot.permissionModePending = 'switch'
           const changed = await this.handle.claude.setPermissionMode(permissionMode)
           if (changed.status !== 'confirmed') throw new Error(changed.error.message)
           // Approval must use the confirmed mode while the tool catalog is refreshing.
-          this.toolPolicySnapshot?.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
+          if (this.toolPolicySnapshot) {
+            this.toolPolicySnapshot.setPermissionMode(fresh.live.toolPolicy.permissionMode ?? undefined)
+            this.toolPolicySnapshot.permissionModePending = undefined
+          }
         }
         await this.toolPolicySnapshot?.update(agent)
+        await toolApprovalRegistry.reevaluate(this.input.sessionId)
       } catch (error) {
         logger.warn('Live tool-policy apply failed during reconcile', { sessionId: this.input.sessionId, error })
         return 'failed'
@@ -232,6 +244,29 @@ class ClaudeCodeRuntimeConnection extends ClaudeSdkConnection<AgentRuntimeConnec
     return patched ? 'patched' : 'current'
   }
 
+  protected confirmPermissionMode(effective: string | undefined): Error | undefined {
+    if (this.toolPolicySnapshot?.permissionModePending !== 'startup') return
+    const requested = this.connectionConfig?.live.toolPolicy.permissionMode ?? 'default'
+    if (effective !== requested) {
+      const error = new Error(`Claude Code did not apply permission mode ${requested} (effective: ${effective})`)
+      logger.warn('Claude Code permission mode mismatch', {
+        sessionId: this.input.sessionId,
+        requested,
+        effective
+      })
+      this.abortController.abort(error)
+      return error
+    }
+    this.toolPolicySnapshot.setPermissionMode(this.connectionConfig?.live.toolPolicy.permissionMode ?? undefined)
+    this.toolPolicySnapshot.permissionModePending = undefined
+    return undefined
+  }
+
+  // Asks the running CLI each turn: only it knows the settings tiers it loaded, and they can change.
+  protected async checkInput(): Promise<void> {
+    if (this.sandboxed) assertSandboxSettingsUnchanged(await this.handle!.claude.settings())
+  }
+
   protected disposeSettings() {
     disposeToolPolicySnapshot(this.input.sessionId)
   }
@@ -249,7 +284,8 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     await application.get('ClaudeCodeBinaryService').ensureExecutable()
     const cwd = session.workspace?.path
     if (!cwd) {
-      throw new AgentSessionWorkspaceError(`Agent session ${session.id} has no workspace configured`)
+      logger.warn('Agent session has no workspace configured', { sessionId: session.id })
+      throw new AgentSessionWorkspaceError(t('agent.session.workspace_status.not_configured'))
     }
     await prepareClaudeCodeWorkspaceDirectory(session)
   }
@@ -272,6 +308,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
     } catch (error) {
       logAiFailure(logger, 'Claude Code startup failed', error, 'agent.claude.start', classifyClaudeFailure(error))
       await connection.close()
+      input.onStartupReleased?.()
       throw error
     }
   }

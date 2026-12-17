@@ -33,7 +33,8 @@ import type { Model } from '@shared/data/types/model'
 import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
-import { isQwenMTModel } from '@shared/utils/model'
+import { isNonChatModel, isQwenMTModel } from '@shared/utils/model'
+import { isAgentOnlyProvider } from '@shared/utils/provider'
 
 import { WebContentsListener } from '../../ai/streamManager'
 
@@ -198,7 +199,14 @@ export class TranslateService {
       provider = undefined
       model = undefined
     }
-    if (!provider || !model) {
+    if (
+      !provider ||
+      !model ||
+      !provider.isEnabled ||
+      isAgentOnlyProvider(provider) ||
+      !model.isEnabled ||
+      isNonChatModel(model)
+    ) {
       throw new Error(NOT_CONFIGURED_ERROR)
     }
     const uniqueModelId = createUniqueModelId(providerId, modelId)

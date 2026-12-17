@@ -86,7 +86,7 @@ describe('BasicDataSettings', () => {
 
   it('continues non-v1 cleanup when the legacy retry marker cannot be written', async () => {
     await renderSettings()
-    fireEvent.click(screen.getByRole('button', { name: 'settings.data.clear_cache.button' }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.clear' }))
     await waitFor(() => expect(clearCacheShowMock).toHaveBeenCalledOnce())
     vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
       throw new DOMException('quota exceeded', 'QuotaExceededError')

@@ -27,10 +27,21 @@ import type { ImageContent } from '@modelcontextprotocol/server'
 import { McpServer } from '@modelcontextprotocol/server'
 
 import { application } from '@application'
+import { genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
 import { loggerService } from '@logger'
+import { EventsServerExtension } from '@main/ai/mcp/extensions/events'
+import { InMemoryTaskStore, TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
+import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { type CherryDocumentContext, registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
+import { cherryInternalEventBus } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import { buildGenerateImageToolSchema, type GenerateImageToolInput } from '@main/ai/tools/generateImageTool'
+import {
+  describeGenUiIssues,
+  GEN_UI_RENDERED_NOTE,
+  GEN_UI_TOOL_DESCRIPTION,
+  GEN_UI_TOOL_NAME
+} from '@main/ai/tools/genUi'
 import {
   GENERATE_IMAGE_DESCRIPTION,
   generateImageFromPrompt,
@@ -61,7 +72,12 @@ import { registerCliTools } from './cherryCliTools'
 import { type KnowledgeToolsContext, registerKnowledgeTools } from './cherryKnowledgeTools'
 import { recordReportedArtifacts, type ReportArtifactsContext } from './cherryReportArtifacts'
 
-export type CherryToolsOptions = AutonomyToolsContext & KnowledgeToolsContext & CherryDocumentContext
+export type CherryToolsOptions = AutonomyToolsContext &
+  KnowledgeToolsContext &
+  CherryDocumentContext & {
+    /** Offer `render_ui`; see `resolveAgentMcpToolExposure`. */
+    genUiEnabled?: boolean
+  }
 
 const logger = loggerService.withContext('McpServer:CherryBuiltinTools')
 
@@ -87,7 +103,7 @@ async function readGeneratedImages(files: { id: string }[], signal: AbortSignal)
   return blocks
 }
 
-function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext): void {
+function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext, tasks?: TasksServerExtension): void {
   server.registerTool(
     WEB_SEARCH_TOOL_NAME,
     { description: WEB_SEARCH_DESCRIPTION, inputSchema: webSearchInputSchema },
@@ -109,27 +125,78 @@ function registerBuiltinTools(server: McpServer, context: ReportArtifactsContext
     }
   )
 
+  // The tool schema is fixed at registration, but the painting model itself re-resolves on every
+  // call: omitting the captured model lets `generateImageFromPrompt` read the current preference,
+  // so a model picked after the session started is honored without recreating the session.
   const configuredModel = resolveConfiguredPaintingModel()
   server.registerTool(
     GENERATE_IMAGE_TOOL_NAME,
-    { description: GENERATE_IMAGE_DESCRIPTION, inputSchema: buildGenerateImageToolSchema(configuredModel?.support) },
+    {
+      description: GENERATE_IMAGE_DESCRIPTION,
+      inputSchema: buildGenerateImageToolSchema(configuredModel?.support, { reconfigurable: true })
+    },
     async (input, ctx) => {
-      const signal = ctx.mcpReq.signal
-      const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal, configuredModel)
-      const text = paintingModelOutput(result).value
-      // On failure `result` is the model-facing note — text only, no image to attach.
-      const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
-      return { content: [{ type: 'text', text }, ...images] }
+      const execute = async (signal: AbortSignal) => {
+        const result = await generateImageFromPrompt(input as GenerateImageToolInput, signal)
+        const text = paintingModelOutput(result).value
+        // On failure `result` is the model-facing note — text only, no image to attach.
+        const images = isPaintingError(result) ? [] : await readGeneratedImages(result, signal)
+        return { content: [{ type: 'text' as const, text }, ...images] }
+      }
+      if (!tasks) return execute(ctx.mcpReq.signal)
+      return tasks.runAsTaskIfSupported(
+        ctx,
+        { pollIntervalMs: 1_500, ttlMs: 10 * 60_000, statusMessage: 'Generating image...' },
+        (handle) => execute(handle?.signal ?? ctx.mcpReq.signal)
+      )
     }
   )
 }
 
+function registerGenUiTool(server: McpServer): void {
+  server.registerTool(
+    GEN_UI_TOOL_NAME,
+    {
+      description: GEN_UI_TOOL_DESCRIPTION,
+      inputSchema: genUiInputSchema,
+      // A model seldom calls a tool unasked when it must search for it first, so this one stays out of tool search.
+      _meta: { [MCP_ALWAYS_LOAD_META_KEY]: true }
+    },
+    (input) => {
+      const issues = describeGenUiIssues(input, { localImages: true })
+      return { content: [{ type: 'text', text: issues ?? GEN_UI_RENDERED_NOTE }], isError: issues !== undefined }
+    }
+  )
+}
+
+const sharedCherryBuiltinTaskStore = new InMemoryTaskStore()
+
+/** Process-scoped SEP-2663 store shared by in-process cherry-tools connections so detached tasks survive session close. */
+export function getCherryBuiltinTaskStore(): InMemoryTaskStore {
+  return sharedCherryBuiltinTaskStore
+}
+
+export function closeCherryBuiltinTaskStore(): void {
+  sharedCherryBuiltinTaskStore.close()
+}
+
 export function createCherryToolsServer(options: CherryToolsOptions): McpServer {
-  const server = new McpServer({ name: 'cherry-tools', version: '1.0.0' })
-  registerBuiltinTools(server, options)
+  const tasksExtension = new TasksServerExtension(sharedCherryBuiltinTaskStore)
+  const eventsExtension = new EventsServerExtension(cherryInternalEventBus)
+  const server = new McpServer(
+    { name: 'cherry-tools', version: '1.0.0' },
+    { extensions: [tasksExtension, eventsExtension] }
+  )
+  const prevOnClose = server.server.onclose
+  server.server.onclose = () => {
+    eventsExtension.close()
+    prevOnClose?.()
+  }
+  registerBuiltinTools(server, options, tasksExtension)
+  if (options.genUiEnabled) registerGenUiTool(server)
   registerKnowledgeTools(server, options)
-  registerAutonomyTools(server, options)
+  registerAutonomyTools(server, options, tasksExtension)
   registerCliTools(server)
-  registerDocumentTools(server, options)
+  registerDocumentTools(server, options, tasksExtension)
   return server
 }

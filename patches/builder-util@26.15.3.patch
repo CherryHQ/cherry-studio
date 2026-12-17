@@ -1,0 +1,13 @@
+diff --git a/out/fs.js b/out/fs.js
+index f522b1c..909766c 100644
+--- a/out/fs.js
++++ b/out/fs.js
+@@ -17,7 +17,7 @@ const stat_mode_1 = require("stat-mode");
+ const tiny_async_pool_1 = require("tiny-async-pool");
+ const log_1 = require("./log");
+ const promise_1 = require("./promise");
+-exports.MAX_FILE_REQUESTS = 8;
++exports.MAX_FILE_REQUESTS = 32;
+ class CopyFileTransformer {
+     constructor(afterCopyTransformer) {
+         this.afterCopyTransformer = afterCopyTransformer;

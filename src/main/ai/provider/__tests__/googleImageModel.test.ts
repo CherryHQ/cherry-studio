@@ -1,31 +1,45 @@
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import type { ImageModelV3CallOptions } from '@ai-sdk/provider'
 import { describe, expect, it } from 'vitest'
+
+const SVG_BASE64 = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>').toString(
+  'base64'
+)
+const PNG_BASE64 = 'iVBORw0KGgo='
+
+function createRecordingGoogle(parts: unknown[] = [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }]) {
+  const requests: Array<{ url: string; body: any }> = []
+  const google = createGoogleGenerativeAI({
+    apiKey: 'test-key',
+    fetch: async (input, init) => {
+      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
+      return Response.json({ candidates: [{ content: { parts } }] })
+    }
+  })
+  return { google, requests }
+}
+
+function callOptions(overrides: Partial<ImageModelV3CallOptions> = {}): ImageModelV3CallOptions {
+  return {
+    prompt: 'a banana',
+    n: 1,
+    size: undefined,
+    aspectRatio: undefined,
+    seed: undefined,
+    files: undefined,
+    mask: undefined,
+    providerOptions: {},
+    ...overrides
+  }
+}
 
 describe('Google native image model routing', () => {
   it.each(['gemini-nano-banana-2.1', 'nano-banana-pro-preview'])(
     'generates images from %s through generateContent using the original API id',
     async (modelId) => {
-      const requests: Array<{ url: string; body: unknown }> = []
-      const google = createGoogleGenerativeAI({
-        apiKey: 'test-key',
-        fetch: async (input, init) => {
-          requests.push({ url: String(input), body: JSON.parse(String(init?.body)) })
-          return Response.json({
-            candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'AQID' } }] } }]
-          })
-        }
-      })
+      const { google, requests } = createRecordingGoogle()
 
-      const result = await google.image(modelId).doGenerate({
-        prompt: 'a banana',
-        n: 1,
-        size: undefined,
-        aspectRatio: undefined,
-        seed: undefined,
-        files: undefined,
-        mask: undefined,
-        providerOptions: {}
-      })
+      const result = await google.image(modelId).doGenerate(callOptions())
 
       expect(result.images).toEqual(['AQID'])
       expect(requests).toEqual([
@@ -36,6 +50,125 @@ describe('Google native image model routing', () => {
           })
         }
       ])
+    }
+  )
+})
+
+describe('Nano Banana 3 (gemini-nano-banana-3)', () => {
+  const modelId = 'gemini-nano-banana-3'
+  const baseImage = { type: 'file' as const, mediaType: 'image/png', data: 'QkFTRQ==' }
+  const maskImage = { type: 'file' as const, mediaType: 'image/png', data: 'TUFTSw==' }
+
+  it('forwards 8K imageSize and a transparent background in imageConfig', async () => {
+    const { google, requests } = createRecordingGoogle()
+
+    await google.image(modelId).doGenerate(
+      callOptions({
+        aspectRatio: '16:9',
+        providerOptions: {
+          google: { imageConfig: { aspectRatio: '16:9', imageSize: '8K', background: 'TRANSPARENT' } }
+        }
+      })
+    )
+
+    expect(requests[0].body.generationConfig.imageConfig).toEqual({
+      aspectRatio: '16:9',
+      imageSize: '8K',
+      background: 'TRANSPARENT'
+    })
+  })
+
+  it('sends UPSCALE with only the source image: no text part and no aspectRatio', async () => {
+    const { google, requests } = createRecordingGoogle()
+
+    await google.image(modelId).doGenerate(
+      callOptions({
+        prompt: 'should not be sent',
+        aspectRatio: '1:1',
+        files: [baseImage],
+        providerOptions: { google: { imageConfig: { aspectRatio: '1:1', imageSize: '4K', task: 'UPSCALE' } } }
+      })
+    )
+
+    const body = requests[0].body
+    expect(body.contents).toEqual([
+      { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' } }] }
+    ])
+    expect(body.generationConfig.imageConfig).toEqual({ imageSize: '4K', task: 'UPSCALE' })
+  })
+
+  it('requests TEXT+IMAGE for SVG_LAYERING and returns both the SVG and the PNG layer', async () => {
+    const { google, requests } = createRecordingGoogle([
+      { text: 'layered output' },
+      { inlineData: { mimeType: 'image/svg+xml', data: SVG_BASE64 } },
+      { inlineData: { mimeType: 'image/png', data: PNG_BASE64 } }
+    ])
+
+    const result = await google
+      .image(modelId)
+      .doGenerate(callOptions({ providerOptions: { google: { imageConfig: { task: 'SVG_LAYERING' } } } }))
+
+    expect(requests[0].body.generationConfig).toEqual(
+      expect.objectContaining({ responseModalities: ['TEXT', 'IMAGE'], imageConfig: { task: 'SVG_LAYERING' } })
+    )
+    expect(result.images).toEqual([SVG_BASE64, PNG_BASE64])
+  })
+
+  it('lets an explicit responseModalities override the SVG_LAYERING default', async () => {
+    const { google, requests } = createRecordingGoogle()
+
+    await google.image(modelId).doGenerate(
+      callOptions({
+        providerOptions: { google: { responseModalities: ['IMAGE'], imageConfig: { task: 'SVG_LAYERING' } } }
+      })
+    )
+
+    expect(requests[0].body.generationConfig.responseModalities).toEqual(['IMAGE'])
+  })
+
+  it('sends a hard mask as BASE_IMAGE + MASK imageMetadata parts', async () => {
+    const { google, requests } = createRecordingGoogle()
+
+    await google
+      .image(`google/${modelId}-preview`)
+      .doGenerate(callOptions({ prompt: 'replace the sky', files: [baseImage], mask: maskImage }))
+
+    expect(requests[0].body.contents).toEqual([
+      {
+        role: 'user',
+        parts: [
+          { text: 'replace the sky' },
+          {
+            inlineData: { mimeType: 'image/png', data: 'QkFTRQ==' },
+            imageMetadata: { referenceType: 'BASE_IMAGE' }
+          },
+          {
+            inlineData: { mimeType: 'image/png', data: 'TUFTSw==' },
+            imageMetadata: { referenceType: 'MASK' }
+          }
+        ]
+      }
+    ])
+  })
+
+  it('rejects a mask without a base image', async () => {
+    const { google, requests } = createRecordingGoogle()
+
+    await expect(google.image(modelId).doGenerate(callOptions({ mask: maskImage }))).rejects.toThrow(
+      'Nano Banana 3 mask-based image editing requires a base image file.'
+    )
+    expect(requests).toEqual([])
+  })
+
+  it.each(['gemini-nano-banana-2.1', 'gemini-3-pro-image-preview', 'gemini-nano-banana-30'])(
+    'keeps rejecting mask editing on non-NB3 model %s',
+    async (otherModelId) => {
+      const { google, requests } = createRecordingGoogle()
+
+      await expect(
+        google.image(otherModelId).doGenerate(callOptions({ files: [baseImage], mask: maskImage }))
+      ).rejects.toThrow('Gemini image models do not support mask-based image editing.')
+      expect(requests).toEqual([])
     }
   )
 })

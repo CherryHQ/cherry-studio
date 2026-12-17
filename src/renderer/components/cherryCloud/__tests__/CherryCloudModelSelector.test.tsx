@@ -23,12 +23,16 @@ vi.mock('@renderer/components/VirtualList', () => ({
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => (key === 'settings.subscription.go_to_subscribe' ? 'Subscribe' : key) })
 }))
-const plans = vi.hoisted(() => ({ phase: 'signed-out' as 'signed-out' | 'signed-in' }))
+const plans = vi.hoisted(() => ({
+  phase: 'signed-out' as 'signed-out' | 'signed-in',
+  activePaid: undefined as unknown,
+  data: undefined as unknown
+}))
 vi.mock('@renderer/hooks/useCherryCloudPlans', () => ({
   useCherryCloudPlans: () => ({
     session: { status: { phase: plans.phase } },
-    plansQuery: {},
-    activePaid: undefined,
+    plansQuery: { data: plans.data },
+    activePaid: plans.activePaid,
     upcomingPaid: undefined,
     isPlansReady: plans.phase === 'signed-in'
   })
@@ -37,16 +41,21 @@ const availability = vi.hoisted(() => ({
   hidesEveryModel: true,
   amdLocked: [] as { id: string; display_name: string; available_features: ('chat' | 'translate')[] }[]
 }))
+const mockIsModelHidden = () => availability.hidesEveryModel
+const mockIsModelFree = (model: { providerId: string }) => model.providerId === 'cherryai'
+const mockIsModelUnavailable = () => false
+const mockGetModelDescription = () => undefined
+const mockSignInRequiredModels: never[] = []
 vi.mock('@renderer/hooks/useCherryCloudModelAvailability', () => ({
   useCherryCloudModelAvailability: () => ({
-    isModelHidden: () => availability.hidesEveryModel,
-    isModelFree: (model: { providerId: string }) => model.providerId === 'cherryai',
-    isModelUnavailable: () => false,
-    getModelDescription: () => undefined,
+    isModelHidden: mockIsModelHidden,
+    isModelFree: mockIsModelFree,
+    isModelUnavailable: mockIsModelUnavailable,
+    getModelDescription: mockGetModelDescription,
     isAvailabilityReady: true,
     availabilityError: undefined,
     amdActivationRequiredModels: availability.amdLocked,
-    signInRequiredModels: []
+    signInRequiredModels: mockSignInRequiredModels
   })
 }))
 vi.mock('@renderer/services/cherryCloudSubscription', () => ({
@@ -57,6 +66,8 @@ const request = vi.mocked(window.api.ipcApi.request)
 beforeEach(() => {
   vi.clearAllMocks()
   plans.phase = 'signed-out'
+  plans.activePaid = undefined
+  plans.data = undefined
   mockUseQuery.mockReturnValue({
     data: [],
     isLoading: false,
@@ -186,6 +197,7 @@ describe('AMD free models', () => {
       expect(screen.getByText('Free Model').compareDocumentPosition(amdRow)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
       expect(text.slice(text.indexOf('CherryAI'), text.indexOf('AMD Qwen'))).not.toContain('gpt-4')
       // The Free filter keeps both locked rows: each is free once unlocked.
+      await userEvent.click(screen.getByTestId('model-selector-filter-toggle'))
       await userEvent.click(within(screen.getByTestId('model-selector-filter-tags')).getByText('models.type.free'))
       expect(await screen.findByText('AMD Qwen')).toBeInTheDocument()
       expect(screen.getByText('Free Model')).toBeInTheDocument()
@@ -306,5 +318,204 @@ describe('Built-in CherryAI models', () => {
     await userEvent.click(row)
     expect(onSelect).toHaveBeenCalledWith(qwen)
     expect(request).not.toHaveBeenCalledWith('cherry_cloud.login.start', undefined)
+  })
+
+  it('does not rebuild catalog filtering while a lazy-keep cloud selector is closed during unrelated host rerenders', () => {
+    plans.phase = 'signed-in'
+    availability.hidesEveryModel = false
+    const modelsData = [qwen]
+    const providersData = [
+      { id: 'cherryai', name: 'CherryAI', apiKeys: [], authType: 'api-key', settings: {}, isEnabled: true }
+    ]
+    const emptyData: never[] = []
+    const refetch = vi.fn(async () => undefined)
+    const mutate = vi.fn(async () => undefined)
+    const queryResults = {
+      '/models': { data: modelsData, isLoading: false, isRefreshing: false, refetch, mutate },
+      '/providers': { data: providersData, isLoading: false, isRefreshing: false, refetch, mutate },
+      default: { data: emptyData, isLoading: false, isRefreshing: false, refetch, mutate }
+    }
+    mockUseQuery.mockImplementation((path: string) =>
+      path === '/models'
+        ? queryResults['/models']
+        : path === '/providers'
+          ? queryResults['/providers']
+          : queryResults.default
+    )
+    const filter = vi.fn(() => true)
+    const { rerender } = render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v1</button>}
+        />
+      </SWRConfig>
+    )
+
+    expect(filter).not.toHaveBeenCalled()
+
+    // Open once to activate lazy-keep, then close it.
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          open
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v1</button>}
+        />
+      </SWRConfig>
+    )
+    const callsAfterOpen = filter.mock.calls.length
+    expect(callsAfterOpen).toBeGreaterThan(0)
+
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          open={false}
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v1</button>}
+        />
+      </SWRConfig>
+    )
+    const callsAfterClose = filter.mock.calls.length
+
+    // Unrelated parent re-renders while closed (e.g. composer keystrokes) must keep catalog references stable.
+    rerender(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <CherryCloudModelSelector
+          multiple={false}
+          open={false}
+          mountStrategy="lazy-keep"
+          filter={filter}
+          onSelect={vi.fn()}
+          trigger={<button type="button">Draft v2</button>}
+        />
+      </SWRConfig>
+    )
+
+    expect(filter.mock.calls.length).toBe(callsAfterClose)
+  })
+})
+
+describe('Subscribed plan models', () => {
+  const model = (providerId: string, modelId: string) => ({
+    id: `${providerId}::${modelId}`,
+    providerId,
+    name: modelId,
+    capabilities: [],
+    isEnabled: true,
+    isHidden: false
+  })
+  const provider = (id: string, name: string) => ({
+    id,
+    name,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    isEnabled: true
+  })
+
+  const renderSubscribed = (activePaid: unknown, models: ReturnType<typeof model>[]) => {
+    plans.phase = 'signed-in'
+    plans.activePaid = activePaid
+    availability.hidesEveryModel = false
+    const providers = [provider('cherryai-subscription', 'CherryAI'), provider('openai', 'OpenAI')]
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models' ? models : path === '/providers' ? providers : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(async () => undefined),
+      mutate: vi.fn(async () => undefined)
+    }))
+    render(
+      <CherryCloudModelSelector
+        multiple={false}
+        open
+        onSelect={vi.fn()}
+        trigger={<button type="button">Models</button>}
+      />
+    )
+  }
+  const row = (id: string) => screen.getByTestId(`model-selector-item-${id}`)
+  // The China billing entitlement the account-plans contract accepts: no model lists, only quota pools.
+  const billingPlus = (poolModelIds: string[]) => ({
+    state: 'active',
+    plan: { id: '00000000-0000-4000-8000-000000000011', display_name: 'Plus', is_free: false, model_count: 1 },
+    quota_pools: [{ display_name: 'Plus', model_ids: poolModelIds, windows: [] }]
+  })
+
+  afterEach(() => {
+    availability.hidesEveryModel = true
+  })
+
+  // The plan name replaces the locked Subscription tag, so subscribers see which models their plan covers.
+  it('labels models the active plan includes with the plan name, and only those', async () => {
+    renderSubscribed(
+      {
+        state: 'active',
+        plan: {
+          id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
+          display_name: 'Flash',
+          is_free: false,
+          models: [{ id: 'claude', display_name: 'Claude', available_features: ['chat', 'translate'] }]
+        },
+        quota_pools: []
+      },
+      [model('cherryai-subscription', 'claude'), model('cherryai-subscription', 'extra'), model('openai', 'gpt-4')]
+    )
+    expect(within(row('cherryai-subscription::claude')).getByText('Flash')).toBeInTheDocument()
+    expect(within(row('cherryai-subscription::extra')).queryByText('Flash')).not.toBeInTheDocument()
+    expect(screen.queryByText('models.type.subscription')).not.toBeInTheDocument()
+    // The rows carry the plan name, so the group header no longer repeats it.
+    expect(screen.getAllByText('Flash')).toHaveLength(1)
+    // The selector shows one provider group at a time.
+    await userEvent.click(screen.getByTestId('model-selector-group-provider-openai'))
+    expect(within(row('openai::gpt-4')).queryByText('Flash')).not.toBeInTheDocument()
+  })
+
+  // The account-plans schema accepts any string as a plan model id, unlike the model catalog.
+  it('still lists and labels the valid models when the active plan names an id no model can have', () => {
+    renderSubscribed(
+      {
+        state: 'active',
+        plan: {
+          id: 'b6a3c1f0-6a0e-4c43-9d5e-2f7f3c1d2a10',
+          display_name: 'Flash',
+          is_free: false,
+          models: [
+            { id: 'model#preview', display_name: 'Preview', available_features: ['chat', 'translate'] },
+            { id: 'claude', display_name: 'Claude', available_features: ['chat', 'translate'] }
+          ]
+        },
+        quota_pools: []
+      },
+      [model('cherryai-subscription', 'claude')]
+    )
+    expect(within(row('cherryai-subscription::claude')).getByText('Flash')).toBeInTheDocument()
+  })
+
+  it('labels the models of an entitlement that lists them only in its quota pools', () => {
+    plans.data = { measured_at: '2026-11-09T00:00:00Z', entitlements: [], available_plans: [] }
+    renderSubscribed(billingPlus(['cn-model']), [
+      model('cherryai-subscription', 'cn-model'),
+      model('cherryai-subscription', 'extra')
+    ])
+    expect(within(row('cherryai-subscription::cn-model')).getByText('Plus')).toBeInTheDocument()
+    expect(screen.getAllByText('Plus')).toHaveLength(1)
+  })
+
+  // With no way to tell which rows the plan covers, the header is the only place left to name it.
+  it('keeps the plan name in the group header when the plan models are unknown', () => {
+    renderSubscribed(billingPlus([]), [model('cherryai-subscription', 'cn-model')])
+    expect(within(row('cherryai-subscription::cn-model')).queryByText('Plus')).not.toBeInTheDocument()
+    expect(screen.getByText('Plus')).toBeInTheDocument()
   })
 })

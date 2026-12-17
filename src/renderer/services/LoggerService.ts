@@ -1,4 +1,4 @@
-/* oxlint-disable repository/no-restricted-syntax */
+/* oxlint-disable syntax/no-restricted-syntax */
 import { IpcChannel } from '@shared/IpcChannel'
 import type { ErrorObservation } from '@shared/types/errorReporting'
 import type { LogContextData, LogLevel, LogSourceWithContext } from '@shared/types/logger'

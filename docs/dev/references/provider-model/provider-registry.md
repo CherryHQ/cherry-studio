@@ -133,6 +133,20 @@ Custom rows store their complete config. This lets catalog changes reach
 existing rows without a data migration. Explicit empty strings and arrays
 remain valid overrides.
 
+The model editor displays effective input support: a recognition capability or
+its corresponding input modality enables Vision, Audio or Video, matching the
+runtime predicates. Unrelated Reasoning or chat-protocol edits do not submit
+input modalities or clear untouched recognition capabilities. Intentional
+modality or purpose edits do submit the updated input support, including
+repeated ON/save/OFF changes in the same drawer.
+
+The existing storage-only `inputModalitiesExplicit` column and non-empty stored
+lists protect saved custom input support during registry enrichment. Custom
+rows with a legacy recognition capability and no stored modality list also
+retain that choice instead of acquiring registry input modalities. This PR
+adds that legacy-recognition enrichment guard; it does not expose a runtime
+provenance field or redesign database/catalog ownership.
+
 ### User Override Protection
 
 When a user changes a registry-enrichable field (for example `name`), the value
@@ -185,6 +199,10 @@ Cached, indexed access to registry JSON with idle auto-expiry.
 | `overridesByProvider` | `providerId` | All overrides for a provider |
 
 ### Query API
+
+An exact provider API ID selects its own offer. A canonical model ID prefers
+the matching base offer when both it and a tagged offer share a model. The base
+offer can have a namespace and use a different version separator in its API ID.
 
 ```typescript
 loader.findModel(modelId)                    // O(1): exact → normalized fallback
@@ -241,6 +259,7 @@ Implemented in `normalizeModelId()` (`packages/provider-registry/src/utils/norma
 | `presetModelId` | Links to models.json entry (null = custom model) |
 | `name` / `capabilities` / `supportsStreaming` | Required for custom rows; nullable preset deltas |
 | `inputModalities` / `outputModalities` | Complete custom config or nullable preset deltas |
+| `inputModalitiesExplicit` | Provenance flag for explicit input-modality values |
 | `contextWindow` / `maxOutputTokens` | Complete custom config or nullable preset deltas |
 | `reasoning` | Custom-model intrinsic controls/token limits and user `defaultEffort` overrides; preset controls resolve from the registry |
 | `pricing` | Complete custom config or nullable preset delta |
@@ -252,6 +271,16 @@ Runtime models expose `hasCustomPricing` from whether the stored `pricing` colum
 is non-null. This is read-only provenance, not a persisted field or a comparison
 against current catalog prices. Automatic provider billing defaults use it to
 preserve user-owned model prices.
+
+When an offer sets both input and output prices to zero or changes the token
+currency, the desktop uses that offer's prices without inheriting cache rates
+or tiers from the base model. The effective input limit cannot exceed the
+offer's context window.
+
+CherryIN catalog prices apply to the exact API model ID. Its published price
+replaces the base model price. The catalog leaves flat rates blank for routes
+with time, modality, or cache-duration rules. The desktop can estimate eligible
+routes when it has the required [billing details](../ai/ai-usage-records.md).
 
 ## Provider Configuration Merge
 

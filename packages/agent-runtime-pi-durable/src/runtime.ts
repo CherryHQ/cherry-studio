@@ -106,7 +106,12 @@ export interface PiDurableRuntimeOptions {
 export interface PiDurableRuntimeBehavior {
   readonly recovery?: DurableRecoveryWork
   readonly host: HostPorts
-  configureChild(child: { thread: Thread; parent: Thread; modelKey: string }): AgentChange | Promise<AgentChange>
+  configureChild(child: {
+    thread: Thread
+    parent: Thread
+    modelKey: string
+    fork: boolean
+  }): AgentChange | Promise<AgentChange>
   readonly owns?: (thread: ThreadId) => boolean
   configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
 }
@@ -271,7 +276,8 @@ export async function createPiDurableRuntime(
           await config.configureChild({
             thread: refFor(Number(child)),
             parent: refFor(Number(parent)),
-            modelKey: origin.modelKey
+            modelKey: origin.modelKey,
+            fork: origin.fork
           })
         ),
       configureRoot: config.configureRoot && (async (thread) => withBehavior(await config.configureRoot!(thread))),

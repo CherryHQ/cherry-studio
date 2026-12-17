@@ -265,7 +265,8 @@ export function MarkdownCore({
           normalizeHtmlIndentation
           remarkRehypeOptions={remarkRehypeOptions}
           animated={animated || undefined}
-          isAnimating={!!animated && mode === 'streaming'}>
+          // Streamdown also uses this flag to mark the last fence incomplete, independently of animated spans.
+          isAnimating={mode === 'streaming' && !!parseIncompleteMarkdown}>
           {children}
         </Streamdown>
       </div>

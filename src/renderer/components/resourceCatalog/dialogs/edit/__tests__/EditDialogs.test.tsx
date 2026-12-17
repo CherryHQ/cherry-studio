@@ -14,7 +14,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type * as UseModelModule from '@renderer/hooks/useModel'
-import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { AgentDetail } from '@renderer/types/resourceCatalog'
 import { checkEntityImageSize, prepareEntityImageBytes } from '@renderer/utils/image'
@@ -352,6 +351,8 @@ vi.mock('react-i18next', async (importOriginal) => {
           // definitions' own fallbacks, so copy changes need no edit here.
           'common.avatar': 'Avatar',
           'common.back': 'Back',
+          'library.config.dialogs.create.avatar_cherry_ip': 'Avatar',
+          'library.config.dialogs.create.avatar_emoji_tab': 'Emoji',
           'library.config.dialogs.create.avatar_upload': 'Image Upload',
           'library.config.dialogs.create.avatar_remove_image': 'Remove image',
           'common.add': 'Add',
@@ -383,10 +384,6 @@ vi.mock('react-i18next', async (importOriginal) => {
           'library.config.agent.field.description.hint': 'Short agent summary.',
           'library.config.agent.field.description.label': 'Description',
           'library.config.agent.field.description.placeholder': 'Describe this agent',
-          'agent.tasks.timeout.label': 'Maximum Execution Time',
-          'agent.tasks.intervalUnit': 'minutes',
-          'library.config.agent.field.heartbeat_enabled.label': 'Heartbeat',
-          'library.config.agent.field.heartbeat_interval.label': 'Heartbeat interval',
           'library.config.agent.field.language.label': 'Reply language',
           'library.config.agent.field.language.inherit': 'Follow global',
           'library.config.agent.field.language.mode.off': 'No constraint',
@@ -600,9 +597,7 @@ const AGENT: AgentDetail = {
   smallModel: undefined,
   mcps: [],
   configuration: {
-    avatar: '🤖',
-    heartbeat_enabled: true,
-    heartbeat_interval: 30
+    avatar: '🤖'
   },
   orderKey: 'a0',
   modelName: 'Old Model',
@@ -640,7 +635,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   promptProcessorMock.mockReset().mockImplementation(({ prompt }: { prompt: string }) => prompt)
-  // The settings page reads the heartbeat document on open; IPC always answers with a promise.
+  // IPC always answers with a promise.
   ipcRequestMock
     .mockReset()
     .mockImplementation(async (route: string) =>
@@ -1154,7 +1149,7 @@ describe('edit dialogs', () => {
     const resource = { ...ASSISTANT, avatarSrc: 'file:///saved.webp' }
     const { rerender } = render(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
-    await user.click(screen.getByRole('button', { name: 'Remove image' }))
+    await user.click(screen.getAllByRole('button', { name: 'Remove image' })[0])
     expect(ipcRequestMock).toHaveBeenCalledWith('assistant.set_avatar', {
       assistantId: ASSISTANT.id,
       avatar: { kind: 'default' }
@@ -1163,7 +1158,7 @@ describe('edit dialogs', () => {
     rerender(<AssistantEditDialog open resource={resource} onOpenChange={vi.fn()} />)
     await user.click(screen.getByRole('button', { name: 'Pick avatar' }))
     await act(async () => pendingAvatar.resolve(undefined))
-    expect(screen.getByRole('button', { name: 'Remove image' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Remove image' })[0]).toBeVisible()
     expect(updateAssistantMock).not.toHaveBeenCalled()
   })
 
@@ -1400,82 +1395,6 @@ describe('edit dialogs', () => {
     expect(updateAgentMock).toHaveBeenCalledWith({
       body: { configuration: { claude_code_native_prompt_enabled: false } }
     })
-  })
-
-  // The heartbeat tasks opened as a second, wider modal stacked on this dialog.
-  it('edits the heartbeat tasks on a sub-page, and Back with an unsaved draft asks before leaving', async () => {
-    const user = userEvent.setup()
-    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
-
-    await user.click(screen.getByRole('button', { name: 'agent.heartbeat.edit' }))
-    const editor = await screen.findByRole('textbox', { name: 'agent.heartbeat.tasks' })
-    expect(screen.getAllByRole('dialog')).toHaveLength(1)
-    await waitFor(() => expect(editor).toBeEnabled())
-    await user.type(editor, 'Check the inbox')
-
-    vi.mocked(popup.confirm).mockResolvedValueOnce(false)
-    await back(user)
-    expect(editor).toHaveValue('Check the inbox')
-
-    await back(user)
-    expect(await screen.findByRole('button', { name: 'agent.heartbeat.edit' })).toBeVisible()
-    expect(ipcRequestMock).not.toHaveBeenCalledWith('ai.agent.heartbeat.write', expect.anything())
-  })
-
-  it('persists a heartbeat timeout edit independently of the interval', async () => {
-    vi.useFakeTimers()
-    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="advanced" />)
-    const field = screen.getByLabelText('Maximum Execution Time')
-    expect(field).toHaveValue('2')
-
-    fireEvent.focus(field)
-    fireEvent.change(field, { target: { value: '10' } })
-    fireEvent.blur(field)
-
-    await advanceAutosave()
-    expect(updateAgentMock).toHaveBeenCalledWith({
-      body: { configuration: { heartbeat_timeout_minutes: 10 } }
-    })
-  })
-
-  // The heartbeat is turned off by its switch, so an emptied interval is a retype,
-  // not a value — a persisted 0 would be a heartbeat interval of zero minutes.
-  it('does not persist a zero heartbeat interval when the field is cleared', async () => {
-    const user = userEvent.setup()
-    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} initialTab="advanced" />)
-
-    const field = screen.getByLabelText('Heartbeat interval')
-    await user.clear(field)
-    await user.tab()
-
-    expect(field).toHaveValue('30')
-    expect(updateAgentMock).not.toHaveBeenCalled()
-  })
-
-  it('reveals the heartbeat interval and timeout only once the switch is on, and saves them clamped', async () => {
-    const user = userEvent.setup()
-    const agent = { ...AGENT, configuration: { avatar: '🤖', heartbeat_enabled: false } }
-    render(<AgentEditDialog open resource={agent} onOpenChange={vi.fn()} initialTab="advanced" />)
-    expect(screen.queryByLabelText('Heartbeat interval')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('switch', { name: 'Heartbeat' }))
-    const interval = screen.getByLabelText('Heartbeat interval')
-    await user.clear(interval)
-    await user.type(interval, '5000')
-    const timeout = screen.getByLabelText('Maximum Execution Time')
-    await user.clear(timeout)
-    await user.type(timeout, '0')
-    await user.tab()
-
-    expect(interval).toHaveValue('1440')
-    expect(timeout).toHaveValue('1')
-    await waitFor(() =>
-      expect(updateAgentMock).toHaveBeenLastCalledWith({
-        body: {
-          configuration: { heartbeat_enabled: true, heartbeat_interval: 1440, heartbeat_timeout_minutes: 1 }
-        }
-      })
-    )
   })
 
   it.each([
@@ -2181,7 +2100,7 @@ describe('edit dialogs', () => {
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
     }
     expect(screen.queryByText('Cannot be changed after creation')).not.toBeInTheDocument()
-    for (const section of ['Capabilities', 'Run', 'Heartbeat', 'Advanced']) {
+    for (const section of ['Capabilities', 'Run', 'Advanced']) {
       expect(screen.getByRole('region', { name: section })).toBeInTheDocument()
     }
   })
@@ -2644,8 +2563,10 @@ describe('edit dialogs', () => {
     expect(avatarControls).toHaveLength(1)
     await user.click(avatarControls[0])
 
-    expect(screen.getByRole('button', { name: 'Graduation cap' })).toBeVisible()
+    expect(screen.getByRole('tab', { name: 'Avatar' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Image Upload' })).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Emoji' }))
+    expect(screen.getByRole('button', { name: 'Graduation cap' })).toBeVisible()
   })
 
   it('keeps popover content inside the dialog container', async () => {
@@ -2654,7 +2575,7 @@ describe('edit dialogs', () => {
     const dialog = screen.getByRole('dialog')
     fireEvent.click(screen.getByLabelText('Pick avatar'))
 
-    expect(dialog).toContainElement(screen.getByRole('button', { name: 'Graduation cap' }))
+    expect(dialog).toContainElement(screen.getByRole('tab', { name: 'Avatar' }))
   })
 
   it('keeps edited agent values while moving between pages before save', async () => {

@@ -54,4 +54,4 @@ Before writing a `staged` journal:
 3. **`chain` MUST come from `readAppliedChain(work)`** — never from the app's bundled migration list: drizzle's `migrate()` silently no-ops on an ahead-of-code DB, so the bundled list can be a strict subset of what the DB actually applied.
 4. **Add targets (`blob-add` / `dir-add` / `note-add` livePath) must not pre-exist**: the gate preflights this at admission and expires the restore on any conflict; a conflicted target is never clobbered by apply nor deleted by rollback.
 
-Both restore stages compare the recorded chain with the bundled migrations in order. An app bundling the optimized 0042 also accepts the original 0042 hash at that timestamp. Every other entry requires an exact match.
+Both restore stages compare the recorded chain with the bundled migrations in order. At the 0042 timestamp, the app also accepts known SQL revisions earlier than its bundled revision. Every other entry requires an exact match.

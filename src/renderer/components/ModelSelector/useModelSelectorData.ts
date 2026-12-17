@@ -7,7 +7,7 @@ import { usePins } from '@renderer/hooks/usePins'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { getSearchMatchScore } from '@renderer/utils/model'
 import { isProviderSettingsListVisibleProvider } from '@renderer/utils/providerSettings'
-import { isUniqueModelId, type Model, parseUniqueModelId } from '@shared/data/types/model'
+import { isUniqueModelId, type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { isExternalCliProvider } from '@shared/utils/provider'
 
@@ -24,6 +24,14 @@ import type {
 import { getProviderDisplayName } from './utils'
 
 const EMPTY_TAGS: ModelSelectorTag[] = []
+const EMPTY_MODEL_IDS: UniqueModelId[] = []
+const EMPTY_PROVIDER_IDS: string[] = []
+const EMPTY_MODELS_BY_PROVIDER = new Map<string, Model[]>()
+const EMPTY_CATALOG_LISTS = {
+  listItems: [] as FlatListItem[],
+  modelItems: [] as ModelSelectorModelItem[],
+  navigableItems: [] as ModelSelectorNavigableItem[]
+}
 function getModelSearchScore(keywords: string, model: Model, provider: Provider, providerDisplayName: string) {
   return getSearchMatchScore(keywords, [
     { value: model.name, weight: 0, allowAbbreviation: true },
@@ -69,14 +77,14 @@ function sortProvidersByPriority(providers: Provider[], prioritizedProviderIds: 
 export function useModelSelectorData({
   enabled = true,
   includeAgentOnlyModels = false,
-  selectedModelIds = [],
+  selectedModelIds = EMPTY_MODEL_IDS,
   maxSelectedCount,
   searchText,
   filter,
   visibilityFilter,
   showTagFilter = true,
   showPinnedModels = true,
-  prioritizedProviderIds = [],
+  prioritizedProviderIds = EMPTY_PROVIDER_IDS,
   composition,
   actionVisibilityFilter
 }: UseModelSelectorDataOptions): UseModelSelectorDataResult {
@@ -137,6 +145,9 @@ export function useModelSelectorData({
   // 交叉过滤：Provider.isEnabled 与 Model.isEnabled 互不联动，禁用 provider 下可能仍有启用 model。
   // 这里必须剔除孤儿 model，保证每条 model 都能找到对应分组。
   const modelsByProvider = useMemo(() => {
+    if (!enabled) {
+      return EMPTY_MODELS_BY_PROVIDER
+    }
     const providerById = new Map(sortedProviders.map((provider) => [provider.id, provider]))
     const grouped = new Map<string, Model[]>()
 
@@ -159,9 +170,12 @@ export function useModelSelectorData({
     }
 
     return grouped
-  }, [agentOnlyProviderIds, baseModelFilter, includeAgentOnlyModels, models, sortedProviders])
+  }, [agentOnlyProviderIds, baseModelFilter, enabled, includeAgentOnlyModels, models, sortedProviders])
 
   const availableTags = useMemo(() => {
+    if (!enabled) {
+      return EMPTY_TAGS
+    }
     const providerIds = new Set(sortedProviders.map((provider) => provider.id))
     const providerByIdHasAction = (action: ModelSelectorActionItem) =>
       providerIds.has(action.providerId) ||
@@ -185,7 +199,7 @@ export function useModelSelectorData({
             providerByIdHasAction(action) && (actionVisibilityFilter?.(action) ?? true) && action.tags.includes(tag)
         )
     )
-  }, [actionVisibilityFilter, composition, getModelTags, modelsByProvider, sortedProviders, visibilityFilter])
+  }, [actionVisibilityFilter, composition, enabled, getModelTags, modelsByProvider, sortedProviders, visibilityFilter])
 
   const selectableModelsById = useMemo(() => {
     const entries = [...modelsByProvider.values()].flat().map((model) => [model.id, model] as const)
@@ -256,6 +270,9 @@ export function useModelSelectorData({
   )
 
   const { listItems, modelItems, navigableItems } = useMemo(() => {
+    if (!enabled) {
+      return EMPTY_CATALOG_LISTS
+    }
     const items: FlatListItem[] = []
     const pinnedIdSet = new Set(pinnedIds)
     const providerById = new Map(sortedProviders.map((provider) => [provider.id, provider]))
@@ -317,24 +334,21 @@ export function useModelSelectorData({
       displayGroupsById.get(groupId)?.actions.push(action)
     }
     const displayGroups = [...displayGroupsById.values()]
-    // Names duplicated anywhere in the visible list need disambiguation,
-    // not just within one display group: the same model is often offered by
-    // several providers (e.g. `gemini-2.5-flash-image` via Gemini and via an
-    // aggregator), which otherwise produces visually identical rows.
-    // Per-group duplicates are a subset of this set, so one global set covers
-    // both the merged-group and the default one-group-per-provider cases.
-    const duplicateModelNames = getDuplicateModelNames([...tagFilteredModelsByProvider.values()].flat())
 
     if (searchText.length === 0 && showPinnedModels && pinnedIdSet.size > 0) {
-      const pinnedItems = pinnedIds.flatMap((modelId) => {
+      const pinnedModels = pinnedIds.flatMap((modelId) => {
         const model = selectableModelsById.get(modelId)
         const provider = model ? providerById.get(model.providerId) : undefined
         if (!model || !provider || !finalModelFilter(model)) {
           return []
         }
 
-        return [createModelItem(model, provider, 'pinned', true, duplicateModelNames.has(model.name))]
+        return [{ model, provider }]
       })
+      const pinnedDuplicateNames = getDuplicateModelNames(pinnedModels.map(({ model }) => model))
+      const pinnedItems = pinnedModels.map(({ model, provider }) =>
+        createModelItem(model, provider, 'pinned', true, pinnedDuplicateNames.has(model.name))
+      )
 
       if (pinnedItems.length > 0) {
         items.push({
@@ -350,13 +364,14 @@ export function useModelSelectorData({
       const visibleModels = group.models.filter(
         ({ model }) => !showPinnedModels || searchText.length > 0 || !pinnedIdSet.has(model.id)
       )
+      const groupDuplicateNames = getDuplicateModelNames(visibleModels.map(({ model }) => model))
       const modelRows = visibleModels.map(({ model, provider }) =>
         createModelItem(
           model,
           provider,
           'provider',
           showPinnedModels && pinnedIdSet.has(model.id),
-          duplicateModelNames.has(model.name)
+          groupDuplicateNames.has(model.name)
         )
       )
       const rows: ModelSelectorNavigableItem[] = [...modelRows, ...group.actions]
@@ -393,6 +408,7 @@ export function useModelSelectorData({
     createModelItem,
     composition,
     actionVisibilityFilter,
+    enabled,
     selectedTags,
     getDisplayGroupId,
     getModelPresentation,

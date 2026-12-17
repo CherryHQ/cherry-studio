@@ -24,6 +24,7 @@ import { providerRegistryService } from '@main/data/services/ProviderRegistrySer
 import { providerService } from '@main/data/services/ProviderService'
 import { copilotService } from '@main/services/CopilotService'
 import { mergeHeaders } from '@main/utils/http'
+import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import type { EndpointType, ListedModels, Model } from '@shared/data/types/model'
 import {
   createUniqueModelId,
@@ -39,6 +40,7 @@ import {
   isAIGatewayProvider,
   isGeminiProvider,
   isOllamaProvider,
+  isSupportedOpenRouterChatModel,
   isVertexProvider,
   matchesPreset
 } from '@shared/utils/provider'
@@ -52,6 +54,8 @@ import {
   getProviderAppHeaders,
   headersWithoutCredentials
 } from '../utils/provider'
+import { refreshCodexClientVersion } from './codexClientVersion'
+import { buildCodexFetch } from './config'
 import { COPILOT_DEFAULT_HEADERS } from './constants'
 import { listWorkflows } from './custom/comfyui/comfyuiWorkflowDiscovery'
 import { partitionListableWorkflows } from './custom/comfyui/comfyuiWorkflows'
@@ -65,6 +69,7 @@ import {
 import {
   AIHubMixModelsResponseSchema,
   AnthropicModelsResponseSchema,
+  CodexModelsResponseSchema,
   CommandCodeModelsResponseSchema,
   CopilotModelsResponseSchema,
   GeminiModelsResponseSchema,
@@ -81,6 +86,7 @@ import {
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
+import { resolveLmStudioServerRoot } from './lmstudio'
 import { isVertexMaasModelId } from './vertex'
 
 const logger = loggerService.withContext('ModelListService')
@@ -166,12 +172,14 @@ async function getFromApi<T>({
   url,
   headers,
   responseSchema,
-  abortSignal
+  abortSignal,
+  fetch = modelListFetch
 }: {
   url: string
   headers?: Record<string, string>
   responseSchema: z.ZodType<T>
   abortSignal?: AbortSignal
+  fetch?: FetchFunction
 }): Promise<T> {
   const { value } = await aiSdkGetFromApi({
     url,
@@ -182,7 +190,7 @@ async function getFromApi<T>({
       errorToMessage: (error: ApiError) => error.error?.message || error.message || 'Unknown error'
     }),
     abortSignal,
-    fetch: modelListFetch
+    fetch
   })
 
   return value
@@ -490,7 +498,7 @@ const copilotFetcher: ModelFetcher = {
     // getToken exchanges the stored GitHub OAuth token for a Copilot session token.
     // It must NOT carry the provider's `Authorization: Bearer <apiKey>` (added by
     // defaultHeaders) — GitHub's token endpoint rejects the conflicting header with 401.
-    const { token } = await copilotService.getToken(null as any, copilotHeaders)
+    const { token } = await copilotService.getToken(copilotHeaders)
     const response = await getFromApi({
       url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS))}/models`,
       headers: mergeHeaders(copilotHeaders, { Authorization: `Bearer ${token}` }),
@@ -508,6 +516,32 @@ const copilotFetcher: ModelFetcher = {
     })
 
     return listing(dedup(filtered, (m) => m.id).map((m) => toModel(m.id, provider, { ownedBy: m.owned_by })))
+  }
+}
+
+const codexFetcher: ModelFetcher = {
+  match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID,
+  fetch: async (provider, signal) => {
+    const clientVersion = await refreshCodexClientVersion()
+    const codexFetch = buildCodexFetch()
+    const response = await getFromApi({
+      url: `${withoutTrailingSlash(getBaseUrl(provider, ENDPOINT_TYPE.OPENAI_RESPONSES))}/models?client_version=${clientVersion}`,
+      headers: mergeHeaders(getProviderAppHeaders(provider), getExtraHeaders(provider)),
+      responseSchema: CodexModelsResponseSchema,
+      abortSignal: signal,
+      fetch: (input, init) => codexFetch(input, { ...init, cache: 'no-store' })
+    })
+    return listing(
+      dedup(response.models, (m) => m.slug).flatMap((m) => {
+        const inCatalog = providerRegistryService.resolveModel(provider, m.slug).registryOverride !== null
+        // Hidden models still accept requests: keep the ones the catalog offers, drop internal ones.
+        if (m.visibility !== 'list' && !inCatalog) return []
+        return toModel(m.slug, provider, {
+          ...(!inCatalog && m.display_name ? { name: m.display_name } : {}),
+          ...(m.context_window ? { contextWindow: m.context_window } : {})
+        })
+      })
+    )
   }
 }
 
@@ -764,7 +798,7 @@ const openRouterFetcher: ModelFetcher = {
       ...embedModelsResponse.data,
       ...imageModelsResponse.data,
       ...rerankModelsResponse.data
-    ]
+    ].filter((m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m))
     return listing(
       dedup(all, (m) => m.id).map((m) => {
         const imageModel = imageModelsById.get(m.id)
@@ -998,6 +1032,28 @@ const openAIFetcher: ModelFetcher = {
   }
 }
 
+function readDeclaredOutputModalities(model: OpenAIModelResponseItem): string[] | undefined {
+  function normalize(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) return undefined
+    const modalities = value
+      .filter((item): item is string => typeof item === 'string')
+      .map((item) => item.trim().toLowerCase())
+      .filter(Boolean)
+    return modalities.length ? modalities : undefined
+  }
+
+  const { architecture } = model
+  if (architecture && typeof architecture === 'object' && 'output_modalities' in architecture) {
+    return normalize(architecture.output_modalities) ?? normalize(model.output)
+  }
+  return normalize(model.output)
+}
+
+function isDecisionOnlyOpenAIModel(model: OpenAIModelResponseItem): boolean {
+  const modalities = readDeclaredOutputModalities(model)
+  return modalities?.every((m) => m === 'decision' || m === 'decisions') ?? false
+}
+
 async function listOpenAICompatibleModels(
   provider: Provider,
   baseUrl: string,
@@ -1010,8 +1066,12 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
+  const models = dedup(response.data, (m) => m.id)
+  const chatModels = models.filter(
+    (m) => isSupportedOpenRouterChatModel(provider, m.id) && !isDecisionOnlyOpenAIModel(m)
+  )
   return listing(
-    dedup(response.data, (m) => m.id).map((m) =>
+    chatModels.map((m) =>
       toModel(m.id, provider, {
         name: m.name || m.id,
         ownedBy: m.owned_by
@@ -1225,7 +1285,7 @@ const lmStudioFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.lmstudio),
   fetch: async (provider, signal) => {
     // Both native and OpenAI-compatible endpoints must resolve from the server root.
-    const root = withoutTrailingApiVersion(formatApiHost(getBaseUrl(provider), false).replace(/\/api\/v[01]$/, ''))
+    const root = resolveLmStudioServerRoot(getBaseUrl(provider))
     let response: z.infer<typeof LMStudioModelsResponseSchema>
     try {
       response = await getFromApi({
@@ -1307,6 +1367,7 @@ const fetchers: ModelFetcher[] = [
   geminiFetcher,
   vertexFetcher,
   copilotFetcher,
+  codexFetcher,
   ovmsFetcher,
   comfyuiFetcher,
   togetherFetcher,

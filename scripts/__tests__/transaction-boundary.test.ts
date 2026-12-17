@@ -4,7 +4,7 @@ import { lintFixture } from '../lint/__tests__/lint-fixture'
 
 function diagnostics(code: string, file = 'ModelService.ts') {
   return lintFixture(code, `src/main/data/services/${file}`).filter(
-    ({ ruleId }) => ruleId === 'repository/tx-boundary-no-ambient-db-in-tx'
+    ({ ruleId }) => ruleId === 'tx-boundary/no-ambient-db-in-tx'
   )
 }
 

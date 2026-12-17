@@ -49,7 +49,7 @@ import { FEEDBACK_GITHUB_URL, FeedbackDialog, getFeedbackAgentRoute } from '../F
 
 function ControlledFeedbackDialog() {
   const [open, setOpen] = useState(true)
-  return <FeedbackDialog open={open} onOpenChange={setOpen} />
+  return <FeedbackDialog open={open} onOpenChange={setOpen} settingsLayout />
 }
 
 beforeAll(() => {
@@ -105,7 +105,7 @@ describe('FeedbackDialog', () => {
 
     await userEvent.setup().click(screen.getByRole('button', { name: /Report a problem/i }))
 
-    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report' }))
+    await waitFor(() => expect(mocks.showDoctor).toHaveBeenCalledWith({ initialPanel: 'report', settingsLayout: true }))
     expect(mocks.ipcRequest).not.toHaveBeenCalled()
   })
 

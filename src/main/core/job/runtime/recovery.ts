@@ -92,6 +92,7 @@ export function runStartupRecovery(
   const stats: RecoveryStats = { cancelled: 0, pendingReset: 0, delayedKept: 0, singletonKept: 0 }
 
   for (const [type, handler] of handlers) {
+    if (handler.recovery === 'external') continue
     const rows = jobService.getActiveByType(type)
     // Above the cancelRequested override and every strategy, so none of them
     // ever touches a job of this process (#16291).

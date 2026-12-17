@@ -13,6 +13,10 @@
     "./commands": {
       "types": "./dist/commandMetadata.d.mts",
       "default": "./dist/commandMetadata.mjs"
+    },
+    "./tools": {
+      "types": "./dist/tools.d.mts",
+      "default": "./dist/tools.mjs"
     }
   },
   "scripts": {

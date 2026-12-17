@@ -6,6 +6,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import {
   getLocalAgentModelSelection,
@@ -25,6 +26,7 @@ import {
 export type LocalLaunchTarget = {
   providerId: string
   model: LocalAgentModelSelection
+  sessionModelOverride?: boolean
   env: LocalAgentConfiguration['env']
   account?: LocalAgentAccount
   encryptedEnv: string | null
@@ -55,21 +57,28 @@ export function resolveLocalContext(sessionId: string, head?: string) {
   return undefined
 }
 
-export function resolveLocalLaunch(sessionId: string, agentId: string, head?: string) {
+export function resolveLocalLaunch(
+  sessionId: string,
+  agentId: string,
+  head?: string,
+  options?: { headless?: boolean }
+) {
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
   const providerId = binding.providerId
   const provider = agentProviderService.getProviderConfiguration(providerId)
   if (!provider) return
-  const model = getLocalAgentModelSelection(binding)
+  const db = application.get('DbService').getDb()
+  const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
+  const model = sessionModel ?? getLocalAgentModelSelection(binding)
   const identity = {
     providerId,
     model,
+    sessionModelOverride: Boolean(sessionModel),
     env: provider.env,
     account: provider.account,
     encryptedEnv: provider.encryptedEnv
   }
-  const db = application.get('DbService').getDb()
   const anchor = sessionId ? (head ?? getAgentSessionHead(db, sessionId)) : undefined
   const transition = anchor
     ? planSessionTransitionTx(
@@ -115,7 +124,8 @@ export function resolveLocalSessionBinding(sessionId: string, agentId: string, h
 export function localBindingMatches(
   target: LocalLaunchTarget,
   binding: ReturnType<typeof agentProviderService.getBinding>,
-  browserControl: LocalAgentConfiguration['browserControl']
+  browserControl: LocalAgentConfiguration['browserControl'],
+  sessionModel?: LocalAgentModelSelection
 ): boolean {
   if (!binding?.enabled || binding.browserControl !== browserControl || target.providerId !== binding.providerId) {
     return false
@@ -127,7 +137,8 @@ export function localBindingMatches(
   ) {
     return false
   }
-  return isDeepStrictEqual(target.model, getLocalAgentModelSelection(binding))
+  if (Boolean(target.sessionModelOverride) !== Boolean(sessionModel)) return false
+  return isDeepStrictEqual(target.model, sessionModel ?? getLocalAgentModelSelection(binding))
 }
 
 export function localContext(
@@ -138,12 +149,14 @@ export function localContext(
   browserControl: LocalAgentConfiguration['browserControl'],
   nativeId?: string,
   provisional?: { id: string; nativeConfirmed: boolean },
-  db?: DbOrTx
+  db?: DbOrTx,
+  headless = false
 ) {
   let detached: ReturnType<typeof contexts.detachBranchTx> | undefined
   const reserve = (tx: DbOrTx) => {
     const binding = agentProviderService.getBindingTx(tx, agentId)
-    if (!localBindingMatches(target, binding, browserControl)) return
+    const sessionModel = !headless ? agentSessionService.getLocalModelTx(tx, sessionId) : undefined
+    if (!localBindingMatches(target, binding, browserControl, sessionModel)) return
     const replaces = target.kind === 'new' ? target.replaces : undefined
     let handoffCutoff: string | null = null
     if (replaces) {

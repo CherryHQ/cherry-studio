@@ -7,10 +7,12 @@ import { toast } from '@renderer/services/toast'
 import type { AdvertisedRemoteEndpoint } from '@shared/data/preference/preferenceTypes'
 
 export function RemoteEndpointSettings({
+  className,
   endpoint,
   onSave,
   onClose
 }: {
+  className?: string
   endpoint: AdvertisedRemoteEndpoint | null
   onClose: () => void
   onSave: (endpoint: AdvertisedRemoteEndpoint | null) => Promise<void>
@@ -42,6 +44,7 @@ export function RemoteEndpointSettings({
 
   return (
     <form
+      className={className}
       onSubmit={(event) => {
         event.preventDefault()
         void save(value)
@@ -50,7 +53,7 @@ export function RemoteEndpointSettings({
         if (event.key === 'Escape' && !isSaving) onClose()
       }}>
       <Field data-invalid={isInvalid} className="gap-1.5">
-        <InputGroup>
+        <InputGroup className="h-8">
           <InputGroupInput
             aria-label={t('deviceConnections.pairing.address')}
             value={value}

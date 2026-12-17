@@ -47,3 +47,31 @@ describe('PaintingStrip', () => {
     expect(onDeletePainting).toHaveBeenCalledWith(painting)
   })
 })
+
+describe('PaintingStrip layered SVG thumbnails', () => {
+  it('thumbnails the raster preview of an SVG + PNG output', () => {
+    const file = (id: string, ext: string) => ({
+      id,
+      name: `${id}${ext}`,
+      origin_name: `${id}${ext}`,
+      path: `/tmp/${id}${ext}`,
+      size: 1,
+      ext,
+      type: 'image' as const,
+      created_at: '2026-01-01T00:00:00.000Z',
+      count: 1
+    })
+    const { container } = render(
+      <PaintingStrip
+        items={[{ ...painting, files: [file('layers', '.svg'), file('preview', '.png')] }]}
+        hasMore={false}
+        loadMore={vi.fn()}
+        onDeletePainting={vi.fn()}
+        onSelectPainting={vi.fn()}
+        onAddPainting={vi.fn()}
+      />
+    )
+
+    expect(container.querySelector('img')).toHaveAttribute('src', 'file:///tmp/preview.png')
+  })
+})

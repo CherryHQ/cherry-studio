@@ -1,5 +1,5 @@
 import { ChevronDown, CirclePlay, MoreHorizontal, Pause, PencilLine, Play, Trash2 } from 'lucide-react'
-import { lazy, Suspense, useId, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -38,18 +38,22 @@ export interface ScheduledTaskGroupProps {
   agents: ReadonlyMap<string, string>
   onSelect: (taskId: string) => void
   onDeleted?: (taskId: string) => void | Promise<void>
+  /** The status slot at the end of each task row. */
+  renderIndicator?: (task: ScheduledTaskListItem) => ReactNode
 }
 
 function TaskRow({
   task,
   selected,
   agentName,
+  indicator,
   onSelect,
   onDeleted
 }: {
   task: ScheduledTaskListItem
   selected: boolean
   agentName?: string
+  indicator?: ReactNode
   onSelect: () => void
   onDeleted?: () => void | Promise<void>
 }) {
@@ -83,7 +87,7 @@ function TaskRow({
       <Button
         variant="ghost"
         className={cn(
-          'h-auto min-w-0 flex-1 justify-start rounded-lg bg-transparent px-2.5 py-1.5 text-left shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
+          'h-auto min-w-0 flex-1 justify-start rounded-lg bg-transparent px-2.5 py-1.5 text-left shadow-none hover:bg-transparent focus-visible:bg-transparent',
           selected && 'text-resource-list-row-selected-foreground'
         )}
         aria-pressed={selected}
@@ -110,11 +114,12 @@ function TaskRow({
           )}
         </span>
       </Button>
+      {indicator}
       <DropdownMenu>
         <Tooltip title={t('common.more')}>
           <DropdownMenuTrigger asChild>
             <ResourceList.HeaderActionButton
-              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
+              className="bg-transparent opacity-0 shadow-none hover:bg-transparent focus-visible:bg-transparent data-[state=open]:bg-transparent data-[state=open]:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 no-hover:opacity-100"
               disabled={busy}
               aria-label={`${t('common.more')} ${task.name}`}>
               <MoreHorizontal className="size-4" />
@@ -196,7 +201,8 @@ export function ScheduledTaskGroup({
   selectedTaskId,
   agents,
   onSelect,
-  onDeleted
+  onDeleted,
+  renderIndicator
 }: ScheduledTaskGroupProps) {
   const { t } = useTranslation()
   const statusLabel = {
@@ -245,6 +251,7 @@ export function ScheduledTaskGroup({
                 task={task}
                 selected={task.id === selectedTaskId}
                 agentName={agents.get(task.agentId)}
+                indicator={renderIndicator?.(task)}
                 onSelect={() => onSelect(task.id)}
                 onDeleted={() => onDeleted?.(task.id)}
               />

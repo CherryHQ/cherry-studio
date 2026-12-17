@@ -153,6 +153,17 @@ export class DbService extends BaseService {
   }
 
   /**
+   * Lifecycle: Close the persistent SQLite connection on final teardown so WAL
+   * frames checkpoint cleanly and OS file handles are released.
+   */
+  protected onDestroy(): void {
+    if (this.sqlite.open) {
+      this.sqlite.close()
+      logger.info('Database connection closed')
+    }
+  }
+
+  /**
    * Configure database PRAGMAs (WAL mode, synchronous, foreign keys, busy timeout).
    *
    * better-sqlite3 keeps a single persistent connection, so each PRAGMA is set once

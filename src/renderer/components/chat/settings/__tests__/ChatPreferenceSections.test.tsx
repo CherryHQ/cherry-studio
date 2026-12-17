@@ -120,14 +120,17 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     Switch: ({
       'aria-label': ariaLabel,
       checked,
+      disabled,
       onCheckedChange
     }: {
       'aria-label'?: string
       checked?: boolean
+      disabled?: boolean
       onCheckedChange?: (checked: boolean) => void
     }) => (
       <button
         type="button"
+        disabled={disabled}
         aria-label={ariaLabel}
         data-checked={String(Boolean(checked))}
         onClick={() => onCheckedChange?.(!checked)}
@@ -155,6 +158,16 @@ describe('ChatPreferenceSections', () => {
     mocks.preferenceValues['chat.message.keep_intermediate_text'] = false
     mocks.loadThemeNames.mockClear()
     mocks.setPreference.mockClear()
+  })
+
+  it('separates each group heading and final setting from the rest of the page', () => {
+    render(<ChatPreferenceSections />)
+
+    const headings = screen.getAllByRole('heading', { level: 2 })
+    for (const heading of headings) {
+      expect(heading.nextElementSibling).toHaveAttribute('role', 'separator')
+      expect(heading.parentElement?.lastElementChild).toHaveAttribute('role', 'separator')
+    }
   })
 
   it('labels the auto code themes as the Cherry default while keeping the stored value', () => {
@@ -258,7 +271,7 @@ describe('ChatPreferenceSections', () => {
     expect(mocks.setPreference).toHaveBeenCalledWith('chat.narrow_mode', false)
   })
 
-  it('shows the narrow-width drag toggle only when wide mode is off and defaults it to off', async () => {
+  it('keeps the narrow-width drag toggle visible but disables it in wide mode', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<ChatPreferenceSections />)
 
@@ -270,7 +283,8 @@ describe('ChatPreferenceSections', () => {
 
     mocks.preferenceValues['chat.narrow_mode'] = false
     rerender(<ChatPreferenceSections />)
-    expect(screen.queryByRole('button', { name: 'settings.messages.narrow_mode_resizable.label' })).toBeNull()
+    expect(resizeSwitch).toBeDisabled()
+    expect(resizeSwitch).toHaveAttribute('data-checked', 'true')
   })
 
   it('lets the user enable intermediate assistant text from message settings', async () => {

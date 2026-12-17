@@ -15,7 +15,7 @@ import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/con
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import { sendChatMarker } from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
-import { openSettingsSection } from '../helpers/settings'
+import { openUsage } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 export async function messageTokenDetails(app: RegressionApp, page: Page, testInfo: TestInfo): Promise<void> {
@@ -181,8 +181,20 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
     const messageId = await sendChatMarker(page, 'Explain the token details briefly.', answer)
     expect(serverErrors).toEqual([])
     const reply = chat.locator(`[data-ui~="chat.message"][data-message-id="${messageId}"]`)
-    await reply.getByRole('button', { name: /160 Tokens/ }).hover()
-    const card = page.locator('[data-slot="hover-card-content"]:visible')
+    const tokenTotal = reply.getByRole('button', { name: /160 Tokens/ })
+    await expect(tokenTotal).toBeVisible()
+    const opensDialog = (await tokenTotal.getAttribute('aria-haspopup')) === 'dialog'
+    const card = opensDialog
+      ? page.getByRole('dialog', { name: 'Token usage' })
+      : page.locator('[data-slot="hover-card-content"]:visible')
+    if (opensDialog) {
+      await tokenTotal.click()
+    } else {
+      await expect(async () => {
+        await tokenTotal.hover()
+        await expect(card).toBeVisible({ timeout: 1_000 })
+      }).toPass({ timeout: 10_000 })
+    }
     await expect(card.getByTestId('message-metric-input')).toHaveText('Input120 Tokens')
     await expect(card.getByTestId('message-metric-output')).toHaveText('Output40 Tokens')
     const speedText = await card.getByTestId('message-metric-speed').locator('dd').innerText()
@@ -214,7 +226,7 @@ export async function messageTokenDetails(app: RegressionApp, page: Page, testIn
     await expect(card).toBeHidden()
     await composer.fill('')
 
-    await openSettingsSection(page, 'Usage')
+    await openUsage(page)
     const row = page.getByRole('row').filter({ hasText: modelId }).filter({ hasText: assistantName })
     await expect(row).toHaveCount(1)
     const cells = row.getByRole('cell')
