@@ -2,24 +2,30 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { CallOptions } from '@cherrystudio/plugin-sdk'
-import type { PluginStorageHandle, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
+import { type CallOptions, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import type { PluginCacheHandle, ServerPluginLogger } from '@cherrystudio/plugin-sdk/server'
 import type { AgentTurnAfterInput, AgentTurnBeforeInput } from '@cherrystudio/plugin-sdk/server/agent'
 
 import type { VcsProvider } from '../contract'
-import type { VcsTurnSnapshotDto } from './rpcContract'
+import type { VcsTurnSnapshotsUpdatedPayload } from '../events'
+import { type VcsTurnSnapshotDto, type VcsTurnSnapshotIncompleteReason, VcsTurnSnapshotSchema } from './rpcContract'
 
-const SNAPSHOT_MAX_FILES = 10_000
-const SNAPSHOT_TIMEOUT_MS = 5_000
+const DEFAULT_SNAPSHOT_MAX_FILES = 10_000
+/** Strictly below the host's 3s turn-before budget so baseline capture never finishes after tools start. */
+const DEFAULT_BEFORE_SNAPSHOT_TIMEOUT_MS = 2_500
+const DEFAULT_AFTER_SNAPSHOT_TIMEOUT_MS = 5_000
 const MAX_STORED_TURNS_PER_WORKSPACE = 50
-const STORAGE_KEY_PREFIX = 'turn-snapshots.workspace.'
+const CACHE_KEY_PREFIX = 'turn-snapshots.workspace.'
 
 interface PendingTurnCapture {
+  readonly sessionId: string
+  readonly assistantMessageId: string
   readonly workspacePath: string
+  readonly checkoutKey: string
   readonly storageKey: string
-  readonly beforeTreeOid: string
-  readonly promptExcerpt?: string
   readonly startedAt: number
+  beforeTreeOid?: string
+  incompleteReason?: VcsTurnSnapshotIncompleteReason
 }
 
 function normalizeWorkspaceKeyPath(workspacePath: string): string {
@@ -33,7 +39,7 @@ function normalizeWorkspaceKeyPath(workspacePath: string): string {
 
 function storageKeyForPath(normalizedPath: string): string {
   const digest = createHash('sha256').update(normalizedPath).digest('hex').slice(0, 16)
-  return `${STORAGE_KEY_PREFIX}${digest}`
+  return `${CACHE_KEY_PREFIX}${digest}`
 }
 
 function pendingKey(sessionId: string, assistantMessageId: string): string {
@@ -44,18 +50,37 @@ function sortTurnsNewestFirst(turns: readonly VcsTurnSnapshotDto[]): VcsTurnSnap
   return [...turns].sort((a, b) => b.completedAt - a.completedAt || b.turnNumber - a.turnNumber)
 }
 
-function parseStoredTurns(raw: unknown): VcsTurnSnapshotDto[] {
-  if (!Array.isArray(raw)) return []
-  return raw.filter(
-    (item): item is VcsTurnSnapshotDto =>
-      Boolean(item) &&
-      typeof item === 'object' &&
-      typeof item.assistantMessageId === 'string' &&
-      typeof item.sessionId === 'string' &&
-      typeof item.beforeTreeOid === 'string' &&
-      typeof item.afterTreeOid === 'string' &&
-      typeof item.turnNumber === 'number'
-  )
+function classifyCaptureFailure(error: unknown, timedOut: boolean): VcsTurnSnapshotIncompleteReason {
+  if (error instanceof PluginError) {
+    if (error.code === PluginErrorCode.QUOTA_EXCEEDED) return 'baseline-skipped'
+    if (error.code === PluginErrorCode.TIMEOUT) return 'baseline-timeout'
+  }
+  return timedOut ? 'baseline-timeout' : 'capture-failed'
+}
+
+async function awaitBounded(promise: Promise<void>, timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted || timeoutMs <= 0) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  return new Promise<boolean>((resolve) => {
+    let settled = false
+    const finish = (completed: boolean) => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      if (signal && onAbort) signal.removeEventListener('abort', onAbort)
+      resolve(completed)
+    }
+    timer = setTimeout(() => finish(false), timeoutMs)
+    if (signal) {
+      onAbort = () => finish(false)
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    void promise.then(
+      () => finish(true),
+      () => finish(true)
+    )
+  })
 }
 
 export interface TurnSnapshotManager {
@@ -73,57 +98,217 @@ export interface TurnSnapshotManager {
  */
 export function createTurnSnapshotManager(deps: {
   readonly provider: Pick<VcsProvider, 'detectRepository' | 'captureTreeSnapshot' | 'getDiffSummary'>
-  readonly storage?: Pick<PluginStorageHandle, 'kv'>
+  readonly cache: Pick<PluginCacheHandle, 'get' | 'set'>
   readonly logger?: Pick<ServerPluginLogger, 'debug' | 'warn'>
+  readonly onSnapshotSaved?: (payload: VcsTurnSnapshotsUpdatedPayload) => void
+  readonly maxFiles?: number
+  readonly beforeTimeoutMs?: number
+  readonly afterTimeoutMs?: number
 }): TurnSnapshotManager {
+  const maxFiles = deps.maxFiles ?? DEFAULT_SNAPSHOT_MAX_FILES
+  const beforeTimeoutMs = deps.beforeTimeoutMs ?? DEFAULT_BEFORE_SNAPSHOT_TIMEOUT_MS
+  const afterTimeoutMs = deps.afterTimeoutMs ?? DEFAULT_AFTER_SNAPSHOT_TIMEOUT_MS
+
   const pending = new Map<string, PendingTurnCapture>()
+  const activeCheckoutTurns = new Map<string, Set<string>>()
   const inFlightBefore = new Map<string, Promise<void>>()
-  const writeChains = new Map<string, Promise<void>>()
-  const memoryFallback = new Map<string, VcsTurnSnapshotDto[]>()
-
-  async function readTurnsByKey(storageKey: string): Promise<VcsTurnSnapshotDto[]> {
-    if (!deps.storage) return memoryFallback.get(storageKey) ?? []
-    const record = await deps.storage.kv.get<VcsTurnSnapshotDto[]>(storageKey)
-    return parseStoredTurns(record?.value)
-  }
-
-  async function writeTurnsByKey(storageKey: string, turns: readonly VcsTurnSnapshotDto[]): Promise<void> {
-    if (!deps.storage) {
-      memoryFallback.set(storageKey, [...turns])
-      return
-    }
-    await deps.storage.kv.set(storageKey, [...turns])
-  }
-
-  function enqueueWrite(storageKey: string, task: () => Promise<void>): Promise<void> {
-    const prev = writeChains.get(storageKey) ?? Promise.resolve()
-    const next = prev.catch(() => undefined).then(task)
-    writeChains.set(storageKey, next)
-    return next.finally(() => {
-      if (writeChains.get(storageKey) === next) writeChains.delete(storageKey)
+  const inFlightAfterBySession = new Map<string, Promise<void>>()
+  function readTurnsByKey(storageKey: string): VcsTurnSnapshotDto[] {
+    const raw = deps.cache.get<unknown>(storageKey)
+    if (!Array.isArray(raw)) return []
+    return raw.flatMap((item) => {
+      const parsed = VcsTurnSnapshotSchema.safeParse(item)
+      return parsed.success ? [parsed.data] : []
     })
+  }
+
+  function removeActiveTurn(checkoutKey: string, key: string): void {
+    const activeSet = activeCheckoutTurns.get(checkoutKey)
+    if (!activeSet) return
+    activeSet.delete(key)
+    if (activeSet.size === 0) activeCheckoutTurns.delete(checkoutKey)
   }
 
   async function runTurnBefore(input: AgentTurnBeforeInput, opts?: CallOptions): Promise<void> {
     const workspacePath = input.workspacePath?.trim()
     if (!workspacePath) return
 
-    const repo = await deps.provider.detectRepository(workspacePath, opts).catch(() => null)
+    const key = pendingKey(input.sessionId, input.assistantMessageId)
+    const startedAt = Date.now()
+    const deadline = startedAt + beforeTimeoutMs
+    const callerSignal = opts?.signal as AbortSignal | undefined
+
+    // Wait for a previous turn's after-snapshot in the same session so queued turns stay strictly ordered.
+    const prevSessionAfter = inFlightAfterBySession.get(input.sessionId)
+    let timedOutWaitingPrev = false
+    if (prevSessionAfter) {
+      const finished = await awaitBounded(prevSessionAfter, deadline - Date.now(), callerSignal)
+      if (!finished) timedOutWaitingPrev = true
+    }
+
+    const detectTimeout = new AbortController()
+    const detectLeft = Math.max(1, deadline - Date.now())
+    const detectTimer = setTimeout(() => detectTimeout.abort(), detectLeft)
+    const detectSignal = callerSignal ? AbortSignal.any([callerSignal, detectTimeout.signal]) : detectTimeout.signal
+    let repo: Awaited<ReturnType<typeof deps.provider.detectRepository>> = null
+    try {
+      repo = await deps.provider.detectRepository(workspacePath, { signal: detectSignal }).catch(() => null)
+    } finally {
+      clearTimeout(detectTimer)
+    }
     if (!repo) return
 
-    const snapshot = await deps.provider.captureTreeSnapshot(
+    const checkoutKey = normalizeWorkspaceKeyPath(repo.root)
+    const storageKey = storageKeyForPath(normalizeWorkspaceKeyPath(workspacePath))
+    const entry: PendingTurnCapture = {
+      sessionId: input.sessionId,
+      assistantMessageId: input.assistantMessageId,
       workspacePath,
-      { maxFiles: SNAPSHOT_MAX_FILES, timeoutMs: SNAPSHOT_TIMEOUT_MS },
+      checkoutKey,
+      storageKey,
+      startedAt
+    }
+    pending.set(key, entry)
+
+    let activeSet = activeCheckoutTurns.get(checkoutKey)
+    if (!activeSet) {
+      activeSet = new Set()
+      activeCheckoutTurns.set(checkoutKey, activeSet)
+    }
+    const otherActiveKeys = [...activeSet].filter((activeKey) => activeKey !== key)
+    if (otherActiveKeys.length > 0) {
+      entry.incompleteReason = 'concurrent-overlap'
+      for (const otherKey of otherActiveKeys) {
+        const other = pending.get(otherKey)
+        if (other && !other.incompleteReason) {
+          other.incompleteReason = 'concurrent-overlap'
+        }
+      }
+    }
+    activeSet.add(key)
+
+    if (entry.incompleteReason) return
+    if (input.timing === 'already-running') {
+      entry.incompleteReason = 'baseline-skipped'
+      return
+    }
+    if (timedOutWaitingPrev || callerSignal?.aborted || Date.now() >= deadline) {
+      entry.incompleteReason = 'baseline-timeout'
+      return
+    }
+
+    const remainingMs = Math.max(1, deadline - Date.now())
+    const captureTimeout = new AbortController()
+    const captureTimer = setTimeout(() => captureTimeout.abort(), remainingMs)
+    const captureSignal = callerSignal ? AbortSignal.any([callerSignal, captureTimeout.signal]) : captureTimeout.signal
+    try {
+      const snapshot = await deps.provider.captureTreeSnapshot(
+        workspacePath,
+        { maxFiles, timeoutMs: remainingMs },
+        { signal: captureSignal }
+      )
+      if (captureTimeout.signal.aborted || Date.now() > deadline) {
+        if (!entry.incompleteReason) entry.incompleteReason = 'baseline-timeout'
+        return
+      }
+      entry.beforeTreeOid = snapshot.treeOid
+    } catch (error) {
+      if (!entry.incompleteReason) {
+        entry.incompleteReason = classifyCaptureFailure(error, captureTimeout.signal.aborted)
+      }
+      deps.logger?.debug('Failed to capture before-turn tree snapshot', {
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        reason: entry.incompleteReason,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      clearTimeout(captureTimer)
+    }
+  }
+
+  async function captureChanges(captured: PendingTurnCapture, opts?: CallOptions) {
+    const beforeTreeOid = captured.beforeTreeOid
+    if (captured.incompleteReason || !beforeTreeOid) return
+    const after = await deps.provider.captureTreeSnapshot(
+      captured.workspacePath,
+      { maxFiles, timeoutMs: afterTimeoutMs },
       opts
     )
-    const storageKey = storageKeyForPath(normalizeWorkspaceKeyPath(workspacePath))
-    pending.set(pendingKey(input.sessionId, input.assistantMessageId), {
-      workspacePath,
-      storageKey,
-      beforeTreeOid: snapshot.treeOid,
-      promptExcerpt: input.promptExcerpt,
-      startedAt: Date.now()
-    })
+    if (captured.incompleteReason) return
+    const summary =
+      beforeTreeOid === after.treeOid
+        ? []
+        : await deps.provider.getDiffSummary(
+            captured.workspacePath,
+            {
+              kind: 'turn',
+              assistantMessageId: captured.assistantMessageId,
+              beforeTreeOid,
+              afterTreeOid: after.treeOid
+            },
+            opts
+          )
+    return {
+      beforeTreeOid,
+      afterTreeOid: after.treeOid,
+      fileCount: summary.length,
+      additions: summary.reduce((total, file) => total + file.additions, 0),
+      deletions: summary.reduce((total, file) => total + file.deletions, 0)
+    }
+  }
+
+  async function runTurnAfter(input: AgentTurnAfterInput, opts?: CallOptions): Promise<void> {
+    const key = pendingKey(input.sessionId, input.assistantMessageId)
+    const pendingWork = inFlightBefore.get(key)
+    if (pendingWork) await pendingWork
+
+    const captured = pending.get(key)
+    if (!captured) return
+
+    try {
+      const changes = await captureChanges(captured, opts).catch((error: unknown) => {
+        captured.incompleteReason ??= classifyCaptureFailure(error, false)
+        deps.logger?.warn('Failed to capture after-turn tree snapshot', {
+          sessionId: input.sessionId,
+          assistantMessageId: input.assistantMessageId,
+          reason: captured.incompleteReason
+        })
+      })
+
+      // Cache access is synchronous. Re-read after capture so concurrent completions keep each other's rows.
+      const existing = readTurnsByKey(captured.storageKey)
+      const sameSession = existing.filter((item) => item.sessionId === input.sessionId)
+      const previous = sameSession.find((item) => item.assistantMessageId === input.assistantMessageId)
+      const base = {
+        turnNumber: previous?.turnNumber ?? sameSession.reduce((max, item) => Math.max(max, item.turnNumber), 0) + 1,
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        status: input.status,
+        startedAt: captured.startedAt,
+        completedAt: Date.now()
+      }
+      const entry: VcsTurnSnapshotDto =
+        changes && !captured.incompleteReason
+          ? { ...base, completeness: 'complete', ...changes }
+          : { ...base, completeness: 'incomplete', incompleteReason: captured.incompleteReason ?? 'capture-failed' }
+      const updated = sortTurnsNewestFirst([entry, ...existing.filter((item) => item !== previous)])
+      deps.cache.set(captured.storageKey, updated.slice(0, MAX_STORED_TURNS_PER_WORKSPACE))
+      deps.onSnapshotSaved?.({
+        sessionId: input.sessionId,
+        workspacePath: captured.workspacePath,
+        assistantMessageId: input.assistantMessageId
+      })
+    } catch (error) {
+      deps.logger?.warn('Failed to persist turn snapshot', {
+        sessionId: input.sessionId,
+        assistantMessageId: input.assistantMessageId,
+        error: error instanceof Error ? error.message : String(error)
+      })
+    } finally {
+      pending.delete(key)
+      removeActiveTurn(captured.checkoutKey, key)
+    }
   }
 
   return {
@@ -131,7 +316,7 @@ export function createTurnSnapshotManager(deps: {
       const key = pendingKey(input.sessionId, input.assistantMessageId)
       const work = runTurnBefore(input, opts)
         .catch((error) => {
-          deps.logger?.debug('Failed to capture before-turn tree snapshot', {
+          deps.logger?.debug('Failed to prepare before-turn tree snapshot', {
             sessionId: input.sessionId,
             assistantMessageId: input.assistantMessageId,
             error: error instanceof Error ? error.message : String(error)
@@ -145,80 +330,26 @@ export function createTurnSnapshotManager(deps: {
     },
 
     async onTurnAfter(input, opts) {
-      const key = pendingKey(input.sessionId, input.assistantMessageId)
-      const pendingWork = inFlightBefore.get(key)
-      if (pendingWork) await pendingWork
-
-      const captured = pending.get(key)
-      pending.delete(key)
-      if (!captured) return
-
-      try {
-        const after = await deps.provider.captureTreeSnapshot(
-          captured.workspacePath,
-          { maxFiles: SNAPSHOT_MAX_FILES, timeoutMs: SNAPSHOT_TIMEOUT_MS },
-          opts
-        )
-        const summary =
-          captured.beforeTreeOid === after.treeOid
-            ? []
-            : await deps.provider.getDiffSummary(
-                captured.workspacePath,
-                {
-                  kind: 'turn',
-                  assistantMessageId: input.assistantMessageId,
-                  beforeTreeOid: captured.beforeTreeOid,
-                  afterTreeOid: after.treeOid
-                },
-                opts
-              )
-
-        const additions = summary.reduce((total, file) => total + file.additions, 0)
-        const deletions = summary.reduce((total, file) => total + file.deletions, 0)
-        const completedAt = Date.now()
-
-        await enqueueWrite(captured.storageKey, async () => {
-          const existing = await readTurnsByKey(captured.storageKey)
-          const prevRecord = existing.find((item) => item.assistantMessageId === input.assistantMessageId)
-          const maxTurnForSession = existing
-            .filter((item) => item.sessionId === input.sessionId)
-            .reduce((max, item) => Math.max(max, item.turnNumber), 0)
-
-          const entry: VcsTurnSnapshotDto = {
-            turnNumber: prevRecord?.turnNumber ?? maxTurnForSession + 1,
-            assistantMessageId: input.assistantMessageId,
-            sessionId: input.sessionId,
-            ...(captured.promptExcerpt ? { promptExcerpt: captured.promptExcerpt } : {}),
-            beforeTreeOid: captured.beforeTreeOid,
-            afterTreeOid: after.treeOid,
-            status: input.status,
-            startedAt: captured.startedAt,
-            completedAt,
-            fileCount: summary.length,
-            additions,
-            deletions
+      const prev = inFlightAfterBySession.get(input.sessionId) ?? Promise.resolve()
+      const work = prev
+        .catch(() => undefined)
+        .then(() => runTurnAfter(input, opts))
+        .finally(() => {
+          if (inFlightAfterBySession.get(input.sessionId) === work) {
+            inFlightAfterBySession.delete(input.sessionId)
           }
-
-          const withoutCurrent = existing.filter((item) => item.assistantMessageId !== input.assistantMessageId)
-          const updated = sortTurnsNewestFirst([entry, ...withoutCurrent]).slice(0, MAX_STORED_TURNS_PER_WORKSPACE)
-          await writeTurnsByKey(captured.storageKey, updated)
         })
-      } catch (error) {
-        deps.logger?.warn('Failed to capture after-turn tree snapshot', {
-          sessionId: input.sessionId,
-          assistantMessageId: input.assistantMessageId,
-          error: error instanceof Error ? error.message : String(error)
-        })
-      }
+      inFlightAfterBySession.set(input.sessionId, work)
+      await work
     },
 
     async listTurns(workspacePath, opts) {
       const normalized = normalizeWorkspaceKeyPath(workspacePath)
       const resolved = path.resolve(workspacePath)
       const primaryKey = storageKeyForPath(normalized)
-      let stored = await readTurnsByKey(primaryKey)
+      let stored = readTurnsByKey(primaryKey)
       if (stored.length === 0 && normalized !== resolved) {
-        stored = await readTurnsByKey(storageKeyForPath(resolved))
+        stored = readTurnsByKey(storageKeyForPath(resolved))
       }
 
       const sessionFilter = opts?.sessionId?.trim()

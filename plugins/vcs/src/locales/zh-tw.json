@@ -45,6 +45,7 @@
   "changes.scope.staged": "已暫存",
   "changes.scope.turn_number": "第 {{n}} 輪",
   "changes.scope.turn_status.failed": "失敗",
+  "changes.scope.turn_status.incomplete": "不完整",
   "changes.scope.turn_status.stopped": "已停止",
   "changes.scope.turns": "輪次",
   "changes.scope.unstaged": "未暫存",

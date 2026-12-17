@@ -45,6 +45,7 @@
   "changes.scope.staged": "Preparados",
   "changes.scope.turn_number": "Turno #{{n}}",
   "changes.scope.turn_status.failed": "Falhou",
+  "changes.scope.turn_status.incomplete": "Incompleto",
   "changes.scope.turn_status.stopped": "Interrompido",
   "changes.scope.turns": "Turnos",
   "changes.scope.unstaged": "Não preparados",

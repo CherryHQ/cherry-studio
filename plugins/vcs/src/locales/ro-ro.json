@@ -45,6 +45,7 @@
   "changes.scope.staged": "Pregătite",
   "changes.scope.turn_number": "Tura #{{n}}",
   "changes.scope.turn_status.failed": "Eșuat",
+  "changes.scope.turn_status.incomplete": "Incomplet",
   "changes.scope.turn_status.stopped": "Oprit",
   "changes.scope.turns": "Ture",
   "changes.scope.unstaged": "Nepregătite",

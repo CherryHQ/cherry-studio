@@ -45,6 +45,7 @@
   "changes.scope.staged": "ステージ済み",
   "changes.scope.turn_number": "ターン #{{n}}",
   "changes.scope.turn_status.failed": "失敗",
+  "changes.scope.turn_status.incomplete": "不完全",
   "changes.scope.turn_status.stopped": "停止",
   "changes.scope.turns": "ターン",
   "changes.scope.unstaged": "未ステージ",

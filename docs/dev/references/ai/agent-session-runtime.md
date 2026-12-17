@@ -2,6 +2,7 @@
 description: Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer
 sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/renderer/pages/agents/messages
   - src/main/ai/agentSession/sessionHistory.ts
   - src/main/ai/agentSession/import
@@ -357,6 +358,22 @@ Selecting a Cherry-managed model from the desktop conversation composer updates 
    building a generic `Agent`.
 8. `openTurnStream()` ensures there is a runtime connection and admits
    the turn by calling `connection.send({ message })`.
+
+### Plugin turn observers
+
+Fresh submissions and queued replies that require a host send share the
+`admitTurn()` boundary. Before sending, Main gives `agent.turn.before`
+observers up to three seconds in parallel, then rechecks the active turn and
+connection. Cancellation ends the wait. Observer failures and timeouts leave
+the turn free to proceed. A runtime that already started work can only report
+its start after the fact. The hook distinguishes `timing: 'before-send'` from
+`timing: 'already-running'`. Only the first permits a pre-edit baseline.
+
+Only a terminal event with `boundary === 'turn'` dispatches `agent.turn.after`.
+The event identifies the session, assistant message, workspace and outcome.
+Neither hook carries prompt text. Observers that publish derived data should
+notify their own consumers once the write completes. Stream completion alone
+does not establish that the data is ready.
 
 ## Live follow-up
 

@@ -45,6 +45,7 @@
   "changes.scope.staged": "เตรียมไว้แล้ว",
   "changes.scope.turn_number": "รอบ #{{n}}",
   "changes.scope.turn_status.failed": "ล้มเหลว",
+  "changes.scope.turn_status.incomplete": "ไม่สมบูรณ์",
   "changes.scope.turn_status.stopped": "หยุดแล้ว",
   "changes.scope.turns": "รอบ",
   "changes.scope.unstaged": "ยังไม่เตรียม",

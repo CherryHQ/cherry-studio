@@ -15,7 +15,13 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import { PluginDiffView, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import {
+  PluginDiffView,
+  useHostActions,
+  usePluginEvent,
+  usePluginRpcClient,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -32,7 +38,9 @@ import {
   Tooltip
 } from '@cherrystudio/ui'
 
+import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT, type VcsTurnSnapshotsUpdatedPayload } from '../events'
 import type {
+  GitRefItem,
   VcsChangedFileDto,
   VcsCommitDto,
   VcsFileDiffDto,
@@ -41,14 +49,18 @@ import type {
 } from '../server/rpcContract'
 import {
   type DiffPanelSelection,
+  dropLoadingDiffEntries,
   formatCommitShortAge,
+  isCompleteTurnSnapshot,
   pickInitialDiffSelection,
   pickLatestTurn,
+  prepareDiffCacheForScope,
   selectionCacheKey,
   selectionToVcsScope,
   turnToSelection
 } from './diffPanelModel'
 import { GitRefPickerPopover } from './GitRefPickerPopover'
+import { formatRefDisplayName } from './groupGitRefs'
 
 export const VCS_CHANGES_PANEL_ID = 'vcs-changes'
 
@@ -107,6 +119,7 @@ export function GitDiffPanel({
   readonly scope: AgentSessionScope
 }) {
   const { t } = usePluginTranslation()
+  const { notify } = useHostActions()
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const workspacePath = scope.workspacePath
 
@@ -117,6 +130,7 @@ export function GitDiffPanel({
   const [commits, setCommits] = useState<readonly VcsCommitDto[]>([])
   const [turns, setTurns] = useState<readonly VcsTurnSnapshotDto[]>([])
   const [files, setFiles] = useState<readonly VcsChangedFileDto[] | null>(null)
+  const [filesScopeKey, setFilesScopeKey] = useState('')
   const [listError, setListError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [expandedPaths, setExpandedPaths] = useState<ReadonlySet<string>>(() => new Set())
@@ -124,14 +138,32 @@ export function GitDiffPanel({
   const [diffStyle, setDiffStyle] = useState<'unified' | 'split'>('unified')
   const [wrapLines, setWrapLines] = useState(true)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  const [turnsNonce, setTurnsNonce] = useState(0)
 
   const summarySeqRef = useRef(0)
-  const inFlightKeysRef = useRef<Set<string>>(new Set())
+  const inFlightKeysRef = useRef<Map<string, number>>(new Map())
   const fileDiffsRef = useRef(fileDiffs)
   fileDiffsRef.current = fileDiffs
   const scopeAbortRef = useRef<AbortController | null>(null)
   const scopeGenRef = useRef(0)
   const prevStreamingRef = useRef(scope.isStreaming)
+  const selectionRef = useRef(selection)
+  selectionRef.current = selection
+
+  const updateFileDiffs = useCallback(
+    (updater: (prev: Record<string, DiffLoadEntry>) => Record<string, DiffLoadEntry>) => {
+      const next = updater(fileDiffsRef.current)
+      if (next === fileDiffsRef.current) return
+      fileDiffsRef.current = next
+      setFileDiffs(next)
+    },
+    []
+  )
+  const latestScopeRef = useRef({ workspacePath, sessionId: scope.sessionId })
+  latestScopeRef.current = { workspacePath, sessionId: scope.sessionId }
+  const confirmedTargetRef = useRef<string | null>(null)
+  const targetSaveSeqRef = useRef(0)
+  const targetSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
 
   // Initialize target branch, current branch, and initial scope whenever the workspace changes.
   useEffect(() => {
@@ -140,12 +172,15 @@ export function GitDiffPanel({
 
     setReadyWorkspace(null)
     setFiles(null)
+    setFilesScopeKey('')
     setListError(null)
     setCommits([])
     setTurns([])
     setTargetBranch(null)
     setCurrentBranch(null)
     setExpandedPaths(new Set())
+    confirmedTargetRef.current = null
+    targetSaveSeqRef.current += 1
 
     void Promise.all([
       rpc.changes
@@ -156,6 +191,7 @@ export function GitDiffPanel({
       if (controller.signal.aborted) return
       const resolvedTarget = targetRes.branch
       const resolvedCurrent = currentRes.branch
+      confirmedTargetRef.current = resolvedTarget
       setTargetBranch(resolvedTarget)
       setCurrentBranch(resolvedCurrent)
       setSelection(
@@ -176,7 +212,8 @@ export function GitDiffPanel({
     async (base: string | null, branchNow: string | null, signal?: AbortSignal) => {
       if (!workspacePath) return
       try {
-        const useBaseRange = Boolean(base && branchNow && base !== branchNow)
+        const sameAsCurrent = Boolean(base && branchNow && (base === branchNow || base === `refs/heads/${branchNow}`))
+        const useBaseRange = Boolean(base && branchNow && !sameAsCurrent)
         let next = await rpc.changes.commits(
           { workspacePath, ...(useBaseRange && base ? { baseRef: base } : {}), limit: 50 },
           { signal }
@@ -218,7 +255,18 @@ export function GitDiffPanel({
     const controller = new AbortController()
     void loadTurns(controller.signal)
     return () => controller.abort()
-  }, [active, loadTurns, readyWorkspace, workspacePath, refreshNonce])
+  }, [active, loadTurns, readyWorkspace, workspacePath, refreshNonce, turnsNonce])
+
+  const handleTurnSnapshotsUpdated = useCallback(
+    (payload: VcsTurnSnapshotsUpdatedPayload, eventScope?: Readonly<Record<string, string>>) => {
+      const eventSessionId = eventScope?.sessionId ?? payload.sessionId
+      if (scope.sessionId && eventSessionId !== scope.sessionId) return
+      if (!scope.sessionId && workspacePath && payload.workspacePath !== workspacePath) return
+      setTurnsNonce((n) => n + 1)
+    },
+    [scope.sessionId, workspacePath]
+  )
+  usePluginEvent<VcsTurnSnapshotsUpdatedPayload>(VCS_TURN_SNAPSHOTS_UPDATED_EVENT, handleTurnSnapshotsUpdated)
 
   // Refresh turn snapshots and working diffs once a streaming Agent turn settles.
   useEffect(() => {
@@ -246,6 +294,7 @@ export function GitDiffPanel({
         )
         if (signal?.aborted || seq !== summarySeqRef.current) return
         setFiles(nextFiles)
+        setFilesScopeKey(scopeKey)
         setListError(null)
         setExpandedPaths((prev) => {
           const valid = new Set(nextFiles.map((f) => f.path))
@@ -262,7 +311,7 @@ export function GitDiffPanel({
         if (!signal?.aborted && seq === summarySeqRef.current) setRefreshing(false)
       }
     },
-    [readyWorkspace, rpc, selection, workspacePath]
+    [readyWorkspace, rpc, scopeKey, selection, workspacePath]
   )
 
   useEffect(() => {
@@ -272,23 +321,36 @@ export function GitDiffPanel({
     return () => controller.abort()
   }, [active, loadSummary, readyWorkspace, workspacePath, refreshNonce])
 
-  // Scope lifecycle controller so expanding extra files never aborts in-flight file diffs.
+  // Scope lifecycle controller: aborts stale requests, clears unfinished loading entries,
+  // and invalidates mutable scope caches while preserving completed immutable diffs.
   useEffect(() => {
     const inFlight = inFlightKeysRef.current
     scopeGenRef.current += 1
     scopeAbortRef.current?.abort()
     scopeAbortRef.current = new AbortController()
     inFlight.clear()
+    if (scopeKey) {
+      updateFileDiffs((prev) => prepareDiffCacheForScope(prev, scopeKey, selectionRef.current))
+    }
     return () => {
       scopeGenRef.current += 1
       scopeAbortRef.current?.abort()
       inFlight.clear()
+      updateFileDiffs(dropLoadingDiffEntries)
     }
-  }, [workspacePath, scopeKey, refreshNonce])
+  }, [workspacePath, scopeKey, refreshNonce, updateFileDiffs])
 
   // Lazily fetch file diffs for expanded files with bounded concurrency.
   useEffect(() => {
-    if (!active || !workspacePath || !files || expandedPaths.size === 0 || readyWorkspace !== workspacePath) return
+    if (
+      !active ||
+      !workspacePath ||
+      !files ||
+      filesScopeKey !== scopeKey ||
+      expandedPaths.size === 0 ||
+      readyWorkspace !== workspacePath
+    )
+      return
     const gen = scopeGenRef.current
     const signal = scopeAbortRef.current?.signal
     const vcsScope = selectionToVcsScope(selection)
@@ -297,19 +359,20 @@ export function GitDiffPanel({
       .filter((filePath) => {
         if (!expandedPaths.has(filePath)) return false
         const key = `${scopeKey}::${filePath}`
-        return !fileDiffsRef.current[key] && !inFlightKeysRef.current.has(key)
+        const cached = fileDiffsRef.current[key]
+        return (!cached || cached.loading) && !inFlightKeysRef.current.has(key)
       })
 
     if (pendingPaths.length === 0) return
 
     for (const filePath of pendingPaths) {
-      inFlightKeysRef.current.add(`${scopeKey}::${filePath}`)
+      inFlightKeysRef.current.set(`${scopeKey}::${filePath}`, gen)
     }
-    setFileDiffs((prev) => {
+    updateFileDiffs((prev) => {
       const next = { ...prev }
       for (const filePath of pendingPaths) {
         const key = `${scopeKey}::${filePath}`
-        if (!next[key]) next[key] = { loading: true }
+        if (!next[key] || next[key].loading) next[key] = { loading: true }
       }
       return next
     })
@@ -322,21 +385,92 @@ export function GitDiffPanel({
         try {
           const data = await rpc.changes.fileDiff({ workspacePath, scope: vcsScope, filePath }, { signal })
           if (!signal?.aborted && scopeGenRef.current === gen) {
-            setFileDiffs((prev) => ({ ...prev, [key]: { loading: false, data } }))
+            updateFileDiffs((prev) => ({ ...prev, [key]: { loading: false, data } }))
           }
         } catch (err) {
           if (!signal?.aborted && scopeGenRef.current === gen) {
-            setFileDiffs((prev) => ({ ...prev, [key]: { loading: false, error: errorMessage(err) } }))
+            updateFileDiffs((prev) => ({ ...prev, [key]: { loading: false, error: errorMessage(err) } }))
           }
         } finally {
-          inFlightKeysRef.current.delete(key)
+          if (inFlightKeysRef.current.get(key) === gen) {
+            inFlightKeysRef.current.delete(key)
+          }
         }
       }
     }
 
     const concurrency = Math.min(MAX_CONCURRENT_DIFF_LOADS, pendingPaths.length)
     void Promise.all(Array.from({ length: concurrency }, () => worker()))
-  }, [active, expandedPaths, files, readyWorkspace, refreshNonce, rpc, scopeKey, selection, workspacePath])
+  }, [
+    active,
+    expandedPaths,
+    files,
+    filesScopeKey,
+    readyWorkspace,
+    refreshNonce,
+    rpc,
+    scopeKey,
+    selection,
+    updateFileDiffs,
+    workspacePath
+  ])
+
+  const handleSelectTargetRef = useCallback(
+    (item: GitRefItem) => {
+      if (!workspacePath) return
+      const nextRef = item.ref
+      if (!scope.sessionId) {
+        confirmedTargetRef.current = nextRef
+        setTargetBranch(nextRef)
+        setSelection({ mode: 'branch', targetBranch: nextRef })
+        return
+      }
+      const seq = ++targetSaveSeqRef.current
+      const targetWorkspace = workspacePath
+      const targetSessionId = scope.sessionId
+      const prevTarget = confirmedTargetRef.current
+
+      const run = targetSaveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          if (targetSaveSeqRef.current !== seq) return
+          const res = await rpc.changes.setTargetBranch({
+            workspacePath: targetWorkspace,
+            sessionId: targetSessionId,
+            targetBranch: nextRef
+          })
+          if (
+            latestScopeRef.current.workspacePath !== targetWorkspace ||
+            latestScopeRef.current.sessionId !== targetSessionId
+          ) {
+            return
+          }
+          confirmedTargetRef.current = res.branch
+          if (targetSaveSeqRef.current === seq) {
+            setTargetBranch(res.branch)
+            setSelection((prev) => (prev.mode === 'branch' ? { mode: 'branch', targetBranch: res.branch } : prev))
+          }
+        })
+        .catch((err) => {
+          if (
+            latestScopeRef.current.workspacePath !== targetWorkspace ||
+            latestScopeRef.current.sessionId !== targetSessionId
+          ) {
+            return
+          }
+          if (targetSaveSeqRef.current === seq) {
+            const rollbackTarget = confirmedTargetRef.current ?? prevTarget
+            setTargetBranch(rollbackTarget)
+            if (rollbackTarget) {
+              setSelection((prev) => (prev.mode === 'branch' ? { mode: 'branch', targetBranch: rollbackTarget } : prev))
+            }
+            notify({ level: 'error', title: t('changes.scope.select_base'), description: errorMessage(err) })
+          }
+        })
+      targetSaveQueueRef.current = run
+    },
+    [notify, rpc, scope.sessionId, t, workspacePath]
+  )
 
   if (!active || !workspacePath) return null
 
@@ -344,6 +478,7 @@ export function GitDiffPanel({
   const totalDeletions = files ? files.reduce((sum, f) => sum + f.deletions, 0) : 0
   const anyExpanded = Boolean(files && files.some((f) => expandedPaths.has(f.path)))
   const latestTurn = pickLatestTurn(turns)
+  const latestCompleteTurn = latestTurn && isCompleteTurnSnapshot(latestTurn) ? latestTurn : null
 
   const handleToggleFile = (filePath: string) => {
     setExpandedPaths((prev) => {
@@ -430,18 +565,24 @@ export function GitDiffPanel({
                 {selection.mode === 'staged' && <Check className="size-3.5 shrink-0 text-foreground" />}
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!latestTurn}
+                disabled={!latestCompleteTurn}
                 data-testid="vcs-diff-scope-latest-turn"
                 onSelect={() => {
-                  if (latestTurn) setSelection(turnToSelection(latestTurn))
+                  if (latestCompleteTurn) setSelection(turnToSelection(latestCompleteTurn))
                 }}
                 className="justify-between text-xs">
                 <span>{t('changes.scope.latest_turn')}</span>
-                {selection.mode === 'turn' &&
-                  latestTurn &&
-                  selection.assistantMessageId === latestTurn.assistantMessageId && (
+                {latestTurn && !latestCompleteTurn ? (
+                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                    {t('changes.scope.turn_status.incomplete')}
+                  </span>
+                ) : (
+                  selection.mode === 'turn' &&
+                  latestCompleteTurn &&
+                  selection.assistantMessageId === latestCompleteTurn.assistantMessageId && (
                     <Check className="size-3.5 shrink-0 text-foreground" />
-                  )}
+                  )
+                )}
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />
@@ -458,19 +599,23 @@ export function GitDiffPanel({
                     </DropdownMenuItem>
                   ) : (
                     turns.map((turn) => {
+                      const complete = isCompleteTurnSnapshot(turn)
                       const activeTurn =
                         selection.mode === 'turn' && selection.assistantMessageId === turn.assistantMessageId
                       const age = formatCommitShortAge(turn.completedAt)
                       return (
                         <DropdownMenuItem
                           key={turn.assistantMessageId}
-                          onSelect={() => setSelection(turnToSelection(turn))}
+                          disabled={!complete}
+                          onSelect={() => {
+                            if (complete) setSelection(turnToSelection(turn))
+                          }}
                           className="flex items-center gap-2 text-xs">
                           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
                             #{turn.turnNumber}
                           </span>
                           <span className="min-w-0 flex-1 truncate">
-                            {turn.promptExcerpt || t('changes.scope.turn_number', { n: turn.turnNumber })}
+                            {t('changes.scope.turn_number', { n: turn.turnNumber })}
                           </span>
                           {turn.status !== 'completed' && (
                             <span className="shrink-0 text-[10px] text-muted-foreground">
@@ -479,10 +624,16 @@ export function GitDiffPanel({
                                 : t('changes.scope.turn_status.stopped')}
                             </span>
                           )}
-                          <span className="shrink-0 font-mono text-[10px] tabular-nums">
-                            <span className="text-success">+{turn.additions}</span>{' '}
-                            <span className="text-error">−{turn.deletions}</span>
-                          </span>
+                          {complete ? (
+                            <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                              <span className="text-success">+{turn.additions}</span>{' '}
+                              <span className="text-error">−{turn.deletions}</span>
+                            </span>
+                          ) : (
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              {t('changes.scope.turn_status.incomplete')}
+                            </span>
+                          )}
                           {age && (
                             <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">{age}</span>
                           )}
@@ -543,28 +694,12 @@ export function GitDiffPanel({
               <GitRefPickerPopover
                 parentPath={workspacePath}
                 activeRef={selection.targetBranch}
-                triggerText={selection.targetBranch}
+                triggerText={formatRefDisplayName(selection.targetBranch)}
                 triggerTestId="vcs-diff-base-ref-picker"
                 triggerClassName="h-6.5 max-w-44 gap-1 rounded-md px-1.5 font-mono text-xs text-muted-foreground hover:text-foreground"
-                onSelect={(item) => {
-                  setTargetBranch(item.ref)
-                  setSelection({ mode: 'branch', targetBranch: item.ref })
-                  if (scope.sessionId) {
-                    void rpc.changes
-                      .setTargetBranch({ workspacePath, sessionId: scope.sessionId, targetBranch: item.ref })
-                      .catch(() => {})
-                  }
-                }}
+                onSelect={handleSelectTargetRef}
               />
             </div>
-          )}
-
-          {selection.mode === 'turn' && selection.promptExcerpt && (
-            <Tooltip content={selection.promptExcerpt} asChild>
-              <span className="min-w-0 max-w-44 truncate text-[11px] text-muted-foreground">
-                {selection.promptExcerpt}
-              </span>
-            </Tooltip>
           )}
 
           {selection.mode === 'commit' && (

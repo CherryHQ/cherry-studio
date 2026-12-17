@@ -45,6 +45,7 @@
   "changes.scope.staged": "Připravené",
   "changes.scope.turn_number": "Tah #{{n}}",
   "changes.scope.turn_status.failed": "Selhalo",
+  "changes.scope.turn_status.incomplete": "Neúplné",
   "changes.scope.turn_status.stopped": "Zastaveno",
   "changes.scope.turns": "Tahy",
   "changes.scope.unstaged": "Nepřipravené",

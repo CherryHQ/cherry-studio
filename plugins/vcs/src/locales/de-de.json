@@ -45,6 +45,7 @@
   "changes.scope.staged": "Bereitgestellt",
   "changes.scope.turn_number": "Runde #{{n}}",
   "changes.scope.turn_status.failed": "Fehlgeschlagen",
+  "changes.scope.turn_status.incomplete": "Unvollständig",
   "changes.scope.turn_status.stopped": "Gestoppt",
   "changes.scope.turns": "Runden",
   "changes.scope.unstaged": "Nicht bereitgestellt",

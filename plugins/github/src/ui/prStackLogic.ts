@@ -361,15 +361,26 @@ export function buildStackGroups(
   return { stacks, standalone }
 }
 
-const PR_BARE_URL_RE = /^https?:\/\/[^/]+\/([^/\s?#]+)\/([^/\s?#]+)\/pull\/(\d+)\/?$/i
+const PR_BARE_PATH_RE = /^\/([^/\s?#]+)\/([^/\s?#]+)\/pull\/(\d+)\/?$/i
 
-/** Parses bare GitHub Pull Request URLs (`https://host/owner/repo/pull/123`) for in-app navigation. */
+/** Parses bare GitHub Pull Request URLs (`https://host/owner/repo/pull/123`) including host identity for in-app navigation. */
 export function parseGitHubPrUrl(
   href: string
-): { readonly owner: string; readonly repo: string; readonly number: number } | null {
-  const match = PR_BARE_URL_RE.exec(href.trim())
+): { readonly host: string; readonly owner: string; readonly repo: string; readonly number: number } | null {
+  let parsed: URL
+  try {
+    parsed = new URL(href.trim())
+  } catch {
+    return null
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.search || parsed.hash) {
+    return null
+  }
+  const host = parsed.host.trim().toLowerCase()
+  if (!host) return null
+  const match = PR_BARE_PATH_RE.exec(parsed.pathname)
   if (!match) return null
   const num = Number(match[3])
   if (!Number.isInteger(num) || num <= 0) return null
-  return { owner: match[1], repo: match[2], number: num }
+  return { host, owner: match[1], repo: match[2], number: num }
 }

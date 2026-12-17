@@ -1,16 +1,37 @@
+import type { PluginUiHostBridge } from '@cherrystudio/plugin-sdk/ui'
+import {
+  gitProviderId,
+  VCS_TARGET_BRANCH_CHANGED_EVENT,
+  type VcsTargetBranchChangedPayload
+} from '@cherrystudio/plugin-vcs/contract'
+
 import type { WorkspaceGitHubStatus } from '../server/rpcContract'
 
 const GITHUB_REFRESH_EVENT = 'cherry:plugin-github:refresh'
 
 export interface SelectedGitHubPr {
   readonly workspacePath?: string
+  readonly host?: string
   readonly owner?: string
   readonly repo?: string
   readonly number: number
 }
 
+export interface SessionBoundPrRef {
+  readonly host?: string
+  readonly owner: string
+  readonly repo: string
+  readonly number: number
+}
+
 export type ResolvedRightPanelPrTarget =
-  | { readonly mode: 'repo'; readonly owner: string; readonly repo: string; readonly number: number }
+  | {
+      readonly mode: 'repo'
+      readonly host?: string
+      readonly owner: string
+      readonly repo: string
+      readonly number: number
+    }
   | { readonly mode: 'workspace'; readonly number: number }
 
 let selectedPr: SelectedGitHubPr | null = null
@@ -49,12 +70,50 @@ export function subscribeSelectedGitHubPr(
   }
 }
 
+export function parseSessionPrBindingKey(prKey: string): SessionBoundPrRef | null {
+  const sep = prKey.lastIndexOf('\0')
+  const identityPart = sep >= 0 ? prKey.slice(0, sep) : ''
+  const repoPart = sep >= 0 ? prKey.slice(sep + 1) : prKey
+  const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(repoPart)
+  if (!match) return null
+  const num = Number(match[3])
+  if (!Number.isSafeInteger(num) || num <= 0) return null
+  const hostSep = identityPart.indexOf('::')
+  const rawHost = hostSep > 0 ? identityPart.slice(0, hostSep).trim().toLowerCase() : ''
+  return {
+    ...(rawHost ? { host: rawHost } : {}),
+    owner: match[1],
+    repo: match[2],
+    number: num
+  }
+}
+
+export function getSessionBoundPrs(
+  sessionsByPr: Readonly<Record<string, readonly string[]>>,
+  sessionId: string | null | undefined
+): SessionBoundPrRef[] {
+  if (!sessionId) return []
+  const refs: SessionBoundPrRef[] = []
+  for (const [prKey, sessionIds] of Object.entries(sessionsByPr)) {
+    if (!sessionIds.includes(sessionId)) continue
+    const parsed = parseSessionPrBindingKey(prKey)
+    if (parsed) refs.push(parsed)
+  }
+  return refs
+}
+
 export function resolveSelectedPrRepoScope(
   selected: SelectedGitHubPr | null,
   status: WorkspaceGitHubStatus | null
 ): ResolvedRightPanelPrTarget | null {
   if (selected?.owner && selected?.repo) {
-    return { mode: 'repo', owner: selected.owner, repo: selected.repo, number: selected.number }
+    return {
+      mode: 'repo',
+      ...(selected.host ? { host: selected.host } : {}),
+      owner: selected.owner,
+      repo: selected.repo,
+      number: selected.number
+    }
   }
   if (status?.isGitHubRepo && status.ghInstalled && status.ghAuthenticated) {
     const number = selected?.number ?? status.pr?.number ?? null
@@ -71,6 +130,9 @@ export function isSelectedPrDifferentFromWorkspacePr(
 ): boolean {
   if (!selected || !status?.pr) return false
   if (selected.number !== status.pr.number) return true
+  if (selected.host && status.host && selected.host.toLowerCase() !== status.host.toLowerCase()) {
+    return true
+  }
   if (selected.owner && selected.repo && status.owner && status.repo) {
     return (
       selected.owner.toLowerCase() !== status.owner.toLowerCase() ||
@@ -78,6 +140,24 @@ export function isSelectedPrDifferentFromWorkspacePr(
     )
   }
   return false
+}
+
+export function subscribeVcsTargetBranchChanged(
+  bridge: PluginUiHostBridge | null | undefined,
+  workspacePath: string | null | undefined,
+  sessionId: string | null | undefined,
+  onChanged: (payload: VcsTargetBranchChangedPayload) => void
+): () => void {
+  if (!bridge || !workspacePath) return () => {}
+  return bridge.subscribeEvent<VcsTargetBranchChangedPayload>(
+    gitProviderId,
+    VCS_TARGET_BRANCH_CHANGED_EVENT,
+    (payload) => {
+      if (!payload || payload.workspacePath !== workspacePath) return
+      if (sessionId && payload.sessionId && payload.sessionId !== sessionId) return
+      onChanged(payload)
+    }
+  )
 }
 
 export function dispatchGitHubWorkspaceRefresh(workspacePath: string): void {

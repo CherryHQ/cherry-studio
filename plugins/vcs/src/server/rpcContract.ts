@@ -74,20 +74,37 @@ export const VcsCommitSchema = z.object({
 })
 export type VcsCommitDto = z.infer<typeof VcsCommitSchema>
 
-export const VcsTurnSnapshotSchema = z.object({
+export const VcsTurnSnapshotIncompleteReasonSchema = z.enum([
+  'baseline-timeout',
+  'baseline-skipped',
+  'concurrent-overlap',
+  'capture-failed'
+])
+export type VcsTurnSnapshotIncompleteReason = z.infer<typeof VcsTurnSnapshotIncompleteReasonSchema>
+
+const VcsTurnSnapshotBaseSchema = z.object({
   turnNumber: z.number().int().positive(),
   assistantMessageId: z.string().min(1),
   sessionId: z.string().min(1),
-  promptExcerpt: z.string().optional(),
-  beforeTreeOid: z.string().min(1),
-  afterTreeOid: z.string().min(1),
   status: z.enum(['completed', 'failed', 'stopped']),
   startedAt: z.number(),
-  completedAt: z.number(),
-  fileCount: z.number().int().nonnegative(),
-  additions: z.number().int().nonnegative(),
-  deletions: z.number().int().nonnegative()
+  completedAt: z.number()
 })
+
+export const VcsTurnSnapshotSchema = z.discriminatedUnion('completeness', [
+  VcsTurnSnapshotBaseSchema.extend({
+    completeness: z.literal('complete'),
+    beforeTreeOid: z.string().min(1),
+    afterTreeOid: z.string().min(1),
+    fileCount: z.number().int().nonnegative(),
+    additions: z.number().int().nonnegative(),
+    deletions: z.number().int().nonnegative()
+  }),
+  VcsTurnSnapshotBaseSchema.extend({
+    completeness: z.literal('incomplete'),
+    incompleteReason: VcsTurnSnapshotIncompleteReasonSchema
+  })
+])
 export type VcsTurnSnapshotDto = z.infer<typeof VcsTurnSnapshotSchema>
 
 export const VcsFileDiffSchema = z.object({

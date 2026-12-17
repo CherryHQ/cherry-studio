@@ -748,6 +748,12 @@ export function GitHubPrInboxPage() {
   const openPrRef = (item: PrRefTarget) => {
     const identityKey = activeIdentityRef.current
     if (!identityKey) return
+    const hostSep = identityKey.indexOf('::')
+    const activeHost = hostSep > 0 ? identityKey.slice(0, hostSep).trim().toLowerCase() : ''
+    if (item.host && activeHost && item.host.trim().toLowerCase() !== activeHost) {
+      void openExternalUrl(`https://${item.host}/${item.owner}/${item.repo}/pull/${item.number}`)
+      return
+    }
     const key = prTabKey(identityKey, item.owner, item.repo, item.number)
     setOpenTabs((prev) =>
       prev.some((tab) => tab.key === key)
@@ -2318,6 +2324,7 @@ export function GitHubPrInboxPage() {
                                     {activeDetail.body.trim() ? (
                                       <IssueMarkdownBody
                                         content={activeDetail.body}
+                                        currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
                                         onOpenUrl={openExternalUrl}
                                         onOpenPr={openPrRef}
                                         onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
@@ -2339,6 +2346,7 @@ export function GitHubPrInboxPage() {
                           <TabsContent value="activity" className="m-0 space-y-5">
                             <GitHubPrConversation
                               detail={activeDetail}
+                              currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
                               submitting={submitting}
                               replyDrafts={replyDrafts}
                               onReplyDraftChange={(threadId, value) =>

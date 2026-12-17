@@ -45,6 +45,7 @@
   "changes.scope.staged": "Hazırlanmış",
   "changes.scope.turn_number": "Tur #{{n}}",
   "changes.scope.turn_status.failed": "Başarısız",
+  "changes.scope.turn_status.incomplete": "Eksik",
   "changes.scope.turn_status.stopped": "Durduruldu",
   "changes.scope.turns": "Turlar",
   "changes.scope.unstaged": "Hazırlanmamış",

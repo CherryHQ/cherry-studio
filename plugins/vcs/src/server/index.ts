@@ -8,7 +8,13 @@ import {
   agentTurnBeforeHook
 } from '@cherrystudio/plugin-sdk/server/agent'
 
-import { gitProviderId, vcsProviderToken } from '../contract'
+import {
+  gitProviderId,
+  VCS_TARGET_BRANCH_CHANGED_EVENT,
+  type VcsTargetBranchChangedPayload,
+  vcsProviderToken
+} from '../contract'
+import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
 import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
@@ -46,8 +52,11 @@ export const vcsServerPlugin = defineServerPlugin({
 
     const turnSnapshots = createTurnSnapshotManager({
       provider,
-      storage: ctx.storage,
-      logger: ctx.logger
+      cache: ctx.persistCache,
+      logger: ctx.logger,
+      onSnapshotSaved: (payload) => {
+        ctx.events.emit(VCS_TURN_SNAPSHOTS_UPDATED_EVENT, payload, { sessionId: payload.sessionId })
+      }
     })
     ctx.hooks.tap(agentTurnBeforeHook, (input, call) => turnSnapshots.onTurnBefore(input, { signal: call.signal }))
     ctx.hooks.tap(agentTurnAfterHook, (input, call) => turnSnapshots.onTurnAfter(input, { signal: call.signal }))
@@ -84,17 +93,37 @@ export const vcsServerPlugin = defineServerPlugin({
           status: osContract.changes.status.handler(({ input, context }) =>
             provider.getStatus(input.workspacePath, { signal: context.signal })
           ),
-          resolveTargetBranch: osContract.changes.resolveTargetBranch.handler(async ({ input, context }) => ({
-            branch: await provider.resolveTargetBranch(input.workspacePath, {
+          resolveTargetBranch: osContract.changes.resolveTargetBranch.handler(async ({ input, context }) => {
+            const target = await provider.resolveTargetBranch(input.workspacePath, {
               signal: context.signal,
               sessionId: input.sessionId
             })
-          })),
-          setTargetBranch: osContract.changes.setTargetBranch.handler(async ({ input, context }) => ({
-            branch: await provider.setSessionTargetBranch(input.workspacePath, input.sessionId, input.targetBranch, {
-              signal: context.signal
-            })
-          })),
+            return {
+              branch: target?.ref ?? null
+            }
+          }),
+          setTargetBranch: osContract.changes.setTargetBranch.handler(async ({ input, context }) => {
+            const target = await provider.setSessionTargetBranch(
+              input.workspacePath,
+              input.sessionId,
+              input.targetBranch,
+              {
+                signal: context.signal
+              }
+            )
+            ctx.events.emit<VcsTargetBranchChangedPayload>(
+              VCS_TARGET_BRANCH_CHANGED_EVENT,
+              {
+                workspacePath: input.workspacePath,
+                sessionId: input.sessionId,
+                target
+              },
+              { sessionId: input.sessionId, workspacePath: input.workspacePath }
+            )
+            return {
+              branch: target.ref
+            }
+          }),
           commits: osContract.changes.commits.handler(async ({ input, context }) => [
             ...(await provider.listCommits(
               input.workspacePath,

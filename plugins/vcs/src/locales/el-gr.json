@@ -45,6 +45,7 @@
   "changes.scope.staged": "Σε αναμονή",
   "changes.scope.turn_number": "Γύρος #{{n}}",
   "changes.scope.turn_status.failed": "Απέτυχε",
+  "changes.scope.turn_status.incomplete": "Ημιτελές",
   "changes.scope.turn_status.stopped": "Διακόπηκε",
   "changes.scope.turns": "Γύροι",
   "changes.scope.unstaged": "Εκτός αναμονής",

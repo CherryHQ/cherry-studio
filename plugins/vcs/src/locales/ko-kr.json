@@ -45,6 +45,7 @@
   "changes.scope.staged": "스테이지됨",
   "changes.scope.turn_number": "턴 #{{n}}",
   "changes.scope.turn_status.failed": "실패",
+  "changes.scope.turn_status.incomplete": "불완전",
   "changes.scope.turn_status.stopped": "중지됨",
   "changes.scope.turns": "턴",
   "changes.scope.unstaged": "스테이지되지 않음",

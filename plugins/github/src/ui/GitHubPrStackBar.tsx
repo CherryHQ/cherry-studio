@@ -8,6 +8,7 @@ import type { PrStackChain, PrStackItemLike, PrStackNode } from './prStackLogic'
 type TranslateFn = (key: string, vars?: Record<string, unknown>) => string
 
 export interface PrRefTarget {
+  readonly host?: string
   readonly owner: string
   readonly repo: string
   readonly number: number

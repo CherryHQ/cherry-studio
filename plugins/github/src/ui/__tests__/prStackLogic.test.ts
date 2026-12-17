@@ -153,11 +153,13 @@ describe('prStackLogic', () => {
 
   it('parses bare GitHub PR URLs and skips deep sub-paths or issue URLs', () => {
     expect(parseGitHubPrUrl('https://github.com/CherryHQ/cherry-studio/pull/26479')).toEqual({
+      host: 'github.com',
       owner: 'CherryHQ',
       repo: 'cherry-studio',
       number: 26479
     })
     expect(parseGitHubPrUrl('https://ghe.example.com/team/app/pull/42/')).toEqual({
+      host: 'ghe.example.com',
       owner: 'team',
       repo: 'app',
       number: 42

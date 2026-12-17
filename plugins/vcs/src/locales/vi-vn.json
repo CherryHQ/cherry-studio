@@ -45,6 +45,7 @@
   "changes.scope.staged": "Đã đưa vào vùng chờ",
   "changes.scope.turn_number": "Lượt #{{n}}",
   "changes.scope.turn_status.failed": "Thất bại",
+  "changes.scope.turn_status.incomplete": "Không đầy đủ",
   "changes.scope.turn_status.stopped": "Đã dừng",
   "changes.scope.turns": "Các lượt",
   "changes.scope.unstaged": "Chưa đưa vào vùng chờ",

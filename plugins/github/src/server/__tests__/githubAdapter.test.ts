@@ -5,7 +5,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
-import type { VcsProvider } from '@cherrystudio/plugin-vcs/contract'
+import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
 
 import { createGitHubAgentContextProvider } from '../agentContext'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '../cli'
@@ -112,7 +112,7 @@ function createMockVcs(overrides?: Partial<MockVcsState>): {
       hasConflicts: state.hasConflicts
     })),
     listBranches: vi.fn(async () => []),
-    resolveTargetBranch: vi.fn(async () => state.targetBranch),
+    resolveTargetBranch: vi.fn(async () => (state.targetBranch ? parseTargetBranchRef(state.targetBranch) : null)),
     checkoutBranch,
     listCommits: vi.fn(async () => []),
     getDiffSummary: vi.fn(async () => []),
@@ -3293,6 +3293,9 @@ describe('review workflow mutations', () => {
 
   it('merges fallback PR from an isolated PR worktree without deleting the pushed generated worktree branch', async () => {
     const { provider } = createMockVcs({ branch: 'pr/26349-feat-derived-workspace' })
+    provider.listCommits = vi.fn(async () => [
+      { sha: 'oid-42', shortSha: 'oid-42', subject: 'PR head', author: 'dev', authoredAt: 1 }
+    ])
     provider.detectRepository = vi.fn(async () => ({
       root: '/repo-wt',
       commonDir: '/repo/.git',
@@ -3412,7 +3415,8 @@ describe('review workflow mutations', () => {
     }))
     provider.resolveTargetBranch = vi.fn(async (_cwd, opts) => {
       const sid = (opts as { readonly sessionId?: string } | undefined)?.sessionId
-      return (sid ? sessionTargets.get(sid) : undefined) ?? 'main'
+      const ref = (sid ? sessionTargets.get(sid) : undefined) ?? 'main'
+      return parseTargetBranchRef(ref, ref.startsWith('origin/') ? `refs/remotes/${ref}` : null, ['origin'])
     })
 
     const { runner } = createMockGh((args) => {

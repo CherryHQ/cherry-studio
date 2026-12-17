@@ -113,19 +113,19 @@ describe('createGitVcsProvider', () => {
     await storage.entity.set('session', 'sess-a', 'worktree', expectedRepoKey, { existingField: 1 })
 
     const p1 = createGitVcsProvider(git, { tempDir: path.join(tmp, 'tmp-1'), storage })
-    expect(await p1.setSessionTargetBranch(repo, 'sess-a', 'release')).toBe('release')
+    expect(await p1.setSessionTargetBranch(repo, 'sess-a', 'release')).toMatchObject({ ref: 'release' })
 
     const saved = await storage.entity.get<Record<string, unknown>>('session', 'sess-a', 'worktree', expectedRepoKey)
     expect(saved?.value).toEqual({ existingField: 1, targetBranch: 'release' })
 
     // Reload via a second provider instance and from a linked worktree sharing commonDir.
     const p2 = createGitVcsProvider(git, { tempDir: path.join(tmp, 'tmp-2'), storage })
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toBe('release')
-    expect(await p2.resolveTargetBranch(linkedWt, { sessionId: 'sess-a' })).toBe('release')
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({ ref: 'release' })
+    expect(await p2.resolveTargetBranch(linkedWt, { sessionId: 'sess-a' })).toMatchObject({ ref: 'release' })
 
     // Session isolation and omitted sessionId still resolve the repository default.
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-b' })).toBe('main')
-    expect(await p2.resolveTargetBranch(repo)).toBe('main')
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-b' })).toMatchObject({ ref: 'main' })
+    expect(await p2.resolveTargetBranch(repo)).toMatchObject({ ref: 'main' })
 
     // Invalid inputs are rejected.
     await expect(p1.setSessionTargetBranch(repo, '   ', 'main')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
@@ -144,11 +144,11 @@ describe('createGitVcsProvider', () => {
 
     // Corrupted stored targetBranch is ignored cleanly.
     await storage.entity.set('session', 'sess-bad', 'worktree', expectedRepoKey, { targetBranch: '-bad' })
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-bad' })).toBe('main')
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-bad' })).toMatchObject({ ref: 'main' })
 
     // Deleting the persisted target branch falls back cleanly to repo default.
     sh(repo, 'branch', '-D', 'release')
-    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toBe('main')
+    expect(await p2.resolveTargetBranch(repo, { sessionId: 'sess-a' })).toMatchObject({ ref: 'main' })
   })
   it('detects the repository and reports a clean tracking status', async () => {
     expect(await provider.detectRepository(tmp)).toBeNull()
@@ -288,7 +288,7 @@ describe('createGitVcsProvider', () => {
   })
 
   it('lists branches, resolves the target branch, and checks out a new branch', async () => {
-    expect(await provider.resolveTargetBranch(repo)).toBe('main')
+    expect(await provider.resolveTargetBranch(repo)).toMatchObject({ ref: 'main' })
 
     await provider.checkoutBranch(repo, { branch: 'feat/new', create: true })
     const branches = await provider.listBranches(repo)

@@ -1,5 +1,7 @@
 import type { VcsDiffScopeDto, VcsTurnSnapshotDto } from '../server/rpcContract'
 
+export type CompleteVcsTurnSnapshotDto = Extract<VcsTurnSnapshotDto, { completeness: 'complete' }>
+
 export type DiffPanelSelection =
   | { readonly mode: 'branch'; readonly targetBranch: string }
   | { readonly mode: 'working' }
@@ -10,9 +12,64 @@ export type DiffPanelSelection =
       readonly turnNumber: number
       readonly beforeTreeOid: string
       readonly afterTreeOid: string
-      readonly promptExcerpt?: string
     }
   | { readonly mode: 'commit'; readonly sha: string; readonly shortSha: string; readonly subject: string }
+
+export interface DiffLoadEntryState {
+  readonly loading: boolean
+  readonly error?: string
+}
+
+/** Narrows a turn snapshot DTO to one with complete before/after tree OIDs. */
+export function isCompleteTurnSnapshot(turn: VcsTurnSnapshotDto): turn is CompleteVcsTurnSnapshotDto {
+  return turn.completeness === 'complete'
+}
+
+/** Content-addressed scopes (`commit` and `turn`) are immutable and safe to reuse across switches. */
+export function isImmutableDiffSelection(selection: DiffPanelSelection): boolean {
+  return selection.mode === 'commit' || selection.mode === 'turn'
+}
+
+/** Removes any in-flight loading entries when a scope is aborted or left so re-entry never stalls. */
+export function dropLoadingDiffEntries<T extends DiffLoadEntryState>(entries: Record<string, T>): Record<string, T> {
+  let changed = false
+  const next: Record<string, T> = {}
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry.loading) {
+      changed = true
+      continue
+    }
+    next[key] = entry
+  }
+  return changed ? next : entries
+}
+
+/**
+ * Prepares cached file diffs when activating a scope: drops any loading entries,
+ * invalidates mutable scopes on re-entry, and keeps successful immutable diffs.
+ */
+export function prepareDiffCacheForScope<T extends DiffLoadEntryState>(
+  entries: Record<string, T>,
+  scopeKey: string,
+  selection: DiffPanelSelection
+): Record<string, T> {
+  const prefix = `${scopeKey}::`
+  const immutable = isImmutableDiffSelection(selection)
+  let changed = false
+  const next: Record<string, T> = {}
+  for (const [key, entry] of Object.entries(entries)) {
+    if (entry.loading) {
+      changed = true
+      continue
+    }
+    if (key.startsWith(prefix) && (!immutable || Boolean(entry.error))) {
+      changed = true
+      continue
+    }
+    next[key] = entry
+  }
+  return changed ? next : entries
+}
 
 /** Converts a UI selection into the server RPC scope union. */
 export function selectionToVcsScope(selection: DiffPanelSelection): VcsDiffScopeDto {
@@ -57,15 +114,14 @@ export function pickLatestTurn(turns: readonly VcsTurnSnapshotDto[]): VcsTurnSna
   return [...turns].sort((a, b) => b.completedAt - a.completedAt || b.turnNumber - a.turnNumber)[0] ?? null
 }
 
-/** Converts a turn snapshot DTO into a panel selection item. */
-export function turnToSelection(turn: VcsTurnSnapshotDto): Extract<DiffPanelSelection, { mode: 'turn' }> {
+/** Converts a complete turn snapshot DTO into a panel selection item. */
+export function turnToSelection(turn: CompleteVcsTurnSnapshotDto): Extract<DiffPanelSelection, { mode: 'turn' }> {
   return {
     mode: 'turn',
     assistantMessageId: turn.assistantMessageId,
     turnNumber: turn.turnNumber,
     beforeTreeOid: turn.beforeTreeOid,
-    afterTreeOid: turn.afterTreeOid,
-    ...(turn.promptExcerpt ? { promptExcerpt: turn.promptExcerpt } : {})
+    afterTreeOid: turn.afterTreeOid
   }
 }
 

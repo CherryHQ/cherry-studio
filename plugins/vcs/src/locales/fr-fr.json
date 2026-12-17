@@ -45,6 +45,7 @@
   "changes.scope.staged": "Indexés",
   "changes.scope.turn_number": "Tour #{{n}}",
   "changes.scope.turn_status.failed": "Échoué",
+  "changes.scope.turn_status.incomplete": "Incomplet",
   "changes.scope.turn_status.stopped": "Arrêté",
   "changes.scope.turns": "Tours",
   "changes.scope.unstaged": "Non indexés",

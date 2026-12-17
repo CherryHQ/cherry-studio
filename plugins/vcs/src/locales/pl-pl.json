@@ -45,6 +45,7 @@
   "changes.scope.staged": "W poczekalni",
   "changes.scope.turn_number": "Tura #{{n}}",
   "changes.scope.turn_status.failed": "Błąd",
+  "changes.scope.turn_status.incomplete": "Niekompletne",
   "changes.scope.turn_status.stopped": "Zatrzymano",
   "changes.scope.turns": "Tury",
   "changes.scope.unstaged": "Poza poczekalnią",

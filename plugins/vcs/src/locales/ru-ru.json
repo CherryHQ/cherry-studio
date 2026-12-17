@@ -45,6 +45,7 @@
   "changes.scope.staged": "Индексированные",
   "changes.scope.turn_number": "Шаг #{{n}}",
   "changes.scope.turn_status.failed": "Ошибка",
+  "changes.scope.turn_status.incomplete": "Неполный",
   "changes.scope.turn_status.stopped": "Остановлено",
   "changes.scope.turns": "Шаги",
   "changes.scope.unstaged": "Неиндексированные",

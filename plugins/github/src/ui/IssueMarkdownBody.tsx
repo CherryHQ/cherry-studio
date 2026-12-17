@@ -92,16 +92,20 @@ function omitHastNode<T extends { node?: unknown }>(props: T): Omit<T, 'node'> {
  */
 export function IssueMarkdownBody({
   content,
+  currentHost,
   onOpenUrl,
   onOpenPr,
   onToggleTask
 }: {
   readonly content: string
+  /** Active GitHub host for in-app PR links; links targeting a different host open their original URL externally. */
+  readonly currentHost?: string
   readonly onOpenPr?: (ref: PrRefTarget) => void
   readonly onOpenUrl: (url: string) => void
   readonly onToggleTask?: (checkboxOffset: number, checked: boolean) => void
 }) {
   const id = useId()
+  const normalizedCurrentHost = currentHost?.trim().toLowerCase() || null
   const components = useMemo(
     () => ({
       a: (props: ComponentProps<'a'> & { node?: unknown }) => {
@@ -114,8 +118,11 @@ export function IssueMarkdownBody({
               event.preventDefault()
               if (href) {
                 const pr = onOpenPr && parseGitHubPrUrl(href)
-                if (pr) onOpenPr?.(pr)
-                else onOpenUrl(href)
+                if (pr && (!normalizedCurrentHost || pr.host === normalizedCurrentHost)) {
+                  onOpenPr?.(pr)
+                } else {
+                  onOpenUrl(href)
+                }
               }
             }}>
             {children}
@@ -150,7 +157,7 @@ export function IssueMarkdownBody({
         )
       }
     }),
-    [content, onOpenPr, onOpenUrl, onToggleTask]
+    [content, normalizedCurrentHost, onOpenPr, onOpenUrl, onToggleTask]
   )
 
   return (

@@ -471,7 +471,9 @@ export const githubRpcContract = {
       .input(
         z.object({
           workspacePath: z.string().min(1),
-          number: z.number().int().positive().optional()
+          number: z.number().int().positive().optional(),
+          sessionId: z.string().optional(),
+          expectedRepo: ExpectedGitHubRepoSchema.optional()
         })
       )
       .output(PullRequestDetailSchema.nullable()),
@@ -479,6 +481,7 @@ export const githubRpcContract = {
       .input(
         z.object({
           workspacePath: z.string().min(1).optional(),
+          host: z.string().min(1).optional(),
           owner: z.string().min(1).optional(),
           repo: z.string().min(1).optional(),
           runId: z.string().min(1),
@@ -552,6 +555,7 @@ export const githubRpcContract = {
       .input(
         z.object({
           workspacePath: z.string().min(1),
+          sessionId: z.string().optional(),
           action: StackedActionKindSchema,
           expectedBranch: z.string().optional(),
           commitMessage: z.string().optional(),
@@ -600,6 +604,7 @@ export const githubRpcContract = {
     detail: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -638,6 +643,7 @@ export const githubRpcContract = {
     review: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -654,6 +660,7 @@ export const githubRpcContract = {
     comment: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -664,6 +671,7 @@ export const githubRpcContract = {
     replyThread: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),
@@ -675,6 +683,7 @@ export const githubRpcContract = {
     resolveThread: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           threadId: z.string().min(1),
           resolved: z.boolean()
         })
@@ -801,6 +810,7 @@ export const githubRpcContract = {
     merge: oc
       .input(
         z.object({
+          host: z.string().min(1).optional(),
           owner: z.string().min(1),
           repo: z.string().min(1),
           number: z.number().int().positive(),

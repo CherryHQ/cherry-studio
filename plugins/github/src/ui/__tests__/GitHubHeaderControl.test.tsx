@@ -33,6 +33,7 @@ const mockRpcClient = {
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useHostActions: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
+  useOptionalPluginUiHostBridge: () => null,
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({ t: (key: string) => key })
 }))

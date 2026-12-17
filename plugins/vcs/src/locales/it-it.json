@@ -45,6 +45,7 @@
   "changes.scope.staged": "In stage",
   "changes.scope.turn_number": "Turno #{{n}}",
   "changes.scope.turn_status.failed": "Non riuscito",
+  "changes.scope.turn_status.incomplete": "Incompleto",
   "changes.scope.turn_status.stopped": "Interrotto",
   "changes.scope.turns": "Turni",
   "changes.scope.unstaged": "Non in stage",

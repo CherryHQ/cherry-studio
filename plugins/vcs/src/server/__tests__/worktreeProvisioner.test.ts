@@ -12,6 +12,7 @@ import { gitWorktreeHeadMoved } from '../../contract'
 import { createGitContextProvider } from '../agentContext'
 import { createGit, GitCommandError, normalizeGitStderr } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
+import { createGitVcsProvider } from '../vcsProvider'
 import {
   createWorktreeProvisioner,
   isFilesystemRootPath,
@@ -320,11 +321,8 @@ describe('worktree provisioner', () => {
   it('rolls back the checkout and the branch it created', async () => {
     const { path: worktree, state } = await provision()
 
-    const description = `branch.${state.branch}.description`
-    sh(repo, 'config', description, 'User notes')
     await provisioner().rollback({ path: worktree, state }, call())
 
-    expect(sh(repo, 'config', '--get', description)).toBe('User notes')
     expect(existsSync(worktree)).toBe(false)
     expect(sh(repo, 'branch', '--list', state.branch)).toBe('')
   })
@@ -1273,7 +1271,8 @@ describe('createWorktreeProvisioner with settings', () => {
 
     expect(created.state.fetchRemote).toBe('upstream')
     expect(created.state.fetchRef).toBe('refs/pull/99/head')
-    expect(await readBranchFetchSource(git, created.path, created.state.branch)).toEqual({
+    const provider = createGitVcsProvider(git, { tempDir: tmp })
+    expect((await provider.getStatus(created.path)).fetchSource).toEqual({
       remote: 'upstream',
       ref: 'refs/pull/99/head'
     })

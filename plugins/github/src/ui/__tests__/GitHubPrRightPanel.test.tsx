@@ -40,12 +40,21 @@ const mockRpcClient = {
   }
 }
 
-vi.mock('@cherrystudio/plugin-sdk', () => ({
-  PluginErrorCode: { UNAVAILABLE: 'UNAVAILABLE' }
-}))
+vi.mock('@cherrystudio/plugin-sdk', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>()
+  return {
+    ...actual,
+    PluginErrorCode: {
+      ...(actual.PluginErrorCode as Record<string, string>),
+      UNAVAILABLE: 'UNAVAILABLE'
+    }
+  }
+})
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useHostActions: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
+  useOptionalPluginUiHostBridge: () => null,
+  usePersistCache: <T,>(_key: string, initial: T) => [initial, vi.fn()] as const,
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({
     t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)

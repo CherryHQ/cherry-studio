@@ -1,11 +1,21 @@
 import { GitPullRequest } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import {
+  useOptionalPluginUiHostBridge,
+  usePersistCache,
+  usePluginRpcClient,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import type { GitHubRpcContract } from '../server/rpcContract'
-import { setSelectedGitHubPr, subscribeGitHubWorkspaceRefresh } from './events'
+import {
+  getSessionBoundPrs,
+  setSelectedGitHubPr,
+  subscribeGitHubWorkspaceRefresh,
+  subscribeVcsTargetBranchChanged
+} from './events'
 import {
   dedupeSessionOverviewPrEntries,
   type SessionOverviewPrEntry,
@@ -19,13 +29,6 @@ import { MERGED_TEXT_CLASS } from './githubVisuals'
 
 export const GITHUB_PR_PANEL_ID = 'github-pr'
 const PREVIEW_ROW_LIMIT = 4
-
-function parsePrKey(prKey: string): { readonly owner: string; readonly repo: string; readonly number: number } | null {
-  const match = /^([^/]+)\/([^#]+)#(\d+)$/.exec(prKey)
-  if (!match) return null
-  const num = Number(match[3])
-  return Number.isSafeInteger(num) && num > 0 ? { owner: match[1], repo: match[2], number: num } : null
-}
 
 function getPrIconColor(entry: SessionOverviewPrEntry): string {
   if (entry.state === 'MERGED') return MERGED_TEXT_CLASS
@@ -42,21 +45,14 @@ function getPrIconColor(entry: SessionOverviewPrEntry): string {
  */
 export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
+  const bridge = useOptionalPluginUiHostBridge()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const { openRightPanel } = useAgentSessionActions()
   const [sessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
   const workspacePath = scope.workspacePath
   const cacheKey = sessionPrListCacheKey(scope.sessionId, workspacePath)
 
-  const boundPrRefs = useMemo(() => {
-    const refs: Array<{ readonly owner: string; readonly repo: string; readonly number: number }> = []
-    for (const [prKey, sessionIds] of Object.entries(sessionsByPr)) {
-      if (!sessionIds.includes(scope.sessionId)) continue
-      const parsed = parsePrKey(prKey.slice(prKey.lastIndexOf('\0') + 1))
-      if (parsed) refs.push(parsed)
-    }
-    return refs
-  }, [scope.sessionId, sessionsByPr])
+  const boundPrRefs = useMemo(() => getSessionBoundPrs(sessionsByPr, scope.sessionId), [scope.sessionId, sessionsByPr])
 
   const [entries, setEntries] = useState<readonly SessionOverviewPrEntry[]>(
     () => sessionPrListCache.get(cacheKey)?.value ?? []
@@ -95,6 +91,7 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
           )
           if (status.isGitHubRepo && status.ghInstalled && status.ghAuthenticated && status.pr) {
             const entry: SessionOverviewPrEntry = {
+              host: status.host,
               owner: status.owner,
               repo: status.repo,
               number: status.pr.number,
@@ -113,19 +110,36 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
           const details = await Promise.all(
             boundPrRefs
               .filter((ref) => !seen.has(sessionOverviewPrKey(ref)))
-              .map((ref) =>
-                client.inbox.detail({ owner: ref.owner, repo: ref.repo, number: ref.number, force }).catch(() => null)
-              )
+              .map(async (ref) => {
+                const detail = await client.inbox
+                  .detail({
+                    ...(ref.host ? { host: ref.host } : {}),
+                    owner: ref.owner,
+                    repo: ref.repo,
+                    number: ref.number,
+                    force
+                  })
+                  .catch(() => null)
+                return detail ? { detail, boundHost: ref.host } : null
+              })
           )
-          for (const detail of details) {
-            if (!detail) continue
-            const entryKey = sessionOverviewPrKey(detail)
+          for (const resolved of details) {
+            if (!resolved) continue
+            const { detail, boundHost } = resolved
+            const entryHost = detail.host ?? boundHost
+            const entryKey = sessionOverviewPrKey({
+              host: entryHost,
+              owner: detail.owner,
+              repo: detail.repo,
+              number: detail.number
+            })
             if (seen.has(entryKey)) continue
             seen.add(entryKey)
             const checksFailed = detail.checks.filter(
               (c) => c.normalizedState === 'FAILURE' || c.normalizedState === 'CANCELLED'
             ).length
             merged.push({
+              host: entryHost,
               owner: detail.owner,
               repo: detail.repo,
               number: detail.number,
@@ -154,6 +168,16 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
 
   useEffect(() => subscribeGitHubWorkspaceRefresh(workspacePath, () => void load(true)), [load, workspacePath])
 
+  useEffect(
+    () =>
+      subscribeVcsTargetBranchChanged(bridge, workspacePath, scope.sessionId, () => {
+        if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
+        sessionPrListCache.delete(cacheKey)
+        void load(true)
+      }),
+    [bridge, cacheKey, load, scope.sessionId, workspacePath]
+  )
+
   if (entries.length === 0) return null
 
   const visibleEntries = showAll ? entries : entries.slice(0, PREVIEW_ROW_LIMIT)
@@ -174,6 +198,7 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
             onClick={() => {
               setSelectedGitHubPr({
                 workspacePath: workspacePath ?? undefined,
+                host: entry.host,
                 owner: entry.owner,
                 repo: entry.repo,
                 number: entry.number

@@ -11,7 +11,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import {
+  useHostActions,
+  useOptionalPluginUiHostBridge,
+  usePluginRpcClient,
+  usePluginTranslation
+} from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Badge,
@@ -30,7 +35,11 @@ import {
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
-import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
+import {
+  dispatchGitHubWorkspaceRefresh,
+  subscribeGitHubWorkspaceRefresh,
+  subscribeVcsTargetBranchChanged
+} from './events'
 import {
   computeOverviewGitActions,
   type GitActionKind,
@@ -52,15 +61,20 @@ function getPrStatusDotClass(status: WorkspaceGitHubStatus): string {
 
 export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
+  const bridge = useOptionalPluginUiHostBridge()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const { notify } = useHostActions()
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
   const [status, setStatus] = useState<WorkspaceGitHubStatus | null>(null)
+  const [statusRefreshing, setStatusRefreshing] = useState(false)
   const [busy, setBusy] = useState(false)
   const latestWorkspaceRef = useRef<string | undefined>(workspacePath)
   const refreshSeqRef = useRef(0)
+  const statusRefreshingRef = useRef(false)
+  const baseBranchTouchedRef = useRef(false)
+  const prDraftTouchedRef = useRef(false)
 
   // Modal state for Commit / Push / Create PR
   const [actionDialogOpen, setActionDialogOpen] = useState(false)
@@ -72,6 +86,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
   const [prBody, setPrBody] = useState('')
   const [prDraft, setPrDraft] = useState(false)
   const [baseBranch, setBaseBranch] = useState('')
+  const [baseBranchTouched, setBaseBranchTouched] = useState(false)
 
   // 3-button Default Branch Guard dialog (T3 UX)
   const [defaultBranchGuardAction, setDefaultBranchGuardAction] = useState<GitActionKind | null>(null)
@@ -81,9 +96,13 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     const targetWorkspace = workspacePath
     const seq = ++refreshSeqRef.current
     if (!targetWorkspace) {
+      statusRefreshingRef.current = false
+      setStatusRefreshing(false)
       setStatus(null)
       return
     }
+    statusRefreshingRef.current = true
+    setStatusRefreshing(true)
     try {
       const next = await workspaceStatusCache.fetch(
         workspaceStatusCacheKey(targetWorkspace, scope.sessionId),
@@ -98,19 +117,39 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       if (code === PluginErrorCode.UNAVAILABLE) {
         setStatus(null)
       }
+    } finally {
+      if (latestWorkspaceRef.current === targetWorkspace && refreshSeqRef.current === seq) {
+        statusRefreshingRef.current = false
+        setStatusRefreshing(false)
+      }
     }
   }, [client, scope.sessionId, workspacePath])
 
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
     refreshSeqRef.current += 1
+    statusRefreshingRef.current = false
+    baseBranchTouchedRef.current = false
+    prDraftTouchedRef.current = false
     setStatus(null)
+    setStatusRefreshing(false)
     setBusy(false)
     setActionDialogOpen(false)
     setDialogExpectedBranch(null)
+    setBaseBranchTouched(false)
     setDefaultBranchGuardAction(null)
     setGuardBranch(null)
   }, [workspacePath, scope.sessionId])
+
+  useEffect(() => {
+    if (!actionDialogOpen || dialogMode !== 'commit_push_pr' || !status) return
+    if (!baseBranchTouchedRef.current) {
+      setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
+    }
+    if (!prDraftTouchedRef.current) {
+      setPrDraft(Boolean(status.prDefaultDraft))
+    }
+  }, [actionDialogOpen, dialogMode, status])
 
   useEffect(() => {
     if (!status) return
@@ -147,6 +186,15 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     })
   }, [refreshStatus, workspacePath])
 
+  useEffect(
+    () =>
+      subscribeVcsTargetBranchChanged(bridge, workspacePath, scope.sessionId, () => {
+        if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
+        void refreshStatus()
+      }),
+    [bridge, refreshStatus, scope.sessionId, workspacePath]
+  )
+
   useEffect(() => {
     if (typeof window === 'undefined' || !workspacePath) return
     const onFocus = () => void refreshStatus()
@@ -169,10 +217,12 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     }) => {
       const targetWorkspace = workspacePath
       if (!targetWorkspace) return
+      if (input.action === 'commit_push_pr' && statusRefreshingRef.current && !baseBranchTouchedRef.current) return
       setBusy(true)
       try {
         const res = await client.action.runStacked({
           workspacePath: targetWorkspace,
+          sessionId: scope.sessionId,
           action: input.action,
           expectedBranch: input.expectedBranch,
           featureBranch: input.featureBranch,
@@ -210,7 +260,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         }
       }
     },
-    [client, notify, sessionActions, t, workspacePath]
+    [client, notify, scope.sessionId, sessionActions, t, workspacePath]
   )
 
   const executePull = useCallback(async () => {
@@ -260,14 +310,20 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         return
       }
       const mode: StackedMode = kind === 'create_pr' ? 'commit_push_pr' : kind === 'commit' ? 'commit' : 'commit_push'
+      baseBranchTouchedRef.current = false
+      prDraftTouchedRef.current = false
+      setBaseBranchTouched(false)
       setDialogMode(mode)
       setDialogFeatureBranch(featureBranch)
       setDialogExpectedBranch(status.branch ?? null)
       setPrDraft(Boolean(status.prDefaultDraft))
       setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
       setActionDialogOpen(true)
+      if (mode === 'commit_push_pr') {
+        void refreshStatus()
+      }
     },
-    [executePull, executeStacked, sessionActions, status]
+    [executePull, executeStacked, refreshStatus, sessionActions, status]
   )
 
   const handleTriggerAction = useCallback(
@@ -425,7 +481,12 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         open={actionDialogOpen}
         onOpenChange={(open) => {
           setActionDialogOpen(open)
-          if (!open) setDialogExpectedBranch(null)
+          if (!open) {
+            setDialogExpectedBranch(null)
+            baseBranchTouchedRef.current = false
+            prDraftTouchedRef.current = false
+            setBaseBranchTouched(false)
+          }
         }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -480,7 +541,13 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-foreground">
-                    <Checkbox checked={prDraft} onCheckedChange={(checked) => setPrDraft(Boolean(checked))} />
+                    <Checkbox
+                      checked={prDraft}
+                      onCheckedChange={(checked) => {
+                        prDraftTouchedRef.current = true
+                        setPrDraft(Boolean(checked))
+                      }}
+                    />
                     <span>{t('dialog.pr_draft_label')}</span>
                   </label>
                   <div className="flex items-center gap-2">
@@ -491,7 +558,11 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
                       id="github-base-branch"
                       className="h-7 w-32 font-mono text-xs"
                       value={baseBranch}
-                      onChange={(e) => setBaseBranch(e.target.value)}
+                      onChange={(e) => {
+                        baseBranchTouchedRef.current = true
+                        setBaseBranchTouched(true)
+                        setBaseBranch(e.target.value)
+                      }}
                     />
                   </div>
                 </div>
@@ -505,7 +576,11 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
             </Button>
             <Button
               type="button"
-              disabled={busy || (dialogMode === 'commit_push_pr' && !prTitle.trim() && !commitMessage.trim())}
+              disabled={
+                busy ||
+                (dialogMode === 'commit_push_pr' &&
+                  ((!prTitle.trim() && !commitMessage.trim()) || (statusRefreshing && !baseBranchTouched)))
+              }
               onClick={() =>
                 void executeStacked({
                   action: dialogMode,

@@ -170,6 +170,7 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
 }
 
 export interface SessionOverviewPrEntry {
+  readonly host?: string
   readonly owner?: string
   readonly repo?: string
   readonly number: number
@@ -181,18 +182,24 @@ export interface SessionOverviewPrEntry {
 }
 
 export function sessionOverviewPrKey(entry: {
+  readonly host?: string
   readonly owner?: string
   readonly repo?: string
   readonly number: number
 }): string {
-  return entry.owner && entry.repo ? `${entry.owner}/${entry.repo}#${entry.number}` : `#${entry.number}`
+  const host = entry.host?.trim().toLowerCase()
+  if (entry.owner && entry.repo) {
+    const repoPart = `${entry.owner}/${entry.repo}#${entry.number}`
+    return host ? `${host}\0${repoPart}` : repoPart
+  }
+  return `#${entry.number}`
 }
 
 export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
   const seen = new Set<string>()
   const result: SessionOverviewPrEntry[] = []
   for (const entry of entries) {
-    const key = sessionOverviewPrKey(entry)
+    const key = sessionOverviewPrKey(entry).toLowerCase()
     if (seen.has(key)) continue
     seen.add(key)
     result.push(entry)
