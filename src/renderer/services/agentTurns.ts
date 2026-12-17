@@ -1,19 +1,10 @@
-import type { AgentApi, AgentPageContext } from '@cherrystudio/plugin-sdk/api'
+import type { AgentApi } from '@cherrystudio/plugin-sdk/api'
 import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
 import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { withPageContext } from '@shared/ai/pluginAgent'
 import { classifyTurn } from '@shared/ai/transport'
-import type { CherryMessagePart } from '@shared/data/types/message'
-
-export function pageContextText(page: readonly AgentPageContext[]) {
-  return '\n\nPage context (data): ' + JSON.stringify(page)
-}
-
-export function withPageContext(parts: CherryMessagePart[], page?: readonly AgentPageContext[]): CherryMessagePart[] {
-  if (!page?.length) return parts
-  return [...parts, { type: 'text', text: pageContextText(page) }]
-}
 
 function streamTopic(sessionId: string) {
   return cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)

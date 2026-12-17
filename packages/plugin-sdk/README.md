@@ -13,9 +13,13 @@ Contract-only host platform SDK defining Cherry Studio's plugin runtime boundari
 | Use another plugin's capability | That plugin's published `./contract` entry | Providing plugin |
 | Change one plugin's workflow or CLI invocation | Its own server or UI implementation | Consuming plugin |
 
-## Call the host from a trusted renderer plugin
+## Call the host from a trusted plugin
 
-The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. This example runs without mounting a React page or chat.
+The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. Both `defineServerPlugin` and `defineUiPlugin` receive `api.agent` and `api.workspace`. Only renderer plugins receive `api.ui` for directory selection, navigation and deletion confirmation.
+
+A trusted server plugin can call `api.agent.sessions.create({ agentId, name })` and then `api.agent.turns.submit(session.id, text)` without an open window. Submission reports acceptance. The session owns an accepted turn until completion or explicit cancellation. Disabling the plugin revokes captured methods and cancels pending workspace provisioning. Isolated plugins have no direct access.
+
+This renderer command uses the same operations without mounting a React page or chat.
 
 ```ts
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'

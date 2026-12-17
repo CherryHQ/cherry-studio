@@ -98,6 +98,94 @@ describe('WorkspaceEnvironmentService', () => {
     MockApplicationUtils.resetServices()
   })
 
+  async function registerCaller() {
+    let api!: ServerPluginContext['api']
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.caller',
+        setup(ctx) {
+          api = ctx.api
+        }
+      })
+    )
+    return api
+  }
+
+  it('runs trusted server commands without a window and revokes the captured client on disable', async () => {
+    const dispatchCommand = vi.fn().mockResolvedValue({ mode: 'blocked' })
+    const abortAndDrain = vi.fn()
+    MockApplicationUtils.setService('AiStreamManager', { dispatchCommand, abortAndDrain })
+    const api = await registerCaller()
+    expect(await api.agent.sessions.get('missing')).toBeNull()
+    await expect(api.workspace.register('relative')).rejects.toThrow()
+    const dir = mkdtempSync(path.join(tmpdir(), 'server-workspace-'))
+    try {
+      const workspace = await api.workspace.register(dir, 'Registered')
+      expect(workspace.name).toBe('Registered')
+      expect(await api.workspace.list()).toContainEqual(workspace)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+    expect(api).not.toHaveProperty('ui')
+    expect(await api.agent.list()).toContainEqual(expect.objectContaining({ id: 'agent-1' }))
+    expect(await api.workspace.list()).toContainEqual(expect.objectContaining({ id: workspaceId }))
+    const session = await api.agent.sessions.create({ agentId: 'agent-1', workspaceId, name: 'Review' })
+    expect(await api.agent.sessions.get(session.id)).toEqual(session)
+    expect(await api.agent.turns.submit(session.id, 'Review', [{ id: 'file', content: 'selected text' }])).toBe(false)
+    expect(dispatchCommand).toHaveBeenCalledWith({
+      trigger: 'submit-message',
+      topicId: 'agent-session:' + session.id,
+      headless: true,
+      userMessageParts: [
+        { type: 'text', text: 'Review' },
+        { type: 'text', text: expect.stringContaining('selected text') }
+      ]
+    })
+    await api.agent.turns.cancel(session.id)
+    expect(abortAndDrain).toHaveBeenCalledWith('agent-session:' + session.id, 'user-requested')
+    const submit = api.agent.turns.submit
+    await registry.deactivatePlugin('fixture.caller')
+    await expect(submit(session.id, 'late')).rejects.toThrow()
+    expect(dispatchCommand).toHaveBeenCalledTimes(1)
+  })
+
+  it('delivers server provisioning progress directly to the requesting plugin', async () => {
+    const api = await registerCaller()
+    const onProgress = vi.fn()
+    const created = await api.agent.sessions.create(
+      {
+        agentId: 'agent-1',
+        workspaceId,
+        name: 'Review',
+        provisioner: { pluginId: 'fixture.copy', provisionerId: 'copy', options: { label: 'branch' } }
+      },
+      { onProgress }
+    )
+    expect(onProgress).toHaveBeenCalledWith({ stageKey: 'copy.stage' })
+    expect(created.workspacePath).toBe('/tmp/env-parent-branch')
+  })
+
+  it('rolls back provisioning when the calling server plugin is disabled', async () => {
+    const api = await registerCaller()
+    const gate = Promise.withResolvers<void>()
+    vi.mocked(provisioner.provision).mockImplementationOnce(async () => {
+      await gate.promise
+      return { path: '/tmp/env-parent-cancelled', name: 'cancelled', state: { source: '/tmp/env-parent' } }
+    })
+    const pending = api.agent.sessions.create({
+      agentId: 'agent-1',
+      workspaceId,
+      name: 'Review',
+      provisioner: { pluginId: 'fixture.copy', provisionerId: 'copy', options: { label: 'branch' } }
+    })
+    await vi.waitFor(() => expect(provisioner.provision).toHaveBeenCalled())
+    await registry.deactivatePlugin('fixture.caller')
+    gate.resolve()
+    await expect(pending).rejects.toMatchObject({ code: WorkspaceEnvironmentErrorCode.CANCELLED })
+    expect(provisioner.rollback).toHaveBeenCalledOnce()
+    expect(envRows()).toHaveLength(0)
+  })
+
   function create(overrides: Partial<Parameters<WorkspaceEnvironmentService['createSession']>[0]> = {}) {
     return service.createSession({
       operationId: 'op-1',

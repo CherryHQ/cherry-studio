@@ -40,6 +40,7 @@ import type { PluginStorageClearedEvent } from '@shared/ipc/schemas/plugin'
 import type { WindowId } from '@shared/ipc/types'
 
 import { HookRegistry } from './HookRegistry'
+import { createServerPluginApi } from './serverPluginApi'
 
 const logger = loggerService.withContext('PluginRegistryService')
 
@@ -489,6 +490,7 @@ export class PluginRegistryService extends BaseService {
 
     return {
       pluginId,
+      api: createServerPluginApi(session.lifetime.signal),
       version: record.version,
       logger: {
         debug: (msg, meta) => pluginLogger.debug(msg, meta),

@@ -4,27 +4,13 @@ import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { agentTurns } from '@renderer/services/agentTurns'
-import { isSelectableAgent } from '@renderer/utils/agent/utils'
+import { summarizeAgents, toSessionSummary, toWorkspaceSummary, sessionInput } from '@shared/ai/pluginAgent'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
-import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const logger = loggerService.withContext('AgentClient')
-
-function toSessionSummary(session: AgentSessionEntity): AgentSessionSummary {
-  return {
-    id: session.id,
-    agentId: session.agentId,
-    name: session.name,
-    workspaceId: session.workspaceId ?? null,
-    workspacePath: getSessionWorkingDirectory(session) ?? null,
-    environmentId: session.environmentId ?? null,
-    environmentName: session.environment?.name ?? null,
-    updatedAt: session.updatedAt
-  }
-}
 
 interface WindowBindings extends Pick<UiApi, 'openSession' | 'confirmSessionDeletion'> {
   invalidate(keys: string | string[]): Promise<void>
@@ -60,11 +46,7 @@ class PluginApiService {
         turns: agentTurns,
         async list() {
           const res = await dataApiService.get('/agents', { query: { limit: AGENTS_MAX_LIMIT } })
-          return (res.items ?? []).filter(isSelectableAgent).map((a) => ({
-            id: a.id,
-            name: a.name,
-            model: a.model ?? null
-          }))
+          return summarizeAgents(res.items ?? [])
         },
         sessions: {
           async get(sessionId: string): Promise<AgentSessionSummary | null> {
@@ -119,16 +101,7 @@ class PluginApiService {
             }
 
             const created = await dataApiService.post('/agent-sessions', {
-              body: {
-                agentId: input.agentId,
-                name: input.name,
-                workspace: input.workspaceId
-                  ? {
-                      type: AGENT_WORKSPACE_TYPE.USER,
-                      workspaceId: input.workspaceId
-                    }
-                  : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
-              }
+              body: sessionInput(input)
             })
             await invalidate('/agent-sessions')
             return toSessionSummary(created)
@@ -138,13 +111,7 @@ class PluginApiService {
       workspace: {
         async list() {
           const workspaces = await dataApiService.get('/agent-workspaces')
-          return workspaces
-            .filter((w) => w.type === AGENT_WORKSPACE_TYPE.USER)
-            .map((w) => ({
-              id: w.id,
-              name: w.name,
-              path: w.path
-            }))
+          return workspaces.filter((w) => w.type === AGENT_WORKSPACE_TYPE.USER).map(toWorkspaceSummary)
         },
 
         async register(workspacePath: string, name?: string) {
@@ -153,11 +120,7 @@ class PluginApiService {
             ...(name ? { name } : {})
           })
           await invalidate('/agent-workspaces')
-          return {
-            id: created.id,
-            name: created.name,
-            path: created.path
-          }
+          return toWorkspaceSummary(created)
         }
       },
 
