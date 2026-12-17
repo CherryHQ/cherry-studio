@@ -148,6 +148,73 @@ describe('coordinator responsibility recovery', () => {
     }
   )
 
+  it.each([false, true])(
+    'waits for independent work and its receipt before flagging missing evidence (reverse rows: %s)',
+    async (reverse) => {
+      const a = await coordinateProject(begin(), reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      const start = owner.receive(a.deliveryId)
+      const first = await dispatchWork(start, { message: 'Prepare the report.', item: 1 })
+      const second = await dispatchWork(start, { message: 'Verify risks.', item: 2 })
+      settle(start)
+
+      const unavailable = { code: 'TARGET_UNAVAILABLE' as const, message: 'Unavailable' }
+      const lost = messages.failSessionDelivery(
+        messages.getSessionMessage(first.sessionId, first.deliveryId),
+        unavailable
+      )!
+      messages.failSessionDelivery(lost, unavailable)
+      expect(messages.getSessionMessage(lost.sessionId, lost.id).delivery?.status).toBe('failed')
+
+      dbh.sqlite.pragma(`reverse_unordered_selects = ${reverse ? 'ON' : 'OFF'}`)
+      try {
+        await reconcileAssignments()
+        expect(state(a.deliveryId)).toMatchObject({ needsReview: false, reviewDeliveryId: null })
+        pa.assertWorkDeliveryTx(dbh.db, second.sessionId, second.deliveryId)
+        const unread = messages.failSessionDelivery(
+          messages.getSessionMessage(second.sessionId, second.deliveryId),
+          unavailable
+        )!
+        await reconcileAssignments()
+        expect(state(a.deliveryId)).toMatchObject({ needsReview: false, reviewDeliveryId: null })
+        pa.assertCoordinatorClaimTx(dbh.db, owner.sessionId, unread.id)
+
+        settle(owner.receive(unread.id))
+        await reconcileAssignments()
+        expect(state(a.deliveryId)).toMatchObject({ needsReview: true, reviewDeliveryId: null })
+        expect(replies()).toHaveLength(0)
+        expect(all()).toHaveLength(3)
+      } finally {
+        dbh.sqlite.pragma('reverse_unordered_selects = OFF')
+      }
+    }
+  )
+
+  it('lets the coordinator consume an unknown external outcome without replaying the child', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
+      code: 'EXTERNAL_OUTCOME_UNKNOWN',
+      message: 'Execution could not be verified'
+    })!
+
+    await reconcileAssignments()
+    expect(state(a.deliveryId)).toMatchObject({ needsReview: false, reviewDeliveryId: null })
+    pa.assertCoordinatorClaimTx(dbh.db, owner.sessionId, receipt.id)
+    settle(owner.receive(receipt.id))
+    await reconcileAssignments()
+    expect(state(a.deliveryId)).toMatchObject({ needsReview: true, reviewDeliveryId: null })
+    expect(messages.getSessionMessage(child.sessionId, child.deliveryId).delivery).toMatchObject({
+      status: 'failed',
+      error: { code: 'EXTERNAL_OUTCOME_UNKNOWN' }
+    })
+    expect(replies()).toHaveLength(0)
+    expect(all()).toHaveLength(2)
+  })
+
   it('keeps the original unclaimed project and child inputs queued while paused and blocks archival', async () => {
     const a = await coordinateProject(begin(), reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)

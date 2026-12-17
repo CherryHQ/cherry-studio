@@ -49,7 +49,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
   const global = pa.getGlobalBindingTx(tx)
   const source = pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
   if (!global || !source) return []
-  const sharedChoices = source.mode === 'active' && workService.isPublicTx(tx, source.parent)
+  const publicSource = workService.isPublicTx(tx, source.parent)
   return tx
     .select({ work: works, obligation: assignments })
     .from(assignments)
@@ -62,7 +62,13 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
         eq(works.workspaceId, binding.workspaceId),
         or(
           isNull(assignments.outcome),
-          closed ? sql`json_extract(${inputs.delivery}, '$.projectEvent.sourceId') = ${origin.sourceRef}` : undefined
+          closed
+            ? and(
+                eq(inputs.deliveryInReplyTo, works.deliveryId),
+                sql`json_extract(${inputs.delivery}, '$.projectEvent.sourceId') = ${origin.sourceRef}`,
+                sql`json_extract(${inputs.data}, '$.deliveryReplyAnchor') = ${origin.turnRef}`
+              )
+            : undefined
         )
       )
     )
@@ -70,7 +76,10 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
     .all()
     .flatMap(({ work, obligation }) => {
       const same = source.parent.deliveryId === work.deliveryId
-      if (!same && (!sharedChoices || !workService.isPublicTx(tx, work))) return []
+      if (!same) {
+        const canShare = source.mode === 'active' || (source.mode === 'replay' && !!obligation.finalDeliveryId)
+        if (!canShare || !publicSource || !workService.isPublicTx(tx, work)) return []
+      }
       if (
         !obligation.outcome &&
         (obligation.needsReview ||
@@ -104,6 +113,16 @@ export class AssignmentChoiceRequired extends Error {
   readonly code = 'AMBIGUOUS_TARGET'
   constructor(readonly choices: ReturnType<typeof listParentAssignments>) {
     super('Select one current assignment reference.')
+  }
+}
+
+export class AssignmentNotReady extends Error {
+  constructor(readonly code: 'CHILD_WORK_PENDING' | 'CHILD_RESULT_UNVERIFIED') {
+    super(
+      code === 'CHILD_WORK_PENDING'
+        ? 'Child work or a reply is pending. Report progress if helpful, then end this turn. Do not poll or redispatch.'
+        : 'A child result could not be verified. Check the existing work and report the gap without repeating the action.'
+    )
   }
 }
 
@@ -198,6 +217,12 @@ function reportTx(
       .get()
     if (seen) return { result: receipt(seen.id) }
   }
+  if (input.final && origin) {
+    const children = pa.assignmentChildrenStateTx(tx, work, origin.sourceRef)
+    if (children === 'pending') throw new AssignmentNotReady('CHILD_WORK_PENDING')
+    if (children === 'unverified' && input.outcome === 'success')
+      throw new AssignmentNotReady('CHILD_RESULT_UNVERIFIED')
+  }
   if (input.outcome === 'success') {
     for (const child of tx.select().from(works).where(eq(works.parentDeliveryId, startId)).all()) {
       if (readJointWorkTx(tx, child.deliveryId)?.ready === false) unavailable()
@@ -250,10 +275,12 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply): Pr
   const report = application.get('DbService').withWriteTx((tx) => {
     assertCoordinatorTurn(origin)
     const available = candidatesTx(tx, origin, true)
-    const choices = available.filter((c) => !c.obligation.outcome)
-    const replay = available.find((c) => !!c.obligation.finalDeliveryId)
-    if (!input.assignment && choices.length > 1) throw new AssignmentChoiceRequired(choices.map((c) => c.choice))
-    const match = input.assignment ? available.find((c) => c.choice.ref === input.assignment) : (replay ?? choices[0])
+    if (!input.assignment && available.length > 1) {
+      const choices = available.filter(({ obligation }) => !obligation.outcome).map(({ choice }) => choice)
+      if (!choices.length) unavailable()
+      throw new AssignmentChoiceRequired(choices)
+    }
+    const match = input.assignment ? available.find(({ choice }) => choice.ref === input.assignment) : available[0]
     if (!match || match.status === 'accepted') unavailable()
     if (
       !match.obligation.outcome &&

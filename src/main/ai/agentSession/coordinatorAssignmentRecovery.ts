@@ -27,22 +27,6 @@ function deliveryTx(tx: DbOrTx, sessionId: string, id: string) {
     .get()
 }
 
-function waitForChildrenTx(tx: DbOrTx, work: AssistantWorkRow) {
-  for (const child of currentChildWorkTx(tx, work.deliveryId)) {
-    const request = works.verifyTx(tx, child, work.sessionId, child.sessionId)
-    if (request.status === 'accepted' || request.status === 'delivering') return 'pending'
-    const reply = tx
-      .select({ id: inputs.id, status: inputs.deliveryStatus })
-      .from(inputs)
-      .where(and(eq(inputs.sessionId, work.sessionId), eq(inputs.deliveryInReplyTo, child.deliveryId)))
-      .get()
-    if (!reply || reply.status === 'failed' || request.envelope.error?.code === 'EXTERNAL_OUTCOME_UNKNOWN')
-      return 'uncertain'
-    if (reply.status === 'accepted' || reply.status === 'delivering') return 'pending'
-  }
-  return 'settled'
-}
-
 function needsReview(tx: DbOrTx, deliveryId: string) {
   tx.update(assignments)
     .set({ needsReview: true })
@@ -89,9 +73,9 @@ function checkTx(tx: DbOrTx, work: AssistantWorkRow, now: number) {
       return 'unresolved' as const
     if (start.status !== 'consumed') return
     if (start.envelope.outcome !== 'success') return 'unresolved' as const
-    const children = waitForChildrenTx(tx, work)
+    const children = pa.assignmentChildrenStateTx(tx, work)
     if (children === 'pending') return
-    if (children === 'uncertain') return 'unresolved' as const
+    if (children === 'unverified') return 'unresolved' as const
     if (assignment.reviewDeliveryId) {
       const prior = deliveryTx(tx, sessionId, assignment.reviewDeliveryId)
       if (prior?.status === 'accepted' || prior?.status === 'delivering') return

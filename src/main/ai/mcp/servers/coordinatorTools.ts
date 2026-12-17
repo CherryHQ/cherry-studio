@@ -17,7 +17,7 @@ import {
   listCoordinatorPlans
 } from '@main/ai/agentSession/coordinatorPlans'
 import { publishToUser, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
-import { AssignmentChoiceRequired, replyToParent } from '@main/ai/agentSession/coordinatorReply'
+import { AssignmentChoiceRequired, AssignmentNotReady, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { InvalidWorkMaterialError } from '@main/ai/messages/coordinatorAttachments'
 import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
@@ -66,6 +66,8 @@ function tool<S extends z.ZodObject>(
         signal.throwIfAborted()
         if (error instanceof AssignmentChoiceRequired)
           return { isError: true, output: JSON.stringify({ code: error.code, choices: error.choices }) }
+        if (error instanceof AssignmentNotReady)
+          return { isError: true, output: JSON.stringify({ code: error.code, message: error.message }) }
         if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
         return {
           isError: true,

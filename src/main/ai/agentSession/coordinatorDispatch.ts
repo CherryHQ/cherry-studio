@@ -616,40 +616,38 @@ export function listWorkTargets(origin: TrustedTurn) {
       ? { sourceId: parent.sourceId, parentDeliveryId: parent.deliveryId }
       : undefined
   const work = works.listCurrent(origin.sessionId, db, scope, privateSource).flatMap(({ work, status, delivery }) => {
+    const assignment = readAssignmentTx(db, work.deliveryId)
+    let card: ReturnType<typeof publications.work> | undefined
     try {
-      works.verifyTx(db, work, origin.sessionId, work.sessionId)
+      if (!privateSource && (assignment || (status === 'consumed' && delivery?.outcome === 'success'))) {
+        card = publications.work(work.workRef, scope)
+        if (card.revision !== work.revision || card.blocker === 'unavailable') return []
+      } else {
+        works.verifyTx(db, work, origin.sessionId, work.sessionId)
+      }
     } catch (error) {
       if (isDataApiError(error)) return []
       throw error
     }
     const ref = key('w', work.workRef, work.revision)
-    const assignment = readAssignmentTx(db, work.deliveryId)
     const joint = readJointWorkTx(db, work.deliveryId)
     current.set(ref, work)
-    const results =
-      !privateSource &&
-      (assignment ? assignment.outcome === 'success' : status === 'consumed' && delivery?.outcome === 'success')
-        ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
-            const ref = key('r', work.workRef, work.revision, fileEntryId)
-            files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
-            return { ref, name }
-          })
-        : []
+    const results = card?.artifacts.map(({ fileEntryId, name }) => {
+      const ref = key('r', work.workRef, work.revision, fileEntryId)
+      files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
+      return { ref, name }
+    })
+    const assignmentStatus = assignment?.outcome ? 'consumed' : status === 'accepted' ? 'accepted' : 'delivering'
     return [
       {
         ref,
-        title: scope ? projectWorkTitleTx(db, work) : work.title,
-        status: assignment
-          ? assignment.outcome
-            ? 'consumed'
-            : status === 'accepted'
-              ? 'accepted'
-              : 'delivering'
-          : status,
+        title: card?.title ?? (scope ? projectWorkTitleTx(db, work) : work.title),
+        status: assignment ? (card?.status === 'blocked' ? 'blocked' : assignmentStatus) : status,
         outcome: assignment ? assignment.outcome : delivery?.outcome,
+        ...(assignment && card?.blocker && { blocker: card.blocker }),
         ...(assignment && { projectAssignment: true }),
         ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
-        ...(results.length ? { results } : {})
+        ...(results?.length ? { results } : {})
       }
     ]
   })
