@@ -14,7 +14,7 @@ export async function marketplaceNavigation(page: Page): Promise<void> {
   await expect(agent).toHaveAttribute('aria-pressed', 'true')
   await expect(marketplace.getByRole('group', { name: 'Categories', exact: true })).toBeVisible()
 
-  await types.getByRole('button', { name: /^MCP\b/ }).click()
+  await types.getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\b/ }).click()
   await expect(marketplace.getByRole('button', { name: 'More sources', exact: true })).toBeVisible()
   const search = marketplace.getByRole('textbox', { name: 'Search resources', exact: true })
   await search.fill('@cherry/filesystem')
