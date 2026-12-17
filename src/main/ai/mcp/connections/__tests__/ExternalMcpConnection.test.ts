@@ -28,7 +28,12 @@ import { shouldReportFailure } from '@shared/utils/errorReporting'
 
 import { classifyMcpFailure } from '../../failureFacts'
 import { McpAuthorizationCompleted, McpOAuthCoordinator } from '../../oauth/McpOAuthCoordinator'
-import { McpOAuthClientProvider } from '../../oauth/provider'
+import {
+  DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL,
+  DEFAULT_MCP_OAUTH_REDIRECT_URL,
+  MCP_OAUTH_CLIENT_METADATA_URL_ENV,
+  McpOAuthClientProvider
+} from '../../oauth/provider'
 import { oauthServerUrlHash } from '../../oauth/storage'
 import {
   authorizeExternalMcpScope,
@@ -1186,6 +1191,81 @@ describe('ExternalMcpConnection OAuth + fallback composition', () => {
       expect(openMock).toHaveBeenCalledTimes(1)
       expect(seenAuthHeaders).toEqual([null, 'Bearer rejected-oauth-token'])
     })
+  })
+
+  it('connects via CIMD when the authorization server advertises client_id_metadata_document_supported without a registration endpoint', async () => {
+    const previousEnvUrl = process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    delete process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+    try {
+      await withTempOAuthDir(async () => {
+        const handler = createLegacyHandler()
+        const tokenRequests: URLSearchParams[] = []
+        installInteractiveCallbackOpenMock()
+        fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init)
+          const url = request.url
+          if (url === 'https://oauth-legacy-mcp.test/.well-known/oauth-protected-resource/mcp') {
+            return Response.json({ resource: oauthServerUrl, authorization_servers: [oauthIssuer] })
+          }
+          if (url === `${oauthIssuer}/.well-known/oauth-authorization-server`) {
+            return Response.json({
+              issuer: oauthIssuer,
+              authorization_endpoint: `${oauthIssuer}/oauth/authorize`,
+              token_endpoint: `${oauthIssuer}/oauth/token`,
+              response_types_supported: ['code'],
+              grant_types_supported: ['authorization_code', 'refresh_token'],
+              token_endpoint_auth_methods_supported: ['none'],
+              code_challenge_methods_supported: ['S256'],
+              authorization_response_iss_parameter_supported: true,
+              client_id_metadata_document_supported: true
+            })
+          }
+          if (url === `${oauthIssuer}/oauth/token`) {
+            const params = new URLSearchParams(await request.clone().text())
+            tokenRequests.push(params)
+            return Response.json({
+              access_token: 'fresh-oauth-token',
+              refresh_token: 'refresh-1',
+              token_type: 'Bearer'
+            })
+          }
+          if (url === oauthServerUrl) {
+            if (request.headers.get('authorization') !== 'Bearer fresh-oauth-token') {
+              return unauthorizedResponse()
+            }
+            return fetchMcpHandler(handler, input, init)
+          }
+          throw new Error(`Unexpected request: ${url}`)
+        })
+
+        try {
+          const connection = await createExternalMcpConnection({
+            server: oauthServer,
+            appVersion: '0.0.0-test',
+            events,
+            log: createLog(),
+            connectTimeoutMs: 5_000
+          })
+          try {
+            expect((await connection.listTools()).map((tool) => tool.name)).toContain('mx_quote')
+            expect(openMock).toHaveBeenCalledTimes(1)
+            const openedUrl = new URL(openMock.mock.calls[0]?.[0] as string)
+            expect(openedUrl.searchParams.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+            expect(openedUrl.searchParams.get('redirect_uri')).toBe(DEFAULT_MCP_OAUTH_REDIRECT_URL)
+            expect(tokenRequests).toHaveLength(1)
+            expect(tokenRequests[0]?.get('client_id')).toBe(DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL)
+            expect(tokenRequests[0]?.get('grant_type')).toBe('authorization_code')
+          } finally {
+            await connection.close()
+          }
+        } finally {
+          await handler.close()
+        }
+      })
+    } finally {
+      if (previousEnvUrl === undefined) delete process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV]
+      else process.env[MCP_OAUTH_CLIENT_METADATA_URL_ENV] = previousEnvUrl
+    }
   })
 
   it('recreates missing plugin data stdio cwd before launching transport', async () => {
