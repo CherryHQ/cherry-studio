@@ -1295,13 +1295,15 @@ const lmStudioFetcher: ModelFetcher = {
   match: (p) => matchesPreset(p, SystemProviderIds.lmstudio),
   fetch: async (provider, signal) => {
     // Both native and OpenAI-compatible endpoints must resolve from the server root.
-    const root = withoutTrailingApiVersion(
-      replaceUrlPathEnd(formatApiHost(getBaseUrl(provider), false), /\/api\/v[01]$/)
-    )
+    const root = withoutTrailingApiVersion(formatApiHost(getBaseUrl(provider), false).replace(/\/api\/v[01]$/, ''))
     let response: z.infer<typeof LMStudioModelsResponseSchema>
+    // The legacy root resolver can strip an /api/v0 suffix from a query value instead of the path.
+    const serverRoot = root.includes('?')
+      ? withoutTrailingApiVersion(replaceUrlPathEnd(formatApiHost(getBaseUrl(provider), false), /\/api\/v[01]$/))
+      : root
     try {
       response = await getFromApi({
-        url: appendUrlPath(root, '/api/v1/models'),
+        url: appendUrlPath(serverRoot, '/api/v1/models'),
         headers: defaultHeaders(provider),
         responseSchema: LMStudioModelsResponseSchema,
         abortSignal: signal
@@ -1313,7 +1315,7 @@ const lmStudioFetcher: ModelFetcher = {
         providerId: provider.id,
         errorType: getErrorType(error)
       })
-      return listOpenAICompatibleModels(provider, formatApiHost(root), signal)
+      return listOpenAICompatibleModels(provider, formatApiHost(serverRoot), signal)
     }
 
     return listing(

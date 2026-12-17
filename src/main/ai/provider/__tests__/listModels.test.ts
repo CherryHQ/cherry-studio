@@ -438,6 +438,8 @@ describe('listModels — LM Studio', () => {
   it.each([
     'http://lmstudio.test:1234',
     'http://lmstudio.test:1234/api/v0',
+    'http://lmstudio.test:1234/api/v1/?tenant=A',
+    'http://lmstudio.test:1234/v1?target=/api/v0',
     'http://lmstudio.test:1234/api/v1/',
     'http://lmstudio.test:1234/v1/',
     'http://lmstudio.test:1234#'
@@ -450,8 +452,8 @@ describe('listModels — LM Studio', () => {
     expect(models).toHaveLength(1)
     expect(models[0]).toMatchObject({ apiModelId: 'granite-3.0-2b-instruct' })
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-      'http://lmstudio.test:1234/api/v1/models',
-      'http://lmstudio.test:1234/v1/models'
+      'http://lmstudio.test:1234/api/v1/models' + new URL(baseUrl).search,
+      'http://lmstudio.test:1234/v1/models' + new URL(baseUrl).search
     ])
   })
 })
