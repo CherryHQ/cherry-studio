@@ -638,7 +638,7 @@ describe('Realtime S2S adapters', () => {
     await gemini.close()
   })
 
-  it('keeps overlapping Gemini Live user input open across turnComplete even when finished is omitted', async () => {
+  it('keeps new overlapping Gemini Live user input open across turnComplete and finalizes pre-assistant trailing fragments', async () => {
     const { sockets, createWebSocket } = createMockWsFactory()
     const gemini = createGeminiLiveSession({ credential: { apiKey: 'gem-key' } }, { createWebSocket })
     const events: RealtimeVoiceEvent[] = []
@@ -648,23 +648,37 @@ describe('Realtime S2S adapters', () => {
     sockets[0]!.emitMessage(JSON.stringify({ setupComplete: {} }))
     await connectPromise
 
-    // User starts speaking before assistant responds, then continues overlapping with omitted `finished`.
-    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { inputTranscription: { text: 'Wait, ' } } }))
+    // Pre-assistant user utterance whose trailing chunk arrives alongside assistant output without `finished`.
+    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { inputTranscription: { text: 'Check ' } } }))
     sockets[0]!.emitMessage(
       JSON.stringify({
         serverContent: {
-          outputTranscription: { text: 'Sure, doing that.', finished: true },
-          inputTranscription: { text: 'actually check ' }
+          outputTranscription: { text: 'Checking now.', finished: true },
+          inputTranscription: { text: 'the logs' }
         }
       })
     )
     sockets[0]!.emitMessage(JSON.stringify({ serverContent: { turnComplete: true } }))
+
+    // New user utterance that starts AFTER assistant output begins must stay open across the assistant's turnComplete.
     sockets[0]!.emitMessage(
-      JSON.stringify({ serverContent: { inputTranscription: { text: 'tests first', finished: true } } })
+      JSON.stringify({
+        serverContent: {
+          outputTranscription: { text: 'Here is what I found.', finished: true }
+        }
+      })
+    )
+    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { inputTranscription: { text: 'Wait, ' } } }))
+    sockets[0]!.emitMessage(JSON.stringify({ serverContent: { turnComplete: true } }))
+    sockets[0]!.emitMessage(
+      JSON.stringify({ serverContent: { inputTranscription: { text: 'check tests first', finished: true } } })
     )
 
     const finalUserTurns = events.filter((e) => e.type === 'user_transcript' && e.final)
-    expect(finalUserTurns).toEqual([{ type: 'user_transcript', text: 'Wait, actually check tests first', final: true }])
+    expect(finalUserTurns).toEqual([
+      { type: 'user_transcript', text: 'Check the logs', final: true },
+      { type: 'user_transcript', text: 'Wait, check tests first', final: true }
+    ])
     await gemini.close()
   })
 

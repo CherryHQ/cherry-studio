@@ -173,7 +173,9 @@ export function createGeminiLiveSession(
       }
       if (content.inputTranscription) {
         const final = Boolean(content.inputTranscription.finished)
-        if (assistantTurnStarted && !final) {
+        // Only treat input that begins after assistant output starts as an overlapping next user turn;
+        // late trailing fragments of a pre-assistant utterance still belong to the completing turn.
+        if (assistantTurnStarted && !final && !inputTranscript.trim()) {
           inputStartedDuringAssistantTurn = true
         }
         inputTranscript += content.inputTranscription.text ?? ''
