@@ -546,6 +546,14 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         target: '/tmp/tools'
       })
       const confirm = await screen.findByRole('button', { name: action })
+      const dialog = screen.getByTestId('install-extension-dialog')
+      expect(dialog).toHaveAccessibleName('Skills')
+      expect(dialog).toHaveAccessibleDescription(/does not contain any skills.*SKILL.md/i)
+      expect(within(dialog).getByRole('alert')).toHaveTextContent(/does not contain any skills/i)
+      expect(within(dialog).queryByText('Review Plugin')).not.toBeInTheDocument()
+      expect(
+        within(dialog).queryByText(/components this plugin package will add before installing/i)
+      ).not.toBeInTheDocument()
       expect(confirm).toBeDisabled()
       expect(screen.getByText(/does not contain any skills.*SKILL.md/i)).toBeVisible()
       if (mcpOnly) {
