@@ -22,7 +22,9 @@ export type McpResourceTemplate = z.infer<typeof McpResourceTemplateSchema>
 
 export type McpProgressEvent = {
   callId: string
-  progress: number // 0-1 range
+  topicId?: string
+  progress: number // 0-1 range (negative when only statusMessage is updated)
+  statusMessage?: string
 }
 
 export type McpServerLogEntry = {

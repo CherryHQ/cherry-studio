@@ -38,6 +38,11 @@ const codeEditorGutterTheme = EditorView.theme({
   }
 })
 
+// Editor canvases skip the focus halo and let the caret mark focus, so drop CodeMirror's dotted outline.
+const codeEditorFocusTheme = EditorView.theme({
+  '&.cm-focused': { outline: 'none' }
+})
+
 /**
  * A code editor component based on CodeMirror.
  * This is a wrapper of ReactCodeMirror.
@@ -232,6 +237,7 @@ const CodeEditor = ({
       ...langExtensions,
       ...(wrapped ? [EditorView.lineWrapping] : []),
       codeEditorGutterTheme,
+      codeEditorFocusTheme,
       saveKeymapExtension,
       blurExtension,
       heightListenerExtension
@@ -349,7 +355,9 @@ const CodeEditor = ({
         scrollCleanupRef.current = () => scrollElement.removeEventListener('scroll', handleScroll)
       }}
       onChange={(_value, viewUpdate) => {
-        if (onChange && viewUpdate.docChanged) onChange(viewUpdate.state.sliceDoc())
+        if (!onChange || !viewUpdate.docChanged) return
+        handleUpdate(viewUpdate)
+        onChange(viewUpdate.state.sliceDoc())
       }}
       basicSetup={basicSetup}
       style={{

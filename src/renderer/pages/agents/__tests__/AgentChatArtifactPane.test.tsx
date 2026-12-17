@@ -18,7 +18,14 @@ const ipcRequestMock = vi.hoisted(() => vi.fn())
 const showDoctorMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@renderer/ipc', () => ({
-  ipcApi: { on: vi.fn(() => vi.fn()), request: ipcRequestMock },
+  ipcApi: {
+    on: vi.fn(() => vi.fn()),
+    request: (route: string, ...args: unknown[]) => {
+      if (route === 'terminal.list') return Promise.resolve({ resources: [], truncated: false })
+      if (route === 'terminal.cleanup.status') return Promise.resolve({ count: 0 })
+      return ipcRequestMock(route, ...args)
+    }
+  },
   useIpcOn: vi.fn()
 }))
 
@@ -414,9 +421,10 @@ vi.mock('@renderer/components/NavbarIcon', () => ({
 }))
 
 vi.mock('@renderer/data/hooks/useCache', async () => {
-  const { MockUseCache } = await import('@test-mocks/renderer/useCache')
+  const { MockUseCache, MockUseCacheUtils } = await import('@test-mocks/renderer/useCache')
 
   return {
+    MockUseCacheUtils,
     ...MockUseCache,
     useCache: MockUseCache.useCache,
     useSharedCache: () => [null, vi.fn()],
@@ -496,10 +504,6 @@ const agentSessionPartsMocks = vi.hoisted(() => ({
   useAgentSessionParts: vi.fn()
 }))
 
-vi.mock('@renderer/data/hooks/useDataApi', () => ({
-  useInvalidateCache: () => vi.fn()
-}))
-
 vi.mock('@renderer/hooks/useAgentSessionParts', () => ({
   useAgentSessionParts: agentSessionPartsMocks.useAgentSessionParts
 }))
@@ -508,23 +512,16 @@ vi.mock('@renderer/hooks/useChatWithHistory', () => ({
   useChatWithHistory: () => ({
     activeExecutions: [],
     sendMessage: vi.fn(),
-    stop: vi.fn(),
-    setMessages: vi.fn()
+    stop: vi.fn()
   })
 }))
 
-vi.mock('@renderer/hooks/useExecutionOverlay', () => ({
-  useExecutionOverlay: () => ({
-    overlay: {},
-    liveAssistants: [],
-    disposeOverlay: vi.fn(),
-    reset: vi.fn()
-  })
-}))
+vi.mock('@renderer/hooks/useHistoryReplies', () => ({ useHistoryReplies: () => [] }))
+vi.mock('@renderer/hooks/useTopicSpeech', () => ({ useTopicSpeech: () => {} }))
+vi.mock('@renderer/hooks/useTopicCompletion', () => ({ useTopicCompletion: () => {} }))
 
 vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
-  useTopicStreamStatus: () => ({ isPending: false }),
-  useTopicOverlayHandoffOnTerminal: () => {}
+  useTopicStreamStatus: () => ({ isPending: false })
 }))
 
 vi.mock('@renderer/utils/agentSession', () => ({
@@ -696,8 +693,23 @@ describe('AgentChat artifact pane', () => {
     rerender: ReturnType<typeof render>['rerender'],
     props: Partial<ComponentProps<typeof AgentChat>> = {}
   ) => rerender(<AgentChat {...activeSessionProps()} {...props} />)
+  const openWorkbenchTool = (toolId: string) => {
+    const pin = screen.queryByTestId(`workbench-pin-${toolId}`)
+    if (pin) {
+      fireEvent.click(pin)
+      return
+    }
+    if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+      const toggle = screen.getByTestId('agent-workbench-toggle')
+      if (toggle.getAttribute('aria-pressed') !== 'true') fireEvent.click(toggle)
+      if (!screen.queryByTestId(`workbench-tool-tile-${toolId}`)) {
+        fireEvent.click(screen.getByTestId('agent-resources-plus'))
+      }
+    }
+    fireEvent.click(screen.getByTestId(`workbench-tool-tile-${toolId}`))
+  }
   const openFilesPane = () => {
-    fireEvent.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' }))
+    openWorkbenchTool('files')
   }
   const closeRightPane = () => {
     fireEvent.click(
@@ -705,7 +717,11 @@ describe('AgentChat artifact pane', () => {
     )
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    const cacheMod = (await import('@test-mocks/renderer/useCache')) as {
+      MockUseCacheUtils: { resetMocks: () => void }
+    }
+    cacheMod.MockUseCacheUtils.resetMocks()
     showDoctorMock.mockReset()
     ipcRequestMock.mockReset()
     ipcRequestMock.mockImplementation((route: string) =>
@@ -726,7 +742,7 @@ describe('AgentChat artifact pane', () => {
       hasOlder: false,
       loadOlder: vi.fn(),
       refresh: vi.fn(),
-      seedReservedMessages: vi.fn(),
+      revalidate: vi.fn(),
       deleteMessage: vi.fn()
     })
     activeSessionMocks.result = {
@@ -802,18 +818,16 @@ describe('AgentChat artifact pane', () => {
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'false')
 
-    const shortcut = screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })
-
-    fireEvent.click(shortcut)
+    openFilesPane()
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'true')
 
-    expect(document.querySelector('[data-shell-tab-shortcut="files"]')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'true')
 
     closeRightPane()
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'false')
-    expect(document.querySelector('[data-shell-tab-shortcut="files"]')).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByTestId('agent-workbench-toggle')).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('keeps the selected artifact file when maximizing and restoring the pane', () => {
@@ -864,7 +878,7 @@ describe('AgentChat artifact pane', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: 'agent.preview_pane.preview' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'trace.label' }))
+    openWorkbenchTool('trace')
 
     expect(screen.getByTestId('artifact-pane')).toHaveAttribute('data-view-mode', 'code')
 
@@ -1006,7 +1020,7 @@ describe('AgentChat artifact pane', () => {
 
     expect(artifactPane).not.toBeInTheDocument()
     expect(rightPane).toHaveAttribute('data-open', 'false')
-    expect(screen.queryByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeNull()
+    expect(screen.queryByTestId('agent-workbench-toggle')).toBeNull()
 
     rerenderAgentChat(rerender, {
       pane: <aside data-testid="session-pane" />,
@@ -1014,7 +1028,7 @@ describe('AgentChat artifact pane', () => {
       panePosition: 'left'
     })
 
-    expect(screen.getByRole('button', { name: 'agent.right_pane.tabs.files' })).toBeEnabled()
+    expect(screen.getByTestId('agent-workbench-toggle')).toBeEnabled()
     expect(rightPane).toHaveAttribute('data-open', 'false')
     expect(screen.queryByTestId('artifact-pane')).not.toBeInTheDocument()
 
@@ -1028,7 +1042,7 @@ describe('AgentChat artifact pane', () => {
   it('unmounts a visited trace tab keyed on the session traceId when developer mode is on', async () => {
     renderAgentChat({ pane: <aside data-testid="session-pane" />, paneOpen: true, panePosition: 'left' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'trace.label' }))
+    openWorkbenchTool('trace')
 
     expect(screen.getByTestId('artifact-right-pane')).toHaveAttribute('data-open', 'true')
     const tracePane = await screen.findByTestId('trace-pane')

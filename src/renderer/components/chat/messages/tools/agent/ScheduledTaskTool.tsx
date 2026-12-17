@@ -22,12 +22,12 @@ import type { ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ScheduledTaskResult } from './scheduledTaskResult'
+import type { ScheduledTaskResult } from '../model/scheduledTaskResult'
 
 // Loaded on first edit: the editor pulls in selectors and lists that most cards never open.
-const TaskFormDialog = lazy(async () => {
-  const module = await import('@renderer/components/ScheduledTask/TaskFormDialog')
-  return { default: module.TaskFormDialog }
+const SelectableTaskFormDialog = lazy(async () => {
+  const module = await import('@renderer/components/ScheduledTask/SelectableTaskFormDialog')
+  return { default: module.SelectableTaskFormDialog }
 })
 
 function formatNextRun(value: string) {
@@ -89,7 +89,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const agents = useMemo(() => [{ id: task.agentId, name: agent?.name ?? task.agentId }], [agent?.name, task])
+  const agents = useMemo(
+    () => [{ id: task.agentId, name: agent?.name ?? task.agentId, type: agent?.type }],
+    [agent?.name, agent?.type, task]
+  )
   const channelNames = (task.channelIds ?? []).map(
     (channelId) => channels.find((channel) => channel.id === channelId)?.name || channelId
   )
@@ -209,7 +212,7 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
 
       {editorRequested ? (
         <Suspense fallback={null}>
-          <TaskFormDialog
+          <SelectableTaskFormDialog
             open={editOpen}
             task={task}
             agents={agents}

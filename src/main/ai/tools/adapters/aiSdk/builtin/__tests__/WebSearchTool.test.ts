@@ -3,6 +3,7 @@ import type { StepResult, ToolSet } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getLastTerminalToolFailure, stopOnTerminalToolFailure } from '@main/ai/runtime/aiSdk/loop/toolLoopTermination'
+import type * as WebSearchModule from '@main/services/webSearch'
 import { WebSearchConfigError, type WebSearchConfigErrorCode } from '@main/services/webSearch'
 
 const { fetchUrls, searchKeywords } = vi.hoisted(() => ({
@@ -10,14 +11,13 @@ const { fetchUrls, searchKeywords } = vi.hoisted(() => ({
   searchKeywords: vi.fn()
 }))
 
-vi.mock('@application', () => ({
-  application: {
-    get: (name: string) => {
-      if (name === 'WebSearchService') return { fetchUrls, searchKeywords }
-      throw new Error(`unexpected service: ${name}`)
-    }
+vi.mock('@main/services/webSearch', async (importOriginal) => {
+  const actual = await importOriginal<typeof WebSearchModule>()
+  return {
+    ...actual,
+    webSearchService: { fetchUrls, searchKeywords }
   }
-}))
+})
 
 import { createWebFetchToolEntry } from '../WebFetchTool'
 import { createWebSearchToolEntry, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '../WebSearchTool'

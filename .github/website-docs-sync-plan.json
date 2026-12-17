@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "destination": "desktop",
+  "baseline": "20be5e183a417eb31afe88abb6eaeddc960f3e59",
+  "baselineHeads": {
+    "desktop": "a36b3dbd26d7b716d8a98803d0649ae44189ac12",
+    "website": "aa2c6fab456361c749755c0f7e4e8afc8d604f49"
+  },
+  "heads": {
+    "desktop": "03aaea71c6115f3361c8fd76b12a3722280f4ede",
+    "website": "cb82dc3d59d8365de5325c996ef91bc63ac3e071"
+  },
+  "trees": {
+    "desktop": "97d92c3d620658bac55c264a15a5ab9f7e65a2a4",
+    "website": "b401e2e8943d8cabac94895f9e0c083da8043c71"
+  },
+  "result": "7b6964b8169e4010866778f0ca34efeec23a6aac"
+}

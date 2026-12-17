@@ -91,4 +91,29 @@ describe('KnowledgeIndexStore integration (real better-sqlite3)', () => {
     expect(hybridHits.length).toBeGreaterThan(0)
     expect(hybridHits.every((hit) => hit.materialId === 'm1')).toBe(true)
   })
+
+  it('finds a name starting with a supplementary character at a chunk boundary', () => {
+    const text = '文'.repeat(511) + '𠮷野家' + '本'.repeat(562)
+    const chunks = splitTextWithOffsets(text, { chunkSize: 512, chunkOverlap: 0 })
+    store.rebuildMaterial('names', {
+      material: { relativePath: 'names.txt' },
+      content: { text },
+      units: chunks.map(({ start, end }, unitIndex) => ({
+        unitType: 'chunk',
+        unitIndex,
+        charStart: start,
+        charEnd: end
+      })),
+      usesEmbeddings: false,
+      embeddings: []
+    })
+
+    expect(store.search({ queryText: '𠮷野家', mode: 'bm25', topK: 1 })).toMatchObject([{ materialId: 'names' }])
+    expect(
+      store
+        .listMaterialUnits('names')
+        .map((unit) => unit.text)
+        .join('')
+    ).toBe(text)
+  })
 })

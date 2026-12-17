@@ -167,7 +167,7 @@ describe('ai.agent.create IPC schema', () => {
 })
 
 describe('ai.agent.session.fork IPC schema', () => {
-  it('accepts only the source session and checkpoint message, rejecting history reconstruction', () => {
+  it('accepts host-controlled fork targets but rejects injected paths and history reconstruction', () => {
     const forkSession = aiRequestSchemas['ai.agent.session.fork'].input
     const input = {
       sourceSessionId: '11111111-1111-4111-8111-111111111111',
@@ -175,6 +175,16 @@ describe('ai.agent.session.fork IPC schema', () => {
     }
 
     expect(forkSession.parse(input)).toEqual(input)
+    const targetEnvironment = {
+      kind: 'provision',
+      pluginId: 'fixture.copy',
+      provisionerId: 'copy',
+      options: { label: 'ref' }
+    }
+    expect(forkSession.parse({ ...input, targetEnvironment }).targetEnvironment).toEqual(targetEnvironment)
+    expect(forkSession.safeParse({ ...input, targetEnvironment: { ...targetEnvironment, path: '/tmp' } }).success).toBe(
+      false
+    )
     expect(forkSession.safeParse({ ...input, allowHistoryRebuild: true }).success).toBe(false)
   })
 })
@@ -190,6 +200,13 @@ describe('ai.agent.session.delete IPC schema', () => {
       deleteSessions.safeParse({ sessionIds: Array.from({ length: 201 }, (_, i) => `session-${i}`) }).success
     ).toBe(false)
   })
+})
+
+it('requires a valid workspace source and session for workspace switching', () => {
+  const schema = aiRequestSchemas['ai.agent.session.workspace.set'].input
+  expect(schema.safeParse({ sessionId: 'session', workspace: { type: 'system' } }).success).toBe(true)
+  expect(schema.safeParse({ sessionId: 'session', workspace: { type: 'user' } }).success).toBe(false)
+  expect(schema.safeParse({ sessionId: '', workspace: { type: 'system' } }).success).toBe(false)
 })
 
 describe('ai.agent.session.restore IPC schema', () => {
@@ -234,5 +251,64 @@ describe('ai.agent.skill_session.create IPC schema', () => {
   it('returns only the prepared Session id', () => {
     expect(createSkillSessionResult.parse({ sessionId: 'session-1' })).toEqual({ sessionId: 'session-1' })
     expect(createSkillSessionResult.safeParse({ sessionId: 'session-1', skillId: 'skill-1' }).success).toBe(false)
+  })
+})
+
+describe('composer follow-up queue IPC schemas', () => {
+  const enqueue = aiRequestSchemas['ai.followups.enqueue'].input
+  const beginEdit = aiRequestSchemas['ai.followups.begin_edit'].input
+  const id = '11111111-1111-4111-8111-111111111111'
+  const validDraft = {
+    text: 'draft',
+    tokens: [{ id: 'token-1', kind: 'file', label: 'file.txt', index: 0, textOffset: 0 }]
+  }
+  const validPayload = {
+    text: 'draft',
+    userMessageParts: [{ type: 'text', text: 'draft' }],
+    attachments: [
+      {
+        fileTokenSourceId: 'source-1',
+        path: '/tmp/file.txt',
+        data: Uint8Array.from([1, 2]),
+        name: 'file.txt',
+        origin_name: 'file.txt',
+        ext: '.txt',
+        size: 2,
+        type: 'document'
+      }
+    ],
+    mentionedModels: ['openai::gpt-4o'],
+    reasoningEffort: 'default',
+    serviceTier: 'standard',
+    fastMode: false,
+    chatTarget: { parentAnchorId: null, mode: 'active-path' }
+  }
+
+  it('accepts the clone-safe draft and payload shape main reads', () => {
+    expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload }).success).toBe(true)
+  })
+
+  it.each([
+    ['draft text', { draft: { ...validDraft, text: 3 } }],
+    ['draft tokens', { draft: { ...validDraft, tokens: {} } }],
+    ['payload parts', { payload: { ...validPayload, userMessageParts: {} } }],
+    [
+      'attachment path',
+      { payload: { ...validPayload, attachments: [{ ...validPayload.attachments[0], path: 'relative' }] } }
+    ],
+    [
+      'attachment bytes',
+      { payload: { ...validPayload, attachments: [{ ...validPayload.attachments[0], data: 'bytes' }] } }
+    ],
+    ['mentioned models', { payload: { ...validPayload, mentionedModels: ['bad-id'] } }]
+  ])('rejects a malformed enqueue %s before main can store it', (_name, patch) => {
+    expect(enqueue.safeParse({ topicId: 'topic-1', draft: validDraft, payload: validPayload, ...patch }).success).toBe(
+      false
+    )
+  })
+
+  it('rejects a malformed outgoing edit before main can change the queue', () => {
+    const outgoing = { id, draft: validDraft, payload: { ...validPayload, userMessageParts: null } }
+    expect(beginEdit.safeParse({ topicId: 'topic-1', id, outgoing }).success).toBe(false)
   })
 })

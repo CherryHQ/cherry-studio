@@ -25,18 +25,22 @@ export function resolveModels(mentionedModelIds: UniqueModelId[] | undefined, de
 }
 
 /**
- * Assistant model when `assistantId` is given, otherwise the
- * `chat.default_model_id` preference. Returned `assistantId` is
- * `undefined` (not a sentinel) for assistant-less topics.
+ * Use the persisted assistant's model, falling back to the explicit selection
+ * when unbound. Assistant-less topics use the global preference and return
+ * an undefined assistant ID.
  */
-export function resolveAssistantModelId(assistantId: string | null | undefined): {
+export function resolveAssistantModelId(
+  assistantId: string | null | undefined,
+  fallbackModelId?: UniqueModelId
+): {
   assistantId: string | undefined
   defaultModelId: UniqueModelId
 } {
   if (assistantId) {
     const assistant = assistantDataService.getById(assistantId)
-    if (!assistant.modelId) throw new Error(`Assistant ${assistantId} has no model configured`)
-    return { assistantId, defaultModelId: assistant.modelId }
+    const defaultModelId = assistant.modelId ?? fallbackModelId
+    if (!defaultModelId) throw new Error(`Assistant ${assistantId} has no model configured`)
+    return { assistantId, defaultModelId }
   }
 
   const defaultModelId = application.get('PreferenceService').get('chat.default_model_id') as UniqueModelId | null

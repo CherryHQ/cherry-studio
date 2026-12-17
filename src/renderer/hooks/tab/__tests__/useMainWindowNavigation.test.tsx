@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
   setActiveTab: vi.fn(),
   updateTab: vi.fn(),
   attachTab: vi.fn(),
+  closeTabs: vi.fn(),
+  activeTabId: 'legacy',
   tabs: [] as Array<{ id: string; type: 'route' | 'miniapp'; url: string; title: string }>,
   initData: null as
     | { kind: 'navigation'; to: string; requestId: number }
@@ -39,7 +41,9 @@ vi.mock('../useTabs', () => ({
     openTab: mocks.openTab,
     setActiveTab: mocks.setActiveTab,
     updateTab: mocks.updateTab,
-    attachTab: mocks.attachTab
+    attachTab: mocks.attachTab,
+    closeTabs: mocks.closeTabs,
+    activeTabId: mocks.activeTabId
   })
 }))
 
@@ -56,11 +60,73 @@ afterEach(() => {
   cleanup()
   vi.clearAllMocks()
   mocks.tabs = []
+  mocks.activeTabId = 'legacy'
   mocks.initData = null
   mocks.ipcListeners.clear()
 })
 
 describe('useMainWindowNavigation', () => {
+  it('reuses a pending settings tab while restoring CodeMate and receiving another link', () => {
+    mocks.tabs = [{ id: 'legacy', type: 'route', url: '/app/code?id=cursor', title: 'CodeMate' }]
+    mocks.openTab.mockReturnValue('settings-new')
+    const { rerender } = render(<MainWindowNavigationHarness />)
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, {
+        cancelable: true,
+        detail: { path: '/app/code?tool=pi' }
+      })
+    )
+    expect(mocks.openTab).toHaveBeenCalledExactlyOnceWith('/settings/local-agents?id=cursor', {
+      title: 'settings.title'
+    })
+    mocks.tabs = [
+      ...mocks.tabs,
+      { id: 'settings-new', type: 'route', url: '/settings/local-agents?id=cursor', title: 'Settings' }
+    ]
+    mocks.activeTabId = 'settings-new'
+    rerender(<MainWindowNavigationHarness />)
+    expect(mocks.updateTab).toHaveBeenCalledWith(
+      'settings-new',
+      expect.objectContaining({ url: '/settings/local-agents?tool=pi' })
+    )
+    expect(mocks.closeTabs).toHaveBeenCalledWith(['legacy'], 'settings-new')
+  })
+
+  it('closes restored CodeMate tabs and keeps the current settings tab', () => {
+    mocks.tabs = [
+      { id: 'legacy', type: 'route', url: '/app/code?id=cursor', title: 'CodeMate' },
+      { id: 'old-tool', type: 'route', url: '/app/code?tool=pi', title: 'Pi' },
+      { id: 'settings', type: 'route', url: '/settings/provider', title: 'Settings' }
+    ]
+    render(<MainWindowNavigationHarness />)
+    expect(mocks.updateTab).toHaveBeenCalledWith(
+      'settings',
+      expect.objectContaining({ url: '/settings/local-agents?id=cursor' })
+    )
+    expect(mocks.closeTabs).toHaveBeenCalledWith(['legacy', 'old-tool'], 'settings')
+    expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it.each(['', '?id=cursor', '?tool=openai-codex'])(
+    'redirects legacy CodeMate requests into existing settings: %s',
+    (search) => {
+      mocks.tabs = [{ id: 'settings', type: 'route', url: '/settings/provider', title: 'Settings' }]
+      render(<MainWindowNavigationHarness />)
+      window.dispatchEvent(
+        new CustomEvent(OPEN_MAIN_ROUTE_EVENT, {
+          cancelable: true,
+          detail: { path: '/app/code' + search }
+        })
+      )
+      expect(mocks.openTab).not.toHaveBeenCalled()
+      expect(mocks.updateTab).toHaveBeenCalledWith(
+        'settings',
+        expect.objectContaining({ url: '/settings/local-agents' + search })
+      )
+      expect(mocks.setActiveTab).toHaveBeenCalledWith('settings')
+    }
+  )
+
   it('retargets the existing Notes tab instead of opening another editor', () => {
     mocks.tabs = [{ id: 'notes-1', type: 'route', url: '/app/notes', title: 'Notes' }]
     render(<MainWindowNavigationHarness />)
@@ -73,6 +139,39 @@ describe('useMainWindowNavigation', () => {
     expect(mocks.openTab).not.toHaveBeenCalled()
     expect(mocks.updateTab).toHaveBeenCalledWith('notes-1', { url: '/app/notes?notePath=%2Fnotes%2FTopic.md' })
     expect(mocks.setActiveTab).toHaveBeenCalledWith('notes-1')
+  })
+
+  it.each(['/app/knowledge', '/app/chat', '/app/agents'])(
+    'activates the open tab for a bare %s request instead of opening another',
+    (path) => {
+      mocks.tabs = [
+        { id: 'other-1', type: 'route', url: '/app/notes', title: 'Notes' },
+        { id: 'route-1', type: 'route', url: `${path}?x=abc`, title: 'Page' }
+      ]
+      render(<MainWindowNavigationHarness />)
+
+      window.dispatchEvent(new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { detail: { path } }))
+
+      expect(mocks.setActiveTab).toHaveBeenCalledWith('route-1')
+      expect(mocks.openTab).not.toHaveBeenCalled()
+      // The tab keeps the entity it is already showing.
+      expect(mocks.updateTab).not.toHaveBeenCalled()
+    }
+  )
+
+  it('opens a Knowledge tab for a bare request when none is open, and still opens distinct entity URLs', () => {
+    mocks.tabs = [{ id: 'knowledge-1', type: 'route', url: '/app/knowledge?baseId=a', title: 'Knowledge' }]
+    render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { detail: { path: '/app/knowledge?baseId=b' } }))
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/knowledge?baseId=b')
+
+    mocks.tabs = []
+    mocks.openTab.mockClear()
+    cleanup()
+    render(<MainWindowNavigationHarness />)
+    window.dispatchEvent(new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { detail: { path: '/app/knowledge' } }))
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/knowledge')
   })
 
   it('keeps consecutive saved-note requests in one newly opened Notes tab', () => {
@@ -283,5 +382,70 @@ describe('useMainWindowNavigation', () => {
 
     expect(event.defaultPrevented).toBe(false)
     expect(mocks.openTab).not.toHaveBeenCalled()
+  })
+
+  it('reuses a single /app/marketplace tab and preserves sub-view on bare Extensions clicks', () => {
+    mocks.tabs = [{ id: 'ext-1', type: 'route', url: '/app/marketplace/plugins', title: 'extensions.title' }]
+    render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/app/marketplace' } })
+    )
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('ext-1')
+    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/app/marketplace/mcp' } })
+    )
+    expect(mocks.openTab).not.toHaveBeenCalled()
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-1', {
+      url: '/app/marketplace/mcp',
+      lastAccessTime: expect.any(Number)
+    })
+  })
+
+  it('redirects legacy /settings/{mcp,skills,plugins} requests into the Extensions tab without touching Settings', () => {
+    mocks.tabs = [{ id: 'settings-1', type: 'route', url: '/settings/provider', title: 'settings.title' }]
+    mocks.openTab.mockReturnValue('ext-new')
+    const { rerender } = render(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/settings/mcp/servers' } })
+    )
+    expect(mocks.openTab).toHaveBeenCalledWith('/app/marketplace/mcp')
+    expect(mocks.updateTab).not.toHaveBeenCalled()
+
+    mocks.tabs = [
+      ...mocks.tabs,
+      { id: 'ext-new', type: 'route', url: '/app/marketplace/mcp', title: 'extensions.title' }
+    ]
+    rerender(<MainWindowNavigationHarness />)
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/settings/skills/s1?scope=system' } })
+    )
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-new', {
+      url: '/app/marketplace/skills/s1?scope=system',
+      lastAccessTime: expect.any(Number)
+    })
+
+    window.dispatchEvent(
+      new CustomEvent(OPEN_MAIN_ROUTE_EVENT, { cancelable: true, detail: { path: '/settings/plugins/p1' } })
+    )
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-new', {
+      url: '/app/marketplace/plugins/p1',
+      lastAccessTime: expect.any(Number)
+    })
+  })
+
+  it('migrates persisted legacy /settings/mcp tabs on mount into /app/marketplace/*', () => {
+    mocks.tabs = [{ id: 'ext-legacy', type: 'route', url: '/settings/mcp/servers', title: 'Settings' }]
+    render(<MainWindowNavigationHarness />)
+
+    expect(mocks.updateTab).toHaveBeenCalledWith('ext-legacy', {
+      url: '/app/marketplace/mcp',
+      title: 'extensions.title'
+    })
   })
 })

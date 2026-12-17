@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest'
 
-import { harnessContract } from '@cherrystudio/agent-behavior'
+import { harnessContract } from '@cherrystudio/agent-behavior/testing'
 
 import { openDurableHarness } from './behaviorHarness'
 

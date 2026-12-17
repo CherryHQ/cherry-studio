@@ -18,8 +18,13 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { defaultHandlersFor, type SqliteErrorHandlers, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbType } from '@data/db/types'
-import { notifyModelsDeleted, selectSessionsUsingModelsTx } from '@data/services/modelDeletionEffects'
+import {
+  clearSessionsUsingLocalModelsTx,
+  notifyModelsDeleted,
+  selectSessionsUsingModelsTx
+} from '@data/services/modelDeletionEffects'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import {
   createCustomModel,
   inferCustomModelReasoning,
@@ -31,7 +36,11 @@ import {
   type ResolvedReasoningProfile,
   type ResolvedServiceTierControl
 } from '@data/services/ProviderRegistryService'
-import { isProviderIdentityAvailable, providerService } from '@data/services/ProviderService'
+import {
+  isProviderIdentityAvailable,
+  providerAvailabilityColumns,
+  providerService
+} from '@data/services/ProviderService'
 import { insertManyWithOrderKey } from '@data/services/utils/orderKey'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -51,13 +60,14 @@ import type {
   RuntimeReasoning
 } from '@shared/data/types/model'
 import { createUniqueModelId, MODEL_CAPABILITY, ReasoningConfigSchema } from '@shared/data/types/model'
-import { projectModelParameterSupport } from '@shared/utils/model'
+import { getRawModelId, projectModelParameterSupport } from '@shared/utils/model'
+import { isSupportedOpenRouterChatModel } from '@shared/utils/provider'
 
 const logger = loggerService.withContext('DataApi:ModelService')
 const SQLITE_INARRAY_CHUNK = 500
 
 /**
- * Model rows joined to their provider's identity columns, so edition availability
+ * Model rows joined to their provider's identity columns, so retired provider filtering
  * is decided from this one query. Every `user_model` row has a provider row (FK,
  * ON DELETE CASCADE), so the inner join drops nothing.
  */
@@ -65,8 +75,7 @@ function selectWithProviderIdentity(tx: Pick<DbType, 'select'>) {
   return tx
     .select({
       model: userModelTable,
-      providerId: userProviderTable.providerId,
-      presetProviderId: userProviderTable.presetProviderId
+      ...providerAvailabilityColumns
     })
     .from(userModelTable)
     .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
@@ -301,6 +310,7 @@ export const UPDATE_MODEL_FIELD_MAP: Array<keyof UpdateModelDto | [keyof UpdateM
   'maxInputTokens',
   'maxOutputTokens',
   'pricing',
+  'customParameters',
   'isEnabled',
   'isHidden',
   'isDeprecated',
@@ -340,6 +350,7 @@ function dtoToNewUserModel(dto: CreateModelDto): NewUserModelInput {
     reasoning: null,
     parameters: dto.parameterSupport ?? null,
     pricing: dto.pricing ?? null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -405,6 +416,7 @@ function presetDeltaToNewUserModel(
     reasoning: mergeUserReasoning(null, dto.reasoning),
     parameters: fields.has('parameters') ? (dto.parameterSupport ?? null) : null,
     pricing: fields.has('pricing') ? (dto.pricing ?? null) : null,
+    customParameters: dto.customParameters ?? null,
     isEnabled: true,
     isHidden: false
   }
@@ -442,6 +454,28 @@ function assertCompleteCustomModelRow(row: UserModelRow): asserts row is Complet
   }
 }
 
+function hasExplicitInputModalities(
+  row: Pick<UserModelRow, 'inputModalities' | 'inputModalitiesExplicit' | 'capabilities' | 'presetModelId'>
+): boolean {
+  // Migrated saved Vision/Audio/Video choices can predate the modalities column.
+  // Custom rows store complete user config. Preset capability deltas can also
+  // contain inherited modalities, so they cannot prove saved modality intent.
+  const legacySelection =
+    row.presetModelId === null &&
+    row.inputModalities === null &&
+    row.capabilities?.some(
+      (capability) =>
+        capability === MODEL_CAPABILITY.IMAGE_RECOGNITION ||
+        capability === MODEL_CAPABILITY.AUDIO_RECOGNITION ||
+        capability === MODEL_CAPABILITY.VIDEO_RECOGNITION
+    )
+  return (
+    row.inputModalitiesExplicit ||
+    (row.inputModalities !== null && row.inputModalities.length > 0) ||
+    Boolean(legacySelection)
+  )
+}
+
 function customRowToRuntimeModel(row: UserModelRow): Model {
   assertCompleteCustomModelRow(row)
   const reasoning = row.reasoning ? ReasoningConfigSchema.parse(row.reasoning) : undefined
@@ -468,6 +502,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
     userDefaultReasoningEffort: row.reasoning?.defaultEffort,
     parameterSupport: projectModelParameterSupport(row.parameters),
     pricing: row.pricing ?? undefined,
+    customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
     isEnabled: row.isEnabled,
     isHidden: row.isHidden,
@@ -479,6 +514,7 @@ function customRowToRuntimeModel(row: UserModelRow): Model {
 function applyStoredModelState(model: Model, row: UserModelRow): Model {
   return {
     ...model,
+    customParameters: row.customParameters ?? undefined,
     hasCustomPricing: row.pricing != null,
     ...(model.reasoning && row.reasoning?.defaultEffort !== undefined
       ? { reasoning: { ...model.reasoning, defaultEffort: row.reasoning.defaultEffort } }
@@ -621,16 +657,19 @@ class ModelService {
       return { toRemove, presetBackedRemovalIds: new Set() }
     }
 
-    const rows: { id: string; presetModelId: string | null }[] = []
+    const rows: { id: string; modelId: string; presetModelId: string | null; presetProviderId: string | null }[] = []
     for (let i = 0; i < toRemove.length; i += SQLITE_INARRAY_CHUNK) {
       const chunk = toRemove.slice(i, i + SQLITE_INARRAY_CHUNK)
       rows.push(
         ...db
           .select({
             id: userModelTable.id,
-            presetModelId: userModelTable.presetModelId
+            modelId: userModelTable.modelId,
+            presetModelId: userModelTable.presetModelId,
+            presetProviderId: userProviderTable.presetProviderId
           })
           .from(userModelTable)
+          .innerJoin(userProviderTable, eq(userProviderTable.providerId, userModelTable.providerId))
           .where(and(eq(userModelTable.providerId, providerId), inArray(userModelTable.id, chunk)))
           .all()
       )
@@ -644,7 +683,9 @@ class ModelService {
         managedDefaultIds.add(row.id)
       } else if (row.presetModelId != null && row.presetModelId !== '') {
         presetBackedRemovalIds.add(row.id)
-      } else {
+      } else if (
+        isSupportedOpenRouterChatModel({ id: providerId, presetProviderId: row.presetProviderId }, row.modelId)
+      ) {
         customModelIds.add(row.id)
       }
     }
@@ -711,7 +752,7 @@ class ModelService {
       conditions.push(eq(userModelTable.providerId, query.providerId))
     }
 
-    if (query.enabled !== undefined) {
+    if (query.enabled === true) {
       conditions.push(eq(userModelTable.isEnabled, query.enabled))
     }
 
@@ -726,6 +767,10 @@ class ModelService {
       db,
       availableProviderIds ? rows.filter((row) => availableProviderIds.has(row.providerId)) : rows
     )
+
+    if (query.enabled !== undefined) {
+      models = models.filter((model) => model.isEnabled === query.enabled)
+    }
 
     // Post-filter by capability (JSON array column, can't filter in SQL easily)
     if (query.capability !== undefined) {
@@ -748,7 +793,7 @@ class ModelService {
       tx,
       rows.map((row) => row.providerId)
     )
-    return rows.flatMap((row) => {
+    const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)
       if (!providerContext) return []
       if (row.presetModelId) {
@@ -809,9 +854,7 @@ class ModelService {
         if (model.description === undefined && registryModel?.description !== undefined) {
           updates.description = registryModel.description
         }
-        const hasExplicitInputModalities =
-          row.inputModalitiesExplicit || (row.inputModalities !== null && row.inputModalities.length > 0)
-        if (!hasExplicitInputModalities && registryModel?.inputModalities !== undefined) {
+        if (!hasExplicitInputModalities(row) && registryModel?.inputModalities !== undefined) {
           updates.inputModalities = registryModel.inputModalities
         }
         if (model.outputModalities === undefined && registryModel?.outputModalities !== undefined) {
@@ -873,6 +916,13 @@ class ModelService {
         return model
       }
     })
+
+    return models.map((model) => {
+      const provider = providerContexts.get(model.providerId)
+      return provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))
+        ? { ...model, isEnabled: false, supportsChat: false }
+        : model
+    })
   }
 
   /**
@@ -880,8 +930,7 @@ class ModelService {
    *
    * Foreign services call this inside their own transaction when they need a
    * soft fallback instead of a thrown not-found error. The caller owns the
-   * domain-specific validation message. Providers unavailable in the current
-   * edition are treated as missing before the row is enriched.
+   * domain-specific validation message. Models from retired providers are treated as missing before the row is enriched.
    */
   findByIdTx(tx: Pick<DbType, 'select'>, id: string): Model | null {
     const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
@@ -890,10 +939,10 @@ class ModelService {
     return this.enrichRowsFromRegistryTx(tx, [row.model])[0] ?? null
   }
 
-  /** Check model existence under a provider available in the current edition. */
+  /** Check model existence under an available provider. */
   existsByIdTx(tx: Pick<DbType, 'select'>, id: string): boolean {
     const [row] = selectWithProviderIdentity(tx).where(eq(userModelTable.id, id)).limit(1).all()
-    return row !== undefined && isProviderIdentityAvailable(row, tx)
+    return row !== undefined && isProviderIdentityAvailable(row)
   }
 
   /**
@@ -1209,11 +1258,10 @@ class ModelService {
               .all()
             deletedIds.push(...deletedRows.map((row) => row.id))
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
 
@@ -1266,7 +1314,9 @@ class ModelService {
             throw DataApiErrorFactory.notFound('Model', `${providerId}/${modelId}`)
           }
 
+          affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, [rows[0].id]))
           pinService.purgeForEntityTx(tx, 'model', rows[0].id)
+          pluginStorageService.purgeForEntityTx(tx, 'model', rows[0].id)
         }),
       deleteModelsSqliteHandlers(`${providerId}/${modelId}`)
     )
@@ -1330,11 +1380,10 @@ class ModelService {
               .all()
 
             if (deletedRows.length > 0) {
-              pinService.purgeForEntitiesTx(
-                tx,
-                'model',
-                deletedRows.map((row) => row.id)
-              )
+              const deletedChunkIds = deletedRows.map((row) => row.id)
+              affectedSessionIds.push(...clearSessionsUsingLocalModelsTx(tx, deletedChunkIds))
+              pinService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
+              pluginStorageService.purgeForEntitiesTx(tx, 'model', deletedChunkIds)
             }
           }
         }),

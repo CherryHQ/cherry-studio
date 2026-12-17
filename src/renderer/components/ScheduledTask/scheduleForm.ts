@@ -2,7 +2,7 @@ import { Cron } from 'croner'
 import type { TFunction } from 'i18next'
 
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { Trigger } from '@shared/data/api/schemas/jobs'
+import { IntervalTriggerSchema, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 export type ScheduleKind = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'interval' | 'once' | 'cron'
@@ -71,11 +71,12 @@ function isValidCronExpression(value: string): boolean {
   }
 }
 
-export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
+export function triggerToFormState(trigger: TimeTrigger): Omit<ScheduleFormState, 'timeoutMinutes'> {
   if (trigger.kind === 'interval') {
     return {
       kind: 'interval',
-      value: String(Math.max(1, Math.round(trigger.ms / 60_000))),
+      // Five decimal places in minutes keep sub-millisecond precision without displaying repeating decimals.
+      value: String(Number((trigger.ms / 60_000).toFixed(5))),
       weekday: '1'
     }
   }
@@ -122,13 +123,14 @@ export function triggerToFormState(trigger: Trigger): Omit<ScheduleFormState, 't
   return { kind: 'cron', value: trigger.expr, weekday: '1' }
 }
 
-export function formStateToTrigger(schedule: ScheduleFormState): Trigger | null {
+export function formStateToTrigger(schedule: ScheduleFormState): TimeTrigger | null {
   if (schedule.kind === 'hourly') return { kind: 'cron', expr: '0 * * * *' }
 
   if (schedule.kind === 'interval') {
     const minutes = Number(schedule.value.trim())
     if (!Number.isInteger(minutes) || minutes <= 0) return null
-    return { kind: 'interval', ms: minutes * 60_000 }
+    const interval = IntervalTriggerSchema.safeParse({ kind: 'interval', ms: minutes * 60_000 })
+    return interval.success ? interval.data : null
   }
 
   if (schedule.kind === 'once') {
@@ -188,7 +190,7 @@ export function stringArraysEqual(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((value, index) => value === b[index])
 }
 
-export function triggersEqual(a: Trigger, b: Trigger): boolean {
+export function triggersEqual(a: TimeTrigger, b: TimeTrigger): boolean {
   if (a.kind === 'cron' && b.kind === 'cron') {
     return a.expr === b.expr && a.timezone === b.timezone && a.limit === b.limit
   }
@@ -197,7 +199,7 @@ export function triggersEqual(a: Trigger, b: Trigger): boolean {
   return false
 }
 
-export function preserveCompatibleTriggerMetadata(previous: Trigger, next: Trigger): Trigger {
+export function preserveCompatibleTriggerMetadata(previous: TimeTrigger, next: TimeTrigger): TimeTrigger {
   if (previous.kind === 'cron' && next.kind === 'cron') {
     return { ...previous, expr: next.expr }
   }
@@ -220,7 +222,7 @@ export function getWeekdayLabel(weekday: string, t: TFunction) {
   return labels[weekday] ?? weekday
 }
 
-export function getTriggerSummary(trigger: Trigger, t: TFunction) {
+export function getTriggerSummary(trigger: TimeTrigger, t: TFunction) {
   const schedule = triggerToFormState(trigger)
   // Time presets may hold a comma-joined list; space it out for display.
   const time = schedule.value.split(',').join(', ')

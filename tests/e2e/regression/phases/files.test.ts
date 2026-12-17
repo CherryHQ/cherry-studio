@@ -26,7 +26,7 @@ import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { expect, test } from '../fixture'
 import { createRtfPreviewFixtures } from '../fixtures/rtfPreviewFixtures'
 import { openAttachmentPicker, submitChatMarker } from '../helpers/chat'
-import { selectSidebarApp } from '../helpers/navigation'
+import { selectSidebarApp, showConversationSidebar } from '../helpers/navigation'
 import { openSettingsSection } from '../helpers/settings'
 import { collectVirtualizedText } from '../helpers/virtualList'
 
@@ -193,8 +193,9 @@ test(...caseDefinition('MP-150'), async ({ app, mainWindow }, testInfo) => {
       TopicSchema.parse(topic.data)
       await page.reload()
       await selectSidebarApp(page, 'Chat')
-      const group = page
-        .locator('[data-ui~="chat.view"]:visible [data-ui~="chat.group-header"][data-ui~="part:context-menu-trigger"]')
+      const topics = await showConversationSidebar(page.locator('[data-ui~="chat.view"]:visible').first())
+      const group = topics
+        .locator('[data-ui~="chat.group-header"][data-ui~="part:context-menu-trigger"]')
         .filter({ hasText: 'MP150 RTF assistant' })
       await group.hover()
       const expand = group.getByRole('button', { name: 'Expand', exact: true })
@@ -904,18 +905,24 @@ test(...caseDefinition('MP-71'), async ({ app, mainWindow: page }, testInfo) => 
   const internalContent = 'MP-71 internal content must survive archive and restore.\n'
   await writeFile(source, externalContent)
   await writeFile(internalSource, internalContent)
+  const requestFileRoute = async (route: string, input: unknown) => {
+    const response = (await page.evaluate(({ route, input }) => window.api.ipcApi.request(route, input), {
+      route,
+      input
+    })) as { ok: boolean; data?: unknown; error?: unknown }
+    if (!response.ok) throw new Error(`${route} failed: ${JSON.stringify(response.error ?? response)}`)
+    return response.data
+  }
   // Seed real files through production APIs; all tested mutations use the application UI.
   const internal = FileEntrySchema.parse(
-    await page.evaluate(
-      (path) => window.api.file.createInternalEntry({ source: 'path', path, cleanupPolicy: 'manual' }),
-      internalSource
-    )
+    await requestFileRoute('file.create_internal_entry', {
+      source: 'path',
+      path: internalSource,
+      cleanupPolicy: 'manual'
+    })
   )
   const external = FileEntrySchema.parse(
-    await page.evaluate(
-      (path) => window.api.file.ensureExternalEntry({ externalPath: path, cleanupPolicy: 'manual' }),
-      source
-    )
+    await requestFileRoute('file.ensure_external_entry', { externalPath: source, cleanupPolicy: 'manual' })
   )
   const readEntry = async (id: string) => {
     const result = await page.evaluate(
@@ -925,7 +932,9 @@ test(...caseDefinition('MP-71'), async ({ app, mainWindow: page }, testInfo) => 
     expect(result.status).toBe(200)
     return FileEntrySchema.parse(result.data)
   }
-  const internalPath = await page.evaluate((id) => window.api.file.getPhysicalPath({ id }), internal.id)
+  const internalPath = AbsoluteFilePathSchema.parse(
+    await requestFileRoute('file.get_physical_path', { id: internal.id })
+  )
   try {
     await selectSidebarApp(page, 'Files')
     const files = page.locator('[data-ui~="files.view"]')
@@ -955,7 +964,10 @@ test(...caseDefinition('MP-71'), async ({ app, mainWindow: page }, testInfo) => 
       .toEqual(expect.any(Number))
     expect(await readFile(internalPath, 'utf8')).toBe(internalContent)
     await openSettingsSection(page, 'Archive')
-    await page.getByRole('tab', { name: 'Files', exact: true }).click()
+    await page
+      .getByRole('radiogroup', { name: 'Filter by type', exact: true })
+      .getByRole('radio', { name: 'Files', exact: true })
+      .click()
     const archived = page.locator('[data-slot="item"]').filter({ hasText: 'MP71-internal.txt' })
     await expect(archived).toBeVisible()
     await attachScreenshot('MP-71 internal file in Archive')

@@ -15,6 +15,7 @@ import { agentChannelService } from '@data/services/AgentChannelService'
 import { artifactService } from '@data/services/ArtifactService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { pinService } from '@data/services/PinService'
+import { pluginStorageService } from '@data/services/PluginStorageService'
 import { applyMoves, insertWithOrderKey } from '@data/services/utils/orderKey'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
@@ -335,47 +336,7 @@ export class AgentWorkspaceService {
       .all()
     if (!row) throw DataApiErrorFactory.notFound('Workspace', id)
     pinService.purgeForEntityTx(tx, 'workspace', id)
-  }
-
-  /**
-   * Delete a workspace row only while nothing references it: sessions (whose
-   * FK cascades on delete), channels, and task schedules all keep the row
-   * alive. A referenced — or already missing — row is left in place.
-   *
-   * Used by cleanup paths (e.g. agent deletion dropping an auto-provisioned
-   * heartbeat workspace) where the row may have been reused by, or shared
-   * with, user data: deleting a referenced row would cascade unrelated
-   * sessions and leave dangling template references.
-   *
-   * @param expectedPath Only delete when the row still points at this owned directory.
-   * @returns Whether the row was deleted.
-   */
-  deleteIfUnreferencedTx(tx: DbOrTx, id: string, expectedPath?: string): boolean {
-    const [row] = tx
-      .select({ id: agentWorkspaceTable.id })
-      .from(agentWorkspaceTable)
-      .where(
-        and(
-          eq(agentWorkspaceTable.id, id),
-          expectedPath === undefined ? undefined : eq(agentWorkspaceTable.path, expectedPath)
-        )
-      )
-      .limit(1)
-      .all()
-    if (!row) return false
-
-    const [session] = tx
-      .select({ id: sessionsTable.id })
-      .from(sessionsTable)
-      .where(eq(sessionsTable.workspaceId, id))
-      .limit(1)
-      .all()
-    if (session) return false
-    if (agentChannelService.listWorkspaceReferencesTx(tx, id).length > 0) return false
-    if (getDataService('AgentTaskService').listWorkspaceReferencesTx(tx, id).length > 0) return false
-
-    this.deleteByIdTx(tx, id)
-    return true
+    pluginStorageService.purgeForEntityTx(tx, 'workspace', id)
   }
 
   reorder(id: string, anchor: OrderRequest): void {

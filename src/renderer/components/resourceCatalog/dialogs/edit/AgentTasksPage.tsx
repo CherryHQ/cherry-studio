@@ -15,7 +15,7 @@ import {
 } from '@cherrystudio/ui'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
 import { TaskFormDialog } from '@renderer/components/ScheduledTask/TaskFormDialog'
-import { formatTaskCardTime } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
+import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import {
   TASKS_PAGE_LIMIT,
@@ -28,6 +28,7 @@ import {
   useUpdateTask
 } from '@renderer/hooks/agent/useTasks'
 import { cn } from '@renderer/utils/style'
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 type Editing = { task?: ScheduledTaskEntity }
@@ -43,10 +44,12 @@ const ADD_BUTTON_CLASS =
 export function AgentTasksPage({
   agentId,
   agentName,
+  agentType,
   onCreateWithAgent
 }: {
   agentId: string
   agentName: string
+  agentType: AgentType
   onCreateWithAgent: () => void
 }) {
   const { t } = useTranslation()
@@ -62,7 +65,7 @@ export function AgentTasksPage({
   // Kept mounted after first use so the form can finish its exit animation.
   const [editing, setEditing] = useState<Editing>()
   const [formOpen, setFormOpen] = useState(false)
-  const agents = [{ id: agentId, name: agentName }]
+  const agents = [{ id: agentId, name: agentName, type: agentType }]
   const open = (next: Editing) => {
     setEditing(next)
     setFormOpen(true)
@@ -249,12 +252,6 @@ function TaskEditActions({ agentId, taskId, onDeleted }: { agentId: string; task
 }
 
 const HISTORY_LIMIT = 5
-const RUN_STATUS_KEYS = {
-  running: 'agent.tasks.logs.running',
-  completed: 'agent.tasks.logs.completed',
-  failed: 'agent.tasks.logs.failed',
-  cancelled: 'agent.tasks.logs.cancelled'
-} as const
 
 function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }) {
   const { t } = useTranslation()
@@ -275,7 +272,7 @@ function TaskRunHistory({ agentId, taskId }: { agentId: string; taskId: string }
         <ul className="mt-1 grid gap-0.5 text-muted-foreground">
           {logs.map((log) => (
             <li key={log.id}>
-              {formatTaskCardTime(log.startedAt)} · {t(RUN_STATUS_KEYS[log.status])}
+              {formatTaskCardTime(log.startedAt)} · {t(TASK_RUN_STATUS_KEYS[log.status])}
             </li>
           ))}
         </ul>

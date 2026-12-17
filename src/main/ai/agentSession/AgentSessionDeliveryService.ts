@@ -1,16 +1,25 @@
 import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 
-import { agentChatContextProvider, finalizeInterruptedParts, type StreamListener } from '../streamManager'
-import { awaitsDurableOutcome, recoverSessionDeliveries } from './recoverSessionDeliveries'
+import {
+  agentChatContextProvider,
+  ChannelAdapterListener,
+  finalizeInterruptedParts,
+  type StreamListener
+} from '../streamManager'
+import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
 
 const logger = loggerService.withContext('AgentSessionDeliveryService')
 // Filesystem availability has no app event (for example, an external workspace volume remount).
@@ -39,18 +48,28 @@ export type AcceptSessionDeliveryInput = {
   senderAgentId: string
   senderSessionId: string
   receiverSessionId: string
-  content: string
   replyPolicy?: 'none' | 'completion'
-}
+  wakeupKind?: 'mcp-task' | 'mcp-events'
+  autoApproveHeadlessTools?: boolean
+  readonlyEventTurn?: boolean
+  permissionModeOverride?: AgentPermissionMode
+  beforePersist?: (tx: DbOrTx) => void
+  onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
+  /** Marks a scheduled task run's report; its relay turn streams to the task's channels. */
+  scheduledRun?: AgentSessionScheduledRun
+} & DeliveryPayload
 
 export type CreateSessionDeliveryInput = {
+  delegation?: true
   senderAgentId: string
   senderSessionId: string
   targetAgentId?: string
   sessionName: string
-  workspace: AgentSessionWorkspaceSource
-  content: string
-}
+  workspace: CreateAgentSessionInput['workspace']
+  environmentId?: string | null
+  replyPolicy?: 'none' | 'completion'
+  scheduledRun?: AgentSessionScheduledRun
+} & DeliveryPayload
 
 @Injectable('AgentSessionDeliveryService')
 @ServicePhase(Phase.WhenReady)
@@ -61,8 +80,6 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly pendingKicks = new Set<string>()
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
-  /** Recovered sessions that could not reconnect; Durable cannot settle their delivery turn. */
-  private readonly unresumableSessionIds = new Set<string>()
   private isShuttingDown = false
 
   protected override onInit(): void {
@@ -75,7 +92,12 @@ export class AgentSessionDeliveryService extends BaseService {
       })
     )
     this.registerDisposable(runtime.onRuntimeIdle(({ sessionId }) => this.kick(sessionId)))
-    this.recoverDeliveries()
+    for (const sessionId of recoverSessionDeliveries()) this.suppressedSessionIds.add(sessionId)
+  }
+
+  protected override async onAllReady(): Promise<void> {
+    await application.get('AgentSessionRuntimeService').whenStartupRecoverySettles()
+    if (this.isShuttingDown) return
     this.registerInterval(() => this.kick(), DELIVERY_RETRY_SWEEP_MS)
     this.kick()
   }
@@ -219,7 +241,7 @@ export class AgentSessionDeliveryService extends BaseService {
   private async runSessionQueue(sessionId: string): Promise<void> {
     let revalidatedRequestId: string | undefined
     while (!this.isShuttingDown && !this.isWriteQuiesced) {
-      if (this.reconcileCompletedDelivery(sessionId)) return
+      if (await this.reconcileCompletedDelivery(sessionId)) return
       const next = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)[0]
       if (!next) return
       const outcome = await this.dispatchOne(next)
@@ -366,7 +388,7 @@ export class AgentSessionDeliveryService extends BaseService {
           manager.send({
             topicId: prepared.topicId,
             models: prepared.models,
-            listeners: prepared.listeners,
+            listeners: [...prepared.listeners, ...this.relayChannelListeners(current)],
             siblingsGroupId: prepared.siblingsGroupId,
             lifecycle: prepared.lifecycle
           })
@@ -415,6 +437,22 @@ export class AgentSessionDeliveryService extends BaseService {
     return outcome
   }
 
+  /** A run's report reaches the task's channels as the relay reply. Each listener settles with the
+   *  relay turn, so a queued follow-up that inherits it sends nothing. */
+  private relayChannelListeners(message: AgentSessionMessageEntity): StreamListener[] {
+    const run = message.delivery?.scheduledRun
+    if (!run) return []
+    const channels = agentChannelService
+      .getSubscribedChannels(run.taskId)
+      .filter((channel) => channel.agentId === message.delivery?.receiver.agentId)
+    if (channels.length === 0) return []
+    const channelManager = application.get('ChannelManager')
+    return channels.flatMap((channel) => {
+      const adapter = channelManager.getAdapter(channel.id)
+      return adapter ? adapter.notifyChatIds.map((chatId) => new ChannelAdapterListener(adapter, chatId)) : []
+    })
+  }
+
   private failBeforeStart(message: AgentSessionMessageEntity, error: unknown): void {
     const deliveryError =
       error instanceof AgentSessionDeliveryRoutingError
@@ -452,7 +490,7 @@ export class AgentSessionDeliveryService extends BaseService {
     if (result) this.kick(result.sessionId)
   }
 
-  private reconcileCompletedDelivery(sessionId: string): boolean {
+  private async reconcileCompletedDelivery(sessionId: string): Promise<boolean> {
     const delivering = agentSessionMessageService
       .listRecoverableSessionDeliveries(sessionId)
       .find((message) => message.delivery?.status === 'delivering')
@@ -482,13 +520,17 @@ export class AgentSessionDeliveryService extends BaseService {
       ) {
         return true
       }
-      if (awaitsDurableOutcome(delivering) && !this.unresumableSessionIds.has(sessionId)) return true
-      // Runtime and stream persistence are idle, so no writer can still complete this placeholder.
-      // A transient repair failure is retried by the next idle/sweep kick.
-      agentSessionMessageService.markAssistantMessageTerminalError(sessionId, assistant.id)
+      const target = durableDeliveryTarget(delivering)
+      if (target) {
+        if (!target.threadId) return true
+        await application
+          .get('AgentSessionRuntimeService')
+          .recoverPendingReplies({ sessionId, runId: assistant.id, deliveryInputId: delivering.id })
+      } else {
+        agentSessionMessageService.markAssistantMessageTerminalError(sessionId, assistant.id)
+      }
       assistant = agentSessionMessageService.getSessionMessage(sessionId, assistant.id)
       if (assistant.status === 'pending') return true
-      this.unresumableSessionIds.delete(sessionId)
     }
 
     const result = agentSessionMessageService.finalizeSessionDelivery({
@@ -499,20 +541,5 @@ export class AgentSessionDeliveryService extends BaseService {
     })
     if (result) this.kick(result.sessionId)
     return false
-  }
-
-  private recoverDeliveries(): void {
-    const { affected, resumable } = recoverSessionDeliveries()
-    for (const sessionId of affected) this.suppressedSessionIds.add(sessionId)
-    // Reopening lets Durable finish the interrupted turn; its terminal then finalizes the delivery.
-    for (const sessionId of resumable)
-      void application
-        .get('AgentSessionRuntimeService')
-        .primeConnection(sessionId)
-        .then((connected) => {
-          if (connected) return
-          this.unresumableSessionIds.add(sessionId)
-          this.kick(sessionId)
-        })
   }
 }

@@ -1,5 +1,95 @@
 # @cherrystudio/provider-registry
 
+## 0.10.4
+
+### Patch Changes
+
+- [#28206](https://github.com/CherryHQ/cherry-studio/pull/28206) [`dd8f705`](https://github.com/CherryHQ/cherry-studio/commit/dd8f705c7ec7e785ad10e13a4d2c047acf69ac81) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Register eight NVIDIA and Snowflake embedding models (`nvidia/embed-qa-4`, `nvidia/nv-embedqa-mistral-7b-v2`, `snowflake/arctic-embed-l`, `nvidia/llama-3.2-nv-embedqa-1b-v1`, `nvidia/nemotron-3.5-embed-1b`, `nvidia/nemotron-3.5-embed-8b`, `nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1`, and `nvidia/nvclip`) in the model catalog with embedding capabilities, vector output, and multimodal image input for Nemotron 3.5 Embed, NeMo Retriever VLM Embed, and NVCLIP.
+
+## 0.10.3
+
+### Patch Changes
+
+- [#27270](https://github.com/CherryHQ/cherry-studio/pull/27270) [`f40d9ba`](https://github.com/CherryHQ/cherry-studio/commit/f40d9ba33ac719d4459b19398466e1a83172971e) Thanks [@ousugo](https://github.com/ousugo)! - Add GPT-6.3 Astra to OpenAI and OpenAI Codex with fixed reasoning efforts and provider-specific context limits. Include standard OpenAI API pricing, OpenAI web search, and Codex Fast mode.
+
+- [#27380](https://github.com/CherryHQ/cherry-studio/pull/27380) [`6991c1e`](https://github.com/CherryHQ/cherry-studio/commit/6991c1e1cc24587daf21320916a2622eb94c02db) Thanks [@DeJeune](https://github.com/DeJeune)! - Declare GPT-6.3 Astra native audio/video input while preserving Codex subscription input restrictions.
+
+- [#27394](https://github.com/CherryHQ/cherry-studio/pull/27394) [`67cfd6d`](https://github.com/CherryHQ/cherry-studio/commit/67cfd6d1f303ccd0d47f5c36083e634beaa66bd2) Thanks [@EurFelux](https://github.com/EurFelux)! - List OpenAI Codex models from the backend instead of the bundled catalog. The catalog still supplies their metadata.
+
+- [#27583](https://github.com/CherryHQ/cherry-studio/pull/27583) [`3cffea3`](https://github.com/CherryHQ/cherry-studio/commit/3cffea390b5ee1f8b65423c7c514ef263bae523e) Thanks [@EurFelux](https://github.com/EurFelux)! - Stop listing DeepSeek Flash for DeepSeek's built-in web search. The Responses API ignores `web_search` for Flash, so only DeepSeek V4 Pro keeps it.
+
+- [#27844](https://github.com/CherryHQ/cherry-studio/pull/27844) [`c1be61f`](https://github.com/CherryHQ/cherry-studio/commit/c1be61f7c57fc05a5322467504844ca921ba18d9) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Restore the Off option for DeepSeek-Flash reasoning on MiniMax and MiniMax Global.
+
+- [#27572](https://github.com/CherryHQ/cherry-studio/pull/27572) [`a79db4c`](https://github.com/CherryHQ/cherry-studio/commit/a79db4c9c5ccaecf69d643c8ead463cc3011014a) Thanks [@SaladDay](https://github.com/SaladDay)! - Add DeepSeek-Flash to the MiniMax catalogs.
+
+- [#27834](https://github.com/CherryHQ/cherry-studio/pull/27834) [`d75bfeb`](https://github.com/CherryHQ/cherry-studio/commit/d75bfebff2506c779db60a607e8b45e151d37696) Thanks [@1lck](https://github.com/1lck)! - Remove the 32768 minimum thinking_budget floor from SiliconFlow chat reasoning contracts so lower effort levels are preserved.
+
+- [#24571](https://github.com/CherryHQ/cherry-studio/pull/24571) [`1fa4611`](https://github.com/CherryHQ/cherry-studio/commit/1fa4611dbb5ad63a71de45b3086f9963d8ec29a0) Thanks [@kangfenmao](https://github.com/kangfenmao)! - Keep exact paid and free provider offers separate and refresh the verified Qwen4 Max and Nemotron 3.5 Lightning catalog entries.
+  
+  Add verified CherryIN prices, model endpoints, and limits, including exact free routes and per-image billing.
+  
+  Use the published CherryIN fixed and context-tier prices for their exact routes. Preserve image usage metadata per provider call and include Gemini tool prompt tokens in the input count. Route Gemini chat and image generation with their exact CherryIN IDs.
+
+- [#27626](https://github.com/CherryHQ/cherry-studio/pull/27626) [`ae88b21`](https://github.com/CherryHQ/cherry-studio/commit/ae88b21e859fe2284bf99cb969d8199274860bfe) Thanks [@ZKunZhang](https://github.com/ZKunZhang)! - Declare the image generation endpoint for ZhiPu GLM-Image and CogView-4.
+
+## 0.10.2
+
+### Patch Changes
+
+- [#26944](https://github.com/CherryHQ/cherry-studio/pull/26944) [`f2f3188`](https://github.com/CherryHQ/cherry-studio/commit/f2f3188b0227311fa7d748f89d2bd05501ee7de6) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Google Nano Banana 3 (`gemini-nano-banana-3`) with generate, edit and prompt-free upscale image modes, 8K resolution, background and SVG output controls, and Google Search grounding on Gemini, Vertex AI, CherryIN, AiHubMix, New API and Poe.
+
+## 0.10.1
+
+### Patch Changes
+
+- [#26854](https://github.com/CherryHQ/cherry-studio/pull/26854) [`dad6ff5`](https://github.com/CherryHQ/cherry-studio/commit/dad6ff57e7609ddfe1cda2677743fb7304100994) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Point the AMD GPU Cloud API key and model list links at AMD's sign-in page with the Cherry Studio channel code, so new accounts are attributed to Cherry Studio.
+
+- [#26873](https://github.com/CherryHQ/cherry-studio/pull/26873) [`ef03304`](https://github.com/CherryHQ/cherry-studio/commit/ef033047ef4793510d921b3bb6fb7f922c712abc) Thanks [@JoursBleu](https://github.com/JoursBleu)! - Describe AMD GPU Cloud models by the context windows, output limits and input types of AMD's deployments, add Qwen4 35B-A3B and three MiniCPM models, and drop mappings for models AMD no longer serves.
+
+## 0.10.0
+
+### Minor Changes
+
+- [#26633](https://github.com/CherryHQ/cherry-studio/pull/26633) [`b012955`](https://github.com/CherryHQ/cherry-studio/commit/b012955e17052abdf9dc611c670909ea67d2d77a) Thanks [@ZhouYinLong-lab](https://github.com/ZhouYinLong-lab)! - Add StepFun `step-5` GA model with 5-level reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`).
+
+## 0.9.1
+
+### Patch Changes
+
+- [#26376](https://github.com/CherryHQ/cherry-studio/pull/26376) [`57af997`](https://github.com/CherryHQ/cherry-studio/commit/57af9974d28215bab8ebdd12fef0a48afe031f1f) Thanks [@ousugo](https://github.com/ousugo)! - Add MiniMax-M4 to the official MiniMax catalogs with model limits, regional pricing, and five reasoning levels.
+
+- [#24136](https://github.com/CherryHQ/cherry-studio/pull/24136) [`000996b`](https://github.com/CherryHQ/cherry-studio/commit/000996bb282af4684c23aa6b4f5279cf1d8ab3e3) Thanks [@SaladDay](https://github.com/SaladDay)! - Add MiniMax-H3-Image to the MiniMax catalog on the OpenAI image generation and edit endpoints.
+
+- [#26421](https://github.com/CherryHQ/cherry-studio/pull/26421) [`24af639`](https://github.com/CherryHQ/cherry-studio/commit/24af6393955be460954873877a4f14e2d83ba41e) Thanks [@VIOLETee0](https://github.com/VIOLETee0)! - Register GLM-5.4 with always-on low/high/max reasoning controls and its Zhipu/Z.ai effort wire contract so requests never send `thinking.type: "disabled"`.
+
+## 0.9.0
+
+### Minor Changes
+
+- [#25802](https://github.com/CherryHQ/cherry-studio/pull/25802) [`7ce629f`](https://github.com/CherryHQ/cherry-studio/commit/7ce629fac577a57b962aeb546c75414eb604a863) Thanks [@LWWZH](https://github.com/LWWZH)! - Add Command Code as a built-in model provider (OpenAI Chat Completions, Responses and Anthropic Messages via `https://api.commandcode.ai/provider/v1`), with its provider icon.
+
+## 0.8.4
+
+### Patch Changes
+
+- [#25510](https://github.com/CherryHQ/cherry-studio/pull/25510) [`26977f6`](https://github.com/CherryHQ/cherry-studio/commit/26977f616c428205453ef197f04981471cde36e3) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Register missing Alibaba Qwen Image (`qwen-image-max`, `qwen-image-plus`, `qwen-image-2.0`, `qwen-image-2.0-pro`, `qwen-image-2.1-pro`, `qwen-image-2.1-turbo`, `qwen-image-edit-max`, `qwen-image-edit-plus`) and `z-image-turbo` image-generation models in the Alibaba creator catalog and DashScope provider overrides.
+
+- [#25539](https://github.com/CherryHQ/cherry-studio/pull/25539) [`68a0f22`](https://github.com/CherryHQ/cherry-studio/commit/68a0f2285d6a8a0de5b49044894a89417f08e384) Thanks [@DeJeune](https://github.com/DeJeune)! - Recognize reasoning effort controls for SWE-2, Flint, Beam, Fugu, and Namazu models added through custom providers.
+
+## 0.8.3
+
+### Patch Changes
+
+- [`973740c`](https://github.com/CherryHQ/cherry-studio/commit/973740ce1636e01839849049e20a24ab844d1466) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Cursor Composer 2.5 and Cognition SWE model metadata. Resolve the Grok CLI Composer route to the Cursor model entry.
+
+- [`199e811`](https://github.com/CherryHQ/cherry-studio/commit/199e8113e5ca5d495c2b5cec3bc978b0427a392e) Thanks [@DeJeune](https://github.com/DeJeune)! - Add Inkling 2 Mini, Inkling 2 Small, MAI Image 2.7, and MAI Image 2.7 Flash model metadata. Attribute the Inkling family to Thinking Machines Lab.
+  
+  Attribute Muse Image to Meta and add OpenRouter reference-image editing capabilities.
+  
+  Add Vercel AI Gateway model metadata for Recursive Flint, Reflection Beam, Sakana Fugu and Namazu, and ScaleDown Extract and Summarize.
+
+- [#25464](https://github.com/CherryHQ/cherry-studio/pull/25464) [`28d12fa`](https://github.com/CherryHQ/cherry-studio/commit/28d12fa39846a1decc61c3ab77b44f84df832e48) Thanks [@cherry-coding](https://github.com/apps/cherry-coding)! - Serve the catalog that is compiled into the package when a registry file on disk cannot be read, and report the fallback with a bounded cause instead of failing every lookup. A fallback expires after the idle TTL so a repaired file is picked up, and `models`/`provider-models` always come from a single snapshot.
+
 ## 0.8.2
 
 ### Patch Changes

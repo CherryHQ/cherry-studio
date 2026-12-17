@@ -14,11 +14,12 @@ import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentMutationsById, useAssistantMutationsById } from '@renderer/hooks/resourceCatalog'
 import { useMcpRuntimeStatusMap } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
-import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { McpRuntimeStatus } from '@shared/data/cache/cacheValueTypes'
 import { DEFAULT_MCP_MODE, type McpMode } from '@shared/data/types/assistant'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -251,7 +252,7 @@ export function buildMcpGlobalConfigFooterItem(t: TFunction): ComposerToolFooter
     ariaLabel,
     tooltip: ariaLabel,
     icon: <Globe2 />,
-    action: () => openSettingsTab('/settings/mcp/servers')
+    action: () => openRoute('/app/marketplace/mcp')
   }
 }
 
@@ -284,6 +285,7 @@ export function createMcpStatusLauncher(
       onOpen?.()
       quickPanel.open({
         title: mode ? `MCP / ${getMcpModeLabel(t, mode)}` : 'MCP',
+        footerTitle: editable ? undefined : t('settings.mcp.shortTitle'),
         list: items,
         symbol: ComposerPanelSymbol.McpStatus,
         parentPanel,
@@ -424,6 +426,7 @@ const mcpStatusTool = defineTool({
   key: 'mcp_status',
   label: 'MCP',
   visibleInScopes: [TopicType.Chat, TopicType.Session],
+  condition: ({ session }) => !session?.agentType || AGENT_RUNTIME_CAPABILITIES[session.agentType].mcp,
   composer: {
     runtime: ({ context }) => <McpStatusComposerRuntime context={context} />
   }

@@ -32,6 +32,7 @@ import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { generateOrderKeyBetween, generateOrderKeySequence } from '@data/services/utils/orderKey'
+import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import { CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { ErrorCode } from '@shared/data/api/errors'
 import { UpdateAgentSchema } from '@shared/data/api/schemas/agents'
@@ -306,7 +307,10 @@ describe('AgentService', () => {
       expect(customCreated?.modelName).toBe('Custom Reasoner')
 
       expect(presetModel?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
-      expect(presetModel?.reasoning?.controls).toEqual([{ kind: 'budget', min: 1024, max: 64_000 }, { kind: 'toggle' }])
+      expect(presetModel?.reasoning?.controls).toHaveLength(2)
+      expect(presetModel?.reasoning?.controls).toEqual(
+        expect.arrayContaining([{ kind: 'budget', min: 1024, max: 64_000 }, { kind: 'toggle' }])
+      )
       expect(customModel?.capabilities).toContain(MODEL_CAPABILITY.REASONING)
       expect(customModel?.reasoning?.controls).toEqual([{ kind: 'effort', values: ['low', 'medium', 'high'] }])
       expect(customModel?.requestControls?.serviceTier).toEqual({
@@ -342,6 +346,37 @@ describe('AgentService', () => {
         { endpoint: '/agents', kind: 'projection', entityIds: [agent.id] },
         { endpoint: '/agents/:agentId', entityIds: [agent.id] }
       ])
+    })
+
+    it('sets the conversation override and Agent default together', async () => {
+      await seedModelRefs()
+      const initialModel = createUniqueModelId('anthropic', 'claude-sonnet-4-5')
+      const agent = createAgentForTest({ type: 'claude-code', name: 'Agent', model: initialModel })
+      const session = agentSessionService.create({ agentId: agent.id, name: 'Current', workspace: { type: 'system' } })
+      const sibling = agentSessionService.create({
+        agentId: agent.id,
+        name: 'Sibling',
+        model: initialModel,
+        workspace: { type: 'system' }
+      })
+
+      agentService.updateAgent(agent.id, { model: TEST_MODEL_ID, modelSessionId: session.id })
+
+      expect(agentService.getAgent(agent.id)?.model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(session.id).model).toBe(TEST_MODEL_ID)
+      expect(agentSessionService.getById(sibling.id).model).toBe(initialModel)
+    })
+
+    it('rejects a stale model switch after the conversation moves to another Agent', async () => {
+      const agent = await insertAgent({ model: null })
+      const nextAgent = createAgentForTest({ type: 'claude-code', name: 'New Agent', model: TEST_MODEL_ID })
+      const session = agentSessionService.create({ agentId: agent.id, name: 'Current', workspace: { type: 'system' } })
+      agentSessionService.update(session.id, { agentId: nextAgent.id })
+
+      expect(() => agentService.updateAgent(agent.id, { model: TEST_MODEL_ID, modelSessionId: session.id })).toThrow()
+
+      expect(agentService.getAgent(agent.id)?.model).toBeNull()
+      expect(agentSessionService.getById(session.id).model).toBeNull()
     })
 
     it('persists plan and small models when provided', async () => {
@@ -526,6 +561,20 @@ describe('AgentService', () => {
         .all()
     }
 
+    it('creates a new Doctor Agent on demand with Pi Durable restrictions', () => {
+      vi.spyOn(application, 'getPath').mockReturnValueOnce(resolve('resources/builtin-agents'))
+      const doctor = agentService.ensureBuiltinAgent({
+        ...loadBuiltinAgentDefaults('doctor', 'en-US'),
+        builtinRole: 'doctor',
+        preferredModelId: TEST_MODEL_ID
+      })
+      expect(agentService.getAgent(doctor.id)).toMatchObject({
+        type: 'pi-durable',
+        model: TEST_MODEL_ID,
+        disabledTools: expect.arrayContaining(['bash', 'powershell', 'read', 'edit', 'write', 'codemode'])
+      })
+    })
+
     it('creates one protected assistant and returns it unchanged on repeated calls', () => {
       const first = agentService.ensureBuiltinAgent(defaults)
       const second = agentService.ensureBuiltinAgent({
@@ -579,10 +628,8 @@ describe('AgentService', () => {
       expect(activeBuiltinRows()).toHaveLength(1)
     })
 
-    it('re-fires onAgentCreated when a soft-deleted Support agent is restored in place', () => {
-      // The claim path restores the reserved support row WITHOUT creating a
-      // new one (created: false) — post-commit provisioning subscribers (the
-      // heartbeat schedule sync) must still hear about it.
+    // Catches a Support agent restored in place without telling Agent lists it is back.
+    it('announces a soft-deleted Support agent restored in place', () => {
       const supportDefaults: Parameters<typeof agentService.ensureBuiltinAgent>[0] = {
         ...defaults,
         builtinRole: 'support',
@@ -595,19 +642,16 @@ describe('AgentService', () => {
         .where(eq(agentTable.id, first.id))
         .run()
 
-      const events: string[] = []
-      const disposable = agentService.onAgentCreated(({ agentId }) => events.push(agentId))
-      try {
-        const restored = agentService.ensureBuiltinAgent(supportDefaults)
-        // Restored in place under the reserved identity — not a fresh row.
-        expect(restored.id).toBe(first.id)
-        // An active repeat fires nothing.
-        agentService.ensureBuiltinAgent(supportDefaults)
-      } finally {
-        disposable.dispose()
-      }
+      notifyDataApiDataChangeMock.mockClear()
+      const restored = agentService.ensureBuiltinAgent(supportDefaults)
+      // Restored in place under the reserved identity — not a fresh row.
+      expect(restored.id).toBe(first.id)
+      // An active repeat announces nothing.
+      agentService.ensureBuiltinAgent(supportDefaults)
 
-      expect(events).toEqual([first.id])
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledExactlyOnceWith([
+        { endpoint: '/agents', kind: 'membership', entityIds: [first.id] }
+      ])
     })
 
     it('leaves the model unset when the default cannot run the Agent runtime', () => {

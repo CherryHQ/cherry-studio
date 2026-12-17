@@ -8,6 +8,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type * as RendererIpc from '@renderer/ipc'
+import { addNote } from '@renderer/services/NotesService'
 import {
   parsePersistedLangCode,
   type SelectionActionItem,
@@ -35,7 +36,7 @@ const state = vi.hoisted(() => {
     detectLanguage: vi.fn(),
     translate: vi.fn(),
     readAloud: vi.fn(async () => undefined),
-    scrollToBottom: vi.fn()
+    addNote: vi.fn(async () => ({ path: '/notes/saved.md', name: 'saved' }))
   }
 })
 
@@ -61,6 +62,7 @@ vi.mock('@renderer/ipc', async (importOriginal) => ({
 }))
 
 vi.mock('@renderer/services/voice', () => ({ readTextAloud: state.readAloud }))
+vi.mock('@renderer/services/NotesService', () => ({ addNote: state.addNote }))
 
 const i18nMock = vi.hoisted(() => ({
   t: vi.fn((key: string, fallback?: string) => fallback ?? key)
@@ -190,7 +192,6 @@ describe('ActionTranslate', () => {
     state.getLanguage.mockClear()
     state.getLabel.mockClear()
     state.translate.mockReset()
-    state.scrollToBottom.mockReset()
     state.translate.mockImplementation(
       async (_text: string, language: TranslateLanguage) =>
         ({
@@ -201,6 +202,7 @@ describe('ActionTranslate', () => {
         })[language.langCode] ?? 'translated text'
     )
     state.readAloud.mockClear()
+    state.addNote.mockClear()
   })
 
   it('keeps the active result when detection callbacks refresh without changed inputs', async () => {
@@ -209,16 +211,12 @@ describe('ActionTranslate', () => {
     const pending: Array<(text: string) => void> = []
     state.translate.mockImplementation(() => new Promise<string>((resolve) => pending.push(resolve)))
     const action = createAction()
-    const view = render(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    const view = render(<ActionTranslate sourceEntityId="test-session" action={action} />)
     await waitFor(() => expect(pending).toHaveLength(1))
 
     state.detectLanguage = vi.fn().mockResolvedValue('en-us')
     state.quickModel = { ...state.quickModel }
-    view.rerender(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    view.rerender(<ActionTranslate sourceEntityId="test-session" action={action} />)
     await act(async () => pending[0]('首次翻译完成'))
     expect(await screen.findByText('首次翻译完成')).toBeVisible()
 
@@ -226,7 +224,6 @@ describe('ActionTranslate', () => {
       <ActionTranslate
         sourceEntityId="test-session"
         action={createAction({ selectedText: 'A different selection.' })}
-        scrollToBottom={state.scrollToBottom}
       />
     )
     await waitFor(() => expect(pending).toHaveLength(2))
@@ -254,16 +251,12 @@ describe('ActionTranslate', () => {
     const action = createAction({
       selectedText: 'The early bird catches the worm. Preparation and timely action improve the chances of success.'
     })
-    const view = render(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    const view = render(<ActionTranslate sourceEntityId="test-session" action={action} />)
     await waitFor(() => expect(pending).toHaveLength(1))
     expect(screen.getByRole('combobox')).toBeDisabled()
 
     state.quickModel = { id: 'regression::quick', modelId: 'quick' }
-    view.rerender(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    view.rerender(<ActionTranslate sourceEntityId="test-session" action={action} />)
     await act(async () => pending[0]('早起的鸟儿有虫吃。'))
 
     expect(await screen.findByText('早起的鸟儿有虫吃。')).toBeVisible()
@@ -282,15 +275,11 @@ describe('ActionTranslate', () => {
       }))
     })
     const action = createAction({ selectedText: '你好' })
-    const view = render(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    const view = render(<ActionTranslate sourceEntityId="test-session" action={action} />)
     expect(await screen.findByText('这里没有默认导出。')).toBeVisible()
 
     state.quickModel = { id: 'regression::quick', modelId: 'quick' }
-    view.rerender(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    view.rerender(<ActionTranslate sourceEntityId="test-session" action={action} />)
 
     expect(await screen.findByText('There is no default export.')).toBeVisible()
     expect(screen.queryByText('这里没有默认导出。')).not.toBeInTheDocument()
@@ -300,9 +289,7 @@ describe('ActionTranslate', () => {
     MockUsePreferenceUtils.setPreferenceValue('app.language', 'zh-TW')
     state.detectLanguage.mockResolvedValue('en-us')
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     expect(await screen.findByText('這裡沒有預設匯出。')).toBeVisible()
   })
@@ -314,9 +301,7 @@ describe('ActionTranslate', () => {
     })
     state.detectLanguage.mockResolvedValue('en-us')
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     expect(await screen.findByText('デフォルトのエクスポートはありません。')).toBeVisible()
   })
@@ -336,9 +321,7 @@ describe('ActionTranslate', () => {
       })
     )
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
     expect(state.detectLanguage).not.toHaveBeenCalled()
 
     await act(async () => resolveSaved({ preferred: 'en-us', alter: 'zh-cn' }))
@@ -350,17 +333,24 @@ describe('ActionTranslate', () => {
     expect(state.translate).toHaveBeenCalledTimes(1)
   })
 
+  it('translates with the default language pair when the saved languages cannot be read', async () => {
+    mockPreferenceService.getMultiple.mockRejectedValueOnce(new Error('preference read failed'))
+    state.detectLanguage.mockResolvedValue('ja-jp')
+
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
+
+    await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
+  })
+
   it('keeps the session language pair when another window saves a different target', async () => {
     state.detectLanguage.mockResolvedValue('ja-jp')
     const action = createAction()
 
-    const { rerender } = render(
-      <ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />
-    )
+    const { rerender } = render(<ActionTranslate sourceEntityId="test-session" action={action} />)
     await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
 
     MockUsePreferenceUtils.setPreferenceValue('feature.translate.action.preferred_lang', 'en-us')
-    rerender(<ActionTranslate sourceEntityId="test-session" action={action} scrollToBottom={state.scrollToBottom} />)
+    rerender(<ActionTranslate sourceEntityId="test-session" action={action} />)
     await act(async () => {})
 
     expect(state.translate).toHaveBeenCalledTimes(1)
@@ -369,9 +359,7 @@ describe('ActionTranslate', () => {
   it('continues translating to the target language when source detection throws', async () => {
     state.detectLanguage.mockRejectedValue(new Error('detect exploded'))
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
     expect(screen.queryByText('detect exploded')).not.toBeInTheDocument()
@@ -380,9 +368,7 @@ describe('ActionTranslate', () => {
   it('shows automatic detection when no concrete source language is available', async () => {
     state.detectLanguage.mockResolvedValueOnce('unknown')
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
     expect(screen.getByText('translate.detected.language')).toBeInTheDocument()
@@ -398,9 +384,7 @@ describe('ActionTranslate', () => {
       })
     )
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
     expect(screen.queryByText('translate.detecting')).not.toBeInTheDocument()
@@ -415,9 +399,7 @@ describe('ActionTranslate', () => {
     state.detectLanguage.mockResolvedValue('unknown')
     state.translate.mockRejectedValue(new Error("Model with id 'provider/model' not found"))
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     expect(await screen.findByText('error.diagnosis.model')).toBeInTheDocument()
     expect(screen.queryByText("Model with id 'provider/model' not found")).not.toBeInTheDocument()
@@ -432,11 +414,7 @@ describe('ActionTranslate', () => {
       })
     )
     render(
-      <ActionTranslate
-        action={createAction({ selectedText: 'PRIVATE_ORIGINAL' })}
-        sourceEntityId="opaque-session"
-        scrollToBottom={state.scrollToBottom}
-      />
+      <ActionTranslate action={createAction({ selectedText: 'PRIVATE_ORIGINAL' })} sourceEntityId="opaque-session" />
     )
     await waitFor(() => expect(state.translate).toHaveBeenCalled())
     expect(screen.queryByRole('button', { name: 'selection.action.voice.read_result' })).not.toBeInTheDocument()
@@ -455,9 +433,7 @@ describe('ActionTranslate', () => {
   it('toggles the original text after the auxiliary controls are regrouped', async () => {
     state.detectLanguage.mockResolvedValue('en-us')
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
 
@@ -479,9 +455,7 @@ describe('ActionTranslate', () => {
   it('opens language settings without focusing and opening the first language selector', async () => {
     state.detectLanguage.mockResolvedValue('en-us')
 
-    render(
-      <ActionTranslate sourceEntityId="test-session" action={createAction()} scrollToBottom={state.scrollToBottom} />
-    )
+    render(<ActionTranslate sourceEntityId="test-session" action={createAction()} />)
 
     await waitFor(() => expect(state.translate).toHaveBeenCalledWith('There is no default export.', state.chinese))
 
@@ -495,5 +469,34 @@ describe('ActionTranslate', () => {
 
     await waitFor(() => expect(settingsContent).toHaveFocus())
     expect(document.querySelectorAll('[data-slot="popover-content"]')).toHaveLength(1)
+  })
+
+  it('offers Save to Notes only after translation finishes and saves both original text and translation', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.notes.path', '/synthetic-notes')
+    state.detectLanguage.mockResolvedValue('en-us')
+    let resolveTranslate: (value: string) => void = () => {}
+    state.translate.mockReturnValue(
+      new Promise<string>((resolve) => {
+        resolveTranslate = resolve
+      })
+    )
+
+    render(
+      <ActionTranslate action={createAction({ selectedText: 'ORIGINAL_SENTENCE' })} sourceEntityId="opaque-session" />
+    )
+
+    await waitFor(() => expect(state.translate).toHaveBeenCalled())
+    expect(screen.queryByRole('button', { name: 'notes.save' })).not.toBeInTheDocument()
+
+    await act(async () => resolveTranslate('TRANSLATED_SENTENCE'))
+    fireEvent.click(await screen.findByRole('button', { name: 'notes.save' }))
+
+    await waitFor(() =>
+      expect(addNote).toHaveBeenCalledWith(
+        'ORIGINAL_SENTENCE',
+        '> ORIGINAL_SENTENCE\n\nTRANSLATED_SENTENCE',
+        '/synthetic-notes'
+      )
+    )
   })
 })

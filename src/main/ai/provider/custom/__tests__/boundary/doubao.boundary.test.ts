@@ -51,7 +51,7 @@ const deliver = (paramValues: Record<string, unknown>) =>
   buildVendorProviderOptions('doubao', paramValues, WIRE_REGISTRY.doubao, paramValues)
 
 describe('Doubao (Ark) image boundary', () => {
-  it.each([{ size: '2140x2160', background: 'transparent', outputFormat: 'png', addWatermark: false }, {}])(
+  it.each([{ size: '2140x2160', background: 'transparent', outputFormat: 'png', addWatermark: true }, {}])(
     'sends one target request with explicit size, background and format',
     async (values) => {
       const params = sanitizeSeedreamImageParams({
@@ -88,7 +88,7 @@ describe('Doubao (Ark) image boundary', () => {
         size: values.size ?? '1K',
         background: values.background ?? 'auto',
         output_format: values.outputFormat ?? 'jpeg',
-        watermark: values.addWatermark ?? true,
+        watermark: values.addWatermark ?? false,
         response_format: 'b64_json'
       })
     }

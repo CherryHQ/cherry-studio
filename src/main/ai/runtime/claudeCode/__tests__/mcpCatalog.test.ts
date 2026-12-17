@@ -1,0 +1,52 @@
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+
+const mocks = vi.hoisted(() => ({
+  servers: new Map<string, { id: string; name: string }>(),
+  listTools: vi.fn()
+}))
+
+vi.mock('@data/services/McpServerService', () => ({
+  mcpServerService: { findByIdOrName: (idOrName: string) => mocks.servers.get(idOrName) }
+}))
+
+const { buildMcpToolMetadata } = await import('../mcpCatalog')
+
+function agentWith(mcps: string[]): AgentEntity {
+  return { id: 'agent-1', mcps } as unknown as AgentEntity
+}
+
+describe('buildMcpToolMetadata', () => {
+  beforeEach(() => {
+    mocks.servers.clear()
+    mocks.listTools.mockReturnValue([{ name: 'search', description: 'Search' }])
+    MockApplicationUtils.setService('McpCatalogService', { listTools: mocks.listTools })
+  })
+
+  afterEach(() => {
+    MockApplicationUtils.resetServices()
+  })
+
+  it('labels each same-named server by id and drops the display-name alias they would share', async () => {
+    mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs' })
+    mocks.servers.set('mcp-b', { id: 'mcp-b', name: 'docs' })
+
+    const metadata = await buildMcpToolMetadata(agentWith(['mcp-a', 'mcp-b']))
+
+    expect(metadata?.['mcp__mcp-a__search']).toMatchObject({ serverId: 'mcp-a' })
+    expect(metadata?.['mcp__mcp-b__search']).toMatchObject({ serverId: 'mcp-b' })
+    expect(metadata?.['mcp__docs__search']).toBeUndefined()
+  })
+
+  it('keeps the display-name alias when the name is unique among the agent servers', async () => {
+    mocks.servers.set('mcp-a', { id: 'mcp-a', name: 'docs' })
+    mocks.servers.set('mcp-c', { id: 'mcp-c', name: 'wiki' })
+
+    const metadata = await buildMcpToolMetadata(agentWith(['mcp-a', 'mcp-c']))
+
+    expect(metadata?.['mcp__docs__search']).toMatchObject({ serverId: 'mcp-a' })
+    expect(metadata?.['mcp__wiki__search']).toMatchObject({ serverId: 'mcp-c' })
+  })
+})

@@ -73,14 +73,22 @@ vi.mock('@renderer/hooks/useSkills', () => ({
       { id: 'skill-review', name: 'Review skill', source: 'local' },
       { id: 'skill-unused', name: 'Unused skill', source: 'local' }
     ]
-  })
+  }),
+  useReconcileSkillsOnOpen: vi.fn()
 }))
 vi.mock('@renderer/hooks/useKnowledgeBase', () => ({
-  useKnowledgeBases: () => ({ bases: [{ id: 'kb-docs', name: 'Docs' }] })
+  useKnowledgeBases: () => ({
+    bases: [
+      { id: 'kb-docs', name: 'Docs' },
+      { id: 'knowledge-draft', name: 'Draft base' }
+    ]
+  }),
+  useCreateKnowledgeBase: () => ({ createBase: vi.fn(), isCreating: false })
 }))
 vi.mock('@renderer/hooks/useMcpServer', () => ({
   useMcpServers: () => ({ mcpServers: [{ id: 'mcp-github', name: 'GitHub' }] })
 }))
+vi.mock('@renderer/components/cherryCloud/CherryCloudModelSelector', () => ({ CherryCloudModelSelector: () => null }))
 vi.mock('../../edit', () => ({
   ResourceEditDialogHost: ({ target }: { target: { kind: string; id: string } }) => (
     <div data-testid="edit-host">{`${target.kind}:${target.id}`}</div>
@@ -111,6 +119,7 @@ vi.mock('../steps/BasicInfoStep', () => ({ BasicInfoStep: StepHarness }))
 // The entry shares the basic step's fields (one form), so it gets the same harness.
 vi.mock('../steps/AutoCreateEntry', () => ({ AutoCreateEntry: StepHarness }))
 vi.mock('@renderer/hooks/resourceCatalog', () => ({
+  useAgentMutationsById: () => ({ updateAgent: vi.fn() }),
   useResourceAutoConfigure: () => ({
     ready: autoConfigure.ready,
     generate: autoConfigure.generate,
@@ -154,14 +163,14 @@ vi.mock('../steps/SystemPromptStep', () => ({
   )
 }))
 vi.mock('../steps/KnowledgeStep', () => ({
-  KnowledgeStep: ({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) => (
+  KnowledgeStep: vi.fn(({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) => (
     <div data-testid="knowledge-step">
       <DraftValues form={form} />
       <button type="button" onClick={() => form.setValue('knowledgeBaseIds', ['knowledge-draft'])}>
         select knowledge base
       </button>
     </div>
-  )
+  ))
 }))
 vi.mock('../steps/CapabilityStep', () => ({
   CapabilityStep: ({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreateWizardFormValues> }) => (
@@ -206,7 +215,9 @@ vi.mock('@renderer/components/resourceCatalog/dialogs/components/ReplyLanguageSe
 
 import { buildCreateAgentCommand } from '@shared/ai/agentCreateCommand'
 
+import { AgentEditDialog } from '../../edit/AgentEditDialog'
 import { ResourceCreateWizard } from '../ResourceCreateWizard'
+import { KnowledgeStep } from '../steps/KnowledgeStep'
 
 const NEXT = 'library.config.dialogs.create.next'
 const CREATE = 'library.config.dialogs.create.submit'
@@ -223,7 +234,6 @@ const TOOLS_ROW = 'library.config.agent.section.tools.tab.tools'
 const SKILLS_ROW = 'library.config.agent.section.tools.tab.skills'
 const MCP_ROW = 'library.config.agent.section.tools.tab.mcp'
 const KNOWLEDGE_ROW = 'library.config.dialogs.create.step.knowledge'
-const HEARTBEAT_ROW = 'library.config.agent.field.heartbeat_enabled.label'
 const RESULT = 'library.config.dialogs.create.result'
 const LIST_SEPARATOR = `${RESULT}.list_separator`
 
@@ -241,9 +251,6 @@ const DEFAULT_AGENT_SETTINGS_PAYLOAD = {
   agentSettings: {
     languageMode: 'inherit',
     languageCustom: '',
-    heartbeatEnabled: false,
-    heartbeatInterval: 30,
-    heartbeatTimeoutMinutes: 2,
     envVarsText: ''
   }
 }
@@ -281,13 +288,16 @@ function StepHarness({ form }: { form: ReactHookForm.UseFormReturn<ResourceCreat
       <button type="button" onClick={() => form.setValue('modelId', 'provider::model')}>
         fill model
       </button>
-      <button type="button" onClick={() => form.setValue('avatar', '🦊')}>
+      <button type="button" onClick={() => form.setValue('avatar', '🦊', { shouldTouch: true })}>
         pick avatar
+      </button>
+      <button type="button" onClick={() => form.setValue('avatar', 'cherry-ip:sprout', { shouldTouch: true })}>
+        pick sprout
       </button>
       <button type="button" onClick={() => form.setValue('avatarImage', UPLOADED_AVATAR, { shouldDirty: true })}>
         upload avatar
       </button>
-      {(['pi', 'claude-code'] as const).map((runtime) => (
+      {(['pi-durable', 'claude-code'] as const).map((runtime) => (
         <button
           key={runtime}
           type="button"
@@ -829,7 +839,7 @@ describe('ResourceCreateWizard', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it.each(['pi-durable', 'pi', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
+  it.each(['pi-durable', 'claude-code'] as const)('submits the selected %s agent runtime', async (runtime) => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
     render(
@@ -922,7 +932,7 @@ describe('ResourceCreateWizard', () => {
     expect(await screen.findByTestId('model-id')).toHaveTextContent('empty')
   })
 
-  it.each(['pi', 'claude-code'] as const)(
+  it.each(['pi-durable', 'claude-code'] as const)(
     'reselects a compatible default model after switching an agent to the %s runtime',
     async (agentType) => {
       const user = userEvent.setup()
@@ -943,7 +953,7 @@ describe('ResourceCreateWizard', () => {
       )
 
       expect(await screen.findByTestId('model-id')).toHaveTextContent('provider::default')
-      if (agentType === 'pi') {
+      if (agentType === 'pi-durable') {
         await user.click(screen.getByRole('button', { name: 'switch to claude-code' }))
       }
       await user.click(screen.getByRole('button', { name: `switch to ${agentType}` }))
@@ -1033,11 +1043,6 @@ describe('ResourceCreateWizard agent steps', () => {
     await user.clear(screen.getByRole('textbox', { name: AGENT_PROMPT }))
     await user.type(screen.getByRole('textbox', { name: AGENT_PROMPT }), 'Review carefully')
     await user.click(screen.getByRole('button', { name: 'reply in Japanese' }))
-    await user.click(screen.getByRole('switch', { name: HEARTBEAT_ROW }))
-    const interval = screen.getByRole('spinbutton', { name: 'library.config.agent.field.heartbeat_interval.label' })
-    await user.clear(interval)
-    await user.type(interval, '45')
-    await user.tab()
     await user.type(screen.getByRole('textbox', { name: /env_vars\.label/ }), 'API_KEY=secret{Enter}REGION=eu')
     await user.click(screen.getByRole('button', { name: CREATE }))
 
@@ -1051,8 +1056,6 @@ describe('ResourceCreateWizard agent steps', () => {
       mcps: ['mcp-github'],
       configuration: {
         language: '日本語',
-        heartbeat_enabled: true,
-        heartbeat_interval: 45,
         env_vars: { API_KEY: 'secret', REGION: 'eu' }
       }
     })
@@ -1073,7 +1076,7 @@ describe('ResourceCreateWizard agent steps', () => {
     expect(submittedCommand(onSubmit).disabledTools).toEqual(['write'])
   })
 
-  it('adds no language, heartbeat or env vars to the configuration when the advanced step is left alone', async () => {
+  it('adds no language or env vars to the configuration when the advanced step is left alone', async () => {
     const user = userEvent.setup()
     const onSubmit = await startManual(user)
 
@@ -1082,7 +1085,7 @@ describe('ResourceCreateWizard agent steps', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     const command = submittedCommand(onSubmit)
-    expect(command.configuration).toEqual({ avatar: '✨', permission_mode: 'auto' })
+    expect(command.configuration).toEqual({ avatar: 'cherry-ip:sprout', permission_mode: 'auto' })
     expect(command).not.toHaveProperty('disabledTools')
     expect(command).not.toHaveProperty('mcps')
     expect(command).not.toHaveProperty('channels')
@@ -1260,7 +1263,7 @@ describe('ResourceCreateWizard auto create', () => {
 
   it.each([
     ['assistant', '💬'],
-    ['agent', '✨']
+    ['agent', 'cherry-ip:sprout']
   ] as const)('starts a new %s with the %s avatar', (kind, avatar) => {
     render(
       <ResourceCreateWizard kind={kind} open onOpenChange={vi.fn()} onStartConversation={vi.fn()} onSubmit={vi.fn()} />
@@ -1353,6 +1356,19 @@ describe('ResourceCreateWizard auto create', () => {
       mcpServerIds: ['mcp-github'],
       enableWebSearch: false
     })
+  })
+
+  it('keeps an explicitly selected default preset when auto create suggests another avatar', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    autoConfigure.generate.mockResolvedValue(generated)
+    render(<ResourceCreateWizard kind="agent" open onOpenChange={vi.fn()} onSubmit={onSubmit} />)
+
+    await user.click(screen.getByRole('button', { name: 'fill basic' }))
+    await user.click(screen.getByRole('button', { name: 'pick sprout' }))
+    await user.click(screen.getByRole('button', { name: AUTO }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ avatar: 'cherry-ip:sprout' })))
   })
 
   it('keeps a name the user typed and an avatar they picked over the generated ones', async () => {
@@ -1614,7 +1630,7 @@ describe('ResourceCreateWizard auto create', () => {
 
     act(() => report({ prompt: '# Role\nYou review pull requests', promptDone: false, tools: idle, skills: idle }))
     expect(screen.getByText(`${RESULT}.working.prompt_active`)).toBeVisible()
-    expect(screen.getByText('You review pull requests')).toBeVisible()
+    expect(await screen.findByText('You review pull requests', {}, { timeout: 2500 })).toBeVisible()
     expect(screen.queryByText(`${RESULT}.working.tools_active`)).not.toBeInTheDocument()
 
     act(() =>
@@ -1738,7 +1754,6 @@ describe('ResourceCreateWizard result page', () => {
     expect(summaryValue(SKILLS_ROW)).toHaveTextContent(/^Builtin skill$/)
     expect(summaryValue(MCP_ROW)).toHaveTextContent(`${RESULT}.empty.not_bound`)
     expect(summaryValue(KNOWLEDGE_ROW)).toHaveTextContent(`${RESULT}.empty.not_linked`)
-    expect(summaryValue(HEARTBEAT_ROW)).toHaveTextContent(`${RESULT}.heartbeat_off`)
     expect(summaryValue('settings.channels.title')).toHaveTextContent(`${RESULT}.empty.not_connected`)
   })
 
@@ -1771,7 +1786,7 @@ describe('ResourceCreateWizard result page', () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith('channel.qr_login.cancel', attempt))
   })
 
-  it('counts a tool switched off and shows the heartbeat interval', async () => {
+  it('counts a tool switched off', async () => {
     const user = userEvent.setup()
     render(<ResultHost kind="agent" onSubmit={vi.fn().mockResolvedValue('agent-1')} />)
 
@@ -1780,13 +1795,67 @@ describe('ResourceCreateWizard result page', () => {
     await user.click(screen.getByRole('button', { name: NEXT }))
     await user.click(screen.getByRole('switch', { name: 'agent.tools.builtin.write.label' }))
     await walkToLastStep(user)
-    await user.click(screen.getByRole('switch', { name: HEARTBEAT_ROW }))
     await user.click(screen.getByRole('button', { name: CREATE }))
 
     await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
     const [, enabled, total] = summaryValue(TOOLS_ROW)?.textContent?.match(/tools_enabled:(\d+)\/(\d+)$/) ?? []
     expect(Number(enabled)).toBe(Number(total) - 1)
-    expect(summaryValue(HEARTBEAT_ROW)).toHaveTextContent(`${RESULT}.heartbeat_every:30`)
+  })
+
+  it('shows bound knowledge tools when revisiting Tools and matches the saved Agent summary', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn<ComponentProps<typeof ResourceCreateWizard>['onSubmit']>().mockResolvedValue('agent-1')
+    const { unmount } = render(<ResultHost kind="agent" onSubmit={onSubmit} />)
+    const search = 'agent.tools.builtin.CherryKbSearch.label'
+    const manage = 'agent.tools.builtin.CherryKbManage.label'
+
+    await user.click(screen.getByRole('button', { name: 'fill basic' }))
+    await user.click(screen.getByRole('button', { name: MANUAL }))
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    expect(screen.queryByRole('switch', { name: search })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: NEXT }))
+    const realKnowledge = await vi.importActual<{ KnowledgeStep: typeof KnowledgeStep }>('../steps/KnowledgeStep')
+    await vi.mocked(KnowledgeStep).withImplementation(realKnowledge.KnowledgeStep, async () => {
+      await user.click(screen.getByRole('button', { name: NEXT }))
+      await user.click(screen.getByRole('switch', { name: 'Draft base' }))
+      await user.click(screen.getByRole('button', { name: /library\.config\.dialogs\.edit\.tools_tab$/ }))
+    })
+    expect(screen.getByRole('switch', { name: manage })).toBeChecked()
+    await user.click(screen.getByRole('switch', { name: search }))
+    await walkToLastStep(user)
+    await user.click(screen.getByRole('button', { name: CREATE }))
+
+    await screen.findByRole('heading', { name: 'library.config.dialogs.create.result.agent_title' })
+    const [, enabled, total] = summaryValue(TOOLS_ROW)?.textContent?.match(/tools_enabled:(\d+)\/(\d+)$/) ?? []
+    expect(Number(enabled)).toBe(Number(total) - 1)
+    const command = buildCreateAgentCommand(onSubmit.mock.calls[0][0])
+    expect(command).toMatchObject({
+      type: 'pi-durable',
+      knowledgeBaseIds: ['knowledge-draft'],
+      disabledTools: ['mcp__cherry-tools__kb_search']
+    })
+    unmount()
+
+    render(
+      <AgentEditDialog
+        open
+        onOpenChange={vi.fn()}
+        resource={{
+          ...command,
+          localRuntime: undefined,
+          id: 'agent-1',
+          orderKey: 'a0',
+          modelName: 'Picked model',
+          createdAt: '',
+          updatedAt: ''
+        }}
+      />
+    )
+    expect(
+      screen.getByRole('button', {
+        name: `${TOOLS_ROW}: library.config.dialogs.edit.count.enabled:${enabled}/${total}`
+      })
+    ).toBeInTheDocument()
   })
 
   it('says what an empty manual Assistant lacks in its own words', async () => {

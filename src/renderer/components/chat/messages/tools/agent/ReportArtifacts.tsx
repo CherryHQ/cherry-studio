@@ -1,23 +1,37 @@
+import { getToolName, isToolUIPart } from 'ai'
 import type { TFunction } from 'i18next'
 import { ChevronDown } from 'lucide-react'
 import { type MouseEvent, useCallback, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { extractCanonicalWrittenPaths } from '@cherrystudio/agent-runtime/tools'
 import { Button } from '@cherrystudio/ui'
-import { CommandContextMenu, type CommandContextMenuExtraItem, CommandPopupMenu } from '@renderer/components/command'
+import { CommandContextMenu, type MenuAction, CommandPopupMenu } from '@renderer/components/command'
 import { FileIcon } from '@renderer/components/icons/FileIcon'
 import { getOpenTargetBadge, getOpenTargetLabel, OpenTargetIcon } from '@renderer/components/OpenTarget'
 import { useExternalOpenTargets } from '@renderer/hooks/useExternalOpenTargets'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import { ipcApi } from '@renderer/ipc'
 import { normalizeInlineFilePath, resolveInlineFilePath } from '@renderer/utils/filePath'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
+import {
+  CHERRY_CUSTOM_TOOL_TYPE,
+  CHERRY_MCP_SERVER,
+  isFileMutationToolName,
+  normalizeCherryMcpServerId,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
+import type { CherryMessagePart } from '@shared/data/types/message'
 import type { ExternalOpenTarget } from '@shared/types/externalApp'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
-import { archiveExts, getFileTypeByExt } from '@shared/utils/file'
+import { archiveExts, createFilePathHandle, getFileTypeByExt } from '@shared/utils/file'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
+import { projectToolCall } from '../model/projectToolCall'
+import type { ToolCallView } from '../model/toolCallView'
 
-export type ReportArtifactsToolResponse = McpToolResponse | NormalToolResponse
+const FILE_MANAGER_TARGET = { id: 'file_manager', kind: 'file_manager' } satisfies ExternalOpenTarget
+
+export type ReportArtifactsToolResponse = ToolCallView
 
 interface ReportArtifactView {
   path: string
@@ -29,26 +43,102 @@ interface ReportArtifactsViewModel {
   summary?: string
 }
 
-export function isReportArtifactsToolResponse(toolResponse: ReportArtifactsToolResponse): boolean {
+export function isReportArtifactsToolResponse(view: ToolCallView): boolean {
+  if (view.canonical?.kind === 'custom' && view.canonical.customType === CHERRY_CUSTOM_TOOL_TYPE.REPORT_ARTIFACTS) {
+    return true
+  }
+  const { wireName, mcp } = view.identity
   if (
-    toolResponse.tool.type === 'mcp' &&
-    (!('serverName' in toolResponse.tool) || toolResponse.tool.serverName !== 'cherry-tools')
-  )
+    mcp &&
+    normalizeCherryMcpServerId(mcp.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS &&
+    normalizeCherryMcpServerId(mcp.serverName) !== CHERRY_MCP_SERVER.CHERRY_TOOLS
+  ) {
     return false
-  const toolName = toolResponse.tool.name
-  return toolName === REPORT_ARTIFACTS_TOOL_NAME || toolName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  }
+  return (
+    stripCherryBuiltinPrefixes(wireName) === REPORT_ARTIFACTS_TOOL_NAME ||
+    wireName.endsWith(`__${REPORT_ARTIFACTS_TOOL_NAME}`)
+  )
 }
 
-export function getReportArtifactsViewModel(
-  toolResponses: readonly ReportArtifactsToolResponse[]
-): ReportArtifactsViewModel | null {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isLocalClaudeToolPart(part: CherryMessagePart): boolean {
+  const record = part as unknown as Record<string, unknown>
+  for (const field of ['callProviderMetadata', 'providerMetadata', 'resultProviderMetadata']) {
+    const metadata = record[field]
+    if (!isRecord(metadata)) continue
+    const cherry = metadata.cherry
+    if (isRecord(cherry) && cherry.localAgentProtocol === 'claude') return true
+  }
+  return false
+}
+
+function getCodexFileChangeKind(kind: unknown): string | undefined {
+  if (typeof kind === 'string') return kind.trim().toLowerCase()
+  if (isRecord(kind) && typeof kind.type === 'string') return kind.type.trim().toLowerCase()
+  return undefined
+}
+
+export function getLocalWrittenFilePaths(parts: readonly CherryMessagePart[]): string[] {
+  const seen = new Set<string>()
+  const paths: string[] = []
+  const addPath = (raw: unknown) => {
+    if (typeof raw !== 'string') return
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) return
+    seen.add(trimmed)
+    paths.push(trimmed)
+  }
+
+  for (const part of parts) {
+    if (!isToolUIPart(part) || part.state !== 'output-available') continue
+    const toolName = getToolName(part)
+    const input = (part as { input?: unknown }).input
+    const output = (part as { output?: unknown }).output
+
+    const canonical = projectToolCall(part, '__report_artifacts__')?.canonical
+    if (canonical) {
+      for (const written of extractCanonicalWrittenPaths(canonical)) addPath(written)
+      continue
+    }
+
+    if (isFileMutationToolName(toolName) && isLocalClaudeToolPart(part) && isRecord(input)) {
+      if (isRecord(output) && output.isError === true) continue
+      addPath(toolName === 'NotebookEdit' ? input.notebook_path : input.file_path)
+      continue
+    }
+
+    if (toolName === 'fileChange') {
+      if (isRecord(output) && (output.status === 'failed' || output.status === 'declined')) continue
+      const changes =
+        isRecord(output) && Array.isArray(output.changes)
+          ? output.changes
+          : isRecord(input) && Array.isArray(input.changes)
+            ? input.changes
+            : undefined
+      if (!changes) continue
+      for (const change of changes) {
+        if (!isRecord(change)) continue
+        if (getCodexFileChangeKind(change.kind) === 'delete') continue
+        addPath(change.path)
+      }
+    }
+  }
+
+  return paths
+}
+
+export function getReportArtifactsViewModel(toolCalls: readonly ToolCallView[]): ReportArtifactsViewModel | null {
   const artifactByPath = new Map<string, ReportArtifactView>()
   let summary: string | undefined
 
-  for (const toolResponse of toolResponses) {
-    if (!isReportArtifactsToolResponse(toolResponse) || toolResponse.status !== 'done') continue
+  for (const view of toolCalls) {
+    if (!isReportArtifactsToolResponse(view) || view.execution.phase !== 'done') continue
 
-    const parsed = reportArtifactsInputSchema.safeParse(toolResponse.arguments)
+    const parsed = reportArtifactsInputSchema.safeParse(view.input)
     if (!parsed.success) continue
 
     if (parsed.data.summary) summary = parsed.data.summary
@@ -155,42 +245,60 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     [notifyError, openTarget, t, targetPath]
   )
 
-  const contextMenuItems = useMemo<readonly CommandContextMenuExtraItem[]>(() => {
-    const items: CommandContextMenuExtraItem[] = []
+  const handleReveal = useCallback(async () => {
+    try {
+      await ipcApi.request('file.show_in_folder', createFilePathHandle(AbsoluteFilePathSchema.parse(targetPath)))
+    } catch {
+      notifyError?.(t('chat.input.tools.open_file_error', { path: targetPath }))
+    }
+  }, [notifyError, t, targetPath])
+
+  const contextMenuItems = useMemo<readonly MenuAction[]>(() => {
+    const items: MenuAction[] = []
     if (openArtifactFile) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.preview',
         label: t('common.preview'),
-        onSelect: handlePreview
+        run: handlePreview
+      })
+    }
+    if (hasAbsoluteTargetPath) {
+      items.push({
+        type: 'command',
+        id: 'artifact.open-target.file_manager',
+        label: getOpenTargetLabel(FILE_MANAGER_TARGET, t),
+        icon: <OpenTargetIcon target={FILE_MANAGER_TARGET} />,
+        run: handleReveal
       })
     }
     if (hasAbsoluteTargetPath && targets.length === 0 && !data && !error) {
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.open-target.loading',
         label: t('common.loading'),
         enabled: false,
-        onSelect: () => undefined
+        run: () => undefined
       })
     }
     for (const target of targets) {
+      if (target.kind === 'file_manager') continue
       items.push({
-        type: 'item',
+        type: 'command',
         id: `artifact.open-target.${target.id}`,
         label: getOpenTargetLabel(target, t),
         icon: <OpenTargetIcon target={target} />,
         badge: getOpenTargetBadge(target, t),
-        onSelect: () => handleOpenTarget(target)
+        run: () => handleOpenTarget(target)
       })
     }
     if (copyText) {
       if (items.length > 0) items.push({ type: 'separator' })
       items.push({
-        type: 'item',
+        type: 'command',
         id: 'artifact.copy-path',
         label: t('common.copy'),
-        onSelect: handleCopyPath
+        run: handleCopyPath
       })
     }
     return items
@@ -201,21 +309,23 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
     handleCopyPath,
     handleOpenTarget,
     handlePreview,
+    handleReveal,
     hasAbsoluteTargetPath,
     openArtifactFile,
     t,
     targets
   ])
 
+  // The card shows focus for the preview button, whose own halo the card's overflow clip would cut.
   const card = (
-    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent">
+    <div className="group/artifact flex w-full min-w-0 items-center overflow-hidden rounded-lg border-[0.5px] border-border bg-background-subtle transition-colors hover:bg-accent has-[>button:first-child:focus-visible]:outline-3">
       <button
         type="button"
         aria-disabled={!openArtifactFile}
         onClick={openArtifactFile ? handlePreview : undefined}
         title={displayPath}
         aria-label={`${t('common.preview')} ${fileName}`}
-        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left aria-disabled:cursor-default">
+        className="group/preview flex min-h-12 min-w-0 flex-1 cursor-pointer items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left outline-none aria-disabled:cursor-default">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background">
           <FileIcon path={displayPath} className="text-[20px]" />
         </span>
@@ -240,8 +350,9 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
       </button>
       {hasOpenActions && (
         <CommandPopupMenu
-          location="webcontents.context"
-          extraItems={contextMenuItems}
+          key={artifact.path}
+          location="resource.context"
+          contributions={contextMenuItems}
           onOpenChange={setPopupMenuOpen}
           align="end"
           side="bottom"
@@ -268,7 +379,11 @@ function ReportArtifactFileCard({ artifact }: { artifact: ReportArtifactView }) 
   }
 
   return (
-    <CommandContextMenu location="webcontents.context" extraItems={contextMenuItems} onOpenChange={setContextMenuOpen}>
+    <CommandContextMenu
+      key={artifact.path}
+      location="resource.context"
+      contributions={contextMenuItems}
+      onOpenChange={setContextMenuOpen}>
       {card}
     </CommandContextMenu>
   )
@@ -281,24 +396,44 @@ const COLLAPSED_ARTIFACT_LIMIT = 3
  * inline tool stream; this card is appended after the complete message content so deliverables stay
  * visually anchored to the final answer instead of the tool-call position.
  */
-export const MessageReportArtifacts = ({
-  toolResponses
+export function MessageReportArtifacts({
+  toolResponses,
+  changedPaths = []
 }: {
-  toolResponses: readonly ReportArtifactsToolResponse[]
-}) => {
+  toolResponses: readonly ToolCallView[]
+  changedPaths?: readonly string[]
+}) {
+  const { t } = useTranslation()
+  const actions = useOptionalMessageListActions()
+  const outputs = useMemo(() => getReportArtifactsViewModel(toolResponses), [toolResponses])
+  const reportedPaths = new Set(outputs?.artifacts.map((file) => file.path))
+  // When host diff review is active, AgentTurnDiffBar owns the per-turn file-change summary.
+  const changedFiles = actions?.openDiffReview
+    ? []
+    : changedPaths.filter((path) => !reportedPaths.has(path)).map((path) => ({ path }))
+  return (
+    <>
+      {outputs && <MessageFileCards files={outputs.artifacts} label={t('chat.profile_pane.tabs.outputs')} />}
+      {changedFiles.length > 0 && <MessageFileCards files={changedFiles} label={t('chat.artifacts.file_changes')} />}
+    </>
+  )
+}
+
+function MessageFileCards({ files, label }: { files: readonly ReportArtifactView[]; label: string }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const listId = useId()
-  const viewModel = useMemo(() => getReportArtifactsViewModel(toolResponses), [toolResponses])
-  if (!viewModel) return null
-
-  const hiddenCount = viewModel.artifacts.length - COLLAPSED_ARTIFACT_LIMIT
-  const visibleArtifacts = expanded ? viewModel.artifacts : viewModel.artifacts.slice(0, COLLAPSED_ARTIFACT_LIMIT)
+  const labelId = useId()
+  const hiddenCount = files.length - COLLAPSED_ARTIFACT_LIMIT
+  const visibleFiles = expanded ? files : files.slice(0, COLLAPSED_ARTIFACT_LIMIT)
 
   return (
-    <div className="my-1 flex w-full flex-col gap-1.5">
+    <section aria-labelledby={labelId} className="my-1 flex w-full flex-col gap-1.5">
+      <p id={labelId} className="font-medium text-muted-foreground">
+        {label}
+      </p>
       <div id={listId} className="flex min-w-0 flex-col gap-1.5">
-        {visibleArtifacts.map((artifact) => (
+        {visibleFiles.map((artifact) => (
           <ReportArtifactFileCard key={artifact.path} artifact={artifact} />
         ))}
       </div>
@@ -315,6 +450,6 @@ export const MessageReportArtifacts = ({
           {expanded ? t('common.collapse') : t('chat.artifacts.show_remaining', { count: hiddenCount })}
         </Button>
       )}
-    </div>
+    </section>
   )
 }

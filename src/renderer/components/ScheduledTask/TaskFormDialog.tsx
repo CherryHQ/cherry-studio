@@ -1,11 +1,22 @@
 import { Bot, ChevronDown, CircleSlash, Folder } from 'lucide-react'
-import { type FC, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  type FC,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   Alert,
   Button,
   Combobox,
+  ControlRow,
   DateTimePicker,
   Dialog,
   DialogContent,
@@ -23,6 +34,8 @@ import {
   InputGroupInput,
   InputGroupText,
   ItemDescription,
+  RadioGroup,
+  RadioGroupItem,
   RowFlex,
   ScrollArea,
   Select,
@@ -30,17 +43,18 @@ import {
   SelectGroup,
   SelectItem,
   SelectTrigger,
-  SelectValue,
-  Switch
+  SelectValue
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
-import { AgentSelector, WorkspaceSelector } from '@renderer/components/resourceCatalog/selectors'
+import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCatalog/selectors'
+import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
@@ -84,7 +98,8 @@ const TASK_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Return only the polished task prompt with no explanation, wrapper, or code fence.'
 ].join('\n')
 
-export type AgentInfo = { id: string; name: string }
+/** `type` lets the form state the empty-context fallback of runtimes that cannot fork. */
+export type AgentInfo = { id: string; name: string; type?: AgentType }
 export type ChannelInfo = {
   id: string
   agentId?: string | null
@@ -245,15 +260,16 @@ const TaskScheduleControls: FC<{
     ) : value.kind === 'interval' ? (
       <InputGroup className="w-40" data-disabled={disabled || undefined}>
         <InputGroupInput
-          type="text"
+          type="number"
           inputMode="numeric"
-          pattern="[0-9]*"
+          min={1}
+          step={1}
           value={value.value}
           placeholder={t('agent.tasks.intervalPlaceholder')}
           disabled={disabled}
           aria-label={t('agent.tasks.schedule.intervalMinutes')}
           aria-invalid={invalid || undefined}
-          onChange={(event) => updatePositiveIntegerInput(event.target.value, updateValue)}
+          onChange={(event) => updateValue(event.target.value)}
         />
         <InputGroupAddon align="inline-end">
           <InputGroupText>{t('agent.tasks.intervalUnit')}</InputGroupText>
@@ -389,35 +405,59 @@ const TaskChannelSelector: FC<{
   )
 }
 
-const TaskSessionReuseField: FC<{
+const TaskRunModeField: FC<{
   value: boolean
   onChange: (value: boolean) => void
   disabled?: boolean
-}> = ({ value, onChange, disabled }) => {
+  agentType?: AgentType
+}> = ({ value, onChange, disabled, agentType }) => {
   const { t } = useTranslation()
+  const labelId = useId()
+  const options = [
+    {
+      value: 'existing',
+      label: t('agent.tasks.runMode.existing.label'),
+      description: t('agent.tasks.runMode.existing.description')
+    },
+    { value: 'new', label: t('agent.tasks.runMode.new.label'), description: t('agent.tasks.runMode.new.description') }
+  ] as const
 
   return (
     <Field>
-      <RowFlex className="items-center justify-between gap-3">
-        <div className="min-w-0">
-          <FieldLabel htmlFor="task-form-reuse-session">{t('agent.tasks.reuseSession.label')}</FieldLabel>
-          <ItemDescription>{t('agent.tasks.reuseSession.description')}</ItemDescription>
-        </div>
-        <Switch
-          id="task-form-reuse-session"
-          className="shrink-0"
-          checked={value}
-          disabled={disabled}
-          onCheckedChange={onChange}
-        />
-      </RowFlex>
-      {value && <Alert type="warning" showIcon description={t('agent.tasks.reuseSession.warning')} />}
+      <FieldLabel id={labelId}>{t('agent.tasks.runMode.label')}</FieldLabel>
+      <RadioGroup
+        aria-labelledby={labelId}
+        value={value ? 'existing' : 'new'}
+        disabled={disabled}
+        onValueChange={(next) => onChange(next === 'existing')}
+        className="grid-cols-2 gap-2">
+        {options.map((option) => (
+          <ControlRow
+            key={option.value}
+            control={<RadioGroupItem value={option.value} size="sm" />}
+            className={cn(
+              'gap-2.5 rounded-lg border border-border px-3 py-2.5',
+              'has-[[data-state=checked]]:border-foreground',
+              disabled && 'opacity-60'
+            )}>
+            <span className="min-w-0">
+              <span className="block font-medium">{option.label}</span>
+              <span className="block text-muted-foreground text-xs">{option.description}</span>
+            </span>
+          </ControlRow>
+        ))}
+      </RadioGroup>
+      {value && agentType === 'local' && (
+        <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
+      )}
+      <ItemDescription>{t('agent.tasks.runMode.hint')}</ItemDescription>
     </Field>
   )
 }
 
-type TaskFormDialogProps = {
+export type TaskFormDialogProps = {
   agentNotice?: ReactNode
+  agentSelector?: ComponentType<AgentSelectorSingleIdProps>
   open: boolean
   agents: AgentInfo[]
   onOpenChange: (open: boolean) => void
@@ -441,7 +481,7 @@ type TaskFormDialogProps = {
 )
 
 export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
-  const { open, task, agents, onOpenChange, agentLocked = false } = props
+  const { open, task, agents, onOpenChange, agentLocked = false, agentSelector: AgentSelector } = props
   const { t } = useTranslation()
   const { channels: rawChannels, error: channelsError, isLoading: channelsLoading } = useChannels()
   const channelsReady = !channelsLoading && !channelsError
@@ -575,9 +615,23 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     }
   }, [agentId, channelIds, name, onOpenChange, prompt, props, reuseSession, schedule, resolvedTrigger, workspaceId])
 
+  const agentTrigger = (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={saving || isEditing || agentLocked || !AgentSelector}
+      aria-label={t('agent.channels.bindAgent')}
+      aria-invalid={(submitted && !agentId) || undefined}
+      aria-busy={saving || undefined}>
+      <Bot size={14} />
+      <span>{selectedAgent?.name ?? t('agent.channels.selectAgent')}</span>
+      <ChevronDown size={14} />
+    </Button>
+  )
+
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && requestClose()}>
-      <DialogContent size="xl" guardDismiss={saving || hasDraft}>
+      <DialogContent size="xl" guardDismiss={saving || hasDraft} className="flex max-h-[calc(100dvh-2rem)] flex-col">
         <DialogHeader>
           <DialogTitle>
             {t(isEditing ? 'settings.scheduledTasks.editTitle' : 'settings.scheduledTasks.createTitle')}
@@ -587,11 +641,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
           </DialogDescription>
         </DialogHeader>
         {props.agentNotice}
-        <ScrollArea
-          contentProps={{ className: 'p-1 pr-3' }}
-
-          className="-m-1 max-h-[60vh]">
-          <FieldGroup>
+        <ScrollArea contentProps={{ className: 'p-1 pr-3' }} className="-m-1 min-h-0 max-h-[70dvh]">
+          <FieldGroup className="gap-4">
             <Field data-invalid={(submitted && !name.trim()) || undefined}>
               <FieldLabel required htmlFor="task-form-name">
                 {t('agent.tasks.name.label')}
@@ -637,28 +688,20 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
                 }
               />
               <RowFlex className="flex-wrap items-center gap-2">
-                <AgentSelector
-                  value={agentId}
-                  onChange={(nextAgentId) => {
-                    setAgentId(nextAgentId)
-                    setChannelIds([])
-                  }}
-                  align="start"
-                  mountStrategy="lazy-keep"
-                  trigger={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={saving || isEditing || agentLocked}
-                      aria-label={t('agent.channels.bindAgent')}
-                      aria-invalid={(submitted && !agentId) || undefined}
-                      aria-busy={saving || undefined}>
-                      <Bot size={14} />
-                      <span>{selectedAgent?.name ?? t('agent.channels.selectAgent')}</span>
-                      <ChevronDown size={14} />
-                    </Button>
-                  }
-                />
+                {AgentSelector && !isEditing && !agentLocked ? (
+                  <AgentSelector
+                    value={agentId}
+                    onChange={(nextAgentId) => {
+                      setAgentId(nextAgentId)
+                      setChannelIds([])
+                    }}
+                    align="start"
+                    mountStrategy="lazy-keep"
+                    trigger={agentTrigger}
+                  />
+                ) : (
+                  agentTrigger
+                )}
                 <WorkspaceSelector
                   value={workspaceId}
                   onChange={setWorkspaceId}
@@ -690,7 +733,12 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               onChange={setSchedule}
             />
 
-            <TaskSessionReuseField value={reuseSession} disabled={saving} onChange={setReuseSession} />
+            <TaskRunModeField
+              value={reuseSession}
+              disabled={saving}
+              agentType={selectedAgent?.type}
+              onChange={setReuseSession}
+            />
 
             <TaskChannelSelector
               channels={availableChannels}
@@ -701,12 +749,18 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
             {props.children}
           </FieldGroup>
         </ScrollArea>
-        <DialogFooter>
+        <DialogFooter className="-mx-5 -mb-5 border-t border-border-subtle px-5 py-3.5">
           {props.footerStart}
           <Button type="button" variant="outline" disabled={saving} onClick={requestClose}>
             {t('common.cancel')}
           </Button>
-          <Button type="button" disabled={saving} loading={saving} aria-busy={saving} onClick={handleSave}>
+          <Button
+            type="button"
+            variant="emphasis"
+            disabled={saving}
+            loading={saving}
+            aria-busy={saving}
+            onClick={handleSave}>
             {t('agent.tasks.save')}
           </Button>
         </DialogFooter>
