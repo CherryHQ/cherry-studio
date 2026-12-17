@@ -36,6 +36,7 @@ vi.mock('@main/utils/processRunner', async (importOriginal) => {
           if (req.url.startsWith('/auth')) {
             res.statusCode = new URL(req.url, 'http://localhost').searchParams.get('password') === process.env.CODEBUDDY_GATEWAY_PASSWORD ? 200 : 401;
           }
+          res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.end('<title>CodeBuddy Code Remote Control</title>');
         }).listen(Number(args[args.indexOf('--port') + 1]), '127.0.0.1');
       `,
@@ -72,14 +73,48 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function externalServer(html: string) {
-  server = createServer((_req, res) => res.end(html))
+async function externalServer(body: string, contentType: string | null = 'text/html; charset=utf-8') {
+  server = createServer((_req, res) => {
+    if (contentType !== null) res.setHeader('Content-Type', contentType)
+    res.end(body)
+  })
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No listening port')
   await writeFile(path.join(home, 'ports.json'), JSON.stringify({ ports: [address.port] }))
   return `http://127.0.0.1:${address.port}/`
 }
+
+const titleExample = '<title lang="en">WorkBuddy Code Remote Control</title>'
+
+it.each([
+  'text/plain',
+  'text/plain; charset=utf-8',
+  'text/plain; param=text/html',
+  'application/json',
+  'text/html+skybridge',
+  'text/html, text/plain',
+  'invalid',
+  null
+])('does not offer a title example served with Content-Type %s', async (contentType) => {
+  await externalServer(titleExample, contentType)
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it.each(['text/plain', 'text/plain; charset=utf-8'])(
+  'starts its own Web UI instead of reusing a %s port',
+  async (contentType) => {
+    const externalUrl = await externalServer(titleExample, contentType)
+    const started = await service.start(config)
+    expect(started).toMatchObject({ status: 'running', owned: true })
+    expect(new URL(started.url!).origin).not.toBe(new URL(externalUrl).origin)
+  }
+)
+
+it('recognizes the same title in HTML with a case-insensitive media type', async () => {
+  const url = await externalServer(titleExample, 'TEXT/HTML; charset=UTF-8')
+  expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
+})
 
 it.each([
   '<title>WorkBuddy Calendar Dashboard</title>',
