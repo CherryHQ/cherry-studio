@@ -2626,6 +2626,7 @@
   "library.config.agent.field.language.other_placeholder": "輸入一種語言，例如 Svenska",
   "library.config.agent.field.language.preset_group": "指定語言",
   "library.config.agent.field.model.label": "主要模型",
+  "library.config.agent.field.model.runtime_hint": "智能體執行時所用的模型。{{runtime}} 是智能體的執行環境，不是模型，因此不會出現在此清單中。",
   "library.config.agent.field.name.hint": "顯示於資源庫和工作階段清單",
   "library.config.agent.field.name.label": "智能體名稱",
   "library.config.agent.field.name.placeholder": "給智能體取個名字",
