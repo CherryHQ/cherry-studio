@@ -61,7 +61,7 @@ it('offers retry after partial completion while hiding it when everything succee
     error: 'Failed broken: Invalid DeepSeek conversation broken'
   }
   vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-    if (route === 'ai.agent.import.status') return partial as never
+    if (route === 'ai.agent.import.status') return partial
     throw new Error(`Unexpected command ${route}`)
   })
   render(<AgentImportDialog open resolve={vi.fn()} />)
@@ -70,7 +70,7 @@ it('offers retry after partial completion while hiding it when everything succee
 
   const clean: AgentImportSnapshot = { ...snapshot, status: 'completed', imported: 2, revision: 4, sessionIds: ['s'] }
   vi.spyOn(ipcApi, 'request').mockImplementation(async (route) => {
-    if (route === 'ai.agent.import.status') return clean as never
+    if (route === 'ai.agent.import.status') return clean
     throw new Error(`Unexpected command ${route}`)
   })
   render(<AgentImportDialog open resolve={vi.fn()} />)
