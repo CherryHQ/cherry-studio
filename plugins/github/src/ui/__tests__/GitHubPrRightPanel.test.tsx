@@ -1,0 +1,487 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  MouseEvent,
+  ReactElement,
+  ReactNode,
+  TextareaHTMLAttributes
+} from 'react'
+import { cloneElement, isValidElement } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type { PullRequestDetail, WorkspaceGitHubStatus } from '../../server/rpcContract'
+import { dispatchGitHubWorkspaceRefresh } from '../events'
+import { GitHubPrRightPanel } from '../GitHubPrRightPanel'
+
+const mockWorkspaceStatus = vi.fn()
+const mockPrDetail = vi.fn()
+const mockCheckLog = vi.fn()
+const mockMerge = vi.fn()
+const mockNotify = vi.fn()
+const mockSendAgentPrompt = vi.fn()
+
+const mockRpcClient = {
+  workspace: {
+    status: (...args: unknown[]) => mockWorkspaceStatus(...args)
+  },
+  pr: {
+    detail: (...args: unknown[]) => mockPrDetail(...args),
+    checkLog: (...args: unknown[]) => mockCheckLog(...args),
+    review: vi.fn(),
+    comment: vi.fn(),
+    replyThread: vi.fn(),
+    resolveThread: vi.fn(),
+    merge: (...args: unknown[]) => mockMerge(...args)
+  },
+  action: {
+    runStacked: vi.fn()
+  }
+}
+
+vi.mock('@cherrystudio/plugin-sdk', () => ({
+  PluginErrorCode: { UNAVAILABLE: 'UNAVAILABLE' }
+}))
+
+vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
+  useHostActions: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
+  usePluginRpcClient: () => mockRpcClient,
+  usePluginTranslation: () => ({
+    t: (key: string, vars?: Record<string, unknown>) => (vars ? `${key}:${JSON.stringify(vars)}` : key)
+  })
+}))
+
+vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
+  useAgentSessionActions: () => ({
+    openRightPanel: vi.fn(),
+    openDiffReview: vi.fn(),
+    openFileInEditor: vi.fn(),
+    sendAgentPrompt: (...args: unknown[]) => mockSendAgentPrompt(...args)
+  })
+}))
+
+vi.mock('@cherrystudio/ui', () => {
+  const Button = ({
+    children,
+    type = 'button',
+    ...props
+  }: ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => (
+    <button type={type} {...props}>
+      {children}
+    </button>
+  )
+  const Badge = ({ children }: { children?: ReactNode; variant?: string; className?: string }) => (
+    <span>{children}</span>
+  )
+  const Checkbox = ({ checked, onCheckedChange }: { checked?: boolean; onCheckedChange?: (next: boolean) => void }) => (
+    <input
+      type="checkbox"
+      data-testid="mock-checkbox"
+      checked={Boolean(checked)}
+      onChange={(e) => onCheckedChange?.(e.target.checked)}
+    />
+  )
+  const Dialog = ({ children, open }: { children?: ReactNode; open?: boolean }) =>
+    open ? <div data-testid="mock-dialog">{children}</div> : null
+  const DialogContent = ({ children }: { children?: ReactNode; size?: string }) => <div>{children}</div>
+  const DialogDescription = ({ children }: { children?: ReactNode }) => <p>{children}</p>
+  const DialogFooter = ({ children }: { children?: ReactNode; className?: string }) => <div>{children}</div>
+  const DialogHeader = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const DialogTitle = ({ children }: { children?: ReactNode }) => <h2>{children}</h2>
+  const DropdownMenu = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const DropdownMenuTrigger = ({ children, asChild }: { children: ReactNode; asChild?: boolean }) => {
+    if (asChild && isValidElement(children)) {
+      const child = children as ReactElement<{ onClick?: (e: MouseEvent) => void }>
+      // eslint-disable-next-line @eslint-react/no-clone-element -- test stub reproduces Radix asChild slot
+      return cloneElement(child, {})
+    }
+    return <button type="button">{children}</button>
+  }
+  const DropdownMenuContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const DropdownMenuItem = ({
+    children,
+    disabled,
+    title,
+    onSelect
+  }: {
+    children?: ReactNode
+    disabled?: boolean
+    title?: string
+    onSelect?: () => void
+  }) => (
+    <button type="button" disabled={disabled} title={title} onClick={() => onSelect?.()}>
+      {children}
+    </button>
+  )
+  const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
+  const Label = ({ children, htmlFor }: { children?: ReactNode; htmlFor?: string }) => (
+    <label htmlFor={htmlFor}>{children}</label>
+  )
+  const Popover = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const PopoverTrigger = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const PopoverContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const Separator = () => <hr />
+  const Tabs = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const TabsList = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const TabsTrigger = ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>
+  const TabsContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const Textarea = {
+    Input: (props: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} />
+  }
+
+  return {
+    Badge,
+    Button,
+    Checkbox,
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+    Input,
+    Label,
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+    Separator,
+    Tabs,
+    TabsContent,
+    TabsList,
+    TabsTrigger,
+    Textarea
+  }
+})
+
+function makeStatus(overrides?: Partial<WorkspaceGitHubStatus>): WorkspaceGitHubStatus {
+  return {
+    isGitRepo: true,
+    isGitHubRepo: true,
+    host: 'github.com',
+    owner: 'CherryHQ',
+    repo: 'cherry-studio',
+    branch: 'feat/ui',
+    defaultBranch: 'main',
+    isDefaultBranch: false,
+    hasUpstream: true,
+    ahead: 0,
+    behind: 0,
+    dirtyCount: 0,
+    workingTreeClean: true,
+    hasConflicts: false,
+    ghInstalled: true,
+    ghAuthenticated: true,
+    prDefaultDraft: false,
+    prDefaultMergeMethod: 'squash',
+    pr: {
+      number: 50,
+      title: 'Test PR',
+      state: 'OPEN',
+      isDraft: false,
+      url: 'https://github.com/CherryHQ/cherry-studio/pull/50',
+      headRefName: 'feat/ui',
+      baseRefName: 'main',
+      reviewDecision: null,
+      checksTotal: 1,
+      checksPassed: 0,
+      checksFailed: 1,
+      checksPending: 0
+    },
+    ...overrides
+  }
+}
+
+function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
+  return {
+    number: 50,
+    title: 'Test PR',
+    body: 'Body',
+    state: 'OPEN',
+    isDraft: false,
+    url: 'https://github.com/CherryHQ/cherry-studio/pull/50',
+    headRefName: 'feat/ui',
+    baseRefName: 'main',
+    author: 'alice',
+    additions: 5,
+    deletions: 1,
+    changedFiles: 1,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    reviewDecision: null,
+    allowedMergeMethods: ['squash', 'rebase'],
+    checks: [
+      {
+        id: '100:200:0',
+        name: 'test',
+        status: 'COMPLETED',
+        conclusion: 'FAILURE',
+        normalizedState: 'FAILURE',
+        detailsUrl: 'https://github.com/CherryHQ/cherry-studio/actions/runs/100/job/200',
+        runId: '100',
+        jobId: '200',
+        workflowName: 'CI'
+      }
+    ],
+    reviews: [],
+    reviewThreads: [],
+    comments: [],
+    ...overrides
+  }
+}
+
+describe('GitHubPrRightPanel', () => {
+  beforeEach(() => {
+    mockWorkspaceStatus.mockReset()
+    mockPrDetail.mockReset()
+    mockCheckLog.mockReset()
+    mockMerge.mockReset()
+    mockNotify.mockReset()
+    mockSendAgentPrompt.mockReset()
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  it('surfaces prError instead of No open PR and initializes inline draft default from settings', async () => {
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({ pr: null, prError: 'API rate limit exceeded', prDefaultDraft: true })
+    )
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+
+    await waitFor(() => expect(screen.getByText('panel.pr_error.title')).toBeTruthy())
+    expect(screen.getByText('API rate limit exceeded')).toBeTruthy()
+    expect(screen.queryByText('panel.no_pr.title')).toBeNull()
+
+    mockWorkspaceStatus.mockResolvedValueOnce(makeStatus({ pr: null, prDefaultDraft: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'common.retry' }))
+    await waitFor(() => expect(screen.getByText('panel.no_pr.title')).toBeTruthy())
+    const draftCheckbox = screen.getByTestId<HTMLInputElement>('mock-checkbox')
+    expect(draftCheckbox.checked).toBe(true)
+  })
+
+  it('orders default merge method first, disables unsupported methods, reports queued merge, sends expectedRepo, and reloads once per merge', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'rebase' }))
+    mockPrDetail.mockResolvedValue(makeDetail({ allowedMergeMethods: ['squash', 'rebase'] }))
+    mockMerge.mockResolvedValueOnce({ ok: true, status: 'queued' })
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    const mergeButtonDisabled = screen.getByRole<HTMLButtonElement>('button', { name: 'pr.merge.merge' })
+    expect(mergeButtonDisabled.disabled).toBe(true)
+
+    const rebaseButton = screen.getByRole<HTMLButtonElement>('button', { name: /pr\.merge\.rebase/ })
+    expect(rebaseButton.disabled).toBe(false)
+    expect(rebaseButton.textContent).toContain('pr.merge.default_badge')
+
+    fireEvent.click(rebaseButton)
+    fireEvent.click(screen.getAllByRole('button', { name: 'pr.merge.button' }).at(-1)!)
+
+    await waitFor(() =>
+      expect(mockMerge).toHaveBeenCalledWith({
+        workspacePath: '/ws',
+        number: 50,
+        method: 'rebase',
+        deleteBranch: true,
+        expectedRepo: { host: 'github.com', owner: 'CherryHQ', repo: 'cherry-studio' }
+      })
+    )
+    expect(mockNotify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: 'info',
+        title: expect.stringContaining('toast.pr_merge_queued')
+      })
+    )
+    // Initial load + 1 refresh triggered via dispatchGitHubWorkspaceRefresh (no duplicate direct loadData call)
+    expect(mockWorkspaceStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports cleanupWarning when PR merge succeeds with local branch cleanup failure', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus({ prDefaultMergeMethod: 'squash' }))
+    mockPrDetail.mockResolvedValue(makeDetail({ allowedMergeMethods: ['squash', 'rebase'] }))
+    mockMerge.mockResolvedValueOnce({ ok: true, status: 'merged', cleanupWarning: 'unmerged local branch' })
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'pr.merge.button' }).at(-1)!)
+
+    await waitFor(() =>
+      expect(mockNotify).toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: 'warn',
+          title: expect.stringContaining('toast.pr_merged_cleanup_warning'),
+          description: 'unmerged local branch'
+        })
+      )
+    )
+  })
+
+  it('clears stale PR detail and pending confirmations when repo identity changes or status refresh fails', async () => {
+    mockWorkspaceStatus.mockResolvedValueOnce(makeStatus())
+    mockPrDetail.mockResolvedValueOnce(makeDetail({ number: 50 }))
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('#50')).toBeTruthy())
+
+    // Open merge confirmation dialog for CherryHQ/cherry-studio PR #50
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+
+    // Status refresh switches workspace to another repo whose PR detail load fails
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        pr: {
+          number: 77,
+          title: 'Other PR',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OtherOrg/other-repo/pull/77',
+          headRefName: 'feat/ui',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 0,
+          checksPassed: 0,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockRejectedValueOnce(new Error('Other repo detail unavailable'))
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+
+    await waitFor(() => expect(screen.getByText('Other repo detail unavailable')).toBeTruthy())
+    expect(screen.queryByText('#50')).toBeNull()
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+
+    // Recover onto PR #77, then fail workspace.status refresh completely: stale #77 detail must not remain actionable
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        pr: {
+          number: 77,
+          title: 'Other PR',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OtherOrg/other-repo/pull/77',
+          headRefName: 'feat/ui',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 0,
+          checksPassed: 0,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockResolvedValueOnce(
+      makeDetail({
+        host: 'github.com',
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        number: 77,
+        title: 'Other PR'
+      })
+    )
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+    await waitFor(() => expect(screen.getByText('#77')).toBeTruthy())
+
+    // Switching to another PR (#78) in the same repo must also clear open confirmation dialogs for #77
+    fireEvent.click(screen.getByRole('button', { name: /pr\.merge\.squash/ }))
+    expect(screen.getByTestId('mock-dialog')).toBeTruthy()
+    mockWorkspaceStatus.mockResolvedValueOnce(
+      makeStatus({
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        pr: {
+          number: 78,
+          title: 'Next PR',
+          state: 'OPEN',
+          isDraft: false,
+          url: 'https://github.com/OtherOrg/other-repo/pull/78',
+          headRefName: 'feat/ui-2',
+          baseRefName: 'main',
+          reviewDecision: null,
+          checksTotal: 0,
+          checksPassed: 0,
+          checksFailed: 0,
+          checksPending: 0
+        }
+      })
+    )
+    mockPrDetail.mockResolvedValueOnce(
+      makeDetail({
+        host: 'github.com',
+        owner: 'OtherOrg',
+        repo: 'other-repo',
+        number: 78,
+        title: 'Next PR'
+      })
+    )
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+    await waitFor(() => expect(screen.getByText('#78')).toBeTruthy())
+    expect(screen.queryByTestId('mock-dialog')).toBeNull()
+
+    mockWorkspaceStatus.mockRejectedValueOnce(new Error('GitHub status network error'))
+    await act(async () => {
+      dispatchGitHubWorkspaceRefresh('/ws')
+    })
+    await waitFor(() => expect(screen.getByText('GitHub status network error')).toBeTruthy())
+    expect(screen.queryByText('#78')).toBeNull()
+  })
+
+  it('passes run-wide fallback logScope to autofix, warns when Agent rejects prompt, and renders review thread errors/truncation', async () => {
+    mockWorkspaceStatus.mockResolvedValue(makeStatus())
+    mockPrDetail.mockResolvedValue(
+      makeDetail({
+        reviewThreadsTruncated: true,
+        reviewThreads: [
+          {
+            id: 'PRRT_1',
+            path: 'src/app.ts',
+            line: 12,
+            startLine: null,
+            isResolved: false,
+            isOutdated: false,
+            commentsTruncated: true,
+            comments: [{ id: 'C1', author: 'bob', body: 'Check null', createdAt: '' }]
+          }
+        ]
+      })
+    )
+    mockCheckLog.mockResolvedValue({ log: 'failing log', truncated: false, scope: 'run' })
+    mockSendAgentPrompt.mockResolvedValue(false)
+
+    render(<GitHubPrRightPanel active panelId="github-pr" scope={{ sessionId: 's1', workspacePath: '/ws' } as never} />)
+    await waitFor(() => expect(screen.getByText('pr.reviews.truncated')).toBeTruthy())
+    expect(screen.getByText('pr.reviews.comments_truncated')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'pr.checks.autofix' }))
+    await waitFor(() => expect(mockSendAgentPrompt).toHaveBeenCalled())
+    const sentPrompt = mockSendAgentPrompt.mock.calls[0][0] as string
+    expect(sentPrompt).toContain('Run-wide failed log excerpt')
+    expect(mockNotify).toHaveBeenCalledWith({ level: 'warn', title: 'toast.agent_prompt_rejected' })
+
+    // Review thread load error surface
+    mockPrDetail.mockResolvedValueOnce(makeDetail({ reviewThreadsError: 'GraphQL timeout', reviewThreads: [] }))
+    fireEvent.click(screen.getByTitle('common.refresh'))
+    await waitFor(() => expect(screen.getByText('pr.reviews.load_error')).toBeTruthy())
+    expect(screen.getByText('GraphQL timeout')).toBeTruthy()
+  })
+})

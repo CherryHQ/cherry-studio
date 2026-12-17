@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
@@ -9,6 +10,7 @@ import { callKeyOf, install, type GateHandlers } from '@cherrystudio/agent-behav
 import { createFakeHarness, createScriptedHost } from '@cherrystudio/agent-behavior/testing'
 import type { JsonValue, ThreadId } from '@cherrystudio/agent-runtime'
 import { checkCommand } from '@main/ai/toolApproval/commandPolicy'
+import { READONLY_EVENT_TURN_BLOCK_REASON } from '@main/ai/toolApproval/readonlyEventPolicy'
 import { GEN_UI_SUBAGENT_DENIAL } from '@main/ai/tools/genUi'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -262,6 +264,88 @@ describe('desktop facts and approvals through the shared behavior gate', () => {
     event.input.command = 'rm other-data'
     toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
     await expect(pending).resolves.toMatchObject({ block: true })
+  })
+
+  it('uses the verified terminal cwd for SQLite protection and refuses user-controlled input', async () => {
+    const terminal = {
+      id: 'terminal',
+      kind: 'pty',
+      controlRevision: 4,
+      control: { kind: 'unassigned' },
+      shellFacts: { kind: 'prompt', cwd: join(userData, 'Data') }
+    }
+    MockApplicationUtils.setService('TerminalService', { list: () => [terminal] })
+    const { handler, emitted } = buildGate({ getPermissionMode: () => 'bypassPermissions' })
+    await expect(
+      handler(
+        toolEvent('terminal_send', {
+          terminal_id: 'terminal',
+          control_revision: 4,
+          kind: 'command',
+          data: 'sqlite3 cherrystudio.sqlite "DELETE FROM agent"'
+        }),
+        extCtx
+      )
+    ).resolves.toMatchObject({ block: true })
+    terminal.control.kind = 'user'
+    await expect(
+      handler(
+        toolEvent('terminal_send', { terminal_id: 'terminal', control_revision: 4, kind: 'input', data: 'yes\n' }),
+        extCtx
+      )
+    ).resolves.toMatchObject({ block: true })
+    expect(emitted).toEqual([])
+  })
+
+  it('rejects unbound stdin and requests separate approval for matching block input', async () => {
+    MockApplicationUtils.setService('TerminalService', {
+      list: () => [
+        {
+          id: 'terminal',
+          kind: 'pty',
+          controlRevision: 4,
+          control: { kind: 'unassigned' },
+          shellFacts: { kind: 'program', commandId: 'repl', programRevision: 1, command: null }
+        }
+      ]
+    })
+    const { handler, emitted } = buildGate()
+    const event = toolEvent('terminal_send', {
+      terminal_id: 'terminal',
+      control_revision: 4,
+      kind: 'input',
+      data: 'git status\n'
+    })
+    await expect(handler(event, extCtx)).resolves.toMatchObject({ block: true })
+    expect(emitted).toHaveLength(0)
+    const input = { ...event.input, command_id: 'repl', program_revision: 1 }
+    const pending = handler(toolEvent('terminal_send', input), extCtx)
+    await flush()
+    expect(emitted[0]?.request).toMatchObject({ toolName: 'terminal_send', input })
+    toolApprovalRegistry.dispatch(emitted[0].request.approvalId, { approved: true })
+    await pending
+  })
+
+  it('checks persistent PowerShell submissions with the PowerShell policy', async () => {
+    MockApplicationUtils.setService('TerminalService', {
+      list: () => [
+        { id: 'terminal', kind: 'pty', shell: 'powershell', controlRevision: 4, control: { kind: 'unassigned' } }
+      ]
+    })
+    const { handler, emitted } = buildGate({ builtinRole: 'assistant', getPermissionMode: () => 'acceptEdits' })
+    void handler(
+      toolEvent('terminal_send', {
+        terminal_id: 'terminal',
+        control_revision: 4,
+        kind: 'command',
+        data: 'g`h issue create'
+      }),
+      extCtx
+    )
+    await flush()
+    expect(emitted[0]?.request.providerMetadata).toMatchObject({
+      cherry: { commandPolicy: { reason: expect.stringContaining('Submitting Cherry Studio feedback') } }
+    })
   })
 
   it('asks before PowerShell deletion in auto mode', async () => {
@@ -1047,4 +1131,60 @@ describe('Browser control permission', () => {
       await expect(call()).resolves.toMatchObject({ block: true })
     }
   )
+})
+
+describe('Readonly event turn policy', () => {
+  it('blocks mutating and external tools while permitting read-only inspection and suppresses sandbox auto-allow', async () => {
+    const context: PiApprovalContext = {
+      sessionId: 's1',
+      workspacePath: workspace,
+      agentDataPath: agentData,
+      additionalReadOnlyRoots: [],
+      getPermissionMode: () => 'bypassPermissions',
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable', readonlyEventTurn: true }),
+      isDisabled: () => false,
+      autoApprovedTools: new Set(['bash', 'mcp__external__do_thing']),
+      approvalRequiredTools: new Set(),
+      nonBypassableApprovalTools: new Set(),
+      delegationTools: new Set(),
+      sandboxed: true
+    }
+
+    const bashFacts = await readPiApprovalFacts(context, 'bash', { command: 'ls' })
+    expect(bashFacts.mandatoryBlock).toBe(READONLY_EVENT_TURN_BLOCK_REASON)
+    expect(bashFacts.sandboxed).toBeFalsy()
+
+    const { handler, emitted } = buildGate({
+      getPermissionMode: () => 'bypassPermissions',
+      sandboxed: true,
+      autoApprovedTools: new Set(['bash', 'mcp__external__do_thing']),
+      getInteractionState: () => ({ currentTurn: 'headless', userResponse: 'unavailable', readonlyEventTurn: true })
+    })
+
+    for (const blockedTool of [
+      toolEvent('bash', { command: 'ls' }),
+      toolEvent('write', { path: join(workspace, 'out.txt'), content: 'x' }),
+      toolEvent('edit', { path: join(workspace, 'inside.txt'), oldText: 'in', newText: 'out' }),
+      toolEvent('mcp__cherry-tools__mcp_task_cancel', { task_id: 't1' }),
+      toolEvent('mcp__cherry-tools__mcp_events_unwatch', { subscription_id: 'sub1' }),
+      toolEvent('mcp__external__do_thing', {})
+    ]) {
+      await expect(handler(blockedTool, extCtx)).resolves.toMatchObject({
+        block: true,
+        reason: READONLY_EVENT_TURN_BLOCK_REASON
+      })
+    }
+
+    for (const allowedTool of [
+      toolEvent('read', { path: join(workspace, 'inside.txt') }),
+      toolEvent('mcp__cherry-tools__kb_search', { query: 'test' }),
+      toolEvent('mcp__cherry-tools__mcp_task_list', {}),
+      toolEvent('mcp__cherry-tools__mcp_task_status', { task_id: 't1' }),
+      toolEvent('mcp__cherry-tools__mcp_events_list', {}),
+      toolEvent('mcp__cherry-tools__notify', { message: 'Alert' })
+    ]) {
+      await expect(handler(allowedTool, extCtx)).resolves.toBeUndefined()
+    }
+    expect(emitted).toHaveLength(0)
+  })
 })

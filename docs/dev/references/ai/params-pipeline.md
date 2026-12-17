@@ -80,6 +80,14 @@ invalid or unsafe declaration identifies the tool and keyword.
 On `google-generate-content`, any tool `enum` or `const` the Google adapter would
 still reject moves into the description with a warning naming the tool, so one
 tool schema cannot abort the whole request.
+For native Gemini, resolvable local pointers into nested schema locations are promoted
+to root `$defs` entries accepted by the Google adapter. Original tool validators stay
+unchanged. A tool with an unresolved or external reference reached by the Google converter is omitted, and a localized
+notification names it while the request continues with the remaining tools. A forced
+choice of an omitted tool is reset to automatic selection. The same omission rule
+applies when promotion would lose a nested resource scope or shared references
+exceed the local expansion limits. These limits do not reproduce the adapter's
+full serialized-size accounting.
 For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
 constraints and reports the tool name and branch location before sending the
 request if a constraint cannot be safely normalized.
@@ -284,6 +292,13 @@ Anthropic-compatible non-Claude models can defer to the endpoint instead of
 inheriting an SDK fallback; unrecognized Claude aliases retain the SDK's Claude
 fallback because Anthropic requires `max_tokens`.
 
+For LM Studio's Anthropic Messages endpoint, its transport wrapper
+(`src/main/ai/provider/lmstudio/`) resolves the active context window from
+`/api/v1/models` when an outgoing `/v1/messages` request omits `max_tokens`, injects
+an 80% output budget (falling back to the configured `contextWindow` and finally
+`8192` only when no window is known), and bypasses the lookup whenever an explicit
+or catalog `max_tokens` is already present.
+
 Flat provider params and request-body service tier values are collected as data
 until sampling filtering finishes. Only then is a request-local fetch wrapper
 installed with the filtered body parameters; capturing them earlier would let
@@ -296,9 +311,10 @@ Native Gemini GenerateContent requests omit the flat model custom parameter
 On Responses requests, a flat model custom parameter named
 `reasoning_effort` uses the SDK reasoning option. The SDK serializes it as
 `reasoning.effort`. Chat Completions retains its top-level request field.
-For the DeepSeek adapter, the request builder ignores blank custom
-`reasoning_effort` strings and custom `thinking` objects without a `type`.
-This keeps raw body passthrough from adding invalid fields after SDK serialization.
+For the DeepSeek adapter, the request builder ignores blank flat
+`reasoning_effort` strings and custom `thinking` objects without a `type`. It
+also ignores blank `reasoningEffort` strings inside the `deepseek` provider
+namespace before merging provider options.
 
 For an eligible HTTP Fast request, the final builder removes conflicting tier
 options from the selected SDK namespace and sends the provider-declared

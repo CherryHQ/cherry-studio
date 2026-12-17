@@ -110,6 +110,8 @@ overrides:
   # with ranges, which used to resolve to a second, unpatched copy. Pin every instance
   # to the patched build so the app runs exactly one `ai` module.
   ai: "6.0.185"
+  # Keep fetch-socks on the dual-dispatcher undici 7 line shared by Electron 45 (Node 24) and Node 26.
+  "fetch-socks>undici": "7.30.5"
 
 patchedDependencies:
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
@@ -119,7 +121,7 @@ patchedDependencies:
   # Remove only when an upstream version tolerates first deltas without id and all repository regressions pass unpatched.
   "@ai-sdk/mistral@3.0.30": patches/@ai-sdk__mistral@3.0.30.patch
   # Forward native idle facts so runtime observation can confirm backup quiescence.
-  "@anthropic-ai/claude-agent-sdk@0.3.311": patches/@anthropic-ai__claude-agent-sdk@0.3.311.patch
+  "@anthropic-ai/claude-agent-sdk@0.3.350": patches/@anthropic-ai__claude-agent-sdk@0.3.350.patch
   dingtalk-stream@2.1.7-beta.1: patches/dingtalk-stream@2.1.7-beta.1.patch
   "@napi-rs/system-ocr@1.2.0": patches/@napi-rs__system-ocr@1.2.0.patch
   "tesseract.js@6.0.1": patches/tesseract.js-npm-6.0.1-2562a7e46d.patch
@@ -180,6 +182,9 @@ patchedDependencies:
   # Ignore XML processing instructions when locating EPUB container and package roots.
   epub@2.1.1: patches/epub@2.1.1.patch
   node-pty@1.1.0: patches/node-pty@1.1.0.patch
+  # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
+  # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
+  undici@7.30.5: patches/undici@7.30.5.patch
 
 allowBuilds:
   "@google/genai": false
@@ -229,15 +234,15 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/openai@3.0.149"
   - "@ai-sdk/azure@3.0.116"
   - "@ai-sdk/anthropic@3.0.125"
-  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk@0.3.311"
+  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk@0.3.350"
   - "@cherrystudio/computer-use-darwin-arm64@0.1.10 || 0.1.11"
   - "@cherrystudio/computer-use-darwin-x64@0.1.10 || 0.1.11"
   - "@cherrystudio/computer-use-win32-arm64@0.1.10 || 0.1.11"

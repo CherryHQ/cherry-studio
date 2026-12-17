@@ -59,7 +59,7 @@ export class McpAppViewService extends BaseService {
       })
     )
     this.registerDisposable(
-      mcpServerService.onChanged((serverId) => {
+      mcpServerService.onChanged(({ serverId }) => {
         for (const [id, view] of this.views) {
           if (view.payload.serverId === serverId) void this.dispose(id, 'closed')
         }

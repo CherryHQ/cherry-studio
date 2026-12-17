@@ -9,6 +9,10 @@ import MessageContent from '@renderer/components/chat/messages/frame/MessageCont
 import { MessageContentProvider } from '@renderer/components/chat/messages/MessageContentProvider'
 import type { MessageListItem } from '@renderer/components/chat/messages/types'
 import { toMessageListItem } from '@renderer/components/chat/messages/utils/messageListItem'
+import {
+  formatScheduledRunReportLabel,
+  getScheduledRunReport
+} from '@renderer/components/chat/messages/utils/scheduledRunReport'
 import { DynamicVirtualList, type DynamicVirtualListRef } from '@renderer/components/VirtualList'
 import { toAgentSessionUIMessage } from '@renderer/hooks/useAgentSessionParts'
 import { useConversationHistoryQuery } from '@renderer/hooks/useConversationHistoryQuery'
@@ -184,10 +188,19 @@ interface PreviewMessageRowProps {
   highlightRegex?: RegExp
   isActive: boolean
   roleLabel: string
+  /** Set on a task report, which previews as its marker instead of its text. */
+  reportLabel?: string
   onOpen: (messageId: string) => void
 }
 
-function PreviewMessageRow({ message, highlightRegex, isActive, roleLabel, onOpen }: PreviewMessageRowProps) {
+function PreviewMessageRow({
+  message,
+  highlightRegex,
+  isActive,
+  roleLabel,
+  reportLabel,
+  onOpen
+}: PreviewMessageRowProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -215,10 +228,18 @@ function PreviewMessageRow({ message, highlightRegex, isActive, roleLabel, onOpe
           '-mx-3 w-[calc(100%+1.5rem)] cursor-pointer rounded-xl border border-transparent px-3 py-2 text-left transition-[color] hover:bg-muted/35 focus-visible:bg-muted/35',
           isActive && 'border-border-selected bg-accent/55'
         )}>
-        <div className="mb-1 font-medium text-muted-foreground text-xs">{roleLabel}</div>
-        <div ref={bodyRef} data-global-search-preview-message-body="true">
-          <MessageContent message={message} />
-        </div>
+        {reportLabel ? (
+          <div data-testid="global-search-preview-report" className="truncate text-muted-foreground text-xs">
+            {reportLabel}
+          </div>
+        ) : (
+          <>
+            <div className="mb-1 font-medium text-muted-foreground text-xs">{roleLabel}</div>
+            <div ref={bodyRef} data-global-search-preview-message-body="true">
+              <MessageContent message={message} />
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
@@ -450,15 +471,21 @@ export function GlobalSearchMessagePreviewPanel({
                 )}
               </>
             }>
-            {(message) => (
-              <PreviewMessageRow
-                message={message}
-                highlightRegex={highlightRegex}
-                isActive={message.id === activeMessageId}
-                roleLabel={t(getMessageRoleLabelKey(message.role))}
-                onOpen={openPreviewMessage}
-              />
-            )}
+            {(message) => {
+              const report = getScheduledRunReport(message)
+              return (
+                <PreviewMessageRow
+                  message={message}
+                  highlightRegex={highlightRegex}
+                  isActive={message.id === activeMessageId}
+                  roleLabel={t(getMessageRoleLabelKey(message.role))}
+                  reportLabel={
+                    report && formatScheduledRunReportLabel(t, report, message.delivery?.senderSnapshot?.sessionName)
+                  }
+                  onOpen={openPreviewMessage}
+                />
+              )
+            }}
           </DynamicVirtualList>
         </MessageContentProvider>
       )}

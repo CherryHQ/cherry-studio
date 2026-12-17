@@ -1,9 +1,7 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type ReactType from 'react'
-import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type * as ImageUtils from '@renderer/utils/image'
 
@@ -11,70 +9,7 @@ const mocks = vi.hoisted(() => ({
   ipcRequest: vi.fn(async (): Promise<unknown> => undefined)
 }))
 
-type PopoverContextValue = {
-  open: boolean
-  onOpenChange?: (open: boolean) => void
-}
-
-vi.mock('@cherrystudio/ui', () => {
-  const React = require('react') as typeof ReactType
-  const PopoverContext = React.createContext<PopoverContextValue>({ open: false })
-
-  return {
-    Avatar: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="avatar" {...props}>
-        {children}
-      </div>
-    ),
-    AvatarImage: ({ src, ...props }: { src?: string; [key: string]: unknown }) => (
-      <img data-testid="avatar-image" src={src} alt="" {...props} />
-    ),
-    Button: ({ children, loading, ...props }: { children?: ReactNode; loading?: boolean; [key: string]: unknown }) => (
-      <button type="button" aria-busy={loading || undefined} disabled={loading || undefined} {...props}>
-        {children}
-      </button>
-    ),
-    ColFlex: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="col-flex" {...props}>
-        {children}
-      </div>
-    ),
-    EmojiAvatar: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="emoji-avatar" {...props}>
-        {children}
-      </div>
-    ),
-    Input: (props: { [key: string]: unknown }) => <input {...props} />,
-    Popover: ({
-      children,
-      onOpenChange,
-      open
-    }: {
-      children?: ReactNode
-      onOpenChange?: (open: boolean) => void
-      open?: boolean
-    }) => <PopoverContext value={{ open: Boolean(open), onOpenChange }}>{children}</PopoverContext>,
-    PopoverContent: ({ children }: { children?: ReactNode }) => {
-      const context = React.use(PopoverContext)
-      return context.open ? <div data-testid="popover-content">{children}</div> : null
-    },
-    PopoverAnchor: ({ children }: { children: ReactNode }) => children,
-    DropdownMenu: ({ children }: { children?: ReactNode }) => children,
-    DropdownMenuTrigger: ({ children }: { children: ReactNode }) => children,
-    DropdownMenuContent: ({ children }: { children?: ReactNode }) => <div role="menu">{children}</div>,
-    DropdownMenuItem: ({ children, onSelect }: { children?: ReactNode; onSelect?: () => void }) => (
-      <button type="button" role="menuitem" onClick={() => onSelect?.()}>
-        {children}
-      </button>
-    ),
-    RowFlex: ({ children, ...props }: { children?: ReactNode; [key: string]: unknown }) => (
-      <div data-testid="row-flex" {...props}>
-        {children}
-      </div>
-    ),
-    Tooltip: ({ children }: { children?: ReactNode }) => children
-  }
-})
+vi.unmock('@cherrystudio/ui')
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: { request: mocks.ipcRequest }
@@ -86,7 +21,10 @@ vi.mock('@renderer/utils/naming', () => ({
 
 vi.mock('../EmojiPicker', () => ({
   EmojiPicker: ({ onEmojiClick }: { onEmojiClick: (emoji: string) => void }) => (
-    <button type="button" data-testid="emoji-picker" onClick={() => onEmojiClick('😀')} />
+    <>
+      <input aria-label="Search emoji" autoFocus />
+      <button type="button" data-testid="emoji-picker" onClick={() => onEmojiClick('😀')} />
+    </>
   )
 }))
 
@@ -212,12 +150,42 @@ describe('UserProfileEditor', () => {
     })
   })
 
+  it('waits for the closing avatar menu to release focus before opening the picker', async () => {
+    const user = userEvent.setup()
+    // jsdom has no CSS animations. Keep the real menu mounted through its exit animation.
+    const getComputedStyle = window.getComputedStyle
+    const styleSpy = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = getComputedStyle(element, pseudo)
+      if (element.getAttribute('role') !== 'menu') return style
+      return Object.defineProperty(style, 'animationName', {
+        get: () => (element.getAttribute('data-state') === 'closed' ? 'exit' : 'enter')
+      })
+    })
+    onTestFinished(() => styleSpy.mockRestore())
+    render(<UserProfileEditor />)
+    await user.click(screen.getByRole('button', { name: 'common.avatar' }))
+    const menu = screen.getByRole('menu')
+    await user.click(screen.getByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+    expect(menu).toHaveAttribute('data-state', 'closed')
+    expect(screen.queryByTestId('emoji-picker')).not.toBeInTheDocument()
+    fireEvent(menu, Object.assign(new Event('animationend', { bubbles: true }), { animationName: 'exit' }))
+    expect(await screen.findByRole('textbox', { name: 'Search emoji' })).toHaveFocus()
+  })
+
   it('opens the emoji picker from the avatar menu and saves the chosen emoji', async () => {
     const user = userEvent.setup()
     render(<UserProfileEditor />)
 
     expect(screen.queryByTestId('emoji-picker')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'common.avatar' }))
     await user.click(screen.getByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+    expect(await screen.findByRole('textbox', { name: 'Search emoji' })).toHaveFocus()
+    await user.keyboard('{Escape}')
+    const avatar = screen.getByRole('button', { name: 'common.avatar' })
+    await waitFor(() => expect(avatar).toHaveFocus())
+    await user.click(avatar)
+    await user.click(screen.getByRole('menuitem', { name: 'settings.general.emoji_picker' }))
+    expect(await screen.findByRole('textbox', { name: 'Search emoji' })).toHaveFocus()
     await user.click(await screen.findByTestId('emoji-picker'))
 
     await waitFor(() =>
@@ -229,6 +197,7 @@ describe('UserProfileEditor', () => {
     const user = userEvent.setup()
     render(<UserProfileEditor />)
 
+    await user.click(screen.getByRole('button', { name: 'common.avatar' }))
     await user.click(screen.getByRole('menuitem', { name: 'settings.general.avatar.reset' }))
 
     await waitFor(() => expect(mocks.ipcRequest).toHaveBeenCalledWith('profile.set_avatar', { kind: 'default' }))

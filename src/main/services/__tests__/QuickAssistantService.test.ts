@@ -2,11 +2,16 @@ import { EventEmitter } from 'events'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { windowManagerMock, mainWindowServiceMock, createFakeWindow } = vi.hoisted(() => {
+const { windowManagerMock, mainWindowServiceMock, createFakeWindow, preferenceServiceMock } = vi.hoisted(() => {
+  const preferenceServiceMock = {
+    get: vi.fn((key: string): unknown => (key === 'app.zoom_factor' ? 1.5 : false)),
+    subscribeChange: vi.fn(() => vi.fn())
+  }
+
   const createFakeWindow = () => {
     let destroyed = false
     const window = Object.assign(new EventEmitter(), {
-      webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn() },
+      webContents: { on: vi.fn(), setWindowOpenHandler: vi.fn(), setZoomFactor: vi.fn() },
       isDestroyed: () => destroyed,
       destroy: () => {
         destroyed = true
@@ -48,12 +53,16 @@ const { windowManagerMock, mainWindowServiceMock, createFakeWindow } = vi.hoiste
     fireMainWindowCreated: (window: unknown) => mainCreatedListener?.(window)
   }
 
-  return { windowManagerMock, mainWindowServiceMock, createFakeWindow }
+  return { windowManagerMock, mainWindowServiceMock, createFakeWindow, preferenceServiceMock }
 })
 
 vi.mock('@application', async () => {
   const { mockApplicationFactory } = await import('@test-mocks/main/application')
-  return mockApplicationFactory({ WindowManager: windowManagerMock, MainWindowService: mainWindowServiceMock })
+  return mockApplicationFactory({
+    WindowManager: windowManagerMock,
+    MainWindowService: mainWindowServiceMock,
+    PreferenceService: preferenceServiceMock
+  })
 })
 
 vi.mock('@main/core/platform', () => ({ isMac: false, isWin: false, isLinux: true }))
@@ -101,5 +110,49 @@ describe('QuickAssistantService disposable tracking', () => {
     }
 
     expect(trackedDisposableCount(service)).toBe(baseline)
+  })
+})
+
+describe('QuickAssistantService zoom factor', () => {
+  beforeEach(() => {
+    BaseService.resetInstances()
+    preferenceServiceMock.get.mockReset()
+    preferenceServiceMock.get.mockImplementation((key: string): unknown => (key === 'app.zoom_factor' ? 1.5 : false))
+  })
+
+  it('applies the persisted application zoom to a new window and preserves it when resized', () => {
+    const service = new QuickAssistantService()
+    const webContents = Object.assign(new EventEmitter(), {
+      setZoomFactor: vi.fn(),
+      setWindowOpenHandler: vi.fn()
+    })
+    const window = Object.assign(new EventEmitter(), {
+      isDestroyed: vi.fn(() => false),
+      webContents
+    })
+
+    service['setupQuickAssistant']('quick-test', window as never)
+
+    expect(webContents.setZoomFactor).toHaveBeenLastCalledWith(1.5)
+
+    preferenceServiceMock.get.mockReturnValue(1.8)
+    window.emit('will-resize')
+
+    expect(webContents.setZoomFactor).toHaveBeenLastCalledWith(1.8)
+  })
+
+  it('reapplies startup zoom after the render frame is ready, reading the current preference', () => {
+    const service = new QuickAssistantService()
+    const webContents = Object.assign(new EventEmitter(), { setZoomFactor: vi.fn(), setWindowOpenHandler: vi.fn() })
+    const window = Object.assign(new EventEmitter(), { isDestroyed: vi.fn(() => false), webContents })
+    service['setupQuickAssistant']('quick-test', window as never)
+    webContents.setZoomFactor.mockClear()
+    preferenceServiceMock.get.mockReturnValue(2)
+    window.emit('ready-to-show')
+    expect(webContents.setZoomFactor).toHaveBeenCalledWith(2)
+    window.isDestroyed.mockReturnValue(true)
+    webContents.setZoomFactor.mockClear()
+    window.emit('ready-to-show')
+    expect(webContents.setZoomFactor).not.toHaveBeenCalled()
   })
 })

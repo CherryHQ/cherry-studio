@@ -12,6 +12,8 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import type * as AgentHooks from '@renderer/hooks/agent/useAgent'
 import type * as TabHooks from '@renderer/hooks/tab'
 import type * as ImageCaptureTargetsHook from '@renderer/hooks/useImageCaptureTargets'
+import { ipcApi } from '@renderer/ipc'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import { popup } from '@renderer/services/popup'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
@@ -41,7 +43,7 @@ vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const React = await import('react')
   const actual = await importOriginal<typeof CherryStudioUi>()
-  const ContextMenuContext = React.createContext<{ onOpenChange?: (open: boolean) => void }>({})
+  const ContextMenuContext = React.createContext<{ open?: boolean; onOpenChange?: (open: boolean) => void }>({})
   const itemHandler = (onSelect: ((event: Event) => void) | undefined, props: Record<string, unknown>) => ({
     ...props,
     disabled: props.disabled as boolean | undefined,
@@ -53,16 +55,42 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   return {
     ...actual,
     DragDropRoot: (await import('@test-mocks/dndDriver')).withManagerProbe(actual.DragDropRoot),
-    ContextMenu: ({ children, onOpenChange }: { children?: ReactNode; onOpenChange?: (open: boolean) => void }) => (
-      <ContextMenuContext value={{ onOpenChange }}>
+    ContextMenu: ({
+      children,
+      open,
+      onOpenChange
+    }: {
+      children?: ReactNode
+      open?: boolean
+      onOpenChange?: (open: boolean) => void
+    }) => (
+      <ContextMenuContext value={{ open, onOpenChange }}>
         <div data-testid="context-menu">{children}</div>
       </ContextMenuContext>
     ),
-    ContextMenuContent: ({ children, ...props }: { children?: ReactNode }) => (
-      <div data-testid="context-menu-content" {...props}>
-        {children}
-      </div>
-    ),
+    ContextMenuContent: ({
+      children,
+      onCloseAutoFocus,
+      ...props
+    }: {
+      children?: ReactNode
+      onCloseAutoFocus?: (event: Event) => void
+    }) => {
+      const { open } = React.use(ContextMenuContext)
+      const ref = React.useRef<HTMLDivElement>(null)
+      React.useEffect(() => {
+        const node = ref.current
+        if (open || !node || !onCloseAutoFocus) return
+        const name = 'focusScope.autoFocusOnUnmount'
+        node.addEventListener(name, onCloseAutoFocus, { once: true })
+        node.dispatchEvent(new Event(name, { cancelable: true }))
+      }, [open, onCloseAutoFocus])
+      return (
+        <div ref={ref} data-testid="context-menu-content" {...props}>
+          {children}
+        </div>
+      )
+    },
     ContextMenuItemContent: ({ children, hasSubmenu, icon, shortcut, ...props }: any) => (
       <span data-has-submenu={hasSubmenu ? 'true' : undefined} {...props}>
         {icon}
@@ -572,8 +600,12 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.agent.restore' ? dataApiMocks.restoreAgent(input) : dataApiMocks.ipcRequest(route, input),
+    request: (route: string, input: unknown) => {
+      if (route === 'agent.workspace.environment.list_provisioners') return Promise.resolve([])
+      if (route === 'agent.workspace.environment.list_by_workspace')
+        return Promise.resolve({ workspacePath: '/project', environments: [] })
+      return route === 'ai.agent.restore' ? dataApiMocks.restoreAgent(input) : dataApiMocks.ipcRequest(route, input)
+    },
     on: vi.fn(() => () => undefined)
   }
 }))
@@ -838,10 +870,15 @@ async function openSessionListOptions() {
   return screen.findByRole('menu', { name: /^Group by/ })
 }
 
+function getSessionArchiveAction(row: HTMLElement) {
+  fireEvent.contextMenu(row)
+  const contextMenu = row.closest('[data-testid="context-menu"]')
+  const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
+  return within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Archive' })
+}
+
 function deleteSessionRow(row: HTMLElement) {
-  act(() => {
-    fireEvent.click(within(row).getByLabelText('Archive'))
-  })
+  fireEvent.click(getSessionArchiveAction(row))
 }
 
 function readSessionListItems() {
@@ -1039,6 +1076,43 @@ describe('Sessions', () => {
     expect(screen.getByText(emptyGroupName)).toBeInTheDocument()
     expect(screen.getByText('Alpha session')).toBeInTheDocument()
     expect(screen.queryByText('Individually pinned task')).not.toBeInTheDocument()
+  })
+
+  it('shows a selected-row contribution only on the active session', ({ onTestFinished }) => {
+    const dispose = fixture.menu('agent.session.context', {
+      type: 'command',
+      command: 'plugin.example.inspect',
+      label: 'Inspect active session',
+      when: 'row.selected'
+    })
+    onTestFinished(dispose)
+    render(<SessionsForTest activeSessionId="session-a" />)
+    fireEvent.contextMenu(screen.getByText('Beta session'))
+    expect(screen.queryByRole('menuitem', { name: 'Inspect active session' })).not.toBeInTheDocument()
+    fireEvent.contextMenu(screen.getByText('Alpha session'))
+    expect(screen.getByRole('menuitem', { name: 'Inspect active session' })).toBeInTheDocument()
+  })
+
+  it('probes only the added workspace when the session list grows', ({ onTestFinished }) => {
+    const request = vi.spyOn(ipcApi, 'request')
+    onTestFinished(() => request.mockRestore())
+    const first = createSession()
+    const second = createSession({
+      id: 'session-b',
+      name: 'Beta session',
+      workspaceId: 'ws-b',
+      workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' })
+    })
+    setupSessions({ sessions: [first] })
+    const view = render(<SessionsForTest />)
+    setupSessions({ sessions: [first, second] })
+    view.rerender(<SessionsForTest />)
+    setupSessions({ sessions: [second] })
+    view.rerender(<SessionsForTest />)
+    expect(request.mock.calls.filter(([route]) => route === 'agent.workspace.environment.list_provisioners')).toEqual([
+      ['agent.workspace.environment.list_provisioners', { workspaceId: 'ws-a' }],
+      ['agent.workspace.environment.list_provisioners', { workspaceId: 'ws-b' }]
+    ])
   })
 
   it('loads agent session export code only when an export action runs', async () => {
@@ -1267,6 +1341,29 @@ describe('Sessions', () => {
       </Activity>
     )
     expect(screen.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('shows every task in the right panel without clicking Expand display', () => {
+    setupSessions({
+      sessions: [
+        ...Array.from({ length: 56 }, (_, index) =>
+          createSession({
+            id: `session-${index + 1}`,
+            name: `Session ${index + 1}`,
+            orderKey: String(index + 1).padStart(3, '0')
+          })
+        ),
+        createSession({ id: 'session-old', name: 'Older session', orderKey: 'zzz', updatedAt: EARLIER_SESSION_ISO })
+      ]
+    })
+
+    render(<SessionsForTest agentIdFilter="agent-a" presentation="right-panel" />)
+
+    for (let index = 1; index <= 56; index++) {
+      expect(screen.getByText(`Session ${index}`)).toBeInTheDocument()
+    }
+    expect(screen.getByText('Older session')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Expand display' })).not.toBeInTheDocument()
   })
 
   it.each(['time', 'agent', 'workdir'])('expands all sessions in %s groups with one click', async (displayMode) => {
@@ -2173,33 +2270,63 @@ describe('Sessions', () => {
     expect(sessionDataMocks.updateSession).not.toHaveBeenCalled()
   })
 
-  it('opens a session message page in a new app tab from the context menu', async () => {
-    render(<SessionsForTest />)
+  it.each(['sidebar', 'right-panel'] as const)(
+    'groups both destinations for the current session in %s',
+    async (mode) => {
+      const setActiveSessionId = vi.fn()
+      render(
+        <SessionsForTest
+          activeSessionId="session-a"
+          agentIdFilter={mode === 'right-panel' ? 'agent-a' : undefined}
+          setActiveSessionId={setActiveSessionId}
+          presentation={mode === 'right-panel' ? mode : undefined}
+          onSetPanePosition={vi.fn()}
+          panePosition={mode === 'right-panel' ? 'right' : 'left'}
+        />
+      )
 
-    fireEvent.contextMenu(screen.getByText('Beta session'))
-    const betaMenu = screen.getByText('Beta session').closest('[data-testid="context-menu"]')
-    const menuContent = betaMenu?.querySelector('[data-testid="context-menu-content"]')
-    const animationFrameCallbacks: FrameRequestCallback[] = []
-    const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
-      animationFrameCallbacks.push(callback)
-      return animationFrameCallbacks.length
-    })
+      const session = screen.getByText('Alpha session')
+      fireEvent.contextMenu(session)
+      const menu = session.closest('[data-testid="context-menu"]')
+      const menuContent = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+      const openInTab = menuContent.getByRole('menuitem', { name: 'Open in new tab' })
+      const openInWindow = menuContent.getByRole('menuitem', { name: 'Open in New Window' })
+      expect(openInTab.previousElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      expect(openInTab.nextElementSibling).toBe(openInWindow)
+      expect(openInWindow.nextElementSibling).toHaveAttribute('data-testid', 'context-menu-separator')
+      const animationFrameCallbacks: FrameRequestCallback[] = []
+      const requestAnimationFrameSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        animationFrameCallbacks.push(callback)
+        return animationFrameCallbacks.length
+      })
 
-    fireEvent.click(within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Open in new tab' }))
+      try {
+        fireEvent.click(openInTab)
+        expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
+        act(() => {
+          for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+        })
+        expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=session-a', {
+          forceNew: true,
+          title: 'Alpha session'
+        })
 
-    expect(tabsContextMocks.openTab).not.toHaveBeenCalled()
-
-    act(() => {
-      for (const callback of animationFrameCallbacks.splice(0)) {
-        callback(0)
+        fireEvent.contextMenu(session)
+        const reopenedMenu = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+        fireEvent.click(reopenedMenu.getByRole('menuitem', { name: 'Open in New Window' }))
+        act(() => {
+          for (const callback of animationFrameCallbacks.splice(0)) callback(0)
+        })
+        expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith(
+          'tab.detach',
+          expect.objectContaining({ url: '/app/agents?sessionId=session-a', title: 'Alpha session', type: 'route' })
+        )
+        expect(setActiveSessionId).not.toHaveBeenCalled()
+      } finally {
+        requestAnimationFrameSpy.mockRestore()
       }
-    })
-    expect(tabsContextMocks.openTab).toHaveBeenCalledWith('/app/agents?sessionId=session-b', {
-      forceNew: true,
-      title: 'Beta session'
-    })
-    requestAnimationFrameSpy.mockRestore()
-  })
+    }
+  )
 
   it('captures inactive session images offscreen without switching the active session', async () => {
     preferenceMocks.values.set('data.export.menus.image', true)
@@ -2350,7 +2477,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('allows archiving pinned sessions from the inline actions', async () => {
+  it('archives pinned sessions from the context menu only', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2367,7 +2494,8 @@ describe('Sessions', () => {
     const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
     expect(unpinButton).toBeInTheDocument()
     expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    await user.click(within(pinnedRow as HTMLElement).getByRole('button', { name: 'Archive' }))
+    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -2379,11 +2507,8 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
-    const deleteButton = within(sessionRow as HTMLElement).getByLabelText('Archive')
-
-    act(() => {
-      fireEvent.click(deleteButton)
-    })
+    expect(within(sessionRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    deleteSessionRow(sessionRow as HTMLElement)
 
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
