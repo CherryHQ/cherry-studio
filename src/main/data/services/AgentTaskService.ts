@@ -16,7 +16,7 @@ import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import { type AgentTaskRunRecord, agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { type AgentTaskRunRecord, agentTaskRunService, taskReadModelEffects } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -38,7 +38,7 @@ import {
   type AgentWorkspaceReferenceItem
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JOB_ERROR_CODES, type JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
-import type { CursorPaginationResponse, DataApiDataChangeEffect, ListOptions } from '@shared/data/api/types'
+import type { CursorPaginationResponse, ListOptions } from '@shared/data/api/types'
 
 import { DEFAULT_AGENT_TASK_TIMEOUT_MINUTES, HEARTBEAT_PROMPT_SENTINEL } from './agentTaskDefaults'
 
@@ -78,6 +78,7 @@ export type TaskRunRecord = {
 
 const REMOTE_EXCLUDED_RUN_STATUSES = ['missed'] as const satisfies readonly AgentTaskRunStatus[]
 
+const REPORTED_RUN_STATES = new Set<AgentTaskRunRecord['report']>(['pending', 'relayed', 'relay-failed'])
 // JobManager marks a handler throw or timeout retryable and a cancellation final; the audit keeps only the code.
 const RETRYABLE_RUN_REASON_CODES = new Set<string>([
   JOB_ERROR_CODES.HANDLER_THREW,
@@ -198,18 +199,6 @@ function deriveStatus(snapshot: JobScheduleSnapshot): ScheduledTaskEntity['statu
     return 'completed'
   if (!snapshot.enabled) return 'paused'
   return 'active'
-}
-
-function taskReadModelEffects(
-  entityIds: string[],
-  kind: 'membership' | 'projection' = 'projection'
-): DataApiDataChangeEffect[] {
-  return [
-    { endpoint: '/agent-tasks', kind, entityIds },
-    { endpoint: '/agents/:agentId/tasks', kind, entityIds },
-    { endpoint: '/agent-tasks/:taskId', entityIds },
-    { endpoint: '/agents/:agentId/tasks/:taskId', entityIds }
-  ]
 }
 
 export class AgentTaskService {
@@ -376,10 +365,7 @@ export class AgentTaskService {
 
   /** Publish task and run-log projections together: membership on enqueue, projection on state changes. */
   notifyRunChange(taskId: string, jobId: string, kind: 'membership' | 'projection'): void {
-    notifyDataApiDataChange([
-      ...taskReadModelEffects([taskId]),
-      { endpoint: '/agents/:agentId/tasks/:taskId/logs', kind, routeParams: { taskId }, entityIds: [jobId] }
-    ])
+    agentTaskRunService.notifyRunChange(taskId, jobId, kind)
   }
 
   listWorkspaceReferencesTx(tx: DbOrTx, workspaceId: string): AgentWorkspaceReferenceItem[] {
@@ -575,7 +561,9 @@ export class AgentTaskService {
   }
 
   private toTaskRunRecords(task: ScheduledTaskEntity, runs: AgentTaskRunRecord[]): TaskRunRecord[] {
-    const ids = [...new Set(runs.flatMap((run) => run.runSessionId ?? []))]
+    // A run's result is the conversation its report reached; runs from before reports ran in a conversation.
+    const resultSessionId = (run: AgentTaskRunRecord) => run.reportSessionId ?? run.runSessionId
+    const ids = [...new Set(runs.flatMap((run) => resultSessionId(run) ?? []))]
     const readable = new Set(
       ids.length === 0
         ? []
@@ -585,7 +573,7 @@ export class AgentTaskService {
     )
     return runs.flatMap((run): TaskRunRecord[] => {
       if (run.status === 'missed') return []
-      const sessionId = run.runSessionId
+      const sessionId = resultSessionId(run)
       return [
         {
           id: run.id,
@@ -599,11 +587,13 @@ export class AgentTaskService {
           summary: run.summary,
           reason: run.reason,
           retryable: run.reasonCode !== null && RETRYABLE_RUN_REASON_CODES.has(run.reasonCode),
-          resultLocation: !sessionId
-            ? { kind: 'none' }
-            : readable.has(sessionId)
+          // A deleted report conversation clears its ID, but the run still had a result.
+          resultLocation:
+            sessionId && readable.has(sessionId)
               ? { kind: 'session', sessionId }
-              : { kind: 'unavailable' }
+              : sessionId || REPORTED_RUN_STATES.has(run.report)
+                ? { kind: 'unavailable' }
+                : { kind: 'none' }
         }
       ]
     })

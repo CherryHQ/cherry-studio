@@ -285,6 +285,40 @@ describe('remote task queries', () => {
     expect(getTaskRun(source.id, 'lost')).toMatchObject({ status: 'failed', failure: { retryable: false } })
   })
 
+  // Catches a run that points remote clients at its hidden run session instead of the conversation holding its report.
+  it('points a run with a delivered report at the conversation that received it', () => {
+    const source = task('reported')
+    const runSession = agentSessionService.create(
+      { agentId: 'owner', name: 'run', workspace: { type: 'system' } },
+      'background',
+      source.id
+    )
+    const conversation = agentSessionService.create({ agentId: 'owner', name: 'report', workspace: { type: 'system' } })
+    run(source.id, 'reported', { metadata: { sessionId: runSession.id } })
+    reconcileRuns()
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: conversation.id })
+      .where(eq(agentTaskRunTable.id, 'reported'))
+      .run()
+
+    expect(getTaskRun(source.id, 'reported').resultLocation).toEqual({ kind: 'session', sessionId: conversation.id })
+  })
+
+  // Catches a run whose report conversation was deleted reading as a run that never had a result.
+  it('reports the result of a run whose report conversation is gone as unavailable', () => {
+    const source = task('report-gone')
+    run(source.id, 'report-gone')
+    reconcileRuns()
+    dbh.db
+      .update(agentTaskRunTable)
+      .set({ report: 'relayed', reportSessionId: null })
+      .where(eq(agentTaskRunTable.id, 'report-gone'))
+      .run()
+
+    expect(getTaskRun(source.id, 'report-gone').resultLocation).toEqual({ kind: 'unavailable' })
+  })
+
   it('projects actual run states and verifies saved and legacy result locations against the owning Agent', () => {
     const source = task('runs')
     const readable = agentSessionService.create({ agentId: 'owner', name: 'result', workspace: { type: 'system' } })
