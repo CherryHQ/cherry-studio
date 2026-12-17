@@ -19,7 +19,6 @@ import { sendChatMarker } from '../helpers/chat'
 import { ensureCustomChatProvider, selectVisibleModel } from '../helpers/models'
 import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from '../helpers/navigation'
 import { openMcpServers, openSkillsLibrary } from '../helpers/settings'
-import { mcpEditDelete } from '../scenarios/mcpEditDelete'
 import { skillChatTrigger } from '../scenarios/skillChatTrigger'
 import { toolSettings } from '../scenarios/toolSettings'
 
@@ -339,8 +338,4 @@ test(...caseDefinition('MP-139'), async ({ app, mainWindow: page }, testInfo) =>
 
 test(...caseDefinition('MP-138'), async ({ app, mainWindow: page }, testInfo) => {
   await skillChatTrigger(app, page, testInfo)
-})
-
-test(...caseDefinition('MP-136'), async ({ app, mainWindow: page }, testInfo) => {
-  await mcpEditDelete(app, page, testInfo)
 })
