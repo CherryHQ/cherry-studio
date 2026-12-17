@@ -14,6 +14,7 @@ import type { IconMeta } from './types'
  * Order matters: more specific patterns must come before general ones.
  */
 const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [/gpt-6[.-]3-astra/i, 'gpt-6-3-astra'],
   [/gpt-6[.-]2-astra/i, 'gpt-6-2-astra'],
   [/gpt-6[.-]2-sol/i, 'gpt-6-2-sol'],
   [/gpt-6[.-]1-sol/i, 'gpt-6-1-sol'],

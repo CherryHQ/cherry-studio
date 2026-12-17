@@ -757,6 +757,7 @@ export class ClaudeOwner {
         case 'elicitation_complete':
         case 'mirror_error':
         case 'informational':
+        case 'session_writes_lost':
           break
         default: {
           const exhaustive: never = message
@@ -975,7 +976,7 @@ export class ClaudeOwner {
           await this.exit
         })(),
         new Promise<void>((resolve) => {
-          // SDK 0.3.311 escalates after 2s + 5s; allow exit delivery and source drain afterward.
+          // The SDK escalates after 2s + 5s. Allow exit delivery and source drain afterward.
           timeout = setTimeout(resolve, 10_000)
         })
       ])

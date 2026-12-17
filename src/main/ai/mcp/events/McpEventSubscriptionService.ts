@@ -232,7 +232,7 @@ export class McpEventSubscriptionService extends BaseService {
       })
     )
     this.registerDisposable(
-      mcpServerService.onChanged((serverId) => {
+      mcpServerService.onChanged(({ serverId }) => {
         this.handleServerConfigChanged(serverId)
       })
     )

@@ -301,9 +301,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
 
   return (
     <>
-      <div
-        data-testid="github-header-split-button"
-        className="inline-flex h-7 items-center overflow-hidden rounded-md border border-border/80 bg-background/90 shadow-2xs">
+      <div data-testid="github-header-split-button" className="agent-toolbar-group overflow-hidden">
         <Button
           type="button"
           variant="ghost"
@@ -311,7 +309,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
           data-testid="github-quick-action-btn"
           disabled={busy || quick.disabled}
           onClick={() => handleTriggerAction(quick.kind)}
-          className="h-7 gap-1.5 rounded-none px-2 text-xs font-medium text-foreground">
+          className="h-full min-h-0 gap-1.5 rounded-none px-2 text-xs font-medium text-foreground">
           {renderQuickIcon()}
           <span className="max-w-28 truncate">{quickLabel}</span>
           {status.dirtyCount > 0 && quick.kind === 'commit' && (
@@ -337,7 +335,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
               data-testid="github-action-menu-trigger"
               disabled={busy}
               aria-label={t('header.menu.aria_label')}
-              className="h-7 w-6 rounded-none px-0 text-muted-foreground hover:text-foreground">
+              className="h-full min-h-0 w-6 rounded-none px-0 text-muted-foreground hover:text-foreground">
               <ChevronDown className="size-3.5" />
             </Button>
           </DropdownMenuTrigger>

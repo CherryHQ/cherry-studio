@@ -4,9 +4,11 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import type { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
 import { SessionHoverPreviewGroup } from '@renderer/components/chat/resourceList/SessionHoverPreview'
 import * as topicStreamStatus from '@renderer/hooks/useTopicStreamStatus'
+import { commandService, menuRegistryService } from '@renderer/services/command'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 
 import SessionItem, { type SessionItemMenuActions } from '../SessionItem'
@@ -16,44 +18,32 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof Cher
 vi.mock('@renderer/components/chat/actions/ResourceListActionContextMenu', () => ({
   ResourceListActionContextMenu: ({
     children,
-    getActions,
-    onAction
+    binding: { target, contributions, location }
   }: {
     children: ReactNode
-    getActions: () => Array<{
-      id: string
-      label: string
-      shortcut?: string
-      availability: { enabled: boolean; visible: boolean }
-      children?: Array<{
-        id: string
-        label: string
-        shortcut?: string
-        availability: { enabled: boolean; visible: boolean }
-      }>
-    }>
-    onAction: (action: { id: string }) => void | Promise<void>
+    binding: ReturnType<typeof menuEntries>
   }) => {
-    const renderActions = (actions: ReturnType<typeof getActions>): ReactNode =>
-      actions
-        .filter((action) => action.availability.visible)
-        .flatMap((action) => [
+    const { items } = menuRegistryService.resolve(location, target, {}, contributions)
+    const renderActions = (actions: typeof items): ReactNode =>
+      actions.map((action) => {
+        if (action.type === 'submenu') return renderActions(action.children)
+        if (action.type !== 'command') return null
+        return (
           <button
-            key={action.id}
+            key={action.command}
             type="button"
             role="menuitem"
-            disabled={!action.availability.enabled}
-            onClick={() => void onAction(action)}>
+            disabled={!action.enabled}
+            onClick={() => void commandService.execute(action.command, target, action.args)}>
             {action.label}
-            {action.shortcut ? <span>{action.shortcut}</span> : null}
-          </button>,
-          ...(action.children ? [renderActions(action.children)] : [])
-        ])
-
+            {action.shortcutLabel ? <span>{action.shortcutLabel}</span> : null}
+          </button>
+        )
+      })
     return (
       <>
         {children}
-        {renderActions(getActions())}
+        {renderActions(items)}
       </>
     )
   }
@@ -108,39 +98,21 @@ const session: AgentSessionEntity = {
   updatedAt: '2026-01-01T00:00:00.000Z'
 }
 
-const sessionMenuActions = Object.fromEntries(
-  [
-    'onAutoRename',
-    'onCopyId',
-    'onCopyImage',
-    'onCopyMarkdown',
-    'onCopyPlainText',
-    'onCopyTitle',
-    'onCopyWorkspacePath',
-    'onExportImage',
-    'onExportJoplin',
-    'onExportMarkdown',
-    'onExportMarkdownReason',
-    'onExportNotion',
-    'onExportObsidian',
-    'onExportSiyuan',
-    'onExportWord',
-    'onExportYuque',
-    'onSaveToKnowledge',
-    'onSaveToNotes'
-  ].map((name) => [name, vi.fn()])
-) as unknown as SessionItemMenuActions
-sessionMenuActions.exportMenuOptions = {
-  docx: false,
-  image: false,
-  joplin: false,
-  markdown: false,
-  markdown_reason: false,
-  notion: false,
-  obsidian: false,
-  plain_text: false,
-  siyuan: false,
-  yuque: false
+const sessionMenuActions: SessionItemMenuActions = {
+  supported: new Set(['session.copy.title', 'session.copy.id', 'session.copy.workspace-path']),
+  execute: vi.fn(),
+  exportMenuOptions: {
+    docx: false,
+    image: false,
+    joplin: false,
+    markdown: false,
+    markdown_reason: false,
+    notion: false,
+    obsidian: false,
+    plain_text: false,
+    siyuan: false,
+    yuque: false
+  }
 }
 
 describe('SessionItem', () => {
@@ -329,9 +301,11 @@ describe('SessionItem', () => {
     const onCopyWorkspacePath = vi.fn()
     const menuActions: SessionItemMenuActions = {
       ...sessionMenuActions,
-      onCopyId,
-      onCopyTitle,
-      onCopyWorkspacePath
+      execute: (command, item) => {
+        if (command === 'session.copy.id') onCopyId(item)
+        if (command === 'session.copy.title') onCopyTitle(item)
+        if (command === 'session.copy.workspace-path') onCopyWorkspacePath(item)
+      }
     }
     const systemSession: AgentSessionEntity = {
       ...session,

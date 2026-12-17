@@ -5,6 +5,9 @@ import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
 import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { getMiniAppsLogoRef, useMiniAppLogo } from '@renderer/components/icons/miniAppsLogo'
+import { PluginPageTabIcon } from '@renderer/components/plugins/PluginIcon'
+import { parsePluginPagePathname } from '@renderer/components/plugins/pluginPageRoute'
+import { parseAppRouteUrl } from '@renderer/utils/appRouteUrl'
 import { MINI_APP_ROUTE_PREFIX } from '@renderer/utils/miniAppKeepAlive'
 import { cn } from '@renderer/utils/style'
 import { TAB_ICON_CLI_PREFIX, TAB_ICON_EMOJI_PREFIX } from '@renderer/utils/tabIcons'
@@ -78,6 +81,18 @@ export const TabIcon: FC<{ tab: Tab; size: number; className?: string }> = ({ ta
         className={cn('rounded-[3px] object-cover select-none', className)}
         style={{ width: size, height: size }}
         onError={() => setFailedIcon(icon)}
+      />
+    )
+  }
+  const pluginTarget = parsePluginPagePathname(parseAppRouteUrl(tab.url)?.pathname ?? '')
+  if (pluginTarget) {
+    return (
+      <PluginPageTabIcon
+        pluginId={pluginTarget.pluginId}
+        pageId={pluginTarget.pageId}
+        size={size}
+        strokeWidth={1.6}
+        className={className}
       />
     )
   }

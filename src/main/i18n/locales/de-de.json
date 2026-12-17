@@ -303,6 +303,7 @@
   "file_processing.errors.open_mineru_task_failed": "Open MinerU hat die Dokumentverarbeitung nicht abgeschlossen (Status: {{status}}). Prüfen Sie den Server und versuchen Sie es erneut.",
   "file_processing.errors.open_mineru_unreachable": "Keine Verbindung zu Open MinerU möglich. Prüfen Sie, ob der Server läuft und die Adresse korrekt ist.",
   "file_processing.errors.pdf_page_limit_exceeded": "Diese PDF überschreitet die Begrenzung von {{maxPages}} Seiten für den aktuellen Dienst zur Dokumentverarbeitung. Teilen Sie die PDF manuell und fügen Sie sie dann erneut hinzu.",
+  "knowledge.file.already_exists": "Die Datei ist bereits in der Wissensdatenbank vorhanden: {{path}}",
   "knowledge.reindex.directory_blocked": "Dieser Ordner enthält einzeln hinzugefügte Dokumente. Öffnen Sie den Ordner und wählen Sie die Dokumente aus, die Sie neu indizieren möchten. Ihre Dokumente befinden sich weiterhin am ursprünglichen Ort.",
   "knowledge.reindex.schedule_failed": "Die erneute Indexierung konnte nach dem Zurücksetzen nicht eingeplant werden: {{message}}",
   "knowledge.source.invalid_url": "Geben Sie eine gültige URL ein, die mit http:// oder https:// beginnt.",

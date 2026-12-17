@@ -300,6 +300,9 @@ host never interprets the directory.
   `environmentId` points to the environment), and applies optional `entityWrites`
   (`created-environment`) through `applyEntityWriteIntentsTx` in one
   `withWriteTx`. Cancellation or a failed commit calls `rollback`.
+- **Fork** can reuse a binding, choose another active environment or provision one
+  before the runtime copies history. [Agent Session Fork](./agent-session-fork.md)
+  covers the journal, rollback and transaction boundaries.
 - **Session binding & working directory** keep `agent_session.workspace_id` on
   the logical workspace so grouping and selectors need no filtering, while
   `getSessionWorkingDirectory(session)` resolves `session.environment?.path ??
@@ -347,7 +350,7 @@ owns the Agent-specific participants, using two stages:
    their original identity; close awaits their stream listeners before its final projection
    flush. Retained root failures, a timeout or failed final flush abort the backup attempt.
 
-The repository's Claude SDK 0.3.311 patch forwards the existing native idle event after background
+The repository's Claude SDK patch forwards the existing native idle event after background
 work. The adapter waits for this authority before releasing background occupancy; an empty visible
 task list alone cannot permit backup.
 

@@ -2597,6 +2597,32 @@ it('finishes the turn when Claude runs out of structured-output retries', async 
   expect(test.events.some((event) => event.type === 'error')).toBe(false)
   wire.exit()
 })
+it.each(['auto', 'bypassPermissions'] as const)(
+  'rejects a managed fallback from %s before approving tools',
+  async (permissionMode) => {
+    const test = await desktop({
+      permissionMode,
+      managedSettings: { permissions: { disableAutoMode: 'disable', disableBypassPermissionsMode: 'disable' } }
+    })
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
+    const snapshot = await createClaudeAgentToolPolicySnapshot(agentService.getAgent(agentId)!)
+    const built = await ports.build()
+    built.settings.toolPolicySnapshot = snapshot
+    built.connectionConfig.live.toolPolicy.permissionMode = permissionMode
+    const connection = await test.connect()
+    await connection.send(test.input('Inspect the workspace'))
+    await expect
+      .poll(() => test.events.find((event) => event.type === 'error'), { timeout: 15000 })
+      .toMatchObject({ error: expect.objectContaining({ message: expect.stringContaining('effective: default') }) })
+    expect(snapshot.getPermissionMode()).not.toBe(permissionMode)
+    expect(test.events.some((event) => event.type === 'turn-complete')).toBe(false)
+  },
+  30000
+)
 
 // Catches a mid-turn mode switch that only reaches the next turn: the real SDK subprocess would run
 // (or refuse) the turn's next tool call under the mode the user just left.

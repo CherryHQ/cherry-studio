@@ -172,4 +172,30 @@ describe('shared system workspaces', () => {
     expect(workspaceExists(bound.workspaceId)).toBe(true)
     expect(sessions.getById(bound.id).workspaceId).toBe(bound.workspaceId)
   })
+
+  it('purges root background sessions while keeping retained conversations and their child archives when deleting an agent', () => {
+    const { bound, run } = seedSharedPair()
+    const standalone = sessions.create(
+      { agentId: 'agent-1', name: 'Standalone', workspace: { type: 'system' } },
+      'background'
+    )
+    const childArchiveId = application
+      .get('DbService')
+      .withWriteTx((tx) => sessions.createChildArchiveTx(tx, bound.id, 'Child'))
+
+    const impact = application
+      .get('DbService')
+      .withWriteTx((tx) => sessions.prepareForAgentDeletionTx(tx, 'agent-1', { deleteSessions: false }))
+
+    expect(impact.purgedSessionIds).toEqual(expect.arrayContaining([run.id, standalone.id]))
+    expect(impact.retainedSessionIds).toEqual(expect.arrayContaining([bound.id, childArchiveId]))
+    expect(impact.purgedSystemWorkspacePaths).toEqual([standalone.workspace.path])
+    expect(sessionIds()).toEqual([bound.id, childArchiveId].sort())
+    expect(workspaceExists(standalone.workspaceId)).toBe(false)
+    expect(workspaceExists(bound.workspaceId)).toBe(true)
+
+    const last = sessions.deleteByIdsWithImpact([bound.id], { permanent: true, targetState: 'active' })
+    expect(last.purgedSystemWorkspacePaths).toEqual([bound.workspace.path])
+    expect(workspaceExists(bound.workspaceId)).toBe(false)
+  })
 })

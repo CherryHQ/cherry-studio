@@ -173,18 +173,25 @@ beforeEach(() => {
 const ctx = { senderId: 'w1' }
 
 describe('aiHandlers', () => {
-  it('forwards a native fork request with only the source session and checkpoint message', async () => {
+  it('forwards a native fork request with its target and cancellation identity', async () => {
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
     await expect(
       aiHandlers['ai.agent.session.fork'](
         {
           sourceSessionId: 'source',
-          messageId: 'selected'
+          messageId: 'selected',
+          targetEnvironment: { kind: 'workspace-root' },
+          operationId: 'operation'
         },
         ctx
       )
     ).resolves.toEqual({ sessionId: 'child' })
-    expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith('source', 'selected')
+    expect(agentSessionRuntimeService.forkSession).toHaveBeenCalledWith(
+      'source',
+      'selected',
+      { kind: 'workspace-root' },
+      'operation'
+    )
   })
 
   it.each([

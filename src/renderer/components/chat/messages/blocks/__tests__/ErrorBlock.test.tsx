@@ -289,41 +289,48 @@ describe('ErrorBlock', () => {
   })
 
   it.each([
-    ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth'],
-    ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit'],
-    ['invalid_api_key', 'rate limit exceeded', 'error.diagnosis.auth']
-  ] as const)('shows %s recovery for a Pi relay of %s', async (code, downstream, heading) => {
-    const navigateErrorTarget = vi.fn()
-    mocks.actions = { navigateErrorTarget }
-    mocks.translations.set(heading, enUS[heading])
-    mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
-    const error = serializeError(
-      new APICallError({
-        message: 'Bad Request',
-        url: 'https://gateway.example.com',
-        requestBodyValues: {},
-        statusCode: 400,
-        responseBody: JSON.stringify({ error: { code, message: `${piRefusal}: downstream ${downstream}` } })
-      })
-    )
-    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
-    expect(screen.getByText(enUS[heading])).toBeVisible()
-    expect(screen.queryByText(enUS['error.diagnosis.bad_request'])).not.toBeInTheDocument()
-    if (code === 'invalid_api_key') {
-      await userEvent.setup().click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
-      expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+    ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth', 'en-US', 'APICallError'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit', 'en-US', 'APICallError'],
+    ['invalid_api_key', 'rate limit exceeded', 'error.diagnosis.auth', 'en-US', 'APICallError'],
+    ['invalid_api_key', 'invalid api key', 'error.diagnosis.auth', 'zh-CN', 'plain'],
+    ['rate_limit_exceeded', 'rate limit exceeded', 'error.diagnosis.rate_limit', 'zh-CN', 'plain']
+  ] as const)(
+    'shows %s recovery for a Pi relay of %s (%s, %s, %s) without HTTP 400 reset advice',
+    async (code, downstream, heading, language, source) => {
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      const catalog = language === 'en-US' ? enUS : zhCN
+      mocks.language = language
+      mocks.translations = new Map(Object.entries(catalog))
+      mocks.translations.set('HTTP 400', catalog['error.http.400'])
+      const detail = `${piRefusal}: downstream ${downstream}`
+      const error = serializeError(
+        source === 'APICallError'
+          ? new APICallError({
+              message: 'Bad Request',
+              url: 'https://gateway.example.com',
+              requestBodyValues: {},
+              statusCode: 400,
+              responseBody: JSON.stringify({ error: { code, message: detail } })
+            })
+          : { status: 400, code, message: detail }
+      )
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+      expect(screen.getByText(catalog[heading])).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.queryByText(catalog['error.diagnosis.bad_request'])).not.toBeInTheDocument()
+      expect(screen.queryByText(catalog['error.http.400'], { exact: false })).not.toBeInTheDocument()
+      if (code === 'invalid_api_key') {
+        const settings = screen.getByRole('button', { name: catalog['error.diagnosis.go_to_settings'] })
+        expect(settings).toBeVisible()
+        await userEvent.setup().click(settings)
+        expect(navigateErrorTarget).toHaveBeenCalledExactlyOnceWith('/settings/provider?id=openai')
+      }
     }
-  })
+  )
 
-  it.each([
-    [`${piRefusal}: downstream rate limit exceeded`, 'error.diagnosis.bad_request'],
-    [`${piRefusal}: downstream invalid api key`, 'error.diagnosis.bad_request'],
-    ['rate_limit exceeded', 'error.diagnosis.rate_limit'],
-    ['Invalid API key', 'error.diagnosis.auth']
-  ] as const)('shows the appropriate heading and HTTP 400 guidance for %s', (detail, heading) => {
-    mocks.translations.set(heading, enUS[heading])
-    mocks.translations.set('HTTP 400', enUS['error.http.400'])
-    const error = serializeError(
+  function providerBadRequest(detail: string) {
+    return serializeError(
       new APICallError({
         message: 'Bad Request',
         url: 'https://gateway.example.com/v1/chat/completions',
@@ -332,12 +339,37 @@ describe('ErrorBlock', () => {
         responseBody: JSON.stringify({ error: { type: 'invalid_request_error', message: detail } })
       })
     )
+  }
 
-    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+  it.each([`${piRefusal}: downstream rate limit exceeded`, `${piRefusal}: downstream invalid api key`])(
+    'keeps HTTP 400 guidance for a Pi relay without a structured code: %s',
+    (detail) => {
+      const heading = 'error.diagnosis.bad_request'
+      mocks.translations.set(heading, enUS[heading])
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      const error = providerBadRequest(detail)
 
-    expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
-    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+      expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+      expect(screen.getByText(detail, { exact: false })).toBeVisible()
+      expect(screen.getByText(enUS[heading])).toBeVisible()
+    }
+  )
+
+  it.each([
+    ['rate_limit exceeded', 'error.diagnosis.rate_limit'],
+    ['Invalid API key', 'error.diagnosis.auth']
+  ] as const)('shows direct provider guidance without HTTP 400 reset advice for %s', (detail, heading) => {
+    mocks.translations.set(heading, enUS[heading])
+    mocks.translations.set('HTTP 400', enUS['error.http.400'])
+    const error = providerBadRequest(detail)
+
+    render(<ErrorBlock partId="part-1" error={error} message={message} />)
+
     expect(screen.getByText(enUS[heading])).toBeVisible()
+    expect(screen.getByText(detail, { exact: false })).toBeVisible()
+    expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
   })
 
   it.each([

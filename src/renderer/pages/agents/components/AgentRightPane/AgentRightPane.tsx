@@ -164,6 +164,7 @@ import { AgentSessionDetailsProvider } from './AgentSessionDetails'
 import { AgentRunTaskStopsProvider, AgentSessionDetailsSections, TaskStatusIcon } from './AgentSessionDetailsSections'
 import { AgentSubscriptionUsage } from './AgentSubscriptionUsage'
 import {
+  type AgentWorkbenchContextValue,
   AgentWorkbenchProvider,
   buildFileTabKey,
   useAgentWorkbench,
@@ -1536,17 +1537,7 @@ function AgentRightPaneStateProvider({
       pluginCapabilities.flatMap((cap) => {
         const resolved = cap.resolve(scope)
         if (!resolved) return []
-        return [
-          {
-            id: resolved.id,
-            pluginId: cap.pluginId,
-            titleKey: cap.titleKey,
-            instanceKey: resolved.instanceKey,
-            readiness: resolved.readiness,
-            canMaximize: resolved.canMaximize,
-            title: resolved.title
-          }
-        ]
+        return [{ ...resolved, pluginId: cap.pluginId, titleKey: cap.titleKey }]
       }),
     [pluginCapabilities, scope]
   )
@@ -1746,7 +1737,7 @@ function AgentWorkbenchRenderBridge({
           if (!cap) return null
           const PluginPanel = cap.component
           return (
-            <ErrorBoundary>
+            <ErrorBoundary key={tab.instanceKey}>
               <PluginPanel active={active} panelId={cap.contributionId} scope={scope} />
             </ErrorBoundary>
           )
@@ -2880,11 +2871,20 @@ const AGENT_RIGHT_PANEL_CAPABILITIES = [
   }
 ] satisfies readonly RightPanelCapability<AgentRightPanelScope>[]
 
+function hasRetainedPlugin(workbench: AgentWorkbenchContextValue, group: WorkbenchDockGroup): boolean {
+  return workbench.dockState.orderByGroup[group].some((key) => {
+    const tab = workbench.tabMap.get(key)
+    return tab?.kind === 'plugin' && tab.whenHidden === 'keep'
+  })
+}
+
+const standalonePanelIds: readonly string[] = [RESOURCE_PANE_TAB, PROFILE_PANE_ID]
+
 const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
   const panel = useRightPanelState()
   const workbench = useAgentWorkbench()
   const renderCtx = use(AgentWorkbenchRenderContext)
-  const isNonWorkbench = panel.activePanelId === RESOURCE_PANE_TAB || panel.activePanelId === PROFILE_PANE_ID
+  const isNonWorkbench = standalonePanelIds.includes(panel.activePanelId ?? '')
   const rightOpen = workbench.dockState.openByGroup.right && !isNonWorkbench
   const [visitedFiles, setVisitedFiles] = useState(false)
   const filesReadiness = renderCtx?.filesReadiness ?? 'unavailable'
@@ -2938,17 +2938,21 @@ const AgentRightPaneViewport = memo(function AgentRightPaneViewport() {
         dockDragActive={workbench.dockDrag.active}
         onMainRegionSizeChange={workbench.setMainRegionSize}>
         {isNonWorkbench ? (
-          <RightPanel />
-        ) : (rightOpen || keepAliveFilesBrowser) && renderCtx ? (
-          <AgentWorkbenchGroupPane
-            group="right"
-            workspacePath={renderCtx.workspacePath}
-            attachPathToContext={renderCtx.attachPathToContext}
-            renderTabBody={renderCtx.renderTabBody}
-          />
-        ) : rightOpen ? (
+          <RightPanel panelIds={standalonePanelIds} />
+        ) : rightOpen && !renderCtx ? (
           <RightPanel hideHeader />
         ) : null}
+        {(rightOpen || keepAliveFilesBrowser || hasRetainedPlugin(workbench, 'right')) && renderCtx && (
+          <Activity mode={isNonWorkbench ? 'hidden' : 'visible'}>
+            <AgentWorkbenchGroupPane
+              group="right"
+              covered={isNonWorkbench}
+              workspacePath={renderCtx.workspacePath}
+              attachPathToContext={renderCtx.attachPathToContext}
+              renderTabBody={renderCtx.renderTabBody}
+            />
+          </Activity>
+        )}
         {!isNonWorkbench &&
           !rightOpen &&
           !keepAliveFilesBrowser &&
@@ -2981,7 +2985,7 @@ const AgentRightPaneBottomViewport = memo(function AgentRightPaneBottomViewport(
       closeDragOvershoot={WORKBENCH_BOTTOM_CLOSE_DRAG_OVERSHOOT}
       dataUi="part:conversation-bottom-workbench"
       onDragClose={() => workbench.closeGroupAndRestoreFocus('bottom')}>
-      {bottomOpen && renderCtx && (
+      {(bottomOpen || hasRetainedPlugin(workbench, 'bottom')) && renderCtx && (
         <AgentWorkbenchGroupPane
           group="bottom"
           workspacePath={renderCtx.workspacePath}
