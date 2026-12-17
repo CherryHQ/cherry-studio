@@ -114,6 +114,7 @@ A business table owned by the Agent task domain records every run of a task, ind
 
 - The `cron` tool has a `runs` action. Given a task id, an optional status list and a cursor, it returns up to 20 of the calling Agent's audit rows, newest planned time first, including missed, skipped, failed and coalesced runs with their reasons, summary, context source and reason, report state and session ids. A task the Agent does not own is refused, and rows written while the task belonged to another Agent stay hidden. The keyset cursor is `scheduledAt:id`.
 - `list` includes each paused task's `pauseReason`: `user`, `circuit-breaker`, `owner-unavailable` (an archived or disabled owner) or `missed` (a one-shot whose time passed while its Agent was archived).
+- `pause` and `resume` stop a task from firing and start it again through the same commands as the task card, keeping its prompt, schedule and bound conversation. `resume` refuses a completed one-time task and a missed task. Both change the task, so the turn rules that guard `add`, `update` and `remove` apply to them.
 - The Agent reads its own retained run sessions through `session_read`, which resolves `background` sessions.
 - These tools exist only in runtimes that mount Cherry's tools, the built-in Claude Code and Pi Durable runtimes. Local runtimes do not receive Cherry tools: the CLI owns its MCP configuration ([local agent runtime](../../../../docs/dev/references/ai/local-agent-runtime.md)), and the [local agent delegation](../../proposed/feature/2026-11-09-local-agent-delegation.md) Spec keeps local Agents as targets rather than callers. Run history of a local-owned task is available in the UI.
 
@@ -193,7 +194,7 @@ A business table owned by the Agent task domain records every run of a task, ind
 | `src/main/data/services/AgentTaskConversationService.ts` | Task conversation links and the bound flag |
 | `src/main/data/services/AgentTaskService.ts` | Run read model from the audit; recent outcomes; pause reasons; tasks bound to conversations; related conversations; run process |
 | `src/main/data/services/AgentTaskRunService.ts` | Audit writes; releasable and expired run queries; an Agent's run pages; runs across tasks and attention reads; retention constants |
-| `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` `runs` action and pause reasons; binding from `add` and `update` |
+| `src/main/ai/mcp/servers/cherryAutonomyTools.ts` | `cron` `runs`, `pause` and `resume` actions and pause reasons; binding from `add` and `update` |
 | `src/main/ai/agents/AgentJobsService.ts` | `releaseRunSession` and `discardRunSession`; registration of the daily retention job; binding a chosen conversation; heartbeat conversion at init |
 | `src/main/ai/agents/agentTaskRunRetentionJobHandler.ts` | Retention sweep in bounded batches |
 | `src/main/ai/agents/heartbeatConversion.ts` | Startup conversion of heartbeat schedules into tasks |
