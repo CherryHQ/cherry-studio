@@ -34,6 +34,7 @@ import {
   type CherryCloudAccountReceipt,
   type CherryCloudAmdStatus,
   cherryCloudAmdStatusSchema,
+  type CherryCloudAutoPolicy,
   type CherryCloudEndpointFact,
   type CherryCloudAccountRefreshResult,
   type CherryCloudLoginResult,
@@ -46,6 +47,12 @@ import {
 import type { WindowId } from '@shared/ipc/types'
 import { Sequencer } from '@shared/utils/async'
 
+import {
+  AUTO_MODEL_POLICY_PATH,
+  DEFAULT_AUTO_POLICY_REFRESH_MS,
+  parseAutoModelPolicy,
+  retryAfterMs
+} from './autoModelPolicy'
 import { cherryAccountCredentialStore } from './CherryAccountCredentialStore'
 import { CherryCloudLoopbackCallback } from './CherryCloudLoopbackCallback'
 import {
@@ -295,6 +302,14 @@ export class CherryCloudService extends BaseService {
     syncedAt: number
     result: CherryCloudModelSyncResult
   } | null = null
+  private autoPolicyCache: {
+    generation: number
+    origin: string
+    fetchedAt: number
+    refreshMs: number
+    policy: CherryCloudAutoPolicy | null
+  } | null = null
+  private autoPolicyRetry: { generation: number; until: number } | null = null
   private sessionGeneration = 0
   private quotaRefusalRefresh: { scopeId: string; promise: Promise<void> } | null = null
   private loopbackCallback: CherryCloudLoopbackCallback | null = null
@@ -318,7 +333,7 @@ export class CherryCloudService extends BaseService {
       this.clearSessionExpiryTimer()
     })
     // A plan can end while the machine sleeps, so the snapshot taken before sleep is not reused.
-    this.registerDisposable(application.get('PowerService').onResume(() => (this.modelSyncCache = null)))
+    this.registerDisposable(application.get('PowerService').onResume(() => this.dropModelSnapshots()))
     await this.restoreSession()
     if (this.cloudState.session) void this.syncEntitledModels().catch(() => undefined)
   }
@@ -858,13 +873,15 @@ export class CherryCloudService extends BaseService {
             headers: { 'anthropic-version': '2023-06-01' },
             signal: deadline
           }),
-          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline })
+          this.getAuthenticatedJson('/api/v1/account/plans', accountPlansSchema, { signal: deadline }),
+          // A full refresh follows plan and AMD changes, so it never reuses the policy of the previous entitlements.
+          this.getAutoPolicy(generation, deadline, true)
         ]),
         deadline
       )
       if (!this.isCurrentScope(scopeId)) return { outcome: 'superseded', status: this.currentStatus() }
       deadline.throwIfAborted()
-      const [account, catalog, plans] = results
+      const [account, catalog, plans, autoPolicy] = results
       const nextRevision = this.revision + 1
       const nextAccount: CherryCloudAccountReceipt['account'] =
         account.status === 'fulfilled'
@@ -878,7 +895,10 @@ export class CherryCloudService extends BaseService {
       let succeeded = results.every((result) => result.status === 'fulfilled')
       if (account.status === 'fulfilled' && catalog.status === 'fulfilled') {
         try {
-          const value = this.projectEntitledModels(account.value, catalog.value)
+          const value = {
+            ...this.projectEntitledModels(account.value, catalog.value),
+            autoPolicy: autoPolicy.status === 'fulfilled' ? autoPolicy.value : null
+          }
           nextCache = { generation, syncedAt: performance.now(), result: value }
           nextModels = { freshness: 'fresh', value, observedRevision: nextRevision }
         } catch (error) {
@@ -1029,7 +1049,64 @@ export class CherryCloudService extends BaseService {
   private invalidateModelSync(): void {
     this.modelSyncPromise?.controller.abort()
     this.modelSyncPromise = null
+    this.dropModelSnapshots()
+  }
+
+  /** Entitlements may have changed, so both the model snapshot and the Auto policy are read again. */
+  private dropModelSnapshots(): void {
     this.modelSyncCache = null
+    this.autoPolicyCache = null
+  }
+
+  /**
+   * The Auto policy for the current identity, reused until its refresh interval. A failed read keeps the
+   * identity's last policy and honours `Retry-After`; only an abort or a session change rejects.
+   */
+  private async getAutoPolicy(
+    generation: number,
+    signal: AbortSignal,
+    force = false
+  ): Promise<CherryCloudAutoPolicy | null> {
+    const session = this.cloudState.session
+    const origin = this.getApiOrigin()
+    const cache = this.autoPolicyCache
+    const cached = cache?.generation === generation && cache.origin === origin ? cache : null
+    const now = performance.now()
+    if (cached && !force && now - cached.fetchedAt < cached.refreshMs) return cached.policy
+    if (this.autoPolicyRetry?.generation === generation && now < this.autoPolicyRetry.until) {
+      return cached?.policy ?? null
+    }
+    try {
+      const response = session
+        ? await this.authenticatedFetch(AUTO_MODEL_POLICY_PATH, { method: 'GET', signal })
+        : await this.guestFetch(AUTO_MODEL_POLICY_PATH, { method: 'GET', signal })
+      let parsed: ReturnType<typeof parseAutoModelPolicy>
+      if (response.status === 404) {
+        // A server without client-side routing keeps the plain model list.
+        discardResponse(response)
+        parsed = { policy: null, refreshMs: DEFAULT_AUTO_POLICY_REFRESH_MS }
+      } else if (!response.ok) {
+        const delay = retryAfterMs(response)
+        if (delay > 0) this.autoPolicyRetry = { generation, until: performance.now() + delay }
+        discardResponse(response)
+        throw new Error(`request failed (${response.status})`)
+      } else {
+        parsed = parseAutoModelPolicy(await response.json())
+      }
+      signal.throwIfAborted()
+      if (generation !== this.sessionGeneration) {
+        throw new DOMException('Cherry Cloud Auto policy read was superseded', 'AbortError')
+      }
+      this.autoPolicyCache = { generation, origin, fetchedAt: performance.now(), ...parsed }
+      this.autoPolicyRetry = null
+      return parsed.policy
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error
+      logger.warn('Cherry Cloud Auto policy unavailable', {
+        reason: error instanceof Error ? error.message : String(error)
+      })
+      return cached?.policy ?? null
+    }
   }
 
   private async syncEntitledModels(): Promise<CherryCloudModelSyncResult> {
@@ -1129,35 +1206,39 @@ export class CherryCloudService extends BaseService {
     signal: AbortSignal
   ): Promise<CherryCloudModelSyncResult> {
     if (!this.cloudState.session) {
-      const catalog = await this.getGuestCatalog(signal)
+      const [catalog, autoPolicy] = await Promise.all([
+        this.getGuestCatalog(signal),
+        this.getAutoPolicy(sessionGeneration, signal)
+      ])
       signal.throwIfAborted()
       if (this.sessionGeneration !== sessionGeneration || this.cloudState.session) {
         throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
       }
       const result = this.projectEntitledModels({ entitlements: [], quota_pools: [] }, catalog ?? { data: [] }, false)
-      return catalog ? result : { ...result, catalogModelIds: null }
+      return { ...result, autoPolicy, ...(catalog ? {} : { catalogModelIds: null }) }
     }
 
-    const [account, catalog] = await Promise.all([
+    const [account, catalog, autoPolicy] = await Promise.all([
       this.getAuthenticatedJson('/api/v1/account', accountSnapshotSchema, { signal }),
       this.getAuthenticatedJson(CLOUD_MODEL_CATALOG_PATH, cloudModelListSchema, {
         headers: { 'anthropic-version': '2023-06-01' },
         signal
-      })
+      }),
+      this.getAutoPolicy(sessionGeneration, signal)
     ])
     signal.throwIfAborted()
     if (this.sessionGeneration !== sessionGeneration || !this.cloudState.session) {
       throw new DOMException('Cherry Cloud model sync was superseded', 'AbortError')
     }
 
-    return this.projectEntitledModels(account, catalog)
+    return { ...this.projectEntitledModels(account, catalog), autoPolicy }
   }
 
   private projectEntitledModels(
     account: Pick<Infer<typeof accountSnapshotSchema>, 'entitlements' | 'quota_pools'>,
     catalog: Infer<typeof cloudModelListSchema>,
     signedIn = true
-  ): CherryCloudModelSyncResult {
+  ): Omit<CherryCloudModelSyncResult, 'autoPolicy'> {
     const activeEntitlements = account.entitlements.filter((entitlement) => entitlement.status === 'active')
     const entitledModelIds = new Set(activeEntitlements.flatMap((entitlement) => entitlement.model_ids))
     const freeApiModelIds = new Set(
@@ -1429,7 +1510,7 @@ export class CherryCloudService extends BaseService {
       (response.status === 403 && code !== null && SYNC_INVALIDATING_FORBIDDEN_CODES.has(code)) ||
       isQuotaRefusal(response)
     ) {
-      this.modelSyncCache = null
+      this.dropModelSnapshots()
     }
     if (idempotencyKey && isQuotaRefusal(response)) {
       this.refreshAfterQuotaRefusal()
@@ -1466,7 +1547,7 @@ export class CherryCloudService extends BaseService {
       generation === this.sessionGeneration &&
       this.cloudState.session
     ) {
-      this.modelSyncCache = null
+      this.dropModelSnapshots()
       this.refreshAfterQuotaRefusal()
     }
     return response
