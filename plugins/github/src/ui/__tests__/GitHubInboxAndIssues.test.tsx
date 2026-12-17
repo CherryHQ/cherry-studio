@@ -138,6 +138,10 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   )
 }))
 
+vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
+  useAgentHost: () => null
+}))
+
 vi.mock('../IssueMarkdownBody', () => ({
   IssueMarkdownBody: ({
     content,
@@ -355,6 +359,11 @@ vi.mock('@cherrystudio/ui', () => {
   const ResizablePanel = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   const ResizableHandle = () => <div />
   const ScrollArea = ({ children }: { children?: ReactNode; className?: string }) => <div>{children}</div>
+  const Select = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const SelectContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
+  const SelectItem = ({ children }: { children?: ReactNode; value?: string }) => <div>{children}</div>
+  const SelectTrigger = ({ children }: { children?: ReactNode; className?: string }) => <div>{children}</div>
+  const SelectValue = () => null
   const Separator = () => <hr />
   const Tooltip = ({ children }: { children?: ReactNode; content?: unknown; asChild?: boolean }) => <>{children}</>
   const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
@@ -390,6 +399,11 @@ vi.mock('@cherrystudio/ui', () => {
     ResizablePanel,
     ResizablePanelGroup,
     ScrollArea,
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
     Separator,
     Tabs,
     TabsContent,
