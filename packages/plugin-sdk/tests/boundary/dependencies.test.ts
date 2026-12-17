@@ -12,6 +12,9 @@ const manifest = JSON.parse(read('../../package.json')) as {
   exports?: Record<string, unknown>
 }
 const lockfile = read('../../../../pnpm-lock.yaml')
+const apiFiles = readdirSync(new URL('../../src/api/', import.meta.url), { recursive: true })
+  .filter((file) => /\.tsx?$/.test(file))
+  .map((file) => '../../src/api/' + file)
 
 function importerDependencies(importer: string): string[] {
   const lines = lockfile.split('\n')
@@ -83,7 +86,18 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('exposes only the documented sealed host-owned subpath exports', () => {
-    expect(Object.keys(manifest.exports ?? {})).toEqual(['.', './server', './server/agent', './ui', './ui/agent'])
+    expect(Object.keys(manifest.exports ?? {})).toEqual([
+      '.',
+      './api',
+      './server',
+      './server/agent',
+      './ui',
+      './ui/agent'
+    ])
+  })
+
+  it('erases the entire host API in consumers without loading the UI or server', () => {
+    for (const file of apiFiles) expect(collectRuntimeImports(file), file).toEqual([])
   })
 
   it('keeps src/shared free of runtime external dependencies after type erasure', () => {
@@ -137,6 +151,7 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   // plumbing stay free of concrete plugin IDs or domain-specific SPI leaks.
   it('keeps plugin-sdk and core host plugin infrastructure free of concrete plugin or domain leaks', () => {
     const coreFiles = [
+      ...apiFiles,
       '../../src/shared/index.ts',
       '../../src/server/index.ts',
       '../../src/server/agent/index.ts',
