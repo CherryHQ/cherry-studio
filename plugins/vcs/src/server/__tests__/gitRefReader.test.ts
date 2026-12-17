@@ -22,6 +22,7 @@ function setup() {
   const scan = vi.fn(async () => 'refs/heads/main\tmain\t\n')
   const head = vi.fn(async () => 'refs/heads/main\n')
   const git: Git = {
+    getEnvironmentStatus: vi.fn<Git['getEnvironmentStatus']>(),
     succeeds: vi.fn(async () => true),
     run: vi.fn(async (args) => {
       if (args[0] === 'for-each-ref') return scan()
