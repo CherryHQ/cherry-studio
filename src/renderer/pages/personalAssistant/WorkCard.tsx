@@ -7,7 +7,7 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import type { WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
+import type { AssistantEntry, WorkArtifact, WorkCardData } from '@shared/data/api/schemas/personalAssistant'
 
 export const workStatusKeys = {
   accepted: 'personal_assistant.work.status.accepted',
@@ -33,23 +33,28 @@ const statusIcons = {
   blocked: CircleAlert
 }
 
-export function AttachmentButtons({
-  files,
-  work
-}: {
-  files: WorkArtifact[]
-  work?: Pick<WorkCardData, 'workRef' | 'revision'>
-}) {
+type AttachmentSource = AssistantEntry | WorkCardData
+
+async function currentAttachments(source: AttachmentSource) {
+  if ('kind' in source) {
+    // One public reply can carry authorized files from several different work cards.
+    const current = await dataApiService.get('/pa/conversation')
+    return current.entries.find((entry) => entry.id === source.id)?.attachments
+  }
+  const current = await dataApiService.get(`/pa/works/${encodeURIComponent(source.workRef)}`)
+  return current.revision === source.revision ? current.artifacts : undefined
+}
+
+export function AttachmentButtons({ source }: { source: AttachmentSource }) {
   const { t } = useTranslation()
+  const files = 'kind' in source ? source.attachments : source.artifacts
   const openPreview = useOpenFilePreviewTab()
   const open = async (file: WorkArtifact) => {
     try {
-      if (work) {
-        const current = await dataApiService.get(`/pa/works/${encodeURIComponent(work.workRef)}`)
-        if (current.revision !== work.revision || !current.artifacts.some((f) => f.fileEntryId === file.fileEntryId)) {
-          toast.error(t('personal_assistant.file_unavailable'))
-          return
-        }
+      const available = await currentAttachments(source)
+      if (!available?.some((item) => item.fileEntryId === file.fileEntryId && item.position === file.position)) {
+        toast.error(t('personal_assistant.file_unavailable'))
+        return
       }
       const filePath = await ipcApi.request('file.get_physical_path', { id: file.fileEntryId })
       openPreview(filePath, file.name)
@@ -132,7 +137,7 @@ function WorkContent({
         </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {work.artifacts.length ? <AttachmentButtons files={work.artifacts} work={work} /> : null}
+        {work.artifacts.length ? <AttachmentButtons source={work} /> : null}
         {work.blocker !== 'unavailable' ? (
           <Button
             variant="ghost"

@@ -273,6 +273,20 @@ it('links an ordinary conversation only after the user selects it', async () => 
   )
 })
 
+it('revalidates an attachment against its visible message when another publication still has that file', async () => {
+  const user = userEvent.setup()
+  const file = { fileEntryId: 'selected', name: 'Input.csv', mediaType: 'text/csv' }
+  const { send, reads } = await openPage({ attachments: [file] })
+  const button = await screen.findByRole('button', { name: file.name })
+  reads['/pa/conversation'] = {
+    entries: [{ id: 'another', kind: 'input', text: 'Other input', attachments: [file], createdAt: 310 }],
+    work: []
+  }
+  await user.click(button)
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(en['personal_assistant.file_unavailable']))
+  expect(send).not.toHaveBeenCalledWith('file.get_physical_path', expect.anything())
+})
+
 it('matches duplicate attachment positions to the files a user can preview', async () => {
   const user = userEvent.setup()
   const approval = Promise.withResolvers<PersonalAssistantApprovalPreview>()

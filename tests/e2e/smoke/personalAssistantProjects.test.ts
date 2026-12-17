@@ -334,8 +334,13 @@ async function showJointFiles(
   expect(answered[0].attachments?.map(({ name }) => name).toSorted()).toEqual(
     files.map(({ file }) => file.name).toSorted()
   )
+  const message = surface(page)
+    .getByRole('log')
+    .locator(':scope > *')
+    .filter({ has: page.getByText(summary, { exact: true }) })
   for (const { file, workRef } of files) {
-    await card(page, workRef).getByRole('button', { name: file.name, exact: true }).click()
+    await expect(card(page, workRef).getByRole('button', { name: file.name, exact: true })).toBeVisible()
+    await message.getByRole('button', { name: file.name, exact: true }).click()
     await expect(
       uiLocator(page, 'file-preview.view').filter({ visible: true }).getByText(file.visible, { exact: true })
     ).toBeVisible({ timeout })
@@ -370,9 +375,8 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const southWork = await newlyAcceptedWork(page, south.workspaceId)
   expect(southWork.title).toBe(northWork.title)
   expect(southWork.workRef).not.toBe(northWork.workRef)
-  await writeResult(model, southWorker, southBaseline)
-  const southAnswer = 'The South notes are ready.'
-  await publish(page, model, await receiptResult(model, southBaseline.name, southAnswer))
+  // Keep South in flight so substituting its same-title history for North's cannot pass the check below.
+  expect(southWork.status).toBe('running')
 
   await selectProject(page, north.name)
   const migration = 'Run the North migration for the Weekly report.'
@@ -402,6 +406,11 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
   const inspection = await currentProjectWork(model, projectInput)
   expect(inspection.catalog.previousWork).toEqual([{ title, status: 'completed' }])
   expect(inspection.catalog.workspaces.map(({ name }) => name)).toEqual([north.name])
+
+  await writeResult(model, southWorker, southBaseline)
+  const southAnswer = 'The South notes are ready.'
+  await publish(page, model, await receiptResult(model, southBaseline.name, southAnswer))
+
   const migrate = await callTool(model, inspection.request, 'dispatch Migration first', paTools.dispatch, {
     message: migration,
     title: group.items[0],

@@ -115,7 +115,8 @@ async function openPage({ work = [] }: { work?: WorkCardData[] } = {}) {
     if (req.method === 'GET' && req.path in reads) return dataReply(req.id, reads[req.path])
     return missingFixture(req)
   })
-  let replyToSubmit = () => commandReply({ mode: 'accepted' })
+  type SubmitReply = ReturnType<typeof commandReply>
+  let replyToSubmit: () => SubmitReply | Promise<SubmitReply> = () => commandReply({ mode: 'accepted' })
   commandRequest.mockImplementation(async (route, input) => {
     if (route === 'ai.personal_assistant.approvals.list') return commandReply([])
     if (route === 'ai.personal_assistant.submit') {
@@ -153,7 +154,7 @@ async function openPage({ work = [] }: { work?: WorkCardData[] } = {}) {
   return {
     user,
     reads,
-    reply: (next: () => ReturnType<typeof commandReply>) => {
+    reply: (next: typeof replyToSubmit) => {
       replyToSubmit = next
     },
     select: async (name: string) => {
@@ -215,6 +216,12 @@ it('keeps the draft and scope after a main-process rejection and an archive noti
   await pa.send()
   expect(pa.sends()).toHaveLength(1)
 
+  pa.reads['/pa/scopes'] = [{ ...north, revision: 3 }, south]
+  act(() => emitDataChange({ endpoint: '/pa/scopes', kind: 'projection' }))
+  await waitFor(() => expect(screen.getByRole('combobox', { name: 'Project scope' })).not.toHaveTextContent('Archived'))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('textbox')).toHaveTextContent('Keep this draft')
+
   await pa.select('Reports · #87654321')
   pa.reply(() => commandReply({ mode: 'accepted' }))
   await pa.send()
@@ -222,6 +229,24 @@ it('keeps the draft and scope after a main-process rejection and an archive noti
     workspaceId: south.workspaceId,
     userMessageParts: [{ type: 'text', text: 'Keep this draft' }]
   })
+})
+
+it('does not apply a late scope rejection to another selected project', async () => {
+  const pa = await openPage()
+  const response = Promise.withResolvers<ReturnType<typeof commandReply>>()
+  await pa.select('Reports · #12345678')
+  await pa.type('Review my draft')
+  pa.reply(() => response.promise)
+  await pa.send()
+  await waitFor(() => expect(pa.sends()).toHaveLength(1))
+  await pa.select('Reports · #87654321')
+  await act(async () => {
+    response.resolve(commandReply({ mode: 'blocked', reason: 'paused' }))
+    await response.promise
+  })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('textbox')).toHaveTextContent('Review my draft')
+  expect(screen.getByRole('combobox', { name: 'Project scope' })).toHaveTextContent('#87654321')
 })
 
 it('continues only the exact work reference after clearing or matching the explicit scope', async () => {

@@ -44,14 +44,7 @@ const PublicMessage = memo(function PublicMessage({ entry }: { entry: AssistantE
           </div>
         )
       ) : null}
-      {entry.attachments.length ? (
-        <AttachmentButtons
-          files={entry.attachments}
-          work={
-            !input && entry.workRef && entry.revision ? { workRef: entry.workRef, revision: entry.revision } : undefined
-          }
-        />
-      ) : null}
+      {entry.attachments.length ? <AttachmentButtons source={entry} /> : null}
       {entry.state ? (
         <span className="text-xs text-muted-foreground" role="status">
           {t(entry.state === 'retry' ? 'personal_assistant.retry_hint' : 'personal_assistant.working')}
@@ -153,13 +146,24 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
   const [linking, setLinking] = useState(false)
   const [selected, setSelected] = useState<WorkCardData>()
   const [workOpen, setWorkOpen] = useState(false)
-  const [message, setMessage] = useState<string>()
+  const [submissionError, setSubmissionError] = useState<{
+    text: string
+    workspaceId?: string
+    projectRevision?: number
+    workRef?: string
+  }>()
   const currentWork = selected && data?.work.find((work) => work.workRef === selected.workRef)
   const stale =
     selected && (currentWork?.revision !== selected.revision || currentWork?.workspaceId !== selected.workspaceId)
   const detailWork = workRef ? data?.work.find((work) => work.workRef === workRef) : undefined
   const effectiveWorkspaceId = workspaceId ?? selected?.workspaceId
   const project = projects.find((item) => item.workspaceId === effectiveWorkspaceId)
+  const message =
+    submissionError?.workspaceId === effectiveWorkspaceId &&
+    submissionError?.projectRevision === project?.revision &&
+    submissionError?.workRef === selected?.workRef
+      ? submissionError?.text
+      : undefined
   const mismatched = workspaceId !== undefined && selected && selected.workspaceId !== workspaceId
   const unavailable = (workspaceId !== undefined && (scopeError || !project)) || (project && project.state !== 'active')
   const blocked = stale
@@ -174,7 +178,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
   const empty = data && !data.entries.length && !data.work.length
   const select = (item?: WorkCardData) => {
     setSelected(item)
-    setMessage(undefined)
+    setSubmissionError(undefined)
   }
   const preview = (ref?: string) => {
     setWorkOpen(false)
@@ -182,7 +186,14 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
   }
   const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts) => {
     if (blocked || !agent?.model) return false
-    setMessage(undefined)
+    const reportError = (text: string) =>
+      setSubmissionError({
+        text,
+        workspaceId: effectiveWorkspaceId,
+        projectRevision: project?.revision,
+        workRef: selected?.workRef
+      })
+    setSubmissionError(undefined)
     try {
       const result = await ipcApi.request('ai.personal_assistant.submit', {
         userMessageParts,
@@ -193,7 +204,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
         const scopedBlock =
           effectiveWorkspaceId !== undefined && (result.reason === 'paused' || result.reason === 'binding-unavailable')
         if (scopedBlock) void refreshProjects()
-        setMessage(
+        reportError(
           result.reason === 'attachment-unavailable'
             ? t('personal_assistant.file_unavailable')
             : result.reason === 'work-unavailable'
@@ -207,7 +218,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
       setSelected((prev) => (prev === selected ? undefined : prev))
       return true
     } catch {
-      setMessage(t('personal_assistant.send_unknown'))
+      reportError(t('personal_assistant.send_unknown'))
       return false
     } finally {
       void refetch()
@@ -246,7 +257,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
             workspaceId={workspaceId}
             onChange={(next) => {
               setWorkspaceId(next)
-              setMessage(undefined)
+              setSubmissionError(undefined)
             }}
           />
           <ProjectSettings
