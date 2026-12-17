@@ -31,10 +31,13 @@ import {
 } from '@renderer/components/VirtualList'
 import { useTabs } from '@renderer/hooks/tab'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
+import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { mapApiTopicToRendererTopic } from '@renderer/hooks/useTopic'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { emitResourceListReveal } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
+import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
+import { findMinimalFeatureTab, getMinimalFeatureKey } from '@renderer/utils/minimalNavigation'
 import { cn } from '@renderer/utils/style'
 import type { EntitySearchItem } from '@shared/data/api/schemas/search'
 import type { GlobalSearchRecentEntry } from '@shared/data/cache/cacheValueTypes'
@@ -98,6 +101,7 @@ type GlobalSearchScope = 'all' | 'messages'
 const GLOBAL_SEARCH_LISTBOX_ID = 'global-search-listbox'
 
 const SEARCH_FILTERS: Exclude<GlobalSearchFilter, 'all'>[] = ['topic', 'session', 'assistant', 'agent', 'knowledge']
+const MINIMAL_SEARCH_FILTERS = SEARCH_FILTERS.filter((filter) => filter !== 'assistant' && filter !== 'topic')
 const MESSAGE_SOURCE_FILTER_BUTTONS: Exclude<GlobalMessageSearchSourceFilter, 'all'>[] = ['topic', 'session']
 const SEARCH_SCOPE_CONTROL_CLASS_NAME =
   'h-7 shrink-0 border-border-subtle bg-muted/40 p-0.5 [&_[role=radio]]:h-6 [&_[role=radio]]:px-2 [&_[role=radio]]:text-xs [&_[role=radio]]:leading-none'
@@ -126,8 +130,8 @@ const TIME_FILTER_LABEL_KEYS: Record<GlobalSearchTimeFilter, string> = {
   quarter: 'globalSearch.timeFilters.quarter'
 }
 
-function getFilterLabelKey(filter: GlobalSearchFilter) {
-  return FILTER_LABEL_KEYS[filter]
+function getFilterLabelKey(filter: GlobalSearchFilter, minimal: boolean) {
+  return minimal && filter === 'session' ? 'globalSearch.filters.conversation' : FILTER_LABEL_KEYS[filter]
 }
 
 function getTimeFilterLabelKey(filter: GlobalSearchTimeFilter) {
@@ -309,7 +313,7 @@ function TimeFilterDropdown({
 
 export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const { t, i18n } = useTranslation()
-  const { openTab } = useTabs()
+  const { activeTab, openTab, setActiveTab, tabs, updateTab } = useTabs()
   const chatNav = useConversationNavigation('assistants')
   const agentNav = useConversationNavigation('agents')
   const invalidateCache = useInvalidateCache()
@@ -340,13 +344,16 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
   const deferredQuery = useDeferredValue(debouncedQuery)
   const [recentItems, setRecentItems] = usePersistCache('ui.global_search.recent_items')
   const sanitizedRecentItems = useMemo(() => sanitizeGlobalSearchRecentEntries(recentItems ?? []), [recentItems])
-  const [interfaceMode] = usePreference('ui.mode')
+  const minimal = useMinimalModePreference()
+  const placeholder = t(minimal ? 'common.search' : 'globalSearch.placeholder')
+  const searchFilters = (minimal ? MINIMAL_SEARCH_FILTERS : SEARCH_FILTERS).map((filter) => ({
+    filter,
+    label: t(getFilterLabelKey(filter, minimal))
+  }))
+  const recentHint = minimal ? searchFilters.map(({ label }) => label).join(' · ') : t('globalSearch.recent_hint')
   const displayedRecentItems = useMemo(
-    () =>
-      interfaceMode === 'minimal'
-        ? sanitizedRecentItems.filter((entry) => entry.kind !== 'route')
-        : sanitizedRecentItems,
-    [interfaceMode, sanitizedRecentItems]
+    () => (minimal ? sanitizedRecentItems.filter((entry) => entry.kind === 'session') : sanitizedRecentItems),
+    [minimal, sanitizedRecentItems]
   )
   const [userName] = usePreference('app.user.name')
   const {
@@ -371,8 +378,9 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     deferredQuery,
     expandedMessageParentIds,
     expandedSearchGroupIds,
-    filter,
-    messageSourceFilter,
+    filter: minimal && (filter === 'topic' || filter === 'assistant') ? 'all' : filter,
+    messageSourceFilter: minimal ? 'session' : messageSourceFilter,
+    minimal,
     panelMode,
     recentItems: displayedRecentItems,
     timeFilter
@@ -530,9 +538,20 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
     [onClose, chatNav]
   )
 
+  const getSessionTargetTabId = useCallback(
+    (sessionId: string) => {
+      // Let the mounted agent page handle selection through its unsaved-file guard.
+      if (minimal && activeTab?.type === 'route' && getMinimalFeatureKey(activeTab.url) === '/app/agents') {
+        return activeTab.id
+      }
+      return agentNav.openConversationTab(sessionId, undefined, { forceNew: !minimal })
+    },
+    [activeTab, agentNav, minimal]
+  )
+
   const openSession = useCallback(
     (sessionId: string) => {
-      const targetTabId = agentNav.openConversationTab(sessionId)
+      const targetTabId = getSessionTargetTabId(sessionId)
       if (!targetTabId) {
         logMissingSelectionTarget({ eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION, sessionId })
         onClose()
@@ -555,7 +574,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [onClose, agentNav]
+    [onClose, getSessionTargetTabId]
   )
 
   const openTopicMessageById = useCallback(
@@ -606,7 +625,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         `/agent-sessions/${sessionId}`,
         `/agent-sessions/${sessionId}/messages`
       ])
-      const targetTabId = agentNav.openConversationTab(sessionId)
+      const targetTabId = getSessionTargetTabId(sessionId)
       if (!targetTabId) {
         logMissingSelectionTarget({
           eventName: EVENT_NAMES.GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE,
@@ -631,11 +650,21 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [invalidateCache, onClose, agentNav]
+    [invalidateCache, onClose, getSessionTargetTabId]
   )
 
   const openKnowledgeBase = useCallback(
     (knowledgeBaseId: string) => {
+      if (minimal) {
+        const url = `/app/knowledge?baseId=${encodeURIComponent(knowledgeBaseId)}`
+        const existing = findMinimalFeatureTab(tabs, url)
+        if (existing) {
+          updateTab(existing.id, { url })
+          setActiveTab(existing.id)
+        } else openTab(url)
+        onClose()
+        return
+      }
       openTab('/app/knowledge')
       window.requestAnimationFrame(() => {
         emitGlobalSearchSelection(EVENT_NAMES.GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE, knowledgeBaseId, {
@@ -645,7 +674,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
       })
       onClose()
     },
-    [onClose, openTab]
+    [minimal, onClose, openTab, setActiveTab, tabs, updateTab]
   )
 
   const jumpToMessage = useCallback(
@@ -782,6 +811,15 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           case 'agent': {
             const agentId = getAgentTargetId(result.target)
             if (!agentId) return
+            if (minimal) {
+              const sessionId = await resolveAgentEntrySessionIdForAgent(agentId)
+              if (sessionId) openSession(sessionId)
+              else {
+                openTab(`/app/agents?agentId=${encodeURIComponent(agentId)}`)
+                onClose()
+              }
+              return
+            }
             setEditDialogTarget({ kind: 'agent', id: agentId })
             return
           }
@@ -811,7 +849,17 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         toast.error(t('globalSearch.open_failed'))
       }
     },
-    [onClose, openGlobalSearchFooter, openKnowledgeBase, openMessagePanelItem, openSession, openTab, openTopic, t]
+    [
+      minimal,
+      onClose,
+      openGlobalSearchFooter,
+      openKnowledgeBase,
+      openMessagePanelItem,
+      openSession,
+      openTab,
+      openTopic,
+      t
+    ]
   )
 
   const handleInputKeyDown = useCallback(
@@ -965,7 +1013,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
             }}
             estimateGroupFooterSize={() => 48}
             contentProps={{ className: 'pt-2 pb-2' }}
-            renderGroupHeader={(group) => <GlobalMessageSearchGroupHeader group={group} />}
+            renderGroupHeader={(group) => <GlobalMessageSearchGroupHeader minimal={minimal} group={group} />}
             renderGroupFooter={() => {
               const active = activeItemId === GLOBAL_MESSAGE_SEARCH_LOAD_MORE_ITEM_ID
 
@@ -1021,8 +1069,8 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
             {...searchInputCompositionHandlers}
             onChange={(event) => commitQueryValue(event.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder={t('globalSearch.placeholder')}
-            aria-label={t('globalSearch.placeholder')}
+            placeholder={placeholder}
+            aria-label={placeholder}
             role="combobox"
             aria-expanded={isListboxVisible}
             aria-controls={isListboxVisible ? GLOBAL_SEARCH_LISTBOX_ID : undefined}
@@ -1063,40 +1111,41 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
             />
             {isMessageSearchMode ? (
               <>
-                {MESSAGE_SOURCE_FILTER_BUTTONS.map((filterOption) => (
-                  <Button
-                    key={filterOption}
-                    type="button"
-                    variant="ghost"
-                    aria-label={`${t('globalSearch.messageSearch.sourceLabel')}: ${t(
-                      getMessageSourceFilterLabelKey(filterOption)
-                    )}`}
-                    aria-pressed={messageSourceFilter === filterOption}
-                    onClick={() => handleMessageSourceFilterSelect(filterOption)}
-                    className={cn(
-                      'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
-                      messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
-                    )}>
-                    {t(getMessageSourceFilterLabelKey(filterOption))}
-                  </Button>
-                ))}
+                {!minimal &&
+                  MESSAGE_SOURCE_FILTER_BUTTONS.map((filterOption) => (
+                    <Button
+                      key={filterOption}
+                      type="button"
+                      variant="ghost"
+                      aria-label={`${t('globalSearch.messageSearch.sourceLabel')}: ${t(
+                        getMessageSourceFilterLabelKey(filterOption)
+                      )}`}
+                      aria-pressed={messageSourceFilter === filterOption}
+                      onClick={() => handleMessageSourceFilterSelect(filterOption)}
+                      className={cn(
+                        'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                        messageSourceFilter === filterOption && 'bg-muted text-foreground hover:bg-muted'
+                      )}>
+                      {t(getMessageSourceFilterLabelKey(filterOption))}
+                    </Button>
+                  ))}
                 <TimeFilterDropdown timeFilter={timeFilter} panelMode={panelMode} onSelect={handleTimeFilterSelect} />
               </>
             ) : (
               <>
-                {SEARCH_FILTERS.map((filterOption) => (
+                {searchFilters.map(({ filter: filterOption, label }) => (
                   <Button
                     key={filterOption}
                     type="button"
                     variant="ghost"
-                    aria-label={`${t('globalSearch.filters.label')}: ${t(getFilterLabelKey(filterOption))}`}
+                    aria-label={`${t('globalSearch.filters.label')}: ${label}`}
                     aria-pressed={filter === filterOption}
                     onClick={() => handleFilterSelect(filterOption)}
                     className={cn(
                       'h-7 rounded-[8px] px-2 text-xs font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground',
                       filter === filterOption && 'bg-muted text-foreground hover:bg-muted'
                     )}>
-                    {t(getFilterLabelKey(filterOption))}
+                    {label}
                   </Button>
                 ))}
                 <TimeFilterDropdown timeFilter={timeFilter} panelMode={panelMode} onSelect={handleTimeFilterSelect} />
@@ -1111,6 +1160,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
           messagePreviewTarget ? (
             <Suspense fallback={null}>
               <LazyGlobalSearchMessagePreviewPanel
+                minimal={minimal}
                 className="h-full min-w-0"
                 searchQuery={deferredQuery}
                 target={messagePreviewTarget}
@@ -1126,7 +1176,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
         ) : error ? (
           <GlobalSearchState label={t('globalSearch.error')} />
         ) : showEmptyState ? (
-          <GlobalSearchState label={hasQuery ? t('common.no_results') : t('globalSearch.recent_hint')} />
+          <GlobalSearchState label={hasQuery ? t('common.no_results') : recentHint} />
         ) : (
           <div className="relative h-full">
             <GroupedVirtualList
@@ -1142,7 +1192,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               }}
               estimateGroupFooterSize={() => 36}
               contentProps={{ className: 'pt-1 pb-2' }}
-              renderGroupHeader={(group) => <GlobalSearchGroupHeader group={group} />}
+              renderGroupHeader={(group) => <GlobalSearchGroupHeader minimal={minimal} group={group} />}
               renderGroupFooter={(footer, group) => {
                 const footerId = getGlobalSearchFooterItemId(group.id, footer)
                 return (
@@ -1157,7 +1207,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               }}
               renderItem={(item) =>
                 item.kind === 'message-parent' ? (
-                  <GlobalMessageSearchGroupHeader group={item.group} inset="nested" />
+                  <GlobalMessageSearchGroupHeader minimal={minimal} group={item.group} inset="nested" />
                 ) : item.kind === 'message' ? (
                   <GlobalMessageSearchRow
                     item={item}
@@ -1183,10 +1233,7 @@ export function GlobalSearchPanel({ onClose }: GlobalSearchPanelProps) {
               }
             />
             {shouldShowRecentHint && (
-              <GlobalSearchRecentHint
-                label={t('globalSearch.recent_hint')}
-                offset={4 + 28 + selectableItems.length * 52 + 8}
-              />
+              <GlobalSearchRecentHint label={recentHint} offset={4 + 28 + selectableItems.length * 52 + 8} />
             )}
           </div>
         )}
