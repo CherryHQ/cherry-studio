@@ -213,7 +213,7 @@ export function GitHubPrAgentDrawer({
     if (!api) return
     setErrorMsg(null)
     try {
-      const picked = await api.ui.pickDirectory()
+      const picked = await api.files.pickDirectory()
       if (!picked) return
       const registered = await api.workspace.register(picked)
       setWorkspaceByRepo((prev) => ({ ...prev, [repoKey]: registered.id }))
@@ -292,7 +292,7 @@ export function GitHubPrAgentDrawer({
     if (!api || !activeSession || cleaningUp) return
     setCleaningUp(true)
     try {
-      const deleted = await api.ui.confirmSessionDeletion(activeSession.id)
+      const deleted = await api.agent.sessions.requestDeletion(activeSession.id)
       if (!deleted) return
       const remaining = liveSessions.filter((s) => s.id !== activeSession.id)
       setLiveSessions(remaining)
@@ -435,7 +435,7 @@ export function GitHubPrAgentDrawer({
               variant="ghost"
               size="icon-sm"
               aria-label={t('pr.agent.open_in_host')}
-              onClick={() => api.ui.openSession(activeSession.id)}
+              onClick={() => api.agent.sessions.open(activeSession.id)}
               className="text-muted-foreground">
               <ExternalLink className="size-3.5" />
             </Button>

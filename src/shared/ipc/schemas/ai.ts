@@ -56,11 +56,11 @@ import {
 import {
   AgentSessionWorkspaceSourceSchema,
   AgentWorkspaceEntitySchema,
-  AgentWorkspaceNameSchema
+  RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
-import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
+import { CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import {
   ImageGenerationModeSchema,
@@ -70,7 +70,7 @@ import {
 } from '@shared/data/types/model'
 import { TopicSchema } from '@shared/data/types/topic'
 import { ReasoningEffortOptionSchema } from '@shared/types/aiSdk'
-import { AbsoluteFilePathSchema, FileTypeSchema, FileVersionSchema } from '@shared/types/file'
+import { AbsoluteFilePathSchema, FileTypeSchema } from '@shared/types/file'
 import {
   LOCAL_AGENT_WEB_UI_IDS,
   type ManagedToolStatusState,
@@ -102,15 +102,6 @@ import { ImageBytesSchema } from './entityImage'
  * `output`, and these are built by trusted main, so a field mirror buys nothing
  * (see ipc-migration-guide.md).
  */
-
-export const HeartbeatDocumentSchema = z.strictObject({
-  content: z.string(),
-  version: FileVersionSchema,
-  contentHash: ContentHashSchema
-})
-export type HeartbeatDocument = z.infer<typeof HeartbeatDocumentSchema>
-export const HeartbeatRunResultSchema = z.enum(['started', 'empty', 'disabled', 'busy', 'paused'])
-export type HeartbeatRunResult = z.infer<typeof HeartbeatRunResultSchema>
 
 const localAgentRequestConfigSchema = LocalAgentConfigurationSchema.extend({ agentId: z.string().min(1).optional() })
 
@@ -896,10 +887,7 @@ export const aiRequestSchemas = {
     output: z.custom<ReusableAgentSessionPlaceholdersResponse>()
   }),
   'ai.agent.workspace.register': defineRoute({
-    input: z.strictObject({
-      path: z.string().trim().pipe(AbsoluteFilePathSchema),
-      name: AgentWorkspaceNameSchema.optional()
-    }),
+    input: RegisterAgentWorkspaceSchema,
     output: AgentWorkspaceEntitySchema
   }),
   'ai.agent.workspace.delete': defineRoute({
@@ -966,18 +954,6 @@ export const aiRequestSchemas = {
   // ── Agent scheduled-task commands (AgentJobsService is the sole command owner) ──
   // Mixed-effect mutations (schedule row + channel subscriptions + timer) belong on
   // IpcApi, not DataApi — the Job DataApi is GET-only (api-design-guidelines.md).
-  'ai.agent.heartbeat.read': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1) }),
-    output: HeartbeatDocumentSchema
-  }),
-  'ai.agent.heartbeat.write': defineRoute({
-    input: HeartbeatDocumentSchema.extend({ agentId: z.string().min(1) }),
-    output: HeartbeatDocumentSchema
-  }),
-  'ai.agent.heartbeat.run': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1) }),
-    output: HeartbeatRunResultSchema
-  }),
   'ai.agent.task.create': defineRoute({
     input: agentTaskFormSchema.extend({ agentId: z.string().min(1) }),
     // Commands return the authoritative committed read model so the caller

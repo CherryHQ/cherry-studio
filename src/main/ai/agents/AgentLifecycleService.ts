@@ -35,7 +35,6 @@ import {
   ARCHIVE_SYSTEM_WORKSPACE_JOB_KEY_PREFIX
 } from './agentArchiveWorkspaceJobHandler'
 import { enqueueScopedAutoGc, reclaimPurgedRuntimeSessions, sweepAgentOrphans } from './agentOrphanSweep'
-import { reclaimHeartbeatWorkspacesTx } from './heartbeatSchedule'
 import { workspaceEnvironmentService } from './WorkspaceEnvironmentService'
 
 const logger = loggerService.withContext('AgentLifecycleService')
@@ -204,9 +203,15 @@ export class AgentLifecycleService extends BaseService {
     )
   }
 
+  /**
+   * Delete a task: its run sessions permanently, its other sessions to the Recycle Bin, then the
+   * schedule, whose audit records cascade. Report conversations have no task and stay.
+   */
   deleteTaskWithSessions(taskId: string) {
-    return this.runOperation('delete-task:' + taskId, () =>
-      this.withStableSessions(
+    return this.runOperation('delete-task:' + taskId, async () => {
+      const runSessionIds = agentSessionService.listTaskSessionIds(taskId, 'background')
+      if (runSessionIds.length > 0) await this.deleteSessionsInternal(runSessionIds, true, 'active', true, true)
+      return this.withStableSessions(
         () => agentSessionService.listTaskSessionIds(taskId),
         async () => {
           await Promise.all(
@@ -238,7 +243,7 @@ export class AgentLifecycleService extends BaseService {
         },
         true
       )
-    )
+    })
   }
 
   archiveSessions(ids: string[]) {
@@ -323,6 +328,13 @@ export class AgentLifecycleService extends BaseService {
             application.get('TerminalService').changeWorkspace(id, () => agentSessionService.setWorkspace(id, source))
           )
       })
+    )
+  }
+
+  /** Delete task run sessions. Nobody is asked about their environments, so unreferenced ones are released. */
+  deleteRunSessionsPermanently(ids: string[]) {
+    return this.runOperation('delete-run-sessions:' + ids.join(','), () =>
+      this.deleteSessionsInternal([...new Set(ids)], true, 'active', false, true)
     )
   }
 
@@ -513,9 +525,7 @@ export class AgentLifecycleService extends BaseService {
   }
 
   private reconcileSchedulesTx(tx: DbOrTx): string[] {
-    const { scheduleIds, deletedSchedules } = agentTaskService.reconcileOwnerStatesTx(tx, Date.now())
-    reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
-    return scheduleIds
+    return agentTaskService.reconcileOwnerStatesTx(tx, Date.now()).scheduleIds
   }
 
   private async withOperationLocks<T>(ids: string[], operation: () => T | Promise<T>): Promise<T> {
@@ -604,7 +614,9 @@ export class AgentLifecycleService extends BaseService {
   private async deleteSessionsInternal(
     ids: string[],
     permanent: boolean,
-    targetState: 'active' | 'trashed' = 'trashed'
+    targetState: 'active' | 'trashed' = 'trashed',
+    abortRunning = false,
+    releaseEnvironments = targetState === 'trashed'
   ): Promise<{ deletedIds: string[] }> {
     const deleteSessions = async () => {
       await application.get('AgentDelegationService').cancelOwnedBy(ids)
@@ -613,7 +625,7 @@ export class AgentLifecycleService extends BaseService {
         ? agentSessionMessageService.listRuntimeResumeTokensBySession(ids)
         : new Map<string, Set<string>>()
       const envBySession =
-        permanent && targetState === 'trashed'
+        permanent && releaseEnvironments
           ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(ids)
           : new Map<string, string>()
       const archiveHold =
@@ -633,7 +645,7 @@ export class AgentLifecycleService extends BaseService {
         if (permanent) {
           await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(result.deletedIds, tokensBySession))
           // Direct permanent deletion asks the user about the workspace environment instead.
-          if (targetState === 'trashed' && result.deletedIds.length > 0) {
+          if (releaseEnvironments && result.deletedIds.length > 0) {
             const deletedEnvIds = collectEnvironmentIds(envBySession, result.deletedIds)
             if (deletedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(deletedEnvIds)
           }
@@ -648,6 +660,12 @@ export class AgentLifecycleService extends BaseService {
         const eligibleIds = ids.filter((id) => agentSessionService.isExpiredTrash(id, Number.MAX_SAFE_INTEGER))
         await this.drainSessions(eligibleIds)
         ids = eligibleIds
+        return deleteSessions()
+      })
+
+    if (abortRunning)
+      return this.withOperationLocks(ids, async () => {
+        await this.drainSessions(ids)
         return deleteSessions()
       })
 
@@ -698,10 +716,9 @@ export class AgentLifecycleService extends BaseService {
             targetState,
             onArchivedSystemWorkspacesTx: this.enqueueWorkspaceArchivesTx
           })
-          const { scheduleIds, deletedSchedules } = result.deleted
+          const { scheduleIds } = result.deleted
             ? agentTaskService.setOwnerStateTx(tx, agentId, permanent ? 'missing' : 'trashed', Date.now())
-            : { scheduleIds: [], deletedSchedules: [] }
-          reclaimHeartbeatWorkspacesTx(tx, deletedSchedules)
+            : { scheduleIds: [] }
           return { result, scheduleIds }
         })
         agentService.notifyDeleted(agentId, result)
@@ -898,7 +915,7 @@ export class AgentLifecycleService extends BaseService {
 
   private async deleteAgentSessionsInternal(agentId: string): Promise<{ deletedIds: string[] }> {
     // Scope both sameIds and assertSessionsSettled to conversations so a running
-    // heartbeat outside this archive cannot trigger a retry or block admission.
+    // task run outside this archive cannot trigger a retry or block admission.
     return this.withStableSessions(
       () => agentSessionService.listActiveIdsByAgent(agentId, { sessionTypes: ['conversation'] }),
       async () => {

@@ -24,7 +24,9 @@ The page mounts `AgentChatSlot` to consume host UI. The host mounts `agentRightP
 
 ### Separate client contracts from React bindings
 
-Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. Only renderer plugins receive `api.ui`. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
+Trusted server and renderer plugins receive `ctx.api` in `setup`. Both expose `api.agent` and `api.workspace`. The renderer adds window commands to the owning domains. The host uses `createPluginApi` from `@cherrystudio/plugin-sdk/api` to bind methods for each activation. Disposal revokes captured methods and cancels pending environment provisioning. Accepted turns remain owned by the session. Session, workspace and turn operations need no mounted React tree. Navigation and deletion confirmation require a window. Isolated processes receive no direct client.
+
+Both runtimes share input validation, result mapping, turn submission semantics and provisioning cancellation. The main process calls services directly. The renderer uses DataApi and IPC and refreshes window caches. The legacy `AgentClient` adapts the domain contracts.
 
 Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
 
@@ -34,9 +36,9 @@ The target groups clients by owner under `packages/plugin-sdk/src/api/`. These p
 
 | Target directory | Operations and boundaries |
 |---|---|
-| `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references |
+| `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references. Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
 | `api/workspace` | `workspace.list`, `workspace.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
-| `api/ui` | `pickDirectory`, `openSession` and `confirmSessionDeletion`. The host handles interaction, confirmation and cleanup. Plugins never delete directories themselves |
+| `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
 | `ui/agent` | React bindings, conversation components and workbench extension points. A host adapter supplies the client |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
 

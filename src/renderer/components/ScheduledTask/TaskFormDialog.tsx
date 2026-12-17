@@ -16,6 +16,7 @@ import {
   Alert,
   Button,
   Combobox,
+  ControlRow,
   DateTimePicker,
   Dialog,
   DialogContent,
@@ -33,6 +34,8 @@ import {
   InputGroupInput,
   InputGroupText,
   ItemDescription,
+  RadioGroup,
+  RadioGroupItem,
   RowFlex,
   ScrollArea,
   Select,
@@ -40,8 +43,7 @@ import {
   SelectGroup,
   SelectItem,
   SelectTrigger,
-  SelectValue,
-  Switch
+  SelectValue
 } from '@cherrystudio/ui'
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import PromptEditorField from '@renderer/components/PromptEditorField'
@@ -52,6 +54,7 @@ import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
@@ -95,7 +98,8 @@ const TASK_PROMPT_POLISH_SYSTEM_PROMPT = [
   'Return only the polished task prompt with no explanation, wrapper, or code fence.'
 ].join('\n')
 
-export type AgentInfo = { id: string; name: string }
+/** `type` lets the form state the empty-context fallback of runtimes that cannot fork. */
+export type AgentInfo = { id: string; name: string; type?: AgentType }
 export type ChannelInfo = {
   id: string
   agentId?: string | null
@@ -401,29 +405,52 @@ const TaskChannelSelector: FC<{
   )
 }
 
-const TaskSessionReuseField: FC<{
+const TaskRunModeField: FC<{
   value: boolean
   onChange: (value: boolean) => void
   disabled?: boolean
-}> = ({ value, onChange, disabled }) => {
+  agentType?: AgentType
+}> = ({ value, onChange, disabled, agentType }) => {
   const { t } = useTranslation()
+  const labelId = useId()
+  const options = [
+    {
+      value: 'existing',
+      label: t('agent.tasks.runMode.existing.label'),
+      description: t('agent.tasks.runMode.existing.description')
+    },
+    { value: 'new', label: t('agent.tasks.runMode.new.label'), description: t('agent.tasks.runMode.new.description') }
+  ] as const
 
   return (
     <Field>
-      <RowFlex className="items-center justify-between gap-3">
-        <div className="min-w-0">
-          <FieldLabel htmlFor="task-form-reuse-session">{t('agent.tasks.reuseSession.label')}</FieldLabel>
-          <ItemDescription>{t('agent.tasks.reuseSession.description')}</ItemDescription>
-        </div>
-        <Switch
-          id="task-form-reuse-session"
-          className="shrink-0"
-          checked={value}
-          disabled={disabled}
-          onCheckedChange={onChange}
-        />
-      </RowFlex>
-      {value && <Alert type="warning" showIcon description={t('agent.tasks.reuseSession.warning')} />}
+      <FieldLabel id={labelId}>{t('agent.tasks.runMode.label')}</FieldLabel>
+      <RadioGroup
+        aria-labelledby={labelId}
+        value={value ? 'existing' : 'new'}
+        disabled={disabled}
+        onValueChange={(next) => onChange(next === 'existing')}
+        className="grid-cols-2 gap-2">
+        {options.map((option) => (
+          <ControlRow
+            key={option.value}
+            control={<RadioGroupItem value={option.value} size="sm" />}
+            className={cn(
+              'gap-2.5 rounded-lg border border-border px-3 py-2.5',
+              'has-[[data-state=checked]]:border-foreground',
+              disabled && 'opacity-60'
+            )}>
+            <span className="min-w-0">
+              <span className="block font-medium">{option.label}</span>
+              <span className="block text-muted-foreground text-xs">{option.description}</span>
+            </span>
+          </ControlRow>
+        ))}
+      </RadioGroup>
+      {value && agentType === 'local' && (
+        <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
+      )}
+      <ItemDescription>{t('agent.tasks.runMode.hint')}</ItemDescription>
     </Field>
   )
 }
@@ -706,7 +733,12 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
               onChange={setSchedule}
             />
 
-            <TaskSessionReuseField value={reuseSession} disabled={saving} onChange={setReuseSession} />
+            <TaskRunModeField
+              value={reuseSession}
+              disabled={saving}
+              agentType={selectedAgent?.type}
+              onChange={setReuseSession}
+            />
 
             <TaskChannelSelector
               channels={availableChannels}

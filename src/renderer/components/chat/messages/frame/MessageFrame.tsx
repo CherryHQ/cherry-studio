@@ -12,6 +12,7 @@ import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpe
 import { classNames, cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
@@ -20,6 +21,7 @@ import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
 import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
+import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
@@ -32,6 +34,7 @@ import {
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
+import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -238,6 +241,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       <MessageContent message={message} />
     </MessageErrorBoundary>
   )
+  const scheduledRun = getScheduledRunReport(message)
   if (message.presentation === 'marker' || message.presentation === 'interrupted')
     return (
       <div data-message-id={message.id} className="message-timeline-marker w-full" style={messageContentStyle}>
@@ -245,6 +249,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           <MessageTimelineMarker>{t('message.chat.completion.interrupted')}</MessageTimelineMarker>
         ) : messageParts[0]?.type === 'data-compaction-anchor' ? (
           <CompactionAnchorBlock partId={message.partIds?.[0]} data={messageParts[0].data} />
+        ) : scheduledRun ? (
+          <ScheduledRunReportCard
+            message={message}
+            delivery={message.delivery}
+            scheduledRun={scheduledRun}
+            reportText={getScheduledRunReportPart(messageParts)?.data.report}
+            footer={<UserMessageNotice message={message} />}
+          />
         ) : null}
       </div>
     )

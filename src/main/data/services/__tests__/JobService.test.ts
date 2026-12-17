@@ -549,10 +549,9 @@ describe('JobService.pruneTerminalKeepLatestPerSchedule', () => {
   const gcTrigger: Trigger = { kind: 'interval', ms: 60_000 }
 
   it('keeps the latest N per schedule — a chatty schedule does not evict sibling run history', () => {
-    // The budget is per schedule: a default-on producer ticking every 30
-    // minutes (the agent heartbeat) must not push a quiet sibling schedule's
-    // terminal rows out — the failure circuit breaker and the run log read
-    // that per-schedule history.
+    // The budget is per schedule: a producer ticking every few minutes must
+    // not push a quiet sibling schedule's terminal rows out — the failure
+    // circuit breaker and the run log read that per-schedule history.
     const chatty = jobScheduleService.create({
       type: 'agent.task',
       name: 'chatty',

@@ -49,7 +49,12 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { resolveAgentSessionRunHistory, type RunEditPlan } from '@data/services/agentSessionRunHistory'
-import { agentSessionReadModelEffects, agentSessionService } from '@data/services/AgentSessionService'
+import {
+  agentSessionReadModelEffects,
+  agentSessionService,
+  type CreateAgentSessionInput
+} from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { timestampToISO } from '@data/services/utils/rowMappers'
 import { loggerService } from '@logger'
@@ -79,7 +84,10 @@ import {
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
   type AgentSessionDeliveryReplyPolicy,
-  type AgentSessionDeliveryStatus
+  type AgentSessionDeliveryStatus,
+  type AgentSessionScheduledRun,
+  type DeliveryMessagePart,
+  type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
@@ -105,7 +113,6 @@ import {
   AGENT_SESSION_MESSAGES_MAX_LIMIT
 } from '@shared/data/api/schemas/agentSessionMessages'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
-import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
 import type { SessionMessageContentSearchItem } from '@shared/data/api/schemas/search'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 import type { MessageProvenance } from '@shared/data/types/conversationImport'
@@ -117,7 +124,12 @@ import {
   coerceSearchRole,
   type MessageRuntimeStatsInput
 } from '@shared/data/types/message'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import {
+  createScheduledRunReportPart,
+  readCherryMeta,
+  SCHEDULED_RUN_REPORT_PART_TYPE,
+  ScheduledRunReportPartDataSchema
+} from '@shared/data/types/uiParts'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -2025,6 +2037,7 @@ export class AgentSessionMessageService {
       fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
         const createdAtCondition = createdAtFromMs !== undefined ? sql`sm.created_at >= ${createdAtFromMs}` : sql`1 = 1`
 
+        // Reports show only as markers, so search leaves them and their forked copies out.
         return db.all<SessionMessageSearchRow>(sql`
           SELECT
             sm.id AS "rowId",
@@ -3747,64 +3760,173 @@ export class AgentSessionMessageService {
     return saved.map((result) => result.entity)
   }
 
+  private normalizeDeliveryParts(input: DeliveryPayload): DeliveryMessagePart[] {
+    if ('parts' in input && input.parts !== undefined) {
+      if (!Array.isArray(input.parts) || input.parts.length === 0) {
+        throw DataApiErrorFactory.validation({ parts: ['must not be empty'] })
+      }
+      return input.parts.map((part) => {
+        if (!part || typeof part !== 'object') {
+          throw DataApiErrorFactory.validation({ parts: ['invalid delivery part'] })
+        }
+        if (part.type === 'text') {
+          const text = typeof part.text === 'string' ? part.text.trim() : ''
+          if (!text) throw DataApiErrorFactory.validation({ parts: ['text part must not be empty'] })
+          return { ...part, text }
+        }
+        if (part.type === 'file') {
+          if (
+            typeof part.url !== 'string' ||
+            part.url.trim().length === 0 ||
+            typeof part.mediaType !== 'string' ||
+            part.mediaType.trim().length === 0
+          ) {
+            throw DataApiErrorFactory.validation({ parts: ['file part requires url and mediaType'] })
+          }
+          return part
+        }
+        if (part.type === SCHEDULED_RUN_REPORT_PART_TYPE) {
+          const parsed = ScheduledRunReportPartDataSchema.safeParse(part.data)
+          const report = parsed.success ? parsed.data.report.trim() : ''
+          if (!parsed.success || !report) {
+            throw DataApiErrorFactory.validation({ parts: ['invalid scheduled run report part'] })
+          }
+          return createScheduledRunReportPart({ ...parsed.data, report })
+        }
+        throw DataApiErrorFactory.validation({
+          parts: [`unsupported delivery part type: ${String((part as { type?: unknown }).type)}`]
+        })
+      })
+    }
+
+    const content = typeof input.content === 'string' ? input.content.trim() : ''
+    if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
+    return [{ type: 'text', text: content }]
+  }
+
   /**
    * Persist one cross-session user message and its trusted sender/receiver envelope atomically.
    * The caller supplies only its runtime-bound identity; both addresses are re-read in this
    * transaction so a stale or forged tool context cannot impersonate another Session.
    */
-  acceptSessionDelivery(input: {
-    senderAgentId: string
-    senderSessionId: string
-    senderMessageId?: string
-    receiverSessionId: string
-    content: string
-    replyPolicy?: AgentSessionDeliveryReplyPolicy
-    wakeupKind?: 'mcp-task' | 'mcp-events'
-    autoApproveHeadlessTools?: boolean
-    readonlyEventTurn?: boolean
-    permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
-    beforePersist?: (tx: DbOrTx) => void
-    onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
-  }): AgentSessionMessageEntity {
-    const content = input.content.trim()
-    if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
+  acceptSessionDelivery(
+    input: {
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId?: string
+      receiverSessionId: string
+      replyPolicy?: AgentSessionDeliveryReplyPolicy
+      wakeupKind?: 'mcp-task' | 'mcp-events'
+      autoApproveHeadlessTools?: boolean
+      readonlyEventTurn?: boolean
+      permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      beforePersist?: (tx: DbOrTx) => void
+      onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
+      scheduledRun?: AgentSessionScheduledRun
+    } & DeliveryPayload
+  ): AgentSessionMessageEntity {
+    const parts = this.normalizeDeliveryParts(input)
 
-    const saved = application.get('DbService').withWriteTx((tx) => {
+    const { msg, created } = application.get('DbService').withWriteTx((tx) => {
+      if (input.scheduledRun) {
+        const existing = agentTaskRunService.getReportDeliveryTx(tx, input.scheduledRun.runId)
+        if (existing?.reportSessionId && existing.reportMessageId) {
+          const existingRow = this.findExistingMessageRow(tx, existing.reportSessionId, existing.reportMessageId)
+          if (existingRow) {
+            return { msg: this.rowToEntity(existingRow), created: false }
+          }
+        }
+      }
       input.beforePersist?.(tx)
-      const msg = this.acceptSessionDeliveryTx(tx, { ...input, content })
+      if (input.scheduledRun) {
+        this.assertScheduledReportReceiverTx(
+          tx,
+          input.receiverSessionId,
+          input.senderAgentId,
+          input.scheduledRun.taskId
+        )
+      }
+      const msg = this.acceptSessionDeliveryTx(tx, { ...input, parts })
       input.onPersist?.(tx, msg)
-      return msg
+      return { msg, created: true }
     })
 
-    this.publishDeliveryMutation(
-      [{ sessionId: saved.sessionId, messageId: saved.id, kind: 'membership' }],
-      [saved.sessionId]
-    )
-    return saved
+    if (created) {
+      this.publishDeliveryMutation(
+        [{ sessionId: msg.sessionId, messageId: msg.id, kind: 'membership' }],
+        [msg.sessionId]
+      )
+      if (input.scheduledRun) {
+        agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
+      }
+    }
+    return msg
+  }
+
+  /**
+   * A run captured its conversation before it started; the conversation may since have moved to
+   * another Agent or task, so its report may go there only while the binding still holds.
+   */
+  private assertScheduledReportReceiverTx(tx: DbOrTx, sessionId: string, agentId: string, taskId: string): void {
+    const [receiver] = tx
+      .select({
+        agentId: sessionTable.agentId,
+        taskId: sessionTable.taskId,
+        isTaskReuseTarget: sessionTable.isTaskReuseTarget
+      })
+      .from(sessionTable)
+      .where(and(eq(sessionTable.id, sessionId), isNull(sessionTable.deletedAt)))
+      .limit(1)
+      .all()
+    if (receiver && (receiver.agentId !== agentId || receiver.taskId !== taskId || !receiver.isTaskReuseTarget)) {
+      throw new AgentSessionDeliveryRoutingError(
+        AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_UNAVAILABLE,
+        `Target Session is no longer bound to task ${taskId}: ${sessionId}`
+      )
+    }
   }
 
   /** Atomically create a Session and persist its first durable delivery. */
-  createSessionWithDelivery(input: {
-    delegation?: true
-    senderAgentId: string
-    senderSessionId: string
-    senderMessageId?: string
-    targetAgentId?: string
-    sessionName: string
-    workspace: AgentSessionWorkspaceSource
-    environmentId?: string | null
-    content: string
-  }): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
-    const content = input.content.trim()
-    if (!content) throw DataApiErrorFactory.validation({ content: ['must not be empty'] })
+  createSessionWithDelivery(
+    input: {
+      delegation?: true
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId?: string
+      targetAgentId?: string
+      sessionName: string
+      workspace: CreateAgentSessionInput['workspace']
+      environmentId?: string | null
+      replyPolicy?: AgentSessionDeliveryReplyPolicy
+      scheduledRun?: AgentSessionScheduledRun
+    } & DeliveryPayload
+  ): { session: AgentSessionEntity; message: AgentSessionMessageEntity } {
+    const parts = this.normalizeDeliveryParts(input)
 
-    const sessionId = uuidv4()
-    const message = withSqliteErrors(
+    const requestedSessionId = uuidv4()
+    const persisted = withSqliteErrors(
       () =>
         application.get('DbService').withWriteTx((tx) => {
+          if (input.scheduledRun) {
+            const existing = agentTaskRunService.getReportDeliveryTx(tx, input.scheduledRun.runId)
+            if (existing?.reportSessionId && existing.reportMessageId) {
+              const [existingSession] = tx
+                .select({ id: sessionTable.id })
+                .from(sessionTable)
+                .where(and(eq(sessionTable.id, existing.reportSessionId), isNull(sessionTable.deletedAt)))
+                .limit(1)
+                .all()
+              const existingRow = existingSession
+                ? this.findExistingMessageRow(tx, existing.reportSessionId, existing.reportMessageId)
+                : undefined
+              if (existingRow) {
+                return { sessionId: existing.reportSessionId, message: this.rowToEntity(existingRow), created: false }
+              }
+            }
+          }
           agentSessionService.createTx(
             tx,
-            sessionId,
+            requestedSessionId,
             {
               agentId: input.targetAgentId ?? input.senderAgentId,
               name: input.sessionName,
@@ -3816,31 +3938,38 @@ export class AgentSessionMessageService {
             null,
             input.environmentId ?? null
           )
-          return this.acceptSessionDeliveryTx(tx, {
+          const message = this.acceptSessionDeliveryTx(tx, {
             senderAgentId: input.senderAgentId,
             senderSessionId: input.senderSessionId,
             senderMessageId: input.senderMessageId,
-            receiverSessionId: sessionId,
-            content,
-            replyPolicy: 'completion',
-            ...(input.delegation ? { delegation: true as const } : {})
+            receiverSessionId: requestedSessionId,
+            parts,
+            replyPolicy: input.replyPolicy ?? 'completion',
+            ...(input.delegation ? { delegation: true as const } : {}),
+            ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {})
           })
+          return { sessionId: requestedSessionId, message, created: true }
         }),
       {
-        ...defaultHandlersFor('Session', sessionId),
+        ...defaultHandlersFor('Session', requestedSessionId),
         foreignKey: () => DataApiErrorFactory.notFound('Agent or Workspace')
       }
     )
 
-    const session = agentSessionService.getById(sessionId)
-    notifyDataApiDataChange([
-      { endpoint: '/agent-sessions', kind: 'membership', entityIds: [sessionId] },
-      ...(input.workspace.type === 'system'
-        ? [{ endpoint: '/agent-workspaces' as const, kind: 'membership' as const, entityIds: [session.workspaceId] }]
-        : []),
-      { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [message.id] }
-    ])
-    return { session, message }
+    const session = agentSessionService.getById(persisted.sessionId)
+    if (persisted.created) {
+      notifyDataApiDataChange([
+        { endpoint: '/agent-sessions', kind: 'membership', entityIds: [persisted.sessionId] },
+        ...(input.workspace.type === 'system'
+          ? [{ endpoint: '/agent-workspaces' as const, kind: 'membership' as const, entityIds: [session.workspaceId] }]
+          : []),
+        { endpoint: '/agent-sessions/:sessionId/messages', kind: 'membership', entityIds: [persisted.message.id] }
+      ])
+      if (input.scheduledRun) {
+        agentTaskRunService.notifyRunChange(input.scheduledRun.taskId, input.scheduledRun.runId, 'projection')
+      }
+    }
+    return { session, message: persisted.message }
   }
 
   private acceptSessionDeliveryTx(
@@ -3851,12 +3980,13 @@ export class AgentSessionMessageService {
       senderSessionId: string
       senderMessageId?: string
       receiverSessionId: string
-      content: string
+      parts: DeliveryMessagePart[]
       replyPolicy?: AgentSessionDeliveryReplyPolicy
       wakeupKind?: 'mcp-task' | 'mcp-events'
       autoApproveHeadlessTools?: boolean
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      scheduledRun?: AgentSessionScheduledRun
     }
   ): AgentSessionMessageEntity {
     const [sender] = tx
@@ -3913,6 +4043,7 @@ export class AgentSessionMessageService {
     const delivery: AgentSessionDeliveryEnvelope = {
       version: 1,
       ...(input.delegation ? { delegation: true } : {}),
+      ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
       sender: senderIdentity,
       receiver: {
         agentId: receiverSession.agentId,
@@ -3944,20 +4075,45 @@ export class AgentSessionMessageService {
       getAgentSessionHead(tx, input.senderSessionId) ??
       ensureAgentSessionRootTx(tx, input.senderSessionId)
     validateAgentSessionParent(tx, input.senderSessionId, replyAnchor)
-    return this.saveMessageTx(tx, {
+    const saved = this.saveMessageTx(tx, {
       sessionId: input.receiverSessionId,
       deliveryReplyAnchor: replyAnchor,
       message: {
         id,
         role: 'user',
         status: 'success',
-        data: { parts: [{ type: 'text', text: input.content }] },
+        data: { parts: input.parts },
         delivery,
         deliveryStatus: 'accepted',
         deliveryInReplyTo: null,
         deliverySenderSessionId: senderIdentity.sessionId
       }
     }).entity
+    if (input.scheduledRun) {
+      agentTaskRunService.recordReportAcceptedTx(tx, input.scheduledRun.runId, {
+        sessionId: saved.sessionId,
+        messageId: saved.id
+      })
+    }
+    return saved
+  }
+
+  /**
+   * A delivery that carries a task run's report settles the run's report state with it. A relay the
+   * user stopped or the app interrupted counts as relayed, because the report reached the conversation.
+   */
+  private settleScheduledRunReportTx(
+    tx: DbOrTx,
+    delivery: AgentSessionDeliveryEnvelope,
+    outcome: AgentSessionDeliveryOutcome
+  ): AgentSessionScheduledRun | null {
+    if (!delivery.scheduledRun) return null
+    agentTaskRunService.recordReportOutcomeTx(
+      tx,
+      delivery.scheduledRun.runId,
+      outcome === 'failed' ? 'relay-failed' : 'relayed'
+    )
+    return delivery.scheduledRun
   }
 
   listRecoverableSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
@@ -4011,6 +4167,13 @@ export class AgentSessionMessageService {
       })),
       messages.map((message) => message.sessionId)
     )
+    const seenRunIds = new Set<string>()
+    for (const message of messages) {
+      const scheduledRun = message.delivery?.scheduledRun
+      if (!scheduledRun || seenRunIds.has(scheduledRun.runId)) continue
+      seenRunIds.add(scheduledRun.runId)
+      agentTaskRunService.notifyRunChange(scheduledRun.taskId, scheduledRun.runId, 'projection')
+    }
   }
 
   /** Publish a delivery claim's existing request projection and new assistant placeholder. */
@@ -4150,10 +4313,10 @@ export class AgentSessionMessageService {
   }): AgentSessionMessageEntity | null {
     const finalized = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, input.requestSessionId, input.requestMessageId)
-      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null }
+      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
 
       if (request.deliveryStatus !== 'delivering' || request.deliveryTurnRef !== input.assistantMessageId) {
-        return { requestId: null, result: null }
+        return { requestId: null, result: null, scheduledRun: null }
       }
 
       let error = request.delivery.delegation ? request.delivery.error : null
@@ -4174,16 +4337,18 @@ export class AgentSessionMessageService {
           })
           .where(eq(sessionMessagesTable.id, request.id))
           .run()
+        const scheduledRun = this.settleScheduledRunReportTx(tx, request.delivery, outcome)
         return {
           requestId: request.id,
           result:
-            existingResult.deliveryStatus === 'accepted' ? this.rowToEntity(this.withParts(tx, existingResult)) : null
+            existingResult.deliveryStatus === 'accepted' ? this.rowToEntity(this.withParts(tx, existingResult)) : null,
+          scheduledRun
         }
       }
 
       const assistant = this.findExistingMessageRow(tx, input.requestSessionId, input.assistantMessageId)
       if (!assistant || assistant.role !== 'assistant' || assistant.status === 'pending') {
-        return { requestId: null, result: null }
+        return { requestId: null, result: null, scheduledRun: null }
       }
 
       if (!error && outcome === 'failed') {
@@ -4214,7 +4379,7 @@ export class AgentSessionMessageService {
             })
             .where(eq(sessionMessagesTable.id, request.id))
             .run()
-          return { requestId: request.id, result: null }
+          return { requestId: request.id, result: null, scheduledRun: null }
         }
         const resultEnvelope: AgentSessionDeliveryEnvelope = {
           version: 1,
@@ -4254,7 +4419,8 @@ export class AgentSessionMessageService {
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
-      return { requestId: request.id, result }
+      const scheduledRun = this.settleScheduledRunReportTx(tx, request.delivery, outcome)
+      return { requestId: request.id, result, scheduledRun }
     })
 
     this.publishDeliveryMutation(
@@ -4268,6 +4434,9 @@ export class AgentSessionMessageService {
       ],
       finalized.result ? [finalized.result.sessionId] : []
     )
+    if (finalized.scheduledRun) {
+      agentTaskRunService.notifyRunChange(finalized.scheduledRun.taskId, finalized.scheduledRun.runId, 'projection')
+    }
     return finalized.result
   }
 
@@ -4277,7 +4446,7 @@ export class AgentSessionMessageService {
   ): AgentSessionMessageEntity | null {
     const failed = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, message.sessionId, message.id)
-      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null }
+      if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
       const now = new Date().toISOString()
       let result: AgentSessionMessageEntity | null = null
       if (request.delivery.replyPolicy === 'completion') {
@@ -4335,7 +4504,8 @@ export class AgentSessionMessageService {
         })
         .where(eq(sessionMessagesTable.id, request.id))
         .run()
-      return { requestId: request.id, result }
+      const scheduledRun = this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
+      return { requestId: request.id, result, scheduledRun }
     })
     this.publishDeliveryMutation(
       [
@@ -4348,6 +4518,9 @@ export class AgentSessionMessageService {
       ],
       failed.result ? [failed.result.sessionId] : []
     )
+    if (failed.scheduledRun) {
+      agentTaskRunService.notifyRunChange(failed.scheduledRun.taskId, failed.scheduledRun.runId, 'projection')
+    }
     return failed.result
   }
 
@@ -4371,6 +4544,8 @@ export class AgentSessionMessageService {
     const error = { code: 'TARGET_SESSION_DELETED', message: 'Target Session was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
+      // The report's conversation is going away, so its relay can never finish.
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       tx.update(sessionMessagesTable)
         .set({
           deliveryStatus: 'failed',
@@ -4453,6 +4628,8 @@ export class AgentSessionMessageService {
     const error = { code: AGENT_SESSION_DELIVERY_ERROR_CODES.TARGET_AGENT_DELETED, message: 'Target Agent was deleted' }
     for (const request of requests) {
       if (!request.delivery) continue
+      // Without its Agent the report's relay can never finish.
+      this.settleScheduledRunReportTx(tx, request.delivery, 'failed')
       const failedRequest = tx
         .update(sessionMessagesTable)
         .set({
