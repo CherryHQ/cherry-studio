@@ -30,6 +30,8 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
   let file: FileEntry | undefined
   const events: Array<WheelMetadata & { name: string }> = []
   const previousFactor = await page.evaluate(() => window.api.preference.get('app.zoom_factor'))
+  const wheelZoomEnabled = () => page.evaluate(() => window.api.preference.get('app.wheel_zoom.enabled'))
+  const previousWheelZoom = await wheelZoomEnabled()
   const zoomToasts = (target: Page) =>
     target.getByRole('status', { includeHidden: true }).filter({ hasText: 'Page Zoom' }).filter({ visible: true })
   const screenshot = async (target: Page, name: string) => {
@@ -148,6 +150,7 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
   }
 
   try {
+    if (!previousWheelZoom) await page.evaluate(() => window.api.preference.set('app.wheel_zoom.enabled', true))
     const resetFactor = await adjust(0, true)
     baselineDpr = await page.evaluate(() => window.devicePixelRatio)
     await screenshot(page, 'ZOOM-01 baseline 100 percent on fixed display')
@@ -184,12 +187,28 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
       feedback: true
     })
     await wheel(zoomRow().getByText('Page Zoom', { exact: true }), 'Appearance persistence increase')
-    await check(page, 'ZOOM-01 Appearance before restart', 1.2, { settings: true })
+    await check(page, 'ZOOM-01 Appearance before disabling wheel zoom', 1.2, { settings: true })
+    const toggle = () => page.locator('#setting-appearance-wheel-zoom').getByRole('switch')
+    await zoomToasts(page).waitFor({ state: 'hidden' })
+    await expect(toggle()).toBeChecked()
+    await toggle().click()
+    await expect.poll(wheelZoomEnabled).toBe(false)
+    await wheel(zoomRow().getByText('Page Zoom', { exact: true }), 'disabled wheel zoom')
+    await page.waitForTimeout(200)
+    const disabled = await check(page, 'ZOOM-01 disabled wheel keeps zoom', 1.2, { settings: true })
+    expect(disabled.feedback).toEqual([])
+    await zoomRow().getByRole('button', { name: 'Zoom In', exact: true }).click()
+    await check(page, 'ZOOM-01 zoom button still works', 1.3, { settings: true })
     page = await app.restart('authenticated')
     await dismissOnboarding(page)
     await openSettingsSection(page, 'Appearance')
     await zoomRow().scrollIntoViewIfNeeded()
-    await check(page, 'ZOOM-01 saved zoom and DPR survive restart', 1.2, { settings: true })
+    await check(page, 'ZOOM-01 saved zoom and DPR survive restart', 1.3, { settings: true })
+    await expect(toggle()).not.toBeChecked()
+    await toggle().click()
+    await expect.poll(wheelZoomEnabled).toBe(true)
+    await wheel(zoomRow().getByText('Page Zoom', { exact: true }), 're-enabled wheel zoom')
+    await check(page, 'ZOOM-01 wheel feedback returns', 1.4, { settings: true, feedback: true })
 
     await adjust(0, true)
     await selectSidebarApp(page, 'Knowledge Base')
@@ -306,6 +325,7 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     await testInfo.attach('ZOOM-01 delivered wheel events', { path, contentType: 'application/json' })
     page = await app.mainWindow()
     try {
+      await page.evaluate((enabled) => window.api.preference.set('app.wheel_zoom.enabled', enabled), previousWheelZoom)
       await adjust(0, true)
       const restored = await adjust(previousFactor - 1)
       expect(restored).toBe(previousFactor)

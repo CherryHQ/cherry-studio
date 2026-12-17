@@ -7409,6 +7409,8 @@
   "settings.voice.status.worker_crashed": "Η τοπική διεργασία ομιλίας σταμάτησε απροσδόκητα. Δοκιμάστε ξανά.",
   "settings.voice.title": "Φωνή",
   "settings.zoom.title": "Κλίμακα",
+  "settings.zoom.wheel.label": "Ζουμ με τσίμπημα ή Ctrl+κύλιση",
+  "settings.zoom.wheel.tip": "Αλλάξτε το μέγεθος του περιβάλλοντος της εφαρμογής με τσίμπημα στην επιφάνεια αφής ή με Ctrl+κύλιση. Η ρύθμιση δεν επηρεάζει την προεπισκόπηση αρχείων ή τα κουμπιά ζουμ.",
   "sidebar.account_menu": "Μενού λογαριασμού",
   "sidebar.empty_hint": "Κάντε δεξί κλικ σε μια εφαρμογή στο {{launchpad}} για να την καρφιτσώσετε εδώ.",
   "sidebar.navigation_mode": "Πλοήγηση",

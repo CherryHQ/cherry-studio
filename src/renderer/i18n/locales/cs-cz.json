@@ -7413,6 +7413,8 @@
   "settings.voice.status.worker_crashed": "Místní proces řeči neočekávaně skončil. Zkuste to znovu.",
   "settings.voice.title": "Hlas",
   "settings.zoom.title": "Zoom stránky",
+  "settings.zoom.wheel.label": "Přiblížení gestem dvou prstů nebo Ctrl+kolečkem",
+  "settings.zoom.wheel.tip": "Velikost rozhraní aplikace můžete měnit stažením či roztažením prstů na touchpadu nebo otáčením kolečka se stisknutou klávesou Ctrl. Nastavení neovlivní náhledy souborů ani tlačítka přiblížení.",
   "sidebar.account_menu": "Nabídka účtu",
   "sidebar.empty_hint": "Klikněte pravým tlačítkem na aplikaci v {{launchpad}} a připněte ji sem.",
   "sidebar.navigation_mode": "Navigace",

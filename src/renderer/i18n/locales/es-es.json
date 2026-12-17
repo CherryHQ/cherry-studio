@@ -7409,6 +7409,8 @@
   "settings.voice.status.worker_crashed": "El proceso de voz local se ha detenido inesperadamente. Inténtalo de nuevo.",
   "settings.voice.title": "Voz",
   "settings.zoom.title": "Escala",
+  "settings.zoom.wheel.label": "Zoom con los dedos o Ctrl+rueda",
+  "settings.zoom.wheel.tip": "Pellizca el panel táctil o usa Ctrl+rueda para cambiar el tamaño de la interfaz. No afecta al zoom de las vistas previas de archivos ni a los botones de zoom.",
   "sidebar.account_menu": "Menú de la cuenta",
   "sidebar.empty_hint": "Haz clic derecho en una aplicación en {{launchpad}} para fijarla aquí.",
   "sidebar.navigation_mode": "Navegación",

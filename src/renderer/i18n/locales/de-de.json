@@ -7409,6 +7409,8 @@
   "settings.voice.status.worker_crashed": "Der lokale Sprachprozess wurde unerwartet beendet. Versuchen Sie es erneut.",
   "settings.voice.title": "Sprache",
   "settings.zoom.title": "Zoom",
+  "settings.zoom.wheel.label": "Zoomen per Zwei-Finger-Geste oder Strg+Mausrad",
+  "settings.zoom.wheel.tip": "Ändern Sie die Größe der App-Oberfläche mit zwei Fingern auf dem Touchpad oder mit Strg+Mausrad. Dateivorschauen und Zoomtasten bleiben davon unberührt.",
   "sidebar.account_menu": "Kontomenü",
   "sidebar.empty_hint": "Klicke in {{launchpad}} mit der rechten Maustaste auf eine App, um sie hier anzuheften.",
   "sidebar.navigation_mode": "Navigation",

@@ -7409,6 +7409,8 @@
   "settings.voice.status.worker_crashed": "로컬 음성 프로세스가 예기치 않게 중지되었습니다. 다시 시도하세요.",
   "settings.voice.title": "음성",
   "settings.zoom.title": "페이지 확대/축소",
+  "settings.zoom.wheel.label": "두 손가락 모으기·벌리기 및 Ctrl+스크롤로 확대/축소",
+  "settings.zoom.wheel.tip": "트랙패드에서 두 손가락을 모으거나 벌리는 동작 또는 Ctrl+스크롤로 앱 화면을 확대하거나 축소합니다. 파일 미리보기의 확대/축소와 확대/축소 버튼에는 영향을 주지 않습니다.",
   "sidebar.account_menu": "계정 메뉴",
   "sidebar.empty_hint": "{{launchpad}}에서 앱을 마우스 오른쪽 버튼으로 클릭하여 여기에 고정하세요.",
   "sidebar.navigation_mode": "탐색",

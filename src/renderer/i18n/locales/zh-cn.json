@@ -7409,6 +7409,8 @@
   "settings.voice.status.worker_crashed": "本地语音进程意外停止，请重试。",
   "settings.voice.title": "语音",
   "settings.zoom.title": "缩放",
+  "settings.zoom.wheel.label": "触控板捏合与 Ctrl+滚轮缩放",
+  "settings.zoom.wheel.tip": "使用触控板捏合手势或 Ctrl+滚轮缩放应用界面。此设置不影响文件预览内的缩放和设置中的缩放按钮。",
   "sidebar.account_menu": "账户菜单",
   "sidebar.empty_hint": "在{{launchpad}}中右键点击应用，即可固定到这里。",
   "sidebar.navigation_mode": "导航",

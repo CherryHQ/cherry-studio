@@ -7413,6 +7413,8 @@
   "settings.voice.status.worker_crashed": "Procesul vocal local s-a oprit neașteptat. Încearcă din nou.",
   "settings.voice.title": "Voce",
   "settings.zoom.title": "Zoom pagină",
+  "settings.zoom.wheel.label": "Zoom prin ciupire sau Ctrl+derulare",
+  "settings.zoom.wheel.tip": "Ajustează dimensiunea interfeței prin ciupire pe touchpad sau cu Ctrl+derulare. Setarea nu afectează zoomul din previzualizarea fișierelor sau butoanele de zoom.",
   "sidebar.account_menu": "Meniul contului",
   "sidebar.empty_hint": "Faceți clic dreapta pe o aplicație în {{launchpad}} pentru a o fixa aici.",
   "sidebar.navigation_mode": "Navigare",

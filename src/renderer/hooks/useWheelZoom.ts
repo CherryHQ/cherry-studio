@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -8,7 +9,11 @@ import { toast } from '@renderer/services/toast'
 export function useWheelZoom(): void {
   const { t } = useTranslation()
 
+  const [wheelZoomEnabled] = usePreference('app.wheel_zoom.enabled')
+
   useEffect(() => {
+    if (wheelZoomEnabled === false) return
+
     const logger = loggerService.withContext('useWheelZoom')
     let accumulator = 0
     let idleTimer: ReturnType<typeof setTimeout> | undefined
@@ -59,5 +64,5 @@ export function useWheelZoom(): void {
       mounted = false
       revision++
     }
-  }, [t])
+  }, [t, wheelZoomEnabled])
 }

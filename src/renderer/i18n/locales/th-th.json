@@ -7409,6 +7409,8 @@
   "settings.voice.status.worker_crashed": "โปรเซสเสียงในเครื่องหยุดผิดปกติ โปรดลองอีกครั้ง",
   "settings.voice.title": "Voice",
   "settings.zoom.title": "ซูมหน้า",
+  "settings.zoom.wheel.label": "ซูมด้วยการจีบนิ้วหรือ Ctrl+ล้อเลื่อน",
+  "settings.zoom.wheel.tip": "จีบหรือกางนิ้วบนทัชแพด หรือกด Ctrl พร้อมหมุนล้อเลื่อนเพื่อซูมส่วนติดต่อของแอป การตั้งค่านี้ไม่มีผลต่อการซูมในตัวอย่างไฟล์หรือปุ่มซูม",
   "sidebar.account_menu": "เมนูบัญชี",
   "sidebar.empty_hint": "คลิกขวาที่แอปใน {{launchpad}} เพื่อตรึงไว้ที่นี่",
   "sidebar.navigation_mode": "การนำทาง",

@@ -27,6 +27,13 @@ export const entries: SettingsSearchEntry[] = [
     groupKey: 'settings.general.common.sections.display'
   },
   {
+    anchorId: 'wheel-zoom',
+    titleKey: 'settings.zoom.wheel.label',
+    descriptionKey: 'settings.zoom.wheel.tip',
+    groupKey: 'settings.general.common.sections.display',
+    aliases: ['pinch', 'trackpad', 'touchpad', 'wheel zoom', '触控板', '捏合', '滚轮缩放']
+  },
+  {
     anchorId: 'menu-presentation-mode',
     titleKey: 'settings.general.common.menu.presentation_mode.title',
     groupKey: 'settings.general.common.sections.display'

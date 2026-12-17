@@ -148,6 +148,8 @@ export interface PreferenceSchemas {
     'app.user.id': string
     // redux/settings/userName
     'app.user.name': string
+    // target-key-definitions/complex/complex
+    'app.wheel_zoom.enabled': boolean
     // electronStore/ZoomFactor/ZoomFactor
     'app.zoom_factor': number
     // target-key-definitions/complex/complex
@@ -836,6 +838,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'app.user.avatar': '',
     'app.user.id': '',
     'app.user.name': '',
+    'app.wheel_zoom.enabled': true,
     'app.zoom_factor': 1,
     'assistant.archive.related_topics': false,
     'assistant.icon_type': 'emoji',
@@ -1157,7 +1160,7 @@ export const DefaultPreferences: PreferenceSchemas = {
 
 /**
  * 生成统计:
- * - 总配置项: 369
+ * - 总配置项: 370
  * - electronStore项: 2
  * - redux项: 173
  * - localStorage项: 0

@@ -1,3 +1,4 @@
+import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -29,6 +30,7 @@ function wheel(deltaY: number, options: WheelEventInit = {}) {
 }
 
 beforeEach(async () => {
+  MockUsePreferenceUtils.resetMocks()
   await i18n.changeLanguage('en-US')
   vi.useFakeTimers()
   vi.mocked(ipcApi.request)
@@ -42,6 +44,42 @@ afterEach(() => {
 })
 
 describe('useWheelZoom', () => {
+  it('leaves both partial and large Ctrl+wheel events untouched when disabled', () => {
+    MockUsePreferenceUtils.setPreferenceValue('app.wheel_zoom.enabled', false)
+    renderHook(useWheelZoom)
+
+    const events = [wheel(-20), wheel(-20), wheel(100)]
+    expect(ipcApi.request).not.toHaveBeenCalled()
+    expect(events.map((event) => event.defaultPrevented)).toEqual([false, false, false])
+    expect(toast.info).not.toHaveBeenCalled()
+  })
+
+  it('drops pending feedback and partial input across a live disable and re-enable', async () => {
+    const response = pendingFactor()
+    vi.mocked(ipcApi.request).mockReturnValueOnce(response.promise).mockResolvedValueOnce(1.2)
+    const { rerender } = renderHook(useWheelZoom)
+    wheel(-40)
+    wheel(-20)
+    expect(ipcApi.request).toHaveBeenCalledTimes(1)
+
+    MockUsePreferenceUtils.setPreferenceValue('app.wheel_zoom.enabled', false)
+    rerender()
+    expect(wheel(-100).defaultPrevented).toBe(false)
+    await act(async () => response.resolve(1.1))
+    expect(toast.info).not.toHaveBeenCalled()
+
+    MockUsePreferenceUtils.setPreferenceValue('app.wheel_zoom.enabled', true)
+    rerender()
+    wheel(-20)
+    expect(ipcApi.request).toHaveBeenCalledTimes(1)
+    await act(async () => {
+      wheel(-20)
+    })
+    expect(ipcApi.request).toHaveBeenCalledTimes(2)
+    expect(ipcApi.request).toHaveBeenLastCalledWith('app.adjust_zoom', { delta: 0.1 })
+    expect(toast.info).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ description: '120%' }))
+  })
+
   it('waits for the returned factor before showing the percentage and sends signed steps', async () => {
     const response = pendingFactor()
     vi.mocked(ipcApi.request).mockReturnValueOnce(response.promise)
