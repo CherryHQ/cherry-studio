@@ -6155,6 +6155,7 @@
   "settings.mcp.updateError": "Failed to update server",
   "settings.mcp.updateSuccess": "Server updated successfully",
   "settings.mcp.url": "URL",
+  "settings.mcp.workingDirectory": "Working Directory",
   "settings.menuGroups.automation": "Efficiency",
   "settings.menuGroups.builtinTools": "Tools",
   "settings.menuGroups.capabilities": "Extensions",

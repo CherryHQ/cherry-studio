@@ -6155,6 +6155,7 @@
   "settings.mcp.updateError": "Αποτυχία ενημέρωσης διακομιστή",
   "settings.mcp.updateSuccess": "Ο διακομιστής ενημερώθηκε επιτυχώς",
   "settings.mcp.url": "URL",
+  "settings.mcp.workingDirectory": "Κατάλογος εργασίας",
   "settings.menuGroups.automation": "Αποδοτικότητα",
   "settings.menuGroups.builtinTools": "Εργαλεία",
   "settings.menuGroups.capabilities": "Επεκτάσεις",
