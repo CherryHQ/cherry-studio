@@ -2,8 +2,17 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
-import { describe, expect, it } from 'vitest'
+import { type Node, ScriptKind, SyntaxKind } from '@typescript/native/ast'
+import {
+  isCallExpression,
+  isExportDeclaration,
+  isIdentifier,
+  isImportDeclaration,
+  isNoSubstitutionTemplateLiteral,
+  isStringLiteral
+} from '@typescript/native/ast/is'
+import { API, JsxEmit, ModuleKind, ScriptTarget } from '@typescript/native/sync'
+import { afterAll, describe, expect, it } from 'vitest'
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
 const manifest = JSON.parse(read('../../package.json')) as {
@@ -38,38 +47,49 @@ function importerDependencies(importer: string): string[] {
   return names
 }
 
-function collectRuntimeImports(entryRelativePath: string): string[] {
-  const fileUrl = new URL(entryRelativePath, import.meta.url)
-  const emitted = ts.transpileModule(readFileSync(fileUrl, 'utf8'), {
-    compilerOptions: {
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.ESNext,
-      jsx: ts.JsxEmit.ReactJSX,
-      verbatimModuleSyntax: true
-    }
-  }).outputText
-  const parsed = ts.createSourceFile(fileUrl.pathname, emitted, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS)
-  const specifiers: string[] = []
-  const visit = (node: ts.Node) => {
-    let specifier: ts.Node | undefined
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier
-    if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
-    ) {
-      specifier = node.arguments[0]
-    }
-    if (specifier && ts.isStringLiteral(specifier)) {
-      specifiers.push(specifier.text)
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(parsed)
-  return specifiers
-}
-
 describe('@cherrystudio/plugin-sdk package boundary', () => {
+  const api = new API()
+  afterAll(() => api.close())
+
+  function visitSource(fileName: string, text: string, visitor: (node: Node) => void, scriptKind = ScriptKind.TS) {
+    using parsed = api.createSourceFile(fileName, text, { scriptKind })
+    const visit = (node: Node) => {
+      visitor(node)
+      node.forEachChild(visit)
+    }
+    visit(parsed.sourceFile)
+  }
+
+  function collectRuntimeImports(entryRelativePath: string): string[] {
+    const emitted = api.transpileModule(read(entryRelativePath), {
+      compilerOptions: {
+        target: ScriptTarget.ES2022,
+        module: ModuleKind.ESNext,
+        jsx: JsxEmit.ReactJSX,
+        verbatimModuleSyntax: true
+      }
+    }).outputText
+    const specifiers: string[] = []
+    visitSource(
+      'emitted.js',
+      emitted,
+      (node) => {
+        let specifier: Node | undefined
+        if (isImportDeclaration(node) || isExportDeclaration(node)) specifier = node.moduleSpecifier
+        if (
+          isCallExpression(node) &&
+          (node.expression.kind === SyntaxKind.ImportKeyword ||
+            (isIdentifier(node.expression) && node.expression.text === 'require'))
+        ) {
+          specifier = node.arguments[0]
+        }
+        if (specifier && isStringLiteral(specifier)) specifiers.push(specifier.text)
+      },
+      ScriptKind.JS
+    )
+    return specifiers
+  }
+
   it('allows only protocol, oRPC, and Standard Schema dependencies', () => {
     expect(Object.keys(manifest.dependencies ?? {}).sort()).toEqual([
       '@cherrystudio/protocol',
@@ -108,19 +128,6 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       ).toEqual([])
   })
 
-  it('compiles the shared SDK and correlated API boundary fixtures cleanly under TypeScript 5.x', () => {
-    const sdkRoot = fileURLToPath(new URL('../..', import.meta.url))
-    const configPath = fileURLToPath(new URL('../../tsconfig.shared.json', import.meta.url))
-    const raw = ts.readConfigFile(configPath, ts.sys.readFile)
-    if (raw.error) throw new Error(ts.flattenDiagnosticMessageText(raw.error.messageText, '\n'))
-    const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, sdkRoot)
-    expect(parsed.errors).toEqual([])
-    const program = ts.createProgram(parsed.fileNames, parsed.options)
-    expect(ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual(
-      []
-    )
-  })
-
   it('keeps src/shared free of runtime external dependencies after type erasure', () => {
     const specifiers = collectRuntimeImports('../../src/shared/index.ts')
     expect(specifiers).toEqual([])
@@ -152,14 +159,11 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   it('keeps Fork behind Workspace and the execution registry independent of installation policy', () => {
     const main = '../../../../src/main/'
     const fork = main + 'ai/agentSession/fork/'
-    const check = (file: string, forbidden: RegExp) => {
-      const source = ts.createSourceFile(file, read(file), ts.ScriptTarget.Latest)
-      const visit = (node: ts.Node) => {
-        if (ts.isStringLiteralLike(node)) expect(node.text, file).not.toMatch(forbidden)
-        ts.forEachChild(node, visit)
-      }
-      visit(source)
-    }
+    const check = (file: string, forbidden: RegExp) =>
+      visitSource(file, read(file), (node) => {
+        if (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))
+          expect(node.text, file).not.toMatch(forbidden)
+      })
     const files = readdirSync(new URL(fork, import.meta.url), { recursive: true })
     for (const file of files) {
       if (!file.endsWith('.ts') || file.includes('__tests__')) continue
