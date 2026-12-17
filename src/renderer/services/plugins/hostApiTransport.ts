@@ -1,16 +1,21 @@
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import type { HostApiTransport, HostCallOptions, HostOperationTree } from '@cherrystudio/plugin-sdk/api'
+import type {
+  HostApiContract,
+  HostApiTransport,
+  HostCallOptions,
+  HostOperationAt,
+  HostOperationCallArgs,
+  HostOperationOutput,
+  HostOperationPath
+} from '@cherrystudio/plugin-sdk/api'
 import { ipcApi } from '@renderer/ipc'
 import type { PluginHostCaller } from '@shared/ipc/schemas/plugin'
 
-export function createIpcHostApiTransport<TContract extends HostOperationTree>(
-  caller: PluginHostCaller
-): HostApiTransport<TContract> {
-  async function callIpc(
-    path: readonly string[],
-    input: unknown,
-    options?: HostCallOptions<unknown>
-  ): Promise<unknown> {
+export function createIpcHostApiTransport(caller: PluginHostCaller): HostApiTransport<HostApiContract> {
+  async function callIpc<P extends HostOperationPath<HostApiContract>>(
+    ...args: HostOperationCallArgs<HostApiContract, P>
+  ): Promise<HostOperationOutput<HostOperationAt<HostApiContract, P>>> {
+    const [path, input, options] = args as readonly [readonly string[], unknown, HostCallOptions<unknown>?]
     const signal = options?.signal
     if (signal?.aborted) {
       throw new PluginError(PluginErrorCode.CANCELLED, 'Host API call was aborted before dispatch', {
@@ -42,7 +47,7 @@ export function createIpcHostApiTransport<TContract extends HostOperationTree>(
         input,
         callId
       })
-      if (response.ok) return response.data
+      if (response.ok) return response.data as HostOperationOutput<HostOperationAt<HostApiContract, P>>
       throw PluginError.fromJSON(response.error)
     } finally {
       detachProgress()
@@ -50,5 +55,5 @@ export function createIpcHostApiTransport<TContract extends HostOperationTree>(
     }
   }
 
-  return { call: callIpc } as HostApiTransport<TContract>
+  return { call: callIpc }
 }

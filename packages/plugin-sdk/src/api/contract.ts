@@ -1,6 +1,7 @@
 import type { AbortSignalLike } from '../shared'
 
 declare const HOST_OPERATION: unique symbol
+declare const HOST_CONTRACT: unique symbol
 
 /**
  * Single-source-of-truth declaration of one callable host operation.
@@ -9,13 +10,13 @@ declare const HOST_OPERATION: unique symbol
  */
 export interface HostOperation<TInput = void, TOutput = void, TProgress = never> {
   readonly [HOST_OPERATION]: {
-    readonly input: TInput
+    readonly input: (value: TInput) => void
     readonly output: TOutput
     readonly progress: TProgress
   }
 }
 
-export type AnyHostOperation = HostOperation<unknown, unknown, unknown>
+export type AnyHostOperation = HostOperation<never, unknown, unknown>
 
 export type HostOperationTree = {
   readonly [key: string]: AnyHostOperation | HostOperationTree
@@ -29,9 +30,9 @@ export type HostOperationPath<T extends HostOperationTree> = {
       : never
 }[keyof T & string]
 
-export type HostOperationAt<T extends HostOperationTree, P extends readonly string[]> = P extends readonly [
+export type HostOperationAt<T extends HostOperationTree, P> = P extends readonly [
   infer Head extends keyof T & string,
-  ...infer Tail extends readonly string[]
+  ...infer Tail
 ]
   ? Tail extends readonly []
     ? T[Head] extends AnyHostOperation
@@ -42,7 +43,11 @@ export type HostOperationAt<T extends HostOperationTree, P extends readonly stri
       : never
   : never
 
-export type HostOperationInput<Op extends AnyHostOperation> = Op[typeof HOST_OPERATION]['input']
+export type HostOperationInput<Op extends AnyHostOperation> = Op[typeof HOST_OPERATION]['input'] extends (
+  value: infer TInput
+) => void
+  ? TInput
+  : never
 export type HostOperationOutput<Op extends AnyHostOperation> = Op[typeof HOST_OPERATION]['output']
 export type HostOperationProgress<Op extends AnyHostOperation> = Op[typeof HOST_OPERATION]['progress']
 
@@ -51,11 +56,18 @@ export interface HostCallOptions<TProgress = never> {
   readonly onProgress?: [TProgress] extends [never] ? never : (progress: TProgress) => void
 }
 
+export type HostOperationCallArgs<TContract extends HostOperationTree, P> = P extends unknown
+  ? [
+      path: P,
+      input: HostOperationInput<HostOperationAt<TContract, P>>,
+      options?: HostCallOptions<HostOperationProgress<HostOperationAt<TContract, P>>>
+    ]
+  : never
+
 export interface HostApiTransport<TContract extends HostOperationTree> {
+  readonly [HOST_CONTRACT]?: TContract
   call<P extends HostOperationPath<TContract>>(
-    path: P,
-    input: HostOperationInput<HostOperationAt<TContract, P>>,
-    options?: HostCallOptions<HostOperationProgress<HostOperationAt<TContract, P>>>
+    ...args: HostOperationCallArgs<TContract, P>
   ): Promise<HostOperationOutput<HostOperationAt<TContract, P>>>
 }
 

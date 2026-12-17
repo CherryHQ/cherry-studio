@@ -4,7 +4,7 @@ import type { InputFor, WindowId } from '@shared/ipc/types'
 
 import type { HostApiCallResponse, HostApiRuntime, HostCallerIdentity } from './runtime'
 
-type HostApiIpcRequest = InputFor<'plugin.host.call'>
+export type HostApiIpcRequest = InputFor<'plugin.host.call'>
 
 export type ResolvedPluginCaller =
   | {
@@ -35,8 +35,17 @@ export function createHostApiIpcDispatcher<TContract extends HostOperationTree>(
   runtime: HostApiRuntime<TContract>
 ): HostApiIpcDispatcher {
   const activeCalls = new Map<string, AbortController>()
+  let disposed = false
 
   async function dispatch(request: HostApiIpcRequest, ipcCaller: HostApiIpcCaller): Promise<HostApiCallResponse> {
+    if (disposed) {
+      return {
+        ok: false,
+        error: new PluginError(PluginErrorCode.UNAVAILABLE, 'Host API dispatcher has been disposed', {
+          outcome: 'not-dispatched'
+        }).toJSON()
+      }
+    }
     if (ipcCaller.signal.aborted) {
       return {
         ok: false,
@@ -99,6 +108,7 @@ export function createHostApiIpcDispatcher<TContract extends HostOperationTree>(
   }
 
   function dispose(): void {
+    disposed = true
     for (const controller of activeCalls.values()) controller.abort()
     activeCalls.clear()
   }

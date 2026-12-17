@@ -108,6 +108,19 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
       ).toEqual([])
   })
 
+  it('compiles the shared SDK and correlated API boundary fixtures cleanly under TypeScript 5.x', () => {
+    const sdkRoot = fileURLToPath(new URL('../..', import.meta.url))
+    const configPath = fileURLToPath(new URL('../../tsconfig.shared.json', import.meta.url))
+    const raw = ts.readConfigFile(configPath, ts.sys.readFile)
+    if (raw.error) throw new Error(ts.flattenDiagnosticMessageText(raw.error.messageText, '\n'))
+    const parsed = ts.parseJsonConfigFileContent(raw.config, ts.sys, sdkRoot)
+    expect(parsed.errors).toEqual([])
+    const program = ts.createProgram(parsed.fileNames, parsed.options)
+    expect(ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual(
+      []
+    )
+  })
+
   it('keeps src/shared free of runtime external dependencies after type erasure', () => {
     const specifiers = collectRuntimeImports('../../src/shared/index.ts')
     expect(specifiers).toEqual([])

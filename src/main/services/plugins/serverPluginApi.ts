@@ -1,6 +1,6 @@
 import { createPluginApi, type ServerPluginApi } from '@cherrystudio/plugin-sdk/api'
 
-import { hostApiRuntime } from './host/hostApi'
+import { createHostLocalTransport } from './host/hostApi'
 
 export interface ServerPluginApiBinding {
   readonly pluginId: string
@@ -10,7 +10,7 @@ export interface ServerPluginApiBinding {
 }
 
 export function createServerPluginApi(binding: ServerPluginApiBinding): ServerPluginApi {
-  const transport = hostApiRuntime.createLocalTransport({
+  const transport = createHostLocalTransport({
     caller: { kind: 'plugin', pluginId: binding.pluginId, generation: binding.generation },
     interaction: { kind: 'headless' },
     lifetime: binding.lifetime,

@@ -6,7 +6,7 @@
 
 - [host/runtime.ts](host/runtime.ts) defines typed oRPC-backed host operations (`defineHostOperation`), error normalization, local transport creation, and runtime path/schema validation with zero business-domain imports.
 - [host/ipcTransport.ts](host/ipcTransport.ts) tracks sender-scoped active calls, caller authorization, per-call cancellation, and sender-directed `plugin.host.progress` delivery with zero business-domain imports.
-- [host/hostApi.ts](host/hostApi.ts) is the single static composition root wiring domain-owned routers (such as `src/main/ai/agents/agentPluginApi.ts` and `workspacePluginApi.ts`) into `hostApiRuntime` and `hostApiIpcDispatcher`.
+- [host/hostApi.ts](host/hostApi.ts) is the single static composition root wiring domain-owned routers (such as `src/main/ai/agents/agentPluginApi.ts` and `workspacePluginApi.ts`) behind private runtime wiring, exporting only bound factories (`createHostLocalTransport` and `createHostApiDispatcher`). `PluginRegistryService` owns and disposes the active Host API IPC dispatcher on shutdown.
 
 `plugin.rpc.*` targets a plugin's server router. `plugin.host.*` targets the static host API. The sender's managed window determines the interaction context.
 

@@ -21,6 +21,10 @@ The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Star
 
 Server and renderer calls reach the same [Main handlers](../../src/main/services/plugins/host/hostApi.ts). The server calls locally. The renderer uses `plugin.host.*` IPC. Main verifies the sending window and checks the plugin ID and activation generation against its trusted registry. A host page has a separate explicit binding. The [client tests](tests/unit/api.test.ts) run without Electron, React or a database.
 
+Clearing plugin data restarts an enabled plugin. Each open window receives the latest revision and activation generation. Use the new setup context after a restart. A command saved from a previous activation stays invalid, even if the plugin ID is unchanged.
+
+The [operation contract](src/api/contract.ts) ties the path, input and progress callback together. Narrow a choice of operations before calling the transport. [Consumer checks](tests/boundary/api.consumer.ts) compile with the workspace TypeScript version and reject mismatched argument combinations. The [VCS boundary tests](../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) check that both standalone consumers also compile.
+
 A trusted server plugin can call `api.agent.sessions.create({ agentId, name })` and then `api.agent.turns.submit(session.id, text)` without an open window. Submission reports acceptance. The session owns an accepted turn until completion or explicit cancellation. Disabling the plugin revokes captured methods and cancels pending workspace provisioning. Isolated plugins have no direct access.
 
 This renderer command uses the same operations without mounting a React page or chat.

@@ -34,6 +34,8 @@ The ES-only client lives in `plugin-sdk/src/api`. Each domain declares one opera
 - Both paths use the same Agent and Workspace handlers in Main. `sessions.create` receives the full `CreateAgentSessionInput`. Main chooses whether to provision an environment, checks session eligibility, projects public fields, translates errors and resolves live stream topics. Submission reports acceptance only. DataApi notifies windows of committed changes.
 - An operation changes its domain contract, client and handler. A new domain also requires explicit composition in the SDK and Main. Transports carry calls, cancellation and progress. Adding a transport leaves domain operations unchanged. Plugin RPC continues to use `plugin.rpc.*`.
 
+Clearing data for an enabled built-in deactivates the old instance. After attempting reactivation, Main publishes the latest state and activation generation to all windows. Windows replace clients on `plugin.state_changed`. Cache notifications only clear caches. Captured methods from the old activation remain revoked. If the caller expires during asynchronous validation, stop before entering the domain handler. The session retains ownership of accepted turns.
+
 Server plugins submit headless turns through the main process without a window. The caller receives provisioning progress directly. Disabling the caller cancels its pending operation even when a different plugin supplies the environment.
 
 Scoped renderer plugins read the same instance with `usePluginApi`, `useAgent` and `useWorkspace` from `@cherrystudio/plugin-sdk/ui`. They return `null` without an active plugin scope.
@@ -43,7 +45,7 @@ Client implementations are grouped by domain under `packages/plugin-sdk/src/api/
 | Target directory | Operations and boundaries |
 |---|---|
 | `api/agent` | `agent.list`, `sessions.get`, `sessions.create`, `turns.submit` and `turns.cancel`. Pass identifiers and values, never component references. Renderer plugins can also call `sessions.open` and `sessions.requestDeletion`. The host confirms permanent deletion and handles environment cleanup. |
-| `api/workspace` | `workspace.list`, `workspace.register` and environment operations. Session creation may request an environment. Scope progress and cancellation to that operation |
+| `api/workspace` | `workspace.list` and `workspace.register`. Request an environment through `agent.sessions.create`. Progress and cancellation belong to that call |
 | `api/files` | Renderer plugins use `files.pickDirectory` to select a directory. Cancellation returns null. Workspace registration is a separate operation |
 | `ui/agent` | `AgentSurfaceProvider` supplies chat components only. A slot in an inactive plugin scope cannot fall back to host page permissions |
 | `server/agent` | Host-initiated context collection, turn observation and workspace provisioning |
@@ -72,7 +74,9 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### Enforce boundaries
 
-Dependency tests check package exports, runtime targets and type imports. `plugin-contract/contract-owner` checks forbidden imports, copied provider identities and some declarations matching protocol fields. Field matching catches only some duplicates and cannot establish semantic ownership. Prohibit dependencies from `api/` back to React and `ui/` with positive and negative fixtures. Integration tests cover a second consumer, domain extension, server/renderer parity, and resource cleanup. `plugin-contract/client-owner` checks for client factories or duplicate domain contracts outside the SDK API, retired flat host interfaces, inline copies of the domain client, and retired SDK aliases. `plugin-contract/host-boundary` keeps host runtime, transports, registry, and IPC plumbing independent of business domains, forbids IPC-schema-derived domain contracts, and rejects untyped `plugin.host.*` / `invokeWire` / `any` escape hatches.
+- **Compile consumers.** The production IPC client binds to `HostApiContract`. A path, its input and progress must match together. Callers cannot specify arbitrary result types. SDK fixtures cover missing operations and mismatched arguments. Run the [VCS module boundary tests](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) to check that TypeScript compiles each standalone server and UI project before probing forbidden imports.
+- **Review dependencies.** Keep `api/` ES-only. `plugin-contract/contract-owner` checks package imports, provider identities and some copied protocol fields. `plugin-contract/client-owner` checks duplicate clients, contracts and retired aliases. `plugin-contract/host-boundary` restricts raw transport calls and business dependencies. Static checks cannot decide whether two names represent the same business concept.
+- **Verify behavior.** Compare server and window results for the same input. Keep two windows open across a plugin restart and check that new clients work, old references fail and only the initiating window receives progress. Distinguish cancellation during validation, cancellation in flight and a turn already accepted by its session.
 
 ## Alternatives considered
 

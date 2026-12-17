@@ -1,10 +1,5 @@
 import { type DisposableStore, PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import {
-  type AgentWindowCommands,
-  createPluginApi,
-  type HostApiContract,
-  type PluginApi
-} from '@cherrystudio/plugin-sdk/api'
+import { type AgentWindowCommands, createPluginApi, type PluginApi } from '@cherrystudio/plugin-sdk/api'
 import { ipcApi } from '@renderer/ipc'
 import type { PluginHostCaller } from '@shared/ipc/schemas/plugin'
 
@@ -36,7 +31,7 @@ class PluginApiService {
   }
 
   private create(lifetime: AbortSignal, caller: PluginHostCaller): PluginApi {
-    const transport = createIpcHostApiTransport<HostApiContract>(caller)
+    const transport = createIpcHostApiTransport(caller)
     return createPluginApi(transport, lifetime, {
       agent: {
         sessions: {

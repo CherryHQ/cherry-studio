@@ -7,6 +7,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { application } from '@application'
 import {
   type CallContext,
   invokePluginRpc,
@@ -448,5 +449,18 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
     expect(createCall).toBeDefined()
     expect(getArgValue(createCall!.args, '-R')).toBe('github.com/CherryHQ/cherry-studio')
     expect(getArgValue(createCall!.args, '--head')).toBe('contributor:topic')
+  })
+
+  it('resolves built-in plugin userAssets through registered static path keys instead of cherry.home dynamic filenames', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'gh-vcs-paths-'))
+    tempRoots.push(tmp)
+    const env = await makeGitEnv(tmp)
+    const getPathSpy = vi.spyOn(application, 'getPath')
+
+    await setupBuiltinPlugins(tmp, env)
+
+    expect(getPathSpy).toHaveBeenCalledWith('feature.plugins.user_assets.worktrees')
+    expect(getPathSpy).toHaveBeenCalledWith('feature.plugins.user_assets.repos')
+    expect(getPathSpy).not.toHaveBeenCalledWith('cherry.home', expect.anything())
   })
 })

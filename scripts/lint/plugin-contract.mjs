@@ -113,13 +113,7 @@ export const overrides = [
     rules: { 'plugin-contract/contract-owner': 'error' }
   },
   {
-    files: [
-      'packages/plugin-sdk/src/api/**/*.ts',
-      'src/main/services/plugins/**/*.{ts,tsx}',
-      'src/main/ipc/handlers/plugin.ts',
-      'src/main/{ai,features,services}/**/*PluginApi.ts',
-      'src/renderer/**/*.{ts,tsx}'
-    ],
+    files: ['packages/plugin-sdk/src/api/**/*.ts', 'src/main/**/*.{ts,tsx}', 'src/renderer/**/*.{ts,tsx}'],
     excludeFiles: ['**/__tests__/**', '**/*.test.*'],
     rules: { 'plugin-contract/host-boundary': 'error' }
   }
@@ -274,6 +268,61 @@ export default {
           file === 'src/main/services/plugins/host/runtime.ts'
         const isSdkApiRoot = file === 'packages/plugin-sdk/src/api/index.ts'
 
+        function unwrapExpr(node) {
+          let current = node
+          while (
+            current &&
+            (current.type === 'TSAsExpression' ||
+              current.type === 'TSSatisfiesExpression' ||
+              current.type === 'TSTypeAssertion' ||
+              current.type === 'TSNonNullExpression' ||
+              current.type === 'ParenthesizedExpression')
+          ) {
+            current = current.expression
+          }
+          return current
+        }
+
+        function constant(node) {
+          if (node.type !== 'Identifier') return
+          for (let scope = context.sourceCode.getScope(node); scope; scope = scope.upper) {
+            const variable = scope.set.get(node.name)
+            if (!variable) continue
+            const def = variable.defs.length === 1 && variable.defs[0]
+            if (def?.type === 'Variable' && def.parent?.kind === 'const' && def.node.id.type === 'Identifier')
+              return unwrapExpr(def.node.init)
+            return
+          }
+        }
+
+        function resolveStaticString(node, depth = 0) {
+          if (!node || depth > 8) return undefined
+          const expr = unwrapExpr(node)
+          if (!expr) return undefined
+          if (expr.type === 'Literal') return typeof expr.value === 'string' ? expr.value : undefined
+          if (expr.type === 'TemplateLiteral') {
+            let out = expr.quasis[0]?.value?.cooked ?? ''
+            for (let i = 0; i < expr.expressions.length; i++) {
+              const part = resolveStaticString(expr.expressions[i], depth + 1)
+              if (part === undefined) return undefined
+              out += part + (expr.quasis[i + 1]?.value?.cooked ?? '')
+            }
+            return out
+          }
+          if (expr.type === 'BinaryExpression' && expr.operator === '+') {
+            const left = resolveStaticString(expr.left, depth + 1)
+            const right = resolveStaticString(expr.right, depth + 1)
+            return left !== undefined && right !== undefined ? left + right : undefined
+          }
+          if (expr.type === 'Identifier') return resolveStaticString(constant(expr), depth + 1)
+          if (expr.type === 'MemberExpression') {
+            const object = constant(expr.object)
+            if (object?.type !== 'ObjectExpression') return
+            const key = expr.computed ? resolveStaticString(expr.property, depth + 1) : expr.property.name
+            if (key !== undefined) return resolveStaticString(propertyValue(object, key), depth + 1)
+          }
+        }
+
         function checkSource({ source }) {
           const spec = source?.value
           if (typeof spec !== 'string') return
@@ -294,6 +343,14 @@ export default {
 
         return {
           ImportDeclaration: checkSource,
+          ImportSpecifier(node) {
+            if (!canCallWire && (node.imported.name ?? node.imported.value) === 'invokeWire') {
+              context.report({
+                node: node.imported,
+                message: 'Only the host IPC dispatcher may call invokeWire. Use the typed transport elsewhere.'
+              })
+            }
+          },
           ExportNamedDeclaration: checkSource,
           ExportAllDeclaration: checkSource,
           ImportExpression: checkSource,
@@ -336,32 +393,46 @@ export default {
                 message: 'Keep SDK API root domain-level; do not reach into `sessions` internals.'
               })
             }
-          },
-          CallExpression(node) {
-            if (
-              isRenderer &&
-              !isHostIpcTransport &&
-              node.arguments[0]?.type === 'Literal' &&
-              typeof node.arguments[0].value === 'string' &&
-              hostIpcChannels.has(node.arguments[0].value)
-            ) {
-              context.report({
-                node: node.arguments[0],
-                message:
-                  'Route renderer Host API calls through createIpcHostApiTransport instead of untyped `plugin.host.*` IPC paths.'
-              })
+            if (!canCallWire) {
+              const propName = node.computed
+                ? resolveStaticString(node.property)
+                : node.property.type === 'Identifier'
+                  ? node.property.name
+                  : undefined
+              if (propName === 'invokeWire') {
+                context.report({
+                  node: node.property,
+                  message: 'Only the host IPC dispatcher may call invokeWire. Use the typed transport elsewhere.'
+                })
+              }
             }
-            if (
-              !canCallWire &&
-              node.callee.type === 'MemberExpression' &&
-              !node.callee.computed &&
-              node.callee.property.type === 'Identifier' &&
-              node.callee.property.name === 'invokeWire'
-            ) {
+          },
+          'ObjectPattern > Property'(node) {
+            if (canCallWire) return
+            const keyName = node.computed
+              ? resolveStaticString(node.key)
+              : node.key.type === 'Identifier'
+                ? node.key.name
+                : node.key.type === 'Literal' && typeof node.key.value === 'string'
+                  ? node.key.value
+                  : undefined
+            if (keyName === 'invokeWire') {
               context.report({
-                node: node.callee.property,
+                node: node.key,
                 message: 'Only the host IPC dispatcher may call invokeWire. Use the typed transport elsewhere.'
               })
+            }
+          },
+          CallExpression(node) {
+            if (isRenderer && !isHostIpcTransport && node.arguments.length > 0) {
+              const channel = resolveStaticString(node.arguments[0])
+              if (channel && hostIpcChannels.has(channel)) {
+                context.report({
+                  node: node.arguments[0],
+                  message:
+                    'Route renderer Host API calls through createIpcHostApiTransport instead of untyped `plugin.host.*` IPC paths.'
+                })
+              }
             }
           }
         }
