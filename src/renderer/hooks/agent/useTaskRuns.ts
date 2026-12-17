@@ -7,6 +7,18 @@ import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 const RUNS_PAGE_SIZE = 50
 /** The largest page the endpoint serves. */
 const RUNS_MAX_LIMIT = 500
+const pendingRefreshes = new Map<string, () => void>()
+
+function coalesceRefresh(key: string, refetch: () => void): void {
+  const scheduled = pendingRefreshes.has(key)
+  pendingRefreshes.set(key, refetch)
+  if (scheduled) return
+  queueMicrotask(() => {
+    const latest = pendingRefreshes.get(key)
+    pendingRefreshes.delete(key)
+    latest?.()
+  })
+}
 
 /** Runs across tasks, or of one task, newest first; `loadMore` widens the window. */
 export function useTaskRuns(options: {
@@ -45,10 +57,14 @@ export function useTaskRuns(options: {
 }
 
 /** Unread reports per task and the runs in progress, for the badges on the scheduled tasks page. */
-export function useTaskRunAttention() {
-  const { data, refetch } = useQuery('/agent-task-runs/attention')
-  useDataChange('/agent-task-runs/attention', () => void refetch())
-  useDataChange('/notifications', () => void refetch())
+export function useTaskRunAttention(enabled = true) {
+  const { data, refetch } = useQuery('/agent-task-runs/attention', { enabled })
+  useDataChange('/agent-task-runs/attention', () => {
+    if (enabled) coalesceRefresh('/agent-task-runs/attention', () => void refetch())
+  })
+  useDataChange('/notifications', () => {
+    if (enabled) coalesceRefresh('/agent-task-runs/attention', () => void refetch())
+  })
   return data
 }
 
@@ -59,15 +75,20 @@ export type TaskConversation = {
 }
 
 /** The bound task of each conversation, keyed by conversation id. */
-export function useTaskConversations(): ReadonlyMap<string, TaskConversation> {
-  const { data, refetch } = useQuery('/agent-task-conversations')
-  useDataChange('/agent-task-conversations', () => void refetch())
-  const attention = useTaskRunAttention()
+export function useTaskConversations(enabled = true): ReadonlyMap<string, TaskConversation> {
+  const { data, refetch } = useQuery('/agent-task-conversations', { enabled })
+  useDataChange('/agent-task-conversations', () => {
+    if (enabled) coalesceRefresh('/agent-task-conversations', () => void refetch())
+  })
+  const attention = useTaskRunAttention(enabled)
   return useMemo(() => {
     const runs = new Map<string, AgentTaskRunAttention['running'][number]>()
-    for (const run of attention?.running ?? []) if (!runs.has(run.taskId)) runs.set(run.taskId, run)
+    for (const run of Array.isArray(attention?.running) ? attention.running : []) {
+      const existing = runs.get(run.taskId)
+      if (!existing || (existing.startedAt === null && run.startedAt !== null)) runs.set(run.taskId, run)
+    }
     return new Map(
-      (data ?? []).flatMap((task) =>
+      (Array.isArray(data) ? data : []).flatMap((task) =>
         task.reuseSessionId ? [[task.reuseSessionId, { task, run: runs.get(task.id) }]] : []
       )
     )

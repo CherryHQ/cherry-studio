@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
-import { useTaskRuns } from '../useTaskRuns'
+import { useTaskConversations, useTaskRuns } from '../useTaskRuns'
 
 vi.unmock('@data/hooks/useDataApi')
 
@@ -87,5 +88,75 @@ describe('useTaskRuns', () => {
 
     rerender({ taskId: 'a', includeRunId: 'old-run' })
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ taskId: 'a', limit: 100, includeRunId: 'old-run' }))
+  })
+})
+
+describe('useTaskConversations', () => {
+  it('prefers an active run over a queued run and coalesces multiple subscribers on data change', async () => {
+    const task = {
+      id: 'daily',
+      agentId: 'agent',
+      name: 'Daily report',
+      prompt: 'Report',
+      trigger: { kind: 'cron', expr: '0 9 * * *' },
+      timeoutMinutes: 10,
+      workspace: { type: 'system' },
+      reuseSession: true,
+      reuseSessionId: 'conv-1',
+      nextRun: '2026-12-17T09:00:00Z',
+      enabled: true,
+      status: 'active',
+      createdAt: '2026-12-01T00:00:00Z',
+      updatedAt: '2026-12-01T00:00:00Z'
+    }
+    const attention = {
+      unread: [],
+      running: [
+        { taskId: 'daily', startedAt: null },
+        { taskId: 'daily', startedAt: '2026-12-16T09:55:00Z' }
+      ]
+    }
+    const getCalls: string[] = []
+    vi.spyOn(dataApiService, 'get').mockImplementation((async (path: string) => {
+      getCalls.push(path)
+      if (path === '/agent-task-conversations') return [task]
+      if (path === '/agent-task-runs/attention') return attention
+      return undefined
+    }) as never)
+
+    const listeners = new Map<string, Set<(effects: DataApiDataChangeEffect[]) => void>>()
+    vi.spyOn(dataApiService, 'onDataChanged').mockImplementation(((endpoints, cb) => {
+      for (const endpoint of endpoints) {
+        const set = listeners.get(endpoint) ?? new Set()
+        set.add(cb)
+        listeners.set(endpoint, set)
+      }
+      return () => {
+        for (const endpoint of endpoints) listeners.get(endpoint)?.delete(cb)
+      }
+    }) as never)
+
+    const { Wrapper } = createSWRTestWrapper()
+    const { result } = renderHook(
+      () => ({ first: useTaskConversations(), second: useTaskConversations(), disabled: useTaskConversations(false) }),
+      { wrapper: Wrapper }
+    )
+
+    await waitFor(() =>
+      expect(result.current.first.get('conv-1')?.run).toEqual({
+        taskId: 'daily',
+        startedAt: '2026-12-16T09:55:00Z'
+      })
+    )
+    expect(result.current.disabled.size).toBe(0)
+
+    getCalls.length = 0
+    await act(async () => {
+      const effect: DataApiDataChangeEffect = { endpoint: '/agent-task-runs/attention' }
+      for (const cb of listeners.get('/agent-task-runs/attention') ?? []) cb([effect])
+      await Promise.resolve()
+    })
+
+    expect(getCalls.filter((path) => path === '/agent-task-runs/attention')).toHaveLength(1)
   })
 })

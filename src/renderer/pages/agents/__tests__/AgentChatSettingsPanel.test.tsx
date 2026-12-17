@@ -68,10 +68,6 @@ const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 const pluginStateListeners = vi.hoisted(() => new Set<(summary: unknown) => void>())
 
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
-vi.mock('../components/ScheduledTaskConversation', () => ({
-  TaskConversationButton: () => null,
-  TaskConversationNotice: () => null
-}))
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (route: string, input: unknown) => {

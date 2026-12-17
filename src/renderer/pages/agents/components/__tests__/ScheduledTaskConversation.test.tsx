@@ -1,18 +1,15 @@
-import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { AgentTaskRunAttention, ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
+import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
+import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 
-import { TaskConversationButton, TaskConversationNotice, TaskConversationStatus } from '../ScheduledTaskConversation'
+import { getAutomationsIndicator, SessionAutomationsList } from '../AgentRightPane/SessionAutomationsSection'
+import { TaskConversationStatus } from '../ScheduledTaskConversation'
 import { formatRunWhen } from '../ScheduledTaskRuns'
 
-const { openRoute } = vi.hoisted(() => ({ openRoute: vi.fn() }))
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openRoute }))
-
-const defaultQuery = mockUseQuery.getMockImplementation()!
 const NOW = new Date('2026-12-16T10:00:00Z').getTime()
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
 
@@ -35,83 +32,52 @@ function task(id: string, status: ScheduledTaskEntity['status'], reuseSessionId:
   }
 }
 
-function serve(tasks: ScheduledTaskEntity[], running: AgentTaskRunAttention['running'] = []) {
-  mockUseQuery.mockImplementation((path, options) => {
-    const data =
-      path === '/agent-task-conversations'
-        ? tasks
-        : path === '/agent-task-runs/attention'
-          ? { unread: [], running }
-          : undefined
-    if (data === undefined) return defaultQuery(path, options)
-    return { data, isLoading: false, isRefreshing: false, error: undefined, refetch: vi.fn(), mutate: vi.fn() }
-  })
-}
-
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
-  openRoute.mockClear()
 })
 afterEach(() => {
   vi.useRealTimers()
-  mockUseQuery.mockImplementation(defaultQuery)
 })
 
 describe('scheduled task conversation', () => {
-  it("tells a bound conversation how long its task's newest run has been going", () => {
-    serve(
-      [task('daily', 'active', 'conv')],
-      [
-        { taskId: 'daily', startedAt: minutesAgo(5) },
-        { taskId: 'daily', startedAt: minutesAgo(40) }
-      ]
-    )
-    render(<TaskConversationNotice sessionId="conv" />)
+  it('shows running duration, queued, paused, missed, completed, and next run states in Automations and opens the task on Manage', async () => {
+    const onOpenTask = vi.fn()
+    const bindings: TaskConversation[] = [
+      { task: task('running-task', 'active', 'conv'), run: { taskId: 'running-task', startedAt: minutesAgo(5) } },
+      { task: task('queued-task', 'active', 'conv'), run: { taskId: 'queued-task', startedAt: null } },
+      { task: task('paused-task', 'paused', 'conv') },
+      { task: task('missed-task', 'missed', 'conv') },
+      { task: task('done-task', 'completed', 'conv') },
+      { task: task('idle-task', 'active', 'conv') }
+    ]
 
-    expect(screen.getByRole('status')).toHaveTextContent(
-      i18next.t('scheduledTasks.conversation.notice.running', { name: 'Task daily', minutes: 5 })
-    )
-  })
+    render(<SessionAutomationsList scheduledTasks={bindings} onOpenTask={onOpenTask} />)
 
-  it('says a queued run is about to start instead of counting minutes', () => {
-    serve([task('daily', 'active', 'conv')], [{ taskId: 'daily', startedAt: null }])
-    render(<TaskConversationNotice sessionId="conv" />)
-
-    expect(screen.getByRole('status')).toHaveTextContent(
-      i18next.t('scheduledTasks.conversation.notice.queued', { name: 'Task daily' })
-    )
-  })
-
-  it.each(['paused', 'missed'] as const)('offers to manage a %s bound task from its conversation', async (status) => {
-    serve([task('daily', status, 'conv')])
-    render(<TaskConversationNotice sessionId="conv" />)
-
+    expect(screen.getByText(i18next.t('scheduledTasks.run.running', { minutes: 5 }))).toBeVisible()
+    expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toBeVisible()
+    expect(screen.getByText(i18next.t('agent.tasks.status.paused'))).toBeVisible()
+    expect(screen.getByText(i18next.t('scheduledTasks.missedTime'))).toBeVisible()
+    expect(screen.getByText(i18next.t('scheduledTasks.conversation.ended'))).toBeVisible()
     expect(
-      screen.getByText(i18next.t('scheduledTasks.conversation.notice.paused', { name: 'Task daily' }))
+      screen.getByText(
+        `${i18next.t('scheduledTasks.detail.nextRun')} ${formatRunWhen('2026-12-17T09:00:00Z', i18next.t)}`
+      )
     ).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.conversation.manage') }))
-    expect(openRoute).toHaveBeenCalledWith('/app/scheduled-tasks', { taskId: 'daily' })
+
+    const manageButtons = screen.getAllByRole('button', { name: i18next.t('scheduledTasks.conversation.manage') })
+    await userEvent.click(manageButtons[2])
+    expect(onOpenTask).toHaveBeenCalledWith('paused-task')
   })
 
-  it('stays out of conversations without a task and of idle active tasks', () => {
-    serve([task('daily', 'active', 'conv'), task('other', 'paused', 'elsewhere')])
-    const { container } = render(
-      <>
-        <TaskConversationNotice sessionId="conv" />
-        <TaskConversationNotice sessionId="plain" />
-        <TaskConversationButton sessionId="plain" />
-      </>
-    )
-
-    expect(container).toBeEmptyDOMElement()
-  })
-
-  it("opens the bound task from the conversation's header", async () => {
-    serve([task('daily', 'active', 'conv')])
-    render(<TaskConversationButton sessionId="conv" />)
-
-    await userEvent.click(screen.getByRole('button', { name: i18next.t('scheduledTasks.conversation.button') }))
-    expect(openRoute).toHaveBeenCalledWith('/app/scheduled-tasks', { taskId: 'daily' })
+  it('derives automations indicator severity from scheduled tasks and event watches', () => {
+    expect(getAutomationsIndicator([{ task: task('missed', 'missed', 'conv') }], [])).toBe('warning')
+    expect(
+      getAutomationsIndicator(
+        [{ task: task('active', 'active', 'conv'), run: { taskId: 'active', startedAt: null } }],
+        []
+      )
+    ).toBe('active')
+    expect(getAutomationsIndicator([{ task: task('paused', 'paused', 'conv') }], [])).toBeNull()
   })
 
   it('ends the row with the run in progress first, then pause, end, or next run', () => {

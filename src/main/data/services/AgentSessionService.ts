@@ -741,6 +741,20 @@ export class AgentSessionService {
     return row ? rowToSession(row) : null
   }
 
+  getAllBoundTaskSessionIds(): Map<string, string> {
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select({ taskScheduleId: sessionsTable.taskId, sessionId: sessionsTable.id })
+      .from(sessionsTable)
+      .innerJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
+      .where(
+        and(isNotNull(sessionsTable.taskId), eq(sessionsTable.isTaskReuseTarget, true), isNull(sessionsTable.deletedAt))
+      )
+      .all()
+    return new Map(rows.flatMap((row) => (row.taskScheduleId ? [[row.taskScheduleId, row.sessionId] as const] : [])))
+  }
+
   /** Batch relation read for task list projections. */
   getTaskSessionIdsByScheduleIds(taskScheduleIds: readonly string[]): Map<string, string> {
     return this.getTaskSessionIdsByScheduleIdsTx(application.get('DbService').getDb(), taskScheduleIds)

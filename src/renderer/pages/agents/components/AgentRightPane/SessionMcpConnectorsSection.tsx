@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Loader2, Radio, X, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Loader2, X, XCircle } from 'lucide-react'
 import { createContext, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -23,11 +23,11 @@ export interface SessionMcpConnectorGroup {
   transportType?: string | null
   isActive: boolean
   tasks: McpTaskSummary[]
-  watches: McpEventSubscriptionSummary[]
 }
 
 export interface SessionMcpActivityContextValue {
   connectors: SessionMcpConnectorGroup[]
+  watches: McpEventSubscriptionSummary[]
   indicator: 'warning' | 'active' | null
   summaryText: string
   hasActiveActivity: boolean
@@ -81,7 +81,7 @@ function renderTaskIcon(status: McpTaskSummary['status']) {
   return <XCircle aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 }
 
-const WATCH_STATUS_LABEL_KEYS: Record<McpEventSubscriptionSummary['status'], string> = {
+export const WATCH_STATUS_LABEL_KEYS: Record<McpEventSubscriptionSummary['status'], string> = {
   active: 'settings.mcp.events.status.active',
   paused: 'settings.mcp.events.status.paused',
   circuit_open: 'settings.mcp.events.status.circuit_open',
@@ -232,8 +232,7 @@ export function SessionMcpActivityProvider({
         serverName,
         transportType,
         isActive,
-        tasks: [],
-        watches: []
+        tasks: []
       }
       groups.set(serverId, created)
       return created
@@ -258,13 +257,8 @@ export function SessionMcpActivityProvider({
       group.tasks.push(task)
     }
 
-    for (const watch of watches) {
-      const group = ensureGroup(watch.serverId, watch.serverName)
-      group.watches.push(watch)
-    }
-
     return [...groups.values()]
-  }, [agent?.mcps, mcpServers, settledTasks, tasks, watches])
+  }, [agent?.mcps, mcpServers, settledTasks, tasks])
 
   const inputRequiredCount = tasks.filter((item) => item.status === 'input_required').length
   const workingCount = tasks.filter((item) => item.status === 'working').length
@@ -285,16 +279,14 @@ export function SessionMcpActivityProvider({
   if (workingCount > 0) {
     summaryParts.push(t('settings.mcp.tasks.capsule.working', { count: workingCount }))
   }
-  if (activeWatchCount > 0) {
-    summaryParts.push(t('settings.mcp.tasks.capsule.watches', { count: activeWatchCount }))
-  }
   const summaryText = summaryParts.length > 0 ? summaryParts.join(' · ') : String(connectors.length)
-  const hasActiveActivity = workingCount > 0 || inputRequiredCount > 0 || watches.length > 0 || settledTasks.length > 0
+  const hasActiveActivity = workingCount > 0 || inputRequiredCount > 0 || settledTasks.length > 0
 
   return (
     <SessionMcpActivityContext
       value={{
         connectors,
+        watches,
         indicator,
         summaryText,
         hasActiveActivity,
@@ -346,29 +338,21 @@ export function SessionMcpConnectorsList({
   busyId,
   onRespondTask,
   onCancelTask,
-  onDismissTask,
-  onPauseWatch,
-  onResumeWatch,
-  onDeleteWatch
+  onDismissTask
 }: {
   connectors: SessionMcpConnectorGroup[]
   busyId?: string | null
   onRespondTask?: (taskId: string) => void
   onCancelTask?: (taskId: string) => void
   onDismissTask?: (taskId: string) => void
-  onPauseWatch?: (subscriptionId: string) => void
-  onResumeWatch?: (subscriptionId: string) => void
-  onDeleteWatch?: (subscriptionId: string) => void
 }) {
   const { t } = useTranslation()
 
   return (
     <div className="space-y-2">
       {connectors.map((connector) => {
-        const hasActivity = connector.tasks.length > 0 || connector.watches.length > 0
-        const hasWarning =
-          connector.tasks.some((item) => item.status === 'input_required' || item.status === 'failed') ||
-          connector.watches.some((item) => item.status === 'circuit_open' || item.status === 'error')
+        const hasActivity = connector.tasks.length > 0
+        const hasWarning = connector.tasks.some((item) => item.status === 'input_required' || item.status === 'failed')
         const dotClass = hasWarning ? 'bg-warning' : connector.isActive ? 'bg-success' : 'bg-muted-foreground'
 
         return (
@@ -437,69 +421,6 @@ export function SessionMcpConnectorsList({
                       <p className="truncate pl-5 text-[11px] text-muted-foreground" title={subtitle}>
                         {subtitle}
                       </p>
-                    </div>
-                  )
-                })}
-
-                {connector.watches.map((watch) => {
-                  const subtitle =
-                    (watch.status === 'circuit_open' || watch.status === 'error'
-                      ? watch.lastError?.trim()
-                      : undefined) ||
-                    watch.instruction?.trim() ||
-                    t(WATCH_STATUS_LABEL_KEYS[watch.status])
-                  return (
-                    <div key={watch.id} className="space-y-1">
-                      <div className="flex min-w-0 items-center justify-between gap-1.5">
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <Radio aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
-                          <span className="truncate font-medium text-foreground" title={watch.eventName}>
-                            {watch.eventName}
-                          </span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {watch.status === 'active' ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-5 px-1.5 text-[11px] text-muted-foreground"
-                              disabled={busyId === watch.id}
-                              onClick={() => onPauseWatch?.(watch.id)}>
-                              {t('settings.mcp.events.pause')}
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="ghost"
-                              className="h-5 px-1.5 text-[11px] text-muted-foreground"
-                              disabled={busyId === watch.id}
-                              onClick={() => onResumeWatch?.(watch.id)}>
-                              {t('settings.mcp.events.resume')}
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-5 px-1.5 text-[11px] text-muted-foreground"
-                            disabled={busyId === watch.id}
-                            onClick={() => onDeleteWatch?.(watch.id)}>
-                            {t('common.delete')}
-                          </Button>
-                        </div>
-                      </div>
-                      <div className="flex min-w-0 items-center gap-1.5 pl-5">
-                        {watch.scope === 'agent' && (
-                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
-                            {t('settings.mcp.events.detail.scope_agent')}
-                          </span>
-                        )}
-                        <p className="min-w-0 truncate text-[11px] text-muted-foreground" title={subtitle}>
-                          {subtitle}
-                        </p>
-                      </div>
                     </div>
                   )
                 })}

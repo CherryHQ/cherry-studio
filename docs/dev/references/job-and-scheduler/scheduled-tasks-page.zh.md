@@ -6,6 +6,10 @@ sources:
   - src/renderer/pages/agents/components/ScheduledTaskViews.tsx
   - src/renderer/pages/agents/components/ScheduledTaskRuns.tsx
   - src/renderer/pages/agents/components/ScheduledTaskConversation.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx
   - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
   - src/main/data/services/AgentTaskService.ts
@@ -51,11 +55,10 @@ sources:
 
 ## 在绑定的对话中
 
-任务使用的对话在三处显示任务状态，对话中的每份报告也带有标记：
+任务使用的对话在两处显示任务状态，对话中的每份报告也带有标记：
 
 - 智能体对话列表中，该对话行末显示任务状态：进行中的运行；任务暂停或错过时显示“已暂停”；已完成时显示“已结束”；否则显示下次运行时间。对话有未读内容时仍显示任务状态，并以未读圆点代替闹钟图标。对话自身的待审批、正在回复或出错状态优先占用这个位置。悬停或聚焦该行时改为显示操作按钮。
-- 顶栏提供“定时任务”按钮，在本页打开该任务。
-- 输入框上方：运行进行中时，说明已运行多久，结果会发到这个对话；排队中的运行说明即将运行。任务暂停或错过时，说明任务已暂停，并提供“管理任务”。
+- 会话详情将绑定任务与 MCP 事件监听合并在“自动化”分组中，显示当前状态（运行耗时、排队中、已暂停或已错过、已完成或下次运行时间）并提供“管理”，在本页打开该任务。存在排队中或进行中的运行，或任务处于已错过状态时，会话详情按钮会以状态圆点提示。
 - 每份报告前有标记，写明任务和时间，并提供“查看运行”，在本页打开这次运行。
 
 ## 读取与命令边界

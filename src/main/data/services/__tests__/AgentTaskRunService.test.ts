@@ -773,4 +773,37 @@ describe('AgentTaskRunService', () => {
       details.some((d) => /SEARCH .*agent_task_run USING.*PRIMARY KEY|sqlite_autoindex_agent_task_run/.test(d))
     ).toBe(true)
   })
+
+  // Catches a queued retry masking an active running run when attention().running is ordered by scheduledAt alone.
+  it('orders active running runs ahead of newer queued runs in attention()', () => {
+    const taskId = seedTask('Concurrent task')
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        {
+          id: 'active-run',
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'running',
+          scheduledAt: 1000,
+          startedAt: 1100
+        },
+        {
+          id: 'queued-newer',
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'queued',
+          scheduledAt: 2000,
+          startedAt: null
+        }
+      ])
+      .run()
+
+    expect(agentTaskRunService.attention().running).toEqual([
+      { taskId, startedAt: new Date(1100).toISOString() },
+      { taskId, startedAt: null }
+    ])
+  })
 })

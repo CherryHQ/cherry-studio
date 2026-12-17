@@ -6,6 +6,10 @@ sources:
   - src/renderer/pages/agents/components/ScheduledTaskViews.tsx
   - src/renderer/pages/agents/components/ScheduledTaskRuns.tsx
   - src/renderer/pages/agents/components/ScheduledTaskConversation.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/AgentRightPane.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx
+  - src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx
   - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
   - src/main/data/services/AgentTaskService.ts
@@ -51,11 +55,10 @@ A task that reuses a session starts each run from a fork of its bound conversati
 
 ## In the bound conversation
 
-The conversation a task uses shows the task's state in three places, and each report in it is marked:
+The conversation a task uses shows the task's state in two places, and each report in it is marked:
 
 - Its row in the Agent's conversation list ends with the task's state: a run in progress, Paused for a paused or missed task, Ended for a completed one, or the next run time. An unread conversation keeps the task's state and shows its unread dot in place of the alarm clock. The row's own approval, reply in progress, or error takes that place first. Hovering or focusing the row shows its actions instead.
-- The header offers Scheduled task, which opens the task on this page.
-- Above the composer, a run in progress says how long it has run and that its result comes to this conversation; a queued run says it is about to run. A paused or missed task says that it is paused and offers Manage task.
+- Session Details groups the bound task alongside MCP event watches in the Automations section, showing its current state (running duration, queued, paused or missed, completed, or next run) with a Manage action that opens the task on this page. When a run is queued or running, or a task is missed, the Session Details button reflects that state with its indicator dot.
 - Each report starts with a marker that names its task and time, with View run, which opens that run on this page.
 
 ## Read and command boundaries

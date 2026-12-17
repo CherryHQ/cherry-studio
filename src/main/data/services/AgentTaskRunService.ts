@@ -784,7 +784,10 @@ export class AgentTaskRunService {
       .select({ taskId: agentTaskRunTable.taskId, startedAt: agentTaskRunTable.startedAt })
       .from(agentTaskRunTable)
       .where(inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
-      .orderBy(desc(agentTaskRunTable.scheduledAt))
+      .orderBy(
+        sql`case when ${agentTaskRunTable.status} = 'running' then 0 else 1 end`,
+        desc(agentTaskRunTable.scheduledAt)
+      )
       .all()
     return {
       unread: unread.flatMap((row) => (row.taskId ? [{ taskId: row.taskId, count: row.count }] : [])),

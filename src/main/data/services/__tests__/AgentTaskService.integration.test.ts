@@ -809,6 +809,33 @@ describe('AgentTaskService active-Agent read contract', () => {
     expect('items' in upcoming && upcoming.items.map((task) => task.id)[0]).toBe(earliestOnSecondPage)
     expect('items' in upcoming && upcoming.items).toHaveLength(3)
   })
+
+  // Catches listBoundTasks() scanning all schedules/channels even when no task is bound to any conversation.
+  it('short-circuits listBoundTasks when no task is bound and returns only bound tasks when one is', () => {
+    seedAgent('owner')
+    seedTask('unbound', 'owner')
+    const boundTaskId = seedTask('bound', 'owner')
+    const session = agentSessionService.create({ agentId: 'owner', name: 'bound', workspace: { type: 'system' } })
+
+    const listAllSpy = vi.spyOn(jobScheduleService, 'listAll')
+    try {
+      expect(agentTaskService.listBoundTasks()).toEqual([])
+      expect(listAllSpy).not.toHaveBeenCalled()
+
+      jobScheduleService.update(boundTaskId, { metadata: writeTaskSessionReuse({}, { enabled: true, revision: 0 }) })
+      dbh.db
+        .update(agentSessionTable)
+        .set({ taskId: boundTaskId, isTaskReuseTarget: true })
+        .where(eq(agentSessionTable.id, session.id))
+        .run()
+
+      expect(agentTaskService.listBoundTasks()).toEqual([
+        expect.objectContaining({ id: boundTaskId, reuseSessionId: session.id })
+      ])
+    } finally {
+      listAllSpy.mockRestore()
+    }
+  })
 })
 
 describe('AgentTaskService ownership mutation contract', () => {

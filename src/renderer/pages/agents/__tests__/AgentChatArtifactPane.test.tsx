@@ -14,11 +14,6 @@ import type { AbsoluteFilePath } from '@shared/types/file'
 
 import AgentChat from '../AgentChat'
 
-vi.mock('../components/ScheduledTaskConversation', () => ({
-  TaskConversationButton: () => null,
-  TaskConversationNotice: () => null
-}))
-
 const ipcRequestMock = vi.hoisted(() => vi.fn())
 const showDoctorMock = vi.hoisted(() => vi.fn())
 

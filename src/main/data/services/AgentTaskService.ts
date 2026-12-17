@@ -446,7 +446,11 @@ export class AgentTaskService {
 
   /** Tasks of active Agents that are bound to a conversation. */
   listBoundTasks(): ScheduledTaskEntity[] {
-    return this.queryTasks({}).tasks.filter((task) => task.reuseSessionId !== null)
+    const boundSessionIds = agentSessionService.getAllBoundTaskSessionIds()
+    if (boundSessionIds.size === 0) return []
+    return this.queryTasks({ scheduleIds: [...boundSessionIds.keys()] }).tasks.filter(
+      (task) => task.reuseSessionId !== null
+    )
   }
 
   /** Cross-agent listing for the settings overview — one scan instead of one per agent. */
@@ -470,6 +474,7 @@ export class AgentTaskService {
   queryTasks(
     options: Omit<ListOptions, 'sortBy'> & {
       agentId?: string
+      scheduleIds?: readonly string[]
       status?: ListTasksQuery['status']
       sortBy?: ListOptions['sortBy'] | ListTasksQuery['sortBy']
     }
@@ -478,10 +483,13 @@ export class AgentTaskService {
     total: number
     activeTotal: number
   } {
-    const { agentId, limit, offset } = options
+    const { agentId, scheduleIds, limit, offset } = options
+    const scheduleSet = scheduleIds ? new Set(scheduleIds) : null
+    if (scheduleSet?.size === 0) return { tasks: [], total: 0, activeTotal: 0 }
     const all = jobScheduleService.listAll({ type: AGENT_TASK_TYPE })
 
     const candidates = all.filter((s) => {
+      if (scheduleSet && !scheduleSet.has(s.id)) return false
       const template = normalizeAgentTaskTemplate(s.jobInputTemplate)
       if (!template) return false
       if (agentId !== undefined && template.agentId !== agentId) return false

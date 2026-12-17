@@ -11,10 +11,6 @@ import AgentChat from '../AgentChat'
 
 const renderAgentChat = (ui: ReactNode) => render(ui, { wrapper: FileEditSessionProvider })
 
-vi.mock('../components/ScheduledTaskConversation', () => ({
-  TaskConversationButton: () => null,
-  TaskConversationNotice: () => null
-}))
 vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   ...(await importOriginal()),
   Badge: ({ children }: PropsWithChildren) => <span>{children}</span>,
