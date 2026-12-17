@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -70,6 +71,7 @@ import type { Model } from '@shared/data/types/model'
 
 import AgentChatMain from './AgentChatMain'
 import AgentComposerSlot from './AgentComposerSlot'
+import { pageContextText, withPageContext } from './agentTurns'
 import { AgentChatNavbar } from './components/AgentChatNavbar'
 import AgentCitationsPanel from './components/AgentCitationsPanel'
 import {
@@ -144,6 +146,7 @@ function AgentTopBarControls(props: AgentTopBarControlsProps) {
 }
 
 interface AgentChatProps {
+  getPageContext?: () => readonly AgentPageContext[]
   /** Page-owned toolbar that replaces the standard Agent navbar. */
   conversationToolbar?: ReactNode
   centerSurface?: ConversationCenterSlot | null
@@ -222,6 +225,7 @@ interface AgentChatLayoutProps {
 }
 
 const AgentChat = ({
+  getPageContext,
   conversationToolbar,
   centerSurface,
   pane,
@@ -528,6 +532,15 @@ const AgentChat = ({
       const live = liveSessionRef.current
       const targetSession = live.session
       if (!targetSession) return false
+      const page = getPageContext?.()
+      if (page?.length && !options?.body?.resendUnsentMessageId) {
+        if (options?.body)
+          options = {
+            ...options,
+            body: { ...options.body, userMessageParts: withPageContext(options.body.userMessageParts, page) }
+          }
+        else message = { text: (message?.text ?? '') + pageContextText(page) }
+      }
       return agentWorkspaceProvisioningService.sendWithProvision({
         session: targetSession,
         isEmptyConversation: live.isEmptyConversation,
@@ -541,7 +554,7 @@ const AgentChat = ({
             : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
       })
     },
-    [t]
+    [t, getPageContext]
   )
 
   const sendAgentPrompt = useCallback(
@@ -623,11 +636,11 @@ const AgentChat = ({
   const browserEnabled = !!activeAgent && !activeAgent.disabledTools?.includes(BROWSER_TOOL_GROUP)
   const rightPaneTools =
     !centerSurface && (sessionSnapshot || resourcePane) ? (
-      <>
+      <div className="flex items-center gap-2">
         <AgentSessionHeaderSlots />
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
         <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
-      </>
+      </div>
     ) : undefined
   let topBar: ReactNode
   let center: ReactNode

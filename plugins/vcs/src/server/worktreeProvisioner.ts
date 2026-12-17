@@ -11,6 +11,7 @@ import type {
   WorkspaceEnvironmentReleaseRisk
 } from '@cherrystudio/plugin-sdk/server/agent'
 
+import { gitWorktreeId } from '../contract'
 import { type Git, GitCommandError } from './git'
 import { currentHeadRef, readRepo } from './repo'
 import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } from './settings'
@@ -57,7 +58,7 @@ export function createWorktreeProvisioner(deps: {
   const loadSettings = () => (getSettings ? getSettings() : Promise.resolve(DEFAULT_VCS_SETTINGS))
 
   return {
-    id: 'worktree',
+    id: gitWorktreeId,
     labelKey: 'worktree.label',
     optionsSchema: OptionsSchema,
     stateSchema: StateSchema,

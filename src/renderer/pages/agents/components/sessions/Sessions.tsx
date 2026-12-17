@@ -3,7 +3,6 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
-import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
@@ -108,10 +107,7 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
-import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { classifyTurn } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
@@ -123,6 +119,7 @@ import {
   isAgentSessionNotFoundError
 } from '@shared/ipc/errors/ai'
 
+import { isAgentSessionBusy } from '../../agentTurns'
 import { rejectPendingAgentSessionImageActions } from '../../messages/agentSessionImageActionBus'
 import type { CreateAgentSessionDefaults } from '../../types'
 import { useOptionalAgentFileNavigation } from '../AgentRightPane'
@@ -173,14 +170,6 @@ type SessionsProps = ControlledSessionsProps
 const EMPTY_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
 
 const logger = loggerService.withContext('AgentSessions')
-
-function isAgentSessionBusy(sessionId: string): boolean {
-  const topicId =
-    cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
-  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
-  const flags = classifyTurn(entry?.status)
-  return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0
-}
 
 function permanentAgentDeleteError(err: unknown, message: (key: string) => string): Error {
   if (isAgentNotFoundError(err)) return new Error(message('recycle_bin.delete.stale'))

@@ -30,6 +30,13 @@ import { getMessageListItemModel } from '../utils/messageListItem'
 
 const logger = loggerService.withContext('ErrorBlock')
 const HTTP_ERROR_CODES = [400, 401, 402, 403, 404, 413, 429, 500, 502, 503, 504]
+const HTTP_400_CONFLICTING_CATEGORIES: ReadonlySet<ErrorCategory> = new Set([
+  'auth',
+  'content',
+  'context_length',
+  'quota',
+  'rate_limit'
+])
 const ERROR_DESCRIPTION_COLOR = 'var(--muted-foreground)'
 const ERROR_DETAIL_COLOR = 'var(--foreground-tertiary)'
 
@@ -139,7 +146,7 @@ const ErrorMessage: React.FC<{
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
     !(errorStatus === 429 && category === 'quota') &&
-    !(errorStatus === 400 && (category === 'content' || category === 'quota' || category === 'context_length'))
+    !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category))
   ) {
     return (
       <span>

@@ -742,6 +742,10 @@ export abstract class ClaudeSdkConnection<
       this.currentSources.clear()
     } else if (control.type === 'session') {
       if (contextId !== this.context?.id) return
+      if ('permissionMode' in control) {
+        const error = this.confirmPermissionMode?.(control.permissionMode)
+        if (error) return { type: 'error', error }
+      }
       if (control.sessionId !== this.handle!.claude.sessionId) {
         const opened = await this.runtime!.open({
           backendId: this.handle!.thread.backendId,
@@ -777,9 +781,9 @@ export abstract class ClaudeSdkConnection<
       }
       this.updateResumeToken(control.sessionId)
     } else if (control.type === 'diagnostic') {
-      logger.warn(control.message, { detail: control.detail })
+      logger.warn(control.message, { sessionId: this.input.sessionId, detail: control.detail })
     } else if (control.type === 'result') {
-      if (control.sessionId !== this.handle?.claude.sessionId) return
+      if (control.sessionId !== this.handle?.claude.sessionId && !control.failure?.startupReason) return
       // Only task runs request structured output. Running out of retries still finishes the turn, and the
       // run keeps its final reply as the report instead of failing.
       const failure = control.failure?.subtype === 'error_max_structured_output_retries' ? undefined : control.failure
@@ -1003,6 +1007,7 @@ export abstract class ClaudeSdkConnection<
   /** Runs before a turn or a steer is submitted; a throw keeps the input from the CLI. */
   protected async checkInput(): Promise<void> {}
 
+  protected confirmPermissionMode?(effective: string | undefined): Error | undefined
   protected acceptNative?(batch: ClaudeObservation): void
   protected commandAllowed(command: AgentSessionSlashCommand): boolean {
     return !isHostManagedSlashCommand(command)

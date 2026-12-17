@@ -66,6 +66,14 @@ export const useAgent = (id: string | null) => {
   return { agent, error, isLoading, revalidate }
 }
 
+export function isSelectableAgent(agent: AgentEntity): boolean {
+  if (agent.type !== 'local') return true
+  const runtime = agent.localRuntime
+  return (
+    !!runtime?.enabled && (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
+  )
+}
+
 /**
  * List + mutate all agents. Plain deletion removes the agent only; sessions are
  * preserved as orphaned history unless a caller explicitly requests session deletion.
@@ -82,15 +90,7 @@ export const useAgents = (options: { enabled?: boolean; includeDisabledLocal?: b
   })
   useDataChange(enabled ? '/agents' : [], () => void refetch())
   const agents = useMemo<AgentEntity[]>(
-    () =>
-      (data?.items ?? []).filter((a) => {
-        if (options.includeDisabledLocal || a.type !== 'local') return true
-        const runtime = a.localRuntime
-        return (
-          runtime?.enabled &&
-          (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
-        )
-      }),
+    () => (data?.items ?? []).filter((a) => options.includeDisabledLocal || isSelectableAgent(a)),
     [data, options.includeDisabledLocal]
   )
   const invalidate = useInvalidateCache()

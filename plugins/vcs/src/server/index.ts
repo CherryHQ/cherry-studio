@@ -3,7 +3,7 @@ import path from 'node:path'
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook, agentWorkspaceProvisionerToken } from '@cherrystudio/plugin-sdk/server/agent'
 
-import { vcsProviderToken } from '../contract'
+import { gitProviderId, vcsProviderToken } from '../contract'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
 import { getWorkspaceCurrentBranch, inspectBranchSwitch, listGitRefs, switchBranch } from './refs'
@@ -12,7 +12,7 @@ import { readVcsSettings } from './settings'
 import { createGitVcsProvider } from './vcsProvider'
 import { createWorktreeProvisioner } from './worktreeProvisioner'
 
-export const VCS_PLUGIN_ID = 'builtin.vcs'
+export const VCS_PLUGIN_ID = gitProviderId
 
 export const vcsServerPlugin = defineServerPlugin({
   id: VCS_PLUGIN_ID,
@@ -25,7 +25,7 @@ export const vcsServerPlugin = defineServerPlugin({
     const provider = createGitVcsProvider(git, { tempDir: path.join(ctx.paths.data, 'tmp') })
     ctx.registerProvider(vcsProviderToken, provider)
     const legacyWorktreesRoot = path.join(ctx.paths.data, 'worktrees')
-    const defaultWorktreesRoot = ctx.paths.home ? path.join(ctx.paths.home, 'worktrees') : legacyWorktreesRoot
+    const defaultWorktreesRoot = ctx.paths.userAssets
     ctx.registerProvider(
       agentWorkspaceProvisionerToken,
       createWorktreeProvisioner({

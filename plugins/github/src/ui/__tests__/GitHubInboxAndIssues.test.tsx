@@ -139,7 +139,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
 }))
 
 vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
-  useAgentHost: () => null
+  useAgentClient: () => null
 }))
 
 vi.mock('../IssueMarkdownBody', () => ({

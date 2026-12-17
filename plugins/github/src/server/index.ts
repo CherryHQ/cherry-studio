@@ -1,8 +1,6 @@
-import path from 'node:path'
-
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
-import { vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
+import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
@@ -22,11 +20,12 @@ export const githubServerPlugin = defineServerPlugin({
       getSettings
     })
     const adapter = createGhCliGitHubAdapter(cli, {
-      getVcsProvider: () => ctx.getProviders(vcsProviderToken)[0] ?? null,
+      getVcsProvider: () =>
+        ctx.getProviders(vcsProviderToken).find((provider) => provider.id === gitProviderId) ?? null,
       getSettings,
       memoryCache: ctx.memoryCache,
       dataDir: ctx.paths.data,
-      reposDir: path.join(ctx.paths.home ?? ctx.paths.data, 'repos')
+      reposDir: ctx.paths.userAssets
     })
 
     const os = implement(githubRpcContract).$context<CallContext>()

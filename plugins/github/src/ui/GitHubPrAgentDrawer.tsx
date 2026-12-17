@@ -11,17 +11,20 @@ import {
   GitBranch,
   Loader2,
   Plus,
+  Trash2,
   X
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import {
-  type HostAgentSessionSummary,
-  type HostAgentSummary,
-  type HostAgentWorkspaceSummary,
-  useAgentHost
+  AgentConversation,
+  type AgentSessionSummary,
+  type AgentSummary,
+  type WorkspaceSummary,
+  useAgentClient
 } from '@cherrystudio/plugin-sdk/ui/agent'
+import { gitReviewWorktree } from '@cherrystudio/plugin-vcs/contract'
 import {
   Badge,
   Button,
@@ -40,9 +43,6 @@ import {
 } from '@cherrystudio/ui'
 
 import type { AccountPullRequestDetail, GitHubRpcContract } from '../server/rpcContract'
-
-const VCS_PLUGIN_ID = 'builtin.vcs'
-const WORKTREE_PROVISIONER_ID = 'worktree'
 
 export function buildPrWorktreeBranchName(prNumber: number, headRefName: string): string {
   const slug = headRefName
@@ -68,7 +68,7 @@ export function GitHubPrAgentDrawer({
   readonly detail: Pick<AccountPullRequestDetail, 'number' | 'title' | 'headRefName'>
   readonly onClose: () => void
 }) {
-  const agentHost = useAgentHost()
+  const agentHost = useAgentClient()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const host = useHostActions()
   const { t } = usePluginTranslation()
@@ -80,10 +80,10 @@ export function GitHubPrAgentDrawer({
   const storedSessionIds = useMemo(() => sessionsByPr[prKey] ?? [], [prKey, sessionsByPr])
 
   const [loadingInit, setLoadingInit] = useState(true)
-  const [agents, setAgents] = useState<readonly HostAgentSummary[]>([])
-  const [workspaces, setWorkspaces] = useState<readonly HostAgentWorkspaceSummary[]>([])
+  const [agents, setAgents] = useState<readonly AgentSummary[]>([])
+  const [workspaces, setWorkspaces] = useState<readonly WorkspaceSummary[]>([])
   const [remoteByWorkspaceId, setRemoteByWorkspaceId] = useState<Readonly<Record<string, string>>>({})
-  const [liveSessions, setLiveSessions] = useState<readonly HostAgentSessionSummary[]>([])
+  const [liveSessions, setLiveSessions] = useState<readonly AgentSessionSummary[]>([])
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'chat' | 'setup'>('setup')
 
@@ -92,6 +92,7 @@ export function GitHubPrAgentDrawer({
   const [useWorktree, setUseWorktree] = useState(true)
   const [cloning, setCloning] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [cleaningUp, setCleaningUp] = useState(false)
   const [progressStageKey, setProgressStageKey] = useState<string | null>(null)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -103,7 +104,7 @@ export function GitHubPrAgentDrawer({
   const refreshWorkspacesAndMatches = useCallback(
     async (preferredWorkspaceId?: string) => {
       if (!agentHost) return
-      const wsList = await agentHost.listWorkspaces()
+      const wsList = await agentHost.workspaces.list()
       setWorkspaces(wsList)
       const matched =
         wsList.length > 0
@@ -169,15 +170,15 @@ export function GitHubPrAgentDrawer({
     void (async () => {
       try {
         const [agentList, sessionResults] = await Promise.all([
-          currentHost.listAgents(),
-          Promise.all(initialSessionIds.map((id) => currentHost.getSession(id).catch(() => null)))
+          currentHost.agents.list(),
+          Promise.all(initialSessionIds.map((id) => currentHost.sessions.get(id).catch(() => null)))
         ])
         if (cancelled) return
 
         setAgents(agentList)
         setSelectedAgentId((cur) => (cur && agentList.some((a) => a.id === cur) ? cur : (agentList[0]?.id ?? '')))
 
-        const resolved = sessionResults.filter((s): s is HostAgentSessionSummary => s !== null)
+        const resolved = sessionResults.filter((s): s is AgentSessionSummary => s !== null)
         setLiveSessions(resolved)
         if (resolved.length !== initialSessionIds.length) {
           const validIds = resolved.map((s) => s.id)
@@ -211,9 +212,9 @@ export function GitHubPrAgentDrawer({
     if (!agentHost) return
     setErrorMsg(null)
     try {
-      const picked = await agentHost.pickFolder()
+      const picked = await agentHost.ui.pickDirectory()
       if (!picked) return
-      const registered = await agentHost.registerWorkspace(picked)
+      const registered = await agentHost.workspaces.register(picked)
       setWorkspaceByRepo((prev) => ({ ...prev, [repoKey]: registered.id }))
       await refreshWorkspacesAndMatches(registered.id)
     } catch (err) {
@@ -229,7 +230,7 @@ export function GitHubPrAgentDrawer({
     setErrorMsg(null)
     try {
       const cloned = await client.inbox.cloneRepo({ owner, repo })
-      const registered = await agentHost.registerWorkspace(cloned.path, `${owner}/${repo}`)
+      const registered = await agentHost.workspaces.register(cloned.path, `${owner}/${repo}`)
       setWorkspaceByRepo((prev) => ({ ...prev, [repoKey]: registered.id }))
       await refreshWorkspacesAndMatches(registered.id)
       host.notify({
@@ -251,35 +252,19 @@ export function GitHubPrAgentDrawer({
     setErrorMsg(null)
     setProgressStageKey(useWorktree ? 'worktree.progress.fetching' : null)
 
-    const operationId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `pr-agent-${Date.now()}-${Math.random().toString(16).slice(2)}`
-
-    const unsubscribe = agentHost.subscribeProvisionProgress(operationId, (prog) => {
-      setProgressStageKey(prog.stageKey)
-    })
-
     try {
       const fetchRemote = remoteByWorkspaceId[selectedWorkspaceId] || 'origin'
-      const created = await agentHost.createSession({
-        operationId,
-        agentId: selectedAgentId,
-        name: `PR #${detail.number}: ${detail.title}`.slice(0, 120),
-        workspaceId: selectedWorkspaceId,
-        provisioner: useWorktree
-          ? {
-              pluginId: VCS_PLUGIN_ID,
-              provisionerId: WORKTREE_PROVISIONER_ID,
-              options: {
-                branch: targetBranch,
-                fetchRemote,
-                fetchRef: `refs/pull/${detail.number}/head`,
-                allowBranchFallback: true
-              }
-            }
-          : undefined
-      })
+      const created = await agentHost.sessions.create(
+        {
+          agentId: selectedAgentId,
+          name: `PR #${detail.number}: ${detail.title}`.slice(0, 120),
+          workspaceId: selectedWorkspaceId,
+          provisioner: useWorktree
+            ? gitReviewWorktree({ branch: targetBranch, remote: fetchRemote, ref: `refs/pull/${detail.number}/head` })
+            : undefined
+        },
+        { onProgress: (prog) => setProgressStageKey(prog.stageKey) }
+      )
 
       setWorkspaceByRepo((prev) => ({ ...prev, [repoKey]: selectedWorkspaceId }))
       setLiveSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)])
@@ -294,7 +279,6 @@ export function GitHubPrAgentDrawer({
       setErrorMsg(msg)
       host.notify({ level: 'error', title: t('pr.agent.create_failed'), description: msg })
     } finally {
-      unsubscribe()
       setCreating(false)
       setProgressStageKey(null)
     }
@@ -302,6 +286,41 @@ export function GitHubPrAgentDrawer({
 
   const activeSession = liveSessions.find((s) => s.id === activeSessionId) ?? liveSessions[0] ?? null
   const matchedWorkspaces = workspaces.filter((w) => Boolean(remoteByWorkspaceId[w.id]))
+
+  const handleCleanupActiveSession = useCallback(async () => {
+    if (!agentHost || !activeSession || cleaningUp) return
+    setCleaningUp(true)
+    try {
+      const deleted = await agentHost.ui.confirmSessionDeletion(activeSession.id)
+      if (!deleted) return
+      const remaining = liveSessions.filter((s) => s.id !== activeSession.id)
+      setLiveSessions(remaining)
+      setSessionsByPr((prev) => {
+        const cur = (prev[prKey] ?? []).filter((id) => id !== activeSession.id)
+        if (cur.length === 0) {
+          const next = { ...prev }
+          delete next[prKey]
+          return next
+        }
+        return { ...prev, [prKey]: cur }
+      })
+      if (remaining.length > 0) {
+        setActiveSessionId(remaining[0].id)
+      } else {
+        setActiveSessionId(null)
+        setViewMode('setup')
+      }
+      host.notify({ level: 'success', title: t('pr.agent.cleanup_success') })
+    } catch (err) {
+      host.notify({
+        level: 'error',
+        title: t('pr.agent.cleanup_failed'),
+        description: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setCleaningUp(false)
+    }
+  }, [activeSession, agentHost, cleaningUp, host, liveSessions, prKey, setSessionsByPr, t])
   const selectedWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])
 
@@ -323,7 +342,6 @@ export function GitHubPrAgentDrawer({
   }
 
   if (viewMode === 'chat' && activeSession) {
-    const EmbeddedChat = agentHost.EmbeddedChat
     const drawerToolbar = (
       <div className="flex h-10 w-full items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -364,6 +382,16 @@ export function GitHubPrAgentDrawer({
                 <Plus className="size-3.5" />
                 <span>{t('pr.agent.new_session')}</span>
               </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                disabled={cleaningUp}
+                onSelect={() => void handleCleanupActiveSession()}
+                className="gap-1.5 text-xs text-destructive focus:text-destructive">
+                <Trash2 className="size-3.5" />
+                <span>
+                  {t(activeSession.environmentId ? 'pr.agent.cleanup_with_worktree' : 'pr.agent.cleanup_session')}
+                </span>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -380,13 +408,33 @@ export function GitHubPrAgentDrawer({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <Tooltip
+            content={t(
+              activeSession.environmentId ? 'pr.agent.cleanup_with_worktree_tooltip' : 'pr.agent.cleanup_tooltip'
+            )}
+            asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="github-pr-agent-cleanup-btn"
+              disabled={cleaningUp}
+              aria-label={t(
+                activeSession.environmentId ? 'pr.agent.cleanup_with_worktree_tooltip' : 'pr.agent.cleanup_tooltip'
+              )}
+              onClick={() => void handleCleanupActiveSession()}
+              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive">
+              {cleaningUp ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+              <span className="hidden sm:inline">{t('pr.agent.cleanup')}</span>
+            </Button>
+          </Tooltip>
           <Tooltip content={t('pr.agent.open_in_host')} asChild>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
               aria-label={t('pr.agent.open_in_host')}
-              onClick={() => agentHost.openSessionInHost(activeSession.id)}
+              onClick={() => agentHost.ui.openSession(activeSession.id)}
               className="text-muted-foreground">
               <ExternalLink className="size-3.5" />
             </Button>
@@ -408,7 +456,23 @@ export function GitHubPrAgentDrawer({
 
     return (
       <div data-testid="github-pr-agent-drawer" className="flex h-full min-h-0 flex-col bg-background">
-        <EmbeddedChat key={activeSession.id} sessionId={activeSession.id} toolbar={drawerToolbar} />
+        <AgentConversation
+          getContext={() => [
+            {
+              id: prKey,
+              content: JSON.stringify({
+                owner,
+                repo,
+                number: detail.number,
+                title: detail.title,
+                head: detail.headRefName
+              })
+            }
+          ]}
+          key={activeSession.id}
+          sessionId={activeSession.id}
+          toolbar={drawerToolbar}
+        />
       </div>
     )
   }

@@ -26,7 +26,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useHostActions, usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
-import { useAgentHost } from '@cherrystudio/plugin-sdk/ui/agent'
+import { useAgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Badge,
   Button,
@@ -226,7 +226,7 @@ export function GitHubPrInboxPage() {
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
-  const agentHost = useAgentHost()
+  const agentHost = useAgentClient()
   const [agentDrawerOpen, setAgentDrawerOpen] = useState(false)
   const [prAgentSessions] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
   const activePrLinkedSessionCount = activeKey ? (prAgentSessions[activeKey]?.length ?? 0) : 0

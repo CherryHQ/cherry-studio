@@ -140,3 +140,31 @@ describe('plugin isolation import boundaries', () => {
     expect(status).toBe(1)
   })
 })
+
+it('rejects copied protocol shapes, private provider identities and host implementation imports', () => {
+  const files = {
+    'packages/protocol/src/domain/example.ts': 'export interface Progress {stage:string; done?:number; total?:number}',
+    'packages/plugin-sdk/src/ui/example/index.ts':
+      'export type CustomProgress = { total?:number; stage:string; done?:number }',
+    'plugins/demo/src/ui/Page.tsx':
+      "export const target = 'builtin.foreign'\nexport const host = () => import('@renderer/ipc')\nexport const lazy = () => import('../../../../src/renderer/pages/agents/AgentChat')",
+    'plugins/demo/src/contract/index.ts':
+      "export const id = 'builtin.demo'\nexport interface ProgressOptions {stage:string; count:number}",
+    'plugins/demo/src/ui/Changes.tsx': "export { PatchDiff } from '@pierre/diffs/react'",
+    'packages/plugin-sdk/src/server/example/index.ts':
+      "export type { Progress } from '@cherrystudio/protocol/domain/example'"
+  }
+  const { diagnostics } = lintSources(files)
+  expect(
+    diagnostics
+      .filter((d) => d.code.includes('contract-owner'))
+      .map((d) => d.filename)
+      .sort()
+  ).toEqual([
+    Object.keys(files)[1],
+    Object.keys(files)[4],
+    Object.keys(files)[2],
+    Object.keys(files)[2],
+    Object.keys(files)[2]
+  ])
+})

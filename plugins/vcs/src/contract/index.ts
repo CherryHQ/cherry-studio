@@ -212,3 +212,14 @@ export interface VcsProvider {
 }
 
 export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
+
+// The Git implementation owns its provisioner identity and branch collision policy.
+export const gitProviderId = 'builtin.vcs'
+export const gitWorktreeId = 'worktree'
+export function gitReviewWorktree(input: { branch: string; remote: string; ref: string }) {
+  return {
+    pluginId: gitProviderId,
+    provisionerId: gitWorktreeId,
+    options: { branch: input.branch, fetchRemote: input.remote, fetchRef: input.ref, allowBranchFallback: true }
+  }
+}

@@ -935,6 +935,12 @@ from `ClaudeCodeWarmQueryManager.consume(...)` to that owner with its captured
 credentials and process-exit barrier; otherwise the package starts it.
 The desktop reserves or restores a Claude backend/context before dispatch.
 It consumes paired native/common observations without a second Query iterator.
+Cold and warm launches deliver inline settings through the initialization request.
+Startup failures retain their SDK reason codes and cannot replace the resume target.
+The desktop logs warning tags, plugin problems and `session_writes_lost` separately
+from turn results. A late write failure can leave native history incomplete while
+the received answer remains available. An unchecked Auto action preserves the
+answer and reports the failed permission check separately.
 
 Cherry-managed models always use the internal gateway, including Anthropic
 models and same-provider background model slots. The subprocess receives only
@@ -1628,7 +1634,7 @@ observation and releases access last.
 the root as a straggler, and a later drain can retry. Retained root delivery failures and unsuccessful
 session closes also report the session as a straggler. The write-quiesce barrier operates independently
 of the BaseService lifecycle pause and leaves service state untouched.
-The repository's Claude Agent SDK 0.3.311 patch forwards the existing host-only native idle event
+The repository's Claude Agent SDK patch forwards the existing host-only native idle event
 after background work. The adapter needs that authoritative fact to release background occupancy;
 missing idle evidence remains a straggler instead of allowing backup. The patch changes only the
 JavaScript iterator filter, preserving SDK state bookkeeping and the CLI executable.

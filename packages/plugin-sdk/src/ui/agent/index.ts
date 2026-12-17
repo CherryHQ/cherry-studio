@@ -1,6 +1,14 @@
-import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
+import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use } from 'react'
 
-import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
+import type {
+  AgentSessionScope,
+  AgentSummary,
+  WorkspaceSummary,
+  AgentSessionSummary,
+  CreateAgentSessionInput,
+  WorkspaceEnvironmentProgress,
+  AgentPageContext
+} from '@cherrystudio/protocol/domain/agent-session'
 import type {
   DiffFileChangeKind,
   DiffFileContent,
@@ -235,77 +243,80 @@ export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
 }
 
-export interface HostAgentSummary {
-  readonly id: string
-  readonly name: string
-  readonly model?: string | null
+export type {
+  AgentSummary,
+  WorkspaceSummary,
+  AgentSessionSummary,
+  CreateAgentSessionInput,
+  WorkspaceEnvironmentProgress,
+  AgentPageContext
 }
 
-export interface HostAgentWorkspaceSummary {
-  readonly id: string
-  readonly name: string
-  readonly path: string
-}
-
-export interface HostAgentSessionSummary {
-  readonly id: string
-  readonly agentId: string | null
-  readonly name: string
-  readonly workspaceId: string | null
-  readonly workspacePath: string | null
-  readonly environmentId: string | null
-  readonly environmentName: string | null
-  readonly updatedAt: string | number
-}
-
-export interface CreateEmbeddedAgentSessionInput {
-  readonly operationId: string
-  readonly agentId: string
-  readonly name: string
-  readonly workspaceId: string
-  readonly provisioner?: {
-    readonly pluginId: string
-    readonly provisionerId: string
-    readonly options: unknown
+export interface AgentClient {
+  readonly agents: { list(): Promise<readonly AgentSummary[]> }
+  readonly sessions: {
+    get(sessionId: string): Promise<AgentSessionSummary | null>
+    create(
+      input: CreateAgentSessionInput,
+      options?: { onProgress?: (progress: WorkspaceEnvironmentProgress) => void; signal?: AbortSignal }
+    ): Promise<AgentSessionSummary>
+  }
+  readonly turns: {
+    submit(sessionId: string, text: string, context?: readonly AgentPageContext[]): Promise<boolean>
+    cancel(sessionId: string): Promise<void>
+  }
+  readonly workspaces: {
+    list(): Promise<readonly WorkspaceSummary[]>
+    register(path: string, name?: string): Promise<WorkspaceSummary>
+  }
+  readonly ui: {
+    pickDirectory(): Promise<string | null>
+    openSession(sessionId: string): void
+    confirmSessionDeletion(sessionId: string): Promise<boolean>
   }
 }
 
-export interface EmbeddedAgentChatProps {
+export interface AgentConversationProps {
   readonly sessionId: string
   readonly toolbar?: ReactNode
   readonly className?: string
+  readonly getContext?: () => readonly AgentPageContext[]
 }
 
-export interface EmbeddedProvisionProgress {
-  readonly stageKey: string
-  readonly completed?: number
-  readonly total?: number
+export interface AgentChatSlotProps extends Omit<AgentConversationProps, 'sessionId'> {
+  readonly resourceId: string
+  readonly sessionId?: string
+  readonly name: string
+  readonly onSessionCreated?: (session: AgentSessionSummary) => void
 }
 
-export interface AgentHostCapabilities {
-  listAgents(): Promise<readonly HostAgentSummary[]>
-  listWorkspaces(): Promise<readonly HostAgentWorkspaceSummary[]>
-  pickFolder(): Promise<string | null>
-  registerWorkspace(path: string, name?: string): Promise<HostAgentWorkspaceSummary>
-  getSession(sessionId: string): Promise<HostAgentSessionSummary | null>
-  createSession(input: CreateEmbeddedAgentSessionInput): Promise<HostAgentSessionSummary>
-  subscribeProvisionProgress(operationId: string, listener: (progress: EmbeddedProvisionProgress) => void): () => void
-  openSessionInHost(sessionId: string): void
-  readonly EmbeddedChat: ComponentType<EmbeddedAgentChatProps>
+interface AgentSurface {
+  readonly ChatSlot: ComponentType<AgentChatSlotProps>
+  readonly client: AgentClient
+  readonly Conversation: ComponentType<AgentConversationProps>
 }
 
-const AgentHostContext = createContext<AgentHostCapabilities | null>(null)
+const AgentSurfaceContext = createContext<AgentSurface | null>(null)
+export const AgentClientProvider = AgentSurfaceContext.Provider
 
-export function AgentHostProvider({
-  capabilities,
-  children
-}: {
-  readonly capabilities: AgentHostCapabilities | null
-  readonly children: ReactNode
-}): ReactNode {
-  return createElement(AgentHostContext, { value: capabilities }, children)
+export function useAgentClient(): AgentClient | null {
+  return use(AgentSurfaceContext)?.client ?? null
 }
 
-export function useAgentHost(): AgentHostCapabilities | null {
-  return use(AgentHostContext)
+export function AgentConversation(props: AgentConversationProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(
+        Suspense,
+        { fallback: null },
+        createElement(surface.Conversation, { ...props, key: props.sessionId })
+      )
+    : null
+}
+
+export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
+    : null
 }
