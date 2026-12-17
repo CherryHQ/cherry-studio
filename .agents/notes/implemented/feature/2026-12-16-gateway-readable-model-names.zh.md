@@ -14,7 +14,7 @@ Status: implemented
 
 - 稳定的 registry id 原样通过（`openai:gpt-4o`），内置地址永不变化。
 - 不透明 UUID（手动添加）服务商解析为 slug 化名称、保留分隔符 `~` 与去掉连字符的完整归属 id（`Work Provider` → `work-provider~fae1d7524c88412092424968c74847b2:Qwen3-32B`）。完整 id 后缀对每个服务商唯一，可读 slug 之间不会冲突。
-- `~` 是保留命名空间：服务商创建（API schema 与 `ProviderService.create`）拒绝包含 `~` 的 id，后续创建的服务商永远无法把已公布的可读 slug 认领为自己的原始 id。在恢复的旧数据库中若原始 id 与可读 slug 相同（校验引入前），slug 映射优先认领可读 slug（原始服务商加后缀），解析器对含 `~` 的分段先走 slug 映射再精确查找——两种情况下已公布地址的归属都不变。
+- `~` 是保留命名空间：服务商创建（API schema 与 `ProviderService.create`）拒绝包含 `~` 的 id，后续创建的服务商永远无法把已公布的可读 slug 认领为自己的原始 id。在恢复的旧数据库中若原始 id 与可读 slug 相同（校验引入前），slug 映射优先认领可读 slug（原始服务商加后缀），解析器对含 `~` 的分段仅经 slug 映射解析（永不精确查找，原始 id 认领者永不会赢得映射未分配给它的分段），且此类认领者在目录中的 `legacyId` 回退为其可读地址而非有歧义的原始分段——两种情况下已公布地址的归属都不变。
 - 目录与解析器通过窄投影（仅 id/名称/preset）使用同一全量服务商集合（含已禁用）构建 slug 映射，每请求不再水合全部服务商。
 - 旧版不透明 `providerId:apiModelId` 地址作为别名永久可路由；`resolveGatewayModelAddress` 接受两种分段并始终解析到真实服务商记录。响应对象回显客户端请求的分段（可读或旧版）加规范模型 id。
 - 服务商分段永不包含 `:` 或 `@`（原生模型 id 在第一个 `:` 之后保留其自身标点），hostname 永不出现在 id 中。`api_gateway.models` 额外暴露 `legacyId`（相同时省略），以便 UI 仍能通过之前复制的 id 找到模型。
@@ -30,7 +30,7 @@ Status: implemented
 
 ## 验证
 
-- AC1 — `src/main/features/apiGateway/utils/__tests__/models.test.ts`（4 个 `#27432` 用例）：UUID 服务商展示为 `mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B` 且 `legacyId` 为 `<uuid>:Qwen3-32B`；两种形式解析到同一模型；后续服务商原始 id 与已公布可读 slug 相同时，目录与解析阶段 slug 仍归原服务商（认领者加后缀并可通过该后缀访问）；所有 id 均不含 `@`。
+- AC1 — `src/main/features/apiGateway/utils/__tests__/models.test.ts`（5 个 `#27432` 用例）：UUID 服务商展示为 `mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B` 且 `legacyId` 为 `<uuid>:Qwen3-32B`；两种形式解析到同一模型；后续服务商原始 id 与已公布可读 slug 相同时，目录与解析阶段 slug 仍归原服务商（认领者加后缀并可通过该后缀访问，其 `legacyId` 为加后缀地址），slug 映射未认领的 `~` 分段被拒绝而非精确匹配认领者原始 id；所有 id 均不含 `@`。
 - AC2 — `src/shared/utils/__tests__/apiGateway.test.ts`（slug 用例）：UUID 识别、slug 安全性（不含 `:`/`@`）、稳定 id 原样通过、完整归属后缀绑定、可读分段识别、后续服务商认领 slug 与新增排序靠前兄弟时 slug 不移动、首个冒号解析。`providers` schema 用例拒绝新服务商 id 中的 `~`；`ProviderService.create` 用例在服务边界拒绝并覆盖 `listProviderIdentities`。
 - 回归 — `routes.integration.test.ts` + `ApiGatewayService.test.ts` + `proxyStream.parse.test.ts` + `anthropicAgent.integration.test.ts`：205 项通过；`models.test.ts` + `ProviderService.create.test.ts` + `DeepSeekHarnessService.test.ts`：85 项通过；shared 套件：31 项通过；`ApiGatewayPanel.test.tsx`：7 项通过；`gatewayModel.test.ts`：7 项通过；DeepSeek IPC handler + create 套件：13 项通过。`typecheck:node` 与 `typecheck:web`：干净。
 - `pnpm docs:check`、`pnpm i18n:check` 与相关文件的 `oxlint`：干净。未运行 Electron smoke（见 PR 说明的缺口）。

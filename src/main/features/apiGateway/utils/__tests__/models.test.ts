@@ -483,13 +483,52 @@ describe('api gateway model listing', () => {
       })
 
       // The claimant is suffixed in the catalog and routable under its own slug.
-      expect(catalog.find(({ model }) => model.providerId === claimantId)?.apiModel.id).toBe(
-        `${readableSegment}-2:Qwen3-32B`
-      )
+      // Its legacyId must not be the raw-id address: that segment is the
+      // owner's readable slug and resolves to the owner, not the claimant.
+      const claimantEntry = catalog.find(({ model }) => model.providerId === claimantId)
+      expect(claimantEntry?.apiModel.id).toBe(`${readableSegment}-2:Qwen3-32B`)
+      expect(claimantEntry?.legacyId).toBe(`${readableSegment}-2:Qwen3-32B`)
       await expect(resolveGatewayModelAddress(`${readableSegment}-2:Qwen3-32B`)).resolves.toMatchObject({
         providerId: claimantId,
         uniqueModelId: claimantModel.id
       })
+    })
+
+    // Fault evidence: with an exact-lookup fallthrough for `~` segments, a
+    // readable-namespace segment the slug map did not claim would silently
+    // route to a raw-id claimant instead of failing. The identity projection
+    // here omits the claimant (as when it fails), so only exact lookup could
+    // reach it — it must not.
+    it('rejects a "~" segment the slug map does not claim instead of exact-matching a raw id', async () => {
+      const claimantId = 'claimant~deadbeef'
+      const claimantModel = {
+        id: `${claimantId}::Qwen3-32B`,
+        providerId: claimantId,
+        apiModelId: 'Qwen3-32B',
+        name: 'Claimant Qwen',
+        ownedBy: 'Claimant',
+        capabilities: []
+      }
+      const providers = [...allProviders, { id: claimantId, name: 'Claimant', isEnabled: true }]
+      mocks.listIdentities.mockReturnValue([...allProviders])
+      mocks.listModels.mockImplementation(({ providerId }: { providerId: string }) => {
+        if (providerId === uuidProviderId) return [uuidModel]
+        if (providerId === claimantId) return [claimantModel]
+        return [
+          { id: 'openai::gpt-4o', providerId: 'openai', apiModelId: 'gpt-4o', ownedBy: 'OpenAI', capabilities: [] }
+        ]
+      })
+      mocks.getProvider.mockImplementation((providerId: string) => {
+        const found = providers.find((provider) => provider.id === providerId)
+        if (found) return found
+        throw new Error(`Unknown provider ${providerId}`)
+      })
+
+      await expect(resolveGatewayModelAddress(`${claimantId}:Qwen3-32B`)).rejects.toMatchObject({ status: 400 })
+      // A claimed readable slug still resolves normally.
+      await expect(
+        resolveGatewayModelAddress('mlx-serve~fae1d7524c88412092424968c74847b2:Qwen3-32B')
+      ).resolves.toMatchObject({ providerId: uuidProviderId, uniqueModelId: uuidModel.id })
     })
 
     it('never emits "@" (hostname) in a gateway id', async () => {

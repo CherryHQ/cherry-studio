@@ -174,21 +174,22 @@ function resolveProviderBySlug(providerSegment: string): Provider | undefined {
 /**
  * Resolve a provider segment (raw id or readable slug) to its real provider record.
  * Marked segments (readable slugs, identified by the reserved `~` separator)
- * resolve through the slug map first, so a raw provider id that happens to
- * equal a readable slug — only possible in a restored pre-validation
- * database — can never steal an advertised address. Unmarked segments keep
- * exact lookup first and fall back to the slug map.
+ * resolve ONLY through the slug map — the single allocation authority. An
+ * exact-lookup fallthrough would bypass the map's claim decisions whenever
+ * the map misses (e.g. the identity projection failed), letting a raw
+ * provider id equal to a readable slug win a segment the map never assigned
+ * to it. Unmarked segments keep exact lookup first and fall back to the map.
  */
 function resolveProviderBySegment(providerSegment: string): Provider {
-  const isReadable = isGatewayReadableProviderSegment(providerSegment)
-  if (isReadable) {
+  if (isGatewayReadableProviderSegment(providerSegment)) {
     const bySlug = resolveProviderBySlug(providerSegment)
     if (bySlug) return bySlug
+    throw gatewayModelError(`Model "${providerSegment}" is not available through the API gateway`, 400)
   }
   try {
     return providerService.getByProviderId(providerSegment)
   } catch {
-    const bySlug = isReadable ? undefined : resolveProviderBySlug(providerSegment)
+    const bySlug = resolveProviderBySlug(providerSegment)
     if (bySlug) return bySlug
     throw gatewayModelError(`Model "${providerSegment}" is not available through the API gateway`, 400)
   }
@@ -264,6 +265,7 @@ export async function getGatewayModelCatalog(): Promise<
       : null
     const models = await listAllAvailableModels(providers)
     const slugMap = buildGatewayProviderSlugMap(getSlugIdentities(providers))
+    const slugOwners = new Map([...slugMap].map(([providerId, slug]) => [slug, providerId]))
 
     // Deduplicate by the human-readable gateway id ("providerSlug:apiModelId").
     // The legacy opaque address ("providerId:apiModelId") stays routable as an
@@ -294,7 +296,13 @@ export async function getGatewayModelCatalog(): Promise<
         // CherryAI default): skip it but keep every other valid model.
         continue
       }
-      const legacyId = legacyModelAddress(model, apiModelId) ?? apiModel.id
+      // In a restored pre-validation database a claimant's raw id can equal
+      // another provider's readable slug; that legacy address then resolves
+      // to the slug owner, not this model, so expose the readable address.
+      const legacyAddress = legacyModelAddress(model, apiModelId)
+      const legacyOwner = slugOwners.get(model.providerId)
+      const legacyId =
+        legacyAddress && (legacyOwner === undefined || legacyOwner === model.providerId) ? legacyAddress : apiModel.id
       if (!uniqueModels.has(apiModel.id)) {
         uniqueModels.set(apiModel.id, { apiModel, name: model.name, model, legacyId })
       }
