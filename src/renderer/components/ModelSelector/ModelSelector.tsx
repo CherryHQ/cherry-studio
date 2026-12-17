@@ -344,8 +344,9 @@ function ModelRow({
   const pinAction = !showPinActions ? null : (
     <ModelSelectorRowActionButton
       disabled={isPinActionDisabled}
+      tabIndex={isFocused ? 0 : -1}
       aria-label={t(item.isPinned ? 'models.action.unpin' : 'models.action.pin')}
-      className="size-4 rounded-sm hover:bg-transparent"
+      className="size-4 rounded-sm hover:bg-transparent focus-visible:opacity-100"
       pinned={item.isPinned}
       selected={isSelected}
       onClick={() => onPin(item.modelId)}>
@@ -955,6 +956,7 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   const focusItem = useCallback(
     (key: string, align: ModelSelectorScrollAlign = 'auto') => {
+      inputRef.current?.focus({ preventScroll: true })
       clearPendingScrollIdleFocus()
       closeDetailHoverNow()
       setFocusedItemKey(key)
