@@ -42,9 +42,11 @@ const MAX_CACHED_IMAGE_URL_BYTES = 16_777_216
  * rejection (sizes only, so the filename is re-supplied by each caller)
  * without re-decoding.
  */
-type ImageValidation =
-  | { url?: string; mediaType?: string; tooLarge?: { originalBytes: number; maxBytes: number } }
-  | null
+type ImageValidation = {
+  url?: string
+  mediaType?: string
+  tooLarge?: { originalBytes: number; maxBytes: number }
+} | null
 const imageValidations = new Map<string, ImageValidation>()
 let imageValidationBytes = 0
 
@@ -272,10 +274,11 @@ function hasJpegMultiPictureFormat(bytes: Buffer): boolean {
  * returning the rewritten part (or `null` if the bytes are unreadable, so the
  * caller can degrade to a note).
  *
- * Oversized images are downscaled to the model-bound edge and per-image byte
- * caps; when downscaling cannot fit the byte cap it throws
+ * Images over the per-image byte cap are downscaled until they fit; when
+ * downscaling cannot fit the byte cap it throws
  * {@link AttachmentImageTooLargeError} so callers can name the file and the
- * limit instead of sending a provider-rejected turn.
+ * limit instead of sending a provider-rejected turn. Edge sizing stays with
+ * the downstream provider-specific layers.
  *
  * Today the only strategy is **inline base64 `data:` URL**. The boundary is
  * named for what it will become: when provider File-API upload lands (Gemini
@@ -299,11 +302,7 @@ export async function materializeNativeFilePart(part: FileUIPart): Promise<FileU
     imageValidations.delete(key)
     imageValidations.set(key, known)
     if (known?.tooLarge) {
-      throw new AttachmentImageTooLargeError(
-        normalized.filename,
-        known.tooLarge.originalBytes,
-        known.tooLarge.maxBytes
-      )
+      throw new AttachmentImageTooLargeError(normalized.filename, known.tooLarge.originalBytes, known.tooLarge.maxBytes)
     }
     return (
       known &&
@@ -505,13 +504,17 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       // Metadata alone accepts truncated pixel data. Decode before passing through.
       await image.stats()
     }
-    // Enforce the model-bound edge cap and the provider per-image byte cap
-    // before the tiny-image pad below (the pad only grows sub-15px images,
-    // which are far under the byte cap). A shrunk image replaces the prepared
-    // URL so history caching stores the sendable bytes.
+    // Enforce the provider per-image byte cap before the tiny-image pad below
+    // (the pad only grows sub-15px images, which are far under the byte cap).
+    // A shrunk image replaces the prepared URL so history caching stores the
+    // sendable bytes. Edge sizing is deliberately not applied here: the
+    // downstream provider-specific layers (outbound media budget, CherryIN
+    // compression middleware) own edge policy, so a universal resize here
+    // would defeat their fallback isolation, tall-screenshot protection, and
+    // caller-owned preserve-geometry handling.
     const originalBytes = bytes.length
     try {
-      const clamped = await clampImageToByteBudget(bytes)
+      const clamped = await clampImageToByteBudget(bytes, MODEL_IMAGE_MAX_BYTES, Number.POSITIVE_INFINITY)
       if (clamped) {
         bytes = Buffer.from(clamped)
         prepared = {
@@ -533,8 +536,9 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
         // forwarding it only moves the rejection to the provider.
         throw new AttachmentImageTooLargeError(normalized.filename, originalBytes, MODEL_IMAGE_MAX_BYTES)
       }
-      // Edge/byte clamping is best-effort: a failure here (e.g. decoder
-      // quirk) falls through to the original bytes and the pad attempt below.
+      // Byte-cap clamping is best-effort for within-cap images: a failure here
+      // (e.g. decoder quirk) falls through to the original bytes and the pad
+      // attempt below.
       logger.warn('Failed to clamp oversized image attachment; using original bytes', {
         filename: normalized.filename,
         reason: error instanceof Error ? error.message : String(error)

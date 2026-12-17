@@ -9,6 +9,7 @@ import { prepareChatMessages } from '@main/ai/messages/attachmentRouting'
 import { toModelMessages } from '@main/ai/messages/messageRules'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
+import { MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
 import { makeModel, makeProvider } from '../../../../../__tests__/fixtures'
@@ -47,17 +48,20 @@ vi.mock('@main/data/services/McpServerService', () => ({
   mcpServerService: { list: () => ({ items: [] }) }
 }))
 
+// Block-constant texture: enough entropy to exercise JPEG re-encoding, but
+// compressible enough that the PNG stays under the 10 MiB per-image byte cap
+// enforced in `materializeNativeFilePart` (covered in fileProcessor tests),
+// so this suite isolates CherryIN dispatch-time compression/fallback behavior
+// on pass-through bytes.
 async function makeTexturedPng(width: number, height: number): Promise<Buffer> {
   const raw = Buffer.allocUnsafe(width * height * 4)
-  let seed = 0x2468ace1
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      seed = (Math.imul(seed, 1664525) + 1013904223) | 0
       const offset = (y * width + x) * 4
-      const noise = (seed >>> 24) & 0x3f
-      raw[offset] = ((x >> 2) * 5 + noise) & 0xff
-      raw[offset + 1] = ((y >> 2) * 3 + noise) & 0xff
-      raw[offset + 2] = (((x + y) >> 3) * 7 + noise) & 0xff
+      const noise = ((x >> 4) * 7 + (y >> 4) * 13) & 0x07
+      raw[offset] = ((x >> 4) * 3 + noise) & 0xff
+      raw[offset + 1] = ((y >> 4) * 3 + noise) & 0xff
+      raw[offset + 2] = (((x + y) >> 5) * 2 + noise) & 0xff
       raw[offset + 3] = 255
     }
   }
@@ -128,6 +132,8 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
     }
   ])('$name', async ({ primaryId, fallbackId, contextOwner, expectCherryInDims }) => {
     const png = await makeTexturedPng(2880, 1800)
+    // Fixture guard: materialize passes byte-fitting images through unchanged.
+    expect(png.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
     const originalBase64 = png.toString('base64')
     const originalDataUrl = `data:image/png;base64,${originalBase64}`
 

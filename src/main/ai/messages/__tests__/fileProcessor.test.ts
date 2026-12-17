@@ -370,15 +370,27 @@ describe('compressImagePayload — CherryIN image compression', () => {
     return raw
   }
 
-  it('leaves large PNG untouched in materializeNativeFilePart', async () => {
+  it('does not CherryIN-compress a large PNG in materializeNativeFilePart', async () => {
     const png = await makeTexturedPng(2200, 1400)
+    expect(png.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
     const part = filePart({
       url: `data:image/png;base64,${png.toString('base64')}`,
       mediaType: 'image/png',
       filename: 'screenshot.png'
     })
     const out = await materializeNativeFilePart(part)
-    expect(out).toEqual(part)
+    // Materialize applies only the format-preserving per-image byte-cap clamp
+    // (this fixture exceeds the cap); the CherryIN JPEG re-encode stays in
+    // `compressImagePayload`, so the part remains PNG.
+    expect(out?.mediaType).toBe('image/png')
+    expect(out?.filename).toBe('screenshot.png')
+    const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
+    expect(bytes.length).toBeLessThan(png.length)
+    const meta = await sharp(bytes).metadata()
+    expect(meta.format).toBe('png')
+    expect(meta.width).toBeLessThanOrEqual(2200)
+    expect(meta.height).toBeLessThanOrEqual(1400)
   })
 
   it('resizes and re-encodes opaque Retina screenshot to JPEG under full mode without modifying disk file', async () => {
@@ -402,7 +414,13 @@ describe('compressImagePayload — CherryIN image compression', () => {
       expect(out!.base64.length).toBeLessThan(png.toString('base64').length)
 
       const outBytes = Buffer.from(out!.base64, 'base64')
-      expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2000, height: 1250 })
+      const outMeta = await sharp(outBytes).metadata()
+      // Materialize already byte-clamped the >10 MiB fixture, so full-mode
+      // compression may start below (or resize down to) the 2000px edge; the
+      // JPEG output keeps the materialized aspect ratio and never upscales.
+      expect(outMeta.format).toBe('jpeg')
+      expect(outMeta.width).toBeLessThanOrEqual(2000)
+      expect(Math.abs((outMeta.height ?? 0) - (outMeta.width ?? 0) * (1800 / 2880))).toBeLessThanOrEqual(1)
       expect(await fs.readFile(imgPath)).toEqual(png)
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
@@ -652,20 +670,25 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
     expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(2000)
   })
 
-  it('enforces the edge cap even when bytes already fit', async () => {
+  it('passes an over-edge but byte-fitting image through unchanged', async () => {
+    // Edge sizing is provider-specific downstream (outbound media budget,
+    // CherryIN middleware with fallback isolation / preserve-geometry), so
+    // materialization must not resize a byte-fitting tall image: doing so
+    // would defeat tall-screenshot readability protection and geometry
+    // preservation before the provider-specific layer ever sees it.
     const tall = await sharp({ create: { width: 100, height: 3000, channels: 3, background: '#ff0000' } })
       .png()
       .toBuffer()
     expect(tall.length).toBeLessThan(MODEL_IMAGE_MAX_BYTES)
 
-    const out = await materializeNativeFilePart(
-      filePart({ url: `data:image/png;base64,${tall.toString('base64')}`, mediaType: 'image/png' })
-    )
+    const part = filePart({
+      url: `data:image/png;base64,${tall.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'tall.png'
+    })
+    const out = await materializeNativeFilePart(part)
 
-    expect(out).not.toBeNull()
-    const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
-    expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
-    await expect(sharp(bytes).metadata()).resolves.toMatchObject({ height: 2000 })
+    expect(out).toEqual(part)
   })
 
   it('passes an animated PNG over the edge cap but within the byte cap through unchanged', async () => {

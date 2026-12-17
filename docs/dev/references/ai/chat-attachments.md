@@ -75,16 +75,22 @@ Decided per file part in `prepareChatMessages`
   audio but excludes video; Vercel AI Gateway Astra keeps text/image only.
   AiHubMix Astra Responses accepts native audio with the same format and size
   checks; video remains gated because its Files API cannot host these uploads.
-  Locally decoded PNG, JPEG, WebP, and GIF images are clamped in
-  `validateImage` before the request bytes leave the main process: edges over
-  the 2000 px model-bound cap and sizes over the raw per-image byte cap
-  (`MODEL_IMAGE_MAX_BYTES`, the observed OpenAI-compatible limit) are
-  downscaled until both hold (EXIF orientation applied; GIF/WebP animation
-  preserved), with a short edge below the 15 px attachment compatibility
-  target padded with opaque white. Stored FileEntry and persisted message
-  part bytes remain unchanged. An animated PNG within the byte cap passes
-  through unchanged even over the edge cap, because a sharp resize would
-  drop its frames; an animated PNG over the byte cap cannot be shrunk. An
+  Locally decoded PNG, JPEG, WebP, and GIF images are byte-clamped in
+  `validateImage` before the request bytes leave the main process: sizes over
+  the raw per-image byte cap (`MODEL_IMAGE_MAX_BYTES`, the observed
+  OpenAI-compatible limit) are downscaled until they fit (EXIF orientation
+  applied; GIF/WebP animation preserved), with a short edge below the 15 px
+  attachment compatibility target padded with opaque white. Stored FileEntry
+  and persisted message part bytes remain unchanged. Edge sizing is
+  deliberately not applied in `validateImage`: the downstream
+  provider-specific layers (outbound media budget and the CherryIN
+  compression middleware below) own edge policy, so a universal resize here
+  would defeat their cross-provider fallback isolation, tall-screenshot
+  readability protection, and caller-owned preserve-geometry handling.
+  (`clampImageToByteBudget` itself still enforces the 2000 px model-bound
+  edge by default for callers that want both caps.) An animated PNG over the
+  byte cap cannot be shrunk, because a sharp resize would drop its frames.
+  An
   image that still exceeds the byte cap after downscaling to the 256 px
   floor is replaced by a named omission note (agent runtimes keep the local
   file reference) instead of reaching the provider. The raw-byte cap is not
@@ -113,9 +119,13 @@ Decided per file part in `prepareChatMessages`
   fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
   fallback still compresses on its own attempt. Animated GIF/WebP inputs and
   image generation/editing paths stay untouched; `imageValidations` remains a
-  lightweight 512-entry validation/padding cache, while compressed payloads live
-  in a separate 32 MiB byte-bounded LRU (skipping single outputs above 4 MiB,
-  with a separate 512-entry lightweight cache for unchanged decisions).
+  512-entry validation cache (byte-bounded as described above), while compressed
+  payloads live in a separate 32 MiB byte-bounded LRU (skipping single outputs
+  above 4 MiB, with a separate 512-entry lightweight cache for unchanged
+  decisions). The middleware compresses whatever inline bytes reach it, so on
+  paths that pass through `materializeNativeFilePart` the format-preserving
+  byte-cap clamp has already applied and the CherryIN re-encode is a second,
+  provider-specific pass.
 - Unknown extensions undergo a conservative content sniff (binary detection +
   encoding confidence). Binary bytes or ambiguous legacy encodings get a short
   unsupported note instead of being decoded into mojibake.
