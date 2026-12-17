@@ -1,9 +1,12 @@
+import path from 'node:path'
+
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { BaseService } from '@main/core/lifecycle'
+import type * as MainFileUtils from '@main/utils/file'
 import { COMPOSER_FOLLOWUP_ACCEPTANCE_CACHE_KEY, COMPOSER_FOLLOWUPS_CACHE_KEY } from '@shared/ai/composerFollowups'
 import type { ComposerQueuedMessagePayload } from '@shared/ai/transport'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -12,6 +15,7 @@ import { ComposerFollowupQueueService } from '../ComposerFollowupQueueService'
 
 const agentWorkspace = vi.hoisted(() => ({ path: '/workspace', type: 'user' as 'user' | 'system' }))
 const agentEnvironment = vi.hoisted(() => ({ current: null as { path: string } | null }))
+const useWin32Paths = vi.hoisted(() => ({ enabled: false }))
 
 vi.mock('@main/data/services/AgentSessionService', () => ({
   agentSessionService: { getById: vi.fn(() => ({ workspace: agentWorkspace, environment: agentEnvironment.current })) }
@@ -20,6 +24,21 @@ vi.mock('@main/data/services/AgentSessionService', () => ({
 vi.mock('@main/services/file', () => ({
   getMetadataByPath: vi.fn(async () => ({ kind: 'file', mime: 'text/plain', size: 4, mtimeMs: 1 }))
 }))
+
+vi.mock('@main/utils/file', async (importOriginal) => {
+  const actual = await importOriginal<typeof MainFileUtils>()
+  return {
+    ...actual,
+    isSameOrInside: vi.fn((candidate: string, container: string) => {
+      if (!useWin32Paths.enabled) return actual.isSameOrInside(candidate, container)
+      const a = path.win32.resolve(candidate).toLowerCase()
+      const b = path.win32.resolve(container).toLowerCase()
+      if (a === b) return true
+      const rel = path.win32.relative(b, a)
+      return rel.length > 0 && rel !== '..' && !rel.startsWith('..\\') && !path.win32.isAbsolute(rel)
+    })
+  }
+})
 
 const draft = { text: 'queued follow-up', tokens: [] }
 const payload = (overrides: Partial<ComposerQueuedMessagePayload> = {}): ComposerQueuedMessagePayload => ({
@@ -61,8 +80,10 @@ describe('ComposerFollowupQueueService', () => {
   let createInternalEntry: ReturnType<typeof vi.fn>
 
   beforeEach(() => {
+    agentWorkspace.path = '/workspace'
     agentWorkspace.type = 'user'
     agentEnvironment.current = null
+    useWin32Paths.enabled = false
     BaseService.resetInstances()
     MockMainCacheServiceUtils.resetMocks()
     MockApplicationUtils.resetServices()
@@ -405,6 +426,88 @@ describe('ComposerFollowupQueueService', () => {
       path: envFilePath,
       cleanupPolicy: 'delete_when_unreferenced'
     })
+  })
+
+  it('internalizes Windows UNC environment attachments via managed copy without pausing the queue', async () => {
+    useWin32Paths.enabled = true
+    agentWorkspace.path = 'C:\\workspace'
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '\\\\server\\share\\session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const uncFilePath = '\\\\server\\share\\session-env\\notes.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-unc',
+            path: uncFilePath,
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: uncFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    const [, request] = dispatch.mock.calls[0]
+    expect(request.userMessageParts.at(-1)).toMatchObject({
+      type: 'file',
+      url: 'file:///internal/entry-1.txt',
+      filename: 'notes.txt',
+      providerMetadata: {
+        cherry: {
+          fileEntryId: 'entry-1',
+          fileTokenSourceId: 'source-unc',
+          originalPath: uncFilePath
+        }
+      }
+    })
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
+    expect(cacheService.getShared(COMPOSER_FOLLOWUPS_CACHE_KEY(agentTopicId))).toBeUndefined()
+  })
+
+  it('internalizes forward-slash UNC environment attachments instead of collapsing leading slashes', async () => {
+    agentWorkspace.type = 'user'
+    agentEnvironment.current = { path: '//server/share/session-env' }
+    const agentTopicId = 'agent-session:session-1'
+    const uncFilePath = '//server/share/session-env/notes.txt' as AbsoluteFilePath
+    const item = service.enqueue({
+      topicId: agentTopicId,
+      draft,
+      payload: payload({
+        attachments: [
+          {
+            fileTokenSourceId: 'source-unc-slash',
+            path: uncFilePath,
+            name: 'notes.txt',
+            origin_name: 'notes.txt',
+            ext: '.txt',
+            size: 4,
+            type: 'document'
+          }
+        ]
+      })
+    })
+
+    await expect(service.send(agentTopicId, item.id)).resolves.toBe(true)
+
+    expect(createInternalEntry).toHaveBeenCalledWith({
+      source: 'path',
+      path: uncFilePath,
+      cleanupPolicy: 'delete_when_unreferenced'
+    })
+    expect(service.hasQueuedItems(agentTopicId)).toBe(false)
   })
 
   it('materializes attachment bytes in main when dispatching a queued draft', async () => {
