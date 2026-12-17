@@ -280,8 +280,13 @@ vi.mock(import('../runtime/aiSdk/retry/retryPolicy'), async (importOriginal) => 
 
 const { listModels: listModelsFromProviderActual } =
   await vi.importActual<typeof ListModelsModule>('../provider/listModels')
-const { AiService, imageInputEntryParams, resolveGeneratedImageMediaType, resolveRequiredNativeFileSupport } =
-  await import('../AiService')
+const {
+  AiService,
+  imageInputEntryParams,
+  mergeProviderModelsWithRegistry,
+  resolveGeneratedImageMediaType,
+  resolveRequiredNativeFileSupport
+} = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
@@ -4653,6 +4658,16 @@ describe('AiService.generateImage — custom async transport (job path)', () => 
   })
 })
 
+describe('mergeProviderModelsWithRegistry', () => {
+  it.each(['vendor/fast', ' FAST '])('supplements only missing models when the API excludes %s', (excluded) => {
+    const fast = makeModel({ apiModelId: 'vendor/fast' })
+    const turbo = makeModel({ apiModelId: 'vendor/turbo' })
+    const control = { apiModelId: 'control' }
+
+    expect(mergeProviderModelsWithRegistry([control], [fast, turbo], [excluded])).toEqual([control, turbo])
+  })
+})
+
 describe('AiService.listModels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -4705,6 +4720,63 @@ describe('AiService.listModels', () => {
 
     mockListModelsFromProvider.mockRejectedValue(new Error('Unauthorized'))
     await expect(service.listModels({ providerId: provider.id, throwOnError: true })).rejects.toThrow('Unauthorized')
+  })
+
+  it('keeps exclusions internal and forwards skipped files without supplementation', async () => {
+    mockProviderGetByProviderId.mockReturnValue({ id: 'custom', supplementModelsFromRegistry: false })
+    mockListModelsFromProvider.mockResolvedValueOnce({
+      models: [],
+      excludedModelIds: ['decision-only'],
+      skippedModels: ['invalid.json']
+    })
+
+    expect(await createService().listModels({ providerId: 'custom' })).toStrictEqual({
+      models: [],
+      skippedModels: ['invalid.json']
+    })
+  })
+
+  it('does not restore decision-only Fireworks routers on repeated sync and accepts live text models again', async () => {
+    const service = createService()
+    const providerId = 'temporary-fireworks'
+    const fast = 'accounts/fireworks/routers/kimi-k2p6-fast'
+    const turbo = 'accounts/fireworks/routers/kimi-k2p6-turbo'
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: providerId,
+        presetProviderId: 'fireworks',
+        supplementModelsFromRegistry: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8080/v1' } }
+      })
+    )
+    mockListProviderRegistryModels.mockReturnValue([
+      { apiModelId: fast, name: 'Kimi K2.6 Fast' },
+      { apiModelId: turbo, name: 'Kimi K2.6 Turbo' }
+    ])
+    const { customFetch } = await import('../utils/customFetch')
+    const sync = async (output: string) => {
+      mockListModelsFromProvider.mockImplementationOnce(listModelsFromProviderActual)
+      vi.mocked(customFetch).mockResolvedValueOnce(
+        Response.json({
+          data: [
+            { id: fast, name: 'Live Fast', architecture: { output_modalities: [output] } },
+            { id: 'custom-decision-only', output: ['decisions'] },
+            { id: 'control-text-model', output: ['text'] }
+          ]
+        })
+      )
+      return service.listModels({ providerId, throwOnError: true })
+    }
+
+    const first = await sync('decision')
+    expect(first.models.map((model) => model.apiModelId)).toEqual(['control-text-model', turbo])
+    expect(Object.keys(first)).toEqual(['models'])
+    expect(await sync('decision')).toStrictEqual(first)
+
+    const text = await sync('text')
+    expect(text.models.map((model) => model.apiModelId)).toEqual([fast, 'control-text-model', turbo])
+    expect(text.models[0].name).toBe('Live Fast')
   })
 
   it('does not impose a service-level timeout on model listing', async () => {
