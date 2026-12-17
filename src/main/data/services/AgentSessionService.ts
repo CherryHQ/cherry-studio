@@ -281,6 +281,7 @@ export class AgentSessionService {
       id,
       ownerSessionId,
       type: 'background',
+      purpose: owner.purpose,
       name,
       workspaceId: owner.workspaceId,
       environmentId: owner.environmentId,

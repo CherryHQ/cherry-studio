@@ -78,16 +78,16 @@ async function exposeAiStreamAdmission<T>(op: () => Promise<T>): Promise<T> {
   }
 }
 
+function assertOrdinarySession(sessionId: string): void {
+  assertSessionAccess(sessionId, ordinarySessionAccess)
+}
+
 /**
  * The caller window's `WebContents`, resolved from its WindowId — the stream listener
  * needs the raw `WebContents` for its directed `send` + liveness, which IpcApi hides
  * behind `senderId`. `undefined` when the sender is not a managed window (null senderId
  * or window already gone); stream open/attach reject on that, detach treats it as a no-op.
  */
-function assertOrdinarySession(sessionId: string): void {
-  assertSessionAccess(sessionId, ordinarySessionAccess)
-}
-
 function senderWebContents(senderId: WindowId | null): Electron.WebContents | undefined {
   if (senderId == null) return undefined
   return application.get('WindowManager').getWindow(senderId)?.webContents
