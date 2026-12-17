@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator'
 
 import { CUSTOM_SQL_STATEMENTS } from './customSqls'
+import { reconcileMigrationChain, writeMigrationLedger } from './migrationChain'
 import { repairLegacyAgentSessionTrees } from './repairLegacyAgentSessionTrees'
 import type { DbType } from './types'
 
@@ -17,16 +18,20 @@ import type { DbType } from './types'
  * and the backup restore pipeline (detached work.sqlite migrate-forward).
  */
 export function runMigrations(db: DbType, migrationsFolder: string) {
-  const repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
-
-  // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
-  // so dropping a rebuilt parent table cannot cascade-delete its children.
+  // Drizzle only checks the latest timestamp, so validate any fork before running migrations.
+  const reconciled = reconcileMigrationChain(db, migrationsFolder)
   const enforced = isForeignKeysEnforced(db)
-  db.run(sql.raw('PRAGMA foreign_keys = OFF'))
-  try {
-    migrate(db, { migrationsFolder })
-  } finally {
-    db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
+  let repairedEdges = 0
+  if (!reconciled) {
+    repairedEdges = repairLegacyAgentSessionTrees(db, migrationsFolder)
+    // SQLite ignores foreign_keys changes inside Drizzle's transaction. Disable it first
+    // so dropping a rebuilt parent table cannot cascade-delete its children.
+    db.run(sql.raw('PRAGMA foreign_keys = OFF'))
+    try {
+      migrate(db, { migrationsFolder })
+    } finally {
+      db.run(sql.raw(`PRAGMA foreign_keys = ${enforced ? 'ON' : 'OFF'}`))
+    }
   }
 
   // Report dangling references without preventing the user from opening their database.
@@ -35,7 +40,9 @@ export function runMigrations(db: DbType, migrationsFolder: string) {
   for (const statement of CUSTOM_SQL_STATEMENTS) {
     db.run(sql.raw(statement))
   }
-  return { repairedEdges, violations }
+  // Keep the original ledger if validation or custom SQL fails.
+  if (reconciled) writeMigrationLedger(db, reconciled.bundled)
+  return { reconciled, repairedEdges, violations }
 }
 
 function isForeignKeysEnforced(db: DbType): boolean {

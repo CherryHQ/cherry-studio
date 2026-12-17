@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgrade } from '../databaseUpgrade'
+import { readAppliedChain } from '../restore/appliedChain'
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
@@ -25,6 +26,25 @@ describe('database upgrade at startup', () => {
     expect(populated).toBeGreaterThan(initial)
     sqlite.exec("DELETE FROM preference WHERE key = 'size-probe'")
     expect(readSize()).toBeLessThan(populated)
+  })
+
+  it('reconciles a forked ledger in the startup worker without changing existing preferences', async () => {
+    const { sqlite } = dbh
+    const folder = resolveMigrationsPath()
+    const originalChain = readAppliedChain(sqlite)
+    const tip = originalChain.at(-1)!
+    sqlite
+      .prepare('UPDATE __drizzle_migrations SET hash = ?, created_at = ? WHERE created_at = ?')
+      .run('unreleased-build', tip.folderMillis - 1, tip.folderMillis)
+    sqlite
+      .prepare("INSERT INTO preference (scope, key, value, created_at, updated_at) VALUES ('default', ?, ?, 1, 1)")
+      .run('app.language', JSON.stringify('zh-CN'))
+
+    expect(hasPendingDatabaseUpgrade(sqlite, folder)).toBe(true)
+    await runDatabaseUpgrade(sqlite, folder)
+
+    expect(readAppliedChain(sqlite)).toEqual(originalChain)
+    expect(readDatabaseUpgradeSnapshot(sqlite, ['app.language'])['app.language']).toBe('zh-CN')
   })
 
   it('detects a future migration, rolls back failed writes, and clears the upgrade status after a successful retry', async () => {

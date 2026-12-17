@@ -5,9 +5,13 @@ import { join } from 'node:path'
 import { resolveMigrationsPath } from '@test-helpers/db/internal/migrationsPath'
 import Database from 'better-sqlite3'
 import { drizzle } from 'drizzle-orm/better-sqlite3'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { MigrationChainMismatchError } from '@data/db/migrationChain'
+import { readAppliedChain } from '@data/db/restore/appliedChain'
+import { AGENT_SESSION_MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/agentSessionMessage'
 import { MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/message'
 import type { DbType } from '@data/db/types'
 
@@ -45,6 +49,15 @@ describe('applyMigrations', () => {
     const staged = join(tempDir, 'migrations')
     cpSync(resolveMigrationsPath(), staged, { recursive: true })
     return staged
+  }
+
+  const forkLatestMigration = () => {
+    sqlite
+      .prepare(
+        'UPDATE __drizzle_migrations SET hash = ? WHERE created_at = (SELECT max(created_at) FROM __drizzle_migrations)'
+      )
+      .run('unreleased-build')
+    return readAppliedChain(sqlite)
   }
 
   const appendMigration = (staged: string, tag: string, statements: string[]): void => {
@@ -95,6 +108,85 @@ describe('applyMigrations', () => {
 
     expect(() => applyMigrations(db, resolveMigrationsPath())).not.toThrow()
     expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+  })
+
+  it('rewrites a ledger forked by an unreleased build when the real schema already matches', () => {
+    applyMigrations(db, resolveMigrationsPath())
+    const bundled = readMigrationFiles({ migrationsFolder: resolveMigrationsPath() }).map(({ folderMillis, hash }) => ({
+      folderMillis,
+      hash
+    }))
+    forkLatestMigration()
+
+    expect(() => applyMigrations(db, resolveMigrationsPath())).not.toThrow()
+
+    expect(readAppliedChain(sqlite)).toEqual(bundled)
+    expect(String(sqlite.pragma('integrity_check', { simple: true }))).toBe('ok')
+  })
+
+  it('reconciles a fork with the equivalent FTS definition created on an earlier boot', () => {
+    const folder = resolveMigrationsPath()
+    applyMigrations(db, folder)
+    const bundled = readAppliedChain(sqlite)
+    sqlite.exec('DROP TABLE agent_session_message_fts')
+    // Earlier boots could create this table before the bundled migration reached it.
+    sqlite.exec(AGENT_SESSION_MESSAGE_FTS_STATEMENTS.find((statement) => statement.startsWith('CREATE VIRTUAL TABLE'))!)
+    forkLatestMigration()
+
+    applyMigrations(db, folder)
+
+    expect(readAppliedChain(sqlite)).toEqual(bundled)
+  })
+
+  it('refuses a forked ledger when this build expects schema the database lacks', () => {
+    applyMigrations(db, resolveMigrationsPath())
+    const before = forkLatestMigration()
+    sqlite.exec('DROP TABLE `diagnostic_report`')
+
+    expect(() => applyMigrations(db, resolveMigrationsPath())).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+  })
+
+  it('preserves the forked ledger when the bundled session head repair has not run', () => {
+    const staged = stageMigrations()
+    const repairFile = '0043_agent_session_head_recovery.sql'
+    const repairSql = readFileSync(join(staged, repairFile), 'utf8')
+    writeFileSync(join(staged, repairFile), 'SELECT 1;')
+    applyMigrations(db, staged)
+    sqlite.exec(`
+      INSERT INTO agent_workspace (id, name, path, type, order_key, created_at, updated_at)
+      VALUES ('work', 'Work', '/work', 'user', 'a0', 1, 1);
+      INSERT INTO agent_session (id, name, workspace_id, order_key, created_at, updated_at, last_activity_at)
+      VALUES ('session', 'Session', 'work', 'a0', 1, 1, 1);
+      INSERT INTO agent_session_message (id, session_id, role, parent_id, data, status, created_at, updated_at)
+      VALUES ('root', 'session', 'root', NULL, '{}', 'success', 1, 1),
+             ('leaf', 'session', 'user', 'root', '{}', 'success', 2, 2);
+    `)
+    const activeNode = sqlite.prepare("SELECT active_node_id FROM agent_session WHERE id = 'session'").pluck()
+    const before = readAppliedChain(sqlite)
+
+    expect(() => applyMigrations(db, resolveMigrationsPath())).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
+    expect(activeNode.get()).toBeNull()
+
+    sqlite.exec(repairSql)
+    expect(activeNode.get()).toBe('leaf')
+  })
+
+  it.each([
+    ['a unique agent name index', 'CREATE UNIQUE INDEX internal_agent_name ON agent(name)'],
+    [
+      'a trigger blocking agent inserts',
+      "CREATE TRIGGER internal_agent_guard BEFORE INSERT ON agent BEGIN SELECT RAISE(ABORT, 'blocked'); END"
+    ]
+  ])('preserves the forked ledger when the database adds %s', (_constraint, ddl) => {
+    const folder = resolveMigrationsPath()
+    applyMigrations(db, folder)
+    sqlite.exec(ddl)
+    const before = forkLatestMigration()
+
+    expect(() => applyMigrations(db, folder)).toThrow(MigrationChainMismatchError)
+    expect(readAppliedChain(sqlite)).toEqual(before)
   })
 
   it('preserves child rows across a table-recreate migration on a populated database', () => {
