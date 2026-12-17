@@ -151,7 +151,7 @@ export class ProtocolService extends BaseService {
   }
 
   private registerProtocolScheme() {
-    if (DEV_PROFILE_ROOT) return
+    if (DEV_PROFILE_ROOT || (isWin && process.windowsStore)) return
 
     // In dev, Electron needs the app entry as an absolute path; launchers often
     // pass "." as argv[1], which becomes invalid when the OS invokes the

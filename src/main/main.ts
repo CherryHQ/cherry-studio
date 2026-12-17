@@ -24,7 +24,8 @@ import { configureChromiumFlags } from '@main/core/preboot/chromiumFlags'
 import { initCrashTelemetry } from '@main/core/preboot/crashTelemetry'
 import { runLegacyUpgradeGate } from '@main/core/preboot/legacyUpgradeGate'
 import { requireSingleInstance } from '@main/core/preboot/singleInstance'
-import { resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
+import { recoverMsixProfile, resolveUserDataLocation } from '@main/core/preboot/userDataLocation'
+import { completeMsixHandoff, MsixProfileRecoveryRequired } from '@main/core/preboot/windowsMsixHandoff'
 import { MINI_APP_SCHEME_DECLARATION } from '@main/features/miniApp/runtime/protocol'
 import { watchDatabaseUpgradeWindow } from '@main/services/databaseUpgradeWindow'
 import { runDataReset } from '@main/services/dataReset'
@@ -37,27 +38,34 @@ import { getApplicationId } from '@main/utils/appEdition'
 import { registerIpc } from './ipc'
 import { versionService } from './services/VersionService'
 
-// should be the first to resolveUserDataLocation()
-resolveUserDataLocation()
-requireSingleInstance()
-configureChromiumFlags()
-configureRemoteDebugging()
-initCrashTelemetry()
-// Freeze the path registry — bootstrap() asserts this completed.
-application.initPathRegistry()
-const isolatedRestoreSession = prepareBackupRestoreSession()
-initSentry()
-// Privileged schemes must be declared before the app is ready, and only ONCE per
-// process — startApp() itself awaits app.whenReady(), so this cannot move in there.
-protocol.registerSchemesAsPrivileged([
-  CHERRY_MEDIA_SCHEME_DECLARATION,
-  MINI_APP_SCHEME_DECLARATION,
-  MCP_APP_SCHEME_DECLARATION
-])
-
 const logger = loggerService.withContext('MainEntry')
 
 const startApp = async () => {
+  let msixHandoff: ReturnType<typeof resolveUserDataLocation>
+  try {
+    msixHandoff = resolveUserDataLocation()
+  } catch (error) {
+    if (!(error instanceof MsixProfileRecoveryRequired)) throw error
+    requireSingleInstance()
+    if ((await recoverMsixProfile(error)) === 'relaunch') application.relaunch()
+    else application.quit()
+    return
+  }
+
+  requireSingleInstance()
+  configureChromiumFlags()
+  configureRemoteDebugging()
+  initCrashTelemetry()
+  application.initPathRegistry()
+  const isolatedRestoreSession = prepareBackupRestoreSession()
+  initSentry()
+  // Register the privileged schemes before Electron is ready.
+  protocol.registerSchemesAsPrivileged([
+    CHERRY_MEDIA_SCHEME_DECLARATION,
+    MINI_APP_SCHEME_DECLARATION,
+    MCP_APP_SCHEME_DECLARATION
+  ])
+
   // Reset before backup, migration, or services open user data.
   runDataReset()
 
@@ -78,7 +86,7 @@ const startApp = async () => {
 
   // The toolkit uses the executable path in development, which can exceed Windows' AUMID limit.
   // Establish the edition identity before bootstrap creates windows or notifications.
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && !process.windowsStore) {
     app.setAppUserModelId(`${getApplicationId()}${app.isPackaged ? '' : '.Development'}`)
   }
 
@@ -88,6 +96,7 @@ const startApp = async () => {
   await app.whenReady()
   // Wait for lifecycle bootstrap (all core services are now ready)
   await bootstrapPromise
+  if (msixHandoff) await completeMsixHandoff(msixHandoff)
 
   // Record current version for upgrade-path tracking
   versionService.recordCurrentVersion()

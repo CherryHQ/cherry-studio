@@ -8,7 +8,7 @@ import Database from 'better-sqlite3'
 import { application } from '@application'
 import { bootConfigService } from '@data/bootConfig'
 import { loggerService } from '@logger'
-import { getNormalizedExecutablePath } from '@main/core/preboot/userDataLocation'
+import { getNormalizedExecutablePath, getUserDataLocationKey } from '@main/core/preboot/userDataLocation'
 import { atomicWriteFile } from '@main/utils/file'
 import type { CacheCleanupGroupResult, CacheCleanupSizeSnapshot } from '@shared/types/cacheCleanupIpc'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -366,7 +366,7 @@ async function collectLegacyHomeConfig(plan: LegacyCleanupPlan, targetPath: stri
   let migratedPath: string | undefined
   try {
     executablePath = getNormalizedExecutablePath()
-    migratedPath = bootConfigService.get('app.user_data_path')?.[executablePath]
+    migratedPath = bootConfigService.get('app.user_data_path')?.[getUserDataLocationKey()]
   } catch (error) {
     logger.warn('Failed to resolve current installation for legacy shared config cleanup', { path: targetPath, error })
     plan.issues.push(issue(item, 'inspection_failed'))

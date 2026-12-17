@@ -35,7 +35,8 @@ interface ElectronStubOptions {
 interface FsStubOptions {
   existsSyncImpl?: (p: string) => boolean
   accessSyncImpl?: (p: string, mode?: number) => void
-  statSyncImpl?: (p: string) => { isDirectory: () => boolean; isFile: () => boolean }
+  statSyncImpl?: (p: string) => { isDirectory: () => boolean; isFile: () => boolean; size?: number } | undefined
+  readFileSyncImpl?: (p: string) => string
   cpSyncImpl?: (src: string, dst: string, opts?: unknown) => void
 }
 
@@ -60,6 +61,8 @@ const cpSyncMock = vi.fn()
 const bootConfigGetMock = vi.fn()
 const bootConfigSetMock = vi.fn()
 const bootConfigPersistMock = vi.fn()
+const chooseFolderMock = vi.fn()
+const showRecoveryMock = vi.fn()
 const TASK_ID = '11111111-1111-4111-8111-111111111111'
 
 function stubElectron(opts: ElectronStubOptions = {}) {
@@ -74,11 +77,15 @@ function stubElectron(opts: ElectronStubOptions = {}) {
     app: {
       isPackaged,
       getPath,
+      getName: () => 'CherryStudio',
+      getLocale: () => 'en-US',
+      whenReady: async () => {},
       setPath: setPathMock,
       // Consumed by core/paths/constants.ts (now in this module's import
       // graph via resolveDevUserDataSuffix) when isPackaged is false.
       setAppLogsPath: vi.fn()
-    }
+    },
+    dialog: { showMessageBox: showRecoveryMock, showOpenDialog: chooseFolderMock }
   }))
 }
 
@@ -134,7 +141,7 @@ function stubFs(opts: FsStubOptions = {}) {
         writeFile: vi.fn(),
         mkdir: vi.fn()
       },
-      readFileSync: vi.fn(),
+      readFileSync: vi.fn(opts.readFileSyncImpl),
       writeFileSync: vi.fn(),
       mkdirSync
     }
@@ -285,6 +292,101 @@ describe('isUsableDataDir', () => {
   })
 })
 
+describe('MSIX data directory identity', () => {
+  it.each(['2.2.7.0_x64', '2.2.8.0_arm64'])('uses the same configured directory in package %s', async (versionArch) => {
+    stubConstants({ isLinux: false, isWin: true, isPortable: false })
+    stubElectron({
+      exePath:
+        'C:\\Program Files\\WindowsApps\\com.kangfenmao.CherryStudio_' +
+        versionArch +
+        '__3r717x6e8sahj\\app\\Cherry Studio.exe'
+    })
+    const dataPath = resolvePath('/custom/msix-data')
+    stubBootConfig({ 'app.user_data_path': { 'msix:com.kangfenmao.cherrystudio_3r717x6e8sahj': dataPath } })
+    stubFs()
+    const previous = Object.getOwnPropertyDescriptor(process, 'windowsStore')
+    Object.defineProperty(process, 'windowsStore', { value: true, configurable: true })
+    try {
+      const { resolveUserDataLocation } = await loadModule()
+      resolveUserDataLocation()
+      expect(setPathMock).toHaveBeenCalledWith('userData', dataPath)
+    } finally {
+      if (previous) Object.defineProperty(process, 'windowsStore', previous)
+      else Reflect.deleteProperty(process, 'windowsStore')
+    }
+  })
+
+  it('rejects a zero-byte database and recovers a config-only v1 profile when old installs conflict', async () => {
+    const executable =
+      'C:\\Program Files\\WindowsApps\\com.kangfenmao.CherryStudio_2.2.8.0_x64__3r717x6e8sahj\\app\\Cherry Studio.exe'
+    const locationKey = 'msix:com.kangfenmao.cherrystudio_3r717x6e8sahj'
+    const firstProfile = resolvePath('/old/first-profile')
+    const selectedProfile = resolvePath('/old/selected-profile')
+    const emptyFolder = resolvePath('/old/zero-byte-db')
+    const firstDatabase = join(firstProfile, 'Data', 'cherrystudio.sqlite')
+    const emptyDatabase = join(emptyFolder, 'Data', 'cherrystudio.sqlite')
+    const legacyConfig = join(selectedProfile, 'config.json')
+    const previousPaths = {
+      'D:\\First\\Cherry Studio.exe': firstProfile,
+      'D:\\Second\\Cherry Studio.exe': selectedProfile
+    }
+
+    stubConstants({ isLinux: false, isWin: true, isPortable: false })
+    stubElectron({ exePath: executable })
+    stubBootConfig({ 'app.user_data_path': previousPaths })
+    stubFs({
+      statSyncImpl: (file) => ({
+        isDirectory: () => [firstProfile, selectedProfile, emptyFolder].includes(file),
+        isFile: () => file.endsWith('.exe') || file === firstDatabase || file === emptyDatabase,
+        size: file === firstDatabase ? 128 : 0
+      }),
+      existsSyncImpl: (file) => file === legacyConfig,
+      readFileSyncImpl: (file) => (file === legacyConfig ? '{"language":"en-US"}' : '')
+    })
+    showRecoveryMock.mockResolvedValue({ response: 0 })
+    chooseFolderMock
+      .mockResolvedValueOnce({ canceled: false, filePaths: [emptyFolder] })
+      .mockResolvedValueOnce({ canceled: false, filePaths: [selectedProfile] })
+
+    const previous = Object.getOwnPropertyDescriptor(process, 'windowsStore')
+    Object.defineProperty(process, 'windowsStore', { value: true, configurable: true })
+    try {
+      const { resolveUserDataLocation, recoverMsixProfile } = await loadModule()
+      const { MsixProfileRecoveryRequired } = await import('../windowsMsixHandoff')
+      let issue: unknown
+      try {
+        resolveUserDataLocation()
+      } catch (error) {
+        issue = error
+      }
+      expect(issue).toBeInstanceOf(MsixProfileRecoveryRequired)
+      if (!(issue instanceof MsixProfileRecoveryRequired)) throw issue
+      expect(setPathMock).not.toHaveBeenCalled()
+      expect(bootConfigPersistMock).not.toHaveBeenCalled()
+
+      await expect(recoverMsixProfile(issue)).resolves.toBe('relaunch')
+      expect(showRecoveryMock).toHaveBeenCalledTimes(2)
+      expect(showRecoveryMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ detail: firstProfile + '\n' + selectedProfile })
+      )
+      expect(showRecoveryMock).toHaveBeenNthCalledWith(2, expect.objectContaining({ detail: emptyFolder }))
+      expect(bootConfigPersistMock).toHaveBeenCalledOnce()
+      expect(bootConfigSetMock).toHaveBeenCalledExactlyOnceWith('app.user_data_path', {
+        ...previousPaths,
+        [locationKey]: selectedProfile
+      })
+      expect(setPathMock).not.toHaveBeenCalled()
+
+      resolveUserDataLocation()
+      expect(setPathMock).toHaveBeenCalledExactlyOnceWith('userData', selectedProfile)
+    } finally {
+      if (previous) Object.defineProperty(process, 'windowsStore', previous)
+      else Reflect.deleteProperty(process, 'windowsStore')
+    }
+  })
+})
+
 describe('resolveUserDataLocation', () => {
   describe('normal resolution (no pending relocation)', () => {
     it('app.isPackaged=false: appends Dev suffix and ignores BootConfig', async () => {
@@ -314,7 +416,8 @@ describe('resolveUserDataLocation', () => {
     })
 
     it('app.isPackaged=false: creates and selects the configured dev profile userData', async () => {
-      vi.stubEnv('CS_DEV_PROFILE_ROOT', '/private/tmp/cherry-profile')
+      const profileRoot = resolvePath('/private/tmp/cherry-profile')
+      vi.stubEnv('CS_DEV_PROFILE_ROOT', profileRoot)
       stubConstants({ isLinux: false, isWin: false, isPortable: false })
       stubElectron({ isPackaged: false, userData: '/mock/userData' })
       stubBootConfig({ 'app.user_data_path': { '/mock/exe': '/real/user/data' } })
@@ -323,10 +426,10 @@ describe('resolveUserDataLocation', () => {
       const { resolveUserDataLocation } = await loadModule()
       resolveUserDataLocation()
 
-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/userData', { recursive: true })
-      expect(mkdirSync).toHaveBeenCalledWith('/private/tmp/cherry-profile/home/temp', { recursive: true })
-      expect(setPathMock).toHaveBeenCalledWith('temp', '/private/tmp/cherry-profile/home/temp')
-      expect(setPathMock).toHaveBeenCalledWith('userData', '/private/tmp/cherry-profile/userData')
+      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'userData'), { recursive: true })
+      expect(mkdirSync).toHaveBeenCalledWith(join(profileRoot, 'home', 'temp'), { recursive: true })
+      expect(setPathMock).toHaveBeenCalledWith('temp', join(profileRoot, 'home', 'temp'))
+      expect(setPathMock).toHaveBeenCalledWith('userData', join(profileRoot, 'userData'))
       expect(bootConfigGetMock).not.toHaveBeenCalled()
     })
 

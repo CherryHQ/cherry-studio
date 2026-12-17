@@ -9,7 +9,11 @@ import * as z from 'zod'
 import { application } from '@application'
 import { SEED_KEY_PREFIX } from '@data/db/seeding/SeedRunner'
 import { getLegacyProfilePaths } from '@main/core/paths/legacyProfilePaths'
-import { getNormalizedExecutablePath, isUsableDataDir } from '@main/core/preboot/userDataLocation'
+import {
+  getNormalizedExecutablePath,
+  getUserDataLocationKey,
+  isUsableDataDir
+} from '@main/core/preboot/userDataLocation'
 import { bootConfigService } from '@main/data/bootConfig'
 
 import { LEGACY_UPGRADE_VERSION, type LegacyBridgeVersion, type LegacyLinuxPackageType } from './legacyBridgeTarget'
@@ -171,7 +175,9 @@ export type LegacyUpgradeProfile = { kind: 'legacy' | 'recover'; path: string }
 export function findLegacyUpgradeProfile(): LegacyUpgradeProfile | undefined {
   const current = application.getPath('app.userdata')
   const exe = getNormalizedExecutablePath()
-  const configured = app.isPackaged ? bootConfigService.get('app.user_data_path')?.[exe] : undefined
+  const configured = app.isPackaged
+    ? bootConfigService.get('app.user_data_path')?.[getUserDataLocationKey()]
+    : undefined
   if (configured && !isUsableDataDir(configured)) throw new Error(`Data directory unavailable: ${configured}`)
   const state = inspectLegacyProfile(current)
   if (state === 'ready') return undefined

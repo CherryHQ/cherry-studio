@@ -18,7 +18,7 @@ import { parse } from 'yaml'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { getLegacyProfilePaths } from '@main/core/paths/legacyProfilePaths'
-import { getNormalizedExecutablePath, isUsableDataDir } from '@main/core/preboot/userDataLocation'
+import { getUserDataLocationKey, isUsableDataDir } from '@main/core/preboot/userDataLocation'
 import { bootConfigService } from '@main/data/bootConfig'
 import { getPackageEdition } from '@main/utils/appEdition'
 import type { LegacyInstallState } from '@shared/types/legacyUpgrade'
@@ -146,14 +146,14 @@ export function createLegacyBridgeUpdater(target: LegacyBridgeTarget): AppUpdate
 
 export function prepareLegacyBridgeProfile(profile: string): () => void {
   if (!isUsableDataDir(profile)) throw new Error('Migration data directory is unavailable')
-  const executable = getNormalizedExecutablePath()
+  const locationKey = getUserDataLocationKey()
   const previous = bootConfigService.get('app.user_data_path')
-  if (previous?.[executable] === profile) return () => {}
+  if (previous?.[locationKey] === profile) return () => {}
   const restore = () => {
     bootConfigService.set('app.user_data_path', previous)
     bootConfigService.persist()
   }
-  bootConfigService.set('app.user_data_path', { ...previous, [executable]: profile })
+  bootConfigService.set('app.user_data_path', { ...previous, [locationKey]: profile })
   try {
     bootConfigService.persist()
   } catch (error) {

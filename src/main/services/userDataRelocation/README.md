@@ -29,7 +29,7 @@ Internal dependency direction (acyclic): `execution → skillExports, validation
 | Request (app running) | `ipc/handlers/app.ts` — the IpcApi boundary keeps only `isPackaged` policy + `IpcError` mapping | `inspectUserDataRelocationTarget`, `requestUserDataRelocation` |
 | Execution (next launch) | `main.ts` preboot sequence — the only caller | `runUserDataRelocation` |
 
-`temp.user_data_relocation`: request writes `pending`; execution reads it, discards stale requests, overwrites with `failed` on any error, and clears it on commit or on user-confirmed restart from the failed screen. `app.user_data_path`: the commit step writes it; `core/preboot/userDataLocation.ts` reads it when resolving userData on every launch. Both keys are validated against the shared zod schema at the BootConfig load/set boundary.
+`temp.user_data_relocation`: request writes `pending`; execution reads it, discards stale requests, overwrites with `failed` on any error, and clears it on commit or on user-confirmed restart from the failed screen. `app.user_data_path`: the commit step writes it; `core/preboot/userDataLocation.ts` reads it when resolving userData on every launch. MSIX uses the package family as the key across package versions. Both keys are validated against the shared zod schema at the BootConfig load/set boundary.
 
 ## Preboot-phase constraints
 

@@ -50,8 +50,12 @@ vi.mock('@main/core/lifecycle', () => {
   }
 })
 
+const platformMock = vi.hoisted(() => ({ isWin: false }))
+
 vi.mock('@main/core/platform', () => ({
-  isWin: false
+  get isWin() {
+    return platformMock.isWin
+  }
 }))
 
 vi.mock('@main/services/RegionService', () => ({
@@ -479,6 +483,26 @@ describe('AppUpdaterService', () => {
 
       expect((appUpdater as any).processReleaseInfo(releaseInfo).releaseNotes).toBe(releaseInfo.releaseNotes)
     })
+  })
+
+  it('leaves MSIX updates to Windows without checking the NSIS feed or quitting to install', async () => {
+    platformMock.isWin = true
+    const previous = Object.getOwnPropertyDescriptor(process, 'windowsStore')
+    Object.defineProperty(process, 'windowsStore', { value: true, configurable: true })
+    try {
+      await expect(appUpdater.queryUpdateAvailability()).resolves.toEqual({ status: 'unsupported' })
+      await expect(appUpdater.checkForUpdates()).resolves.toEqual({ currentVersion: '1.0.0', updateInfo: null })
+      appUpdater.quitAndInstall()
+
+      expect(autoUpdater.checkForUpdates).not.toHaveBeenCalled()
+      expect(releaseNotesCheckMock).not.toHaveBeenCalled()
+      expect(application.markQuitting).not.toHaveBeenCalled()
+      expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled()
+    } finally {
+      platformMock.isWin = false
+      if (previous) Object.defineProperty(process, 'windowsStore', previous)
+      else Reflect.deleteProperty(process, 'windowsStore')
+    }
   })
 })
 

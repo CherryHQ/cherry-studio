@@ -142,6 +142,8 @@ export class AppUpdaterService extends BaseService {
   private updateCheckFailures = 0
 
   protected async onInit(): Promise<void> {
+    if (this.usesWindowsPackageUpdates()) return
+
     autoUpdater.logger = logger as Logger
     // Packaged builds use app-update.yml generated from electron-builder.yml;
     // development uses the repository's dev-app-update.yml.
@@ -176,6 +178,8 @@ export class AppUpdaterService extends BaseService {
   }
 
   protected async onAllReady(): Promise<void> {
+    if (this.usesWindowsPackageUpdates()) return
+
     application.get('PowerService').registerShutdownHandler(() => {
       autoUpdater.autoDownload = false
     })
@@ -342,7 +346,7 @@ export class AppUpdaterService extends BaseService {
     | { status: 'current'; currentVersion: string }
     | { status: 'available'; currentVersion: string; version: string }
   > {
-    if (this.isPortable()) return { status: 'unsupported' }
+    if (this.isPortable() || this.usesWindowsPackageUpdates()) return { status: 'unsupported' }
     const { currentVersion, updateChannel, updateHeaders } = await this.getUpdateRequest()
     const updater = new ReleaseNotesUpdater()
     updater.logger = logger as Logger
@@ -426,6 +430,10 @@ export class AppUpdaterService extends BaseService {
     }
   }
 
+  private usesWindowsPackageUpdates(): boolean {
+    return isWin && process.windowsStore === true
+  }
+
   private isPortable(): boolean {
     return isWin && 'PORTABLE_EXECUTABLE_DIR' in process.env
   }
@@ -441,7 +449,7 @@ export class AppUpdaterService extends BaseService {
   private async performUpdateCheck() {
     void application.get('AnalyticsService').trackAppUpdate()
 
-    if (this.isPortable()) {
+    if (this.isPortable() || this.usesWindowsPackageUpdates()) {
       return {
         currentVersion: app.getVersion(),
         updateInfo: null
@@ -520,6 +528,8 @@ export class AppUpdaterService extends BaseService {
   }
 
   public quitAndInstall() {
+    if (this.usesWindowsPackageUpdates()) return
+
     application.markQuitting()
     setImmediate(() => autoUpdater.quitAndInstall(true, true))
   }

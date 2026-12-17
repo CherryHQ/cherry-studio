@@ -9,6 +9,14 @@
 - `win-sign.js`: validates and signs Windows artifacts.
 - `artifact-build-completed.js`: normalizes public release artifact names.
 
+Build Windows MSIX packages for x64 and arm64 with `pnpm build:win:msix`.
+The package displays the Cherry Studio tiles from `build/appx/`.
+
+For a signed package, set the same `WIN_SIGN` and `CHERRY_CERT_*` settings used by
+the Windows signing runner and pass `--config.appx.publisher` with the signer
+certificate's exact subject. Package identity includes the publisher, so use
+the same publisher for every update.
+
 Native source compilation belongs alongside its code in `native/`. The file-association
 addon lives in `native/external-app/`, with a shared Node-API bridge and platform adapters.
 Shared binary download and Linux compatibility tooling remain in `scripts/download-binaries.js`

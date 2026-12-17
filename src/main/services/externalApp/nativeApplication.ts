@@ -19,7 +19,12 @@ const listingSchema = z.object({
 })
 const addonSchema = z.object({
   list: z.custom<(targetPath: string) => Promise<unknown>>((value) => typeof value === 'function'),
-  open: z.custom<(targetPath: string, applicationId: string) => Promise<void>>((value) => typeof value === 'function')
+  open: z.custom<(targetPath: string, applicationId: string) => Promise<void>>((value) => typeof value === 'function'),
+  updatePackageShortcut: z
+    .custom<(shortcut: string, expectedTarget: string, expectedArguments: string, appId: string) => Promise<void>>(
+      (value) => typeof value === 'function'
+    )
+    .optional()
 })
 
 export type NativeApplication = z.infer<typeof applicationSchema>
@@ -38,6 +43,17 @@ export async function listNativeApplications(targetPath: AbsoluteFilePath) {
 
 export async function openNativeApplication(targetPath: AbsoluteFilePath, applicationId: string): Promise<void> {
   await loadAddon().open(targetPath, applicationId)
+}
+
+export async function updatePackageShortcut(
+  shortcut: string,
+  expectedTarget: string,
+  expectedArguments: string,
+  appId: string
+): Promise<void> {
+  const update = loadAddon().updatePackageShortcut
+  if (!update) throw new Error('Windows package shortcut support is unavailable')
+  await update(shortcut, expectedTarget, expectedArguments, appId)
 }
 
 export async function nativeApplicationIcon(info: NativeApplication): Promise<string | undefined> {

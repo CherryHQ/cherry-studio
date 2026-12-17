@@ -30,6 +30,10 @@ icons (including SVG) to PNG. Missing or corrupt icons leave the application
 available with the menu fallback. Windows executable icons retain an Electron
 fallback when native extraction fails.
 
+The Windows addon also replaces an existing shortcut after checking its expected
+target and arguments. It saves the package application as a Shell namespace item
+so the link resolves through Windows AppsFolder across package versions.
+
 ## Build
 
 Install repository dependencies first. Electron Vite prepares the host addon on

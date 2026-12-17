@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/architecture/2026-12-11-windows-msix-distribution.md
+2026-12-11-windows-msix-distribution.md: fc9463e2a2cdce2a539332876dc5e4c5f62ded11
+2026-12-11-windows-msix-distribution.zh.md: 5f1ad7ad2e2c9c49e3079bbf96eba10c0a14fc2b

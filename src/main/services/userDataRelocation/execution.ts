@@ -7,7 +7,7 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { canonicalizeUserDataPath, getNormalizedExecutablePath } from '@main/core/preboot/userDataLocation'
+import { canonicalizeUserDataPath, getUserDataLocationKey } from '@main/core/preboot/userDataLocation'
 import { bootConfigService } from '@main/data/bootConfig'
 import { isPathInside } from '@main/utils/file'
 import type { RelocationProgress } from '@shared/types/userDataRelocation'
@@ -396,11 +396,11 @@ async function executeRelocation(
  */
 function commitUserDataRelocation(targetPath: string): void {
   const canonicalTargetPath = canonicalizeUserDataPath(targetPath)
-  const exe = getNormalizedExecutablePath()
+  const locationKey = getUserDataLocationKey()
   const current = bootConfigService.get('app.user_data_path') ?? {}
   const relocation = bootConfigService.get('temp.user_data_relocation')
 
-  bootConfigService.set('app.user_data_path', { ...current, [exe]: canonicalTargetPath })
+  bootConfigService.set('app.user_data_path', { ...current, [locationKey]: canonicalTargetPath })
   bootConfigService.set('temp.user_data_relocation', null)
   try {
     bootConfigService.persist()
@@ -410,7 +410,7 @@ function commitUserDataRelocation(targetPath: string): void {
     throw error
   }
 
-  logger.info('userData relocation committed', { exe, targetPath: canonicalTargetPath })
+  logger.info('userData relocation committed', { locationKey, targetPath: canonicalTargetPath })
 }
 
 /**
