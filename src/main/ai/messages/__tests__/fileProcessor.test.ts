@@ -36,7 +36,7 @@ vi.mock('@application', async () => {
   return mockApplicationFactory(overrides)
 })
 
-import { materializeNativeFilePart } from '../fileProcessor'
+import { CompressedImageCache, compressImagePayload, materializeNativeFilePart } from '../fileProcessor'
 
 const filePart = (p: Partial<FileUIPart>): FileUIPart => ({
   type: 'file',
@@ -318,10 +318,14 @@ describe('materializeNativeFilePart — repeated history images', () => {
   })
 })
 
-describe('materializeNativeFilePart — image compression', () => {
-  async function makeTexturedPng(width: number, height: number, options?: { transparentCorner?: boolean }) {
+describe('compressImagePayload — CherryIN image compression', () => {
+  async function makeTexturedPng(
+    width: number,
+    height: number,
+    options?: { transparentCorner?: boolean; seed?: number }
+  ) {
     const raw = Buffer.allocUnsafe(width * height * 4)
-    let seed = 0x12345678
+    let seed = options?.seed ?? 0x12345678
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         seed = (Math.imul(seed, 1664525) + 1013904223) | 0
@@ -338,7 +342,25 @@ describe('materializeNativeFilePart — image compression', () => {
       .toBuffer()
   }
 
-  it('leaves large PNG untouched when imageCompression is omitted', async () => {
+  async function makeTexturedAnimatedFrames(width: number, height: number) {
+    const raw = Buffer.allocUnsafe(width * height * 2 * 3)
+    let seed = 0x9e3779b9
+    for (let frame = 0; frame < 2; frame++) {
+      const frameOffset = frame * width * height * 3
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) | 0
+          const offset = frameOffset + (y * width + x) * 3
+          raw[offset] = (frame * 120 + ((seed >>> 24) & 0x7f)) & 0xff
+          raw[offset + 1] = ((x * 3 + (seed >>> 16)) ^ (frame * 90)) & 0xff
+          raw[offset + 2] = ((y * 5 + (seed >>> 8)) ^ (frame * 45)) & 0xff
+        }
+      }
+    }
+    return raw
+  }
+
+  it('leaves large PNG untouched in materializeNativeFilePart', async () => {
     const png = await makeTexturedPng(2200, 1400)
     const part = filePart({
       url: `data:image/png;base64,${png.toString('base64')}`,
@@ -360,13 +382,16 @@ describe('materializeNativeFilePart — image compression', () => {
         mediaType: 'image/png',
         filename: 'retina.png'
       })
-      const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+      const materialized = await materializeNativeFilePart(part)
+      const originalBytes = Buffer.from(materialized!.url.split(',')[1], 'base64')
+      const out = await compressImagePayload(originalBytes, materialized!.mediaType, 'full', {
+        filename: 'retina.png',
+        originalBase64Length: materialized!.url.split(',')[1].length
+      })
       expect(out?.mediaType).toBe('image/jpeg')
-      expect(out?.url.startsWith('data:image/jpeg;base64,')).toBe(true)
-      const originalDataUrlLength = `data:image/png;base64,${png.toString('base64')}`.length
-      expect(out!.url.length).toBeLessThan(originalDataUrlLength)
+      expect(out!.base64.length).toBeLessThan(png.toString('base64').length)
 
-      const outBytes = Buffer.from(out!.url.split(',')[1], 'base64')
+      const outBytes = Buffer.from(out!.base64, 'base64')
       expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2000, height: 1250 })
       expect(await fs.readFile(imgPath)).toEqual(png)
     } finally {
@@ -376,91 +401,184 @@ describe('materializeNativeFilePart — image compression', () => {
 
   it('protects readable short edge on long vertical screenshots under full mode', async () => {
     const png = await makeTexturedPng(1200, 6000)
-    const part = filePart({
-      url: `data:image/png;base64,${png.toString('base64')}`,
-      mediaType: 'image/png',
-      filename: 'long-page.png'
-    })
-    const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
+    const out = await compressImagePayload(png, 'image/png', 'full', { filename: 'long-page.png' })
     expect(out?.mediaType).toBe('image/jpeg')
-    const outBytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    const outBytes = Buffer.from(out!.base64, 'base64')
     const meta = await sharp(outBytes).metadata()
     expect(meta.width).toBeGreaterThanOrEqual(768)
     expect(meta.height).toBeLessThanOrEqual(4096)
-    expect(out!.url.length).toBeLessThan(part.url.length)
+    expect(out!.base64.length).toBeLessThan(png.toString('base64').length)
+  })
+
+  it.each([
+    [4000, 20],
+    [20, 4000],
+    [3000, 22]
+  ])('never shrinks %i×%i strip below the 15 px minimum edge under full mode', async (width, height) => {
+    const png = await makeTexturedPng(width, height)
+    expect(png.length).toBeGreaterThanOrEqual(64 * 1024)
+    const out = await compressImagePayload(png, 'image/png', 'full', { filename: `strip-${width}x${height}.png` })
+    if (out) {
+      const meta = await sharp(Buffer.from(out.base64, 'base64')).metadata()
+      expect(meta.width).toBeGreaterThanOrEqual(15)
+      expect(meta.height).toBeGreaterThanOrEqual(15)
+      expect(meta).toMatchObject({ width, height })
+    } else {
+      expect(width).toBeGreaterThanOrEqual(15)
+      expect(height).toBeGreaterThanOrEqual(15)
+    }
   })
 
   it('preserves pixel geometry while converting heavy opaque PNG to JPEG under preserve-geometry mode', async () => {
     const png = await makeTexturedPng(2200, 1400)
-    const part = filePart({
-      url: `data:image/png;base64,${png.toString('base64')}`,
-      mediaType: 'image/png',
-      filename: 'desktop.png'
-    })
-    const out = await materializeNativeFilePart(part, { imageCompression: 'preserve-geometry' })
+    const out = await compressImagePayload(png, 'image/png', 'preserve-geometry', { filename: 'desktop.png' })
     expect(out?.mediaType).toBe('image/jpeg')
-    expect(out!.url.length).toBeLessThan(part.url.length)
-    const outBytes = Buffer.from(out!.url.split(',')[1], 'base64')
+    expect(out!.base64.length).toBeLessThan(png.toString('base64').length)
+    const outBytes = Buffer.from(out!.base64, 'base64')
     expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2200, height: 1400 })
   })
 
-  it('preserves animated GIF frames and mediaType under full mode', async () => {
-    const raw = Buffer.concat([Buffer.alloc(24 * 24 * 3, 40), Buffer.alloc(24 * 24 * 3, 200)])
-    const gif = await sharp(raw, { raw: { width: 24, height: 48, channels: 3, pageHeight: 24 } })
+  it('preserves animated GIF frames, timing, and content when input exceeds size and dimension triggers', async () => {
+    const width = 2200
+    const frameHeight = 48
+    const raw = await makeTexturedAnimatedFrames(width, frameHeight)
+    const gif = await sharp(raw, { raw: { width, height: frameHeight * 2, channels: 3, pageHeight: frameHeight } })
       .gif({ delay: [100, 200], loop: 2 })
       .toBuffer()
-    const part = filePart({ url: `data:image/gif;base64,${gif.toString('base64')}`, mediaType: 'image/gif' })
-    const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
-    expect(out).toEqual(part)
+    expect(gif.length).toBeGreaterThanOrEqual(64 * 1024)
+
+    const out = await compressImagePayload(gif, 'image/gif', 'full')
+    expect(out).toBeNull()
+
+    const meta = await sharp(gif, { animated: true }).metadata()
+    expect(meta).toMatchObject({ format: 'gif', width, pageHeight: frameHeight, pages: 2, delay: [100, 200], loop: 2 })
+    const decoded = await sharp(gif, { animated: true }).removeAlpha().raw().toBuffer()
+    expect(decoded.length).toBe(width * frameHeight * 2 * 3)
+  })
+
+  it('preserves animated WebP frames, timing, and content when input exceeds size and dimension triggers', async () => {
+    const width = 2200
+    const frameHeight = 64
+    const raw = await makeTexturedAnimatedFrames(width, frameHeight)
+    const webp = await sharp(raw, { raw: { width, height: frameHeight * 2, channels: 3, pageHeight: frameHeight } })
+      .webp({ delay: [120, 240], loop: 3, lossless: true })
+      .toBuffer()
+    expect(webp.length).toBeGreaterThanOrEqual(64 * 1024)
+
+    const out = await compressImagePayload(webp, 'image/webp', 'full')
+    expect(out).toBeNull()
+
+    const meta = await sharp(webp, { animated: true }).metadata()
+    expect(meta).toMatchObject({
+      format: 'webp',
+      width,
+      pageHeight: frameHeight,
+      pages: 2,
+      delay: [120, 240],
+      loop: 3
+    })
+    const decoded = await sharp(webp, { animated: true }).removeAlpha().raw().toBuffer()
+    expect(decoded.length).toBe(width * frameHeight * 2 * 3)
   })
 
   it('keeps small transparent PNG untouched under full mode', async () => {
     const png = await makeTexturedPng(128, 128, { transparentCorner: true })
     expect(png.length).toBeLessThan(128 * 1024)
-    const part = filePart({
-      url: `data:image/png;base64,${png.toString('base64')}`,
-      mediaType: 'image/png',
-      filename: 'icon.png'
-    })
-    const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
-    expect(out).toEqual(part)
+    const out = await compressImagePayload(png, 'image/png', 'full', { filename: 'icon.png' })
+    expect(out).toBeNull()
   })
 
   it('isolates cache entries by compression mode and preserves mediaType on cache hits', async () => {
+    const cache = new CompressedImageCache()
     const png = await makeTexturedPng(2200, 1400)
-    const part = filePart({
-      url: `data:image/png;base64,${png.toString('base64')}`,
-      mediaType: 'image/png',
-      filename: 'cached.png'
+
+    const fullFirst = await compressImagePayload(png, 'image/png', 'full', { filename: 'cached.png', cache })
+    const preserveOut = await compressImagePayload(png, 'image/png', 'preserve-geometry', {
+      filename: 'cached.png',
+      cache
     })
-
-    const noneOut = await materializeNativeFilePart(part)
-    const fullFirst = await materializeNativeFilePart(part, { imageCompression: 'full' })
-    const preserveOut = await materializeNativeFilePart(part, { imageCompression: 'preserve-geometry' })
     const decodesBeforeHit = sharpCalls.count
-    const fullHit = await materializeNativeFilePart({ ...part }, { imageCompression: 'full' })
+    const fullHit = await compressImagePayload(png, 'image/png', 'full', { filename: 'cached.png', cache })
 
-    expect(noneOut?.mediaType).toBe('image/png')
     expect(fullFirst?.mediaType).toBe('image/jpeg')
     expect(preserveOut?.mediaType).toBe('image/jpeg')
-    expect(fullFirst?.url).not.toBe(preserveOut?.url)
+    expect(fullFirst?.base64).not.toBe(preserveOut?.base64)
     expect(sharpCalls.count).toBe(decodesBeforeHit)
     expect(fullHit).toEqual(fullFirst)
   })
 
-  it('falls back to validated image when sharp fails during compression', async () => {
-    const png = await makeTexturedPng(2204, 1400)
-    const part = filePart({
-      url: `data:image/png;base64,${png.toString('base64')}`,
-      mediaType: 'image/png',
-      filename: 'fallback.png'
+  it('bounds compressed payload cache by aggregate bytes with LRU eviction and skips oversized single outputs', async () => {
+    const pngA = await makeTexturedPng(320, 320, { seed: 0x11111111 })
+    const pngB = await makeTexturedPng(320, 320, { seed: 0x22222222 })
+    const pngC = await makeTexturedPng(320, 320, { seed: 0x33333333 })
+    const smallPng = await makeTexturedPng(64, 64, { seed: 0x44444444 })
+    const hugePng = await makeTexturedPng(2200, 1400, { seed: 0x55555555 })
+
+    // Size the test cache to hold ~2 of the 320x320 compressed JPEGs, but reject the 2200x1400 output.
+    const probeA = await compressImagePayload(pngA, 'image/png', 'preserve-geometry', {
+      cache: new CompressedImageCache({ maxBytes: 0 })
     })
+    const probeHuge = await compressImagePayload(hugePng, 'image/png', 'preserve-geometry', {
+      cache: new CompressedImageCache({ maxBytes: 0 })
+    })
+    expect(probeA).not.toBeNull()
+    expect(probeHuge).not.toBeNull()
+
+    const entrySize = probeA!.base64.length
+    expect(probeHuge!.base64.length).toBeGreaterThan(entrySize * 3)
+    const cache = new CompressedImageCache({
+      maxBytes: Math.floor(entrySize * 2.4),
+      maxEntryBytes: entrySize * 2
+    })
+
+    const outA = await compressImagePayload(pngA, 'image/png', 'preserve-geometry', { cache })
+    const outB = await compressImagePayload(pngB, 'image/png', 'preserve-geometry', { cache })
+    expect(cache.size).toBe(2)
+    expect(cache.totalBytes).toBeLessThanOrEqual(Math.floor(entrySize * 2.4))
+
+    // Touch A so B becomes least-recently-used, then insert C -> B is evicted, A stays cached.
+    const decodesBeforeTouch = sharpCalls.count
+    expect(await compressImagePayload(pngA, 'image/png', 'preserve-geometry', { cache })).toEqual(outA)
+    expect(sharpCalls.count).toBe(decodesBeforeTouch)
+
+    await compressImagePayload(pngC, 'image/png', 'preserve-geometry', { cache })
+    expect(cache.size).toBe(2)
+    expect(cache.totalBytes).toBeLessThanOrEqual(Math.floor(entrySize * 2.4))
+
+    const decodesBeforeACheck = sharpCalls.count
+    expect(await compressImagePayload(pngA, 'image/png', 'preserve-geometry', { cache })).toEqual(outA)
+    expect(sharpCalls.count).toBe(decodesBeforeACheck)
+
+    // Oversized single output still returns compressed payload, but is skipped by cache and leaves A+C intact.
+    const outHuge = await compressImagePayload(hugePng, 'image/png', 'preserve-geometry', { cache })
+    expect(outHuge).toEqual(probeHuge)
+    expect(cache.size).toBe(2)
+    const decodesBeforeHugeRepeat = sharpCalls.count
+    await compressImagePayload(hugePng, 'image/png', 'preserve-geometry', { cache })
+    expect(sharpCalls.count).toBeGreaterThan(decodesBeforeHugeRepeat)
+
+    // Lightweight unchanged decisions remain separate from heavy payloads and hit without re-decode.
+    expect(await compressImagePayload(smallPng, 'image/png', 'preserve-geometry', { cache })).toBeNull()
+    expect(cache.unchangedSize).toBe(1)
+    const decodesBeforeSmallRepeat = sharpCalls.count
+    expect(await compressImagePayload(smallPng, 'image/png', 'preserve-geometry', { cache })).toBeNull()
+    expect(sharpCalls.count).toBe(decodesBeforeSmallRepeat)
+
+    // B was evicted by C earlier, so requesting B must re-decode.
+    const decodesBeforeB = sharpCalls.count
+    expect(await compressImagePayload(pngB, 'image/png', 'preserve-geometry', { cache })).toEqual(outB)
+    expect(sharpCalls.count).toBeGreaterThan(decodesBeforeB)
+  })
+
+  it('returns null when sharp fails during compression', async () => {
+    const cache = new CompressedImageCache()
+    const png = await makeTexturedPng(2204, 1400)
     const jpegSpy = vi.spyOn(sharp.prototype, 'jpeg').mockImplementationOnce(() => {
       throw new Error('jpeg encode failed')
     })
     try {
-      const out = await materializeNativeFilePart(part, { imageCompression: 'full' })
-      expect(out).toEqual(part)
+      const out = await compressImagePayload(png, 'image/png', 'full', { filename: 'fallback.png', cache })
+      expect(out).toBeNull()
     } finally {
       jpegSpy.mockRestore()
     }

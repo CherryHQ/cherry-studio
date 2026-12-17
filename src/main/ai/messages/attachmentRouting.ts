@@ -44,7 +44,7 @@ import type { AttachmentBudget } from './attachmentBudget'
 import { extractDocumentText, noExtractableTextNote } from './attachmentTextExtraction'
 import { runAttachmentWorker } from './attachmentWorkerClient'
 import { collectComposerFileTokenIds, isActiveManagedFilePart } from './composerFileParts'
-import { type AttachmentImageCompressionMode, materializeNativeFilePart } from './fileProcessor'
+import { materializeNativeFilePart } from './fileProcessor'
 
 const logger = loggerService.withContext('ai:attachmentRouting')
 
@@ -137,8 +137,6 @@ export interface PrepareChatContext {
    * has the file reference.
    */
   keepUnroutableFileParts?: boolean
-  /** Optional pre-send image compression policy (used to cut CherryIN upload traffic). */
-  imageCompression?: AttachmentImageCompressionMode
   signal?: AbortSignal
 }
 
@@ -229,9 +227,8 @@ async function prepareChatMessage<T extends UIMessage>(
 
   const kept: UIMessage['parts'] = []
   const composerFileTokenIds = collectComposerFileTokenIds(message)
-  const inlineOptions = ctx.imageCompression ? { imageCompression: ctx.imageCompression } : undefined
   const inlineNative = async (part: FileUIPart): Promise<boolean> => {
-    const inlined = await materializeNativeFilePart(part, inlineOptions)
+    const inlined = await materializeNativeFilePart(part)
     if (!inlined) return false
     kept.push(audioOmission(inlined, ctx.nativeSupport) ?? inlined)
     return true
@@ -248,7 +245,7 @@ async function prepareChatMessage<T extends UIMessage>(
       // Legacy / gateway part — eager materialization, but do not let media
       // bypass the native-support gate applied to first-party attachments.
       const name = part.filename ?? 'file'
-      const inlined = await materializeNativeFilePart(part, inlineOptions)
+      const inlined = await materializeNativeFilePart(part)
       if (!inlined) {
         logger.warn('Dropped unresolved legacy file part; degrading to note', { messageId: message.id })
         kept.push(noteOf(name))

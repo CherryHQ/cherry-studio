@@ -8,6 +8,7 @@ sources:
   - src/main/ai/messages/attachmentTextExtraction.ts
   - src/main/ai/messages/fileProcessor.ts
   - src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts
+  - src/main/ai/runtime/aiSdk/params/features/cherryInImageCompression.ts
   - src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts
   - src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts
   - src/shared/utils/file/fileExtensions.ts
@@ -83,16 +84,23 @@ Decided per file part in `prepareChatMessages`
   padded) is cached by a SHA-256 digest of the data URL in a bounded 512-entry
   LRU, so a history image repeated across model calls is decoded only once. This prevents providers such as
   Volcengine Ark from rejecting the whole request and aborting the turn when an
-  image edge is below their minimum. For CherryIN requests,
-  `AiService.streamText` additionally enables pre-send image compression on
-  `prepareChatMessages` (`full` mode for standard chat, downscaling long edges
-  above 2000 px while protecting short edges >= 768 px up to 4096 px on tall
-  screenshots and re-encoding opaque images >= 64 KiB or alpha images >= 128 KiB
-  as JPEG q82 only when strictly smaller; `preserve-geometry` mode for
-  caller-owned/gateway contexts so coordinate-based screenshots keep exact pixel
-  dimensions). Animated GIF/WebP inputs and image generation/editing paths stay
-  untouched, and the 512-entry `imageValidations` LRU keys by compression mode
-  plus SHA-256 digest while caching rewritten `mediaType` alongside `url`.
+  image edge is below their minimum. For CherryIN requests, the serving model's
+  `cherryin-image-compression` request middleware
+  (`src/main/ai/runtime/aiSdk/params/features/cherryInImageCompression.ts`)
+  compresses inline user-message images right before dispatch (`full` mode for
+  standard chat, downscaling long edges above 2000 px while protecting short
+  edges >= 768 px up to 4096 px on tall screenshots, skipping downscales that
+  would breach the 15 px minimum edge floor, and re-encoding opaque images >=
+  64 KiB or alpha images >= 128 KiB as JPEG q82 only when strictly smaller;
+  `preserve-geometry` mode for caller-owned/gateway contexts so coordinate-based
+  screenshots keep exact pixel dimensions). Placing compression on the serving
+  model's middleware keeps the upstream prompt untouched so cross-provider
+  fallbacks never inherit compressed bytes from CherryIN, while a CherryIN
+  fallback still compresses on its own attempt. Animated GIF/WebP inputs and
+  image generation/editing paths stay untouched; `imageValidations` remains a
+  lightweight 512-entry validation/padding cache, while compressed payloads live
+  in a separate 32 MiB byte-bounded LRU (skipping single outputs above 4 MiB,
+  with a separate 512-entry lightweight cache for unchanged decisions).
 - Unknown extensions undergo a conservative content sniff (binary detection +
   encoding confidence). Binary bytes or ambiguous legacy encodings get a short
   unsupported note instead of being decoded into mojibake.
