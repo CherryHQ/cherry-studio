@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
   startRun: vi.fn(),
   applyWrite: vi.fn(),
   undoWrite: vi.fn(),
-  readConversation: vi.fn()
+  readConversation: vi.fn(),
+  mixed: vi.fn()
 }))
 
 vi.mock('@application', async () =>
@@ -30,7 +31,10 @@ vi.mock('@application', async () =>
 vi.mock('@data/services/AgentService', () => ({
   agentService: { ensureBuiltinAgent: mocks.ensureBuiltinAgent, updateAgent: mocks.updateAgent }
 }))
-vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { create: mocks.createSession } }))
+vi.mock('@data/services/AgentSessionService', () => ({
+  agentSessionService: { create: mocks.createSession, getById: (id: string) => ({ id }) }
+}))
+vi.mock('@data/services/coordinatedMessageVisibility', () => ({ hasCoordinatedHistoryTx: mocks.mixed }))
 vi.mock('@data/services/ModelService', () => ({ modelService: { getByKey: mocks.getModel } }))
 vi.mock('@data/services/ProviderService', () => ({ providerService: { getByProviderId: mocks.getProvider } }))
 vi.mock('@main/ai/agents/ensureBuiltinAgent', () => ({ loadBuiltinAgentEnsureInput: () => ({}) }))
@@ -425,6 +429,7 @@ describe('DoctorAgentService incidents', () => {
     application.get('CacheService').getShared(doctorAgentStateCacheKey(doctorAgentKey('global', incident)))
 
   beforeEach(() => {
+    mocks.mixed.mockReturnValue(false)
     mocks.readConversation.mockImplementation(({ messageId }: { messageId: string }) => ({
       source: 'agent',
       sessionId: 'user-session',
@@ -472,6 +477,18 @@ describe('DoctorAgentService incidents', () => {
     expect(prompt).toContain('https://api.example.com/v1/chat/completions')
     expect(prompt).not.toContain('sk-proj-abcdefghijklmnopqrstuvwxyz123456')
     expect(prompt).not.toContain('private question')
+  })
+
+  it('keeps private provider evidence out of the initial prompt for a mixed session', async () => {
+    mocks.mixed.mockImplementation((_db, sessionId) => sessionId === 'user-session')
+    const service = new DoctorAgentService()
+    const started = await service.start({ scope: 'global', reportRunId: 'report-1', incident: incidentA })
+    expect(started.status).toBe('started')
+    const prompt = (mocks.startRun.mock.calls[0][0] as { userParts: { text: string }[] }).userParts[0].text
+    expect(prompt).toContain('Message msg-a')
+    expect(prompt).toContain('status error')
+    expect(prompt).not.toContain('invalid key')
+    expect(prompt).not.toContain('https://api.example.com')
   })
 
   it('still starts when the failed message was deleted', async () => {

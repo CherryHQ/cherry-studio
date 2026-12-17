@@ -21,6 +21,7 @@ import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { artifactService } from '@data/services/ArtifactService'
+import { incidentErrors, readIncidentMessage } from '@main/ai/agents/doctor/doctorIncident'
 import { DOCTOR_TOOLS } from '@main/ai/agents/doctor/doctorTools'
 import { readAllConversationMessages, readConversation } from '@main/ai/messages/readConversation'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -284,6 +285,9 @@ describe('personal assistant publication boundaries', () => {
       messages: [{ id: before.id }, { id: question.id }, { id: failure.id, status: 'error' }]
     })
     expect(JSON.stringify(await doctorSession('messages'))).not.toContain(marker.tool)
+    const incident = readIncidentMessage({ topicId: buildAgentSessionTopicId('ordinary'), messageId: failure.id })
+    expect(incident?.status).toBe('error')
+    expect(incidentErrors(incident!)).toEqual([])
   })
 
   it.each(['logs', 'transcript', 'overview', 'request'] as const)(
@@ -321,6 +325,22 @@ describe('personal assistant publication boundaries', () => {
     }
   )
 
+  it('does not reopen raw logs from the file tool during a mixed-session consultation', async () => {
+    finishWork(startWork())
+    bindDoctorFailure('ordinary')
+    const root = mkdtempSync(path.join(tmpdir(), 'pa-incident-log-'))
+    vi.spyOn(application, 'getPath').mockReturnValue(root)
+    const file = path.join(root, 'app.log')
+    writeFileSync(file, marker.tool)
+    try {
+      const tool = DOCTOR_TOOLS.find((t) => t.name === 'read_file')!
+      const result = await tool.handler({ path: file }, { sessionId: 'doctor-analysis' })
+      expect(JSON.stringify(result)).not.toContain(marker.tool)
+      expect(result.isError).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
   it('retains the Doctor raw-evidence boundary after the private messages are deleted', async () => {
     const work = startWork()
     const result = finishWork(work)

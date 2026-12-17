@@ -99,7 +99,11 @@ function canReadRawSessionEvidence(sessionId: string): boolean {
   return Boolean(ordinaryAgentSession(sessionId)) && !hasPrivateHistory(sessionId)
 }
 
-/** The incident message, or undefined once it was deleted. */
+export function canReadIncidentLogs(incident: DoctorAgentIncident): boolean {
+  return !isAgentSessionTopic(incident.topicId) || canReadRawSessionEvidence(conversationIdOf(incident.topicId))
+}
+
+/** The initial prompt and all Doctor tools read the same permitted parts. */
 export function readIncidentMessage(incident: DoctorAgentIncident): IncidentMessage | undefined {
   const conversationId = conversationIdOf(incident.topicId)
   try {
@@ -108,7 +112,12 @@ export function readIncidentMessage(incident: DoctorAgentIncident): IncidentMess
       return temporaryChatService.listMessages(conversationId).find((message) => message.id === incident.messageId)
     }
     const result = readConversation({ sessionId: conversationId, messageId: incident.messageId })
-    return 'message' in result ? result.message : undefined
+    if (!('message' in result) || !result.message) return undefined
+    if ((result.source === 'agent') !== isAgentSessionTopic(incident.topicId)) return undefined
+    if (result.source === 'agent' && hasPrivateHistory(conversationId)) {
+      return { ...result.message, data: { parts: [] } }
+    }
+    return result.message
   } catch {
     return undefined
   }
@@ -173,7 +182,6 @@ export function incidentOverview(incident: DoctorAgentIncident): unknown {
   const conversationId = conversationIdOf(incident.topicId)
   const session = kind === 'agent' ? ordinaryAgentSession(conversationId) : undefined
   if (kind === 'agent' && !session) return { missing: true }
-  const includeDetails = !session || !hasPrivateHistory(conversationId)
   const message = readIncidentMessage(incident)
   let owner: unknown
   try {
@@ -198,8 +206,8 @@ export function incidentOverview(incident: DoctorAgentIncident): unknown {
   return untrustedForModel({
     conversation: { kind, id: conversationId },
     owner,
-    message: message ? compactMessage(message, includeDetails) : { missing: true },
-    errors: message && includeDetails ? incidentErrors(message) : []
+    message: message ? compactMessage(message) : { missing: true },
+    errors: message ? incidentErrors(message) : []
   })
 }
 
@@ -268,8 +276,7 @@ function incidentLogFiles(incident: DoctorAgentIncident, logsDir: string): strin
  */
 export async function incidentLogs(incident: DoctorAgentIncident, limit: number): Promise<unknown> {
   const conversationId = conversationIdOf(incident.topicId)
-  const isAgent = isAgentSessionTopic(incident.topicId)
-  if (isAgent && !canReadRawSessionEvidence(conversationId)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
+  if (!canReadIncidentLogs(incident)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
   const ids = new Set([incident.topicId, conversationId])
   const logsDir = application.getPath('app.logs')
   const files = fs.existsSync(logsDir) ? incidentLogFiles(incident, logsDir) : []
@@ -296,7 +303,7 @@ export async function incidentLogs(incident: DoctorAgentIncident, limit: number)
       skippedFileCount += 1
     }
   }
-  if (isAgent && !canReadRawSessionEvidence(conversationId)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
+  if (!canReadIncidentLogs(incident)) return { unavailable: RAW_SESSION_EVIDENCE_UNAVAILABLE }
   matches.sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')))
   let entries = matches.slice(-limit)
   while (entries.length > 1 && JSON.stringify(entries).length > OUTPUT_LIMIT) entries = entries.slice(1)

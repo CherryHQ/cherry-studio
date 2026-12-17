@@ -157,7 +157,10 @@ separate global full-system Doctor without replacing the contextual report.
 completed report: one headless Pi Durable turn in a hidden `background` session, published on
 `doctorAgentStateCacheKey(key)` as streamed text, tool calls, proposals and a change ledger. The key is the scope,
 or `scope#messageId` when the dialog was opened from a failed message (`DoctorAgentIncident`): each failure gets its
-own analysis, and its redacted error parts go into the prompt. Routes:
+own analysis. For ordinary conversations the initial prompt uses redacted error parts.
+In a conversation with Personal Assistant work, both the prompt and the session
+tool retain the failed message's status and omit provider error bodies. Mixed
+consultations also withhold raw logs from the file tool. Routes:
 `diagnostics.doctor.agent.{start,cancel,apply,undo}`. The renderer entry is the footer button "AI consultation"
 (`DoctorAgentDialog`: model picker → consultation with proposals/ledger) in the Doctor panel and the Error Details
 dialog; a completed analysis also shows as the `DoctorAgentAccordionItem` row above the checks.
