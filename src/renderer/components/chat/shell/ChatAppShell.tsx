@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import { isMac, isWin } from '@renderer/utils/platform'
@@ -310,8 +310,7 @@ export function ChatAppShell({
   onPaneAutoCollapseChange,
   paneManualToggle
 }: ChatAppShellProps) {
-  const minimal = useMinimalMode()
-  const minimalMode = minimal?.enabled && minimal.isHome
+  const minimalMode = useIsMinimalHome()
   const isMacTransparentWindow = useMacTransparentWindow()
   const listMinWidth = minimalMode && isMac ? MINIMAL_MAC_RESOURCE_LIST_PANE_MIN_WIDTH : RESOURCE_LIST_PANE_MIN_WIDTH
   // Windows needs a shared title bar above the right pane for its trailing window controls.

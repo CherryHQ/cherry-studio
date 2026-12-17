@@ -35,7 +35,7 @@ import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest
 import { useConversationCenterSurface } from '@renderer/hooks/useConversationCenterSurface'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
@@ -109,13 +109,12 @@ function getWorkspaceSourceFromSession(session: AgentSessionEntity): AgentSessio
 }
 
 const AgentPage = () => {
-  const minimalContext = useMinimalMode()
-  const minimalMode = !!minimalContext?.enabled && minimalContext.isHome
+  const minimalMode = useIsMinimalHome()
   const [minimalPaneOpen, setMinimalPaneOpen] = useState(true)
   const [showSidebar, setShowSidebar] = usePreference('topic.tab.show')
   const [sessionDisplayMode, setSessionDisplayMode] = usePreference('agent.session.display_mode')
   const [panePosition, setPanePosition] = usePreference('agent.session.position')
-  const isClassicSessionLayout = sessionDisplayMode === 'agent'
+  const isClassicSessionLayout = !minimalMode && sessionDisplayMode === 'agent'
   const routeSearch = agentsRouteApi.useSearch<AppRouter>()
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -150,7 +149,7 @@ const AgentPage = () => {
     setPersistedPaneOpen: minimalMode ? setMinimalPaneOpen : setShowSidebar
   })
   const sessionListPosition: TopicTabPosition =
-    !minimalMode && !isWindowFrame && isClassicSessionLayout && panePosition === 'right' ? 'right' : 'left'
+    !isWindowFrame && isClassicSessionLayout && panePosition === 'right' ? 'right' : 'left'
   const { agents, isLoading: isAgentsLoading } = useAgents()
   const routeAgentExists = !!routeAgentId && agents.some((agent) => agent.id === routeAgentId)
   const [activeSessionId, setActiveSessionIdState] = useState<string | null>(() => routeActiveSessionId)
@@ -457,7 +456,8 @@ const AgentPage = () => {
         return getWorkspaceSourceFromSession(fallbackSession)
       }
 
-      if (!lastUsedWorkspaceId) return { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+      // A remembered directory may belong to a different agent. Keep explicit and same-agent choices above.
+      if (minimalMode || !lastUsedWorkspaceId) return { type: AGENT_WORKSPACE_TYPE.SYSTEM }
 
       try {
         await dataApiService.get(`/agent-workspaces/${lastUsedWorkspaceId}`)
@@ -470,7 +470,7 @@ const AgentPage = () => {
         return { type: AGENT_WORKSPACE_TYPE.SYSTEM }
       }
     },
-    [lastUsedWorkspaceId, setLastUsedWorkspaceId]
+    [lastUsedWorkspaceId, minimalMode, setLastUsedWorkspaceId]
   )
 
   const activateSession = useCallback(

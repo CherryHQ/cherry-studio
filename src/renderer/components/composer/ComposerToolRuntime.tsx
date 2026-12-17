@@ -24,7 +24,7 @@ import type {
 } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { useQuickPanel } from '@renderer/components/QuickPanel'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
 import { cn } from '@renderer/utils/style'
@@ -432,7 +432,7 @@ export const ComposerActiveToolControls = ({ inputAdapter }: ComposerToolMenuPro
 
 export const ComposerToolMenu = ({ unifiedPanelControl }: ComposerToolMenuProps) => {
   const { t } = useTranslation()
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
   if (!unifiedPanelControl?.available) return null
 
   return (

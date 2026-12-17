@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, EmojiIcon, Tooltip } from '@cherrystudio/ui'
 import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvatarImage'
 import { useChatBottomOverlayInset } from '@renderer/components/chat/layout/ChatViewportInsetContext'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { isEmoji } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
 
@@ -41,7 +41,7 @@ export function ConversationGreeting({
   const inset = useChatBottomOverlayInset()
   const profile = useProfilePaneToggle()
   const profileLabel = profileName ? t('chat.profile_pane.open', { name: profileName }) : undefined
-  const minimalMode = useMinimalMode()?.enabled
+  const minimalMode = useIsMinimalHome()
   const avatarContent =
     avatarIcon ??
     (avatar &&

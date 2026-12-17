@@ -46,7 +46,7 @@ import { useRichTextEditorKernel } from '@renderer/components/RichEditor/useRich
 import SendMessageButton from '@renderer/components/SendMessageButton'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { CodeStyleContext } from '@renderer/hooks/useCodeStyle'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { toast } from '@renderer/services/toast'
 import { isPastedTextFileMetadata } from '@renderer/types/file'
@@ -756,7 +756,7 @@ export default function ComposerSurfaceRuntime({
   initialTextSelection,
   deferredIntent
 }: ComposerSurfaceProps) {
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
   const [editorReady, setEditorReady] = useState(!deferQuickPanel)
   const quickPanelReady = !deferQuickPanel || editorReady
   const [preferredSendMessageShortcut] = usePreference('chat.input.send_message_shortcut')

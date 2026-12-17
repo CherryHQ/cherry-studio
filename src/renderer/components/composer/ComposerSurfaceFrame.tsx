@@ -1,7 +1,7 @@
 import { type ComponentProps, useLayoutEffect, useRef } from 'react'
 
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 type ComposerSurfaceFrameProps = Omit<ComponentProps<'div'>, 'ref'> & { embedded?: boolean }
@@ -57,7 +57,7 @@ function observeModelPickerFit(frame: HTMLElement, actions: HTMLElement) {
 }
 
 export function ComposerSurfaceFrame({ embedded, className, ...props }: ComposerSurfaceFrameProps) {
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
   const transparent = useMacTransparentWindow() && !embedded && !minimalHome
   const frameRef = useRef<HTMLDivElement>(null)
 

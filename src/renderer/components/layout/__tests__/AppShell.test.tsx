@@ -147,11 +147,11 @@ vi.mock('../TabRouter', () => ({
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
 import { AppShell } from '@renderer/windows/main/AppShell'
 
-function ShellWithCommands() {
+function ShellWithCommands({ minimal = false } = {}) {
   return (
     <CommandContextKeyProvider>
       <CommandProvider>
-        <AppShell />
+        <AppShell minimalMode={minimal ? { isHome: true, returnHome: vi.fn() } : undefined} />
         <button type="button">Command target</button>
       </CommandProvider>
     </CommandContextKeyProvider>
@@ -545,6 +545,22 @@ describe('AppShell', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
   })
 
+  it('only switches to numbered tabs when the tab bar is available', () => {
+    mocks.tabs = [...mocks.tabs, { id: 'tab2', isDormant: false, title: 'Tab 2', type: 'route', url: '/app/files' }]
+    const { rerender } = render(<ShellWithCommands minimal />)
+    const pressSecondTab = () =>
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Command target' }), {
+        key: '2',
+        code: 'Digit2',
+        altKey: true
+      })
+    pressSecondTab()
+    expect(mocks.setActiveTab).not.toHaveBeenCalled()
+    rerender(<ShellWithCommands />)
+    pressSecondTab()
+    expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
+  })
+
   it('aligns the notification drawer with the window inset when the tab bar is hidden', () => {
     const { container, rerender } = render(<AppShell />)
     const viewport = container.querySelector<HTMLElement>('[data-notification-viewport]')!
@@ -605,6 +621,9 @@ describe('AppShell', () => {
     mocks.activeTabId = settings.id
     rerender(shell())
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(mocks.setActiveTab).toHaveBeenCalledWith(notes.id)
+    mocks.setActiveTab.mockClear()
+    mocks.commandHandlers.get('tab.close')?.handler()
     expect(mocks.setActiveTab).toHaveBeenCalledWith(notes.id)
     expect(returnHome).not.toHaveBeenCalled()
   })

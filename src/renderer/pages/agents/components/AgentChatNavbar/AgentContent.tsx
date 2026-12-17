@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { usePreference } from '@data/hooks/usePreference'
 import { ConversationSidebarToggleButton } from '@renderer/components/chat/shell/ConversationSidebarToggleButton'
 import { ConversationTopBarPortalHost } from '@renderer/components/chat/shell/ConversationTopBarPortal'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 import type { AgentEntity } from '@shared/data/types/agent'
 
@@ -26,7 +26,7 @@ const AgentContent = ({
   sidebarOpen,
   onSidebarToggle
 }: AgentContentProps) => {
-  const minimalMode = useMinimalMode()
+  const minimalHome = useIsMinimalHome()
   const [preferredShowSidebar] = usePreference('topic.tab.show')
   const showSidebar = sidebarOpen ?? preferredShowSidebar
 
@@ -42,11 +42,10 @@ const AgentContent = ({
         )}
         <ConversationTopBarPortalHost
           className={cn(
-            minimalMode?.enabled &&
-              minimalMode.isHome && [
-                '[-webkit-app-region:drag] transition-[margin-left] duration-300 ease-in-out motion-reduce:transition-none',
-                !showSidebar && 'ml-0'
-              ]
+            minimalHome && [
+              '[-webkit-app-region:drag] transition-[margin-left] duration-300 ease-in-out motion-reduce:transition-none',
+              !showSidebar && 'ml-0'
+            ]
           )}>
           {conversationControls}
         </ConversationTopBarPortalHost>

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
 import { NavbarHeader } from '@renderer/components/Navbar'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 import type { AgentEntity } from '@shared/data/types/agent'
 
@@ -26,16 +26,15 @@ const AgentChatNavbar = ({
   sidebarOpen,
   onSidebarToggle
 }: Props) => {
-  const minimalMode = useMinimalMode()
+  const minimalHome = useIsMinimalHome()
   return (
     <NavbarHeader
       className={cn(
         'agent-navbar relative',
-        minimalMode?.enabled &&
-          minimalMode.isHome && [
-            'transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none',
-            !sidebarOpen && 'pl-1'
-          ],
+        minimalHome && [
+          'transition-[padding-left] duration-300 ease-in-out motion-reduce:transition-none',
+          !sidebarOpen && 'pl-1'
+        ],
         className
       )}
       style={{ height: 'var(--navbar-height)' }}>

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
+import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -75,7 +76,7 @@ export function DeleteConversationOwnerConfirmDialog({
 }: DeleteConversationOwnerConfirmDialogProps) {
   const { t } = useTranslation()
   const checkboxId = useId()
-  const [interfaceMode] = usePreference('ui.mode')
+  const minimal = useMinimalModePreference()
   const [archiveRelatedTopics, setArchiveRelatedTopics] = usePreference('assistant.archive.related_topics')
   const [deleteChildren, setDeleteChildren] = useState(false)
   const { runConfirm, handleOpenChange } = useDeletionConfirmGuard(open, pending, onOpenChange, () =>
@@ -84,7 +85,7 @@ export function DeleteConversationOwnerConfirmDialog({
   const permanent = mode === 'permanent'
   const displayName = name?.trim() || t('common.unnamed')
   // Minimal mode has no separate entry for managing sessions without an agent.
-  const requireRelatedSessions = interfaceMode === 'minimal' && type === 'agent' && !permanent
+  const requireRelatedSessions = minimal && type === 'agent' && !permanent
   const shouldDeleteChildren =
     type === 'assistant' && !permanent ? archiveRelatedTopics : requireRelatedSessions || deleteChildren
   const checkboxLabel = t(

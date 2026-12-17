@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { TooltipLabelWithShortcut } from '@renderer/components/command'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 interface Props {
@@ -18,7 +18,7 @@ interface Props {
 
 const SendMessageButton: FC<Props> = ({ disabled, onDisabledClick, sendMessage, label, shortcutLabel }) => {
   const { t } = useTranslation()
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
   const sendLabel = label ?? t('chat.input.send')
 
   const handleClick = () => {

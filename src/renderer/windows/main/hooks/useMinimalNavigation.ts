@@ -1,8 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { useCache } from '@data/hooks/useCache'
-import { usePreference } from '@data/hooks/usePreference'
 import { useTabs } from '@renderer/hooks/tab'
+import { useMinimalModePreference } from '@renderer/hooks/useMinimalMode'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { findMinimalFeatureTab, getMinimalFeatureKey } from '@renderer/utils/minimalNavigation'
 import { isSettingsPath } from '@shared/data/types/settingsPath'
@@ -10,41 +9,35 @@ import { isSettingsPath } from '@shared/data/types/settingsPath'
 const HOME_URL = '/app/agents'
 
 export function useMinimalNavigation() {
-  const [mode] = usePreference('ui.mode')
-  const { tabs, activeTabId, setActiveTab, openTab, closeTabs } = useTabs()
-  const [, setSplit] = useCache('mini_app.split')
-  const enabled = mode === 'minimal'
-  const [rememberedHomeTabId, setHomeTabId] = useState(() => findMinimalFeatureTab(tabs, HOME_URL)?.id)
-  const homeTab = tabs.find((tab) => tab.id === rememberedHomeTabId && getMinimalFeatureKey(tab.url) === HOME_URL)
-  const homeTabId = homeTab?.id
-  const isHome = homeTabId !== undefined && homeTabId === activeTabId
+  const enabled = useMinimalModePreference()
+  const { tabs, activeTabId, setActiveTab, openTab } = useTabs()
+  const [rememberedHomeTabId, setHomeTabId] = useState<string>()
   const wasEnabled = useRef(false)
-  const pendingEfficiencyHomeId = useRef<string | null>(null)
+
+  // Search and notifications can activate a different session tab without going through openFeature.
+  const homeTabId = useMemo(() => {
+    if (!enabled && !rememberedHomeTabId) return undefined
+    const isHomeTab = (id?: string) =>
+      id && tabs.some((tab) => tab.id === id && tab.type === 'route' && getMinimalFeatureKey(tab.url) === HOME_URL)
+    if (isHomeTab(activeTabId)) return activeTabId
+    if (isHomeTab(rememberedHomeTabId)) return rememberedHomeTabId
+    return findMinimalFeatureTab(tabs, HOME_URL)?.id
+  }, [activeTabId, enabled, rememberedHomeTabId, tabs])
+  const isHome = enabled && homeTabId !== undefined && homeTabId === activeTabId
 
   const returnHome = useCallback(() => {
-    const home = homeTab ?? findMinimalFeatureTab(tabs, HOME_URL)
-    const id = home?.id ?? openTab(HOME_URL)
-    if (home) setActiveTab(home.id)
-    setHomeTabId(id)
-    return id
-  }, [homeTab, openTab, setActiveTab, tabs])
+    if (!homeTabId) openTab(HOME_URL)
+    else if (activeTabId !== homeTabId) setActiveTab(homeTabId)
+  }, [activeTabId, homeTabId, openTab, setActiveTab])
 
   useLayoutEffect(() => {
-    if (enabled && !wasEnabled.current) returnHome()
-    if (!enabled && wasEnabled.current) pendingEfficiencyHomeId.current = returnHome()
-    wasEnabled.current = enabled
-
-    const homeId = pendingEfficiencyHomeId.current
-    if (!enabled && homeId && tabs.some((tab) => tab.id === homeId)) {
-      pendingEfficiencyHomeId.current = null
-      closeTabs(
-        tabs.filter((tab) => tab.id !== homeId).map((tab) => tab.id),
-        homeId
-      )
-      setActiveTab(homeId)
-      setSplit(null)
+    if (enabled !== wasEnabled.current) {
+      wasEnabled.current = enabled
+      returnHome()
     }
-  }, [closeTabs, enabled, returnHome, setActiveTab, setSplit, tabs])
+    if (isHome) setHomeTabId(homeTabId)
+    else if (!enabled) setHomeTabId(undefined)
+  }, [enabled, homeTabId, isHome, returnHome])
 
   const openFeature = useCallback(
     (url: string) => {

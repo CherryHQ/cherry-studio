@@ -127,17 +127,18 @@ describe('minimal navigation', () => {
     expect(capture.current?.tabs.filter((tab) => tab.url.startsWith('/app/agents'))).toHaveLength(2)
   })
 
-  it('keeps the original home when a notification activates another Agent tab', () => {
+  it('keeps the notified conversation as home across feature navigation', () => {
     MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const { result } = renderHook(useMinimalNavigation)
     expect(capture.current?.activeTabId).toBe('agent')
     act(() => capture.current?.setActiveTab('other-agent'))
-    expect(result.current.isHome).toBe(false)
+    expect(result.current.isHome).toBe(true)
+    expect(result.current.homeTabId).toBe('other-agent')
+    act(() => result.current.openFeature('/app/notes'))
     act(() => {
       result.current.returnHome()
     })
-    expect(capture.current?.activeTabId).toBe('agent')
-    expect(result.current.isHome).toBe(true)
+    expect(capture.current?.activeTabId).toBe('other-agent')
     expect(capture.current?.tabs).toEqual(initialTabs)
   })
 
@@ -175,7 +176,7 @@ describe('minimal navigation', () => {
     expect(capture.current?.activeTabId).toBe(homeId)
     expect(capture.current?.tabs.filter((tab) => tab.url.startsWith('/app/agents'))).toHaveLength(1)
   })
-  it('keeps the Agent home on exiting from Chat, including closing pinned and mini-app tabs', () => {
+  it('keeps workspace tabs and split state when returning to efficiency mode', () => {
     MockUseCacheUtils.setCacheValue('mini_app.split', { appId: 'example' })
     MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const { result, rerender } = renderHook(useMinimalNavigation)
@@ -189,23 +190,29 @@ describe('minimal navigation', () => {
     act(() => result.current.openFeature('/app/chat'))
     MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'efficiency')
     rerender()
-    expect(capture.current?.tabs).toEqual([initialTabs[1]])
+    expect(capture.current?.tabs.map((tab) => tab.id)).toEqual([
+      'chat',
+      'agent',
+      'other-agent',
+      'note',
+      'pinned',
+      'mini'
+    ])
     expect(capture.current?.activeTabId).toBe('agent')
-    expect(MockUseCacheUtils.getCacheValue('mini_app.split')).toBeNull()
+    expect(MockUseCacheUtils.getCacheValue('mini_app.split')).toEqual({ appId: 'example' })
     act(() => result.current.openFeature('/app/notes'))
     rerender()
-    expect(capture.current?.tabs).toHaveLength(2)
-    expect(capture.current?.activeTabId).toBe('new:/app/notes')
+    expect(capture.current?.activeTabId).toBe('note')
   })
 
-  it('creates an Agent home before closing other tabs if the old home was removed', () => {
+  it('creates a missing home without removing other tabs on exit', () => {
     MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'minimal')
     const { result, rerender } = renderHook(useMinimalNavigation)
     act(() => result.current.openFeature('/app/chat'))
     act(() => capture.current?.setTabs(initialTabs.filter((tab) => !tab.url.startsWith('/app/agents'))))
     MockUsePreferenceUtils.setPreferenceValue('ui.mode', 'efficiency')
     rerender()
-    expect(capture.current?.tabs).toEqual([{ id: 'new:/app/agents', url: '/app/agents', title: '', type: 'route' }])
+    expect(capture.current?.tabs.map((tab) => tab.id)).toEqual(['chat', 'note', 'new:/app/agents'])
     expect(capture.current?.activeTabId).toBe('new:/app/agents')
   })
 

@@ -1,7 +1,7 @@
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import { ConversationNavigationPane } from '@renderer/components/chat/shell/ConversationNavigationPane'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
 
@@ -52,10 +52,9 @@ const AgentSidePanel = ({
   revealRequest,
   setActiveSessionId
 }: AgentSidePanelProps) => {
-  const minimalContext = useMinimalMode()
-  const minimalMode = minimalContext?.enabled && minimalContext.isHome ? minimalContext : null
+  const minimalMode = useMinimalHome()
   return (
-    <ConversationNavigationPane className={minimalMode?.enabled ? 'border-r-[0.5px] border-border-subtle' : undefined}>
+    <ConversationNavigationPane className={minimalMode ? 'border-r-[0.5px] border-border-subtle' : undefined}>
       {minimalMode?.renderSidebarHeader?.(onAddAgent)}
       {minimalMode ? (
         <MinimalAgentList

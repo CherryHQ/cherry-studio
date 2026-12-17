@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
@@ -69,7 +69,7 @@ export function AgentSessionDetailsToggle({
 }) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
   const sessionMcpActivity = useOptionalSessionMcpActivity()
   const effectiveIndicator = indicator ?? sessionMcpActivity?.indicator
   if (!state.available) return null

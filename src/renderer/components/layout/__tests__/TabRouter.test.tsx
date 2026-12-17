@@ -11,7 +11,7 @@ import { PageSidePanel } from '@cherrystudio/ui/components/composites/page-side-
 import { Combobox } from '@cherrystudio/ui/components/primitives/combobox'
 import { Dialog, DialogContent } from '@cherrystudio/ui/components/primitives/dialog'
 import { TabsContext, type TabsContextValue, useIsActiveTab, useTabInputFocus } from '@renderer/hooks/tab'
-import { MinimalModeContext, useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { MinimalModeContext, useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { Tab } from '@shared/data/cache/cacheValueTypes'
 
 const knobs = vi.hoisted(() => ({
@@ -93,7 +93,7 @@ afterEach(() => {
 
 it('keeps the Agent home mounted while a feature tab is active', async () => {
   function Page() {
-    return useMinimalMode()?.isHome ? <input aria-label="Agent list filter" /> : <p>Feature page</p>
+    return useIsMinimalHome() ? <input aria-label="Agent list filter" /> : <p>Feature page</p>
   }
   knobs.renderPage = () => <Page />
 

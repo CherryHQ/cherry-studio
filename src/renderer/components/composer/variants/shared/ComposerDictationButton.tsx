@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { BarVisualizer, Button, Tooltip } from '@cherrystudio/ui'
 import { useDictationLauncher } from '@renderer/components/composer/tools/definitions/dictationTool'
 import { type QuickPanelInputAdapter, useQuickPanel } from '@renderer/components/QuickPanel'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 import { COMPOSER_SEND_ACCESSORY_BUTTON_CLASS } from './ComposerControlScaffolding'
@@ -18,7 +18,7 @@ export function ComposerDictationButton({
   idleAction?: ReactNode
 }) {
   const { t } = useTranslation()
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
   const quickPanel = useQuickPanel()
   const { launcher, snapshot } = useDictationLauncher(t)
   const { label } = launcher

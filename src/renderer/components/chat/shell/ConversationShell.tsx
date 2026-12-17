@@ -2,7 +2,7 @@ import type { ReactNode, Ref } from 'react'
 
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import type { PaneManualToggleSignal } from '@renderer/types/conversationLayout'
 import { cn } from '@renderer/utils/style'
@@ -146,11 +146,10 @@ const ConversationShellTopBar = ({
   bottomPaneMaximized = false,
   children
 }: TopBarProps) => {
-  const minimal = useMinimalMode()
   const presentationState = useOptionalRightPanelState()
   const maximized = (presentationState?.presentationMaximized ?? false) || bottomPaneMaximized
   const open = presentationState?.presentationOpen ?? false
-  const minimalHome = minimal?.enabled && minimal.isHome
+  const minimalHome = useIsMinimalHome()
   const shouldShowTopRightTool = !maximized && (!open || (showTopRightToolWhenPaneOpen && !minimalHome))
   return (
     <div data-conversation-shell-topbar className="relative flex h-fit w-full min-w-0 items-center">

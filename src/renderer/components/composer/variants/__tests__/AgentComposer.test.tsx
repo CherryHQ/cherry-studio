@@ -22,7 +22,9 @@ import { dataApiService } from '@data/DataApiService'
 import { ChatSidePaddingProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import type * as ModelSpeedControlModule from '@renderer/components/ModelSpeedControl'
 import SendMessageButton from '@renderer/components/SendMessageButton'
+import { TabIdContext } from '@renderer/hooks/tab'
 import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuotaExhaustion'
+import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
@@ -2934,25 +2936,40 @@ describe('AgentComposer', () => {
     expect(modelLabel).toHaveTextContent('Custom Model')
   })
 
-  it('routes the new session shortcut and slash action through the empty session handler', () => {
+  it.each([
+    { enabled: true, label: 'chat.add.topic.title' },
+    { enabled: false, label: 'agent.session.new' }
+  ])('routes the shortcut and $label action through the empty session handler', ({ enabled, label }) => {
     const onCreateEmptySession = vi.fn()
 
     render(
-      <AgentComposer
-        agentId="agent-1"
-        sessionId="session-1"
-        sendMessage={mocks.sendMessage}
-        stop={mocks.stop}
-        onCreateEmptySession={onCreateEmptySession}
-        isStreaming={false}
-      />
+      <MinimalModeContext value={{ enabled, homeTabId: 'agent-tab' }}>
+        <TabIdContext value="agent-tab">
+          <AgentComposer
+            agentId="agent-1"
+            sessionId="session-1"
+            sendMessage={mocks.sendMessage}
+            stop={mocks.stop}
+            onCreateEmptySession={onCreateEmptySession}
+            isStreaming={false}
+          />
+        </TabIdContext>
+      </MinimalModeContext>
     )
+
+    if (enabled) {
+      expect(mocks.pinnedLauncherIds).toEqual([])
+      expect(mocks.registeredFooterActions.has('composer-toolbar-settings')).toBe(false)
+    } else {
+      expect(mocks.pinnedLauncherIds).toContain('composer:new-session')
+      expect(mocks.registeredFooterActions.get('composer-toolbar-settings')).toHaveLength(1)
+    }
 
     mocks.shortcutHandlers.get('topic.create')?.()
 
     expect(onCreateEmptySession).toHaveBeenCalledTimes(1)
 
-    const sessionItem = mocks.surfaceProps?.rootPanelLeadingItems?.find((item) => item.label === 'agent.session.new')
+    const sessionItem = mocks.surfaceProps?.rootPanelLeadingItems?.find((item) => item.label === label)
     sessionItem?.action?.({ context: {} as any, action: 'enter', item: sessionItem })
     expect(onCreateEmptySession).toHaveBeenCalledTimes(2)
   })

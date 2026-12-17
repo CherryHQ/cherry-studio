@@ -2,7 +2,7 @@ import { createContext, type ReactNode, use, useCallback, useMemo, useState } fr
 import { createPortal } from 'react-dom'
 
 import { useActiveComposerOverride } from '@renderer/components/composer/ComposerContext'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useOverflowIconOnly } from '@renderer/hooks/useOverflowIconOnly'
 import { cn } from '@renderer/utils/style'
 
@@ -31,7 +31,7 @@ export function ConversationTopBarPortalProvider({ children }: { children: React
 
 export function ConversationTopBarPortalHost({ children, className }: { children?: ReactNode; className?: string }) {
   const context = use(ConversationTopBarPortalContext)
-  const minimalHome = useMinimalMode()?.isHome
+  const minimalHome = useIsMinimalHome()
 
   return (
     <div

@@ -539,6 +539,7 @@ vi.mock('../AgentSidePanel', () => ({
     onOpenHistoryRecords,
     onSetPanePosition,
     onCreateSession,
+    onCreateSessionForAgent,
     onShowMissingAgentSelection,
     revealRequest,
     setActiveSessionId
@@ -551,6 +552,9 @@ vi.mock('../AgentSidePanel', () => ({
         data-history-active={String(Boolean(historyRecordsActive))}
         data-reveal-request={JSON.stringify(revealRequest ?? null)}
         data-testid="agent-side-panel">
+        <button type="button" onClick={() => void onCreateSessionForAgent('agent-b')}>
+          Start with agent B
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -869,6 +873,29 @@ describe('AgentPage', () => {
     rerender(home(true))
     expect(screen.getByTestId('pane-open')).toHaveTextContent('false')
   })
+
+  it.each([
+    { agentId: 'agent-a', expected: { type: AGENT_WORKSPACE_TYPE.SYSTEM } },
+    { agentId: 'agent-b', expected: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' } }
+  ])(
+    'only inherits the visible workspace for the same agent in minimal mode (from $agentId to agent-b)',
+    async ({ agentId, expected }) => {
+      activeSessionMocks.session = { ...agentPageMocks.persistedSession, id: 'session-initial', agentId }
+      activeSessionMocks.sessionSource = 'query'
+      agentPageMocks.sessionDisplayMode = 'agent'
+      agentPageMocks.lastUsedWorkspaceId = 'workspace-remembered'
+      render(
+        <MinimalModeContext value={{ enabled: true, homeTabId: 'agent-tab' }}>
+          <TabIdContext value="agent-tab">
+            <AgentPage />
+          </TabIdContext>
+        </MinimalModeContext>
+      )
+      fireEvent.click(screen.getByRole('button', { name: 'Start with agent B' }))
+      await waitFor(() => expect(agentPageMocks.reuseOrCreateSession).toHaveBeenCalledWith('agent-b', expected))
+      expect(screen.getByTestId('session-pane-open')).toHaveTextContent('undefined')
+    }
+  )
 
   it('uses a prepared feedback session as a transient launch and skips the normal resume path', async () => {
     // Opening must not depend on Cherry Support already being present in the renderer's stale Agent list.

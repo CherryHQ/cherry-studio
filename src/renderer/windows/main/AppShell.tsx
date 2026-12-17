@@ -151,7 +151,7 @@ const AppShellContent = ({
     },
     [detachTab, tabs]
   )
-  const handleMinimalBack = () => {
+  const handleMinimalBack = useCallback(() => {
     if (isSettingsTabActive) {
       if (!isSettingsOverview && visitedSettingsOverviewRef.current) {
         openSettingsTab('/settings')
@@ -164,7 +164,7 @@ const AppShellContent = ({
       }
     }
     minimalMode?.returnHome()
-  }
+  }, [isSettingsOverview, isSettingsTabActive, minimalMode, setActiveTab, tabs])
 
   const handleOpenGlobalSearch = useCallback(() => {
     if (isSettingsTabActive) return
@@ -187,7 +187,7 @@ const AppShellContent = ({
 
   const handleCloseActiveTab = useCallback(() => {
     if (isMinimal) {
-      if (!minimalMode?.isHome) minimalMode?.returnHome()
+      if (!minimalMode?.isHome) handleMinimalBack()
       return
     }
     if (!activeTabId) return
@@ -196,7 +196,7 @@ const AppShellContent = ({
       return
     }
     handleCloseTab(activeTabId)
-  }, [activeTabId, handleCloseTab, isMinimal, minimalMode, tabs.length])
+  }, [activeTabId, handleCloseTab, handleMinimalBack, isMinimal, minimalMode, tabs.length])
 
   const commandRuntime = useCommandRuntime()
   const tabCommandHints = useNumberShortcutHints(TAB_NUMBER_COMMANDS)
@@ -210,6 +210,7 @@ const AppShellContent = ({
       .map((tab, index) => [tab.id, tabCommandHints.get(TAB_NUMBER_COMMANDS[index])])
   )
   useEffect(() => {
+    if (isMinimal) return
     const disposers = TAB_NUMBER_COMMANDS.map((command, index) => {
       const tab = orderedTabs[index]
       return commandRuntime.registerHandler(
@@ -221,7 +222,7 @@ const AppShellContent = ({
       )
     })
     return () => disposers.forEach((dispose) => dispose())
-  }, [commandRuntime, setActiveTab, orderedTabs])
+  }, [commandRuntime, isMinimal, setActiveTab, orderedTabs])
 
   useCommandHandler('app.search', handleOpenGlobalSearch, { allowInKeyboardLayer: true })
   useCommandHandler('tab.close', handleCloseActiveTab, { enabled: canCloseTab, allowInKeyboardLayer: true })

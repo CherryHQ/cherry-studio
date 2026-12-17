@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import useMacTransparentWindow from '@renderer/hooks/useMacTransparentWindow'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useResizeDrag } from '@renderer/hooks/useResizeDrag'
 import { useWindowScopedPersistCache } from '@renderer/hooks/useWindowScopedPersistCache'
 import { cn } from '@renderer/utils/style'
@@ -336,8 +336,7 @@ export function PersistentRightPaneHost({
   onDragClose
 }: PersistentRightPaneHostProps) {
   const { t } = useTranslation()
-  const minimal = useMinimalMode()
-  const minimalHome = minimal?.enabled && minimal.isHome
+  const minimalHome = useIsMinimalHome()
   const isMacTransparentWindow = useMacTransparentWindow()
   const reduceMotion = useReducedMotion()
   const animationControls = useAnimationControls()
@@ -538,7 +537,7 @@ export function PersistentRightPaneHost({
     animationControls.set(plan.motionState)
   }, [animationControls, cacheKey, dockedWidthExpression, effectiveWidth, phase, presetTravelActive, targetMode])
 
-  const transparent = minimalHome === true && isMacTransparentWindow
+  const transparent = minimalHome && isMacTransparentWindow
   const composerInset = useElevatedComposerInset(paneRef, fullWidthLayout)
   const closed = isClosedRightPanePhase(phase)
   const interactionHidden = targetMode === 'closed'

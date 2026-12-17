@@ -10,7 +10,7 @@ import {
   useComposerDockMotionTransition
 } from '@renderer/components/chat/motion/composerDockMotion'
 import { useOptionalQuickPanel } from '@renderer/components/QuickPanel'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 const COMPOSER_MESSAGE_GAP_PX = 16
@@ -61,8 +61,7 @@ export default function ComposerDockTransitionFrame({
   const hasMeasuredInsetsRef = useRef(false)
   const [bottomOverlayInsets, setBottomOverlayInsets] = useState<ComposerBottomInsets | null>(null)
   const [composerInlineInsets, setComposerInlineInsets] = useState<ComposerInlineInsets>(ZERO_COMPOSER_INLINE_INSETS)
-  const minimal = useMinimalMode()
-  const minimalHome = minimal?.enabled && minimal.isHome
+  const minimalHome = useIsMinimalHome()
   const isDocked = placement === 'docked'
   const hasComposer = Boolean(composer)
   const dockMotionTransition = useComposerDockMotionTransition(placement)

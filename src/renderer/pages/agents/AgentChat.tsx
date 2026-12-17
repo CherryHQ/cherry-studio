@@ -45,7 +45,7 @@ import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspac
 import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
-import { useMinimalMode } from '@renderer/hooks/useMinimalMode'
+import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
 import {
   agentWorkspaceProvisioningService,
@@ -259,7 +259,7 @@ const AgentChat = ({
   composerLaunchOptions
 }: AgentChatProps) => {
   const { t } = useTranslation()
-  const minimalMode = useMinimalMode()
+  const minimalHome = useIsMinimalHome()
   const [messageStyle] = usePreference('chat.message.style')
   const [sessionDisplayMode] = usePreference('agent.session.display_mode')
   const [isMultiSelectMode] = useCache('chat.multi_select_mode')
@@ -698,7 +698,7 @@ const AgentChat = ({
                 selectModelLabel={t('button.select_model')}
                 selectWorkspaceLabel={t('agent.session.workspace_selector.placeholder')}
                 shouldAutoSelectCreatedAgent
-                agentTriggerMode={minimalMode?.isHome ? 'hidden' : agentTriggerMode}
+                agentTriggerMode={minimalHome ? 'hidden' : agentTriggerMode}
                 canChangeModel
                 showModelControl={false}
                 hideWorkspace={canChangeWorkspace}
@@ -929,7 +929,7 @@ const AgentChatSessionCenter = ({
   onCancelProvision
 }: AgentChatSessionCenterProps) => {
   const { t } = useTranslation()
-  const minimal = useMinimalMode()
+  const minimalHome = useIsMinimalHome()
   const [localRestoreUnavailable, setLocalRestoreUnavailable] = useState<boolean>()
   const userWorkspaceId = getUserWorkspaceId(session)
   const environmentBarData = useWorkspaceEnvironmentBarData(isEmptyConversation ? userWorkspaceId : null)
@@ -1125,20 +1125,15 @@ const AgentChatSessionCenter = ({
             }
             profileName={activeAgent?.name}
             title={homeWelcomeText ?? ''}>
-            {minimal?.enabled &&
-              minimal.isHome &&
-              activeAgent &&
-              !composerPending &&
-              !activeModel &&
-              activeAgent.type !== 'local' && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="pointer-events-auto"
-                  onClick={() => openSettingsTab('/settings')}>
-                  {t('library.config.prompt.open_default_model_settings')}
-                </Button>
-              )}
+            {minimalHome && activeAgent && !composerPending && !activeModel && activeAgent.type !== 'local' && (
+              <Button
+                type="button"
+                variant="outline"
+                className="pointer-events-auto"
+                onClick={() => openSettingsTab('/settings')}>
+                {t('library.config.prompt.open_default_model_settings')}
+              </Button>
+            )}
           </ConversationGreeting>
         </div>
       )}
@@ -1195,8 +1190,7 @@ function AgentChatLayout({
   topBar,
   topRightTool
 }: AgentChatLayoutProps) {
-  const minimalContext = useMinimalMode()
-  const minimalMode = minimalContext?.enabled && minimalContext.isHome ? minimalContext : null
+  const minimalMode = useMinimalHome()
   return (
     <AgentRightPane.Scope
       browserEnabled={browserEnabled}
@@ -1231,9 +1225,9 @@ function AgentChatLayout({
       present={!centerSurface}
       revealRequest={resourcePaneRevealRequest}>
       <AgentConversationShell
-        transparentNavigation={minimalMode?.enabled}
+        transparentNavigation={!!minimalMode}
         navigationToggle={minimalMode?.renderSidebarToggle?.(!!paneOpen, onSidebarToggle)}
-        renderMainHeader={minimalMode?.enabled ? (bar) => minimalMode.renderHomeToolbar?.(!!paneOpen, bar) : undefined}
+        renderMainHeader={minimalMode ? (bar) => minimalMode.renderHomeToolbar?.(!!paneOpen, bar) : undefined}
         className={className}
         pane={pane}
         paneOpen={paneOpen}
