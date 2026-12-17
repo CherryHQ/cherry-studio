@@ -2598,6 +2598,52 @@ export class AgentSessionRuntimeService extends BaseService {
     })
   }
 
+  /** Reopen a placed input on its original Pi store after a suspended startup. Never submit a new input. */
+  async resumeBoundScheduleInput(sessionId: string, inputId: string, replyId: string): Promise<boolean> {
+    const topic = buildAgentSessionTopicId(sessionId)
+    const manager = application.get('AiStreamManager')
+    const available = () =>
+      !this.isSessionBusyForArchive(sessionId) &&
+      !manager.hasPendingSessionUser(topic) &&
+      !manager.hasUnsettledTopicWork(topic) &&
+      !this.isWriteQuiesced &&
+      !this.isShuttingDown &&
+      !manager.isWriteQuiesced
+    return withCoordinatorAdmission(sessionId, async () => {
+      const binding = agentSessionMessageService.inputBinding(sessionId, inputId)
+      if (
+        !binding?.contextId ||
+        !available() ||
+        agentSessionMessageService.getSessionMessage(sessionId, replyId).status !== 'pending'
+      )
+        return false
+      const root = childContexts.context(binding.contextId)
+      const storeId = root.durableStoreId
+      if (!storeId || !root.projectionState?.managedSchedule || root.sessionId !== sessionId || !root.nativeThreadId)
+        return false
+      if (!childContexts.durableStore(storeId).needsRecoveryCheck) return false
+      if (!(await this.closeIdleSessions([sessionId]))) return false
+      const canWrite = () => available() && this.canReconcileCoordinatorInput(sessionId)
+      if (!canWrite()) return false
+      const tx = application.get('DbService').getDb()
+      const wake = ownerScheduleWakeRunIdTx(tx, sessionId, inputId, replyId)
+      const runId = wake ?? agentTaskRunService.getManagedTurnRunTx(tx, sessionId, replyId)?.id
+      if (!runId) return false
+      const check = wake ? assertOwnerScheduleWakeTx : assertScheduledReservationTx
+      check(tx, sessionId, runId, { inputMessageId: inputId, assistantMessageId: replyId })
+      if (
+        requireManagedScheduleContextTx(tx, sessionId, requireScheduledScopeTx(tx, sessionId, runId), inputId, replyId)
+          .id !== root.id
+      )
+        return false
+      await runtimeDriverRegistry
+        .getAgentSessionDriver('pi-durable')
+        ?.recoverWork?.(this.blockedRecovery, canWrite, storeId)
+      const entry = this.entries.get(sessionId)
+      return !!entry && this.currentConnection(entry)?.managedSchedule?.runId === runId
+    })
+  }
+
   private canReconcileCoordinatorInput(sessionId: string): boolean {
     if (
       this.isShuttingDown ||

@@ -1,9 +1,12 @@
 import { and, eq, isNotNull, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
+import { agentSessionMessageTable as messageRows } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable as schedulesTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { retireManagedScheduleContextsTx } from '@data/services/managedScheduleContext'
@@ -228,6 +231,78 @@ export function recoverPaPlans(now = Date.now()): void {
     )
     .all()
   for (const { id } of ids) recoverPlan(id, now)
+}
+
+type RecoveredScheduleInput = {
+  sessionId: string
+  runId: string
+  inputMessageId: string
+  assistantMessageId: string
+  wake?: boolean
+}
+
+function replayStateTx(tx: DbOrTx, input: RecoveredScheduleInput) {
+  const run = agentTaskRunService.getManagedRunTx(tx, input.runId)
+  if (
+    !run ||
+    (input.wake
+      ? run.ownerAwarenessInputId !== input.inputMessageId
+      : run.status !== 'running' ||
+        run.targetSessionId !== input.sessionId ||
+        run.inputMessageId !== input.inputMessageId ||
+        run.assistantMessageId !== input.assistantMessageId)
+  )
+    return 'gone'
+  const row = protectedSchedule(tx, run.taskId)
+  if (!row || row.plan.revision !== run.planRevision) return 'retired'
+  if (!row.schedule.enabled || readPaPlanProjectSuspension(tx, row.plan)) return 'paused'
+  if (!verifyPaPlanTx(tx, row.schedule, row.plan)) return 'retired'
+  return 'ready'
+}
+
+/** Release the session queue while paused. A superseded input can settle but must never run again. */
+export async function holdOrRetireScheduleInput(input: RecoveredScheduleInput): Promise<boolean> {
+  const db = application.get('DbService')
+  const runtime = application.get('AgentSessionRuntimeService')
+  const { sessionId, inputMessageId, assistantMessageId, runId } = input
+  const state = replayStateTx(db.getDb(), input)
+  if (state === 'ready') return false
+  if (state === 'gone') return true
+  const bound = messages.inputBinding(sessionId, inputMessageId)
+  if (bound) await runtime.recoverPendingReplies({ sessionId, runId: assistantMessageId })
+  if (
+    state === 'paused' ||
+    runtime.isSessionBusy(sessionId) ||
+    runtime.isDeliverySettlementPending(sessionId, assistantMessageId)
+  )
+    return true
+  db.withWriteTx((tx) => {
+    if (replayStateTx(tx, input) !== 'retired') return
+    const closed = tx
+      .update(messageRows)
+      .set({ status: 'paused', updatedAt: Date.now() })
+      .where(
+        and(
+          eq(messageRows.sessionId, sessionId),
+          eq(messageRows.id, assistantMessageId),
+          eq(messageRows.parentId, inputMessageId),
+          eq(messageRows.role, 'assistant'),
+          eq(messageRows.status, 'pending'),
+          sql`${messageRows.data} ->> '$.managedScheduleRunId' = ${runId}`
+        )
+      )
+      .run()
+    if (input.wake || !closed.changes) return
+    const run = agentTaskRunService.getManagedRunTx(tx, runId)!
+    const unknown = Boolean(bound || run.executionStartedAt !== null)
+    agentTaskRunService.finishManagedRunTx(
+      tx,
+      run,
+      unknown ? 'interrupted' : 'cancelled',
+      unknown ? 'native-outcome-unknown' : 'authorization-retired'
+    )
+  })
+  return true
 }
 
 /** A registered once that never transferred ownership before process exit cannot start on restart. */

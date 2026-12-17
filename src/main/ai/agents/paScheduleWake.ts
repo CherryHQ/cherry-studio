@@ -11,6 +11,7 @@ import {
   PA_SCHEDULE_WAKE_INPUT,
   pendingOwnerScheduleWakeTx
 } from './paScheduleAwareness'
+import { holdOrRetireScheduleInput } from './paScheduleRecovery'
 
 const logger = loggerService.withContext('paScheduleWake')
 
@@ -61,6 +62,7 @@ export async function reconcileOwnerScheduleWake(sessionId: string, subscriber: 
   if (!pending) return false
   if (runtime.isSessionBusy(sessionId) || runtime.isDeliverySettlementPending(sessionId, pending.assistantMessageId))
     return true
+  if (await holdOrRetireScheduleInput({ sessionId, ...pending, wake: true })) return false
   if (messages.inputBinding(sessionId, pending.inputMessageId)) {
     try {
       const released = await runtime.releaseUnacceptedScheduleInput(
@@ -70,11 +72,11 @@ export async function reconcileOwnerScheduleWake(sessionId: string, subscriber: 
       )
       if (!released) {
         await runtime.recoverPendingReplies({ sessionId, runId: pending.assistantMessageId })
-        return Boolean(pendingOwnerScheduleWakeTx(db, sessionId))
+        return runtime.resumeBoundScheduleInput(sessionId, pending.inputMessageId, pending.assistantMessageId)
       }
     } catch (error) {
       logger.warn('Scheduled owner status remains pending native recovery', { sessionId, runId: pending.runId, error })
-      return true
+      return false
     }
   }
   try {

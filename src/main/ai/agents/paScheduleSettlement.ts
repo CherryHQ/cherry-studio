@@ -19,7 +19,7 @@ import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import type { UserMessage } from '../agentSession/coordinatorPublication'
 import { assertScheduledToolTurn, type TrustedTurn } from '../agentSession/paAccess'
 import { wakeSettledOwner } from './paScheduleAwareness'
-import { completePaObservationTx } from './paScheduleObservation'
+import { completePaObservationTx, priorPaObservationTx } from './paScheduleObservation'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
 
@@ -187,7 +187,13 @@ export function settleRunTx(tx: DbOrTx, runId: string, outcome: AgentTaskRunOutc
     completed && authorized && current ? completePaObservationTx(tx, run, current.plan) : null
   const observation = completedObservation?.resultRef === reply.id ? completedObservation : null
   const keptOutlet = current && personalAssistantService.getCoordinatorBindingTx(tx, current.plan.reportSessionId)
-  const decision = completed && current && keptOutlet ? deliveryDecisionTx(tx, run, current.plan) : null
+  const intent = completed && current && keptOutlet ? deliveryDecisionTx(tx, run, current.plan) : null
+  const missingComparison =
+    current?.plan.observeOnCreate &&
+    current.plan.delivery === 'conditional' &&
+    (intent?.kind === 'no-change' || intent?.kind === 'requested') &&
+    (!observation || !priorPaObservationTx(tx, run, current.plan))
+  const decision = missingComparison ? null : intent
   const pending = decision && 'text' in decision
   const reasonCode =
     run.operationKind === 'initialize' && completed && !observation
@@ -196,7 +202,7 @@ export function settleRunTx(tx: DbOrTx, runId: string, outcome: AgentTaskRunOutc
         ? 'execution-not-started'
         : decision?.kind === 'no-change'
           ? 'condition-no-change'
-          : decision?.kind === 'unable'
+          : missingComparison || decision?.kind === 'unable'
             ? 'condition-unavailable'
             : run.requestedDelivery && completed && !decision
               ? 'delivery-unconfirmed'

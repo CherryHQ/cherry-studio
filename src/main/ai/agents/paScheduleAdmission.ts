@@ -1,4 +1,5 @@
 import { application } from '@application'
+import type { AgentTaskRunRow } from '@data/db/schemas/agentTaskRun'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
@@ -12,7 +13,7 @@ import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { startAgentSessionRun, type StreamListener } from '../streamManager'
 import { wakeSettledOwner } from './paScheduleAwareness'
 import { beforeStartPaInitialization } from './paScheduleObservation'
-import { expireUnacceptedOnceTx } from './paScheduleRecovery'
+import { expireUnacceptedOnceTx, holdOrRetireScheduleInput } from './paScheduleRecovery'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
 import { settleRunTx } from './paScheduleSettlement'
 
@@ -191,8 +192,18 @@ export function finishManagedScheduleTurn(event: AgentSessionTurnTerminalEvent):
 
 /** Wait for native recovery when the original input already has a binding. */
 export async function reconcileManagedScheduleTurn(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+  for (const run of runs.listManagedRunsForTargetTx(application.get('DbService').getDb(), sessionId, 'running')) {
+    if (await reconcileExecution(run, sessionId, subscriber)) return true
+  }
+  return false
+}
+
+async function reconcileExecution(
+  run: AgentTaskRunRow,
+  sessionId: string,
+  subscriber: StreamListener
+): Promise<boolean> {
   const runtime = application.get('AgentSessionRuntimeService')
-  const run = runs.listManagedRunsForTargetTx(application.get('DbService').getDb(), sessionId, 'running')[0]
   if (!run?.assistantMessageId || !run.inputMessageId) return false
   const { assistantMessageId, inputMessageId } = run
   if (runtime.isSessionBusy(sessionId) || runtime.isDeliverySettlementPending(sessionId, assistantMessageId))
@@ -211,17 +222,18 @@ export async function reconcileManagedScheduleTurn(sessionId: string, subscriber
     finishManagedScheduleTurn({ sessionId, assistantMessageId, status: assistant.status, boundary: 'turn' })
     return false
   }
+  if (await holdOrRetireScheduleInput({ runId: run.id, sessionId, inputMessageId, assistantMessageId })) return false
   if (messages.inputBinding(sessionId, inputMessageId)) {
     const released = await runtime.releaseUnacceptedScheduleInput(sessionId, inputMessageId, assistantMessageId)
     if (!released) {
       await runtime.recoverPendingReplies({ sessionId, runId: assistantMessageId })
-      return true
+      return runtime.resumeBoundScheduleInput(sessionId, inputMessageId, assistantMessageId)
     }
   }
 
   const db = application.get('DbService').getDb()
   const plan = readManagedScheduleTx(db, run)
-  if (!plan?.targetAgentId) return true
+  if (!plan?.targetAgentId) return false
   const replay = { inputMessageId, assistantMessageId }
   await startAgentSessionRun({
     sessionId,

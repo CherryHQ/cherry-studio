@@ -324,9 +324,13 @@ export function previousObservation(runId: string): { runId: string; observedAt:
   const schedule = jobScheduleService.getByIdTx(tx, run.taskId)
   const plan = schedule && readPaPlan(schedule.metadata)
   if (!schedule || !plan || plan.revision !== run.planRevision || !verifyPaPlanTx(tx, schedule, plan)) return null
+  return priorPaObservationTx(tx, run, plan)
+}
+
+export function priorPaObservationTx(tx: DbOrTx, run: AgentTaskRunRow, plan: PaPlan) {
   const key = sourceKey(plan)
   const cutoff = run.startedAt ?? run.scheduledAt
-  const prior = successfulObservations(tx, run.taskId, runId).find(
+  const prior = successfulObservations(tx, run.taskId, run.id).find(
     (candidate) =>
       candidate.targetSessionId === plan.targetSessionId &&
       candidate.observedAt! <= cutoff &&

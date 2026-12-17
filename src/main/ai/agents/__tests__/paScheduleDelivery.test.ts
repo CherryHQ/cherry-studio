@@ -15,12 +15,15 @@ import { jobScheduleService as schedules } from '@data/services/JobScheduleServi
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { completePaObservationTx } from '../paScheduleObservation'
+import { completePaObservationTx, priorPaObservationTx } from '../paScheduleObservation'
 import { verifyPaPlanTx } from '../paSchedulePolicy'
 import { flushScheduledPublications, settleReadyPaReminder, settleRunTx } from '../paScheduleSettlement'
 
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
-vi.mock('../paScheduleObservation', () => ({ completePaObservationTx: vi.fn() }))
+vi.mock('../paScheduleObservation', () => ({
+  completePaObservationTx: vi.fn(),
+  priorPaObservationTx: vi.fn(() => null)
+}))
 
 const NOW = Date.parse('2026-12-18T01:00:00Z')
 type Result = 'completed' | 'failed' | 'cancelled'
@@ -56,7 +59,7 @@ describe('managed schedule settlement', () => {
       instruction: 'Read the latest source',
       sources: [],
       timezone: 'Asia/Shanghai',
-      observeOnCreate: true
+      observeOnCreate: false
     }
     const task = schedules.create({
       type: 'agent.task',
@@ -250,7 +253,71 @@ describe('managed schedule settlement', () => {
     )
   })
 
+  it.each(['missing current read', 'missing baseline', 'complete evidence'] as const)(
+    'settles a no-change assertion with %s',
+    (evidence) => {
+      updatePlan({ observeOnCreate: true })
+      const run = seedRun('completed', {
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'schedule_request_delivery',
+            toolCallId: 'decision',
+            state: 'output-available',
+            input: { outcome: 'no-change' },
+            output: { queued: true }
+          }
+        ]
+      })
+      if (evidence !== 'missing current read')
+        vi.mocked(completePaObservationTx).mockReturnValueOnce({ observedAt: NOW, resultRef: run.assistantMessageId })
+      vi.mocked(priorPaObservationTx).mockReturnValue(
+        evidence === 'missing baseline' ? null : { runId: 'baseline', observedAt: NOW - 1000, resultRef: 'original' }
+      )
+      expect(runs.requestManagedDeliveryTx(dbh.db, record(run.id)!, { kind: 'no-change', callId: 'decision' })).toBe(
+        true
+      )
+      expect(settle(run.id, 'completed')).toBe(true)
+      expect(record(run.id)).toMatchObject({
+        report: 'none',
+        reasonCode: evidence === 'complete evidence' ? 'condition-no-change' : 'condition-unavailable'
+      })
+      expect(notices()).toEqual([])
+    }
+  )
+
+  it('never treats a requested change alert without a baseline as a confirmed finding', () => {
+    updatePlan({ observeOnCreate: true })
+    const run = seedRun('completed', {
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'schedule_request_delivery',
+          toolCallId: 'changed',
+          state: 'output-available',
+          input: { message: 'New risk', outcome: 'notify' },
+          output: { queued: true }
+        }
+      ]
+    })
+    vi.mocked(completePaObservationTx).mockReturnValueOnce({ observedAt: NOW, resultRef: run.assistantMessageId })
+    vi.mocked(priorPaObservationTx).mockReturnValueOnce(null)
+    expect(
+      runs.requestManagedDeliveryTx(dbh.db, record(run.id)!, {
+        kind: 'requested',
+        text: 'New risk',
+        attachments: [],
+        callId: 'changed'
+      })
+    ).toBe(true)
+    expect(settle(run.id, 'completed')).toBe(true)
+    expect(record(run.id)).toMatchObject({ report: 'none', reasonCode: 'condition-unavailable' })
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(notices()).toEqual([])
+  })
+
   it('confirms observation evidence only with the exact successful native reply', () => {
+    updatePlan({ observeOnCreate: true })
     const initial = seedRun('completed', { initialization: true })
     const provisional = { observedAt: NOW, observationRef: 'retained evidence' }
     dbh.db.update(agentTaskRunTable).set(provisional).where(eq(agentTaskRunTable.id, initial.id)).run()

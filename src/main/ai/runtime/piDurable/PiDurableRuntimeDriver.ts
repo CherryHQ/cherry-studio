@@ -146,8 +146,13 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     return false
   }
 
-  async recoverWork(blockedSessions: ReadonlySet<string> = new Set(), canWrite = () => true): Promise<void> {
-    for (const store of contexts.durableStoresNeedingRecovery()) {
+  async recoverWork(
+    blockedSessions: ReadonlySet<string> = new Set(),
+    canWrite = () => true,
+    durableStoreId?: string
+  ): Promise<void> {
+    const stores = durableStoreId ? [contexts.durableStore(durableStoreId)] : contexts.durableStoresNeedingRecovery()
+    for (const store of stores) {
       if (!canWrite()) return
       try {
         await this.recoverBackend(store, blockedSessions, canWrite)

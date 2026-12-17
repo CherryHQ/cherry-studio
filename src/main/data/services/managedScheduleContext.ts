@@ -106,6 +106,19 @@ export function requireManagedScheduleContextTx(
 ): AgentSessionContextRow {
   const root = privateRootTx(tx, sessionId, scope)
   if (!root) unavailable()
+  assertStoredSchedulePairTx(tx, root, inputMessageId, assistantMessageId)
+  return root
+}
+
+/** Historical verification never reopens a retired context for execution. */
+export function assertStoredSchedulePairTx(
+  tx: DbOrTx,
+  root: AgentSessionContextRow,
+  inputMessageId: string,
+  assistantMessageId: string,
+  runId?: string
+) {
+  const sessionId = root.sessionId
   const tip = privateTipTx(tx, sessionId, root.id)
   const input = tx
     .select()
@@ -122,10 +135,10 @@ export function requireManagedScheduleContextTx(
     (input.inputContextId !== null && input.inputContextId !== root.id) ||
     !input.data.coordinatedWork ||
     input.data.managedScheduleRunId !== tip.data.managedScheduleRunId ||
+    (runId !== undefined && (input.inputContextId !== root.id || tip.data.managedScheduleRunId !== runId)) ||
     input.replyId !== assistantMessageId
   )
     unavailable()
-  return root
 }
 
 export function retireManagedScheduleContextsTx(tx: DbOrTx, sessionId: string, taskId?: string) {

@@ -487,7 +487,7 @@ export interface AgentSessionRuntimeDriver {
   recoverSessions?(): Promise<void>
   /** Retry a failed recovery that never produced a session connection. */
   retryWorkspaceCleanup?(usageId: string): Promise<boolean>
-  recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean): Promise<void>
+  recoverWork?(blocked: ReadonlySet<string>, canWrite: () => boolean, durableStoreId?: string): Promise<void>
   fork?(input: RuntimeForkInput): Promise<RuntimeForkResult>
   /** Validate the opaque checkpoint and its claimed product binding when supplied. */
   isForkCheckpoint?(

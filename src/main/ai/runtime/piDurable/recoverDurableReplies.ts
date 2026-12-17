@@ -15,7 +15,7 @@ import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import { readDurableRequest } from './durableRequest'
-import { requireScheduleRoot } from './managedScheduleRoot'
+import { assertRecordedScheduleReply } from './managedScheduleRoot'
 import { PiMessageMetadata } from './PiMessageMetadata'
 
 const logger = loggerService.withContext('recoverDurableReplies')
@@ -185,7 +185,7 @@ export async function recoverDurableReplies(
               terminal = { status: 'paused' }
             }
             if (!terminal || !isWritable(sessionId, runId)) continue
-            if (saved) requireScheduleRoot({ ...saved, sessionId }, root, true)
+            if (saved) assertRecordedScheduleReply({ ...saved, sessionId }, root)
             const error = terminal.status === 'error' ? serializeError(terminal.error) : undefined
             const sources = (history?.messages ?? []).map((source) =>
               projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], (message) =>
