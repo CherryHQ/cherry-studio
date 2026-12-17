@@ -175,7 +175,15 @@ export function AgentWorkbenchLauncher({
   useEffect(() => {
     if (!active || focusSeq === 0 || focusSeq === lastHandledFocusSeqRef.current) return
     lastHandledFocusSeqRef.current = focusSeq
-    if (document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')) return
+    const overlays = document.querySelectorAll<HTMLElement>('[role="dialog"], [role="alertdialog"], [role="menu"]')
+    if (
+      [...overlays].some(
+        (overlay) =>
+          !overlay.closest('[hidden], [inert], [aria-hidden="true"]') &&
+          (overlay.checkVisibility?.({ visibilityProperty: true }) ?? true)
+      )
+    )
+      return
     const node = launcherRef.current
     if (!node || node.contains(document.activeElement)) return
     node.focus({ preventScroll: true })

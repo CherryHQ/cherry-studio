@@ -21,6 +21,7 @@ import {
   type RightPanelCapability
 } from '@renderer/components/chat/panes/Shell'
 import { CommandContextKeyProvider, CommandProvider } from '@renderer/components/command'
+import { SelectorShell } from '@renderer/components/SelectorShell'
 import { SessionBrowserView } from '@renderer/components/SessionBrowserView'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { TerminalPane } from '@renderer/components/terminal/TerminalPane'
@@ -1084,6 +1085,78 @@ it('links the selected unified browser tab and the mounted panel in both directi
   expect(tab).toHaveAttribute('aria-selected', 'true')
   expect(tab).toHaveAttribute('aria-controls', panel.id)
   expect(panel).toHaveAttribute('aria-labelledby', tab.id)
+})
+
+function RetainedSelector() {
+  const [open, setOpen] = useState(false)
+  return (
+    <SelectorShell
+      open={open}
+      onOpenChange={setOpen}
+      mountStrategy="lazy-keep"
+      trigger={<button type="button">Choose workspace</button>}>
+      <button type="button" onClick={() => setOpen(false)}>
+        Close selector
+      </button>
+    </SelectorShell>
+  )
+}
+
+it.each([false, true])(
+  'keeps launcher keyboard navigation usable with a retained selector (delete Files: %s)',
+  async (deleteFiles) => {
+    resources = []
+    mockPreferenceState.set('app.browser.agent_control.enabled', true)
+    const user = userEvent.setup()
+    render(
+      <>
+        <RetainedSelector />
+        <App emptyFiles />
+      </>
+    )
+    await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
+    await user.click(screen.getByRole('button', { name: 'Close selector' }))
+    await waitFor(() => expect(screen.getByRole('dialog', { hidden: true })).toHaveAttribute('hidden'))
+    const files = await screen.findByRole('tab', { name: t('agent.right_pane.tabs.files') })
+    await user.click(screen.getByRole('button', { name: t('agent.workbench.open_new_tab') }))
+    if (deleteFiles) {
+      await user.click(files)
+      await user.keyboard('{Delete}')
+      expect(screen.queryByRole('tab', { name: t('agent.right_pane.tabs.files') })).not.toBeInTheDocument()
+    }
+    const newTab = screen.getByRole('tab', { name: t('agent.workbench.new_tab') })
+    expect(screen.getAllByRole('tab')).toHaveLength(deleteFiles ? 1 : 2)
+    expect(newTab).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus())
+    await user.keyboard('B')
+    await waitFor(() => expect(browser.getPages('resource-tabs-test')).toHaveLength(1))
+    expect(screen.getByLabelText('Right active tab')).toHaveTextContent(
+      `browser:${browser.getPages('resource-tabs-test')[0].pageId}`
+    )
+  }
+)
+
+it('preserves an open selector focus when a launcher request arrives', async () => {
+  resources = []
+  const user = userEvent.setup()
+  render(
+    <>
+      <RetainedSelector />
+      <App emptyFiles />
+    </>
+  )
+  await user.click(screen.getByRole('button', { name: 'Choose workspace' }))
+  const close = screen.getByRole('button', { name: 'Close selector' })
+  await user.tab()
+  await waitFor(() => expect(close).toHaveFocus())
+
+  // Request the launcher without the pointer-down that would dismiss the selector.
+  act(() => screen.getByRole('button', { name: t('agent.workbench.open_new_tab') }).click())
+  await waitFor(() =>
+    expect(screen.getByRole('tab', { name: t('agent.workbench.new_tab') })).toHaveAttribute('aria-selected', 'true')
+  )
+  expect(screen.getByRole('dialog')).toBeVisible()
+  expect(close).toHaveFocus()
 })
 
 it('moves keyboard focus to the surviving resource after deleting a Browser tab', async () => {
