@@ -10,6 +10,7 @@ import type { UniqueModelId } from '@shared/data/types/model'
 import type {
   CherryCloudAccountPlans,
   CherryCloudAccountReceipt,
+  CherryCloudModelSyncResult,
   CherryCloudStatus
 } from '@shared/ipc/schemas/cherryCloud'
 
@@ -18,6 +19,7 @@ import { useCherryCloudSubscriptionReminder } from '../useCherryCloudSubscriptio
 const request = vi.mocked(window.api.ipcApi.request)
 let status: CherryCloudStatus
 let plans: CherryCloudAccountPlans
+let syncedModels: CherryCloudModelSyncResult | null
 let defaultModelId: UniqueModelId | null
 
 const signedIn = (accountId: string): CherryCloudStatus => ({
@@ -32,7 +34,16 @@ const unpaid = (): CherryCloudAccountPlans => ({
   entitlements: [],
   available_plans: []
 })
-const paid = (planName: string): CherryCloudAccountPlans => ({
+const planModel = (id: string, features: Array<'agent' | 'chat' | 'translate'> = ['chat', 'translate']) => ({
+  id,
+  display_name: id,
+  available_features: features
+})
+const paid = (
+  planName: string,
+  models?: ReturnType<typeof planModel>[],
+  quotaPools: CherryCloudAccountPlans['entitlements'][number]['quota_pools'] = []
+): CherryCloudAccountPlans => ({
   ...unpaid(),
   entitlements: [
     {
@@ -45,39 +56,52 @@ const paid = (planName: string): CherryCloudAccountPlans => ({
         default_for_new_accounts: false,
         quota_pool_count: 1,
         model_count: 3,
-        purchase_available: true
+        purchase_available: true,
+        ...(models && { models })
       },
       state: 'active',
       starts_at: '2026-10-27T00:00:00Z',
-      quota_pools: []
+      quota_pools: quotaPools
     }
   ]
 })
 
 const listeners = new Set<(receipt: CherryCloudAccountReceipt) => void>()
 let revision = 0
+function modelSync(general: UniqueModelId[]): CherryCloudModelSyncResult {
+  return {
+    entitledModelIds: [],
+    freeModelIds: [],
+    defaultModelId: null,
+    availableModelIds: { agent: [], general },
+    quotaExhaustedModelIds: [],
+    amdActivationRequiredModels: [],
+    signInRequiredModels: [],
+    catalogModelIds: []
+  }
+}
+
 function receipt(reason: 'initial' | 'focus_refresh' | 'notification', fresh = true) {
   const next = ++revision
   return {
     status: { ...status, revision: next },
     reason,
     account: { freshness: 'fresh' as const },
-    models: defaultModelId
-      ? {
-          freshness: 'fresh' as const,
-          observedRevision: next,
-          value: {
-            entitledModelIds: [defaultModelId],
-            freeModelIds: [],
-            defaultModelId,
-            availableModelIds: { agent: [defaultModelId], general: [defaultModelId] },
-            quotaExhaustedModelIds: [],
-            amdActivationRequiredModels: [],
-            signInRequiredModels: [],
-            catalogModelIds: [defaultModelId]
+    models: syncedModels
+      ? { freshness: 'fresh' as const, value: syncedModels, observedRevision: next }
+      : defaultModelId
+        ? {
+            freshness: 'fresh' as const,
+            observedRevision: next,
+            value: {
+              ...modelSync([defaultModelId]),
+              entitledModelIds: [defaultModelId],
+              defaultModelId,
+              availableModelIds: { agent: [defaultModelId], general: [defaultModelId] },
+              catalogModelIds: [defaultModelId]
+            }
           }
-        }
-      : { freshness: 'unknown' as const, error: null },
+        : { freshness: 'unknown' as const, error: null },
     plans: fresh
       ? { freshness: 'fresh' as const, value: plans, observedRevision: next }
       : { freshness: 'unknown' as const, error: null }
@@ -97,6 +121,7 @@ beforeEach(() => {
   revision = 0
   status = signedIn('account-1')
   plans = unpaid()
+  syncedModels = null
   defaultModelId = null
   vi.mocked(window.api.ipcApi.on).mockImplementation((event, listener) => {
     if (event === 'cherry_cloud.account_changed') listeners.add(listener)
@@ -131,6 +156,83 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await returnFromBrowser()
     expect(toast.success).toHaveBeenCalledOnce()
   })
+  it('opens the activation guide for the plan chat models already synced, instead of the toast', async () => {
+    syncedModels = modelSync([
+      'cherryai-subscription::chat-a',
+      'cherryai-subscription::agent-only',
+      'cherryai-subscription::chat-b'
+    ])
+    const { result } = renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+    plans = paid('Plus', [
+      planModel('chat-b'),
+      planModel('agent-only', ['agent']),
+      planModel('not-synced'),
+      planModel('chat-a')
+    ])
+    await returnFromBrowser()
+
+    await waitFor(() =>
+      expect(result.current.activation).toEqual({
+        modelIds: ['cherryai-subscription::chat-b', 'cherryai-subscription::chat-a'],
+        expiresAt: null
+      })
+    )
+    expect(toast.success).not.toHaveBeenCalled()
+    act(() => result.current.dismiss())
+    expect(result.current.activation).toBeNull()
+  })
+  it('dates a monthly subscription without expires_at by the end of its current billing period', async () => {
+    syncedModels = modelSync(['cherryai-subscription::chat-a'])
+    const { result } = renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+    plans = paid(
+      'Plus',
+      [planModel('chat-a')],
+      [
+        {
+          allocation_id: '33333333-3333-4333-8333-333333333333',
+          display_name: 'Plus',
+          measurement_kind: 'requests',
+          model_ids: ['chat-a'],
+          windows: [
+            {
+              window_type: 'subscription_month',
+              duration_seconds: 2_678_400,
+              limit_units: 100,
+              used_units: 0,
+              active_reserved_units: 0,
+              remaining_units: 100,
+              period_start: '2026-11-13T08:00:00Z',
+              period_end: '2026-12-13T08:00:00Z'
+            }
+          ]
+        }
+      ]
+    )
+    await returnFromBrowser()
+
+    await waitFor(() => expect(result.current.activation?.expiresAt).toBe('2026-12-13T08:00:00Z'))
+  })
+  it('keeps the toast when none of the plan models are synced locally', async () => {
+    syncedModels = modelSync(['cherryai-subscription::other'])
+    const { result } = renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+    await waitFor(() =>
+      expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
+    )
+    await act(async () => Promise.resolve())
+    plans = paid('Plus', [planModel('chat-a')])
+    await returnFromBrowser()
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Plus 已生效'))
+    expect(result.current.activation).toBeNull()
+  })
   it('announces a newly active plan delivered by a notification receipt', async () => {
     renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
     await waitFor(() =>
@@ -145,6 +247,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledOnce())
   })
   it('leaves a China-edition activation to the notification center while its stream is live', async () => {
+    syncedModels = modelSync(['cherryai-subscription::chat-a'])
     const edition = (globalThis as { __APP_EDITION__?: string }).__APP_EDITION__
     vi.stubGlobal('__APP_EDITION__', 'cn')
     const fallback = request.getMockImplementation()!
@@ -152,12 +255,12 @@ describe('useCherryCloudSubscriptionReminder', () => {
       route === 'cherry_cloud.notifications.active.get' ? { ok: true, data: true } : fallback(route, input)
     )
     try {
-      renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
+      const { result } = renderHook(() => useCherryCloudSubscriptionReminder(), { wrapper })
       await waitFor(() =>
         expect(request.mock.calls.some(([route]) => route === 'cherry_cloud.account.refresh')).toBe(true)
       )
       await act(async () => Promise.resolve())
-      plans = paid('Plus')
+      plans = paid('Plus', [planModel('chat-a')])
       act(() => {
         const next = receipt('notification')
         listeners.forEach((listener) => listener(next))
@@ -167,6 +270,7 @@ describe('useCherryCloudSubscriptionReminder', () => {
       )
       await act(async () => Promise.resolve())
       expect(toast.success).not.toHaveBeenCalled()
+      expect(result.current.activation).toBeNull()
     } finally {
       vi.stubGlobal('__APP_EDITION__', edition)
     }

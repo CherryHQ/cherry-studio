@@ -10,6 +10,7 @@ import { MessageEditingProvider, useMessageEditing } from '@renderer/components/
 import { useChatLayoutMode } from '@renderer/components/chat/layout/ChatLayoutModeContext'
 import { replaceReasoningPartText } from '@renderer/components/chat/messages/blocks/reasoningEditing'
 import { useConversationTopBarPortalLayout } from '@renderer/components/chat/shell/ConversationTopBarPortal'
+import { CherryCloudModelGuide } from '@renderer/components/cherryCloud/CherryCloudModelGuide'
 import { useActiveComposerOverride, useComposerLayerActive } from '@renderer/components/composer/ComposerContext'
 import ComposerSurface, { type ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import {
@@ -2128,10 +2129,18 @@ const ChatComposerInner = ({
     ]
   )
 
+  const modelTriggerRef = useRef<HTMLButtonElement>(null)
+  const handleGuideModelSelect = useCallback(
+    (nextModel: Model) =>
+      useMentionedModelSelector ? handleMentionedModelsSelect([nextModel]) : handleModelSelect(nextModel),
+    [handleMentionedModelsSelect, handleModelSelect, useMentionedModelSelector]
+  )
+
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => (
       <>
         <ChatModelControl
+          modelTriggerRef={modelTriggerRef}
           model={runtimeModel}
           modelPending={runtimeModelPending}
           providers={providers}
@@ -2151,16 +2160,24 @@ const ChatComposerInner = ({
           onMentionedModelMultiSelectModeChange={handleMentionedModelMultiSelectModeChange}
           onMentionedModelSelectorRestore={handleMentionedModelSelectorRestore}
         />
+        <CherryCloudModelGuide
+          anchorRef={modelTriggerRef}
+          ready={layerActive && !runtimeModelPending}
+          currentModelId={runtimeModel?.id}
+          onSelectModel={handleGuideModelSelect}
+        />
         <ChatComposerContextUsage usage={contextUsage} />
         <ComposerDictationButton inputAdapter={inputAdapter} />
       </>
     ),
     [
       contextUsage,
+      handleGuideModelSelect,
       handleMentionedModelMultiSelectModeChange,
       handleMentionedModelSelectorRestore,
       handleMentionedModelsSelect,
       handleModelSelect,
+      layerActive,
       lockedMentionedModels,
       mentionedModelMultiSelectMode,
       mentionedModelSelectorValue,

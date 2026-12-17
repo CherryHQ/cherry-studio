@@ -10,7 +10,7 @@ import type { LocalModelStatusSnapshots } from '@shared/data/presets/localModel'
 import type { ChannelStatus } from '@shared/data/types/channel'
 import type { FileProcessingTask } from '@shared/data/types/fileProcessing'
 import type { MiniAppRegion, TransientMiniApp } from '@shared/data/types/miniApp'
-import type { Currency } from '@shared/data/types/model'
+import type { Currency, UniqueModelId } from '@shared/data/types/model'
 import type { CherryCloudPlanModel } from '@shared/ipc/schemas/cherryCloud'
 import type { AutoBackupEvent, AutoBackupType } from '@shared/types/backup'
 import type { BinaryToolSnapshot } from '@shared/types/binary'
@@ -614,6 +614,12 @@ export type RendererPersistCacheSchema = {
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
   'ui.cherry_cloud.plan_models': CherryCloudPlanModel[]
+  // One-shot chat composer guide after a plan activates; the chat tab applies `selectedModelId`, then shows the guide.
+  'ui.cherry_cloud.model_guide': {
+    modelIds: UniqueModelId[]
+    selectedModelId: UniqueModelId | null
+    switchedModelId: UniqueModelId | null
+  } | null
   // Disposable plugin UI persist cache partitioned by pluginId -> key.
   'plugin.ui_persist_cache': Record<string, Record<string, unknown>>
 }
@@ -687,6 +693,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.cherry_cloud.subscribe_prompt_seen': false,
   'ui.extensions.nav_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
+  'ui.cherry_cloud.model_guide': null,
   'plugin.ui_persist_cache': {}
 }
 

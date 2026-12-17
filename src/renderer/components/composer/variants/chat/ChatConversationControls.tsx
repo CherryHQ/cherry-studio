@@ -1,5 +1,5 @@
 import { Bot, ChevronDown } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { type RefObject, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, EmojiIcon } from '@cherrystudio/ui'
@@ -47,6 +47,7 @@ export interface ChatModelControlProps {
   align?: ModelSelectorAlign
   compact?: boolean
   iconOnly?: boolean
+  modelTriggerRef?: RefObject<HTMLButtonElement | null>
   reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
   onModelSelect: (model: Model | undefined) => void
@@ -69,6 +70,7 @@ export function ChatModelControl({
   align = 'start',
   compact = false,
   iconOnly = false,
+  modelTriggerRef,
   reasoning,
   speedControl,
   onModelSelect,
@@ -127,6 +129,7 @@ export function ChatModelControl({
   if (useMentionedModelSelector && isMentionedModelSelectorLocked) {
     return (
       <SelectedModelsTrigger
+        ref={modelTriggerRef}
         className={mentionedModelTriggerClassName}
         disabled
         iconOnly={iconOnly}
@@ -164,6 +167,7 @@ export function ChatModelControl({
           mountStrategy="lazy-keep"
           trigger={
             <SelectedModelsTrigger
+              ref={modelTriggerRef}
               className={mentionedModelTriggerClassName}
               disabled={modelPending}
               iconOnly={iconOnly}
@@ -199,7 +203,12 @@ export function ChatModelControl({
         align={align}
         mountStrategy="lazy-keep"
         trigger={
-          <Button variant="ghost" size="sm" className={modelTriggerClassName} disabled={modelPending}>
+          <Button
+            ref={modelTriggerRef}
+            variant="ghost"
+            size="sm"
+            className={modelTriggerClassName}
+            disabled={modelPending}>
             {model ? <ModelAvatar model={model} size={compact ? 16 : 20} className="shrink-0" /> : null}
             <span className={cn(compact ? 'max-w-40' : 'max-w-52', modelLabelClassName)} title={modelLabel}>
               {modelDisplayLabel}
