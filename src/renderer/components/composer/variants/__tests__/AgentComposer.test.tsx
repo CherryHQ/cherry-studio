@@ -26,6 +26,7 @@ import type { CherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQ
 import enUs from '@renderer/i18n/locales/en-us.json'
 import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { handOffAgentDraft } from '@renderer/services/agentDraftHandoff'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
 import type { FileMetadata } from '@renderer/types/file'
@@ -3036,6 +3037,44 @@ describe('AgentComposer', () => {
       'data-active',
       'true'
     )
+  })
+
+  it('keeps the editor usable during workspace creation and restores the cancelled turn alongside new edits', async () => {
+    const acceptance = createDeferred<boolean>()
+    mocks.sendMessage.mockImplementationOnce(() => acceptance.promise)
+    agentWorkspaceProvisioningService.setPendingProvision('session-1', 'workspace-1', {
+      pluginId: 'example',
+      provisionerId: 'example',
+      labelKey: 'label',
+      options: {}
+    })
+    try {
+      render(
+        <AgentComposer
+          agentId="agent-1"
+          sessionId="session-1"
+          sendMessage={mocks.sendMessage}
+          stop={mocks.stop}
+          isStreaming={false}
+        />
+      )
+      mocks.getDraft.mockReturnValue({ text: 'first', tokens: [] })
+      let submitted!: Promise<void>
+      act(() => {
+        submitted = mocks.surfaceProps!.onSendDraft({ text: 'first', tokens: [] }) as Promise<void>
+      })
+      await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce())
+      expect(mocks.surfaceProps?.editable).toBe(true)
+      expect(mocks.surfaceProps?.text).toBe('')
+      mocks.getDraft.mockReturnValue({ text: 'new edits', tokens: [] })
+      await act(async () => {
+        acceptance.resolve(false)
+        await submitted
+      })
+      expect(mocks.replaceDraft).toHaveBeenCalledWith({ text: 'new edits\nfirst', tokens: [] })
+    } finally {
+      agentWorkspaceProvisioningService.reset()
+    }
   })
 
   it('wires input history navigation into the composer surface', async () => {

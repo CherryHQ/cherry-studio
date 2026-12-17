@@ -332,7 +332,10 @@ const AgentChat = ({
   const activeSessionId = sessionSnapshot?.id ?? null
   const activeUserWorkspaceId = sessionSnapshot ? getUserWorkspaceId(sessionSnapshot) : null
   const provisioning = useAgentWorkspaceProvisioning(activeSessionId)
-  const environmentBusy = provisioning.operationId !== null || provisioning.environmentSwitching
+  const environmentBusy =
+    Boolean(provisioning.activity && provisioning.activity.status !== 'completed') ||
+    provisioning.operationId !== null ||
+    provisioning.environmentSwitching
   const citationsPanelOpen = citationPanelCitations !== null
   const conversationState = sessionSnapshot ? 'ready' : isInitializing ? 'pending' : 'unavailable'
   const sessionAgentId = sessionSnapshot?.agentId ?? null
@@ -459,13 +462,20 @@ const AgentChat = ({
       topicId: buildAgentSessionTopicId(runtime.sessionId)
     })
   }, [runtime.sessionId])
+  const firstMessageId =
+    !runtime.hasOlder && runtime.uiMessages[0]?.role === 'user' ? runtime.uiMessages[0].id : undefined
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
   const sessionTopicId = runtimeSessionId ? buildAgentSessionTopicId(runtimeSessionId) : ''
 
   useEffect(() => {
     if (!sessionSnapshot) return
-    agentWorkspaceProvisioningService.reconcileSession(sessionSnapshot.id, activeUserWorkspaceId, isEmptyConversation)
-  }, [activeUserWorkspaceId, isEmptyConversation, sessionSnapshot])
+    agentWorkspaceProvisioningService.reconcileSession(
+      sessionSnapshot.id,
+      activeUserWorkspaceId,
+      isEmptyConversation,
+      firstMessageId
+    )
+  }, [activeUserWorkspaceId, isEmptyConversation, sessionSnapshot, firstMessageId])
 
   const liveSessionRef = useRef({
     session: sessionSnapshot ?? null,
@@ -483,11 +493,12 @@ const AgentChat = ({
   }
 
   const runTurnWithProvision = useCallback(
-    async (dispatch: () => Promise<boolean>): Promise<boolean> => {
+    async (dispatch: () => Promise<boolean>, preview?: { text: string; files: string[] }): Promise<boolean> => {
       const live = liveSessionRef.current
       const targetSession = live.session
       if (!targetSession) return false
       return agentWorkspaceProvisioningService.sendWithProvision({
+        preview,
         session: targetSession,
         isEmptyConversation: live.isEmptyConversation,
         onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
@@ -504,6 +515,13 @@ const AgentChat = ({
     async (message, options) => {
       const targetSession = liveSessionRef.current.session
       if (!targetSession) return false
+      const preview = {
+        text: message?.text ?? '',
+        files:
+          options?.body?.userMessageParts.flatMap((part) =>
+            part.type === 'file' ? [part.filename ?? part.mediaType] : []
+          ) ?? []
+      }
       const page = getPageContext?.()
       if (page?.length && !options?.body?.resendUnsentMessageId) {
         if (options?.body)
@@ -513,10 +531,12 @@ const AgentChat = ({
           }
         else message = { text: (message?.text ?? '') + pageContextText(page) }
       }
-      return runTurnWithProvision(() =>
-        liveSessionRef.current.runtimeSessionId === targetSession.id
-          ? liveSessionRef.current.sendMessage(message, options)
-          : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
+      return runTurnWithProvision(
+        () =>
+          liveSessionRef.current.runtimeSessionId === targetSession.id
+            ? liveSessionRef.current.sendMessage(message, options)
+            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options),
+        preview
       )
     },
     [getPageContext, runTurnWithProvision]
@@ -1030,7 +1050,7 @@ const AgentChatSessionCenter = ({
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
           aboveControls={
-            canChangeWorkspace ? (
+            canChangeWorkspace && !provisioning.activity ? (
               <WorkspaceEnvironmentComposerBar
                 session={session}
                 leadingControl={
@@ -1100,7 +1120,7 @@ const AgentChatSessionCenter = ({
   )
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {isEmptyConversation && (
+      {isEmptyConversation && !provisioning.activity && (
         <div className="pointer-events-none absolute inset-0 z-10">
           <ConversationGreeting
             avatarIcon={

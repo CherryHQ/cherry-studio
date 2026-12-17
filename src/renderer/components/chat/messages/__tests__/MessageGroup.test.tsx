@@ -578,6 +578,13 @@ describe('MessageGroup', () => {
     expect(contentContainer).not.toHaveAttribute('tabindex')
   })
 
+  it.each(['bubble', 'plain'])('keeps a user message footer visible in %s mode', (messageStyle) => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), messageStyle })
+    const messages = [{ ...createMessage('msg-1', 0, 'vertical'), role: 'user' as const }]
+    render(<MessageGroup messages={messages} messageFooter={{ messageId: 'msg-1', content: 'Workspace ready' }} />)
+    expect(screen.getByText('Workspace ready')).toBeVisible()
+  })
+
   it('keeps bubble-style user message content out of the keyboard tab order', () => {
     mocks.settings.mockReturnValue({
       multiModelMessageStyle: 'fold',
