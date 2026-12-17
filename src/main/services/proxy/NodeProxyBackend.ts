@@ -17,24 +17,186 @@ interface HttpProxyAgents {
   https: http.Agent
 }
 
+const SETTLE_HANDLER_METHODS = new Set<string | symbol>([
+  'onComplete',
+  'onError',
+  'onUpgrade',
+  'onResponseEnd',
+  'onResponseError',
+  'onRequestUpgrade'
+])
+
+function isSameProxyEndpoint(a: ProxyEndpoint | null, b: ProxyEndpoint | null): boolean {
+  if (a === b) return true
+  if (!a || !b || a.kind !== b.kind) return false
+  if (a.kind === 'http' && b.kind === 'http') {
+    return a.url === b.url
+  }
+  if (a.kind === 'socks' && b.kind === 'socks') {
+    return (
+      a.version === b.version &&
+      a.host === b.host &&
+      a.port === b.port &&
+      a.userId === b.userId &&
+      a.password === b.password
+    )
+  }
+  return false
+}
+
+function wrapDispatchHandler(handler: Dispatcher.DispatchHandler, settle: () => void): Dispatcher.DispatchHandler {
+  if (!handler || typeof handler !== 'object') {
+    return handler
+  }
+  return new Proxy(handler, {
+    get(target, prop) {
+      const value = Reflect.get(target, prop, target)
+      if (typeof value !== 'function') {
+        return value
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+      if (descriptor && !descriptor.configurable && !descriptor.writable) {
+        return value
+      }
+      if (SETTLE_HANDLER_METHODS.has(prop)) {
+        return (...args: unknown[]) => {
+          settle()
+          return Reflect.apply(value, target, args)
+        }
+      }
+      return (...args: unknown[]) => Reflect.apply(value, target, args)
+    }
+  })
+}
+
 class SelectiveDispatcher extends Dispatcher {
+  private activeDispatches = 0
+  private retiring = false
+  private closed = false
+  private closePromise: Promise<void> | null = null
+  private settleTimer: ReturnType<typeof setTimeout> | null = null
+  private resolveClose: (() => void) | null = null
+
   constructor(
     private proxyDispatcher: Dispatcher,
     private directDispatcher: Dispatcher,
     private shouldByPass: (url: string) => boolean,
-    private logger?: NodeProxyLogger
+    private logger?: NodeProxyLogger,
+    private getActiveDispatcher?: () => Dispatcher | null
   ) {
     super()
   }
 
   dispatch(opts: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler) {
-    if (opts.origin && this.shouldByPass(opts.origin.toString())) {
-      return this.directDispatcher.dispatch(opts, handler)
+    if (!this.closed && this.retiring) {
+      // Keep in-flight fetch continuations (such as 302 redirects) working via the
+      // current active dispatcher while the obsolete proxy agent finishes draining.
+      this.clearSettleTimer()
+      const candidate = this.getActiveDispatcher?.()
+      const fallback = candidate && candidate !== this ? candidate : this.directDispatcher
+      return this.dispatchTracked(fallback, opts, handler)
     }
-    return this.proxyDispatcher.dispatch(opts, handler)
+
+    const target =
+      opts.origin && this.shouldByPass(opts.origin.toString()) ? this.directDispatcher : this.proxyDispatcher
+    if (this.closed) {
+      return target.dispatch(opts, handler)
+    }
+    return this.dispatchTracked(target, opts, handler)
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    if (this.closePromise) {
+      return this.closePromise
+    }
+
+    if (this.activeDispatches === 0) {
+      this.closed = true
+      this.closePromise = this.closeProxyDispatcher()
+      return this.closePromise
+    }
+
+    this.retiring = true
+    this.closePromise = new Promise<void>((resolve) => {
+      this.resolveClose = resolve
+    })
+    return this.closePromise
+  }
+
+  async destroy(): Promise<void> {
+    this.clearSettleTimer()
+    this.retiring = false
+    this.closed = true
+    try {
+      await this.proxyDispatcher.destroy()
+    } catch (error) {
+      this.logger?.error?.('Failed to destroy dispatcher:', error)
+    } finally {
+      this.finishClose()
+    }
+  }
+
+  private dispatchTracked(
+    target: Dispatcher,
+    opts: Dispatcher.DispatchOptions,
+    handler: Dispatcher.DispatchHandler
+  ): boolean {
+    this.activeDispatches++
+    let settled = false
+    const settle = () => {
+      if (settled) return
+      settled = true
+      this.activeDispatches--
+      if (this.retiring && this.activeDispatches === 0) {
+        this.scheduleFinalizeClose()
+      }
+    }
+
+    const trackedHandler = wrapDispatchHandler(handler, settle)
+    try {
+      return target.dispatch(opts, trackedHandler)
+    } catch (error) {
+      settle()
+      throw error
+    }
+  }
+
+  private clearSettleTimer(): void {
+    if (this.settleTimer !== null) {
+      clearTimeout(this.settleTimer)
+      this.settleTimer = null
+    }
+  }
+
+  private scheduleFinalizeClose(): void {
+    if (this.settleTimer !== null || !this.retiring || this.closed) {
+      return
+    }
+    // Wait past the microtask queue so fetch's redirect loop can dispatch the next hop
+    // before this retired dispatcher transitions to closed.
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null
+      if (this.retiring && !this.closed && this.activeDispatches === 0) {
+        void this.finalizeClose()
+      }
+    }, 0)
+  }
+
+  private async finalizeClose(): Promise<void> {
+    if (this.closed) return
+    this.retiring = false
+    this.closed = true
+    await this.closeProxyDispatcher()
+    this.finishClose()
+  }
+
+  private finishClose(): void {
+    const resolve = this.resolveClose
+    this.resolveClose = null
+    resolve?.()
+  }
+
+  private async closeProxyDispatcher(): Promise<void> {
     try {
       await this.proxyDispatcher.close()
     } catch (error) {
@@ -42,19 +204,13 @@ class SelectiveDispatcher extends Dispatcher {
       void this.proxyDispatcher.destroy()
     }
   }
-
-  async destroy(): Promise<void> {
-    try {
-      await this.proxyDispatcher.destroy()
-    } catch (error) {
-      this.logger?.error?.('Failed to destroy dispatcher:', error)
-    }
-  }
 }
 
 export class NodeProxyBackend {
   private proxyDispatcher: Dispatcher | null = null
   private httpProxyAgents: HttpProxyAgents | null = null
+  private currentEndpoint: ProxyEndpoint | null = null
+  private currentProxyUrl: string | undefined = undefined
   private readonly proxyBypassRuleMatcher = new ProxyBypassRuleMatcher()
   private readonly originalGlobalDispatcher: Dispatcher
   private readonly originalSocksDispatcher: Dispatcher
@@ -80,11 +236,25 @@ export class NodeProxyBackend {
     bypassRules: string[],
     applyEnvironment: () => void
   ): Promise<void> {
-    const httpProxyAgents = endpoint ? await this.createHttpProxyAgents(proxyUrl!, endpoint) : null
+    const reuseEndpoint =
+      endpoint !== null && isSameProxyEndpoint(this.currentEndpoint, endpoint) && this.currentProxyUrl === proxyUrl
+    const httpProxyAgents =
+      endpoint === null
+        ? null
+        : reuseEndpoint && this.httpProxyAgents
+          ? this.httpProxyAgents
+          : await this.createHttpProxyAgents(proxyUrl!, endpoint)
+
     this.proxyBypassRuleMatcher.updateByPassRules(bypassRules, this.logger)
     applyEnvironment()
-    this.setGlobalFetchProxy(endpoint)
-    this.setGlobalHttpProxy(httpProxyAgents)
+    if (!reuseEndpoint || !this.proxyDispatcher) {
+      this.setGlobalFetchProxy(endpoint)
+    }
+    if (!reuseEndpoint || !this.httpProxyAgents) {
+      this.setGlobalHttpProxy(httpProxyAgents)
+    }
+    this.currentEndpoint = endpoint
+    this.currentProxyUrl = proxyUrl
   }
 
   private async createHttpProxyAgents(proxyUrl: string, endpoint: ProxyEndpoint): Promise<HttpProxyAgents> {
@@ -195,7 +365,8 @@ export class NodeProxyBackend {
             new EnvHttpProxyAgent({ noProxy: '' }),
             this.originalGlobalDispatcher,
             (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
-            this.logger
+            this.logger,
+            () => this.proxyDispatcher
           )
         : new SelectiveDispatcher(
             socksDispatcher({
@@ -207,7 +378,8 @@ export class NodeProxyBackend {
             }),
             this.originalSocksDispatcher,
             (origin) => this.proxyBypassRuleMatcher.isByPass(origin, this.logger),
-            this.logger
+            this.logger,
+            () => this.proxyDispatcher
           )
 
     this.proxyDispatcher = nextDispatcher

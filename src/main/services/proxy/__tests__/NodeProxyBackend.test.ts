@@ -1,6 +1,6 @@
 import http from 'node:http'
 import https from 'node:https'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
 
 import { HeadBucketCommand, S3Client } from '@aws-sdk/client-s3'
 import { startTestHttpServer, startTestHttpsServer, unusedPort } from '@test-helpers/http/server'
@@ -305,6 +305,79 @@ function captureProxyEnv() {
   }
 }
 
+async function startForwardingProxyServer() {
+  const hits: string[] = []
+  const server = http.createServer((clientRequest, clientResponse) => {
+    const targetUrl = clientRequest.url ?? ''
+    hits.push(targetUrl)
+    const target = new URL(targetUrl)
+    const upstream = http.request(
+      {
+        hostname: target.hostname,
+        port: target.port || 80,
+        path: `${target.pathname}${target.search}`,
+        method: clientRequest.method,
+        headers: clientRequest.headers
+      },
+      (upstreamResponse) => {
+        clientResponse.writeHead(upstreamResponse.statusCode ?? 502, upstreamResponse.headers)
+        upstreamResponse.pipe(clientResponse)
+      }
+    )
+    upstream.on('error', () => {
+      if (!clientResponse.headersSent) clientResponse.writeHead(502)
+      clientResponse.end()
+    })
+    clientRequest.pipe(upstream)
+  })
+  server.on('connect', (request, clientSocket, head) => {
+    const target = request.url ?? ''
+    hits.push(target)
+    const [host, port] = target.split(':')
+    const upstream = net.connect(Number(port), host, () => {
+      clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      if (head?.length) upstream.write(head)
+      upstream.pipe(clientSocket)
+      clientSocket.pipe(upstream)
+    })
+    upstream.on('error', () => clientSocket.end('HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n'))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  return {
+    url: `http://127.0.0.1:${port}`,
+    getHits: () => [...hits],
+    close: async () => {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  }
+}
+
+async function startDelayedRedirectServer(targetUrl: string) {
+  let arrived!: () => void
+  let release!: () => void
+  const requestArrived = new Promise<void>((resolve) => {
+    arrived = resolve
+  })
+  const releaseRedirect = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const server = await startTestHttpServer((_request, response) => {
+    arrived()
+    void releaseRedirect.then(() => {
+      response.writeHead(302, { Location: targetUrl })
+      response.end()
+    })
+  })
+  return {
+    url: server.url,
+    requestArrived,
+    release: () => release(),
+    close: server.close
+  }
+}
+
 describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
   it('closes the replaced fetch dispatcher when reconfiguring directly between HTTP proxies', async () => {
     const initialDispatcher = getGlobalDispatcher()
@@ -417,6 +490,190 @@ describe('NodeProxyBackend fetch dispatcher lifecycle', () => {
     } finally {
       await backend.configure(undefined, null, [], () => env.restore())
       await Promise.all([proxy1.close(), proxy2.close()])
+    }
+  })
+
+  it('reuses the active dispatcher on bypass-only reconfiguration during an in-flight redirect', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const target = await startTestHttpServer((_request, response) => response.end('redirected-ok'))
+    const directServer = await startTestHttpServer((_request, response) => response.end('direct-ok'))
+    const origin = await startDelayedRedirectServer(`${target.url}/final`)
+    const proxy1 = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(proxy1.url, { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url }, [], () =>
+        env.setHttpProxy(proxy1.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        close: () => Promise<void>
+        closed: boolean
+        destroyed: boolean
+      }
+      const underlyingCloseSpy = vi.spyOn(underlyingAgent, 'close')
+
+      const fetchPromise = undiciFetch(`${origin.url}/redirect`)
+      await origin.requestArrived
+
+      await backend.configure(
+        proxy1.url,
+        { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url },
+        ['localhost'],
+        () => env.setHttpProxy(proxy1.url)
+      )
+
+      expect(getGlobalDispatcher()).toBe(firstDispatcher)
+      expect(firstCloseSpy).not.toHaveBeenCalled()
+      expect(underlyingCloseSpy).not.toHaveBeenCalled()
+      expect(underlyingAgent.closed).toBe(false)
+
+      const hitsBeforeDirect = proxy1.getHits().length
+      const bypassed = await undiciFetch(`http://localhost:${directServer.port}/bypassed`)
+      expect(await bypassed.text()).toBe('direct-ok')
+      expect(proxy1.getHits().length).toBe(hitsBeforeDirect)
+
+      origin.release()
+      const redirected = await fetchPromise
+      expect(redirected.status).toBe(200)
+      expect(await redirected.text()).toBe('redirected-ok')
+
+      await backend.configure(undefined, null, [], () => env.restore())
+      expect(firstCloseSpy).toHaveBeenCalledTimes(1)
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingCloseSpy).toHaveBeenCalled()
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    } finally {
+      origin.release()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([target.close(), directServer.close(), origin.close(), proxy1.close()])
+    }
+  })
+
+  it('completes an in-flight redirect across proxy replacement while closing the obsolete agent', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const target = await startTestHttpServer((_request, response) => response.end('redirected-ok'))
+    const newTraffic = await startTestHttpServer((_request, response) => response.end('new-traffic-ok'))
+    const origin = await startDelayedRedirectServer(`${target.url}/final`)
+    const proxy1 = await startForwardingProxyServer()
+    const proxy2 = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(proxy1.url, { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url }, [], () =>
+        env.setHttpProxy(proxy1.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        close: () => Promise<void>
+        closed: boolean
+        destroyed: boolean
+      }
+      const underlyingCloseSpy = vi.spyOn(underlyingAgent, 'close')
+
+      const fetchPromise = undiciFetch(`${origin.url}/redirect`)
+      await origin.requestArrived
+
+      await backend.configure(proxy2.url, { kind: 'http', url: proxy2.url, displayOrigin: proxy2.url }, [], () =>
+        env.setHttpProxy(proxy2.url)
+      )
+      const secondDispatcher = getGlobalDispatcher()
+
+      expect(secondDispatcher).not.toBe(firstDispatcher)
+      expect(firstCloseSpy).toHaveBeenCalledTimes(1)
+      expect(underlyingCloseSpy).not.toHaveBeenCalled()
+      expect(underlyingAgent.closed).toBe(false)
+
+      const proxy1HitsAtSwitch = proxy1.getHits().length
+      const newResponse = await undiciFetch(`${newTraffic.url}/check`)
+      expect(await newResponse.text()).toBe('new-traffic-ok')
+      expect(proxy2.getHits().length).toBeGreaterThan(0)
+      expect(proxy1.getHits().length).toBe(proxy1HitsAtSwitch)
+
+      origin.release()
+      const redirected = await fetchPromise
+      expect(redirected.status).toBe(200)
+      expect(await redirected.text()).toBe('redirected-ok')
+
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingCloseSpy).toHaveBeenCalled()
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+      await expect(
+        undiciFetch('http://closed-after-redirect.invalid/', { dispatcher: firstDispatcher })
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+      })
+    } finally {
+      origin.release()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([target.close(), newTraffic.close(), origin.close(), proxy1.close(), proxy2.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+    }
+  })
+
+  it('completes an in-flight redirect when the proxy is disabled while closing the obsolete agent', async () => {
+    const initialDispatcher = getGlobalDispatcher()
+    const env = captureProxyEnv()
+    const target = await startTestHttpServer((_request, response) => response.end('redirected-direct-ok'))
+    const directCheck = await startTestHttpServer((_request, response) => response.end('direct-check-ok'))
+    const origin = await startDelayedRedirectServer(`${target.url}/final`)
+    const proxy1 = await startForwardingProxyServer()
+    const backend = new NodeProxyBackend()
+
+    try {
+      await backend.configure(proxy1.url, { kind: 'http', url: proxy1.url, displayOrigin: proxy1.url }, [], () =>
+        env.setHttpProxy(proxy1.url)
+      )
+      const firstDispatcher = getGlobalDispatcher()
+      const firstCloseSpy = vi.spyOn(firstDispatcher, 'close')
+      const underlyingAgent = Reflect.get(firstDispatcher, 'proxyDispatcher') as {
+        close: () => Promise<void>
+        closed: boolean
+        destroyed: boolean
+      }
+      const underlyingCloseSpy = vi.spyOn(underlyingAgent, 'close')
+
+      const fetchPromise = undiciFetch(`${origin.url}/redirect`)
+      await origin.requestArrived
+
+      await backend.configure(undefined, null, [], () => env.setHttpProxy(undefined))
+
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
+      expect(firstCloseSpy).toHaveBeenCalledTimes(1)
+      expect(underlyingCloseSpy).not.toHaveBeenCalled()
+      expect(underlyingAgent.closed).toBe(false)
+
+      const proxy1HitsAtDisable = proxy1.getHits().length
+      const directResponse = await undiciFetch(`${directCheck.url}/check`)
+      expect(await directResponse.text()).toBe('direct-check-ok')
+      expect(proxy1.getHits().length).toBe(proxy1HitsAtDisable)
+
+      origin.release()
+      const redirected = await fetchPromise
+      expect(redirected.status).toBe(200)
+      expect(await redirected.text()).toBe('redirected-direct-ok')
+
+      await firstCloseSpy.mock.results[0].value
+      expect(underlyingCloseSpy).toHaveBeenCalled()
+      expect(underlyingAgent.closed).toBe(true)
+      expect(underlyingAgent.destroyed).toBe(true)
+      await expect(
+        undiciFetch('http://closed-after-disable.invalid/', { dispatcher: firstDispatcher })
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({ code: 'UND_ERR_DESTROYED' })
+      })
+    } finally {
+      origin.release()
+      await backend.configure(undefined, null, [], () => env.restore())
+      await Promise.all([target.close(), directCheck.close(), origin.close(), proxy1.close()])
+      expect(getGlobalDispatcher()).toBe(initialDispatcher)
     }
   })
 })
