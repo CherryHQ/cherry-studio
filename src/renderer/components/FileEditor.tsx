@@ -2,32 +2,22 @@ import type { FileContents, FileOptions, LineAnnotation, SelectedLineRange } fro
 import { DEFAULT_VIRTUAL_FILE_METRICS, VirtualizedFile, Virtualizer } from '@pierre/diffs'
 import type * as PierreEdit from '@pierre/diffs/edit'
 import type { EditorFactory, EditorOptions } from '@pierre/diffs/edit'
-import { EditProvider, File, useWorkerPool, VirtualizerContext, WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { EditProvider, File, VirtualizerContext } from '@pierre/diffs/react'
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CHERRY_CODE_THEME } from '@cherrystudio/ui/code-highlight'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { PierreWorkerPoolProvider } from '@renderer/components/diff/PierreWorkerPoolProvider'
 import FileCommentBox from '@renderer/components/FileCommentBox'
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import type { FileLocation } from '@renderer/types/fileLocation'
-import { CHERRY_EDITOR_CSS } from '@renderer/utils/pierreCodeTheme'
+import { CHERRY_EDITOR_CSS, COMMENT_BUTTON_CSS } from '@renderer/utils/pierreCodeTheme'
 import { hasUnwrappableLine } from '@renderer/utils/softWrap'
 import { cn } from '@renderer/utils/style'
-// oxlint-disable-next-line import/default -- Vite exports the worker URL for ?worker&url.
-import fileEditorWorkerUrl from '@renderer/workers/fileEditor.worker.ts?worker&url'
 
 const logger = loggerService.withContext('FileEditor')
-const poolOptions = {
-  workerFactory: () => new Worker(fileEditorWorkerUrl, { type: 'module' }),
-  poolSize: 1,
-  onWorkerError: (event: Event) => {
-    event.preventDefault()
-    logger.error('File highlighting worker failed', event)
-  }
-}
-const highlighterOptions = { preferredHighlighter: 'highlights', useTokenTransformer: true } as const
 
 // Pierre (patched) tags whitespace-only token spans with data-ws and leading ones with data-indent.
 const INDENT_GUIDE = 'linear-gradient(to right, var(--border) 0 1px, transparent 1px)'
@@ -35,17 +25,6 @@ const WHITESPACE_DOT =
   'radial-gradient(circle, color-mix(in oklch, var(--muted-foreground) 55%, transparent) 1px, transparent 1.5px)'
 const WHITESPACE_TAB =
   'linear-gradient(to bottom, transparent calc(50% - 0.5px), color-mix(in oklch, var(--muted-foreground) 55%, transparent) calc(50% - 0.5px) calc(50% + 0.5px), transparent calc(50% + 0.5px))'
-
-// A neutral chip centred between line number and code, not Pierre's filled block that spills into the code
-// (and draws "+" in the background colour the Cherry theme makes transparent).
-const COMMENT_BUTTON_CSS =
-  '[data-utility-button]{background-color:color-mix(in oklch,var(--foreground) 10%,transparent);color:var(--foreground);width:14px;height:calc(1lh - 4px);margin-block:2px;margin-right:-8px;border-radius:4px}' +
-  '[data-utility-button]:hover{background-color:color-mix(in oklch,var(--foreground) 20%,transparent)}' +
-  '[data-utility-button] [data-icon]{width:12px;height:12px}' +
-  // Without line numbers, reserve a margin so the button is clear of the code and the pane's resize edge.
-  '[data-disable-line-numbers] [data-column-number]{min-width:24px}' +
-  '[data-disable-line-numbers] [data-gutter-utility-slot]{left:10px}' +
-  '[data-disable-line-numbers] [data-utility-button]{margin-right:0}'
 
 function whitespaceCss(indentGuides: boolean, showWhitespace: boolean): string {
   const guideSize = 'calc(var(--diffs-tab-size, 2) * 1ch) 100%'
@@ -73,15 +52,6 @@ function whitespaceCss(indentGuides: boolean, showWhitespace: boolean): string {
   return rules.join('')
 }
 
-function FileEditorTheme({ theme }: { theme: string }) {
-  const pool = useWorkerPool()
-  useEffect(() => {
-    void pool?.setRenderOptions({ theme }).catch((error) => logger.error('Failed to update file theme', error))
-  }, [pool, theme])
-  return null
-}
-
-/** A comment written on lines of the file, with those lines as they read when it was submitted. */
 export interface LineComment {
   /** One-based and inclusive. */
   startLine: number
@@ -137,7 +107,6 @@ export default function FileEditor({
   const lineHeight = Math.round(fontSize * 1.6)
   const metrics = useMemo(() => ({ ...DEFAULT_VIRTUAL_FILE_METRICS, lineHeight }), [lineHeight])
   const { activeCodeTheme: theme, isCodeThemeDark } = useCodeStyle()
-  const runtimeOptions = useMemo(() => ({ ...highlighterOptions, theme }), [theme])
   const editable = !readOnly && onChange !== undefined
   const [editorModule, setEditorModule] = useState<typeof PierreEdit>()
   const [loadFailed, setLoadFailed] = useState(false)
@@ -394,12 +363,11 @@ export default function FileEditor({
             }
       }>
       {loadFailed ? <p role="alert">{t('file_preview.load_error.description')}</p> : null}
-      <WorkerPoolContextProvider poolOptions={poolOptions} highlighterOptions={runtimeOptions}>
-        <FileEditorTheme theme={theme} />
+      <PierreWorkerPoolProvider>
         <VirtualizerContext value={virtualizer}>
           {createEditor ? <EditProvider createEditor={createEditor}>{surface}</EditProvider> : surface}
         </VirtualizerContext>
-      </WorkerPoolContextProvider>
+      </PierreWorkerPoolProvider>
     </div>
   )
 }

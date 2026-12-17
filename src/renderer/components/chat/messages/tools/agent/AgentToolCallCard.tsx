@@ -1,8 +1,18 @@
+import { FileDiff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
+import { Tooltip } from '@cherrystudio/ui'
+import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  buildRawMcpToolName,
+  CHERRY_CUSTOM_TOOL_TYPE,
+  isFileMutationToolName
+} from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -36,9 +46,7 @@ function shouldShowHeaderErrorText(
 ) {
   return (
     !hasBody ||
-    toolName === AgentToolsType.Write ||
-    toolName === AgentToolsType.Edit ||
-    toolName === AgentToolsType.MultiEdit ||
+    isFileMutationToolName(toolName) ||
     canonicalTool?.kind === 'write' ||
     canonicalTool?.kind === 'edit' ||
     canonicalTool?.kind === 'multi_edit'
@@ -91,6 +99,16 @@ function getAgentToolFlowTitle(
   return toolName
 }
 
+function getCanonicalDiffBlocks(canonicalTool: CanonicalToolCall | undefined): { path: string }[] {
+  const target = canonicalTool?.kind === 'custom' ? canonicalTool.fallback : canonicalTool
+  if (target?.kind !== 'generic' || !Array.isArray(target.blocks)) return []
+  return target.blocks.filter(
+    (b): b is { type: 'diff'; path: string; newText: string } => b.type === 'diff' && Boolean(b.path?.trim())
+  )
+}
+
+const LEGACY_DIFF_TOOL_NAMES = new Set<string>(['edit', 'multi_edit', 'multiedit', 'write'])
+
 function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): ToolExecutionState['phase'] {
   if (hasError || status === 'error') return 'error'
   if (status === 'waiting') return 'awaiting-approval'
@@ -102,6 +120,7 @@ function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): To
 
 type AgentToolCallCardProps = {
   toolCallId?: string
+  toolTaskId?: string
   toolName?: string
   input?: ToolInput | Record<string, unknown>
   output?: ToolOutput
@@ -109,13 +128,16 @@ type AgentToolCallCardProps = {
   isStreaming?: boolean
   status?: ToolStatus
   hasError?: boolean
+  errorText?: string
   isCherrySessionTool?: boolean
+  isCherryToMarkdownTool?: boolean
   openFlowOnClick?: boolean
   showInlineDetails?: boolean
 }
 
 export function AgentToolCallCard({
   toolCallId,
+  toolTaskId,
   toolName,
   input,
   output: rawOutput,
@@ -123,7 +145,9 @@ export function AgentToolCallCard({
   isStreaming = false,
   status,
   hasError = false,
+  errorText: propErrorText,
   isCherrySessionTool = false,
+  isCherryToMarkdownTool = false,
   openFlowOnClick = false,
   showInlineDetails = true
 }: AgentToolCallCardProps) {
@@ -159,20 +183,24 @@ export function AgentToolCallCard({
     )
   }
 
-  const isCustomSessionCreate = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_create'
-  const isCustomSessionSend = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:session_send'
-  const isCustomToMarkdown = canonicalTool?.kind === 'custom' && canonicalTool.customType === 'cherry:to_markdown'
+  const isCustomSessionCreate =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_CREATE
+  const isCustomSessionSend =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.SESSION_SEND
+  const isCustomToMarkdown =
+    canonicalTool?.kind === 'custom' && canonicalTool.customType === CHERRY_CUSTOM_TOOL_TYPE.TO_MARKDOWN
+  const isQualifiedToMarkdown =
+    toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME ||
+    toolName === buildRawMcpToolName('cherry_tools', TO_MARKDOWN_TOOL_NAME) ||
+    toolName === `builtin_${TO_MARKDOWN_TOOL_NAME}`
+  const isCherryToMarkdown = isCustomToMarkdown || isCherryToMarkdownTool || isQualifiedToMarkdown
 
   const presentation: ResolvedAgentToolPresentation =
-    isCustomSessionCreate ||
-    (isCherrySessionTool &&
-      (toolName === SESSION_CREATE_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`))
+    isCustomSessionCreate || (isCherrySessionTool && toolName === SESSION_CREATE_TOOL_NAME)
       ? SessionCreateTool({ input, output, hasError, isStreaming, status })
-      : isCustomSessionSend ||
-          (isCherrySessionTool &&
-            (toolName === SESSION_SEND_TOOL_NAME || toolName === `mcp__cherry-tools__${SESSION_SEND_TOOL_NAME}`))
+      : isCustomSessionSend || (isCherrySessionTool && toolName === SESSION_SEND_TOOL_NAME)
         ? SessionSendTool({ input, output, hasError, isStreaming, status })
-        : isCustomToMarkdown || toolName === TO_MARKDOWN_RUNTIME_TOOL_NAME
+        : isCherryToMarkdown
           ? ToMarkdownTool({ input, output })
           : canonicalTool
             ? resolveCanonicalToolPresentation(canonicalTool, {
@@ -186,13 +214,77 @@ export function AgentToolCallCard({
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
   const hasPresentationBody = Boolean(deferredOutput) || Boolean(presentation.renderBody)
-  const errorText = shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
-    ? extractToolErrorText(output)
-    : undefined
+  const hasMissingFallbackOutput = presentation.key === 'unknown-tool' && !deferredOutput && output == null
+  const errorText =
+    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
+      ? (propErrorText ?? extractToolErrorText(output))
+      : undefined
   const renderBody = deferredOutput
     ? () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
     : presentation.renderBody
   const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
+
+  const phase = mapStatusToPhase(displayStatus ?? status, hasError)
+  const canonicalDiffBlocks = getCanonicalDiffBlocks(canonicalTool)
+  const lowerToolName = toolName?.toLowerCase()
+  const isFileEditTool =
+    canonicalTool?.kind === 'edit' ||
+    canonicalTool?.kind === 'multi_edit' ||
+    canonicalTool?.kind === 'write' ||
+    canonicalDiffBlocks.length > 0 ||
+    (lowerToolName ? LEGACY_DIFF_TOOL_NAMES.has(lowerToolName) : false)
+  const rawInput: unknown = input
+  const editFilePath =
+    canonicalTool &&
+    (canonicalTool.kind === 'edit' || canonicalTool.kind === 'multi_edit' || canonicalTool.kind === 'write')
+      ? canonicalTool.filePath
+      : canonicalDiffBlocks[0]?.path
+        ? canonicalDiffBlocks[0].path
+        : isPlainRecord(rawInput) && typeof rawInput.file_path === 'string'
+          ? rawInput.file_path
+          : isPlainRecord(rawInput) && typeof rawInput.path === 'string'
+            ? rawInput.path
+            : undefined
+  const openDiffAction =
+    isFileEditTool &&
+    actions?.openDiffReview &&
+    toolCallId &&
+    !hasError &&
+    !isStreaming &&
+    !canonicalTool?.turnEnded &&
+    phase === 'done' ? (
+      <Tooltip content={t('agent.diff.open_in_panel')} delay={600}>
+        <button
+          type="button"
+          data-testid={`open-tool-diff-${toolCallId}`}
+          aria-label={t('agent.diff.open_in_panel')}
+          onClick={(event) => {
+            event.stopPropagation()
+            actions.openDiffReview?.({
+              kind: 'tool-call',
+              toolCallId,
+              filePath: editFilePath
+            })
+          }}
+          className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">
+          <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
+        </button>
+      </Tooltip>
+    ) : null
+  const shellExecutionAction = toolTaskId ? (
+    <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
+  ) : null
+  const hasMultipleActions = [presentation.actions, openDiffAction, shellExecutionAction].filter(Boolean).length > 1
+  const combinedActions =
+    hasMultipleActions || shellExecutionAction ? (
+      <div className="flex items-center gap-1">
+        {presentation.actions}
+        {openDiffAction}
+        {shellExecutionAction}
+      </div>
+    ) : (
+      (presentation.actions ?? openDiffAction)
+    )
 
   const statusIndicator = canonicalTool?.turnEnded ? (
     <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
@@ -202,7 +294,7 @@ export function AgentToolCallCard({
 
   return (
     <ToolRowFrame
-      phase={mapStatusToPhase(displayStatus ?? status, hasError)}
+      phase={phase}
       variant="agent"
       chevron="none"
       isStreaming={isStreaming && !canonicalTool?.turnEnded}
@@ -213,7 +305,7 @@ export function AgentToolCallCard({
       contentTestId={`collapse-content-${presentation.key}`}
       headerClassName={presentation.headerClassName}
       bodyClassName={presentation.bodyClassName}
-      actions={presentation.actions}
+      actions={combinedActions}
       headerLink={presentation.headerLink}
       headerTrailing={
         presentation.headerTrailing || (presentation.headerLink && statusIndicator) ? (

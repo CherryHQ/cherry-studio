@@ -248,6 +248,7 @@ overrides:
   '@ai-sdk/openai': 3.0.149
   '@ai-sdk/anthropic': 3.0.125
   ai: 6.0.185
+  fetch-socks>undici: 7.30.5
 
 packageExtensionsChecksum: sha256-ITv62IW2wnif8KP1r902sedCe3h1V+9KZiGKzHjv5pc=
 
@@ -258,13 +259,13 @@ patchedDependencies:
   '@ai-sdk/mistral@3.0.30': 3710fecbbc04d615926d406e0c6beb4fc855a1491e8014d2ada2c1ee7f86a452
   '@ai-sdk/open-responses@1.0.34': 65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9
   '@ai-sdk/openai-compatible@2.0.72': 25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2
-  '@ai-sdk/openai@3.0.149': 5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995
+  '@ai-sdk/openai@3.0.149': 743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1
   '@aiden0z/pptx-renderer@1.2.2': cef8fdac29413f0b6e59df97fe5c874f536c1bc064d77aa88f7d5028f78a6329
-  '@anthropic-ai/claude-agent-sdk@0.3.311': b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe
+  '@anthropic-ai/claude-agent-sdk@0.3.350': a5c79d41196a3aa31a9aa3ba37230bb2d462c6f2bf8c1a766404b226387e2e9b
   '@earendil-works/pi-agent-core@1.7.0': a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e
-  '@earendil-works/pi-ai@1.7.0': 7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e
+  '@earendil-works/pi-ai@1.7.0': 7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a
   '@earendil-works/pi-coding-agent@1.7.0': 086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4
-  '@earendil-works/pi-durable@1.7.0': 93ea5fab359d06ffa52c9f51888949bfe8b89a2cf02cebe2dfc366b7be412ed3
+  '@earendil-works/pi-durable@1.7.0': 29990ff337f0aa7a42ccf8613278d00f08215b1ded27c7ac16dd94ddf5619677
   '@electron/asar@3.4.1': 47d36f3bd4b2f543b9d6e194660ab397f6269ba7b41b4ab0f3ea7599d6255119
   '@electron/notarize@2.5.0': 97dbb1838ae8177cc5b2c4da31777c02b3e83a14ea3d95753b4713289871c69b
   '@electron/osx-sign@1.3.3': 719d95d25ac188cdd8d6e65432cdf944eff59e4e71150d8055616186535bc245
@@ -273,7 +274,7 @@ patchedDependencies:
   '@napi-rs/system-ocr@1.2.0': 72d651f33c307945c636ea0a25b97b48018cab99b440ca02d8ea2dac222033d0
   '@openrouter/ai-sdk-provider@2.10.0': fe61d9ff590828fc0fd3f8b3b8b88a4a1b736a99b595a276c8df9e12c9498009
   '@opeoginni/github-copilot-openai-compatible@1.0.0': e0be38439b76d1d8d7966c0f789373ed393adba22bd9b0ff333898c0c8223301
-  '@pierre/diffs@1.6.1': 102caba717d9b1897e0e29c02cdee4693f8b427ef9323281a8514b2ec5307b5b
+  '@pierre/diffs@1.6.1': b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a
   '@plantuml/mcp-js@0.2.4': 171a273274956477f387f2e5130ac7d47dfb25a065e5e6a436349f940b36c4e2
   '@radix-ui/react-collapsible@1.1.12': aa7a1e66a1e5ec21c0f78fafa02cb59e78717742e713ca1ac66f1afa668524c8
   '@radix-ui/react-popover@1.1.19': 48edab29b1077e66c857911132d0e6624e432b23aa893e45d0545e8edd83419c
@@ -302,6 +303,7 @@ patchedDependencies:
   sherpa-onnx-node@2.0.3: 380ddce2d05bd3d869bace1d0e0693123daab82f8a68dff93f2ced8eddc74df8
   streamdown@2.5.0: ffcb53da69f07309f6f7d09dfd3ecfb56b258d57818cd5db25a2b28f116d1867
   tesseract.js@6.0.1: a131c9f36e950911e9fc548408131145a3e5e53977d67abe5196f6b23b32bb6e
+  undici@7.30.5: e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf
   vfile-location@5.0.3: 6097261bdbbe25fe41510bbc0dce191ef33ffc8f0f5d92904d4f01a7c3ed5db2
 
 importers:
@@ -309,8 +311,8 @@ importers:
   .:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
-        specifier: 0.3.311
-        version: 0.3.311(patch_hash=b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(zod@4.6.6)
+        specifier: 0.3.350
+        version: 0.3.350(patch_hash=a5c79d41196a3aa31a9aa3ba37230bb2d462c6f2bf8c1a766404b226387e2e9b)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(zod@4.6.6)
       '@anthropic-ai/sdk':
         specifier: 0.129.0
         version: 0.129.0(zod@4.6.6)
@@ -340,7 +342,7 @@ importers:
         version: 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)
       '@earendil-works/pi-ai':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+        version: 1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode':
         specifier: 1.7.0
         version: 1.7.0
@@ -349,7 +351,7 @@ importers:
         version: 1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-durable':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=93ea5fab359d06ffa52c9f51888949bfe8b89a2cf02cebe2dfc366b7be412ed3)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+        version: 1.7.0(patch_hash=29990ff337f0aa7a42ccf8613278d00f08215b1ded27c7ac16dd94ddf5619677)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@firecrawl/anydoc':
         specifier: 0.2.5
         version: 0.2.5
@@ -404,6 +406,9 @@ importers:
       jsdom:
         specifier: 26.1.0
         version: 26.1.0(supports-color@8.1.1)
+      koffi:
+        specifier: 3.3.8
+        version: 3.3.8
       node-datachannel:
         specifier: 0.33.7
         version: 0.33.7
@@ -500,7 +505,7 @@ importers:
         version: 1.0.34(patch_hash=65ba6f6ecfda3207c661980ab6f4fa4b7a7bc5ba163ff6048186db6947e2e8b9)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
-        version: 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
+        version: 3.0.149(patch_hash=743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: 2.0.72
         version: 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
@@ -666,9 +671,15 @@ importers:
       '@cherrystudio/openai':
         specifier: 6.15.0
         version: 6.15.0(ws@8.23.1)(zod@4.6.6)
+      '@cherrystudio/plugin-github':
+        specifier: workspace:*
+        version: link:plugins/github
       '@cherrystudio/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk
+      '@cherrystudio/plugin-vcs':
+        specifier: workspace:*
+        version: link:plugins/vcs
       '@cherrystudio/protocol':
         specifier: workspace:*
         version: link:packages/protocol
@@ -808,17 +819,17 @@ importers:
         specifier: ^1.7.5
         version: 1.11.0
       '@modelcontextprotocol/client':
-        specifier: 2.4.0
-        version: 2.4.0
+        specifier: 2.5.0
+        version: 2.5.0
       '@modelcontextprotocol/core':
-        specifier: 2.4.0
-        version: 2.4.0
+        specifier: 2.5.0
+        version: 2.5.0
       '@modelcontextprotocol/ext-apps':
         specifier: 2.0.4
-        version: 2.0.4(@modelcontextprotocol/client@2.4.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)
+        version: 2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.5.0)(@modelcontextprotocol/server@2.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)
       '@modelcontextprotocol/server':
-        specifier: 2.4.0
-        version: 2.4.0
+        specifier: 2.5.0
+        version: 2.5.0
       '@mozilla/readability':
         specifier: ^0.6.0
         version: 0.6.0
@@ -854,7 +865,7 @@ importers:
         version: 0.2.0
       '@pierre/diffs':
         specifier: 1.6.1
-        version: 1.6.1(patch_hash=102caba717d9b1897e0e29c02cdee4693f8b427ef9323281a8514b2ec5307b5b)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        version: 1.6.1(patch_hash=b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@pierre/highlights':
         specifier: 0.2.0
         version: 0.2.0
@@ -1552,8 +1563,8 @@ importers:
         specifier: ^1.4.3
         version: 1.4.3
       undici:
-        specifier: 6.27.0
-        version: 6.27.0
+        specifier: 7.30.5
+        version: 7.30.5(patch_hash=e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf)
       unicode-case-folding:
         specifier: 1.1.2
         version: 1.1.2
@@ -1869,7 +1880,7 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 2.12.1
-        version: 2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
+        version: 2.12.1(@modelcontextprotocol/server@2.5.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -1920,6 +1931,9 @@ importers:
       '@cherrystudio/agent-runtime-acp':
         specifier: workspace:*
         version: link:../agent-runtime-acp
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
     devDependencies:
       '@types/node':
         specifier: ^24.10.4
@@ -1937,8 +1951,8 @@ importers:
         specifier: 3.0.19
         version: 3.0.19
       '@anthropic-ai/claude-agent-sdk':
-        specifier: 0.3.311
-        version: 0.3.311(patch_hash=b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(zod@4.6.6)
+        specifier: 0.3.350
+        version: 0.3.350(patch_hash=a5c79d41196a3aa31a9aa3ba37230bb2d462c6f2bf8c1a766404b226387e2e9b)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -2361,7 +2375,7 @@ importers:
     dependencies:
       '@agentclientprotocol/sdk':
         specifier: 2.12.1
-        version: 2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)
+        version: 2.12.1(@modelcontextprotocol/server@2.5.0)(zod@4.6.6)
       '@cherrystudio/agent-runtime':
         specifier: workspace:*
         version: link:../agent-runtime
@@ -2402,10 +2416,10 @@ importers:
     devDependencies:
       '@earendil-works/pi-ai':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
+        version: 1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
       '@earendil-works/pi-durable':
         specifier: 1.7.0
-        version: 1.7.0(patch_hash=93ea5fab359d06ffa52c9f51888949bfe8b89a2cf02cebe2dfc366b7be412ed3)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
+        version: 1.7.0(patch_hash=29990ff337f0aa7a42ccf8613278d00f08215b1ded27c7ac16dd94ddf5619677)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
       '@earendil-works/pi-schema':
         specifier: 1.7.0
         version: 1.7.0
@@ -2555,7 +2569,7 @@ importers:
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
-        version: 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
+        version: 3.0.149(patch_hash=743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^2.0.72
         version: 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
@@ -2592,7 +2606,7 @@ importers:
         version: 3.0.146(patch_hash=fa3dd3dec22c6fcdea1df3c112c7341061f90b02751c0ebdf4f9feb34d7fe501)(zod@4.6.6)
       '@ai-sdk/openai':
         specifier: 3.0.149
-        version: 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
+        version: 3.0.149(patch_hash=743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1)(zod@4.6.6)
       '@ai-sdk/openai-compatible':
         specifier: ^2.0.72
         version: 2.0.72(patch_hash=25ad61156101493847a7d6c233798b5b2795115bc50ceb847a21b738cb3bb4a2)(zod@4.6.6)
@@ -3266,6 +3280,68 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@7.1.1-rc))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
 
+  plugins/github:
+    dependencies:
+      '@cherrystudio/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@cherrystudio/plugin-vcs':
+        specifier: workspace:*
+        version: link:../vcs
+      '@cherrystudio/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      lucide-react:
+        specifier: ^0.545.0
+        version: 0.545.0(react@19.3.1)
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.4
+        version: 24.10.4
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.7
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+
+  plugins/vcs:
+    dependencies:
+      '@cherrystudio/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@cherrystudio/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
+      lucide-react:
+        specifier: ^0.545.0
+        version: 0.545.0(react@19.3.1)
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@types/node':
+        specifier: 24.10.4
+        version: 24.10.4
+      '@types/react':
+        specifier: ^19.2.7
+        version: 19.2.7
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@24.10.4)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(jsdom@26.1.0(supports-color@10.2.2))(msw@2.12.7(@types/node@24.10.4)(typescript@5.9.3))(vite@8.4.1(@types/node@24.10.4)(esbuild@0.25.12)(jiti@2.7.0)(tsx@4.21.0)(yaml@2.8.2))
+
 packages:
 
   '@adobe/css-tools@4.4.4':
@@ -3463,52 +3539,52 @@ packages:
   '@antfu/install-pkg@1.1.0':
     resolution: {integrity: sha512-MGQsmw10ZyI+EJo45CdSER4zEb+p31LpDAFp2Z3gkSd1yqVZGi0Ebx++YTEMonJy4oChEMLsxZ64j8FH6sSqtQ==}
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.311':
-    resolution: {integrity: sha512-pzlXQGLh3pH/oIAliApR79OIkTFTAGpWJpf1HLt5MocWPBxox/aoHVWOKHqbnYnmGrr54LwdG+E4V1boaQzyvA==}
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.350':
+    resolution: {integrity: sha512-lwIVWSAqqFKunNovjyOoc3gQra8CHMQguF3waLkuWanIGIxH58eTVjas6ZhpYjghvLwsnSfnpTXlN3tUWtvfCA==}
     cpu: [arm64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.311':
-    resolution: {integrity: sha512-xVoQD+ZwScwbPitYBmedm1/j3dUIyyLFB1zgk3q99YQXac6r6wAKR4HP+QTrrEwsQa0slePbE/Ljj/5u2z14nw==}
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.350':
+    resolution: {integrity: sha512-Sv+mY7iGGgr0qUWP8YgScE8CYyGtiv0hhBH4/JbWuSNz7wmjVImJJXiocR3nRAoPLac+aGlE32qTnP+jFUlHlw==}
     cpu: [x64]
     os: [darwin]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.311':
-    resolution: {integrity: sha512-sXUjbaZCguGRUmTC5nJWbj7pmvT+RiUXxiGx7/o4Lj+V3BqL2YdQh33blYWFw+9HlVC2+sKSMWfEsVh0GHcA6A==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.350':
+    resolution: {integrity: sha512-PI8T2fF0q996uRWNIHiEnObqo1+loa/F1VaM+e4NqZDBuX/GgsDThL3cslmMi6r1i5YzcRRrKeT1v8EVcKg0tg==}
     cpu: [arm64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.311':
-    resolution: {integrity: sha512-iCic3eanG/Cb6MZan0uiGzBExwVu3ZDABih5uR0iBQ/bVF0yXiG79EwwJC7DPzgu2RQghtECR+q6wx/+Z2YUHg==}
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.350':
+    resolution: {integrity: sha512-Af8hF0orcVpfekJyJUNnpTLEUqsgzzPgtY5I2jXqoj4LkySX3UAPtsiOdjhrCjuoWfhMlhU3IbtC3L5VWj6arg==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.311':
-    resolution: {integrity: sha512-BFSmzqnnVnNirnfy8EJ5f/S3G0JHjN+V0bBVJGDy3Mn1ptfV4/832Wh9hIkwYGVii+jA5aoanSVG3b9tK/I8ZA==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.350':
+    resolution: {integrity: sha512-WZIQ0dMwK5eaagcf6hi0g0nhO0NzKH2rS3bWzSJvtDG6f6vbEygJJ++2HZiP6jEgPQeZXbSvmFtXJkiIqbjIyw==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.311':
-    resolution: {integrity: sha512-yq7zMyESMnznCLTre5NRmyfedDp24I2c94DdCq9TCMRUQEhhW1Zb2UC9QAQP28ZzncP2dSs70EM8Nvp2+VBSqg==}
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.350':
+    resolution: {integrity: sha512-j6hYUxBYq+RPTszb12FFbUg8GtfNEZPd5yAIPIPFUE1g3uuS2JFmF0wwMbc1yWbrsA9BUr2Z8KQVD07t2fEy2w==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.311':
-    resolution: {integrity: sha512-DEWpHyDg86ffG3I0hHxLTfrOshzGBea4mrhNxj43jpbyO1vl9de8KYlnazhruNPi6u6mxL5ly5ihhxeWuutE1A==}
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.350':
+    resolution: {integrity: sha512-EBBGtqetxB3EBL8B0Z73+OZmKm3YCNa6rTWdDiiGjEv7XZQfiG/ioi2Edt94F5mJwbXFScWWl7vDqC1t3vnK8g==}
     cpu: [arm64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.311':
-    resolution: {integrity: sha512-I92TwBhMkpc9pLwu1SwLiz6wqXkcmMPAdz4LgpwKAeyB5rum2GyZgYPIDTRYEpo3cX0nEP2qmyxtKEO/tLFfoA==}
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.350':
+    resolution: {integrity: sha512-oX13PVC766j3nX/b5YGu7FhFguO85Hd2/o60KQ+rZKtfpbFeY//0swPQV3Ted8i4OUn6kM5xLkVlrvXi0fG9xQ==}
     cpu: [x64]
     os: [win32]
 
-  '@anthropic-ai/claude-agent-sdk@0.3.311':
-    resolution: {integrity: sha512-8aKYcHGB3LsYP79e2EHNdwbpIvRJkMLd19qSx4u9+J9yDDAK7w9uy1GyvFUz8xa1A+xIEtTW1k/r419uE/Kbsw==}
+  '@anthropic-ai/claude-agent-sdk@0.3.350':
+    resolution: {integrity: sha512-x2aY85hiT5vKUV9vBLLQfmmBXbp1Is3Egb6GWvpNZxXL0SRb121lBUECUQye1EJifbyLz71Iw3wZ7oM4CUsCfQ==}
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -5566,12 +5642,12 @@ packages:
   '@mixmark-io/domino@2.2.0':
     resolution: {integrity: sha512-Y28PR25bHXUg88kCV7nivXrP2Nj2RueZ3/l/jdx6J9f8J4nsEGcgX0Qe6lt7Pa+J79+kPiJU3LguR6O/6zrLOw==}
 
-  '@modelcontextprotocol/client@2.4.0':
-    resolution: {integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==}
+  '@modelcontextprotocol/client@2.5.0':
+    resolution: {integrity: sha512-timRBD/kfCcYsLoo8IVonaNJmMx5HHBe74gpdCqShZwykkW9XyhUXbvO6M6Fq1KYrs3bOnJ8VKw36hji8lSscQ==}
     engines: {node: '>=20'}
 
-  '@modelcontextprotocol/core@2.4.0':
-    resolution: {integrity: sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q==}
+  '@modelcontextprotocol/core@2.5.0':
+    resolution: {integrity: sha512-rnEcZtyZm/TLb0jmeeHpq4vRGFqUWjwx/6Jrlp3Bd41xAIDD6V27h8E+551bI6NjRIBybN74dUA5rWdKlKeD4A==}
     engines: {node: '>=20'}
 
   '@modelcontextprotocol/ext-apps@2.0.4':
@@ -5602,8 +5678,8 @@ packages:
       '@cfworker/json-schema':
         optional: true
 
-  '@modelcontextprotocol/server@2.4.0':
-    resolution: {integrity: sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==}
+  '@modelcontextprotocol/server@2.5.0':
+    resolution: {integrity: sha512-+dFfxiExDbgLF9rvHgEHbgXUwtl2aGjHNcnPZpnlakm8CSqGj6a47tOJhHAvyk2dwiwZurvtszEtmfrfn3iI5g==}
     engines: {node: '>=20'}
 
   '@mozilla/readability@0.6.0':
@@ -16745,8 +16821,8 @@ packages:
     resolution: {integrity: sha512-LIY910g9TI13YS95lrMFrs8Rm/u/irgHeTWoKCoteeJ04CUJ92eEfj0rVn+7VKMPBpUPiUoBKfhNyLI23EE/KA==}
     engines: {node: '>=18.17'}
 
-  undici@7.28.0:
-    resolution: {integrity: sha512-cRZYrTDwWznlnRiPjggAGxZXanty6M8RV1ff8Wm4LWXBp7/IG8v5DnOm74DtUBp9OONpK75YlPnIjQqX0dBDtA==}
+  undici@7.30.5:
+    resolution: {integrity: sha512-i3Q7zyqV+qOwVSWUtILr0mXTQt0oUevFobbyCKiQ2MZKgYufbel4+RtdTcfvFt89g0kIaLkTzuYsNZNrUNnwHA==}
     engines: {node: '>=20.18.1'}
 
   undici@8.12.4:
@@ -17462,11 +17538,11 @@ snapshots:
     dependencies:
       zod: 4.6.6
 
-  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.4.0)(zod@4.6.6)':
+  '@agentclientprotocol/sdk@2.12.1(@modelcontextprotocol/server@2.5.0)(zod@4.6.6)':
     dependencies:
       zod: 4.6.6
     optionalDependencies:
-      '@modelcontextprotocol/server': 2.4.0
+      '@modelcontextprotocol/server': 2.5.0
 
   '@ai-sdk/amazon-bedrock@4.0.96(patch_hash=7f2fa5c38067d9e6a9f575a279b30ca54ee5bfc4984d97ad2f13a7c2662d85ee)(zod@4.6.6)':
     dependencies:
@@ -17487,7 +17563,7 @@ snapshots:
   '@ai-sdk/azure@3.0.116(zod@4.6.6)':
     dependencies:
       '@ai-sdk/deepseek': 2.0.62(zod@4.6.6)
-      '@ai-sdk/openai': 3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)
+      '@ai-sdk/openai': 3.0.149(patch_hash=743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1)(zod@4.6.6)
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
@@ -17585,7 +17661,7 @@ snapshots:
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
       zod: 4.6.6
 
-  '@ai-sdk/openai@3.0.149(patch_hash=5a771719f527e5cad819f524fc7ac4fc813944e2088847693b107ea64c0f7995)(zod@4.6.6)':
+  '@ai-sdk/openai@3.0.149(patch_hash=743ed11490a381beebbb8345bd60c2f6ad0d1c3549437402e3354026aaebe0f1)(zod@4.6.6)':
     dependencies:
       '@ai-sdk/provider': 3.0.19
       '@ai-sdk/provider-utils': 4.0.69(zod@4.6.6)
@@ -17666,59 +17742,59 @@ snapshots:
       package-manager-detector: 1.6.0
       tinyexec: 1.3.0
 
-  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-linux-x64@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.311':
+  '@anthropic-ai/claude-agent-sdk-win32-x64@0.3.350':
     optional: true
 
-  '@anthropic-ai/claude-agent-sdk@0.3.311(patch_hash=b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(zod@4.6.6)':
+  '@anthropic-ai/claude-agent-sdk@0.3.350(patch_hash=a5c79d41196a3aa31a9aa3ba37230bb2d462c6f2bf8c1a766404b226387e2e9b)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@modelcontextprotocol/sdk': 1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6)
       zod: 4.6.6
     optionalDependencies:
-      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.311
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.350
 
-  '@anthropic-ai/claude-agent-sdk@0.3.311(patch_hash=b89b3f4bbaf29e79be6f1de79f027ab65862b7656ce3d1c3ae7481f016093abe)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(zod@4.6.6)':
+  '@anthropic-ai/claude-agent-sdk@0.3.350(patch_hash=a5c79d41196a3aa31a9aa3ba37230bb2d462c6f2bf8c1a766404b226387e2e9b)(@anthropic-ai/sdk@0.129.0(zod@4.6.6))(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@modelcontextprotocol/sdk': 1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6)
       zod: 4.6.6
     optionalDependencies:
-      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.311
-      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.311
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-darwin-x64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-arm64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-arm64-musl': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-x64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-win32-arm64': 0.3.350
+      '@anthropic-ai/claude-agent-sdk-win32-x64': 0.3.350
 
   '@anthropic-ai/sdk@0.129.0(zod@4.6.6)':
     dependencies:
@@ -19164,7 +19240,7 @@ snapshots:
 
   '@earendil-works/pi-agent-core@1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-schema': 1.7.0
     transitivePeerDependencies:
       - '@modelcontextprotocol/sdk'
@@ -19175,7 +19251,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-ai@1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -19197,7 +19273,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
+  '@earendil-works/pi-ai@1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@anthropic-ai/sdk': 0.129.0(zod@4.6.6)
       '@aws-sdk/client-bedrock-runtime': 3.1127.0
@@ -19226,7 +19302,7 @@ snapshots:
   '@earendil-works/pi-coding-agent@1.7.0(patch_hash=086be50f8961ae08f5a9a4cf6831bafe9c779ebea0261a75e583dafd28c7b0b4)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@earendil-works/pi-agent-core': 1.7.0(patch_hash=a1a59f3fc259d9f2b2a3b92033339d1196661a644a617d1d4442a83f95e47d1e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-mcp': 1.7.0
       '@earendil-works/pi-tui': 1.7.0
@@ -19256,10 +19332,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.7.0(patch_hash=93ea5fab359d06ffa52c9f51888949bfe8b89a2cf02cebe2dfc366b7be412ed3)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
+  '@earendil-works/pi-durable@1.7.0(patch_hash=29990ff337f0aa7a42ccf8613278d00f08215b1ded27c7ac16dd94ddf5619677)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)':
     dependencies:
       '@earendil-works/chord': 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.21.3)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.6))(supports-color@10.2.2)(ws@8.21.3)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-schema': 1.7.0
       '@earendil-works/pi-telemetry': 1.7.0
@@ -19276,10 +19352,10 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-durable@1.7.0(patch_hash=93ea5fab359d06ffa52c9f51888949bfe8b89a2cf02cebe2dfc366b7be412ed3)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
+  '@earendil-works/pi-durable@1.7.0(patch_hash=29990ff337f0aa7a42ccf8613278d00f08215b1ded27c7ac16dd94ddf5619677)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(esbuild@0.25.12)(react@19.3.1)(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)':
     dependencies:
       '@earendil-works/chord': 1.7.0(esbuild@0.25.12)(react@19.3.1)(ws@8.23.1)
-      '@earendil-works/pi-ai': 1.7.0(patch_hash=7f8cd3b2cb7919d8e7d09cf05903e783615cc0c6a720c16ed4f40c339f41547e)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
+      '@earendil-works/pi-ai': 1.7.0(patch_hash=7733051c7a1f733fe6da5969ea74463c293f232a4bbf701d28feaf84bcfcce0a)(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@8.1.1)(zod@4.6.6))(supports-color@8.1.1)(ws@8.23.1)(zod@4.6.6)
       '@earendil-works/pi-codemode': 1.7.0
       '@earendil-works/pi-schema': 1.7.0
       '@earendil-works/pi-telemetry': 1.7.0
@@ -19355,7 +19431,7 @@ snapshots:
       semver: 7.7.1
       sumchecker: 3.0.1(supports-color@8.1.1)
     optionalDependencies:
-      undici: 7.28.0
+      undici: 7.30.5(patch_hash=e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf)
     transitivePeerDependencies:
       - supports-color
 
@@ -20589,9 +20665,10 @@ snapshots:
 
   '@mixmark-io/domino@2.2.0': {}
 
-  '@modelcontextprotocol/client@2.4.0':
+  '@modelcontextprotocol/client@2.5.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.4.0
+      '@modelcontextprotocol/core': 2.5.0
+      '@opentelemetry/api': 1.9.1
       cross-spawn: 7.0.6
       eventsource: 3.0.7
       eventsource-parser: 3.1.1
@@ -20599,18 +20676,18 @@ snapshots:
       pkce-challenge: 5.0.1
       zod: 4.6.6
 
-  '@modelcontextprotocol/core@2.4.0':
+  '@modelcontextprotocol/core@2.5.0':
     dependencies:
       zod: 4.6.6
 
-  '@modelcontextprotocol/ext-apps@2.0.4(@modelcontextprotocol/client@2.4.0)(@modelcontextprotocol/core@2.4.0)(@modelcontextprotocol/server@2.4.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)':
+  '@modelcontextprotocol/ext-apps@2.0.4(@modelcontextprotocol/client@2.5.0)(@modelcontextprotocol/core@2.5.0)(@modelcontextprotocol/server@2.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.6)':
     dependencies:
-      '@modelcontextprotocol/client': 2.4.0
-      '@modelcontextprotocol/core': 2.4.0
+      '@modelcontextprotocol/client': 2.5.0
+      '@modelcontextprotocol/core': 2.5.0
       '@standard-schema/spec': 1.1.0
       zod: 4.6.6
     optionalDependencies:
-      '@modelcontextprotocol/server': 2.4.0
+      '@modelcontextprotocol/server': 2.5.0
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
@@ -20686,9 +20763,10 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@modelcontextprotocol/server@2.4.0':
+  '@modelcontextprotocol/server@2.5.0':
     dependencies:
-      '@modelcontextprotocol/core': 2.4.0
+      '@modelcontextprotocol/core': 2.5.0
+      '@opentelemetry/api': 1.9.1
       zod: 4.6.6
 
   '@mozilla/readability@0.6.0': {}
@@ -21787,7 +21865,7 @@ snapshots:
       tslib: 2.8.1
       webcrypto-core: 1.9.2
 
-  '@pierre/diffs@1.6.1(patch_hash=102caba717d9b1897e0e29c02cdee4693f8b427ef9323281a8514b2ec5307b5b)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  '@pierre/diffs@1.6.1(patch_hash=b8ec963ce47d395d8855b443f3d8ca81083124469e97210453e34fd03f8eb18a)(@shikijs/themes@4.5.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
       '@pierre/highlights': 0.2.0
       '@pierre/theme': 2.0.0
@@ -26194,7 +26272,7 @@ snapshots:
       parse5: 7.3.0
       parse5-htmlparser2-tree-adapter: 7.1.0
       parse5-parser-stream: 7.1.2
-      undici: 7.28.0
+      undici: 7.30.5(patch_hash=e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf)
       whatwg-mimetype: 4.0.0
 
   chevrotain-allstar@0.3.1(chevrotain@11.1.2):
@@ -27742,7 +27820,7 @@ snapshots:
   fetch-socks@1.3.2:
     dependencies:
       socks: 2.8.7
-      undici: 6.27.0
+      undici: 7.30.5(patch_hash=e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf)
 
   fflate@0.8.3: {}
 
@@ -32840,7 +32918,7 @@ snapshots:
 
   undici@6.28.0: {}
 
-  undici@7.28.0: {}
+  undici@7.30.5(patch_hash=e4789c3b252884626eb3bce479051fb1869e4ab12f27a5ff84001dc99c855bdf): {}
 
   undici@8.12.4: {}
 

@@ -10,6 +10,7 @@ import {
   isPlainRecord,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -85,22 +86,25 @@ export function projectOpenCodeToolCall(tool: AcpToolCallState, output?: unknown
         ...(asString(args.content) !== undefined && { content: asString(args.content) }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
-    case 'edit':
+    case 'edit': {
+      const oldString = asString(args.oldString ?? args.old_string)
+      const newString = asString(args.newString ?? args.new_string)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
         ...(filePath && { filePath }),
-        ...(asString(args.oldString ?? args.old_string) !== undefined && {
-          oldString: asString(args.oldString ?? args.old_string)
-        }),
-        ...(asString(args.newString ?? args.new_string) !== undefined && {
-          newString: asString(args.newString ?? args.new_string)
-        }),
+        ...(oldString !== undefined && { oldString }),
+        ...(newString !== undefined && { newString }),
         ...(asBoolean(args.replaceAll ?? args.replace_all) !== undefined && {
           replaceAll: asBoolean(args.replaceAll ?? args.replace_all)
         }),
         ...(resolvedOutput !== undefined && { output: resolvedOutput })
       }
+    }
     case 'glob':
       return {
         kind: 'glob',

@@ -23,7 +23,7 @@ interface UsePaintingResultSyncInput {
  * The Artboard's reveal machine, having watched loading go false with no file,
  * then parks at `{ status: 'awaiting' }` forever — there is no `succeeded`
  * generationStatus for it to escape on. Copying the files in supplies the
- * `currentFile` the reveal is waiting for. Only `files` is synced — prompt,
+ * `currentFile` the reveal is waiting for. Only files and their request size are synced — prompt,
  * params, inputFiles and every other local edit are preserved — and only when
  * history carries strictly more outputs than the local copy, so a fresh draft
  * (absent from history) and an in-flight generation (history not yet caught up)
@@ -36,15 +36,15 @@ export function usePaintingResultSync({
 }: UsePaintingResultSyncInput) {
   const currentId = currentPainting.id
   const localFileCount = currentPainting.files.length
-  const historyFiles = historyItems.find((item) => item.id === currentId)?.files
+  const item = historyItems.find((item) => item.id === currentId)
 
   useEffect(() => {
-    if (!historyFiles || historyFiles.length <= localFileCount) return
+    if (!item || item.files.length <= localFileCount) return
     setCurrentPainting((prev) => {
       // Re-check against the freshest state: the visible generation's own
       // applyIfVisible may have merged these files between render and commit.
-      if (prev.id !== currentId || prev.files.length >= historyFiles.length) return prev
-      return { ...prev, files: historyFiles }
+      if (prev.id !== currentId || prev.files.length >= item.files.length) return prev
+      return { ...prev, files: item.files, requestedSize: item.requestedSize }
     })
-  }, [currentId, localFileCount, historyFiles, setCurrentPainting])
+  }, [currentId, localFileCount, item, setCurrentPainting])
 }

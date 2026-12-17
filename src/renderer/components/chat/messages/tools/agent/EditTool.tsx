@@ -27,7 +27,9 @@ function EditToolBody({ input, output }: { input?: EditToolInput; output?: EditT
       hunks={[
         {
           oldString: input?.old_string,
-          newString: input?.new_string
+          newString: input?.new_string,
+          ...(input?.old_start_line !== undefined && { oldStartLine: input.old_start_line }),
+          ...(input?.new_start_line !== undefined && { newStartLine: input.new_start_line })
         }
       ]}>
       {outputText}

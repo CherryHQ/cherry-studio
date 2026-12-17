@@ -112,13 +112,9 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'PluginManagerService') return manager
       if (name === 'McpRuntimeService') {
         return {
-          stopServer: vi.fn().mockResolvedValue(undefined),
-          removeServer: vi.fn().mockResolvedValue(undefined),
-          cleanupRemovedServer: vi.fn().mockResolvedValue(undefined)
+          reconcilePluginServers: vi.fn().mockResolvedValue(undefined),
+          removePluginServers: (_id: string, commit: () => Promise<unknown>) => commit()
         }
-      }
-      if (name === 'McpCatalogService') {
-        return { clearSharedToolsCache: vi.fn(), refreshTools: vi.fn().mockResolvedValue(undefined) }
       }
       if (name === 'IpcApiService') return { broadcast: vi.fn() }
       if (name === 'CacheService') {
@@ -699,10 +695,13 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       })
 
       await expect(
-        manager.installPackageDirect({ kind: 'local_dir', target: v2Dir }, { pluginIdOverride: 'relocate-tools' })
+        manager.installPackageDirect(
+          { kind: 'local_dir', target: v2Dir },
+          { pluginIdOverride: 'relocate-tools', allowUpgrade: true }
+        )
       ).rejects.toThrow(/simulated tx failure after disk swap/)
 
-      // backupDir must already be restored to pkgDir before relinkPluginSkillsMirrors runs,
+      // backupDir must already be restored to pkgDir before relinkPluginSkillMirrors runs,
       // leaving both Claude and external export mirrors pointing to valid restored v1 files.
       expect(fs.readFileSync(claudeMirror, 'utf8')).toContain('# v1')
       expect(fs.readFileSync(externalMirror, 'utf8')).toContain('# v1')
@@ -894,6 +893,54 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       const secondZip = await installSubscriptionSkill(manager, zipDetail)
       expect(secondZip.installed).toEqual([])
       expect(secondZip.alreadyInstalled).toHaveLength(2)
+
+      const claudePluginDetail: MarketplaceSkillDetail = {
+        ...ghDetail,
+        id: 'claude-plugin-entry',
+        name: { en: 'code-review', zh: null },
+        isCollection: true,
+        membersKnown: true,
+        members: [{ path: '', name: 'code-review' }],
+        subscription: {
+          sourceId: 'claude-mkt',
+          kind: 'github',
+          url: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        }
+      }
+      const installDirectSpy = vi.spyOn(manager, 'installPackageDirect').mockResolvedValueOnce({
+        id: 'code-review-plugin',
+        version: '1.0.0',
+        builtin: false,
+        installState: 'installed-enabled',
+        runtimeState: 'active',
+        generation: 1,
+        source: 'remote',
+        display: { displayName: 'code-review' },
+        skills: [{ id: 'review', name: 'review', relativeDir: 'skills/review' }],
+        mcpServers: [],
+        diagnostics: []
+      })
+      const projectedSkill = {
+        id: 'projected-review-1',
+        name: 'review',
+        source: 'plugin' as const,
+        sourcePluginId: 'code-review-plugin',
+        sourcePluginSkillPath: 'skills/review',
+        sourceUrl: claudePluginDetail.subscription!.url
+      } as Awaited<ReturnType<typeof skillService.list>>[number]
+      vi.spyOn(skillService, 'list').mockResolvedValueOnce([projectedSkill])
+
+      const claudeResult = await installSubscriptionSkill(manager, claudePluginDetail)
+      expect(installDirectSpy).toHaveBeenCalledWith(
+        {
+          kind: 'url',
+          target: 'https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-review'
+        },
+        { allowUpgrade: false, initialMcpEnabled: false }
+      )
+      expect(claudeResult.failed).toEqual([])
+      expect(claudeResult.installed).toEqual([projectedSkill])
+      expect(claudeResult.members).toEqual([{ path: 'skills/review', name: 'review' }])
     })
   })
 })

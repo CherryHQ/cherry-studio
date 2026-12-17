@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { FloatingSurface, HoverCard, HoverCardContent, HoverCardTrigger, ScrollArea } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 import { getModelDisplayTags, ModelTag, type ModelDisplayTag } from '@renderer/components/tags/Model'
+import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { ThinkingOption } from '@renderer/types/reasoning'
 import { reasoningEffortLabel, SERVICE_TIER_LABEL_KEYS } from '@renderer/utils/reasoning'
 import { deriveThinkingOptions } from '@shared/ai/reasoning'
@@ -15,6 +16,7 @@ import type { Provider } from '@shared/data/types/provider'
 
 import type { ModelSelectorModelItem } from './types'
 import { getProviderDisplayName } from './utils'
+import { resolveWebSearchCapabilityState, type WebSearchCapabilityState } from './webSearchCapability'
 
 type HoverCardPortalContainer = ComponentPropsWithoutRef<typeof HoverCardContent>['portalContainer']
 type HoverCardSide = NonNullable<ComponentPropsWithoutRef<typeof HoverCardContent>['side']>
@@ -145,6 +147,8 @@ export function ModelSelectorDetailCardContent({
   tags,
   model,
   description,
+  webSearchState,
+  onNavigateToWebSearchSettings,
   layout = 'popover',
   reasoningSelection
 }: {
@@ -154,6 +158,8 @@ export function ModelSelectorDetailCardContent({
   tags: readonly ModelDisplayTag[]
   model?: Model
   description?: ReactNode
+  webSearchState?: WebSearchCapabilityState
+  onNavigateToWebSearchSettings?: () => void
   layout?: 'popover' | 'panel'
   reasoningSelection?: ModelSelectorDetailReasoningSelection
 }) {
@@ -189,6 +195,14 @@ export function ModelSelectorDetailCardContent({
     model && (model.contextWindow != null || model.maxInputTokens != null || model.maxOutputTokens != null)
   const hasCapabilityDetails = Boolean(reasoningEfforts || imageModes || serviceTiers || fastModeDetail)
   const hasDescription = description != null && description !== '' && typeof description !== 'boolean'
+  const webSearchValue =
+    webSearchState === 'native'
+      ? t('models.detail.web_search_native')
+      : webSearchState === 'external'
+        ? t('models.detail.web_search_external')
+        : webSearchState === 'unsupported'
+          ? t('models.detail.web_search_unsupported')
+          : undefined
 
   const metadataBody = (
     <>
@@ -214,6 +228,28 @@ export function ModelSelectorDetailCardContent({
           {tags.map((tag) => (
             <ModelTag key={tag} tag={tag} size={10} showLabel showTooltip={false} />
           ))}
+        </div>
+      ) : null}
+
+      {webSearchValue ? (
+        <div className="mt-3 space-y-1 border-t border-border pt-3">
+          <dl className="space-y-1.5">
+            <DetailRow label={t('models.detail.web_search')} value={webSearchValue} />
+          </dl>
+          {webSearchState === 'external' ? (
+            <div className="space-y-1">
+              <p className="text-muted-foreground text-xs">{t('models.detail.web_search_external_hint')}</p>
+              <button
+                type="button"
+                className="text-primary text-xs hover:underline"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onNavigateToWebSearchSettings?.()
+                }}>
+                {t('models.detail.web_search_open_settings')}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -374,6 +410,7 @@ function getSidePanelPlacement(
   const rightSpace = viewport.width - anchorRect.right - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
   const leftSpace = anchorRect.left - DETAIL_CARD_SIDE_OFFSET - DETAIL_CARD_COLLISION_PADDING
 
+  const targetRect = targetElement?.getBoundingClientRect()
   let mode: SidePanelPlacement['mode'] = 'outside'
   let side: HorizontalHoverCardSide
   let width: number
@@ -400,19 +437,24 @@ function getSidePanelPlacement(
         DETAIL_CARD_COLLISION_PADDING,
         viewport.width - DETAIL_CARD_COLLISION_PADDING - width
       )
-      const targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      // Center over the list so adjacent rows keep their leading and trailing actions.
+      let targetViewportLeft = side === 'right' ? maxViewportLeft : DETAIL_CARD_COLLISION_PADDING
+      if (targetRect && targetRect.height > 0) {
+        const centeredLeft = targetRect.left + (targetRect.width - width) / 2
+        targetViewportLeft = Math.min(maxViewportLeft, Math.max(DETAIL_CARD_COLLISION_PADDING, centeredLeft))
+      }
       insetLeft = Math.round(targetViewportLeft - anchorRect.left)
     } else {
       width = maxSpace
     }
   }
 
-  const targetRect = targetElement?.getBoundingClientRect()
   if (mode === 'inset' && targetRect && targetRect.height > 0) {
     // Round away from the row so the inset card never intercepts clicks on its favorite star.
     const belowTop = Math.ceil(targetRect.bottom - anchorRect.top)
     const aboveBottom = Math.ceil(anchorRect.height - (targetRect.top - anchorRect.top))
-    const viewportMinTop = DETAIL_CARD_COLLISION_PADDING - anchorRect.top
+    const bodyTop = targetElement?.closest('[data-selector-shell-body]')?.getBoundingClientRect().top
+    const viewportMinTop = Math.max(DETAIL_CARD_COLLISION_PADDING, bodyTop ?? 0) - anchorRect.top
     const viewportMaxBottom = viewport.height - DETAIL_CARD_COLLISION_PADDING - anchorRect.top
     const spaceBelow = Math.max(0, Math.floor(viewportMaxBottom - belowTop))
     const spaceAbove = Math.max(0, Math.floor(anchorRect.height - aboveBottom - viewportMinTop))
@@ -622,6 +664,7 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer,
   description,
   tags,
+  onNavigateToWebSearchSettings,
   disabled = false,
   children
 }: {
@@ -630,12 +673,18 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
   portalContainer?: HoverCardPortalContainer | null
   description?: ReactNode
   tags?: readonly ModelDisplayTag[]
+  onNavigateToWebSearchSettings?: () => void
   disabled?: boolean
   children: ReactNode
 }) {
   const resolvedTags = useMemo(
     () => tags ?? getModelDisplayTags(item.model, undefined, provider),
     [item.model, provider, tags]
+  )
+  const webSearchState = useMemo(() => resolveWebSearchCapabilityState(item.model, provider), [item.model, provider])
+  const handleNavigateToWebSearchSettings = useMemo(
+    () => onNavigateToWebSearchSettings ?? (() => openSettingsTab('/settings/websearch')),
+    [onNavigateToWebSearchSettings]
   )
   return (
     <ModelSelectorHoverCard
@@ -649,6 +698,8 @@ export const ModelSelectorDetailCard = memo(function ModelSelectorDetailCard({
           tags={resolvedTags}
           model={item.model}
           description={description}
+          webSearchState={webSearchState}
+          onNavigateToWebSearchSettings={handleNavigateToWebSearchSettings}
         />
       }>
       {children}

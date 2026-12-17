@@ -94,7 +94,7 @@ export function DiagnosticHistoryDialog({ open, onOpenChange }: DiagnosticHistor
       <DialogContent
         size="lg"
         aria-describedby={undefined}
-        className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0">
+        className="grid max-h-[calc(100vh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 [--dialog-close-top:0.8125rem]">
         <DialogHeader className="flex-row items-center gap-2 border-b border-border-subtle px-5 py-4 pr-12">
           <DialogTitle>{t('settings.about.feedback.history.title')}</DialogTitle>
         </DialogHeader>
