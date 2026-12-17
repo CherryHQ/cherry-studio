@@ -38,7 +38,7 @@ import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
-import { readAssignmentTx } from './assistantAssignments'
+import { advanceProjectAssignmentsTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
 import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
@@ -140,10 +140,11 @@ class PersonalAssistantService {
   }
 
   updateProject(workspaceId: string, input: UpdateProject): ProjectScope {
-    const { scope, update } = application.get('DbService').withWriteTx((tx) => {
+    const { scope, update, resumed } = application.get('DbService').withWriteTx((tx) => {
       const current = readProjectTx(tx, workspaceId)
       if (input.expectedRevision !== current.revision)
         throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
+      advanceProjectAssignmentsTx(tx, current, input)
       const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
       tx.update(projects)
         .set({
@@ -153,12 +154,22 @@ class PersonalAssistantService {
         })
         .where(eq(projects.workspaceId, workspaceId))
         .run()
-      return { scope: readProjectTx(tx, workspaceId).scope, update }
+      return {
+        scope: readProjectTx(tx, workspaceId).scope,
+        update,
+        resumed: current.state !== 'active' && input.state === 'active'
+      }
     })
     const effects: DataApiDataChangeEffect[] = [
       { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }
     ]
     if (update?.renamed) effects.push(...update.effects)
+    if (resumed) application.getExisting('AgentSessionDeliveryService')?.kick()
+    effects.push(
+      { endpoint: '/pa/conversation' },
+      { endpoint: '/pa/works', kind: 'projection' },
+      { endpoint: '/pa/works/:id' }
+    )
     notifyDataApiDataChange(effects)
     return scope
   }
@@ -364,7 +375,7 @@ class PersonalAssistantService {
     const work = works.byDeliveryTx(tx, id)
     const binding = work && this.getCoordinatorBindingTx(tx, work.ownerSessionId)
     if (!work || !binding || readAssignmentTx(tx, id)) throw DataApiErrorFactory.notFound('Work')
-    assertProjectWorkAllowedTx(tx, work.workspaceId)
+    assertProjectClaimTx(tx, work)
     if (binding.workspaceId) {
       const parent = work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)
       if (!parent || parent.outcome || work.workspaceId !== binding.workspaceId)
@@ -378,6 +389,17 @@ class PersonalAssistantService {
       hasOtherDeliveryAuthority(request.envelope)
     )
       throw DataApiErrorFactory.notFound('Delivery')
+  }
+
+  assertCoordinatorClaimTx(tx: DbOrTx, sessionId: string, inputId: string) {
+    const receipt = this.readCoordinatorReceipt(sessionId, inputId, tx)
+    if (receipt?.status !== 'accepted') throw DataApiErrorFactory.notFound('Delivery', inputId)
+    const work = works.byDeliveryTx(tx, receipt.requestId)
+    if (!work) return
+    if (receipt.kind === 'final') assertProjectWorkAllowedTx(tx, work.workspaceId)
+    else assertProjectClaimTx(tx, work)
+    if (work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)?.outcome)
+      throw DataApiErrorFactory.notFound('Project assignment')
   }
 
   readCoordinatorReceipt(sessionId: string, inputId: string, db: DbOrTx = application.get('DbService').getDb()) {

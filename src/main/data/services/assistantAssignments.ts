@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNotNull, or } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, isNull, notExists, or } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
@@ -6,12 +6,14 @@ import {
   assistantAssignmentTable as assignments,
   assistantWorkTable as works,
   type AssistantWorkRow,
+  type AssistantProjectRow,
   type InsertAssistantWorkRow
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { UpdateProject } from '@shared/data/api/schemas/personalAssistant'
 
-import { readProjectTx } from './assistantProjects'
+import { assertProjectWorkAllowedTx, readProjectTx } from './assistantProjects'
 
 export const MAX_WORK_ITEMS = 64
 
@@ -33,11 +35,18 @@ export function verifyAssignmentHolderTx(tx: DbOrTx, work: AssistantWorkRow) {
   return project
 }
 
-function itemsTx(tx: DbOrTx, owner: string, sourceId: string) {
+function itemsTx(tx: DbOrTx, { ownerSessionId, sourceId, parentDeliveryId, revision }: InsertAssistantWorkRow) {
   return tx
     .select()
     .from(works)
-    .where(and(eq(works.ownerSessionId, owner), eq(works.sourceId, sourceId)))
+    .where(
+      and(
+        eq(works.ownerSessionId, ownerSessionId),
+        parentDeliveryId && revision === 1
+          ? and(eq(works.parentDeliveryId, parentDeliveryId), eq(works.revision, 1))
+          : eq(works.sourceId, sourceId)
+      )
+    )
     .all()
 }
 
@@ -47,7 +56,8 @@ function conflict(): never {
 
 /** Accepted rows are the budget. A replay or a rolled back delivery never spends a second slot. */
 export function admitItemTx(tx: DbOrTx, input: InsertAssistantWorkRow) {
-  const siblings = itemsTx(tx, input.ownerSessionId, input.sourceId)
+  const siblings = itemsTx(tx, input)
+  if (siblings.some((row) => row.item === input.item)) conflict()
   const manifest = siblings.find((row) => row.jointItems)?.jointItems
   const items = input.jointItems
   if (
@@ -109,19 +119,9 @@ export function readJointWorkTx(tx: DbOrTx, deliveryId: string) {
           .where(and(eq(works.workRef, match.workRef), eq(works.revision, 1)))
           .get()
   if (!original) return
-  const manifest = tx
-    .select({ items: works.jointItems })
-    .from(works)
-    .where(
-      and(
-        eq(works.ownerSessionId, original.ownerSessionId),
-        eq(works.sourceId, original.sourceId),
-        isNotNull(works.jointItems)
-      )
-    )
-    .get()?.items
+  const accepted = itemsTx(tx, original)
+  const manifest = accepted.find((row) => row.jointItems)?.jointItems
   if (!manifest) return
-  const accepted = itemsTx(tx, original.ownerSessionId, original.sourceId)
   const missing: string[] = []
   const members = manifest.map((title, i) => {
     const member = accepted.find((row) => row.item === i + 1)
@@ -156,4 +156,90 @@ export function readJointWorkTx(tx: DbOrTx, deliveryId: string) {
     return { title, item: i + 1, workRef: current.ref, revision: current.revision, deliveryId: current.id, outcome }
   })
   return { sourceId: original.sourceId, missing, members, ready: members.every((row) => !!row.outcome) }
+}
+
+/** Only the current holder can wait, acquire a new slot or protect a branch. */
+export function openAssignmentsTx(tx: DbOrTx, filters: { project?: string; sessionId?: string } = {}) {
+  const newer = alias(works, 'later_assignment')
+  return tx
+    .select({ work: works, assignment: assignments })
+    .from(assignments)
+    .innerJoin(works, eq(works.deliveryId, assignments.deliveryId))
+    .where(
+      and(
+        isNull(assignments.outcome),
+        filters.project ? eq(works.workspaceId, filters.project) : undefined,
+        filters.sessionId ? eq(works.sessionId, filters.sessionId) : undefined,
+        notExists(
+          tx
+            .select({ id: newer.deliveryId })
+            .from(newer)
+            .where(and(eq(newer.workRef, works.workRef), gt(newer.revision, works.revision)))
+        )
+      )
+    )
+    .all()
+}
+
+/** Pausing preserves queued inputs. An active plan cannot inherit edited instructions. */
+export function advanceProjectAssignmentsTx(tx: DbOrTx, current: AssistantProjectRow, patch: UpdateProject) {
+  const open = openAssignmentsTx(tx, { project: current.workspaceId })
+  if (!open.length) return
+  if (patch.state === 'archived')
+    throw DataApiErrorFactory.resourceLocked('Project', current.workspaceId, 'open project assignments')
+  const changed = patch.instructions !== undefined && patch.instructions !== current.instructions
+  for (const { work, assignment } of open) {
+    if (assignment.projectRevision !== current.revision || assignment.needsReview) continue
+    const active = tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.sessionId, work.sessionId),
+          eq(messages.deliveryStatus, 'delivering'),
+          or(
+            eq(messages.id, work.deliveryId),
+            assignment.reviewDeliveryId ? eq(messages.id, assignment.reviewDeliveryId) : undefined,
+            inArray(
+              messages.deliveryInReplyTo,
+              tx.select({ id: works.deliveryId }).from(works).where(eq(works.parentDeliveryId, work.deliveryId))
+            )
+          )
+        )
+      )
+      .get()
+    const obsolete = changed || (active && patch.state === 'paused')
+    tx.update(assignments)
+      .set(obsolete ? { needsReview: true } : { projectRevision: current.revision + 1 })
+      .where(eq(assignments.deliveryId, work.deliveryId))
+      .run()
+  }
+}
+
+export function assertProjectClaimTx(tx: DbOrTx, work: AssistantWorkRow) {
+  assertProjectWorkAllowedTx(tx, work.workspaceId)
+  const start = readAssignmentTx(tx, work.parentDeliveryId ?? work.deliveryId)
+  if (!start) return
+  const project = readProjectTx(tx, work.workspaceId)
+  if (start.needsReview || start.deadlineAt <= Date.now() || start.projectRevision !== project.revision)
+    throw DataApiErrorFactory.resourceLocked('Project', work.workspaceId, 'assignment needs review')
+}
+
+export function currentChildWorkTx(tx: DbOrTx, parentId: string) {
+  const newer = alias(works, 'later_child')
+  return tx
+    .select()
+    .from(works)
+    .where(
+      and(
+        eq(works.parentDeliveryId, parentId),
+        notExists(
+          tx
+            .select({ id: newer.deliveryId })
+            .from(newer)
+            .where(and(eq(newer.workRef, works.workRef), gt(newer.revision, works.revision)))
+        )
+      )
+    )
+    .all()
 }

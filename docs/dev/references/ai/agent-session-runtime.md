@@ -6,6 +6,8 @@ sources:
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
   - src/main/ai/agentSession/coordinatorAssignments.ts
+  - src/main/ai/agentSession/coordinatorAssignmentRecovery.ts
+  - src/main/data/services/assistantAssignmentAnchors.ts
   - src/main/ai/agentSession/coordinatorReply.ts
   - src/main/data/services/assistantAssignments.ts
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
@@ -594,6 +596,23 @@ restart. The final publication waits for every current revision to reach a
 terminal outcome. A failure counts as an outcome. A new revision replaces
 only its own item. The original request and the ordered result identities
 deduplicate publication across separate receipt turns.
+
+A project's initial worker items retain their positions across later
+receipt and review turns. Main checks the new turn's identity while
+matching an earlier item's arguments and receipt. A changed item requires
+a new revision. Project pause keeps accepted work queued. A changed
+instruction or an older active decision that crossed the pause boundary
+requires review. Other eligible inputs on the branch can still run.
+
+After native recovery and on the existing delivery sweep, Main reconciles
+open project assignments. A pending worker or unread receipt explains
+the wait. When a successful start has neither, the owner may receive
+one review notice on the original branch. An unanswered review, lost
+evidence or the 24-hour review deadline marks the card for review.
+Progress cannot extend this deadline. Recovery never resubmits a consumed
+start. A pending assignment protects its source, target and branch anchors
+during archive, reassignment, deletion and editing. The lifecycle owner
+checks before teardown and the database checks again before mutation.
 
 ### Selected work materials
 

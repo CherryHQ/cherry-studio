@@ -207,6 +207,7 @@ export async function coordinateProject(
       record.scope.binding !== 'bound'
     )
       conflict()
+    if (application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(mainSessionId)) conflict()
     if (input.attachments?.length) assertMaterialReader(mainSessionId, agentId)
     const request = messages.acceptCoordinatorNoticeTx(tx, {
       senderAgentId: origin.agentId,

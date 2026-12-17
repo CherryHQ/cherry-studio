@@ -21,6 +21,7 @@ import {
   finalizeInterruptedParts,
   type StreamListener
 } from '../streamManager'
+import { reconcileAssignments } from './coordinatorAssignmentRecovery'
 import { onCoordinatorEvent, publishCoordinatorEvent } from './coordinatorEvents'
 import { coordinatorService } from './CoordinatorService'
 import { durableDeliveryTarget, recoverSessionDeliveries } from './recoverSessionDeliveries'
@@ -86,6 +87,7 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly suppressedSessionIds = new Set<string>()
   private isShuttingDown = false
   private coordinatorId?: string
+  private recoveryReady = false
 
   protected override onInit(): void {
     this.isShuttingDown = false
@@ -124,8 +126,19 @@ export class AgentSessionDeliveryService extends BaseService {
     } catch (error) {
       logger.warn('Coordinator binding unavailable during recovery', { error })
     }
-    this.registerInterval(() => this.kick(), DELIVERY_RETRY_SWEEP_MS)
-    this.kick()
+    this.recoveryReady = true
+    await this.sweepAssignments()
+    this.registerInterval(() => this.track('reconcile-assignments', this.sweepAssignments()), DELIVERY_RETRY_SWEEP_MS)
+  }
+
+  private async sweepAssignments(sessionId?: string) {
+    if (this.isShuttingDown || this.isWriteQuiesced || !this.recoveryReady) return
+    try {
+      await reconcileAssignments(sessionId)
+    } catch (error) {
+      logger.error('Could not reconcile open project assignments', { error })
+    }
+    if (!sessionId) this.kick()
   }
 
   protected override async onStop(): Promise<void> {
@@ -349,6 +362,10 @@ export class AgentSessionDeliveryService extends BaseService {
           outcome = 'blocked'
           return
         }
+        if (current.delivery?.coordinated && isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED) {
+          outcome = 'blocked'
+          return
+        }
         this.failBeforeStart(current, error)
         outcome = 'settled'
         return
@@ -374,6 +391,10 @@ export class AgentSessionDeliveryService extends BaseService {
         await runtime.prepareBranch(current.sessionId, current.id)
       } catch (error) {
         if (runtime.isSessionBusy(message.sessionId)) {
+          outcome = 'blocked'
+          return
+        }
+        if (current.delivery?.coordinated && isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED) {
           outcome = 'blocked'
           return
         }
@@ -417,6 +438,10 @@ export class AgentSessionDeliveryService extends BaseService {
         if (error instanceof DeliveryClaimLostError) return
         if (isDataApiError(error) && error.code === ErrorCode.CONCURRENT_MODIFICATION) {
           outcome = 'revalidate'
+          return
+        }
+        if (current.delivery?.coordinated && isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED) {
+          outcome = 'blocked'
           return
         }
         this.failBeforeStart(current, error)
@@ -536,6 +561,8 @@ export class AgentSessionDeliveryService extends BaseService {
       outcome: event.status === 'success' ? 'success' : event.status === 'paused' ? 'interrupted' : 'failed'
     })
     if (result) publishCoordinatorEvent({ kind: 'receipt', sessionId: result.sessionId, ref: result.id })
+    if (request.delivery?.coordinated && request.delivery.replyPolicy === 'none')
+      await this.sweepAssignments(event.sessionId)
   }
 
   private async reconcileCompletedDelivery(sessionId: string): Promise<boolean> {

@@ -11,7 +11,12 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
-import { MAX_WORK_ITEMS, readAssignmentTx, readJointWorkTx } from '@data/services/assistantAssignments'
+import {
+  currentChildWorkTx,
+  MAX_WORK_ITEMS,
+  readAssignmentTx,
+  readJointWorkTx
+} from '@data/services/assistantAssignments'
 import { projectWorkTitleTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
@@ -152,7 +157,8 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     ...(input.group || input.transfer ? [input.group?.items, input.transfer] : [])
   ])
   function existing(tx: DbOrTx) {
-    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
+    const parentId = input.workRef ? undefined : projectHandoffTx(tx, origin)?.deliveryId
+    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item, parentId)
     if (!row) return undefined
     if (row.fingerprint !== fingerprint) conflict()
     works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
@@ -332,6 +338,7 @@ export async function dispatchWork(
       : undefined
     const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
     const sessionId = existingId ?? uuidv4()
+    if (existingId && application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(existingId)) conflict()
     const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
     if (!existingId) {
       const agentId =
@@ -428,6 +435,7 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   const work = works.byDeliveryTx(db, deliveryId)
   if (!work || work.ownerSessionId !== origin.sessionId) throw DataApiErrorFactory.notFound('Work')
   const { sessionId } = work
+  let stopChildren = false
   await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
     assertAvailable(origin)
     assertSelectedWork(db, origin, work.workRef, work.revision)
@@ -436,6 +444,10 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
     const delivery = request.delivery
     if (readAssignmentTx(db, deliveryId)) {
       closeCancelledAssignment(origin, work)
+      if (readAssignmentTx(db, deliveryId)?.outcome !== 'cancelled') return
+      stopChildren = true
+      if (delivery?.status === 'delivering' && delivery.turnRef)
+        await application.get('AgentSessionRuntimeService').interruptDelivery(sessionId, delivery.turnRef)
       if (delivery?.status === 'accepted')
         messages.failSessionDelivery(request, {
           code: 'CANCELLED',
@@ -455,6 +467,22 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
     )
       throw DataApiErrorFactory.resourceLocked('Work', work.workRef, 'unconfirmed turn ownership')
   })
+  if (!stopChildren) return
+  // A parent lock is never held while waiting for a child topic.
+  for (const child of currentChildWorkTx(db, deliveryId)) {
+    await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(child.sessionId), async () => {
+      if (
+        readAssignmentTx(db, deliveryId)?.outcome !== 'cancelled' ||
+        works.currentTx(db, child.workRef)?.deliveryId !== child.deliveryId
+      )
+        return
+      const request = messages.getSessionMessage(child.sessionId, child.deliveryId)
+      if (request.delivery?.status === 'accepted')
+        messages.failSessionDelivery(request, { code: 'CANCELLED', message: 'Project assignment cancelled' })
+      if (request.delivery?.status === 'delivering' && request.delivery.turnRef)
+        await application.get('AgentSessionRuntimeService').interruptDelivery(child.sessionId, request.delivery.turnRef)
+    })
+  }
 }
 
 function resolve<T>(entries: Map<string, T>, ref?: string) {

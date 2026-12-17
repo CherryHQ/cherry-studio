@@ -9,7 +9,7 @@ import type { StreamListener } from '@main/ai/streamManager'
 import { assertPersonalAssistantUploadTx, consumePersonalAssistantUploads } from '@main/services/file'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
 import type { FileEntryId } from '@shared/data/types/file'
@@ -169,7 +169,19 @@ class CoordinatorService {
     if (!accepted.length) return undefined
     const db = application.get('DbService').getDb()
     const head = getAgentSessionHead(db, sessionId)
-    return accepted.find((message) => messages.branchTip(sessionId, message.id, db) === head)
+    return accepted.find((message) => {
+      if (messages.branchTip(sessionId, message.id, db) !== head) return false
+      if (message.delivery?.coordinated) {
+        try {
+          pa.assertCoordinatorClaimTx(db, sessionId, message.id)
+        } catch (error) {
+          // A held item stays queued. The normal dispatch path settles invalid deliveries.
+          if (isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED) return false
+          if (!isDataApiError(error)) throw error
+        }
+      }
+      return true
+    })
   }
 
   /** The delivery owner calls this inside its existing lock, including after any awaited validation. */

@@ -24,6 +24,7 @@ import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
 import { appStateTable } from '@data/db/schemas/appState'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { assistantAssignmentTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
@@ -1982,6 +1983,96 @@ describe('AgentSessionMessageService', () => {
           .where(eq(agentSessionMessageTable.id, final.id))
           .get()?.data.deliveryReplyAnchor
       ).toBe(turn.id)
+    })
+
+    it('retains the source, ancestor and materials while the consumed start still owes a result', async () => {
+      const global = pa.ensureGlobal()
+      const project = await setupProject('Protected')
+      const sessionId = global.mainSessionId
+      const rootId = messages.captureHead(sessionId)
+      const ancestor = addAssistant(sessionId, rootId)
+      const source = messages.saveMessage({
+        sessionId,
+        parentId: ancestor.id,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Original material' }] } }
+      })
+      const anchor = addAssistant(sessionId, source.id)
+      messages.linkReply(sessionId, [source.id], anchor.id)
+      const unrelated = addAssistant(sessionId, rootId)
+      const edit = messages.readEditSnapshotTx(dbh.db, sessionId, source.id)
+      const start = commit({
+        senderAgentId: global.agentId,
+        senderSessionId: sessionId,
+        senderMessageId: anchor.id,
+        receiverSessionId: project.mainSessionId,
+        content: 'Retain the selected evidence'
+      })
+      dbh.db
+        .insert(assistantWorkTable)
+        .values({
+          deliveryId: start.id,
+          workRef: 'retained-project-work',
+          revision: 1,
+          ownerSessionId: sessionId,
+          sourceId: source.id,
+          item: 1,
+          fingerprint: 'work',
+          title: 'Retain evidence',
+          sessionId: project.mainSessionId,
+          agentId: project.agentId,
+          workspaceId: agentSessionService.getById(project.mainSessionId).workspaceId
+        })
+        .run()
+      dbh.db
+        .insert(assistantAssignmentTable)
+        .values({
+          deliveryId: start.id,
+          acceptance: 'Retain evidence',
+          replyAnchor: anchor.id,
+          projectRevision: 1,
+          deadlineAt: Date.now() + 1000
+        })
+        .run()
+      messages.transitionSessionDelivery(project.mainSessionId, start.id, 'consumed', {
+        expected: ['accepted'],
+        outcome: 'success'
+      })
+      expect(messages.listRecoverableSessionDeliveries()).toEqual([])
+      notifyDataApiDataChangeMock.mockClear()
+      const locked = expect.objectContaining({ code: 'RESOURCE_LOCKED' })
+      expect(() => messages.deleteSessionMessage(sessionId, ancestor.id)).toThrow(locked)
+      expect(() => messages.deleteSessionMessage(sessionId, anchor.id)).toThrow(locked)
+      expect(() => messages.deleteSessionMessage(project.mainSessionId, start.id)).toThrow(locked)
+      expect(() => dbh.db.transaction((tx) => messages.replaceEditBranchTx(tx, sessionId, edit.plan))).toThrow(
+        expect.objectContaining({ reason: 'busy' })
+      )
+      expect(() =>
+        messages.updateSessionMessage(sessionId, source.id, { data: { parts: [{ type: 'text', text: 'Replaced' }] } })
+      ).toThrow(locked)
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalled()
+      expect(messages.getSessionMessage(sessionId, source.id).data.parts).toEqual([
+        { type: 'text', text: 'Original material' }
+      ])
+      expect(messages.sharesBranch(sessionId, ancestor.id, anchor.id)).toBe(true)
+
+      messages.deleteSessionMessage(sessionId, unrelated.id)
+      const projectTurn = addAssistant(project.mainSessionId, start.id)
+      const final = commit({
+        senderAgentId: project.agentId,
+        senderSessionId: project.mainSessionId,
+        senderMessageId: projectTurn.id,
+        receiverSessionId: sessionId,
+        parentId: anchor.id,
+        inReplyTo: start.id,
+        projectEvent: { kind: 'final', startId: start.id, sourceId: start.id, fingerprint: 'result' },
+        content: 'Done'
+      })
+      dbh.db
+        .update(assistantAssignmentTable)
+        .set({ outcome: 'success', finalDeliveryId: final.id })
+        .where(eq(assistantAssignmentTable.deliveryId, start.id))
+        .run()
+      expect(() => messages.deleteSessionMessage(sessionId, ancestor.id)).not.toThrow()
     })
 
     it('rejects forged bindings and reply anchors while keeping the general delivery route closed', async () => {

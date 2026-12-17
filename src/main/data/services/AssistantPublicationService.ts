@@ -131,6 +131,8 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
     if (projectId) card.workspaceId = projectId
+    const missing = readJointWorkTx(tx, work.deliveryId)?.missing
+    if (missing?.length) card.missingItems = missing
     card.owner = request.envelope.receiverSnapshot?.agentName ?? ''
     const assignment = readAssignmentTx(tx, work.deliveryId)
     if (assignment) {
@@ -395,7 +397,7 @@ class AssistantPublicationService {
               const card = currentCardTx(tx, work)
               return card.blocker === 'unavailable'
                 ? []
-                : [{ ...card, workspaceId, title: projectWorkTitleTx(tx, work) }]
+                : [{ ...card, missingItems: undefined, workspaceId, title: projectWorkTitleTx(tx, work) }]
             })
           : []
       )
@@ -420,7 +422,7 @@ class AssistantPublicationService {
       unavailable()
     const card = currentCardTx(tx, work)
     if (card.blocker === 'unavailable') unavailable()
-    return { ...card, workspaceId, title: projectWorkTitleTx(tx, work) }
+    return { ...card, missingItems: undefined, workspaceId, title: projectWorkTitleTx(tx, work) }
   }
 
   links() {

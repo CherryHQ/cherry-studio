@@ -125,11 +125,17 @@ class AssistantWorkService {
     return { ...target, grantId: link?.grantId ?? null, anchorId: link?.anchorId }
   }
 
-  findIntentTx(tx: DbOrTx, owner: string, sourceId: string, item: number) {
+  findIntentTx(tx: DbOrTx, owner: string, sourceId: string, item: number, parentId?: string) {
     return tx
       .select()
       .from(works)
-      .where(and(eq(works.ownerSessionId, owner), eq(works.sourceId, sourceId), eq(works.item, item)))
+      .where(
+        and(
+          eq(works.ownerSessionId, owner),
+          parentId ? and(eq(works.parentDeliveryId, parentId), eq(works.revision, 1)) : eq(works.sourceId, sourceId),
+          eq(works.item, item)
+        )
+      )
       .get()
   }
 

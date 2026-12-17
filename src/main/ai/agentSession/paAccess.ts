@@ -60,8 +60,7 @@ export function assertOrdinarySessionTopic(topicId: string): void {
 
 /** Recheck the committed completion inside the same transaction that claims it. */
 export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?: DbOrTx): void {
-  if (personalAssistantService.readCoordinatorReceipt(sessionId, inputId, tx)?.status !== 'accepted')
-    throw DataApiErrorFactory.notFound('Delivery', inputId)
+  personalAssistantService.assertCoordinatorClaimTx(tx ?? application.get('DbService').getDb(), sessionId, inputId)
 }
 
 export function coordinatorRef(type: string, sessionId: string, source: string, ...parts: unknown[]) {
@@ -100,7 +99,13 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
   }
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled', partial: 'partial' } as const
   const ref = receipt.workRef
-    ? coordinatorRef('w', sessionId, inputId, receipt.workRef, receipt.revision)
+    ? coordinatorRef(
+        receipt.kind === 'start' || receipt.kind === 'review' ? 'd' : 'w',
+        sessionId,
+        inputId,
+        receipt.workRef,
+        receipt.revision
+      )
     : receipt.requestId
   if (!receipt.outcome)
     return [
