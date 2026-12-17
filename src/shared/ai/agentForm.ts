@@ -143,11 +143,8 @@ export function applyAgentFormPatch(current: AgentFormState, patch: Partial<Agen
     next.permissionMode = normalizePermissionMode(patch.permissionMode)
   }
 
-  // Tier models are explicit pins: empty follows the primary, non-empty stays
-  // even when it equals the old primary. ID comparison cannot tell an
-  // auto-copied default from an explicit same-model pin once autosave advances
-  // the baseline, so never auto-clear here. Credential-route incompatibility
-  // is enforced by callers with provider context (edit dialog, config tool).
+  // Tier models are explicit pins: empty follows the primary, non-empty stays even when it equals the old primary.
+  // Historical auto-copies are normalized by migration 0063; route incompatibility is enforced in AgentService.
 
   return next
 }
