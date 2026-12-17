@@ -136,6 +136,13 @@ export const assistantLinkTable = sqliteTable('assistant_link', {
 export type AssistantWorkRow = typeof assistantWorkTable.$inferSelect
 export type InsertAssistantWorkRow = typeof assistantWorkTable.$inferInsert
 
+export interface AssistantWorkspaceFile {
+  id: string
+  filename: string
+  canonicalRoot: string
+  relativePath: string
+}
+
 /** Local conversation entries and the single corrective attempt, separate from native model history. */
 export const assistantPublicationTable = sqliteTable(
   'assistant_publication',
@@ -149,7 +156,11 @@ export const assistantPublicationTable = sqliteTable(
       .references(() => agentSessionMessageTable.id, { onDelete: 'cascade' }),
     kind: text({ enum: ['input', 'answer', 'progress', 'notice', 'correction'] }).notNull(),
     intent: text().notNull(),
-    project: text({ mode: 'json' }).$type<{ workspaceId: string; revision: number }>(),
+    project: text({ mode: 'json' }).$type<{
+      workspaceId: string
+      revision: number
+      workspaceFiles?: readonly AssistantWorkspaceFile[]
+    }>(),
     workRef: text(),
     revision: integer(),
     text: text().notNull().default(''),

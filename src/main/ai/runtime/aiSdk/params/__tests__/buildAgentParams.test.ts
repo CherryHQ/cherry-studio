@@ -9,6 +9,8 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { trace } from '@opentelemetry/api'
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -21,6 +23,12 @@ import {
 } from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { materializeNativeFilePart } from '@main/ai/messages/fileProcessor'
+import {
+  beginProviderExchangeAttempt,
+  clearHttpTracePayloads,
+  finishProviderExchangeAttempt,
+  readFailedHttpTrace
+} from '@main/ai/observability/httpTracePayloads'
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { FS_READ_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -104,6 +112,72 @@ beforeEach(() => {
   getMcpInstructions.mockReturnValue(undefined)
   oauthAuthenticatedFetchMock.mockReset()
 })
+
+it.each([false, true])(
+  'schedule privacy keeps failed provider bodies out of diagnostics in developer mode %s',
+  async (developerMode) => {
+    preferenceGetMock.mockImplementation((key) => (key === 'app.developer_mode.enabled' ? developerMode : null))
+    const sent: string[] = []
+    const fetch: typeof globalThis.fetch = async (_url, init) => {
+      sent.push(String(init?.body))
+      return Response.json({ error: { message: 'Fixture upstream failure' } }, { status: 503 })
+    }
+    resolveProviderAiSdkConfigMock.mockImplementation(async () => ({
+      config: { providerId: 'openai', providerSettings: { baseURL: 'https://fixture.test/v1', fetch } },
+      credentialReceipt: { attribution: 'unknown' }
+    }))
+    const exporter = new InMemorySpanExporter()
+    const tracer = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] })
+    trace.setGlobalTracerProvider(tracer)
+    try {
+      const provider = makeProvider({ id: 'openai', defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS })
+      const model = makeModel({ id: 'openai::fixture', apiModelId: 'fixture' })
+      for (const [privateDiagnostics, prompt] of [
+        [true, 'Synthetic scheduled source text'],
+        [undefined, 'Synthetic ordinary comparison text']
+      ] as const) {
+        const attempt = beginProviderExchangeAttempt(CONVERSATION.topicId, prompt, prompt)
+        const { sdkConfig } = await buildAgentParams({
+          privateDiagnostics,
+          providerExchangeAttempt: attempt,
+          request: { conversation: CONVERSATION, messageId: prompt, contextOwner: 'caller' },
+          provider,
+          model,
+          signal: undefined
+        })
+        const sdk = createOpenAI({
+          apiKey: 'fixture-key',
+          baseURL: 'https://fixture.test/v1',
+          fetch: sdkConfig.providerSettings.fetch
+        })
+        await expect(generateText({ model: sdk.chat('fixture'), prompt, maxRetries: 0 })).rejects.toMatchObject({
+          statusCode: 503
+        })
+        expect(sent.at(-1)).toContain(prompt)
+        finishProviderExchangeAttempt(attempt, true)
+        const failed = readFailedHttpTrace(attempt.topicId, attempt.messageId, attempt.reference)
+        const spans = exporter.getFinishedSpans().filter((span) => span.name === 'http.request')
+        if (privateDiagnostics) {
+          expect(Boolean(failed)).toBe(false)
+          expect(spans).toHaveLength(0)
+        } else {
+          expect(failed?.spans[0]).toMatchObject({
+            statusCode: 503,
+            request: { body: expect.stringContaining(prompt) }
+          })
+          expect(spans).toHaveLength(1)
+          if (developerMode) expect(spans[0].attributes.inputs).toEqual(expect.stringContaining(prompt))
+          else expect(spans[0].attributes.inputs).toBeUndefined()
+        }
+      }
+      expect(sent).toHaveLength(2)
+    } finally {
+      trace.disable()
+      await tracer.shutdown()
+      clearHttpTracePayloads()
+    }
+  }
+)
 
 it('keeps custom wire parameters with the selected provider model on an A → B → A switch', async () => {
   const bodies: Record<string, unknown>[] = []

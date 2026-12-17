@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Tệp đính kèm",
   "personal_assistant.conversation": "Cuộc trò chuyện",
   "personal_assistant.file_unavailable": "Tệp này không còn khả dụng.",
+  "personal_assistant.input.link_workspace_file": "Liên kết tệp trong không gian làm việc",
   "personal_assistant.input.placeholder": "Đặt câu hỏi hoặc giao việc cho tôi",
   "personal_assistant.link.error": "Không thể cập nhật cuộc trò chuyện này.",
   "personal_assistant.link.help": "Liên kết một cuộc trò chuyện có sẵn để Trợ lý cá nhân có thể tiếp tục làm việc ở đó. Bạn vẫn có thể sử dụng cuộc trò chuyện này trong mục “Công việc”.",

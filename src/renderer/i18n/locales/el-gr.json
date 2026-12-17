@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Συνημμένα",
   "personal_assistant.conversation": "Συνομιλία",
   "personal_assistant.file_unavailable": "Αυτό το αρχείο δεν είναι πλέον διαθέσιμο.",
+  "personal_assistant.input.link_workspace_file": "Σύνδεση αρχείου χώρου εργασίας",
   "personal_assistant.input.placeholder": "Κάνε μια ερώτηση ή ανάθεσέ μου μια εργασία",
   "personal_assistant.link.error": "Δεν ήταν δυνατή η ενημέρωση αυτής της συνομιλίας.",
   "personal_assistant.link.help": "Σύνδεσε μια υπάρχουσα συνομιλία ώστε ο Προσωπικός βοηθός να συνεχίσει να εργάζεται εκεί. Μπορείς να τη χρησιμοποιείς ακόμη στην ενότητα «Εργασία».",

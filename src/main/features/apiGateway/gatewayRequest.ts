@@ -24,6 +24,7 @@ type InputParams = InputParamsMap[InputFormat]
 
 /** Trusted object-call state; HTTP routes never populate this field. */
 export interface AgentGatewayContext {
+  privateDiagnostics?: true
   agentSessionId: string
   replayRouteId?: string
   omitGeminiSignaturesFor?: ReadonlySet<number>

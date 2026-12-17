@@ -2,6 +2,7 @@ import { getToolName, isToolUIPart } from 'ai'
 
 import { application } from '@application'
 import { computeHeadTailExcerpt } from '@cherrystudio/ai-core'
+import { isManagedScheduleContext } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { readAgentSessionPath } from '@data/services/agentSessionMessageTree'
@@ -40,7 +41,12 @@ export async function readSessionHistory(
   const before = path.findIndex((row) => row.id === beforeMessageId)
   if (before < 0) return
   const contextRow = contextId ? contexts.context(contextId) : undefined
-  if (contextRow?.handoffStatus === 'delivered') return
+  if (
+    contextRow?.handoffStatus === 'delivered' ||
+    isManagedScheduleContext(contextRow) ||
+    path.some((row) => row.data.managedScheduleRunId)
+  )
+    return
   const hasPendingHandoff = contextRow?.handoffStatus === 'pending' && contextRow.handoffCutoffMessageId !== null
   const maxEnd = before + Number(includeBoundary)
   const cutoffIndex = hasPendingHandoff ? path.findIndex((row) => row.id === contextRow.handoffCutoffMessageId!) : -1

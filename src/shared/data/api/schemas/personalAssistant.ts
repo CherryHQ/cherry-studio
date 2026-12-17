@@ -56,6 +56,7 @@ export interface AssistantEntry {
   text: string
   createdAt: number
   attachments: WorkArtifact[]
+  workspaceFiles?: string[]
   workspaceId?: string
   workRef?: string
   revision?: number
@@ -63,6 +64,7 @@ export interface AssistantEntry {
 }
 
 export type AssistantConversation = {
+  schedulingEnabled?: true
   entries: AssistantEntry[]
   work: WorkCardData[]
 }

@@ -191,7 +191,9 @@ live-only and never persisted. The outer retry wrapper logs failed attempts at
 debug level, including terminal failures that never produce `retrying`.
 Cross-model fallback is logged at warning level
 with both failed and fallback ids; terminal logs preserve the original error
-and per-attempt diagnostics. All logging goes through
+and per-attempt diagnostics for ordinary requests. Private managed-plan diagnostics
+use a generic provider error and retain an eligible HTTP status for routing.
+All logging goes through
 `loggerService.withContext('ModelRetry')`.
 
 Streaming caller requests emit the same status. Internal object transports forward it

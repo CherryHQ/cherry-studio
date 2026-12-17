@@ -14,6 +14,7 @@ import { AcceptedToolResults } from '@main/ai/messages/AcceptedToolResults'
 import { ProjectionSubscriptions } from '@main/ai/messages/ProjectionSubscriptions'
 import { classifyAiSdkFailure } from '@main/ai/runtime/aiSdk'
 import { chatErrorContext } from '@main/ai/utils/chatErrorContext'
+import { privateModelRequestError } from '@main/ai/utils/privateModelRequestError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import {
   BaseService,
@@ -597,7 +598,31 @@ export class AiStreamManager extends BaseService {
    * entry points, a concurrent open and approval-continue on the same topic could
    * both see "no live stream" and orphan a row.
    */
+  private readonly waitingSessionUsers = new Map<string, number>()
+
+  hasPendingSessionUser(topicId: string): boolean {
+    return (this.waitingSessionUsers.get(topicId) ?? 0) > 0
+  }
+
   async dispatch(
+    subscriber: StreamListener,
+    req: MainDispatchRequest,
+    coordinatorInput?: CoordinatorAdmission
+  ): Promise<AiStreamOpenResponse> {
+    const trackUser = isAgentSessionTopic(req.topicId) && req.trigger === 'submit-message' && !req.headless
+    if (trackUser) this.waitingSessionUsers.set(req.topicId, (this.waitingSessionUsers.get(req.topicId) ?? 0) + 1)
+    try {
+      return await this.dispatchWithLock(subscriber, req, coordinatorInput)
+    } finally {
+      if (trackUser) {
+        const waiting = (this.waitingSessionUsers.get(req.topicId) ?? 1) - 1
+        if (waiting) this.waitingSessionUsers.set(req.topicId, waiting)
+        else this.waitingSessionUsers.delete(req.topicId)
+      }
+    }
+  }
+
+  private async dispatchWithLock(
     subscriber: StreamListener,
     req: MainDispatchRequest,
     coordinatorInput?: CoordinatorAdmission
@@ -1123,6 +1148,7 @@ export class AiStreamManager extends BaseService {
     /** Per-request retry limit; `0` also disables model fallback. */
     maxRetries?: number
     utilityTask?: boolean
+    privateDiagnostics?: true
     onModelTransportFailure?: AiRequestOptions['onModelTransportFailure']
   }): SendResult {
     const messages: CherryUIMessage[] =
@@ -1151,12 +1177,16 @@ export class AiStreamManager extends BaseService {
       ...(input.usageContext ? { usageContext: input.usageContext } : {}),
       ...(input.tokenUsageSource ? { tokenUsageSource: input.tokenUsageSource } : {}),
       source: input.source,
-      ...(input.idleTimeoutMs !== undefined || input.maxRetries !== undefined || input.onModelTransportFailure
+      ...(input.idleTimeoutMs !== undefined ||
+      input.maxRetries !== undefined ||
+      input.onModelTransportFailure ||
+      input.privateDiagnostics
         ? {
             requestOptions: {
               ...(input.idleTimeoutMs !== undefined ? { timeout: input.idleTimeoutMs } : {}),
               ...(input.maxRetries !== undefined ? { maxRetries: input.maxRetries } : {}),
-              onModelTransportFailure: input.onModelTransportFailure
+              onModelTransportFailure: input.onModelTransportFailure,
+              ...(input.privateDiagnostics && { privateDiagnostics: true })
             }
           }
         : {})
@@ -2360,7 +2390,12 @@ export class AiStreamManager extends BaseService {
       : () => this.runExecutionLoop(topicId, modelId, request, exec)
 
     const activity = application.get('RuntimeActivityService').begin(`ai:stream:${topicId}:${modelId}`)
-    if (request.messageId && request.runtime?.kind !== 'agent-session' && !request.utilityTask) {
+    if (
+      request.messageId &&
+      request.runtime?.kind !== 'agent-session' &&
+      !request.utilityTask &&
+      !request.requestOptions?.privateDiagnostics
+    ) {
       exec.providerExchangeAttempt = beginProviderExchangeAttempt(
         topicId,
         request.messageId,
@@ -2389,6 +2424,8 @@ export class AiStreamManager extends BaseService {
   ): Promise<void> {
     const aiService = application.get('AiService')
     const signal = exec.abortController.signal
+    const diagnosticError = (error: unknown) =>
+      request.requestOptions?.privateDiagnostics ? privateModelRequestError(error) : error
     const notifyContent = (active: ActiveStream, deliver: (sink: NonNullable<StreamListener['content']>) => void) => {
       for (const [id, listener] of active.listeners) {
         if (!listener.isAlive()) {
@@ -2454,13 +2491,14 @@ export class AiStreamManager extends BaseService {
         logAiFailure(
           logger,
           'streamText failed before stream start',
-          err,
+          diagnosticError(err),
           'chat.stream.start',
           classifyAiSdkFailure(err),
-          { topicId, modelId, err: chatErrorContext(err) }
+          { topicId, modelId, err: chatErrorContext(diagnosticError(err)) }
         )
       }
-      await this.onExecutionError(topicId, modelId, serializeError(err), exec, err)
+      const reported = diagnosticError(err)
+      await this.onExecutionError(topicId, modelId, serializeError(reported), exec, reported)
       return
     }
 
@@ -2543,10 +2581,10 @@ export class AiStreamManager extends BaseService {
       logAiFailure(
         logger,
         'Message accumulation failed',
-        result.accumulationError.error,
+        diagnosticError(result.accumulationError.error),
         'chat.stream.accumulate',
         { source: 'application', kind: 'defect', reason: 'message_accumulation_failed', outcome: 'failed' },
-        { topicId, modelId, err: chatErrorContext(result.accumulationError.error) }
+        { topicId, modelId, err: chatErrorContext(diagnosticError(result.accumulationError.error)) }
       )
     }
 
@@ -2558,7 +2596,7 @@ export class AiStreamManager extends BaseService {
         logAiFailure(
           logger,
           'AI stream error',
-          result.threw.error,
+          diagnosticError(result.threw.error),
           'chat.stream.consume',
           classifyAiSdkFailure(result.threw.error),
           {
@@ -2567,15 +2605,17 @@ export class AiStreamManager extends BaseService {
             attemptId: exec.attemptId,
             stage: 'response-stream',
             origin: 'throw',
-            cause: chatErrorContext(result.threw.error),
+            cause: chatErrorContext(diagnosticError(result.threw.error)),
             ...(result.streamErrorText !== undefined
-              ? { chunk: chatErrorContext({ message: result.streamErrorText }) }
+              ? { chunk: chatErrorContext(diagnosticError({ message: result.streamErrorText })) }
               : {})
           }
         )
       }
-      const fromThrow = serializeError(result.threw.error)
+      const reported = diagnosticError(result.threw.error)
+      const fromThrow = serializeError(reported)
       const serialized =
+        !request.requestOptions?.privateDiagnostics &&
         result.streamErrorText !== undefined &&
         !signal.aborted &&
         !hasHttpMetadata(fromThrow) &&
@@ -2586,7 +2626,7 @@ export class AiStreamManager extends BaseService {
           : fromThrow
       if (fromThrow.reportingHandled === true) serialized.reportingHandled = true
       if (!abortShaped) serialized.streamStage = 'response-stream'
-      await this.onExecutionError(topicId, modelId, serialized, exec, result.threw.error)
+      await this.onExecutionError(topicId, modelId, serialized, exec, reported)
       return
     }
 
@@ -2598,17 +2638,20 @@ export class AiStreamManager extends BaseService {
       if (exec.status === 'streaming') exec.status = 'aborted'
       await this.onExecutionPaused(topicId, modelId, exec)
     } else if (result.streamErrorText !== undefined) {
+      const errorText = request.requestOptions?.privateDiagnostics
+        ? privateModelRequestError().message
+        : result.streamErrorText
       logger.error('AI stream error', {
         topicId,
         modelId,
         attemptId: exec.attemptId,
         stage: 'response-stream',
         origin: 'error-chunk',
-        cause: chatErrorContext({ name: 'StreamError', message: result.streamErrorText })
+        cause: chatErrorContext({ name: 'StreamError', message: errorText })
       })
-      await this.onExecutionError(topicId, modelId, errorFromStreamChunk(result.streamErrorText), exec)
+      await this.onExecutionError(topicId, modelId, errorFromStreamChunk(errorText), exec)
     } else if (result.accumulationError !== undefined) {
-      const error = serializeError(result.accumulationError.error)
+      const error = serializeError(diagnosticError(result.accumulationError.error))
       error.executionFailure = toExecutionFailure(error, modelId, 'host')
       await this.onExecutionError(topicId, modelId, error, exec)
     } else {

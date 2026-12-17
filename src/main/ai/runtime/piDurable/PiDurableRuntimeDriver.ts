@@ -11,6 +11,7 @@ import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContex
 import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { isManagedScheduleContext } from '@data/services/managedScheduleContext'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { openDurableStorage, probeDurableStoreFile } from '@main/ai/agentSession/durableNativeContext'
@@ -30,6 +31,7 @@ import { DurableBackend, type DurableRoot } from './DurableBackend'
 import { prepareDurableBranch } from './durableContext'
 import { forkDurable } from './durableFork'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
+import { requireScheduleRoot } from './managedScheduleRoot'
 import { piCommandCapabilities } from './piCommandCatalog'
 import { PiDurableRuntimeConnection } from './PiDurableRuntimeConnection'
 import { recoverDurableFollowups } from './recoverDurableReplies'
@@ -79,6 +81,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const parsed = DurableForkCheckpointSchema.safeParse(value)
     return (
       parsed.success &&
+      !contexts.roots(parsed.data.backendId).some(isManagedScheduleContext) &&
       (!binding ||
         (parsed.data.backendId === binding.durableStoreId && parsed.data.conversationId === binding.nativeThreadId))
     )
@@ -88,6 +91,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     const checkpoint = DurableForkCheckpointSchema.parse(input.checkpoint)
     if (
       input.sourceBackendId !== checkpoint.backendId ||
+      contexts.roots(checkpoint.backendId).some(isManagedScheduleContext) ||
       !contexts
         .roots(checkpoint.backendId)
         .some((root) => root.sessionId === input.sourceSessionId && root.nativeThreadId === checkpoint.conversationId)
@@ -220,7 +224,12 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
             )
               continue
             const root = contexts.rootForThread(store.id, String(record.conversationId))
-            if (!root || messages.inputBinding(root.sessionId, record.requestId)?.contextId !== root.id) continue
+            if (
+              !root ||
+              isManagedScheduleContext(root) ||
+              messages.inputBinding(root.sessionId, record.requestId)?.contextId !== root.id
+            )
+              continue
             if (blockedSessions.has(root.sessionId)) {
               blockedWithdrawal = true
             } else if (!messages.replyTo(root.sessionId, record.requestId)) {
@@ -264,6 +273,18 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   }
 
   async connect(input: AgentRuntimeConnectInput) {
+    if (input.managedSchedule || input.managedScheduleWake || input.managedScheduleInitialization) {
+      let root: AgentSessionContextRow
+      try {
+        root = requireScheduleRoot(input)
+      } catch (error) {
+        input.onStartupReleased?.()
+        throw error
+      }
+      const opened = await this.connectBranch(input, root)
+      if ('status' in opened) throw nativeContextUnavailableError(opened)
+      return opened
+    }
     const context = prepareDurableBranch(input.sessionId, input.branchHead)
     const opened = await this.connectBranch(input, context)
     if (!('status' in opened)) return opened
@@ -324,13 +345,18 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
   ) {
     const existing = slot.connections.get(context.id)
     if (existing?.isClosing) throw new Error('Durable connection is still closing')
-    if (existing) return existing
     const current = contexts.context(context.id)
+    if (isManagedScheduleContext(current) || input.managedSchedule) {
+      requireScheduleRoot(input, current, !!recovery)
+      if (existing && existing.managedSchedule?.inputMessageId !== input.managedSchedule?.inputMessageId)
+        throw new Error('Scheduled connection is still in use')
+    }
+    if (existing) return existing
     if (current.status === 'reclaimable' || !current.durableStoreId) {
       return unavailableNativeContext(context, 'Durable branch binding was replaced')
     }
     const storeId = current.durableStoreId
-    if (!slot.owner && !recovery) {
+    if (!slot.owner && !recovery && !input.managedSchedule) {
       const inputIds: string[] = []
       for (const { contextId, messageId } of messages.stagedFollowups(current.sessionId)) {
         if (!contextId) {
@@ -420,6 +446,7 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
         if ('status' in attached) throw new Error(attached.reason)
         this.adopt(host, attached)
       }
+      if (root.input.managedSchedule) requireScheduleRoot(root.input, root.context, !!recovery)
       if (recovery) this.adopt(root, requested)
       if (created) {
         const result = await owner.runtime.resume()

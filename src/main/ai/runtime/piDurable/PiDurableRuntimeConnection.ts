@@ -26,6 +26,11 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
+import {
+  claimNextTurnScheduleAwareness,
+  readOwnerScheduleAwareness,
+  releaseUnsubmittedScheduleAwareness
+} from '@main/ai/agents/paScheduleAwareness'
 import { ChildThreadProjection } from '@main/ai/agentSession/ChildThreadProjection'
 import { durableContextIdentity } from '@main/ai/agentSession/durableNativeContext'
 import {
@@ -66,6 +71,7 @@ import { type UnavailableNativeContext, unavailableNativeContext } from '../type
 import type { DurableBackend, DurableRoot } from './DurableBackend'
 import { reserveClearedDurableContextTx, type prepareDurableBranch } from './durableContext'
 import { saveDurableRequest } from './durableRequest'
+import { requireScheduleRoot } from './managedScheduleRoot'
 import { PiChildTasks } from './PiChildTasks'
 import { expandPiSkillPrompt } from './piCommandCatalog'
 import { PiInvalidConnectionSnapshotError } from './piConnectionSignature'
@@ -108,6 +114,10 @@ function isClearCommand(text: string) {
 }
 
 export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
+  get managedSchedule() {
+    return this.input.managedSchedule
+  }
+
   get contextId(): string | undefined {
     return this.context?.id
   }
@@ -212,6 +222,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     this.handle = opened.value
     this.context = contexts.bindContext(this.context.id, this.handle.thread.id)
     const restored = this.handle.durable.followups()
+    if (this.managedSchedule && (restored.length || recoverChildren.length))
+      throw new Error('Unexpected queued work on private native root')
     for (const { inputId } of restored) this.stagedFollowups.add(inputId)
     this.publishFollowups(restored, this.handle.durable.followupsPaused(), true)
     await saveDurableRequest(this.runtime, this.handle.thread.id, this.input)
@@ -277,7 +289,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async predictPrompt(signal: AbortSignal): Promise<string> {
-    if (!this.handle || this.closing) return ''
+    if (this.managedSchedule || !this.handle || this.closing) return ''
     return this.handle.durable.predictPrompt(PROMPT_SUGGESTION_INSTRUCTION, signal)
   }
 
@@ -287,7 +299,8 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   async runSlashCommand(name: string, args: string, requestId: string, branchHead: string) {
     const handle = this.handle
-    if (!handle || this.closing || this.clearing) throw new Error('Durable slash command is unavailable')
+    if (this.managedSchedule || !handle || this.closing || this.clearing)
+      throw new Error('Durable slash command is unavailable')
     if (name === 'clear') return this.clearContext(requestId, branchHead)
     this.slashCommands.add(requestId)
     try {
@@ -467,11 +480,25 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   async send(input: AgentRuntimeCommand): Promise<void> {
     if (!this.handle || !this.context || this.closing || this.clearing)
       throw new Error('Durable runtime is unavailable')
+    if (this.managedSchedule) {
+      if (
+        this.sending ||
+        input.systemReminder ||
+        input.context?.length ||
+        input.message.id !== this.managedSchedule.inputMessageId
+      )
+        throw new Error('Unexpected input on private native root')
+      requireScheduleRoot(this.input, this.context)
+    }
     const stopGeneration = this.stopGeneration
-    const message = await expandPiSkillPrompt(this.input.sessionId, input.message)
+    const initializing = this.input.managedScheduleInitialization === true || this.input.managedScheduleWake === true
+    const message =
+      this.managedSchedule || initializing
+        ? input.message
+        : await expandPiSkillPrompt(this.input.sessionId, input.message)
     if (this.stopGeneration !== stopGeneration || this.closing) return
     const text = buildAgentUserContent(message)
-    const manual = !input.systemReminder && isCompactCommand(text)
+    const manual = !this.managedSchedule && !initializing && !input.systemReminder && isCompactCommand(text)
     if (manual && this.sending) throw new Error('Durable cannot compact while native work is running')
     // Compaction is not an input run; the host holds input behind its compaction occupancy.
     if (this.compacting) throw new Error('Durable is compacting')
@@ -487,7 +514,13 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     }
     const snapshot = this.desktop?.snapshot
     let thresholdReached = false
-    if (!running && !manual && snapshot?.compactionPercent !== undefined && snapshot.model.contextWindow) {
+    if (
+      !initializing &&
+      !running &&
+      !manual &&
+      snapshot?.compactionPercent !== undefined &&
+      snapshot.model.contextWindow
+    ) {
       this.compacting = true
       const usage = await this.handle.contextUsage().catch(() => undefined)
       this.compacting = false
@@ -540,7 +573,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       return
     }
     try {
-      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text)
+      await this.submit(input, input.systemReminder ? wrapSteerReminder(text) : text, !running)
     } catch (error) {
       if (!running) this.sending = false
       throw error
@@ -562,7 +595,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   get threadInput(): AgentRuntimeInput | undefined {
     const handle = this.handle
-    if (!handle || this.closing) return
+    if (this.managedSchedule || !handle || this.closing) return
     const followUp = handle.input.followUp
     const submit =
       (kind: 'steer' | 'follow-up'): NonNullable<AgentRuntimeInput['submit']> =>
@@ -681,7 +714,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     activeRun?: { inputId: string; replyId: string },
     editor?: FollowupEditOwner
   ): Promise<boolean> {
-    if (this.closing || this.clearing || !this.handle || !this.context) return false
+    if (this.managedSchedule || this.closing || this.clearing || !this.handle || !this.context) return false
     if (change.type === 'resume') return this.handle.durable.resumeFollowups()
     if (change.type === 'reorder') return this.handle.durable.changeFollowups(change)
     const context = this.context
@@ -758,21 +791,25 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
 
   private withInputReference(draft: InputDraft): PiDurableInputDraft {
     if (
-      !this.desktop?.coordinatorRoot ||
       !this.context?.nativeThreadId ||
       this.context.nativeThreadId !== this.handle?.thread.id ||
-      !readCoordinatorFacts(this.input.sessionId, draft.inputId).length
+      (!(this.desktop?.coordinatorRoot && readCoordinatorFacts(this.input.sessionId, draft.inputId).length) &&
+        !readOwnerScheduleAwareness(this.input.sessionId, draft.inputId, this.context.id).length)
     )
       return draft
     return { ...draft, includeInputReference: true }
   }
 
-  private async submit(input: AgentRuntimeCommand, text: string) {
+  private async submit(input: AgentRuntimeCommand, text: string, fresh: boolean) {
     const submitted = (async () => {
       const handle = this.handle
       const send = handle?.durable.submitTurn
       if (!handle || !send) throw new Error('Pi Durable input operation is unavailable')
-      if (input.context?.length)
+      if (this.managedSchedule) {
+        const root = requireScheduleRoot(this.input, this.context)
+        if (!fresh || root.nativeThreadId !== handle.thread.id || root.durableStoreId !== handle.thread.backendId)
+          throw new Error('Unverified native schedule binding')
+      } else if (input.context?.length)
         await handle.durable.initializeContext(
           buildAgentUserContent({ ...input.message, data: { parts: input.context } })
         )
@@ -780,10 +817,28 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
         text,
         parts: input.message.data.parts
       })
+      if (
+        fresh &&
+        !this.managedSchedule &&
+        !this.input.managedScheduleInitialization &&
+        !this.input.managedScheduleWake &&
+        this.context?.nativeThreadId === handle.thread.id
+      )
+        claimNextTurnScheduleAwareness({
+          sessionId: this.input.sessionId,
+          inputId: input.message.id,
+          interactive: !this.input.headless
+        })
       return send(this.withInputReference(draft))
     })()
     this.admission = submitted.catch(() => undefined)
     const result = await submitted
+    if (
+      !this.managedSchedule &&
+      !this.input.managedScheduleWake &&
+      (result.status === 'rejected' || result.status === 'unsupported')
+    )
+      releaseUnsubmittedScheduleAwareness(this.input.sessionId, result.inputId)
     const admitted = applyNativeSubmissionResult(this.input.sessionId, this.context!.id, result)
     if (admitted) this.context = admitted
     if (result.status !== 'acknowledged') {
@@ -1244,6 +1299,7 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   }
 
   async messageChild(contextId: string, text: string): Promise<void> {
+    if (this.managedSchedule) throw new Error('Private schedules do not support child messages')
     for (const child of [...this.children.values()]) if (child.state === 'releasing') await child.pending
     const released = [...this.releasedChildren.values()].find((child) => child.contextId === contextId)
     const child =
@@ -1322,6 +1378,12 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
   reconcile(input: Parameters<AgentRuntimeConnection['reconcile']>[0]): Promise<AgentRuntimeReconcileResult> {
     const work = this.reconcileChain.then(async (): Promise<AgentRuntimeReconcileResult> => {
       try {
+        if (
+          input.managedSchedule?.inputMessageId !== this.managedSchedule?.inputMessageId ||
+          Boolean(input.managedScheduleInitialization) !== Boolean(this.input.managedScheduleInitialization) ||
+          Boolean(input.managedScheduleWake) !== Boolean(this.input.managedScheduleWake)
+        )
+          return 'rebuild'
         const nextInput = { ...this.input, ...input, permissionModeOverride: input.permissionModeOverride }
         const next = await this.desktop!.reconcile(nextInput, this.active)
         if (next.permissionChanged) {

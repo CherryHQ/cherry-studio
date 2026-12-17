@@ -1,0 +1,88 @@
+import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { loggerService } from '@logger'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+
+import { startAgentSessionRun, type StreamListener } from '../streamManager'
+import {
+  assertOwnerScheduleWakeTx,
+  claimOwnerScheduleWakeTx,
+  PA_SCHEDULE_WAKE_INPUT,
+  pendingOwnerScheduleWakeTx
+} from './paScheduleAwareness'
+
+const logger = loggerService.withContext('paScheduleWake')
+
+type WakeReplay = { inputMessageId: string; assistantMessageId: string }
+
+export async function startOwnerScheduleWake(input: {
+  sessionId: string
+  runId: string
+  subscriber: StreamListener
+  stillNext?: (tx: DbOrTx) => boolean
+  replay?: WakeReplay
+}): Promise<boolean> {
+  const { sessionId, runId, subscriber, replay } = input
+  const db = application.get('DbService').getDb()
+  let agentId: string
+  try {
+    agentId = assertOwnerScheduleWakeTx(db, sessionId, runId, replay).agentId
+  } catch (error) {
+    if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) return false
+    throw error
+  }
+  const result = await startAgentSessionRun({
+    sessionId,
+    managedScheduleRunId: runId,
+    managedScheduleWake: true,
+    managedScheduleReplay: replay,
+    readonlyEventTurn: true,
+    trustedNotifyChannels: [],
+    requireIdle: { expectedAgentId: agentId },
+    headless: true,
+    listeners: [subscriber],
+    userParts: replay ? [] : [{ type: 'text', text: PA_SCHEDULE_WAKE_INPUT }],
+    beforePersist: (tx) => {
+      if (!tx || (input.stillNext && !input.stillNext(tx)))
+        throw DataApiErrorFactory.resourceLocked('Scheduled run status', runId, 'a higher priority input')
+      assertOwnerScheduleWakeTx(tx, sessionId, runId, replay)
+    },
+    ...(!replay && { onPersist: (tx, refs) => claimOwnerScheduleWakeTx(tx, sessionId, runId, refs) })
+  })
+  return result.mode === 'started'
+}
+
+/** Reuse the reserved owner input or let native recovery finish the input it already owns. */
+export async function reconcileOwnerScheduleWake(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+  const runtime = application.get('AgentSessionRuntimeService')
+  const db = application.get('DbService').getDb()
+  const pending = pendingOwnerScheduleWakeTx(db, sessionId)
+  if (!pending) return false
+  if (runtime.isSessionBusy(sessionId) || runtime.isDeliverySettlementPending(sessionId, pending.assistantMessageId))
+    return true
+  if (messages.inputBinding(sessionId, pending.inputMessageId)) {
+    try {
+      const released = await runtime.releaseUnacceptedScheduleInput(
+        sessionId,
+        pending.inputMessageId,
+        pending.assistantMessageId
+      )
+      if (!released) {
+        await runtime.recoverPendingReplies({ sessionId, runId: pending.assistantMessageId })
+        return Boolean(pendingOwnerScheduleWakeTx(db, sessionId))
+      }
+    } catch (error) {
+      logger.warn('Scheduled owner status remains pending native recovery', { sessionId, runId: pending.runId, error })
+      return true
+    }
+  }
+  try {
+    assertOwnerScheduleWakeTx(db, sessionId, pending.runId, pending)
+  } catch (error) {
+    if (!isDataApiError(error) || error.code !== ErrorCode.NOT_FOUND) throw error
+    messages.markAssistantMessageTerminalError(sessionId, pending.assistantMessageId)
+    return false
+  }
+  return startOwnerScheduleWake({ sessionId, runId: pending.runId, replay: pending, subscriber })
+}

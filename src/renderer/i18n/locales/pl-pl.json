@@ -4411,6 +4411,7 @@
   "personal_assistant.attachments": "Załączniki",
   "personal_assistant.conversation": "Rozmowa",
   "personal_assistant.file_unavailable": "Ten plik nie jest już dostępny.",
+  "personal_assistant.input.link_workspace_file": "Powiąż plik z obszaru roboczego",
   "personal_assistant.input.placeholder": "Zadaj pytanie lub powierz mi zadanie",
   "personal_assistant.link.error": "Nie udało się zaktualizować tej rozmowy.",
   "personal_assistant.link.help": "Powiąż istniejącą rozmowę, by Asystent osobisty mógł w niej kontynuować pracę. Nadal możesz z niej korzystać w sekcji „Praca”.",

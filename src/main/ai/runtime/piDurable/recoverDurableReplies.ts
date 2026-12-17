@@ -2,7 +2,7 @@ import type { ConversationId, EntryId, Storage, SubmissionRecord } from '@earend
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
 import type { DurableFollowupEdit, FollowupProjection } from '@cherrystudio/agent-runtime-pi-durable'
-import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { isManagedScheduleContext, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { loggerService } from '@logger'
@@ -15,6 +15,7 @@ import { toExecutionFailure } from '@shared/ai/executionFailure'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 import { readDurableRequest } from './durableRequest'
+import { requireScheduleRoot } from './managedScheduleRoot'
 import { PiMessageMetadata } from './PiMessageMetadata'
 
 const logger = loggerService.withContext('recoverDurableReplies')
@@ -52,7 +53,13 @@ export async function recoverDurableFollowups(
   for (const [threadId, registered] of groups) {
     if (scope && scopedThread !== threadId) continue
     const context = scope?.context ?? contexts.rootForThread(durableStoreId, threadId)
-    if (!context || context.status === 'reclaimable' || !isWritable(context.sessionId)) continue
+    if (
+      !context ||
+      isManagedScheduleContext(context) ||
+      context.status === 'reclaimable' ||
+      !isWritable(context.sessionId)
+    )
+      continue
     const thread = Number(threadId) as ConversationId
     if (!(await matchesDurableContext(storage, thread, context.id, BACKGROUND_CONTEXT))) continue
 
@@ -134,6 +141,25 @@ export async function recoverDurableReplies(
           const { sessionId, runId, contextId, threadId } = rows[0]
           if (!threadId || rows.some((row) => row.contextId !== contextId) || !isWritable(sessionId, runId)) continue
           try {
+            const root = contexts.context(contextId)
+            const managed = isManagedScheduleContext(root)
+            const saved = managed ? await readDurableRequest(storage, threadId) : undefined
+            if (
+              managed &&
+              (rows.length !== 1 ||
+                !saved?.managedSchedule ||
+                saved.managedSchedule.inputMessageId !== rows[0].inputId ||
+                saved.managedSchedule.assistantMessageId !== runId ||
+                root.nativeThreadId !== threadId ||
+                root.durableStoreId !== durableStoreId ||
+                !(await matchesDurableContext(
+                  storage,
+                  Number(threadId) as ConversationId,
+                  contextId,
+                  BACKGROUND_CONTEXT
+                )))
+            )
+              continue
             const history = await readDurableReply(
               storage,
               { id: runtimeId(threadId), backendId: runtimeId(durableStoreId) },
@@ -159,6 +185,7 @@ export async function recoverDurableReplies(
               terminal = { status: 'paused' }
             }
             if (!terminal || !isWritable(sessionId, runId)) continue
+            if (saved) requireScheduleRoot({ ...saved, sessionId }, root, true)
             const error = terminal.status === 'error' ? serializeError(terminal.error) : undefined
             const sources = (history?.messages ?? []).map((source) =>
               projectRuntimeMessage(source, source.parts as CherryUIMessage['parts'], (message) =>
@@ -174,16 +201,17 @@ export async function recoverDurableReplies(
                 deliveryInputId: scope?.deliveryInputId,
                 placedInputIds: history?.placedInputIds ?? [],
                 timeline: liveTimeline?.(sessionId),
-                ...(history?.answerEntryId && {
-                  forkAnchor: {
-                    checkpoint: {
-                      runtime: 'pi-durable',
-                      backendId: durableStoreId,
-                      conversationId: threadId,
-                      entryId: history.answerEntryId
+                ...(!managed &&
+                  history?.answerEntryId && {
+                    forkAnchor: {
+                      checkpoint: {
+                        runtime: 'pi-durable',
+                        backendId: durableStoreId,
+                        conversationId: threadId,
+                        entryId: history.answerEntryId
+                      }
                     }
-                  }
-                })
+                  })
               },
               terminal.status,
               sources,

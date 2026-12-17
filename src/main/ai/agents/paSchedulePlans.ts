@@ -4,6 +4,7 @@ import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { selectedProjectTx } from '@main/ai/agentSession/coordinatorProjects'
 import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
@@ -18,6 +19,7 @@ import {
   readPaPlan
 } from '@shared/data/api/schemas/paSchedules'
 
+import { firstPaObservedAtTx } from './paScheduleObservation'
 import {
   assertPaPlanScopeTx,
   planTargetTx,
@@ -25,6 +27,7 @@ import {
   resolveOwnersTx,
   verifyPaPlanTx
 } from './paSchedulePolicy'
+import { readPaPlanProjectSuspension } from './paScheduleRecovery'
 import { nextPaScheduleOccurrence, registerRunTx } from './paScheduleRuns'
 
 const AGENT_TASK = 'agent.task' as const
@@ -44,8 +47,14 @@ function hash(value: unknown): string {
 export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPlan): PlanCardData {
   if (schedule.trigger.kind === 'external') return unavailable()
   const available = verifyPaPlanTx(tx, schedule, plan)
+  const firstObservedAt = available ? firstPaObservedAtTx(tx, schedule.id, plan) : undefined
   const { revision, owner, workspaceId, execution, timezone, awareness, delivery, condition, instruction } = plan
   const completed = schedule.trigger.kind === 'once' && schedule.lastRun !== null && schedule.nextRun === null
+  const missed =
+    schedule.trigger.kind === 'once' &&
+    schedule.nextRun === null &&
+    schedule.metadata.paMissedOnceAt === schedule.trigger.at
+  const paused = !schedule.enabled || Boolean(readPaPlanProjectSuspension(tx, plan))
   return {
     id: schedule.id,
     revision,
@@ -61,8 +70,14 @@ export function toPlanCard(tx: DbOrTx, schedule: JobScheduleSnapshot, plan: PaPl
     sources: available ? plan.sources.map(({ ref, name }) => ({ ref, name })) : [],
     trigger: schedule.trigger,
     nextRun: schedule.nextRun,
-    state: available ? (completed ? 'completed' : schedule.enabled ? 'active' : 'paused') : 'blocked',
-    ...(available ? {} : { blocker: 'binding' as const })
+    firstObservedAt,
+    state: missed ? 'missed' : paused ? 'paused' : available ? (completed ? 'completed' : 'active') : 'blocked',
+    blocker:
+      !available && !paused
+        ? 'binding'
+        : plan.observeOnCreate && firstObservedAt === undefined
+          ? 'observation'
+          : undefined
   }
 }
 
@@ -71,6 +86,7 @@ function scheduleTrigger(input: PlanInput): TimeTrigger {
 }
 
 export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardData {
+  if (!isPaSchedulingEnabled()) unavailable()
   assertCoordinatorTurn(origin, { interactiveOnly: true })
   const input = PlanInputSchema.parse(request)
   const trigger = scheduleTrigger(input)
@@ -130,7 +146,9 @@ export function savePaPlan(origin: TrustedTurn, request: PlanInput): PlanCardDat
     const sources =
       input.attachments === undefined && prior
         ? prior.sources
-        : [...new Set(input.attachments)].map((ref) => readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref))
+        : [...new Set(input.attachments)].map((ref) =>
+            readPaPlanSourceTx(tx, origin.sessionId, origin.sourceRef, ref, owners.workspaceId)
+          )
     const target = planTargetTx(tx, origin, input, owners)
     if (
       target?.targetSessionId &&

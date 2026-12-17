@@ -1,7 +1,7 @@
 import type { ConversationId } from '@earendil-works/pi-durable'
 
 import { runtimeId } from '@cherrystudio/agent-runtime'
-import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { isManagedScheduleContext, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 
 import { matchesDurableContext, openDurableStorage } from './durableNativeContext'
@@ -15,7 +15,7 @@ export async function readDurableCoordinatorInputResult(
 ): Promise<DurableCoordinatorInputResult | undefined> {
   const { id, durableStoreId, nativeThreadId } = context
   if (
-    context.status !== 'active' ||
+    (context.status !== 'active' && !(context.status === 'pending' && isManagedScheduleContext(context))) ||
     context.runtimeKind !== 'pi-durable' ||
     context.parentContextId ||
     !durableStoreId ||

@@ -252,7 +252,7 @@ describe('coordinator responsibility recovery', () => {
     const later = await coordinateProject(independent, reserve())
     const accepted = messages.listAcceptedSessionDeliveries(owner.sessionId)
     expect(accepted.map((row) => row.id)).toEqual([first.deliveryId, later.deliveryId])
-    expect(coordinatorService.nextReceipt(owner.sessionId, accepted)?.id).toBe(later.deliveryId)
+    expect(coordinatorService.nextReceiptTx(dbh.db, owner.sessionId, accepted)?.id).toBe(later.deliveryId)
     expect(messages.getSessionMessage(owner.sessionId, first.deliveryId).delivery?.status).toBe('accepted')
   })
 

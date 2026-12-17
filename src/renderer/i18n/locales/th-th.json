@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "ไฟล์แนบ",
   "personal_assistant.conversation": "การสนทนา",
   "personal_assistant.file_unavailable": "ไฟล์นี้ไม่พร้อมใช้งานแล้ว",
+  "personal_assistant.input.link_workspace_file": "เชื่อมโยงไฟล์ในพื้นที่ทำงาน",
   "personal_assistant.input.placeholder": "ถามคำถามหรือมอบหมายงานให้ฉัน",
   "personal_assistant.link.error": "อัปเดตการสนทนานี้ไม่ได้",
   "personal_assistant.link.help": "เชื่อมโยงการสนทนาที่มีอยู่เพื่อให้ผู้ช่วยส่วนตัวทำงานต่อในการสนทนานั้น คุณยังใช้การสนทนานั้นในเมนู “งาน” ได้",

@@ -1,10 +1,15 @@
+import { createHash } from 'node:crypto'
+
 import { Cron } from 'croner'
 
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
+import type { ManagedScheduleScope } from '@data/services/managedScheduleContext'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
@@ -35,6 +40,70 @@ export function nextPaScheduleOccurrence(trigger: Trigger, after: number): numbe
       return cron.nextRun(new Date(after))?.getTime() ?? null
     }
   }
+}
+
+export function readManagedScheduleTx(tx: DbOrTx, run: { taskId: string; planRevision: number | null }) {
+  const schedule = jobScheduleService.getByIdTx(tx, run.taskId)
+  if (!schedule?.enabled || schedule.type !== 'agent.task' || schedule.trigger.kind === 'external') return null
+  const plan = readPaPlan(schedule.metadata)
+  return plan && plan.revision === run.planRevision && verifyPaPlanTx(tx, schedule, plan) ? plan : null
+}
+
+export function requireScheduledScopeTx(tx: DbOrTx, sessionId: string, runId: string): ManagedScheduleScope {
+  if (!isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Schedule run')
+  const run = agentTaskRunService.getManagedRunTx(tx, runId)
+  const plan = run && readManagedScheduleTx(tx, run)
+  if (!run || !plan || run.handoffAt === null) throw DataApiErrorFactory.notFound('Scheduled run')
+  const executing = run.status === 'queued' || run.status === 'running'
+  if (executing) {
+    if (
+      plan.execution === 'remind' ||
+      plan.targetSessionId !== sessionId ||
+      run.targetSessionId !== sessionId ||
+      run.agentId !== plan.targetAgentId
+    )
+      throw DataApiErrorFactory.notFound('Schedule executor')
+  } else if (
+    plan.awareness !== 'wake' ||
+    plan.ownerSessionId !== sessionId ||
+    run.finishedAt === null ||
+    run.trigger === 'missed' ||
+    run.operationKind === 'initialize'
+  )
+    throw DataApiErrorFactory.notFound('Schedule owner')
+
+  // Keep a revision's authorized scope stable across runs. A new grant or execution profile invalidates the root.
+  const scopeKey = createHash('sha256')
+    .update(
+      JSON.stringify([
+        executing ? 'executor' : 'owner',
+        sessionId,
+        plan.originSessionId,
+        plan.ownerSessionId,
+        plan.targetAuthoritySessionId,
+        plan.workspaceId,
+        plan.targetWorkspaceId,
+        plan.targetAgentId,
+        plan.targetSessionId,
+        plan.targetEnvironmentId,
+        plan.targetCheckoutIdentity,
+        plan.targetGrantId,
+        plan.targetBranch,
+        plan.targetWorkRef,
+        plan.sources
+      ])
+    )
+    .digest('base64url')
+  return { taskId: run.taskId, planRevision: plan.revision, scopeKey }
+}
+
+export function readScheduledTurnTx(tx: DbOrTx, sessionId: string, inputId: string, assistantMessageId: string) {
+  if (!isPaSchedulingEnabled()) return null
+  const run = agentTaskRunService.getManagedTurnRunTx(tx, sessionId, assistantMessageId)
+  if (!run || run.status !== 'running' || run.inputMessageId !== inputId) return null
+  const plan = readManagedScheduleTx(tx, run)
+  if (!plan || plan.targetSessionId !== sessionId) return null
+  return { run, plan }
 }
 
 export function registerDuePaRun(schedule: JobScheduleSnapshot, now: number): string | null {
@@ -91,6 +160,7 @@ export function registerRunTx(tx: DbOrTx, planId: string, revision: number, fire
     },
     {
       revision,
+      targetSessionId: plan.targetSessionId ?? plan.reportSessionId,
       operation: natural ? undefined : { id: fire.operationId, kind: fire.kind },
       workRef: plan.targetWorkRef
     }

@@ -31,7 +31,10 @@ import { type PlanInput, readPaPlan } from '@shared/data/api/schemas/paSchedules
 
 import { AgentJobsService } from '../AgentJobsService'
 import { agentTaskJobHandler } from '../agentTaskJobHandler'
+import { isPaSchedulingEnabled } from '../paScheduleAvailability'
 import { toPlanCard } from '../paSchedulePlans'
+
+vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
 
 const AGENT_ID = 'fixed-executor'
 
@@ -68,6 +71,17 @@ describe('Personal Assistant schedule policy', () => {
     runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
     BaseService.resetInstances()
+  })
+
+  it('does not persist a managed plan when the profile cannot prevent legacy access', () => {
+    const request = host.next('disabled-plan', 'Prepare the weekly report.')
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+    try {
+      expect(() => service.savePlan(request, planInput())).toThrow(/not found/i)
+      expect(jobScheduleService.listAll()).toEqual([])
+    } finally {
+      vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+    }
   })
 
   it('rejects an invalid calendar before persistence and arms only the accepted plan', () => {

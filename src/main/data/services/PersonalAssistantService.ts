@@ -44,6 +44,7 @@ import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
+import { retireManagedScheduleContextsTx } from './managedScheduleContext'
 
 const inputMessages = agentSessionMessageTable
 const replyMessages = alias(agentSessionMessageTable, 'reply')
@@ -141,16 +142,21 @@ class PersonalAssistantService {
   }
 
   updateProject(workspaceId: string, input: UpdateProject): ProjectScope {
-    const { scope, update, resumed } = application.get('DbService').withWriteTx((tx) => {
+    const jobs = application.getExisting('AgentJobsService')
+    const { scope, update, resumed, scheduleIds } = application.get('DbService').withWriteTx((tx) => {
       const current = readProjectTx(tx, workspaceId)
       if (input.expectedRevision !== current.revision)
         throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
       advanceProjectRevisionTx(tx, current, input)
       const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
+      const scope = readProjectTx(tx, workspaceId).scope
+      const scheduleIds =
+        jobs?.updateProjectPlanTimersTx(tx, workspaceId, current.scope.state, scope.state, Date.now()) ?? []
       return {
-        scope: readProjectTx(tx, workspaceId).scope,
+        scope,
         update,
-        resumed: current.state !== 'active' && input.state === 'active'
+        resumed: current.state !== 'active' && input.state === 'active',
+        scheduleIds
       }
     })
     const effects: DataApiDataChangeEffect[] = [
@@ -158,6 +164,7 @@ class PersonalAssistantService {
     ]
     if (update?.renamed) effects.push(...update.effects)
     if (resumed) application.getExisting('AgentSessionDeliveryService')?.kick()
+    if (scheduleIds.length) jobs?.syncRecoveredProjectPlans(scheduleIds)
     effects.push(
       { endpoint: '/pa/conversation' },
       { endpoint: '/pa/works', kind: 'projection' },
@@ -345,7 +352,10 @@ class PersonalAssistantService {
       const binding = this.getGlobalBindingTx(tx)
       if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant')
       if (linked) works.linkTx(tx, binding.mainSessionId, sessionId)
-      else works.unlinkTx(tx, binding.mainSessionId, sessionId)
+      else if (works.linkedTx(tx, binding.mainSessionId, sessionId)) {
+        works.unlinkTx(tx, binding.mainSessionId, sessionId)
+        retireManagedScheduleContextsTx(tx, sessionId)
+      }
     })
   }
 

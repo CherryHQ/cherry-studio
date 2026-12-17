@@ -1,6 +1,7 @@
 export interface Candidate {
   readonly ref: string
   readonly source: 'user' | 'user_work' | 'schedule'
+  readonly wake?: true
   readonly readyAt: number
   readonly order: number
 }

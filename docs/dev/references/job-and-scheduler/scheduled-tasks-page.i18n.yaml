@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write docs/dev/references/job-and-scheduler/scheduled-tasks-page.md
-scheduled-tasks-page.md: 9b7c12b067c9735ec90ab054acb2c198d43a3038
-scheduled-tasks-page.zh.md: f51cf3572fd897d88d89b3890d5b837f5d069089
+scheduled-tasks-page.md: 63e39ee5dd936ea9455149cc0365544994bb61d8
+scheduled-tasks-page.zh.md: d7fa4082553b5e09b75a9b2645bd83d0b156dc15

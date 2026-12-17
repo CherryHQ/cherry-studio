@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "첨부 파일",
   "personal_assistant.conversation": "대화",
   "personal_assistant.file_unavailable": "이 파일은 더 이상 사용할 수 없습니다.",
+  "personal_assistant.input.link_workspace_file": "작업 공간 파일 연결",
   "personal_assistant.input.placeholder": "질문하거나 작업을 맡겨 주세요",
   "personal_assistant.link.error": "이 대화를 업데이트하지 못했습니다.",
   "personal_assistant.link.help": "기존 대화를 연결하면 개인 비서가 그 대화에서 작업을 이어갈 수 있습니다. 연결된 대화는 ‘작업’에서도 계속 사용할 수 있습니다.",

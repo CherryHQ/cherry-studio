@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Archivos adjuntos",
   "personal_assistant.conversation": "Conversación",
   "personal_assistant.file_unavailable": "Este archivo ya no está disponible.",
+  "personal_assistant.input.link_workspace_file": "Vincular archivo del espacio de trabajo",
   "personal_assistant.input.placeholder": "Haz una pregunta o encárgame una tarea",
   "personal_assistant.link.error": "No se ha podido actualizar esta conversación.",
   "personal_assistant.link.help": "Vincula una conversación existente para que el Asistente personal pueda seguir trabajando en ella. Puedes seguir usándola en «Trabajo».",

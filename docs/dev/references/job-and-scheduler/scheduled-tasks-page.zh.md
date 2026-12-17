@@ -16,6 +16,7 @@ sources:
   - src/main/data/services/AgentTaskService.ts
   - src/main/data/services/AgentTaskRunService.ts
   - src/main/data/services/NotificationRecordService.ts
+  - src/main/ai/agents/paScheduleAvailability.ts
   - src/main/data/db/seeding/seeders/scheduledTasksShortcutSeeder.ts
 ---
 
@@ -74,7 +75,7 @@ sources:
 
 [远程 Task API](../../../../packages/remote-protocol/README.md#task-queries) 通过独立的公开 schema 读取同一业务所有者。它的运行状态保留排队和待完成的取消请求，桌面日志继续使用现有展示语义，不维护第二份任务存储。
 
-个人助理单独管理自己的计划。普通任务和作业接口在统计和分页前排除这些记录，远程任务列表、详情和运行日志也遵循同一规则。用户关联的会话保留原有的工作入口。计划将它指定为固定执行者后，其他计划不能再绑定这个会话。多个计划可以向同一个总管汇报。
+个人助理仅在[显式启用的独立开发配置](../../contrib/development.md#start)中执行计划。使用该配置时，用户可在个人助理中从活跃项目关联一个工作区文件作为实时来源。受管计划有独立的[执行生命周期](./overview.md#handler-owned-schedules)。普通任务和作业接口在统计和分页前排除这些记录，远程任务列表、详情和运行日志也遵循同一规则。用户关联的会话保留原有的工作入口。计划将它指定为固定执行者后，其他计划不能再绑定这个会话。多个计划可以向同一个总管汇报。
 
 ## 快捷方式升级
 

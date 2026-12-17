@@ -65,7 +65,7 @@ vi.mock('@application', async () => {
   const result = mockApplicationFactory()
   const container = result.application.getContainer()
   result.application.get.mockImplementation((name: string) =>
-    name === 'RuntimeActivityService' ? container.get(name) : mocks.applicationGet(name)
+    name === 'RuntimeActivityService' || name === 'DbService' ? container.get(name) : mocks.applicationGet(name)
   )
   return result
 })

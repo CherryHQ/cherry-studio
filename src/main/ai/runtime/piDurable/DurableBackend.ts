@@ -20,6 +20,7 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { isManagedScheduleContext } from '@data/services/managedScheduleContext'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
 import { openDurableStorage, prepareDurableRoot } from '@main/ai/agentSession/durableNativeContext'
@@ -37,6 +38,7 @@ import { prepareDurableDesktop } from './durableDesktop'
 import { createDurableMediaTasksExtension } from './durableMediaExtension'
 import { readDurableRequest } from './durableRequest'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
+import { verifyScheduledRecovery } from './managedScheduleRoot'
 import { createPiBehaviorHost } from './piBehaviorHost'
 import { projectFollowupEdit } from './recoverDurableReplies'
 
@@ -92,7 +94,7 @@ export class DurableBackend {
     const modelId = (saved && saved.modelId) || session.model || agent?.model
     if (!agent || !modelId) throw new Error('Durable root has no executable product configuration')
     const db = application.get('DbService').getDb()
-    return {
+    const input = {
       sessionId: session.id,
       branchHead:
         contexts.latestMessageIdForContextTx(db, context.sessionId, context.id) ??
@@ -102,6 +104,8 @@ export class DurableBackend {
       modelId,
       ...saved
     }
+    await verifyScheduledRecovery(input, context, storage)
+    return input
   }
 
   static async readWork(backendId: string, storage: Storage) {
@@ -146,6 +150,11 @@ export class DurableBackend {
       for (const nativeId of new Set(recovery.roots.values())) {
         const binding = contexts.rootForThread(durableStoreId, nativeId)
         if (!binding) throw new Error('Unfinished Durable conversation has no product host')
+        if (
+          (input.managedSchedule || isManagedScheduleContext(binding)) &&
+          (!discovered || !input.managedSchedule || binding.id !== context.id || recovery.roots.size !== 1)
+        )
+          throw new Error('Unfinished private work requires its own recovery')
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
@@ -185,7 +194,8 @@ export class DurableBackend {
             getParent: (attributes) => {
               const id = attributes['conversation.id']
               const rootId = typeof id === 'number' && owner.nativeRoots.get(runtimeId(String(id)))
-              return rootId ? owner.roots.get(rootId)?.input.trace : undefined
+              const input = rootId ? owner.roots.get(rootId)?.input : undefined
+              return input?.managedSchedule ? undefined : input?.trace
             }
           }),
           models: owner.models!,
@@ -204,6 +214,12 @@ export class DurableBackend {
           configureChild: async ({ thread, parent, modelKey, fork }) => {
             const host = owner.forThread(parent.id)
             owner.nativeRoots.set(thread.id, host.context.id)
+            if (
+              host.input.managedSchedule ||
+              host.input.managedScheduleInitialization ||
+              host.input.managedScheduleWake
+            )
+              throw new Error('Restricted scheduled turns cannot start child agents.')
             const binding = await host.behavior.configureChild({ thread, modelKey })
             const inheritParentContext =
               fork || host.desktop.snapshot.agent.configuration?.subagent_context === 'inherit'
@@ -338,7 +354,11 @@ export class DurableBackend {
           (...args) => host.sink?.usage?.(...args),
           this.models,
           (...args) => host.sink?.retry?.(...args),
-          { nativeProviders: [name, ...aliases], transportFailures: this.transportFailures }
+          {
+            nativeProviders: [name, ...aliases],
+            transportFailures: this.transportFailures,
+            ...(input.managedSchedule && { privateDiagnostics: true })
+          }
         )
       }
       const binding = await bindModel(desktop.snapshot.model, desktop.snapshot.provider)
@@ -359,6 +379,12 @@ export class DurableBackend {
         usageSessionId: (thread) => this.usageSessionId(thread),
         toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
+      const saved = context.nativeThreadId && (await readDurableRequest(this.storage, context.nativeThreadId))
+      const restoreCompaction =
+        !input.managedScheduleInitialization &&
+        !input.managedScheduleWake &&
+        saved &&
+        (saved.managedScheduleInitialization || saved.managedScheduleWake)
       host = {
         context,
         input,
@@ -366,6 +392,7 @@ export class DurableBackend {
         behavior,
         agent: {
           ...desktop.agentConfig,
+          ...(restoreCompaction ? { compaction: null } : {}),
           model: { provider: binding.model.provider, modelId: binding.model.id }
         }
       }

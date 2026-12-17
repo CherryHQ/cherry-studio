@@ -11,6 +11,7 @@ import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
   isUnavailableMaterial,
+  matchesWorkspaceFilePart,
   type MaterialSourceIdentity,
   readCoordinatedMaterialDeliveryTx,
   readMaterialFileEntryTx,
@@ -21,6 +22,7 @@ import {
   unavailableMaterial,
   verifyMaterialWorkTx
 } from '@data/services/assistantMaterials'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
@@ -28,6 +30,7 @@ import { assertCoordinatorTurn, type TrustedTurn } from '@main/ai/agentSession/p
 import { resolveWorkspaceFile } from '@main/ai/channels'
 import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import type { Disposable } from '@main/core/lifecycle'
+import { resolveWorkspaceFileProjectTx } from '@main/services/file'
 import { type FileAttachment, MAX_FILE_SIZE_BYTES } from '@main/utils/downloadAsBase64'
 import { isOutsidePath, lstat, openReadableFileSnapshot, realpath } from '@main/utils/file'
 import type { DeliveryPayload } from '@shared/ai/agentSessionDelivery'
@@ -250,15 +253,50 @@ export function describeSelectedMaterials(origin: TrustedTurn, input: MaterialSe
   }
 }
 
-export function readPaPlanSourceTx(tx: DbOrTx, sessionId: string, sourceRef: string, ref: string): PaPlanSource {
+function trustedWorkspacePlanFileTx(
+  tx: DbOrTx,
+  sessionId: string,
+  sourceRef: string,
+  filePart: FileUIPart,
+  workspaceId?: string
+) {
+  const id = readCherryMeta(filePart)?.fileTokenSourceId
+  if (!id || !workspaceId) throw unavailableMaterial()
+  const grant = assistantPublicationService.inputWorkspaceFileTx(tx, sessionId, sourceRef, workspaceId, id)
+  if (!grant || !matchesWorkspaceFilePart(filePart, grant)) throw unavailableMaterial()
+  const { workspacePath } = resolveWorkspaceFileProjectTx(tx, workspaceId)
+  return { grant, workspacePath }
+}
+
+function selectedPlanFileTx(tx: DbOrTx, sessionId: string, sourceRef: string, ref: string) {
   const body = readMaterialSourcePartsTx(tx, { sessionId, sourceRef })
-  const {
-    selected: [{ filePart }]
-  } = selectMaterials(body, { attachments: [ref] })
+  return selectMaterials(body, { attachments: [ref] }).selected[0].filePart
+}
+
+export function readPaWorkspaceFileTx(tx: DbOrTx, source: PaPlanSource, workspaceId?: string) {
+  const { sessionId, sourceRef, ref, workspaceFileId } = source
+  const filePart = selectedPlanFileTx(tx, sessionId, sourceRef, ref)
+  const match = trustedWorkspacePlanFileTx(tx, sessionId, sourceRef, filePart, workspaceId)
+  if (workspaceFileId !== match.grant.id) throw unavailableMaterial()
+  return match
+}
+
+export function readPaPlanSourceTx(
+  tx: DbOrTx,
+  sessionId: string,
+  sourceRef: string,
+  ref: string,
+  workspaceId?: string
+): PaPlanSource {
+  const filePart = selectedPlanFileTx(tx, sessionId, sourceRef, ref)
   const source = { ref, name: filePart.filename ?? 'file', sessionId, sourceRef }
   const fileEntryId = readCherryMeta(filePart)?.fileEntryId
-  if (!fileEntryId || !stillUploaded(tx, sourceRef, filePart, fileEntryId)) throw unavailableMaterial()
-  return { ...source, fileEntryId }
+  if (fileEntryId) {
+    if (!stillUploaded(tx, sourceRef, filePart, fileEntryId)) throw unavailableMaterial()
+    return { ...source, fileEntryId }
+  }
+  const { grant } = trustedWorkspacePlanFileTx(tx, sessionId, sourceRef, filePart, workspaceId)
+  return { ...source, workspaceFileId: grant.id }
 }
 
 export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelection): Promise<PreparedMaterial[]> {

@@ -8,6 +8,7 @@ import { personalAssistantService } from '@data/services/PersonalAssistantServic
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 
+import { readScheduledTurnTx } from '../agents/paScheduleRuns'
 import type { CoordinatorFact } from '../agents/prompt/coordinatorPrompt'
 
 export type SessionAccess =
@@ -126,6 +127,12 @@ type TurnIdentity<Permission> = {
   turnRef: string
   sourceRef: string
   sourceRefs?: readonly string[]
+  scheduledRun?: Readonly<{
+    id: string
+    taskId: string
+    operationKind: 'initialize' | 'manual' | null
+    execution: 'work' | 'coordinate'
+  }>
   checkPermission?: () => boolean
   permission: Permission
 }
@@ -149,8 +156,24 @@ export function createTrustedTurn<Permission extends object>(
   const source = personalAssistantService.getPiTurnSource(live)
   if (!source || source.data.locallyHandled || source.data.stagedFollowup || source.data.wakeupKind) return undefined
 
+  const scheduled = headless
+    ? readScheduledTurnTx(application.get('DbService').getDb(), sessionId, sourceRef, turnRef)
+    : null
   try {
-    if (source.purpose === 'coordinator') {
+    if (scheduled) {
+      const { execution, targetAgentId } = scheduled.plan
+      if (
+        source.envelope ||
+        source.status !== null ||
+        source.inReplyTo !== null ||
+        targetAgentId !== agentId ||
+        execution === 'remind' ||
+        (execution === 'coordinate'
+          ? source.purpose !== 'coordinator'
+          : source.purpose !== 'ordinary' && source.purpose !== 'worker')
+      )
+        return undefined
+    } else if (source.purpose === 'coordinator') {
       const binding = personalAssistantService.getCoordinatorBinding(sessionId)
       if (!binding || binding.agentId !== agentId) return undefined
       if (headless) {
@@ -197,6 +220,15 @@ export function createTrustedTurn<Permission extends object>(
     turnRef,
     sourceRef,
     ...(live.sourceRefs && { sourceRefs: Object.freeze([...live.sourceRefs]) }),
+    ...(scheduled &&
+      scheduled.plan.execution !== 'remind' && {
+        scheduledRun: Object.freeze({
+          id: scheduled.run.id,
+          taskId: scheduled.run.taskId,
+          operationKind: scheduled.run.operationKind,
+          execution: scheduled.plan.execution
+        })
+      }),
     ...(live.checkPermission && { checkPermission: live.checkPermission }),
     permission,
     [trustedTurnBrand]: true as const
@@ -206,6 +238,22 @@ export function createTrustedTurn<Permission extends object>(
 }
 
 /** Check the precise Main-issued object again after any asynchronous preparation. */
+export function assertScheduledToolTurn(turn: TrustedTurn) {
+  const headless = issuedTurns.get(turn)
+  if (
+    !headless ||
+    !turn.scheduledRun ||
+    !turn.permission ||
+    typeof turn.permission !== 'object' ||
+    !turn.checkPermission ||
+    !turn.checkPermission()
+  )
+    throw DataApiErrorFactory.notFound('Schedule turn')
+  const live = createTrustedTurn({ ...turn, headless, permission: turn.permission })
+  if (live?.scheduledRun?.id !== turn.scheduledRun.id) throw DataApiErrorFactory.notFound('Schedule turn')
+  return live.scheduledRun
+}
+
 export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactiveOnly?: boolean }): void {
   const headless = issuedTurns.get(turn)
   if (
@@ -214,7 +262,9 @@ export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactive
     !turn.permission ||
     typeof turn.permission !== 'object' ||
     !createTrustedTurn({ ...turn, headless, permission: turn.permission }) ||
-    !personalAssistantService.getCoordinatorBinding(turn.sessionId)
+    !personalAssistantService.getCoordinatorBinding(turn.sessionId) ||
+    (turn.scheduledRun &&
+      (turn.scheduledRun.execution !== 'coordinate' || turn.scheduledRun.operationKind === 'initialize'))
   )
     throw DataApiErrorFactory.notFound('Coordinator turn')
 }

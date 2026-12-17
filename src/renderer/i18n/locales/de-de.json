@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Anhänge",
   "personal_assistant.conversation": "Unterhaltung",
   "personal_assistant.file_unavailable": "Diese Datei ist nicht mehr verfügbar.",
+  "personal_assistant.input.link_workspace_file": "Arbeitsbereichsdatei verknüpfen",
   "personal_assistant.input.placeholder": "Stelle eine Frage oder gib mir eine Aufgabe",
   "personal_assistant.link.error": "Diese Unterhaltung konnte nicht aktualisiert werden.",
   "personal_assistant.link.help": "Verknüpfe eine bestehende Unterhaltung, damit der persönliche Assistent dort weiterarbeiten kann. Du kannst die Unterhaltung weiterhin unter „Arbeit“ nutzen.",

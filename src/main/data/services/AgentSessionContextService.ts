@@ -8,6 +8,7 @@ import { agentDurableStoreTable as durableStores, type AgentDurableStoreRow } fr
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
 import {
   agentSessionContextTable as contexts,
+  isManagedScheduleContext,
   type AgentSessionContextRow,
   type AgentSessionContextRuntimeKind,
   type AgentSessionProjectionState,
@@ -86,6 +87,7 @@ class AgentSessionContextService {
           ) THEN 1 ELSE 0 END
         FROM agent_session_message m
         WHERE m.session_id = ${sessionId} AND m.id = ${branchHeadId}
+          AND json_type(m.data, '$.managedScheduleRunId') IS NULL
         UNION ALL
         SELECT
           parent.id,
@@ -112,7 +114,12 @@ class AgentSessionContextService {
 
     let contextRow: AgentSessionContextRow | undefined
     if (pathRows.length > 0) {
-      const sessionContexts = tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()
+      const sessionContexts = tx
+        .select()
+        .from(contexts)
+        .where(eq(contexts.sessionId, sessionId))
+        .all()
+        .filter((ctx) => !isManagedScheduleContext(ctx))
       const byId = new Map(sessionContexts.map((row) => [row.id, row]))
       const rank = (ctx: AgentSessionContextRow) =>
         (preferredKind && ctx.runtimeKind === preferredKind ? 0 : 2) + (ctx.status === 'active' ? 0 : 1)
@@ -252,7 +259,7 @@ class AgentSessionContextService {
       .get()
 
     const shouldSupersede = options.supersedeSession ?? row.parentContextId === null
-    if (!shouldSupersede) return { activated, superseded: [] }
+    if (!shouldSupersede || isManagedScheduleContext(row)) return { activated, superseded: [] }
 
     return { activated, superseded: this.supersedeIncompatibleRootsTx(tx, row, now) }
   }
@@ -270,13 +277,15 @@ class AgentSessionContextService {
         )
       )
       .all()
-    const incompatible = candidates.filter(
-      (candidate) =>
-        candidate.runtimeKind !== row.runtimeKind ||
-        (row.runtimeKind === 'local' && candidate.localProviderId !== row.localProviderId) ||
-        (row.runtimeKind === 'claude-code' &&
-          (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
-    )
+    const incompatible = candidates
+      .filter((candidate) => !isManagedScheduleContext(candidate))
+      .filter(
+        (candidate) =>
+          candidate.runtimeKind !== row.runtimeKind ||
+          (row.runtimeKind === 'local' && candidate.localProviderId !== row.localProviderId) ||
+          (row.runtimeKind === 'claude-code' &&
+            (candidate.runtimeMeta?.configDir ?? null) !== (row.runtimeMeta?.configDir ?? null))
+      )
     if (incompatible.length === 0) return []
 
     return tx
@@ -737,6 +746,23 @@ class AgentSessionContextService {
       .run()
   }
 
+  retireManagedScheduleContextsTx(tx: DbOrTx, sessionId: string, taskId?: string) {
+    tx.update(contexts)
+      .set({
+        projectionState: sql`json_set(${contexts.projectionState}, '$.managedSchedule.retired', json('true'))`
+      })
+      .where(
+        and(
+          eq(contexts.sessionId, sessionId),
+          sql`json_type(${contexts.projectionState}, '$.managedSchedule') = 'object'`,
+          taskId !== undefined
+            ? sql`json_extract(${contexts.projectionState}, '$.managedSchedule.taskId') = ${taskId}`
+            : undefined
+        )
+      )
+      .run()
+  }
+
   reserveBranchTx(
     tx: DbOrTx,
     binding: Pick<AgentSessionContextRow, 'sessionId' | 'runtimeKind'> &
@@ -862,7 +888,13 @@ class AgentSessionContextService {
       tx
         .select()
         .from(contexts)
-        .where(and(eq(contexts.sessionId, sessionId), eq(contexts.nativeThreadId, nativeId)))
+        .where(
+          and(
+            eq(contexts.sessionId, sessionId),
+            eq(contexts.nativeThreadId, nativeId),
+            sql`json_type(${contexts.projectionState}, '$.managedSchedule') IS NULL`
+          )
+        )
         .get()
     if (context?.nativeThreadId !== nativeId) throw new Error('Native edit identity does not match the selected branch')
     const messageIds = Object.keys(checkpointMapping)

@@ -94,6 +94,16 @@ export {
   requirePersonalAssistantSender
 } from './personalAssistantUploads'
 
+export {
+  assertClaimedWorkspaceFilesTx,
+  claimPersonalAssistantWorkspaceFiles,
+  openPersonalAssistantWorkspaceFile,
+  type PendingWorkspaceFile,
+  resolveWorkspaceFileProjectTx,
+  selectPersonalAssistantWorkspaceFile,
+  workspaceFilePart
+} from './personalAssistantWorkspaceFiles'
+
 export { FileIntakeService, FileIntakeError, type FileIntakeOwner } from './FileIntakeService'
 
 export { FileObservationService } from './observation/FileObservationService'

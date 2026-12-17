@@ -11,7 +11,10 @@ import { resolveMcpSkillToolAccess } from '@main/ai/toolApproval/builtinToolPoli
 import { checkCommand, commandContextChangedReason } from '@main/ai/toolApproval/commandPolicy'
 import { detectGlobalInstall, detectMiseMutation } from '@main/ai/toolApproval/dependencyGuard'
 import {
+  isAllowedInPaObservation,
   isAllowedInReadonlyEventTurn,
+  isPaScheduledObservationTool,
+  PA_OBSERVATION_BLOCK_REASON,
   READONLY_EVENT_TURN_BLOCK_REASON
 } from '@main/ai/toolApproval/readonlyEventPolicy'
 import type { ToolGuardInteractionState } from '@main/ai/toolApproval/toolGuards'
@@ -37,10 +40,14 @@ export interface PiApprovalContext {
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
   canDispatchProjectWork?(name: string): boolean
+  canStageScheduleNotice?(name: string): boolean
+  canUseScheduleObservation?(): boolean
   builtinRole?: string
   getExternalMcpApproval?(toolName: string): 'auto' | 'prompt' | undefined
   /** Contained `bash` calls run in the connection's shell sandbox. */
   sandboxed?: boolean
+  managedScheduleInitialization?: boolean
+  managedScheduleWake?: boolean
 }
 
 export const MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL =
@@ -77,6 +84,35 @@ export async function readPiApprovalFacts(
       : 'other'
   const interaction = ctx.getInteractionState()
   const mode = ctx.getPermissionMode() ?? 'default'
+  if (ctx.managedScheduleWake || ctx.managedScheduleInitialization || isPaScheduledObservationTool(name)) {
+    const allowed =
+      !ctx.managedScheduleWake &&
+      !call.fromSubagent &&
+      !ctx.isDisabled(name) &&
+      (ctx.managedScheduleInitialization
+        ? isAllowedInPaObservation(name)
+        : interaction.currentTurn === 'headless' &&
+          !interaction.readonlyEventTurn &&
+          ctx.canUseScheduleObservation?.() === true)
+    return {
+      category: 'other',
+      allowUnattended: allowed,
+      autoApproved: allowed,
+      disabled: !allowed,
+      approvalRequired: false,
+      nonBypassable: true,
+      withinAllowedRoots: false,
+      permissionMode: mode,
+      destructive: false,
+      ...(!allowed && {
+        mandatoryBlock: ctx.managedScheduleWake
+          ? 'Scheduled status turns do not run tools.'
+          : ctx.managedScheduleInitialization
+            ? PA_OBSERVATION_BLOCK_REASON
+            : 'This tool requires the current authorized scheduled observation turn.'
+      })
+    }
+  }
   const skillAccess = resolveMcpSkillToolAccess(name, input)
   const headlessToolsAuthorized =
     interaction.currentTurn === 'headless' &&
@@ -92,8 +128,15 @@ export async function readPiApprovalFacts(
     !interaction.readonlyEventTurn &&
     !disabledProjectTarget(input) &&
     ctx.canDispatchProjectWork?.(name) === true
+  const planLocalNotice =
+    !call.fromSubagent &&
+    interaction.currentTurn === 'headless' &&
+    !interaction.readonlyEventTurn &&
+    ctx.canStageScheduleNotice?.(name) === true
   const allowUnattended =
-    projectDispatch || (headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool))
+    planLocalNotice ||
+    projectDispatch ||
+    (headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool))
   const terminal =
     name === 'terminal_send' && typeof input.terminal_id === 'string'
       ? application
@@ -179,7 +222,9 @@ export async function readPiApprovalFacts(
     ...(allowUnattended ? { allowUnattended: true } : {}),
     disabled,
     autoApproved:
-      browser === 'allow' || (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),
+      planLocalNotice ||
+      browser === 'allow' ||
+      (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),
     approvalRequired:
       (skillAccess ? skillAccess.approval === 'prompt' : ctx.approvalRequiredTools.has(name)) ||
       mcpApprovalRequired ||

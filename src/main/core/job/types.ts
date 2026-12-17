@@ -104,7 +104,7 @@ export interface JobHandler<TPayload = unknown> {
   /** Synchronously register a due occurrence. Return true when the handler owns the schedule. */
   tryRegisterFire?(schedule: JobScheduleSnapshot, now: number): boolean
   /** Reconcile overdue occurrences before arming a handler-owned schedule. */
-  recoverSchedule?(schedule: JobScheduleSnapshot, now: number): void
+  recoverSchedule?(schedule: JobScheduleSnapshot, now: number): boolean | void
   /** Optional. Called when a schedule fire was missed. */
   onMissed?(event: JobMissEvent): void | Promise<void>
   /**

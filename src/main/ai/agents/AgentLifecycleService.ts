@@ -13,6 +13,7 @@ import {
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assertNoOpenAssignmentSessionsTx } from '@data/services/assistantAssignmentAnchors'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
@@ -31,6 +32,7 @@ import {
   type ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import type { AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import { isPaPlanMetadata } from '@shared/data/api/schemas/paSchedules'
 import { KeyedMutex } from '@shared/utils/async'
 
 import {
@@ -220,6 +222,7 @@ export class AgentLifecycleService extends BaseService {
     options: { deleteConversations?: boolean; onAdmitted?: () => Promise<void> } = {}
   ) {
     return this.runOperation('delete-task:' + taskId, async () => {
+      if (isPaPlanMetadata(jobScheduleService.getById(taskId)?.metadata)) return false
       const taskSessionIds = () =>
         options.deleteConversations ? agentTaskService.listRelatedConversationIds(taskId) : []
       return this.withStableSessions(

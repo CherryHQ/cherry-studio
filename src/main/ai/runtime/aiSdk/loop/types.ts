@@ -108,6 +108,7 @@ export interface AgentOptions {
 
 export interface AgentLoopParams<T extends AppProviderKey = AppProviderKey> {
   contextOwner?: ContextOwner
+  privateDiagnostics?: true
   endpointType?: EndpointType
   providerId: T
   providerSettings: AppProviderSettingsMap[T]

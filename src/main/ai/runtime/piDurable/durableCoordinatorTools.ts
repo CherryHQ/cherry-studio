@@ -4,6 +4,7 @@ import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { LiveState } from '@earendil-works/pi-durable'
 
 import { loggerService } from '@logger'
+import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
 import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import { coordinatorInputRef, createTrustedTurn } from '@main/ai/agentSession/paAccess'
@@ -126,12 +127,19 @@ export function createDurableCoordinatorTools(
     hooks: [
       native.hook(native.GenerationTask, {
         async beforeRequest({ messages }, api, context) {
-          if (await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)) return
-          // Only amend this request. Durable keeps the same ordered declarations on the root transcript.
+          const origin = await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)
+          const scopedTools =
+            origin && typeof origin !== 'string'
+              ? origin.scheduledRun && !mayRequestPlanDelivery(origin)
+                ? new Set([coordinatorToolRuntimeName('send_to_user')])
+                : null
+              : toolsByName
+          if (!scopedTools) return
+          // Apply this request's permissions without rewriting the native tool declarations.
           return {
             messages: messages.map((message) =>
-              message.role === 'system' && message.toolsAdded?.some(({ name }) => toolsByName.has(name))
-                ? { ...message, toolsAdded: message.toolsAdded.filter(({ name }) => !toolsByName.has(name)) }
+              message.role === 'system' && message.toolsAdded?.some(({ name }) => scopedTools.has(name))
+                ? { ...message, toolsAdded: message.toolsAdded.filter(({ name }) => !scopedTools.has(name)) }
                 : message
             )
           }
@@ -188,6 +196,8 @@ export function createDurableCoordinatorTools(
           )
           if (!origin) return { block: UNAVAILABLE }
           if (typeof origin === 'string') return { block: origin }
+          if (origin.scheduledRun && tool.name === 'send_to_user' && !mayRequestPlanDelivery(origin))
+            return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)
           if (policy !== durableToolPolicySnapshot(approval, call.name)) return { block: POLICY_CHANGED }

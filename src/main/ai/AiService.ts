@@ -144,6 +144,7 @@ import { installProviderUserAgentInterceptor } from './utils/customFetch'
 import { type SplitImageParams, splitParamValues } from './utils/imageOptions'
 import { withMaskedGoogleInlineLimit } from './utils/maskedGoogleInlineLimit'
 import { normalizeImageEditInputs } from './utils/normalizeImageEditInputs'
+import { privateModelRequestError } from './utils/privateModelRequestError'
 import { routeToEndpoint } from './utils/provider'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from './utils/usageCapture'
 
@@ -219,7 +220,7 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 }
 
 function createCallerRetryWrap(
-  request: Pick<AiChatRequest, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
+  request: Pick<AsInProcess<AiChatRequest>, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
   handlesTransportRetry?: boolean
 ): ReturnType<typeof createRetryableWrap> {
@@ -236,6 +237,7 @@ function createCallerRetryWrap(
     ...policy,
     fallbacks: [],
     onRetryEvent,
+    privateDiagnostics: request.requestOptions?.privateDiagnostics,
     repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
   })
 }
@@ -378,6 +380,8 @@ export interface AiRequestOptions extends AiTransportOptions {
   signal?: AbortSignal
   /** Trusted caller owns retry scheduling for reported transport failures. */
   onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+  /** Main-owned requests whose prompts and errors must stay out of diagnostic capture. */
+  privateDiagnostics?: true
 }
 
 /** Widens `requestOptions` to accept the in-process shape on `AiService.*` method signatures. */
@@ -861,7 +865,7 @@ export class AiService extends BaseService {
       return await this.streamSdkText(request, signal, extraFeatures, reportTransportFailure)
     } catch (error) {
       reportTransportFailure?.(error)
-      throw error
+      throw request.requestOptions?.privateDiagnostics && !signal.aborted ? privateModelRequestError(error) : error
     }
   }
 
@@ -1068,6 +1072,7 @@ export class AiService extends BaseService {
 
     const agent = new Agent({
       contextOwner: request.contextOwner,
+      privateDiagnostics: request.requestOptions?.privateDiagnostics,
       endpointType,
       providerId: sdkConfig.providerId,
       providerSettings: sdkConfig.providerSettings,
@@ -2110,6 +2115,7 @@ export class AiService extends BaseService {
       throw new NoSuchModelError({ modelId: getRawModelId(model), modelType: 'languageModel' })
     }
     const built = await buildAgentParams({
+      privateDiagnostics: request.requestOptions?.privateDiagnostics,
       traceContext: request.usageContext?.traceContext,
       providerExchangeAttempt: request.usageContext?.providerExchangeAttempt,
       request,

@@ -97,7 +97,7 @@ Use the ordinary JobManager path unless a domain must commit its own receipt and
 
 For Personal Assistant plans, `registerRunTx` rechecks the current plan, target and branch. A synchronous write transaction inserts the job, records the run and conditionally advances the persisted occurrence. A rollback removes all three effects. A replay resolves the previous run ID even after job cleanup. Dispatch starts after commit. Generic run-now and catch-up commands leave these plans to their owner.
 
-Use the handler's `recoverSchedule` hook to reconcile overdue occurrences. Long calendar waits use bounded timer steps and re-read the current occurrence before registration.
+JobManager calls `recoverSchedule` before arming a handler-owned schedule. The handler can account for missed occurrences and return `false` to leave the schedule unarmed. Long calendar waits use bounded timer steps and re-read the current occurrence before registration.
 
 ## Enqueue observer (`onEnqueued`)
 

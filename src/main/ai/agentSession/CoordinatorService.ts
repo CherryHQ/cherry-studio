@@ -5,15 +5,24 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import { eligibleOwnerScheduleWakeTx } from '@main/ai/agents/paScheduleAwareness'
 import type { StreamListener } from '@main/ai/streamManager'
-import { assertPersonalAssistantUploadTx, consumePersonalAssistantUploads } from '@main/services/file'
+import {
+  assertPersonalAssistantUploadTx,
+  consumePersonalAssistantUploads,
+  assertClaimedWorkspaceFilesTx,
+  type PendingWorkspaceFile,
+  workspaceFilePart
+} from '@main/services/file'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
 import type { FileEntryId } from '@shared/data/types/file'
-import { readCherryMeta } from '@shared/data/types/uiParts'
+import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
 
 import { publishCoordinatorEvent } from './coordinatorEvents'
@@ -23,7 +32,7 @@ type Input = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
   'userMessageParts' | 'reasoningEffort' | 'fastMode' | 'serviceTier' | 'followUp'
 > &
-  Partial<WorkSelection> & { workspaceId?: string }
+  Partial<WorkSelection> & { workspaceId?: string; workspaceFiles?: readonly PendingWorkspaceFile[] }
 export type CoordinatorAdmission = Readonly<
   { sessionId: string; ref: string; readyAt: number } & (
     | {
@@ -31,13 +40,14 @@ export type CoordinatorAdmission = Readonly<
         workspaceId?: string
         selection?: WorkSelection
         uploadIds: readonly FileEntryId[]
+        workspaceFiles?: readonly PendingWorkspaceFile[]
         interactionWindowId?: WindowId
       }
     | { recover: true; updatedAt: number }
   )
 >
 
-// Only the relative deadlines matter. Scheduled inputs are not admitted in M1.
+// Compare first-ready deadlines only while the inputs remain eligible.
 const waitMs = { user_work: 5000, schedule: 30000 }
 
 /** Acquire once, from outside dispatch. Callers inside the topic lock only recheck eligibility. */
@@ -69,6 +79,27 @@ class CoordinatorService {
       if (!id) throw DataApiErrorFactory.notFound('Personal Assistant upload')
       return [id]
     })
+    const workspaceFiles = input.workspaceFiles ?? []
+    if (selection && workspaceFiles.length) throw DataApiErrorFactory.notFound('Personal Assistant workspace file')
+    const parts = workspaceFiles.length
+      ? [...input.userMessageParts, ...workspaceFiles.map(workspaceFilePart)]
+      : input.userMessageParts
+    const textIndex = parts.findIndex((part) => part.type === 'text')
+    if (workspaceFiles.length) {
+      const text = parts[textIndex]
+      const tokens = workspaceFiles.map(({ source }, index) => ({
+        kind: 'file' as const,
+        id: `file:${source.id}`,
+        label: source.filename,
+        index,
+        textOffset: text?.type === 'text' ? text.text.length : 0
+      }))
+      const content = withCherryMeta(text?.type === 'text' ? text : { type: 'text', text: '' }, {
+        composer: { version: 1, tokens }
+      })
+      if (textIndex < 0) parts.unshift(content)
+      else parts[textIndex] = content
+    }
     const result = await this.dispatch(
       {
         sessionId: mainSessionId,
@@ -78,9 +109,10 @@ class CoordinatorService {
         selection,
         workspaceId: input.workspaceId,
         uploadIds,
+        workspaceFiles,
         interactionWindowId
       },
-      input,
+      { ...input, userMessageParts: parts },
       subscriber,
       interactionWindowId
     )
@@ -129,6 +161,12 @@ class CoordinatorService {
       throw DataApiErrorFactory.notFound('Session', sessionId)
     if (!admission.recover) {
       for (const id of admission.uploadIds) assertPersonalAssistantUploadTx(tx, admission.interactionWindowId, id)
+      assertClaimedWorkspaceFilesTx(
+        tx,
+        admission.interactionWindowId,
+        admission.workspaceId,
+        admission.workspaceFiles ?? []
+      )
     } else {
       const pending = messages.getPendingCoordinatorInputTx(tx, sessionId)
       if (pending?.id !== admission.ref || pending.updatedAt !== admission.updatedAt)
@@ -165,9 +203,8 @@ class CoordinatorService {
   }
 
   /** Keep the original order among receipts whose branch can currently be advanced. */
-  nextReceipt(sessionId: string, accepted: readonly AgentSessionMessageEntity[]) {
+  nextReceiptTx(db: DbOrTx, sessionId: string, accepted: readonly AgentSessionMessageEntity[]) {
     if (!accepted.length) return undefined
-    const db = application.get('DbService').getDb()
     const head = getAgentSessionHead(db, sessionId)
     return accepted.find((message) => {
       if (messages.branchTip(sessionId, message.id, db) !== head) return false
@@ -192,20 +229,46 @@ class CoordinatorService {
     const db = application.get('DbService').getDb()
     if (getAgentSessionHead(db, sessionId) !== head || messages.branchTip(sessionId, receipt.id, db) !== head)
       return false
-    const candidates: Candidate[] = [
-      { ref: receipt.id, source: 'user_work', readyAt: Date.parse(receipt.createdAt), order: 0 }
-    ]
-    const user =
-      Array.from(this.waiting).find((item) => item.sessionId === sessionId) ??
-      messages.getCoordinatorInputOwner(sessionId)
-    if (user)
+    return this.nextBackgroundInputTx(db, sessionId, receipt, true)?.source === 'user_work'
+  }
+
+  nextBackgroundInputTx(
+    tx: DbOrTx,
+    sessionId: string,
+    receipt?: AgentSessionMessageEntity,
+    respectCoordinatorUser = false
+  ): Candidate | null {
+    const accepted: Candidate | null = receipt
+      ? { ref: receipt.id, source: 'user_work', readyAt: Date.parse(receipt.createdAt), order: 0 }
+      : null
+    const schedules = isPaSchedulingEnabled()
+    const scheduled = schedules && eligibleScheduledRunTx(tx, sessionId)
+    const wake = schedules && eligibleOwnerScheduleWakeTx(tx, sessionId)
+    if (!scheduled && !wake && !respectCoordinatorUser) return accepted
+
+    const runtime = application.get('AgentSessionRuntimeService')
+    if (
+      runtime.hasPendingCoordinatorInput?.(sessionId) ||
+      application.get('AiStreamManager').hasPendingSessionUser?.(buildAgentSessionTopicId(sessionId)) ||
+      this.hasWaitingUser(sessionId) ||
+      messages.getCoordinatorInputOwnerTx(tx, sessionId)
+    )
+      return { ref: sessionId, source: 'user', readyAt: 0, order: 0 }
+
+    const candidates: Candidate[] = accepted ? [accepted] : []
+    if (scheduled)
       candidates.push({
-        ref: 'ref' in user ? user.ref : user.id,
-        source: 'user',
-        readyAt: 'readyAt' in user ? user.readyAt : user.createdAt,
-        order: 1
+        ref: scheduled.run.id,
+        source: 'schedule',
+        readyAt: scheduled.run.createdAt,
+        order: 0
       })
-    return pickNext(candidates, waitMs)?.source === 'user_work'
+    if (wake) candidates.push({ ref: wake.run.id, source: 'schedule', wake: true, readyAt: wake.readyAt, order: 0 })
+    candidates.sort((a, b) => a.readyAt - b.readyAt || a.ref.localeCompare(b.ref))
+    return pickNext(
+      candidates.map((candidate, order) => ({ ...candidate, order })),
+      waitMs
+    )
   }
 }
 

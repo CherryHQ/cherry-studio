@@ -43,20 +43,27 @@ function metadata(path: string): FileMetadata {
   }
 }
 
-function installFileBridge(pickedPaths = [template, unrelated]) {
+function installFileBridge(
+  pickedPaths = [template, unrelated],
+  pickWorkspaceFile?: () => Promise<{ id: string; filename: string } | null>
+) {
   const select = vi.fn(async () => pickedPaths.map(metadata))
-  const request = vi.fn(async (route: string, input: { path?: string; id?: string; purpose?: string }) => {
-    switch (route) {
-      case 'file.create_internal_entry':
-        return { ok: true, data: { id: pathsToIds.get(input.path!) } }
-      case 'file.get_physical_path':
-        return { ok: true, data: `/tmp/cherry-storage/${input.id}.txt` }
-      case 'file.get_metadata':
-        return { ok: true, data: { kind: 'file', mime: 'text/plain', type: FILE_TYPE.TEXT, createdAt: 0, size: 12 } }
-      default:
-        throw new Error(`Unexpected route ${route}`)
+  const request = vi.fn(
+    async (route: string, input: { path?: string; id?: string; purpose?: string; workspaceId?: string }) => {
+      switch (route) {
+        case 'ai.personal_assistant.workspace_file.select':
+          return { ok: true, data: await pickWorkspaceFile?.() }
+        case 'file.create_internal_entry':
+          return { ok: true, data: { id: pathsToIds.get(input.path!) } }
+        case 'file.get_physical_path':
+          return { ok: true, data: `/tmp/cherry-storage/${input.id}.txt` }
+        case 'file.get_metadata':
+          return { ok: true, data: { kind: 'file', mime: 'text/plain', type: FILE_TYPE.TEXT, createdAt: 0, size: 12 } }
+        default:
+          throw new Error(`Unexpected route ${route}`)
+      }
     }
-  })
+  )
   const write = vi.fn(async () => undefined)
   Object.defineProperty(window, 'api', {
     configurable: true,
@@ -153,6 +160,51 @@ describe('PersonalAssistantComposer', () => {
     ).toEqual([
       { path: template, purpose: 'personal-assistant-upload' },
       { path: unrelated, purpose: 'personal-assistant-upload' }
+    ])
+  })
+
+  it('discards the picker result after switching projects and sends only an active linked file token', async () => {
+    const user = userEvent.setup()
+    const late = Promise.withResolvers<{ id: string; filename: string }>()
+    const live = { id: crypto.randomUUID(), filename: 'register.txt' }
+    const pick = vi
+      .fn()
+      .mockReturnValueOnce(late.promise)
+      .mockResolvedValueOnce(live)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(live)
+    const { request } = installFileBridge([template], pick)
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const view = render(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="first" />)
+    await getRichInput(user)
+    const link = () => user.click(screen.getByRole('button', { name: 'Link workspace file' }))
+    await link()
+    view.rerender(<PersonalAssistantComposer onSubmit={onSubmit} workspaceId="second" />)
+    await act(async () => late.resolve({ id: crypto.randomUUID(), filename: 'stale.txt' }))
+    expect(screen.queryByText('stale.txt')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Upload attachment' }))
+    await screen.findByText('report.txt')
+    await link()
+    const chip = (await screen.findByText(live.filename)).closest<HTMLElement>('[data-composer-token-kind="file"]')!
+    await user.click(within(chip).getByRole('button', { name: 'Delete' }))
+    await link()
+    expect(screen.queryByText(live.filename)).not.toBeInTheDocument()
+    expect(screen.getByText('report.txt')).toBeInTheDocument()
+    await link()
+    await screen.findByText(live.filename)
+    await user.click(screen.getByRole('button', { name: 'Send' }))
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledExactlyOnceWith([
+        { type: 'file', fileEntryId: templateId },
+        { type: 'workspace-file', id: live.id }
+      ])
+    )
+    expect(request.mock.calls.filter(([route]) => route === 'ai.personal_assistant.workspace_file.select')).toEqual([
+      ['ai.personal_assistant.workspace_file.select', { workspaceId: 'first' }],
+      ['ai.personal_assistant.workspace_file.select', { workspaceId: 'second' }],
+      ['ai.personal_assistant.workspace_file.select', { workspaceId: 'second' }],
+      ['ai.personal_assistant.workspace_file.select', { workspaceId: 'second' }]
     ])
   })
 

@@ -6,6 +6,7 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import {
+  type AssistantWorkspaceFile,
   assistantPublicationTable as publications,
   assistantWorkTable as assignments,
   type AssistantWorkRow
@@ -23,9 +24,11 @@ import type {
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
+import { agentTaskRunService } from './AgentTaskRunService'
 import { readAssignmentTx, readJointWorkTx } from './assistantAssignments'
 import {
   coordinatorResultFilePartsTx,
+  matchesWorkspaceFilePart,
   hasMaterialFileRefTx,
   readMaterialFileEntryTx,
   readMaterialPartsTx,
@@ -179,7 +182,14 @@ function globalSession(tx: DbOrTx) {
 
 class AssistantPublicationService {
   /** Only the Main-owned admission can create this input marker. A user role alone proves nothing. */
-  recordInputTx(tx: DbOrTx, sessionId: string, sourceId: string, selection?: WorkSelection, workspaceId?: string) {
+  recordInputTx(
+    tx: DbOrTx,
+    sessionId: string,
+    sourceId: string,
+    selection?: WorkSelection,
+    workspaceId?: string,
+    workspaceFiles?: readonly AssistantWorkspaceFile[]
+  ) {
     if (globalSession(tx) !== sessionId || !pa.isCoordinatorUserInput(sessionId, sourceId, tx)) unavailable()
     const selected = selection ? works.currentTx(tx, selection.workRef) : undefined
     if (selection) {
@@ -197,6 +207,28 @@ class AssistantPublicationService {
     if (project && (project.state !== 'active' || project.scope.binding === 'needs_repair'))
       throw DataApiErrorFactory.resourceLocked('Project', project.workspaceId, 'project unavailable')
     const parts = readMaterialPartsTx(tx, sessionId, sourceId)
+    if (workspaceFiles?.length) {
+      const tokens = new Set(
+        parts.flatMap((part) =>
+          part.type === 'text'
+            ? (readCherryMeta(part)
+                ?.composer?.tokens.filter((token) => token.kind === 'file')
+                .map((token) => token.id) ?? [])
+            : []
+        )
+      )
+      if (
+        !project ||
+        !workspaceId ||
+        selection ||
+        workspaceFiles.some(
+          (source) =>
+            !tokens.has(`file:${source.id}`) ||
+            !parts.some((part) => part.type === 'file' && matchesWorkspaceFilePart(part, source))
+        )
+      )
+        unavailable()
+    }
     const text = parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n')
     const files = parts.flatMap((p) => {
       const id = p.type === 'file' && readCherryMeta(p)?.fileEntryId
@@ -208,7 +240,13 @@ class AssistantPublicationService {
         sourceId,
         kind: 'input',
         intent: 'input',
-        project: project ? { workspaceId: project.workspaceId, revision: project.revision } : null,
+        project: project
+          ? {
+              workspaceId: project.workspaceId,
+              revision: project.revision,
+              ...(workspaceFiles?.length ? { workspaceFiles } : {})
+            }
+          : null,
         text,
         files,
         workRef: selection?.workRef,
@@ -218,7 +256,14 @@ class AssistantPublicationService {
   }
 
   inputProjectTx(tx: DbOrTx, sessionId: string, sourceId: string) {
-    return inputTx(tx, sessionId, sourceId)?.project ?? undefined
+    const project = inputTx(tx, sessionId, sourceId)?.project
+    return project ? { workspaceId: project.workspaceId, revision: project.revision } : undefined
+  }
+
+  inputWorkspaceFileTx(tx: DbOrTx, sessionId: string, sourceId: string, workspaceId: string, id: string) {
+    if (!pa.isCoordinatorUserInput(sessionId, sourceId, tx)) return
+    const project = inputTx(tx, sessionId, sourceId)?.project
+    return project?.workspaceId === workspaceId ? project.workspaceFiles?.find((file) => file.id === id) : undefined
   }
 
   selectionTx(tx: DbOrTx, sessionId: string, sourceId: string): WorkSelection | undefined {
@@ -236,9 +281,9 @@ class AssistantPublicationService {
     if (receipt?.status !== 'delivering') return
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work || work.ownerSessionId !== sessionId) return
-    const owner = inputTx(tx, sessionId, work.sourceId)
     const progress = receipt.kind === 'progress'
     if (progress && readAssignmentTx(tx, work.deliveryId)?.outcome) return
+    const owner = inputTx(tx, sessionId, work.sourceId)
     return owner ? { input: owner, work, progress } : undefined
   }
 
@@ -330,6 +375,52 @@ class AssistantPublicationService {
       .get().id
   }
 
+  publishScheduleNoticeTx(
+    tx: DbOrTx,
+    input: { runId: string; sessionId: string; sourceId: string; workspaceId?: string; text: string; files: string[] }
+  ): string {
+    const binding = pa.getCoordinatorBindingTx(tx, input.sessionId)
+    if (!binding || (binding.workspaceId && binding.workspaceId !== input.workspaceId) || !input.text.trim())
+      unavailable()
+    if (
+      !tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.sessionId, input.sessionId), eq(messages.id, input.sourceId), eq(messages.role, 'user')))
+        .get()
+    )
+      unavailable()
+    const project = input.workspaceId ? findProjectTx(tx, input.workspaceId) : undefined
+    if (input.workspaceId && !project) unavailable()
+    const intent = `schedule:${input.runId}`
+    const values = {
+      sessionId: input.sessionId,
+      sourceId: input.sourceId,
+      kind: 'notice' as const,
+      intent,
+      text: input.text,
+      files: input.files,
+      project: project && { workspaceId: project.workspaceId, revision: project.revision }
+    }
+    const existing = tx
+      .select()
+      .from(publications)
+      .where(
+        and(
+          eq(publications.sessionId, input.sessionId),
+          eq(publications.sourceId, input.sourceId),
+          eq(publications.intent, intent)
+        )
+      )
+      .get()
+    if (existing) {
+      if (existing.text !== values.text || JSON.stringify(existing.files) !== JSON.stringify(values.files))
+        throw DataApiErrorFactory.conflict('The confirmed schedule notice has different content.', 'Schedule notice')
+      return existing.id
+    }
+    return tx.insert(publications).values(values).returning({ id: publications.id }).get().id
+  }
+
   conversation(): AssistantConversation {
     const tx = application.get('DbService').getDb()
     const sessionId = globalSession(tx)
@@ -342,7 +433,9 @@ class AssistantPublicationService {
       .orderBy(publications.id)
       .all()
     const covered = new Set(
-      rows.filter(({ row }) => row.kind === 'answer' || row.kind === 'notice').map(({ row }) => row.sourceId)
+      rows
+        .filter(({ row }) => !row.intent.startsWith('schedule:') && (row.kind === 'answer' || row.kind === 'notice'))
+        .map(({ row }) => row.sourceId)
     )
     const accepted = tx
       .select({ sourceId: assignments.sourceId })
@@ -365,9 +458,21 @@ class AssistantPublicationService {
                 return member?.ownerSessionId === sessionId ? [member] : []
               })
           : [{ workRef, revision }]
+      const scheduled = row.intent.startsWith('schedule:')
+        ? agentTaskRunService.getManagedRunTx(tx, row.intent.slice('schedule:'.length))
+        : null
       const attachments = row.files.flatMap((id, index) => {
         if (kind === 'input' && !hasMaterialFileRefTx(tx, sourceId, id)) return []
         if (
+          scheduled &&
+          (scheduled.localPublicationId !== row.id ||
+            scheduled.reportSessionId !== row.sessionId ||
+            !scheduled.assistantMessageId ||
+            !hasMaterialFileRefTx(tx, scheduled.assistantMessageId, id))
+        )
+          return []
+        if (
+          !scheduled &&
           kind !== 'input' &&
           !work.some(
             (card) =>
@@ -387,6 +492,9 @@ class AssistantPublicationService {
         createdAt,
         attachments,
         ...(row.project && { workspaceId: row.project.workspaceId }),
+        ...(kind === 'input' && row.project?.workspaceFiles?.length
+          ? { workspaceFiles: row.project.workspaceFiles.map(({ filename }) => filename) }
+          : {}),
         ...(workRef && revision ? { workRef, revision } : {})
       }
       if (kind === 'input' && !covered.has(sourceId)) {

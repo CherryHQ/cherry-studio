@@ -1,21 +1,27 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { EventEmitter } from 'node:events'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { text as readStreamText } from 'node:stream/consumers'
 
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { callKeyOf } from '@cherrystudio/agent-behavior'
 import { runtimeId } from '@cherrystudio/agent-runtime'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { persistToolOutputText } from '@main/ai/contextBuild/toolOutputStore'
+import { readPaPlanSourceTx, readPaWorkspaceFileTx } from '@main/ai/messages/coordinatorAttachments'
 import { createPiInteractionPorts } from '@main/ai/runtime/piDurable/piBehaviorHost'
 import type { MainDispatchRequest, StreamListener } from '@main/ai/streamManager'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
@@ -24,12 +30,15 @@ import { WindowType } from '@main/core/window/types'
 import { aiHandlers } from '@main/ipc/handlers/ai'
 import { fileHandlers } from '@main/ipc/handlers/file'
 import { IpcRouter } from '@main/ipc/IpcRouter'
-import { FileManager } from '@main/services/file'
+import { FileManager, openPersonalAssistantWorkspaceFile } from '@main/services/file'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 import { fileRequestSchemas } from '@shared/ipc/schemas/file'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { toFileUrl } from '@shared/utils/file'
+
+vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
 
 const router = new IpcRouter(aiRequestSchemas, aiHandlers)
 const fileRouter = new IpcRouter(fileRequestSchemas, fileHandlers)
@@ -38,7 +47,7 @@ const text = [{ type: 'text', text: 'Continue this report' }]
 
 describe('Personal Assistant command and approval boundaries', () => {
   const dbh = setupTestDatabase()
-  const webContents = { isDestroyed: () => false, send: vi.fn() }
+  const webContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: vi.fn() })
   const invalidate = vi.fn()
   const otherWindow = { senderId: 'other-window' }
   const otherWebContents = { isDestroyed: () => false, send: vi.fn() }
@@ -202,6 +211,160 @@ describe('Personal Assistant command and approval boundaries', () => {
       filename: 'source.txt'
     })
     expect(readCherryMeta(attachment)).toEqual({ fileEntryId: uploaded.id })
+  })
+
+  it('links one workspace file through a native picker and reopens the admitted source by its private token', async () => {
+    const root = await realpath(directory)
+    const project = join(root, 'project')
+    const outside = join(root, 'other')
+    await Promise.all([mkdir(project), mkdir(outside)])
+    const workspaceId = 'workspace-active'
+    const foreignId = 'workspace-foreign'
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values([
+        { id: workspaceId, name: 'Project', path: project, orderKey: 'a1' },
+        { id: foreignId, name: 'Other', path: outside, orderKey: 'a2' }
+      ])
+      .run()
+    personalAssistantService.enableProject({ workspaceId })
+    personalAssistantService.enableProject({ workspaceId: foreignId })
+    const chosen = join(project, 'register.txt')
+    const foreign = join(outside, 'register.txt')
+    const escape = join(project, 'escape.txt')
+    await Promise.all([writeFile(chosen, 'A'), writeFile(foreign, 'private')])
+    await symlink(foreign, escape, 'file')
+
+    const picker = vi.mocked(dialog.showOpenDialog)
+    const pick = (input: unknown = { workspaceId }) =>
+      router.dispatch('ai.personal_assistant.workspace_file.select', input, window) as Promise<{
+        id: string
+        filename: string
+      }>
+    await expect(pick({ workspaceId, path: chosen })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: [foreign] })
+    await expect(pick()).rejects.toMatchObject({ code: 'INTERNAL' })
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: [escape] })
+    await expect(pick()).rejects.toMatchObject({ code: 'INTERNAL' })
+    picker.mockResolvedValueOnce({ canceled: false, filePaths: [chosen] })
+    const selected = await pick()
+    expect(selected).toEqual({ id: expect.any(String), filename: 'register.txt' })
+    expect(picker).toHaveBeenLastCalledWith(expect.objectContaining({ webContents }), {
+      defaultPath: project,
+      properties: ['openFile']
+    })
+
+    const dispatch = vi.fn(
+      async (_subscriber: StreamListener, request: MainDispatchRequest, admission: CoordinatorAdmission) => {
+        if (request.trigger !== 'submit-message' || admission.recover) throw new Error('Expected new input')
+        application.get('DbService').withWriteTx((tx) => {
+          coordinatorService.assertInputTx(tx, binding.mainSessionId, admission)
+          agentSessionMessageService.saveMessage(
+            {
+              sessionId: binding.mainSessionId,
+              message: { id: admission.ref, role: 'user', status: 'success', data: { parts: request.userMessageParts } }
+            },
+            { db: tx }
+          )
+          assistantPublicationService.recordInputTx(
+            tx,
+            binding.mainSessionId,
+            admission.ref,
+            admission.selection,
+            admission.workspaceId,
+            admission.workspaceFiles?.map(({ source }) => source)
+          )
+        })
+        return { mode: 'started' }
+      }
+    )
+    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    const submit = (scope: string, sender = window, id = selected.id) =>
+      router.dispatch(
+        'ai.personal_assistant.submit',
+        {
+          workspaceId: scope,
+          userMessageParts: [{ type: 'workspace-file', id }]
+        },
+        sender
+      )
+    const blocked = { mode: 'blocked', reason: 'attachment-unavailable' }
+    await expect(submit(foreignId)).resolves.toEqual(blocked)
+    await expect(submit(workspaceId, otherWindow)).resolves.toEqual(blocked)
+    await expect(submit(workspaceId, window, crypto.randomUUID())).resolves.toEqual(blocked)
+    expect(dispatch).not.toHaveBeenCalled()
+
+    await expect(submit(workspaceId)).resolves.toEqual({ mode: 'accepted' })
+    await expect(submit(workspaceId)).resolves.toEqual(blocked)
+    const [, request, admission] = dispatch.mock.calls[0]
+    const readPlanSource = (scope?: string, ref = 'f1') =>
+      readPaPlanSourceTx(dbh.db, binding.mainSessionId, admission.ref, ref, scope)
+    const planned = readPlanSource(workspaceId)
+    expect(planned).toEqual({
+      ref: 'f1',
+      name: selected.filename,
+      sessionId: binding.mainSessionId,
+      sourceRef: admission.ref,
+      workspaceFileId: selected.id
+    })
+    expect(() => readPlanSource()).toThrow()
+    expect(() => readPlanSource(foreignId)).toThrow()
+    expect(() => readPlanSource(workspaceId, 'f2')).toThrow()
+    expect(() =>
+      readPaWorkspaceFileTx(dbh.db, { ...planned, workspaceFileId: crypto.randomUUID() }, workspaceId)
+    ).toThrow()
+    expect(JSON.stringify(request)).not.toContain(root)
+    expect(assistantPublicationService.conversation().entries[0]).toMatchObject({
+      workspaceId,
+      workspaceFiles: ['register.txt'],
+      attachments: []
+    })
+    expect(
+      assistantPublicationService.inputWorkspaceFileTx(
+        dbh.db,
+        binding.mainSessionId,
+        admission.ref,
+        foreignId,
+        selected.id
+      )
+    ).toBeUndefined()
+    const grant = assistantPublicationService.inputWorkspaceFileTx(
+      dbh.db,
+      binding.mainSessionId,
+      admission.ref,
+      workspaceId,
+      selected.id
+    )!
+
+    const read = async () => {
+      const source = await openPersonalAssistantWorkspaceFile(AbsoluteFilePathSchema.parse(project), grant)
+      try {
+        const text = await readStreamText(source.opened.createReadStream())
+        source.assertCurrent()
+        return text
+      } finally {
+        await source.opened.close()
+      }
+    }
+    await expect(read()).resolves.toBe('A')
+    const replacement = join(project, 'replacement.txt')
+    await writeFile(replacement, 'A+B')
+    await rename(replacement, chosen)
+    await expect(read()).resolves.toBe('A+B')
+    const live = await openPersonalAssistantWorkspaceFile(AbsoluteFilePathSchema.parse(project), grant)
+    try {
+      await rm(chosen)
+      await symlink(foreign, chosen, 'file')
+      expect(live.assertCurrent).toThrow()
+    } finally {
+      await live.opened.close()
+    }
+    await expect(read()).rejects.toThrow()
+    personalAssistantService.updateProject(workspaceId, {
+      state: 'paused',
+      expectedRevision: personalAssistantService.resolveProject(workspaceId).revision
+    })
+    expect(() => readPaWorkspaceFileTx(dbh.db, planned, workspaceId)).toThrow()
   })
 
   it('checks the upload inside the admission transaction and consumes it only after acceptance', async () => {
