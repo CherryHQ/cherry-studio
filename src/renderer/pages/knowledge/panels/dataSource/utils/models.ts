@@ -161,8 +161,10 @@ export const dataSourceTypeDisplayConfig: DataSourceTypeDisplayConfigMap = {
       const name = parsePath(path).segments.at(-1)
       if (!name) return getKnowledgeItemDisplayTitle(item)
 
-      // Keep All can retain distinct names that differ only by edge whitespace.
-      return name.replace(/^[ \t]+|[ \t]+$/g, (edge) => edge.replaceAll(' ', '␣').replaceAll('\t', '␉'))
+      // Quote literal markers so they stay distinct from marked edge whitespace.
+      return name
+        .replace(/[␣␉]/g, "'$&'")
+        .replace(/^[ \t]+|[ \t]+$/g, (edge) => edge.replaceAll(' ', '␣').replaceAll('\t', '␉'))
     },
     getSuffix: () => '',
     getMetaParts: (item, { language }) => getRelativeMetaParts(item.updatedAt, language),
