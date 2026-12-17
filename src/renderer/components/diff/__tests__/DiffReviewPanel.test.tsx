@@ -135,6 +135,137 @@ const workspaceTarget = {
   target: { kind: 'scope', scopeId: 'vcs:working', filePath: 'src/deleted.ts' }
 } as const
 
+const savedFiles = ['src/a.ts', 'src/mcv-saved-b.txt'].map((path) => ({
+  path,
+  previousPath: null,
+  kind: 'modified' as const,
+  additions: 1,
+  deletions: 1,
+  binary: false
+}))
+const workspaceFiles = [...savedFiles, { ...savedFiles[0], path: 'src/slow-workspace.txt' }]
+const directTarget = { ...workspaceTarget.target, filePath: 'src/slow-workspace.txt' }
+
+function makeReviewPanel(workspace: Pick<AgentDiffSourceContribution, 'listScopes' | 'listFiles'>) {
+  const registry = new UiPluginRegistry()
+  const source = { ...makeTurnBuiltInSource(), listFiles: async () => savedFiles }
+  registry.registerPlugin(
+    defineUiPlugin({
+      id: 'plugin.git',
+      setup(ctx) {
+        ctx.contribute(agentDiffSourcePoint, { ...source, id: 'git', order: 10, ...workspace })
+      }
+    })
+  )
+  const panel = (seq?: number) => (
+    <DiffReviewPanel
+      active
+      scope={baseSessionScope}
+      builtInSource={source}
+      registry={registry}
+      targetRequest={seq === undefined ? undefined : { seq, target: directTarget }}
+    />
+  )
+  return { registry, panel }
+}
+
+function expectSelection(scopeId: string, path: string) {
+  expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent(
+    scopeId === 'session:all' ? 'All session changes' : 'Working tree'
+  )
+  expect(within(screen.getByRole('treeitem', { selected: true })).getByTitle(path)).toBeInTheDocument()
+  expect(screen.getByText(path)).toBeInTheDocument()
+  expect(screen.getByTestId('styled-diff-view')).toHaveTextContent(`old:${scopeId}->new:${path}`)
+}
+
+describe('DiffReviewPanel direct file requests', () => {
+  it('keeps a manual file selection when the requested scope arrives and accepts a newer request', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const { panel } = makeReviewPanel({ listScopes: () => slow.promise, listFiles: async () => workspaceFiles })
+    const { rerender } = render(panel())
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all->new:src/a.ts')
+    rerender(panel(1))
+    await user.click(screen.getByRole('button', { name: /mcv-saved-b/ }))
+    expectSelection('session:all', 'src/mcv-saved-b.txt')
+    await act(async () => slow.resolve(workspaceScopes))
+    expectSelection('session:all', 'src/mcv-saved-b.txt')
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    expect(await screen.findByRole('menuitemradio', { name: 'Working tree' })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    rerender(panel(2))
+    await waitFor(() => expectSelection('vcs:working', directTarget.filePath))
+  })
+
+  it('opens the late requested file without manual input and keeps it when a higher priority source arrives', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const sibling = Promise.withResolvers<readonly DiffScopeDescriptor[]>()
+    const { panel, registry } = makeReviewPanel({
+      listScopes: () => slow.promise,
+      listFiles: async () => workspaceFiles
+    })
+    registry.registerPlugin(
+      defineUiPlugin({
+        id: 'plugin.sibling',
+        setup(ctx) {
+          ctx.contribute(agentDiffSourcePoint, {
+            ...makeTurnBuiltInSource(),
+            id: 'sibling',
+            order: 1,
+            listScopes: () => sibling.promise
+          })
+        }
+      })
+    )
+    const { rerender } = render(panel())
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:session:all->new:src/a.ts')
+    rerender(panel(1))
+    await act(async () => slow.resolve(workspaceScopes))
+    expectSelection('vcs:working', directTarget.filePath)
+    await act(async () => sibling.resolve([{ ...workspaceScopes[0], id: 'other', label: 'Other changes' }]))
+    expectSelection('vcs:working', directTarget.filePath)
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    expect(await screen.findByRole('menuitemradio', { name: 'Other changes' })).toBeInTheDocument()
+  })
+
+  it('updates the working tree without replacing a file picked while the requested file list loads', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<typeof workspaceFiles>()
+    const listFiles = vi.fn().mockResolvedValueOnce(savedFiles).mockReturnValue(slow.promise)
+    const { panel } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles })
+    const { rerender } = render(panel())
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
+    rerender(panel(1))
+    await waitFor(() => expect(listFiles).toHaveBeenCalledTimes(2))
+    await user.click(screen.getByRole('button', { name: /mcv-saved-b/ }))
+    await act(async () => slow.resolve(workspaceFiles))
+    expect(screen.getByRole('button', { name: /slow-workspace/ })).toBeInTheDocument()
+    expectSelection('vcs:working', 'src/mcv-saved-b.txt')
+  })
+
+  it('dismisses a failed target on manual file selection and keeps the file after refresh', async () => {
+    const user = userEvent.setup()
+    let failed = true
+    const { panel } = makeReviewPanel({
+      listScopes: async () => {
+        if (failed) throw new Error('transient failure')
+        return workspaceScopes
+      },
+      listFiles: async () => workspaceFiles
+    })
+    render(panel(1))
+    expect(await screen.findByTestId('diff-scope-unavailable-notice')).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: /mcv-saved-b/ }))
+    expect(screen.queryByTestId('diff-scope-unavailable-notice')).not.toBeInTheDocument()
+    failed = false
+    await user.click(screen.getByRole('button', { name: 'agent.diff.refresh' }))
+    expectSelection('session:all', 'src/mcv-saved-b.txt')
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    expect(await screen.findByRole('menuitemradio', { name: 'Working tree' })).toBeInTheDocument()
+  })
+})
+
 describe('DiffReviewPanel', () => {
   it('keeps the reviewed turn and file when a higher priority targeted source arrives after manual selection', async () => {
     const user = userEvent.setup()

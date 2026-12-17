@@ -532,19 +532,23 @@ function SessionDiffReviewPanel({
     }
   }, [selectedScope, selectedFile, createSourceContext])
 
+  const consumePendingTargetRequest = useCallback(() => {
+    if (latestTargetSeqRef.current >= 0) {
+      lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
+    }
+    pendingFilePathRef.current = null
+    setUnmatchedTargetScopeId(null)
+  }, [])
+
   const handleSelectScopeKey = useCallback(
     (scopeKey: string) => {
       const targetScope = loadedScopes.find((item) => item.key === scopeKey)
       if (!targetScope) return
-      if (latestTargetSeqRef.current >= 0) {
-        lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
-      }
-      setUnmatchedTargetScopeId(null)
-      pendingFilePathRef.current = null
+      consumePendingTargetRequest()
       setFullDiffForKey(null)
       setSelectedScope(targetScope)
     },
-    [loadedScopes]
+    [consumePendingTargetRequest, loadedScopes]
   )
 
   const handleToggleTree = useCallback(() => {
@@ -557,11 +561,13 @@ function SessionDiffReviewPanel({
 
   const handleSelectFile = useCallback(
     (file: DiffFileSummary) => {
+      consumePendingTargetRequest()
+      selectedFilePathRef.current = file.path
       setFullDiffForKey(null)
       setSelectedFilePath(file.path)
       if (!isWide) setNarrowTreeOpen(false)
     },
-    [isWide]
+    [consumePendingTargetRequest, isWide]
   )
 
   const handleLineComment = useMemo(() => {
