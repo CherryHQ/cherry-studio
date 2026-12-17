@@ -268,7 +268,7 @@ export function MinimalSettingsHome({ onOpenAll }: { onOpenAll: () => void }) {
           onClick={() => open('/settings/selection-assistant')}
         />
       </SettingsSection>
-      <SettingsSection title={t('settings.menuGroups.system')}>
+      <SettingsSection title={t('settings.system.title')}>
         <SettingRow className={rowClassName}>
           <SettingRowTitle>
             <SettingsItemLabel icon={DatabaseBackup}>{t('settings.general.backup.title')}</SettingsItemLabel>

@@ -99,7 +99,7 @@ vi.mock('react-i18next', () => ({
         'settings.screenshot.title': '截图',
         'settings.shortcuts.title': '快捷键',
         'settings.skills.title': '技能',
-        'settings.system.title': '系统',
+        'settings.system.title': zhCN['settings.system.title'],
         'settings.tool.file_processing.features.image_to_text.title': 'OCR',
         'settings.tool.file_processing.features.document_to_markdown.title':
           zhCN['settings.tool.file_processing.features.document_to_markdown.title']
@@ -132,6 +132,7 @@ describe('SettingsPage', () => {
     locationMock.pathname = '/settings'
     const { rerender } = render(minimalPage())
     expect(screen.queryByRole('button', { name: '技能' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '系统' })).toBeVisible()
 
     expect(screen.getByText('settings.minimal.connect_model_hint')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'settings.minimal.connect_model' }))
@@ -176,6 +177,7 @@ describe('SettingsPage', () => {
     )
 
     expect(screen.getByRole('button', { name: '本地模型' })).toBeVisible()
+    expect(screen.getByText('系统', { exact: true })).toBeVisible()
     expect(screen.getByText('Internal settings')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'settings.minimal.connect_model' })).not.toBeInTheDocument()
     expect(mockUseQuery).not.toHaveBeenCalledWith('/models', expect.anything())
