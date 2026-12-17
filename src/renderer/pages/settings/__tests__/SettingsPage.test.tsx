@@ -84,6 +84,7 @@ vi.mock('react-i18next', () => ({
         'settings.dependencies.title': zhCN['settings.dependencies.title'],
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
+        'settings.labs.title': zhCN['settings.labs.title'],
         'settings.menuGroups.automation': '效率',
         'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
         'settings.menuGroups.capabilities': '扩展',
@@ -212,7 +213,8 @@ describe('SettingsPage', () => {
     )
 
     expect(screen.getByRole('button', { name: '本地模型' })).toBeVisible()
-    expect(screen.getByText('系统', { exact: true })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
     expect(screen.getByText('Internal settings')).toBeVisible()
     expect(screen.queryByRole('button', { name: 'settings.minimal.connect_model' })).not.toBeInTheDocument()
     expect(mockUseQuery).not.toHaveBeenCalledWith('/models', expect.anything())

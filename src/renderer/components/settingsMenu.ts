@@ -212,7 +212,7 @@ export const settingsMenu: readonly SettingsMenuEntry[] = [
     route: '/settings/labs',
     titleKey: 'settings.labs.title',
     icon: createElement(FlaskConical),
-    groupKey: 'settings.system.title'
+    groupKey: 'settings.menuGroups.other'
   },
   {
     route: '/settings/about',
