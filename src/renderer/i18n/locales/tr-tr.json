@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "{{count}} okunmamış",
   "scheduledTasks.recent.upcoming": "Sıradakiler",
   "scheduledTasks.resume": "Devam et",
+  "scheduledTasks.run.coalescedReason": "Atlandı (başka bir çalıştırma hâlâ devam ediyor)",
   "scheduledTasks.run.elapsed": "{{minutes}} dakikadır",
   "scheduledTasks.run.missedTimes": "Kaçırıldı ({{count}})",
   "scheduledTasks.run.relayFailed": "Ajan yanıt veremedi",

@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "ยังไม่ได้อ่าน {{count}} รายการ",
   "scheduledTasks.recent.upcoming": "ถัดไป",
   "scheduledTasks.resume": "ดำเนินการต่อ",
+  "scheduledTasks.run.coalescedReason": "ข้ามแล้ว (การทำงานอื่นยังไม่เสร็จสิ้น)",
   "scheduledTasks.run.elapsed": "{{minutes}} นาที",
   "scheduledTasks.run.missedTimes": "พลาด ({{count}})",
   "scheduledTasks.run.relayFailed": "เอเจนต์ตอบกลับไม่สำเร็จ",

@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "{{count}} chưa đọc",
   "scheduledTasks.recent.upcoming": "Sắp chạy",
   "scheduledTasks.resume": "Tiếp tục",
+  "scheduledTasks.run.coalescedReason": "Đã bỏ qua (một lượt chạy khác vẫn đang diễn ra)",
   "scheduledTasks.run.elapsed": "{{minutes}} phút",
   "scheduledTasks.run.missedTimes": "Bị lỡ ({{count}})",
   "scheduledTasks.run.relayFailed": "Tác nhân không thể trả lời",

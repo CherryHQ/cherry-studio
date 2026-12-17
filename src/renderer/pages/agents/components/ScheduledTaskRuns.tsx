@@ -17,6 +17,7 @@ import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/S
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -90,6 +91,13 @@ function presentRun(
   return { icon: CircleStop, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
 }
 
+function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | null {
+  if (run.status === 'coalesced' || run.reasonCode === AGENT_TASK_RUN_COALESCED_REASON) {
+    return t('scheduledTasks.run.coalescedReason')
+  }
+  return run.result ?? run.error ?? null
+}
+
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
 export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTaskListItem | undefined) {
   if (run.reportSessionId) return run.reportSessionId
@@ -133,7 +141,7 @@ function TaskRunRow({
   useMinuteTick(running)
   const status = presentRun(run, t)
   const Icon = status.icon
-  const detail = run.result ?? run.error
+  const detail = presentRunDetail(run, t)
   const conversationId = runConversationId(run, task)
   const ref = useRef<HTMLDivElement>(null)
   const [flash, setFlash] = useState(focused)

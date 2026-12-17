@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "{{count}} por ler",
   "scheduledTasks.recent.upcoming": "A seguir",
   "scheduledTasks.resume": "Continuar",
+  "scheduledTasks.run.coalescedReason": "Execução ignorada (outra execução ainda está em curso)",
   "scheduledTasks.run.elapsed": "há {{minutes}} min",
   "scheduledTasks.run.missedTimes": "Perdida ({{count}})",
   "scheduledTasks.run.relayFailed": "O agente não conseguiu responder",

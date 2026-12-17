@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "未読 {{count}} 件",
   "scheduledTasks.recent.upcoming": "次の実行",
   "scheduledTasks.resume": "再開",
+  "scheduledTasks.run.coalescedReason": "スキップしました（別の実行がまだ続いています）",
   "scheduledTasks.run.elapsed": "{{minutes}} 分経過",
   "scheduledTasks.run.missedTimes": "未実行（{{count}} 回）",
   "scheduledTasks.run.relayFailed": "エージェントが返信できませんでした",

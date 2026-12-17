@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "{{count}} 則未讀",
   "scheduledTasks.recent.upcoming": "即將執行",
   "scheduledTasks.resume": "繼續",
+  "scheduledTasks.run.coalescedReason": "已略過（另一執行仍在進行）",
   "scheduledTasks.run.elapsed": "已 {{minutes}} 分鐘",
   "scheduledTasks.run.missedTimes": "錯過 {{count}} 次",
   "scheduledTasks.run.relayFailed": "智慧體未能回覆",

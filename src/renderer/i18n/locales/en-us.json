@@ -4622,6 +4622,7 @@
   "scheduledTasks.recent.unread": "{{count}} unread",
   "scheduledTasks.recent.upcoming": "Up next",
   "scheduledTasks.resume": "Continue",
+  "scheduledTasks.run.coalescedReason": "Skipped (another run is running)",
   "scheduledTasks.run.elapsed": "{{minutes}} min",
   "scheduledTasks.run.missedTimes": "Missed ({{count}})",
   "scheduledTasks.run.relayFailed": "The Agent couldn't reply",

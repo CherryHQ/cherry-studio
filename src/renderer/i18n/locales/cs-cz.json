@@ -4626,6 +4626,7 @@
   "scheduledTasks.recent.unread": "Nepřečteno: {{count}}",
   "scheduledTasks.recent.upcoming": "Následující",
   "scheduledTasks.resume": "Pokračovat",
+  "scheduledTasks.run.coalescedReason": "Přeskočeno (jiné spuštění stále probíhá)",
   "scheduledTasks.run.elapsed": "{{minutes}} min",
   "scheduledTasks.run.missedTimes": "Zmeškáno ({{count}})",
   "scheduledTasks.run.relayFailed": "Agent nemohl odpovědět",
