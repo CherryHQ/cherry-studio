@@ -1,58 +1,20 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect } from 'react'
 
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import { type PluginHostActions, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
 import { usePersistCache as useCherryPersistCache } from '@data/hooks/useCache'
 import { LazyPluginDiffView } from '@renderer/components/diff/LazyPluginDiffView'
 import { type PluginCommandContextKey, useCommandContextKey } from '@renderer/hooks/command'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import { PluginHostBridge } from '@renderer/services/plugins/PluginHostBridge'
 import {
   bootstrapBuiltinUiPlugins,
   clearPluginUiPersistCache,
   uiPluginRegistry,
   usePluginNamespaceTranslation
 } from '@renderer/services/plugins/uiPluginRegistry'
-import { toast } from '@renderer/services/toast'
-import { openExternalWebsite } from '@renderer/services/website'
 
-import { usePluginSessionBridge } from './PluginSessionHost'
-
-const hostBridge = new PluginHostBridge({
-  notify: ({ level, title, description }) => {
-    if (level === 'error') toast.error({ title, description })
-    else if (level === 'warn') toast.warning({ title, description })
-    else if (level === 'success') toast.success({ title, description })
-    else toast.info({ title, description })
-  },
-  saveFile: async (input) => {
-    if (!(await ipcApi.request('file.save_text', input))) throw new PluginError(PluginErrorCode.CANCELLED)
-  },
-  openExternalUrl: ({ url }) => openExternalWebsite(url)
-})
-
-const isEnabled = (pluginId: string) => uiPluginRegistry.isEnabled(pluginId)
-function usePluginHostActionsBridge(pluginId: string | null): PluginHostActions {
-  const { bridge, available, surface } = usePluginSessionBridge(hostBridge, pluginId, isEnabled)
-  return useMemo<PluginHostActions>(() => {
-    const invoke = async (action: Parameters<PluginHostActions['has']>[0], input: unknown) => {
-      if (!pluginId || !available(action)) throw new PluginError(PluginErrorCode.PERMISSION_DENIED)
-      await bridge.invoke(pluginId, surface, action, input)
-    }
-    return {
-      apiVersion: bridge.apiVersion,
-      has: (action) => available(action) && bridge.has(surface, action),
-      notify: (input) => {
-        void invoke('notify', input).catch(() => {})
-      },
-      sendMessage: (input) => invoke('sendMessage', input),
-      updateResource: (input) => invoke('updateResource', input),
-      saveFile: (input) => invoke('saveFile', input),
-      openExternalUrl: (url) => invoke('openExternalUrl', { url })
-    }
-  }, [pluginId, bridge, available, surface])
-}
+import { cherryPluginWindowCommands } from './cherryPluginWindowCommands'
 
 function readPluginUiCacheBucket(
   cacheMap: Record<string, Record<string, unknown>>,
@@ -138,17 +100,19 @@ async function invokePluginRpc(
 function subscribePluginEvent<TPayload>(
   pluginId: string,
   event: string,
-  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+  listener: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void,
+  options?: { readonly requirePublic?: boolean }
 ): () => void {
   return ipcApi.on('plugin.event', (envelope) => {
     if (envelope.pluginId !== pluginId || envelope.event !== event) return
+    if (options?.requirePublic && envelope.visibility !== 'public') return
     listener(envelope.payload as TPayload, envelope.scope)
   })
 }
 
 const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
   getApi: (id) => uiPluginRegistry.getApi(id),
-  useHostActions: usePluginHostActionsBridge,
+  subscribeApi: uiPluginRegistry.subscribe,
   invokeRpc: invokePluginRpc,
   subscribeEvent: subscribePluginEvent,
   usePersistCache: usePluginPersistCacheBridge,
@@ -159,7 +123,7 @@ const CHERRY_PLUGIN_UI_HOST_BRIDGE: PluginUiHostBridge = {
 
 export function CherryPluginUiHostProvider({ children }: { readonly children: ReactNode }) {
   useEffect(() => {
-    bootstrapBuiltinUiPlugins()
+    bootstrapBuiltinUiPlugins(cherryPluginWindowCommands)
     let active = true
     void ipcApi
       .request('plugin.list')

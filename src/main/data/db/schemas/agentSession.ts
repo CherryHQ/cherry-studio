@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { type AnySQLiteColumn, check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 
@@ -34,9 +34,9 @@ export const agentSessionTable = sqliteTable(
       .notNull()
       .references(() => agentWorkspaceTable.id, { onDelete: 'cascade' }),
     environmentId: text().references(() => agentWorkspaceEnvironmentTable.id, { onDelete: 'set null' }),
-    // Task ownership survives reuse changes and execution-log collection.
+    // The task whose run executes in this background session. Conversations link to tasks
+    // through agent_task_conversation instead, so one can belong to several tasks.
     taskId: text().references(() => jobScheduleTable.id, { onDelete: 'set null' }),
-    isTaskReuseTarget: integer({ mode: 'boolean' }).notNull().default(false),
     traceId: text(),
     activeNodeId: text(),
     lastPos: integer().notNull().default(0),
@@ -49,10 +49,7 @@ export const agentSessionTable = sqliteTable(
   (t) => [
     orderKeyIndex('agent_session')(t),
     index('agent_session_task_idx').on(t.taskId),
-    uniqueIndex('agent_session_task_reuse_uq')
-      .on(t.taskId)
-      .where(sql`${t.isTaskReuseTarget} = 1`),
-    check('agent_session_task_reuse_owner_check', sql`${t.isTaskReuseTarget} = 0 OR ${t.taskId} IS NOT NULL`),
+    check('agent_session_task_run_check', sql`${t.taskId} IS NULL OR ${t.type} = 'background'`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
     index('agent_session_environment_idx').on(t.environmentId),
     // Several root sessions can share one system workspace; deletion and archive look up its references.

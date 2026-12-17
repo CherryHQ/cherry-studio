@@ -55,7 +55,7 @@ plugins/
 | 强类型 UI Slot（`agentRightPanelSlot`、`agentDiffSourcePoint`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentWorkspaceProvisionerOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、`DiffReviewPanel.tsx`、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
 | UI Context Keys（自动冠名 `plugin.<pluginId>.<key>`，如 `plugin.builtin.vcs.isRepo`、`plugin.builtin.github.hasPr`） | Renderer（组件渲染） | `usePluginContextKey(pluginId, key, value)` 栈式注册（自动按插件隔离并在卸载或停用时释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
 | 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
-| 会话与界面绑定 | 渲染进程（组件渲染） | `usePluginApi` 提供领域命令，`useAgentSessionScope` 和 `useAgentSessionActions` 访问已挂载的工作台，`useHostActions` 提供界面操作，`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` 提供插件服务 | `PluginUiHostProvider` 和 `AgentSessionPluginProvider` |
+| 会话与界面绑定 | 渲染进程（组件渲染） | `usePluginApi` 提供领域命令，`useAgentSessionScope` 访问已挂载的工作台，`useAgent` 提交回合，`useWindow` 提供界面提示与外链跳转，`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` 提供插件服务 | `PluginUiHostProvider` 和 `AgentSessionPluginProvider` |
 
 **双层设置页 Slot（`Settings > Plugins`）**：
 
@@ -133,7 +133,7 @@ plugins/
    - **Review 页签**：按文件分组展示评审线程与 diff 上下文，支持行内回复、`Resolve` / `Unresolve`，以及单条或批量 **交给智能体处理（Address with Agent）**。
    - **Timeline 页签**：按时间顺序展示提交、评论、评审决策、force-push 与状态变更，支持发表评论。
 4. **智能体联动（`Autofix`、`Resolve Conflict`、`Address with Agent`）**：
-   - 三项操作均构造有界结构化提示（失败检查名与截断尾部日志、冲突文件列表与相对 `targetBranch` 的合并/变基指引、或评审线程文件/行号/内容），通过 `useAgentSessionActions().sendAgentPrompt(...)`（桥接至 Cherry 标准回合准入）提交到当前智能体会话，绝不绕过工具审批也不静默修改文件。
+   - 三项操作均构造有界结构化提示（失败检查名与截断尾部日志、冲突文件列表与相对 `targetBranch` 的合并/变基指引、或评审线程文件/行号/内容），通过 `useAgent()?.turns.submit(...)`（经弹窗确认并桥接至 Cherry 标准回合准入）提交到当前智能体会话，绝不绕过工具审批也不静默修改文件。
    - 非 Git 工作区或非 GitHub 远端平滑降级（展示清晰空态/不支持态，零后台轮询）。
 
 ### 7. Git 与 GitHub 如何协作

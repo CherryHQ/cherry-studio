@@ -223,7 +223,7 @@ it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain
       "import { hostApiRuntime } from './host'\nexport const bad = () => hostApiRuntime.invokeWire({})",
     'src/main/ai/agents/agentPluginApi.ts':
       "import { agentRequestSchemas } from '@shared/ipc/schemas/agent'\nexport const schema = agentRequestSchemas",
-    'src/renderer/services/plugins/PluginApiService.ts': [
+    'src/renderer/services/plugins/rendererPluginApi.ts': [
       "import { dataApiService } from '@data/DataApiService'",
       "import { ipcApi } from '@renderer/ipc'",
       "export const bad = () => [dataApiService, ipcApi.request('plugin.host.call', {})]"
@@ -252,8 +252,8 @@ it('enforces domain-agnostic host runtime/transports, forbids IPC-derived domain
       'src/main/services/plugins/host/runtime.ts',
       'src/main/services/plugins/serverPluginApi.ts',
       'src/renderer/pages/agents/BypassProbe.ts',
-      'src/renderer/services/plugins/PluginApiService.ts',
-      'src/renderer/services/plugins/PluginApiService.ts'
+      'src/renderer/services/plugins/rendererPluginApi.ts',
+      'src/renderer/services/plugins/rendererPluginApi.ts'
     ].sort()
   )
   expect(clientOwner).toEqual(['packages/plugin-sdk/src/api/agent/flat.ts'])
@@ -358,4 +358,46 @@ it('blocks raw invokeWire across ordinary Main business files and catches static
       'src/renderer/pages/agents/ConstantBypass.ts'
     ].sort()
   )
+})
+
+it('blocks host entrypoint imports, retired escape hatches, DOM storage/event bypasses, and ui host re-exports', () => {
+  const files = {
+    'plugins/demo/src/ui/HostImportProbe.tsx': [
+      "import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'",
+      "import { useHostActions } from '@cherrystudio/plugin-sdk/ui'",
+      'export function Probe(session: { sendAgentPrompt: (p: string) => void }) {',
+      "  window.dispatchEvent(new CustomEvent('demo'))",
+      "  void window.localStorage.getItem('k')",
+      "  session.sendAgentPrompt('hi')",
+      '  return [PluginScopeProvider, useHostActions]',
+      '}'
+    ].join('\n'),
+    'plugins/demo/src/ui/HostSymbolProbe.tsx': [
+      "import { PluginScopeProvider, useOptionalPluginUiHostBridge } from '@cherrystudio/plugin-sdk/ui'",
+      'export const leaked = [PluginScopeProvider, useOptionalPluginUiHostBridge]'
+    ].join('\n'),
+    'packages/plugin-sdk/src/ui/index.ts': [
+      "export { PluginScopeProvider, PluginScopeProvider as Scope, useOptionalPluginUiHostBridge } from './scope'",
+      'export function useHostActions() { return null }'
+    ].join('\n'),
+    'packages/plugin-sdk/src/ui/agent/index.ts': ["export { AgentSurfaceProvider as Surface } from './scope'"].join(
+      '\n'
+    ),
+    'packages/plugin-sdk/src/host/index.ts': [
+      "export { PluginScopeProvider, useOptionalPluginUiHostBridge } from '../ui/scope'"
+    ].join('\n')
+  }
+
+  const { diagnostics } = lintSources(files, { denyWarnings: true })
+  const byCodeAndFile = (code: string, filename: string) =>
+    diagnostics.filter((d) => d.code === code && d.filename === filename)
+
+  expect(byCodeAndFile('eslint(no-restricted-imports)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(1)
+  expect(byCodeAndFile('plugin-contract(contract-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(1)
+  expect(byCodeAndFile('eslint(no-restricted-properties)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(2)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostImportProbe.tsx')).toHaveLength(4)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'plugins/demo/src/ui/HostSymbolProbe.tsx')).toHaveLength(2)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/index.ts')).toHaveLength(4)
+  expect(byCodeAndFile('plugin-contract(client-owner)', 'packages/plugin-sdk/src/ui/agent/index.ts')).toHaveLength(1)
+  expect(diagnostics.filter((d) => d.filename === 'packages/plugin-sdk/src/host/index.ts')).toEqual([])
 })

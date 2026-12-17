@@ -1,11 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { useAgent, usePluginScopeId } from '@cherrystudio/plugin-sdk/ui'
+import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
+import { usePluginScopeId } from '@cherrystudio/plugin-sdk/host'
+import { useAgent } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentChatSlotProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
-import { pluginApiService } from '@renderer/services/plugins/PluginApiService'
+import { createHostPluginApi } from '@renderer/services/plugins/rendererPluginApi'
 import { toast } from '@renderer/services/toast'
 
 import AgentConversation from './AgentConversation'
@@ -23,6 +25,14 @@ export default function AgentChatSlot({
   const { t } = useTranslation()
   const [created, setCreated] = useState<string>()
   const [pending, setPending] = useState(false)
+  const hostAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    hostAbortRef.current = controller
+    return () => {
+      controller.abort()
+    }
+  }, [])
   const current = sessionId ?? created
   const unavailable = scope !== null && !scopedAgent
   const { agents, isLoading } = useAgents({ enabled: !current && !unavailable })
@@ -39,15 +49,20 @@ export default function AgentChatSlot({
     )
   async function start(agentId: string) {
     setPending(true)
+    const signal = (hostAbortRef.current ??= new AbortController()).signal
     try {
-      const agent = scopedAgent ?? pluginApiService.host().agent
-      const session = await agent.sessions.create({ agentId, name })
+      const agent = scopedAgent ?? createHostPluginApi(signal).agent
+      const session = await agent.sessions.create({ agentId, name }, { signal })
+      if (signal.aborted) return
       setCreated(session.id)
       onSessionCreated?.(session)
-    } catch {
+    } catch (error) {
+      if (signal.aborted || (error instanceof PluginError && error.code === PluginErrorCode.CANCELLED)) {
+        return
+      }
       toast.error(t('agent.session.create.error.failed'))
     } finally {
-      setPending(false)
+      if (!signal.aborted) setPending(false)
     }
   }
   return (

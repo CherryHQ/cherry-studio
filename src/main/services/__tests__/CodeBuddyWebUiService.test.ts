@@ -72,8 +72,8 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function externalServer(title: string) {
-  server = createServer((_req, res) => res.end(`<title>${title}</title>`))
+async function externalServer(html: string) {
+  server = createServer((_req, res) => res.end(html))
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No listening port')
@@ -81,18 +81,31 @@ async function externalServer(title: string) {
   return `http://127.0.0.1:${address.port}/`
 }
 
-it('does not offer the recorded port of a different WorkBuddy product', async () => {
-  await externalServer('WorkBuddy Calendar Dashboard')
+it.each([
+  '<title>WorkBuddy Calendar Dashboard</title>',
+  '<svg><title>WorkBuddy Code Remote Control</title></svg>',
+  '<template><title>WorkBuddy Code Remote Control</title></template><title>WorkBuddy Calendar Dashboard</title>',
+  '<title>WorkBuddy Calendar Dashboard</title><title>WorkBuddy Code Remote Control</title>',
+  '<script>const oldTitle = "<title>WorkBuddy Code Remote Control</title>"</script>'
+])('does not offer a recorded port without a matching document title: %s', async (html) => {
+  await externalServer(html)
   expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+it('recognizes a document title after the body has started', async () => {
+  const url = await externalServer('<body><title>WorkBuddy Code Remote Control</title></body>')
+  expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
 })
 
 it.each([
   'CodeBuddy Code Remote Control',
   'WorkBuddy Code Remote Control',
+  'WorkBuddy&nbsp;Code Remote Control',
+  'WorkBuddy&#32;Code Remote Control',
   '  WorkBuddy Code Remote Control',
   '\nWorkBuddy Code Remote Control\t '
 ])('reuses a recorded %s Web UI without stopping the external service', async (title) => {
-  const url = await externalServer(title)
+  const url = await externalServer(`<title>${title}</title>`)
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
   await service.stop()
@@ -101,7 +114,7 @@ it.each([
 })
 
 it('starts an authenticated owned process when a recorded port belongs to another app, then releases it', async () => {
-  const externalUrl = await externalServer('Unrelated app')
+  const externalUrl = await externalServer('<title>Unrelated app</title>')
   const started = await service.start(config)
   expect(started).toMatchObject({ status: 'running', owned: true })
   const url = new URL(started.url!)

@@ -1713,6 +1713,10 @@
           "visible": true
         },
         {
+          "id": "automations",
+          "visible": true
+        },
+        {
           "id": "plan",
           "visible": true
         },

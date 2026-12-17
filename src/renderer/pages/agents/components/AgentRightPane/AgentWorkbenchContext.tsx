@@ -16,7 +16,8 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getPluginI18nNamespace, PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
+import { getPluginI18nNamespace } from '@cherrystudio/plugin-sdk/ui'
 import { cacheService } from '@data/CacheService'
 import { useSharedCacheValue } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'

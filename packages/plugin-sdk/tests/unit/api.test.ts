@@ -120,9 +120,12 @@ it('snapshots page context before dispatch, detaches listeners after completion,
   const open = vi.fn()
   const requestDeletion = vi.fn(async () => true)
   const pickDirectory = vi.fn(async () => '/picked')
+  const notify = vi.fn()
+  const openExternalUrl = vi.fn(async () => {})
   const api = createPluginApi(transport, lifetime.signal, {
     agent: { sessions: { open, requestDeletion } },
-    files: { pickDirectory }
+    files: { pickDirectory },
+    window: { notify, openExternalUrl }
   })
   const progress = vi.fn()
   const created = api.agent.sessions.create(
@@ -153,12 +156,18 @@ it('snapshots page context before dispatch, detaches listeners after completion,
   expect(open).toHaveBeenCalledWith('s')
   expect(await api.agent.sessions.requestDeletion('s')).toBe(true)
   expect(await api.files.pickDirectory()).toBe('/picked')
+  api.window.notify({ level: 'info', title: 'Saved' })
+  expect(notify).toHaveBeenCalledWith({ level: 'info', title: 'Saved' })
+  await expect(api.window.openExternalUrl('https://example.org/')).resolves.toBeUndefined()
+  expect(openExternalUrl).toHaveBeenCalledWith('https://example.org/')
 
   lifetime.abort()
   expect(onAbort).not.toHaveBeenCalled()
   expect(() => api.agent.sessions.open('s')).toThrow()
+  expect(() => api.window.notify({ level: 'warn', title: 'Late' })).toThrow()
   await expect(api.agent.sessions.requestDeletion('s')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
   await expect(api.files.pickDirectory()).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+  await expect(api.window.openExternalUrl('https://example.org/')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
 })
 
 it('supports extending custom host domains via HostApiTransport without changing SDK root', async () => {

@@ -139,18 +139,21 @@ const agentTaskFormSchema = z.strictObject({
   trigger: TimeTriggerSchema,
   workspace: AgentSessionWorkspaceSourceSchema,
   timeoutMinutes: TimeoutMinutesAtomSchema,
-  /**
-   * Start every run from a fork of one bound conversation instead of empty context.
-   * Defaults to off. To bind a new conversation, disable and save, then enable and
-   * save in a separate update.
-   */
+  /** Start every run from a fork of one bound conversation instead of empty context. Defaults to off. */
   reuseSession: z.boolean().optional(),
+  /**
+   * The Agent's conversation to bind when `reuseSession` is on. Omitted, the first run creates one; on
+   * update, `null` drops the binding so the next run creates one.
+   */
+  reuseSessionId: z.string().min(1).optional(),
   channelIds: z.array(z.string()).optional()
 })
 export type AgentTaskForm = z.infer<typeof agentTaskFormSchema>
 
 /** Edit-save patch: form fields only — pause/resume are separate commands, so no `enabled` here. */
-const agentTaskPatchSchema = agentTaskFormSchema.partial()
+const agentTaskPatchSchema = agentTaskFormSchema.partial().extend({
+  reuseSessionId: z.string().min(1).nullable().optional()
+})
 export type AgentTaskPatch = z.infer<typeof agentTaskPatchSchema>
 
 /** Task identity carried by every by-id command; `agentId` doubles as the ownership guard input. */
@@ -973,7 +976,8 @@ export const aiRequestSchemas = {
     output: ScheduledTaskEntitySchema
   }),
   'ai.agent.task.delete': defineRoute({
-    input: agentTaskRefSchema,
+    // deleteConversations also moves the task's related conversations to the Recycle Bin.
+    input: agentTaskRefSchema.extend({ deleteConversations: z.boolean().optional() }),
     output: z.void()
   }),
   'ai.agent.task.run': defineRoute({
