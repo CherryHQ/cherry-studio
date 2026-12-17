@@ -23,7 +23,7 @@
     "@types/node": "24.10.4",
     "@types/react": "^19.2.7",
     "react": "^19.3.1",
-    "typescript": "5.9.3"
+    "typescript": "7.1.1-rc"
   },
   "peerDependencies": {
     "@cherrystudio/ui": "workspace:*",
