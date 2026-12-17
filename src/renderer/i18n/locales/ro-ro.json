@@ -1981,6 +1981,7 @@
   "error.provider": "Furnizor",
   "error.providerId": "ID furnizor",
   "error.provider_disabled": "Furnizorul modelului nu este activat",
+  "error.provider_request_headers_invalid": "Un antet al cererii conține un caracter în afara intervalului U+0000–U+00FF. Verificați cheia API a furnizorului și antetele personalizate ale cererii.",
   "error.reason": "Motiv",
   "error.render.block": "Acest bloc de conținut nu a putut fi redat",
   "error.render.description": "Nu s-a putut randa conținutul mesajului. Te rugăm să verifici dacă formatul conținutului mesajului este corect",

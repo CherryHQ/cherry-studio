@@ -1979,6 +1979,7 @@
   "error.provider": "fornecedor",
   "error.providerId": "ID do fornecedor",
   "error.provider_disabled": "O fornecedor de modelos está desativado",
+  "error.provider_request_headers_invalid": "Um cabeçalho do pedido contém um caráter fora do intervalo U+0000–U+00FF. Verifique a chave API do fornecedor e os cabeçalhos personalizados.",
   "error.reason": "causa",
   "error.render.block": "Este bloco de conteúdo não foi renderizado",
   "error.render.description": "Falha ao renderizar a fórmula, por favor verifique se o formato da fórmula está correto",

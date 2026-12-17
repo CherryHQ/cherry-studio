@@ -756,6 +756,30 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
+  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', (catalog) => {
+    const key = 'error.provider_request_headers_invalid'
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ProviderRequestHeadersError',
+          message:
+            'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
+          stack: null,
+          i18nKey: 'provider_request_headers_invalid'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.auth'])).not.toBeInTheDocument()
+  })
+
   it.each([enUS, zhCN])(
     'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
     (catalog) => {

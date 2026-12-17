@@ -1981,6 +1981,7 @@
   "error.provider": "Poskytovatel",
   "error.providerId": "ID poskytovatele",
   "error.provider_disabled": "Poskytovatel modelu není povolen",
+  "error.provider_request_headers_invalid": "Hlavička požadavku obsahuje znak mimo rozsah U+0000–U+00FF. Zkontrolujte API klíč poskytovatele a vlastní hlavičky požadavků.",
   "error.reason": "Důvod",
   "error.render.block": "Tento blok obsahu se nepodařilo vykreslit",
   "error.render.description": "Obsah zprávy se nepodařilo vykreslit. Zkontrolujte, zda je formát obsahu zprávy správný",

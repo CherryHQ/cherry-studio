@@ -1979,6 +1979,7 @@
   "error.provider": "Provider",
   "error.providerId": "Provider ID",
   "error.provider_disabled": "Model provider is not enabled",
+  "error.provider_request_headers_invalid": "A request header contains a character outside U+0000–U+00FF. Check the provider API key and custom request headers.",
   "error.reason": "Reason",
   "error.render.block": "This content block failed to render",
   "error.render.description": "Failed to render message content. Please check if the message content format is correct",

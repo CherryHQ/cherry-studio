@@ -2009,6 +2009,7 @@
   "error.provider": "Dostawca",
   "error.providerId": "ID dostawcy",
   "error.provider_disabled": "Dostawca modelu jest wyłączony",
+  "error.provider_request_headers_invalid": "Nagłówek żądania zawiera znak spoza zakresu U+0000–U+00FF. Sprawdź klucz API dostawcy i niestandardowe nagłówki żądań.",
   "error.reason": "Powód",
   "error.render.block": "Nie udało się wyrenderować tego bloku zawartości",
   "error.render.description": "Nie udało się wyrenderować treści wiadomości. Sprawdź, czy format treści wiadomości jest poprawny",

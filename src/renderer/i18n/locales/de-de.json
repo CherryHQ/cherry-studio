@@ -1979,6 +1979,7 @@
   "error.provider": "Anbieter",
   "error.providerId": "Anbieter-ID",
   "error.provider_disabled": "Modellanbieter nicht aktiviert",
+  "error.provider_request_headers_invalid": "Ein Anfrageheader enthält ein Zeichen außerhalb von U+0000–U+00FF. Prüfen Sie den API-Schlüssel des Anbieters und die benutzerdefinierten Anfrageheader.",
   "error.reason": "Grund",
   "error.render.block": "Dieser Inhaltsblock konnte nicht gerendert werden",
   "error.render.description": "Rendering der Nachricht fehlgeschlagen. Bitte überprüfen Sie das Format des Nachrichteninhalts",
