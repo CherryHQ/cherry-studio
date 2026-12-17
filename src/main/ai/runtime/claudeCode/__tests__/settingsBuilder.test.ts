@@ -250,7 +250,7 @@ vi.mock('@main/ai/toolApproval/ToolApprovalRegistry', () => ({
 
 const {
   assertClaudeCodeWorkspaceDirectory,
-  buildClaudeCodeSessionSettings,
+  buildClaudeCodeSessionSettings: buildBeforeInit,
   disposeToolPolicySnapshot,
   prepareClaudeCodeWorkspaceDirectory,
   registerMcpSessionCatalogSync
@@ -259,6 +259,12 @@ const { ClaudeCodeSessionStateService } = await import('../ClaudeCodeSessionStat
 // One real instance per test file — the facade resolves it via application.get, and the real Maps
 // preserve the warm-pool resolve-by-id semantics the Bug A/Bug B and dispose tests exercise.
 const sessionStateService = new ClaudeCodeSessionStateService()
+
+async function buildClaudeCodeSessionSettings(...args: Parameters<typeof buildBeforeInit>) {
+  const settings = await buildBeforeInit(...args)
+  if (settings.toolPolicySnapshot) settings.toolPolicySnapshot.permissionModePending = undefined
+  return settings
+}
 
 async function listCherryTools(settings: { mcpServers?: Record<string, unknown> }) {
   const { instance } = settings.mcpServers!['cherry-tools'] as McpSdkServerConfigWithInstance
@@ -563,7 +569,9 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
 
-    const hook = settings.hooks?.PreToolUse?.[0]?.hooks.find((candidate) => candidate.name === hookName)
+    const hook = settings.hooks?.PreToolUse?.flatMap((group) => group.hooks).find(
+      (candidate) => candidate.name === hookName
+    )
     return hook?.(
       {
         hook_event_name: 'PreToolUse',
@@ -574,6 +582,33 @@ describe('buildClaudeCodeSessionSettings', () => {
       {} as never
     )
   }
+
+  it('blocks both approval paths until init and enforces the same guard on inline shell commands', async () => {
+    const settings = await buildBeforeInit(
+      { id: 'session-1', agentId: 'agent-1', workspace: { type: 'user', path: '/workspace/project' } } as never,
+      {} as never
+    )
+    const snapshot = settings.toolPolicySnapshot!
+    const invoke = async (event: 'PreToolUse' | 'PreSkillShellCommand') =>
+      settings.hooks?.[event]?.[0]?.hooks[0](
+        { hook_event_name: event, tool_name: 'Bash', tool_input: { command: 'pwd' } } as never,
+        'tool-1',
+        { signal: new AbortController().signal }
+      )
+    expect(await invoke('PreToolUse')).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } })
+    expect(
+      await settings.canUseTool?.('Bash', { command: 'pwd' }, {
+        signal: new AbortController().signal,
+        toolUseID: 'tool-1'
+      } as never)
+    ).toMatchObject({ behavior: 'deny' })
+    snapshot.permissionModePending = undefined
+    expect(await invoke('PreSkillShellCommand')).toEqual({})
+    vi.spyOn(snapshot, 'isDisabled').mockImplementation((tool) => tool === 'Bash')
+    expect(await invoke('PreSkillShellCommand')).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'PreSkillShellCommand', permissionDecision: 'deny' }
+    })
+  })
 
   it('denies a skill before forked execution when a declared dependency is provably absent', async () => {
     mocks.checkSkillRuntimeDependencies.mockResolvedValue({

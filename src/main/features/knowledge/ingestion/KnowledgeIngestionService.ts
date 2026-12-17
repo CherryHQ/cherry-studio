@@ -4,6 +4,7 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { FileProcessingTaskId, StartedFileProcessingTask } from '@main/features/fileProcessing'
+import { t } from '@main/i18n'
 import { getFileExt } from '@main/utils/legacyFile'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { ACTIVE_JOB_STATUSES } from '@shared/data/api/schemas/jobs'
@@ -779,7 +780,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
     const reserved = collectKnowledgeReservedRelativePaths(items, { fileProcessorId, excludeItemId: itemId })
     if (reserved.has(relativePath)) {
-      throw new Error(`Knowledge file already exists: ${relativePath}`)
+      throw new Error(t('knowledge.file.already_exists', { path: relativePath }))
     }
   }
 

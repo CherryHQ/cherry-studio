@@ -76,7 +76,7 @@ interface AgentWorkspaceProvisioner<TOptions, TState> {
 3. 在同一个 `withWriteTx` 中插入带序列化 `provisioner_state_json` 的 `agent_workspace_environment` 记录，为既有的空 `sessionId` 绑定 `environment_id`（断言 0 条消息且 `workspace_id` 一致）或插入 `workspace_id = parentWorkspaceId`、`environment_id = env.id` 的新 Session，并在 `entityWrites` 非空时调用 `applyEntityWriteIntentsTx`，以 `{ 'created-session', 'created-workspace', 'created-environment' }` 写入插件可选实体状态并打上 provisioner 经过校验的 `pluginId`。
 4. 如果运行被取消或事务抛错，调用 `rollback`，确保创建失败不会留下孤儿目录。
 
-这样无需 `session.create.before` hook 就满足了持久化 Spec 的同事务规则：provisioner 是唯一创建外部资源的一方，而补偿由宿主负责。跨窗口工作区能力缓存（`WorkspaceEnvironmentCatalogService`）、`agent.session.forkTargets` 菜单投影与事务化会话 Fork 目标供给（`AgentSessionForkOperations`）的详细设计见[统一渲染层 Contribution 内核](2026-12-16-renderer-contribution-architecture.md)。
+这样无需 `session.create.before` hook 就满足了持久化 Spec 的同事务规则：provisioner 是唯一创建外部资源的一方，而补偿由宿主负责。跨窗口工作区能力缓存（`WorkspaceEnvironmentCatalogService`）、`agent.session.forkTargets` 菜单投影与事务化会话 Fork 目标供给（`AgentSessionForkOperations`）的详细设计见[统一渲染层 Contribution 内核](../../implemented/architecture/2026-12-16-renderer-contribution-architecture.md)。
 
 ### 4. 释放
 

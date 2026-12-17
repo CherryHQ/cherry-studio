@@ -4,13 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useTranslation } from 'react-i18next'
 
 import { isValidPluginSettingKey } from '@cherrystudio/plugin-sdk'
-import {
-  getPluginI18nNamespace,
-  PluginScopeProvider,
-  type SettingsFieldSchema,
-  type UiPluginRegistry,
-  useUiPluginRegistrySnapshot
-} from '@cherrystudio/plugin-sdk/ui'
+import { getPluginI18nNamespace, PluginScopeProvider, type SettingsFieldSchema } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -30,6 +24,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
+import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
   settingsControlClasses,
   settingsFlatDividerClassName,
@@ -47,7 +42,9 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import {
   clearPluginUiPersistCache,
   uiPluginRegistry,
-  usePluginNamespaceTranslation
+  usePluginNamespaceTranslation,
+  type UiPluginRegistry,
+  useUiPluginRegistrySnapshot
 } from '@renderer/services/plugins/uiPluginRegistry'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
@@ -229,7 +226,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const [uninstalling, setUninstalling] = useState(false)
   const [toggling, setToggling] = useState(false)
   const [confirmClearDataOpen, setConfirmClearDataOpen] = useState(false)
-  const [confirmUninstallOpen, setConfirmUninstallOpen] = useState(false)
+  const [uninstallDialog, setUninstallDialog] = useState<'confirm' | 'cleanup' | null>(null)
   const [showAllSkills, setShowAllSkills] = useState(false)
   const subtitleRef = useRef<HTMLParagraphElement>(null)
   const [subtitleOverflowing, setSubtitleOverflowing] = useState(false)
@@ -268,6 +265,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   }, [])
 
   const entry = registry.getSettingsPage(pluginId)
+  const pluginIcon = registry.getPluginIcon(pluginId)
   const pluginNs = [getPluginI18nNamespace(pluginId), 'translation']
   const title = entry
     ? String(
@@ -296,8 +294,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       const nextItem = item ?? null
       setCatalogItem(nextItem)
       syncCachedPlugin(pluginId, nextItem)
+      return nextItem
     } catch {
       // Preserve current catalog item on transient read failure.
+      return undefined
     }
   }, [pluginId, syncCachedPlugin])
 
@@ -349,7 +349,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   useIpcOn('plugin.storage_cleared', (event) => {
     if (event.pluginId !== pluginId || event.scope !== 'data') return
     if (currentSettings.current && event.generation <= currentSettings.current.generation) return
-    clearPluginUiPersistCache(pluginId)
+    clearPluginUiPersistCache(pluginId, 'data')
     updateSettings({ generation: event.generation, values: {} })
     markSettingsReady()
     void reloadSettings()
@@ -368,6 +368,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       return
     }
     const current = catalogItemRef.current
+    if (!current) setUninstallDialog(null)
     setCatalogItem((prev) => (prev ? { ...prev, ...summary } : prev))
     patchCachedPlugin(pluginId, summary)
     if (!current || summary.version !== current.version) {
@@ -448,7 +449,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     setClearingData(true)
     try {
       await ipcApi.request('plugin.clear_data', { pluginId })
-      clearPluginUiPersistCache(pluginId)
+      clearPluginUiPersistCache(pluginId, 'data')
       await reloadSettings()
       setConfirmClearDataOpen(false)
       toast.success({ title: t('settings.plugins.clearDataSuccess', { name: title }) })
@@ -463,14 +464,21 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const handleConfirmUninstall = async () => {
     setUninstalling(true)
     try {
-      await ipcApi.request('plugin.uninstall', { pluginId })
+      await ipcApi.request(
+        'plugin.uninstall',
+        uninstallDialog === 'cleanup' ? { pluginId, cleanupOnly: true } : { pluginId }
+      )
       clearPluginUiPersistCache(pluginId)
       syncCachedPlugin(pluginId, null)
-      setConfirmUninstallOpen(false)
+      setUninstallDialog(null)
       toast.success({ title: t('settings.plugins.uninstallSuccess', { name: title }) })
       void navigate({ to: '/app/marketplace/plugins' })
+      return true
     } catch {
       toast.error({ title: t('settings.plugins.uninstallFailed', { name: title }) })
+      const installed = await reloadCatalogItem()
+      setUninstallDialog(installed ? null : 'cleanup')
+      return Boolean(installed)
     } finally {
       setUninstalling(false)
     }
@@ -567,13 +575,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               onClick={() => void navigate({ to: '/app/marketplace/plugins' })}>
               <ArrowLeft className="size-4" />
             </Button>
-            {display?.logoDataUrl && (
+            {display?.logoDataUrl ? (
               <img
                 src={display.logoDataUrl}
                 alt={display.displayName}
                 className="size-9 shrink-0 rounded-lg border border-border-subtle object-contain p-1"
               />
-            )}
+            ) : pluginIcon ? (
+              <span className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border-subtle p-1">
+                <PluginIcon
+                  icon={pluginIcon.icon}
+                  svgIcon={pluginIcon.svgIcon}
+                  prefer="svgIcon"
+                  size={22}
+                  className="size-full object-contain"
+                />
+              </span>
+            ) : null}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <h1 className="truncate text-[22px] leading-7 font-semibold tracking-tight text-foreground">{title}</h1>
@@ -650,7 +668,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                     <DropdownMenuItem
                       disabled={isBusy}
                       className="text-destructive focus:text-destructive"
-                      onSelect={() => setConfirmUninstallOpen(true)}>
+                      onSelect={() => setUninstallDialog('confirm')}>
                       <Trash2 className="lucide-custom size-3.5" />
                       <span>{t('settings.plugins.uninstall')}</span>
                     </DropdownMenuItem>
@@ -881,16 +899,16 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       />
 
       <ConfirmDialog
-        open={confirmUninstallOpen}
+        open={uninstallDialog !== null}
         onOpenChange={(open) => {
-          if (!open && !uninstalling) setConfirmUninstallOpen(false)
+          if (!open && !uninstalling) setUninstallDialog(null)
         }}
         destructive
         title={t('settings.plugins.uninstallConfirmTitle', { name: title })}
         description={t('settings.plugins.uninstallConfirmDescription', { name: title })}
-        confirmText={t('settings.plugins.uninstall')}
+        confirmText={uninstallDialog === 'cleanup' ? t('common.retry') : t('settings.plugins.uninstall')}
         confirmLoading={uninstalling}
-        onConfirm={() => void handleConfirmUninstall()}
+        onConfirm={handleConfirmUninstall}
       />
     </SettingsContentColumn>
   )

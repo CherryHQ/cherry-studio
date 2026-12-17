@@ -400,12 +400,14 @@ export class AgentLifecycleService extends BaseService {
         signal?.throwIfAborted()
         await this.sessionLocks.runExclusive(id, async () => {
           for (const workspace of agentSessionService.listSystemWorkspaceSessions([id])) {
+            // A workspace another live session uses stays as it is, whatever this session's state.
+            const active = workspace.deletedAt === null || workspace.sharedWithLiveSession
             try {
               await application.get('AgentWorkspaceStorageService').reconcileWorkspace(
                 workspace,
-                workspace.deletedAt === null ? 'active' : 'archived',
+                active ? 'active' : 'archived',
                 this.quiesceWorkspace,
-                workspace.deletedAt === null
+                active
                   ? {}
                   : {
                       // AC6: the archive queue owns every pack. The sweep only
@@ -569,12 +571,15 @@ export class AgentLifecycleService extends BaseService {
         const workspaces = agentSessionService.listSystemWorkspaceSessions(expiredSessionIds)
         const tokensBySession = agentSessionMessageService.listRuntimeResumeTokensBySession(expiredSessionIds)
         const envBySession = agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(expiredSessionIds)
+        const purgedSystemWorkspacePaths: string[] = []
         const purgedIds =
           expiredSessionIds.length === 0
             ? []
-            : application
-                .get('DbService')
-                .withWriteTx((tx) => agentSessionService.purgeExpiredByIdsTx(tx, expiredSessionIds, cutoffMs))
+            : application.get('DbService').withWriteTx((tx) =>
+                agentSessionService.purgeExpiredByIdsTx(tx, expiredSessionIds, cutoffMs, {
+                  purgedSystemWorkspacePaths
+                })
+              )
         agentSessionService.notifyPurged(purgedIds)
         // Protected deletion has committed: release the global delivery pause
         // before waiting on in-flight workspace packs, so an unrelated Session
@@ -582,7 +587,7 @@ export class AgentLifecycleService extends BaseService {
         // idempotent; the outer finally becomes a no-op.
         hold.dispose()
         const deferredWorkspacePaths = await this.removePurgedSystemWorkspaces(
-          workspaces.filter(({ id }) => purgedIds.includes(id))
+          workspaces.filter(({ path }) => purgedSystemWorkspacePaths.includes(path))
         )
         await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedIds, tokensBySession))
         const purgedEnvIds = collectEnvironmentIds(envBySession, purgedIds)
@@ -675,14 +680,12 @@ export class AgentLifecycleService extends BaseService {
       const agentSessionIds = agentSessionService.listIdsByAgent(agentId)
       await application.get('AgentDelegationService').cancelOwnedBy(agentSessionIds)
       const workspaces = agentSessionService.listSystemWorkspaceSessions(agentSessionIds)
-      const tokensBySession =
-        permanent && targetState === 'active' && deleteSessions
-          ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionIds)
-          : new Map<string, Set<string>>()
-      const envBySession =
-        permanent && deleteSessions
-          ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(agentSessionIds)
-          : new Map<string, string>()
+      const tokensBySession = permanent
+        ? agentSessionMessageService.listRuntimeResumeTokensBySession(agentSessionIds)
+        : new Map<string, Set<string>>()
+      const envBySession = permanent
+        ? agentWorkspaceEnvironmentService.listEnvironmentIdsBySessions(agentSessionIds)
+        : new Map<string, string>()
       const archiveHold =
         !permanent && deleteSessions && workspaces.length > 0
           ? application.get('JobManager').suspendQueue(AGENT_WORKSPACE_ARCHIVE_QUEUE)
@@ -708,26 +711,28 @@ export class AgentLifecycleService extends BaseService {
         result.affectedSessionIds.forEach((sessionId) =>
           manager.pauseRuntimeTurn(buildAgentSessionTopicId(sessionId), 'target-agent-deleted')
         )
+        const purgedSessionIds = result.purgedSessionIds ?? (deleteSessions ? (result.deletedSessionIds ?? []) : [])
+        const retainedSessionIds = result.retainedSessionIds ?? (deleteSessions ? [] : result.affectedSessionIds)
         // Sessions that outlive the agent (trashed or permanently deleted) keep
         // their queue — kick it so pending deliveries re-evaluate against the gone agent.
         await this.finishDeletion(
           result.affectedSessionIds,
           result.deliveryResults,
-          deleteSessions ? [] : result.affectedSessionIds,
+          retainedSessionIds,
           !permanent && deleteSessions
         )
         await this.removePurgedSystemWorkspaces(
           workspaces.filter(({ path }) => result.purgedSystemWorkspacePaths.includes(path))
         )
-        if (permanent && targetState === 'active' && deleteSessions) {
-          await reclaimPurgedRuntimeSessions(
-            resumeTokensForDeletedSessions(result.deletedSessionIds ?? [], tokensBySession)
-          )
+        if (permanent && purgedSessionIds.length > 0) {
+          await reclaimPurgedRuntimeSessions(resumeTokensForDeletedSessions(purgedSessionIds, tokensBySession))
         }
         if (permanent && deleteSessions) {
           const deletedSessionIds = result.deletedSessionIds ?? []
           if (deletedSessionIds.length > 0) evictAgentWorkbenchTabGroups(deletedSessionIds)
-          const deletedEnvIds = collectEnvironmentIds(envBySession, deletedSessionIds)
+        }
+        if (permanent && purgedSessionIds.length > 0) {
+          const deletedEnvIds = collectEnvironmentIds(envBySession, purgedSessionIds)
           if (deletedEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(deletedEnvIds)
         }
         return {

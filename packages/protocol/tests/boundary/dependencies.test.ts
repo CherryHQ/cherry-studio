@@ -58,15 +58,19 @@ describe('@cherrystudio/protocol package boundary', () => {
       './domain/agent-session',
       './domain/entity',
       './ui/diff',
-      './ui/right-panel'
+      './ui/right-panel',
+      './domain/command-target',
+      './ui/menu'
     ])
   })
 
   it('erases to empty runtime modules with zero runtime imports', () => {
     for (const entry of [
       '../../src/domain/agentSession.ts',
+      '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
       '../../src/ui/diff.ts',
+      '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
       const emitted = transpile(entry)
@@ -81,8 +85,10 @@ describe('@cherrystudio/protocol package boundary', () => {
       /\b(?:git|github|gitlab|ghCli|gh-cli|vcs|codeHosting|code-hosting|worktree|pullRequest|working-tree|staged|unstaged|branch-range|merge-base|commit|pull-request)\b/i
     for (const entry of [
       '../../src/domain/agentSession.ts',
+      '../../src/domain/commandTarget.ts',
       '../../src/domain/entity.ts',
       '../../src/ui/diff.ts',
+      '../../src/ui/menu.ts',
       '../../src/ui/rightPanel.ts'
     ]) {
       expect(read(entry)).not.toMatch(forbidden)

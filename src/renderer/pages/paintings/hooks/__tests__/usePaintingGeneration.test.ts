@@ -11,10 +11,57 @@ import { usePaintingGeneration } from '../usePaintingGeneration'
 
 vi.mock('../../model/generatePainting', () => ({ generatePainting: vi.fn() }))
 vi.mock('../usePaintingProviderRuntime', () => ({
-  usePaintingProviderRuntime: () => ({ provider: { id: 'openai', isEnabled: true, getApiKey: async () => 'key' } })
+  usePaintingProviderRuntime: (id: string) => ({ provider: { id, isEnabled: true, getApiKey: async () => 'key' } })
 }))
 
 describe('usePaintingGeneration', () => {
+  it.each([
+    [{ resolution: '2.5K' }, '2.5K'],
+    [{ aspectRatio: 'auto' }, null]
+  ] as const)('replaces the reused OpenRouter row receipt after submitting %j', async (params, expected) => {
+    MockUseDataApiUtils.resetMocks()
+    const output = { id: 'generated-image' } as FileMetadata
+    vi.mocked(generatePainting).mockResolvedValueOnce([output])
+    const initial: PaintingData = {
+      id: 'painting-flux',
+      providerId: 'openrouter',
+      model: 'black-forest-labs/flux-3-1-image',
+      mode: 'generate',
+      prompt: 'A garden',
+      files: [],
+      requestedSize: expected ? '1K' : '2.5K',
+      persistedAt: '2026-11-28T00:00:00Z',
+      params
+    }
+    const patch = vi.fn().mockResolvedValue({ id: initial.id, createdAt: initial.persistedAt })
+    MockUseDataApiUtils.mockMutationWithTrigger('PATCH', '/paintings/:id', patch)
+    const { result } = renderHook(() => {
+      const [painting, setPainting] = useState(initial)
+      const generation = usePaintingGeneration({ painting, onPaintingChange: setPainting })
+      return { painting, ...generation }
+    })
+    await act(async () => {
+      await result.current.generate([], () => {})
+    })
+    expect(generatePainting).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        provider: expect.objectContaining({ id: initial.providerId }),
+        modelId: initial.model,
+        paramValues: params
+      })
+    )
+    expect(patch).toHaveBeenNthCalledWith(1, {
+      params: { id: initial.id },
+      body: expect.objectContaining({ requestedSize: null, files: { output: [], input: [] } })
+    })
+    expect.soft(patch).toHaveBeenLastCalledWith({
+      params: { id: initial.id },
+      body: { requestedSize: expected, files: { output: [output.id], input: [] } }
+    })
+    expect(result.current.painting.requestedSize).toBe(expected ?? undefined)
+    expect(result.current.painting.files).toEqual([output])
+  })
+
   it('clears a persisted size when Auto reuses a painting with no hydrated output', async () => {
     MockUseDataApiUtils.resetMocks()
     const resultReady = Promise.withResolvers<FileMetadata[]>()
