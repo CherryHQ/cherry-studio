@@ -367,7 +367,7 @@ function WorkbenchGroupPaneInner({
                       <PopoverContent
                         align="start"
                         side="bottom"
-                        sideOffset={8}
+                        sideOffset={80}
                         data-testid="workbench-terminal-dock-hint"
                         className="w-72 p-3"
                         onOpenAutoFocus={(event) => event.preventDefault()}
