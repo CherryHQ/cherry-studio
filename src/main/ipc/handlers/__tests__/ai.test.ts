@@ -8,7 +8,7 @@ import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleServ
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
 
@@ -16,6 +16,7 @@ const {
   appGetMock,
   agentSessionMessageService,
   agentSessionService,
+  getPurpose,
   fileEntryService,
   messageService,
   createAgent,
@@ -32,6 +33,7 @@ const {
     getSessionToolOutputRange: vi.fn()
   },
   agentSessionService: { getById: vi.fn() },
+  getPurpose: vi.fn(),
   fileEntryService: { findById: vi.fn() },
   messageService: { getById: vi.fn() },
   createAgent: vi.fn(),
@@ -48,6 +50,7 @@ const {
 vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
+vi.mock('@data/services/PersonalAssistantService', () => ({ personalAssistantService: { getPurpose } }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
@@ -80,6 +83,7 @@ const aiService = {
 const aiStreamManager = {
   dispatchCommand: vi.fn(),
   attach: vi.fn(),
+  attachProjection: vi.fn(),
   detach: vi.fn(),
   abort: vi.fn(),
   abortAndDrain: vi.fn(),
@@ -129,6 +133,7 @@ const ipcApiService = { send: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getPurpose.mockReturnValue('ordinary')
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
   createBuiltinSupportSession.mockReturnValue({ id: 'feedback-session', agentId: 'cherry-support' })
@@ -584,6 +589,53 @@ describe('aiHandlers', () => {
 })
 
 describe('aiHandlers — streaming', () => {
+  it('rejects direct sends and edit resends to managed sessions before dispatch', async () => {
+    getPurpose.mockReturnValue('worker')
+    aiStreamManager.dispatchCommand.mockResolvedValue({ mode: 'started' })
+    await expect(
+      aiHandlers['ai.stream.open'](
+        {
+          trigger: 'submit-message',
+          topicId: 'agent-session:internal',
+          userMessageParts: [{ type: 'text', text: 'direct send' }]
+        },
+        ctx
+      )
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+    await expect(
+      aiHandlers['ai.agent.session.edit_resend'](
+        {
+          sessionId: 'internal',
+          target: { messageId: 'user-1', version: 'version-1' },
+          userMessageParts: [{ type: 'text', text: 'edit' }]
+        },
+        ctx
+      )
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(aiStreamManager.dispatchCommand).not.toHaveBeenCalled()
+  })
+
+  it('rejects projection subscriptions and forks to a managed session before opening them', async () => {
+    getPurpose.mockReturnValue('coordinator')
+    agentSessionRuntimeService.forkSession.mockResolvedValue('child')
+    await expect(
+      Promise.resolve().then(() =>
+        aiHandlers['ai.projection.attach'](
+          {
+            target: { kind: 'topic', topicId: 'agent-session:internal/context/other' },
+            subscriptionId: 'subscription'
+          },
+          ctx
+        )
+      )
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+    await expect(
+      aiHandlers['ai.agent.session.fork']({ sourceSessionId: 'internal', messageId: 'message' }, ctx)
+    ).rejects.toMatchObject({ code: aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, data: { reason: 'source_missing' } })
+    expect(aiStreamManager.attachProjection).not.toHaveBeenCalled()
+    expect(agentSessionRuntimeService.forkSession).not.toHaveBeenCalled()
+  })
+
   it('reports an unsupported edit checkpoint as an edit failure while preserving other fork failures', async () => {
     const input = {
       sessionId: 'session-1',

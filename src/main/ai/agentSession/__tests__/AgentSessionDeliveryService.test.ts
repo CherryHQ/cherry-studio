@@ -29,7 +29,6 @@ const mocks = vi.hoisted(() => ({
   isExpiredTrash: vi.fn(),
   listExpiredTrashIds: vi.fn(),
   purgeExpiredByIdsTx: vi.fn(),
-  deleteByAgentId: vi.fn(),
   deleteAgent: vi.fn<typeof agentService.deleteAgentStateTx>(),
   deleteWorkspace: vi.fn(),
   validateDispatch: vi.fn(),
@@ -111,6 +110,8 @@ vi.mock('@data/services/JobService', () => ({
 
 vi.mock('@data/services/AgentSessionService', () => ({
   agentSessionService: {
+    assertUnmanagedSessions: vi.fn(),
+    assertOrdinaryAgent: vi.fn(),
     reuseOrCreatePlaceholderWithImpact: mocks.reuseOrCreate,
     deleteByIdsWithImpact: mocks.deleteByIds,
     listActiveIdsByAgent: mocks.listActiveIdsByAgent,
@@ -122,13 +123,17 @@ vi.mock('@data/services/AgentSessionService', () => ({
     isExpiredTrash: mocks.isExpiredTrash,
     listExpiredTrashIds: mocks.listExpiredTrashIds,
     purgeExpiredByIdsTx: mocks.purgeExpiredByIdsTx,
-    deleteByAgentIdWithImpact: mocks.deleteByAgentId,
     deleteWorkspaceCascadeWithImpact: mocks.deleteWorkspace
   }
 }))
 
 vi.mock('@data/services/AgentService', () => ({
-  agentService: { deleteAgentStateTx: mocks.deleteAgent, notifyDeleted: vi.fn(), getLifecycleState: () => 'trashed' }
+  agentService: {
+    assertAgentNotBound: vi.fn(),
+    deleteAgentStateTx: mocks.deleteAgent,
+    notifyDeleted: vi.fn(),
+    getLifecycleState: () => 'trashed'
+  }
 }))
 
 vi.mock('@main/ai/agents/agentOrphanSweep', () => ({
@@ -342,7 +347,6 @@ describe('AgentSessionDeliveryService', () => {
       deletedDuplicateSessionIds: [],
       deliveryResults: []
     })
-    mocks.deleteByAgentId.mockReturnValue({ deletedIds: [], taskScheduleIds: [], deliveryResults: [] })
     mocks.deleteAgent.mockReturnValue({
       ...agentDeletionResult,
       deletedSessionIds: []
@@ -1027,7 +1031,7 @@ describe('AgentSessionDeliveryService', () => {
       sessionIds: ['target']
     })
 
-    expect(mocks.deleteByAgentId).not.toHaveBeenCalled()
+    expect(mocks.deleteByIds).not.toHaveBeenCalled()
   })
 
   it('drains expired Session runtimes before hard-deleting their rows', async () => {
@@ -1353,12 +1357,17 @@ describe('AgentSessionDeliveryService', () => {
     expect(mocks.listAccepted).toHaveBeenCalledWith('target')
   })
 
-  it('deletes every Session owned by a protected Agent through the delivery owner', async () => {
-    mocks.deleteByAgentId.mockReturnValue({
-      deletedIds: ['session-1', 'session-not-loaded'],
+  it('clears ordinary conversations without closing a managed worker of the same Agent', async () => {
+    const ordinary = ['session-1', 'session-not-loaded']
+    mocks.listActiveIdsByAgent.mockImplementation((_agentId, options) =>
+      options?.ordinaryOnly ? ordinary : [...ordinary, 'managed-worker']
+    )
+    mocks.deleteByIds.mockImplementation((ids) => ({
+      deletedIds: [...ids],
       taskScheduleIds: [],
-      deliveryResults: []
-    })
+      deliveryResults: [],
+      purgedSystemWorkspacePaths: []
+    }))
     const delivery = new AgentSessionDeliveryService()
     deliveryOwner = delivery
     const service = new AgentLifecycleService()
@@ -1367,13 +1376,13 @@ describe('AgentSessionDeliveryService', () => {
       deletedIds: ['session-1', 'session-not-loaded']
     })
 
-    expect(mocks.deleteByAgentId).toHaveBeenCalledWith('agent-1', {
+    expect(mocks.deleteByIds).toHaveBeenCalledWith(ordinary, {
       permanent: false,
-      sessionTypes: ['conversation'],
       onArchivedSystemWorkspacesTx: expect.any(Function)
     })
     expect(mocks.closeSession).toHaveBeenCalledWith('session-1')
     expect(mocks.closeSession).toHaveBeenCalledWith('session-not-loaded')
+    expect(mocks.closeSession).not.toHaveBeenCalledWith('managed-worker')
   })
 
   it('closes deleted workspace runtimes through the delivery owner', async () => {

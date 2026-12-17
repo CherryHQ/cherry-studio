@@ -48,7 +48,6 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
     GET: async ({ params }) => agentSessionService.getConversationById(params.sessionId),
 
     PATCH: async ({ params, body }) => {
-      // Mutations scope like reads: background sessions are not addressable here.
       agentSessionService.getConversationById(params.sessionId)
       const parsed = UpdateAgentSessionSchema.safeParse(body)
       if (!parsed.success) throw toDataApiError(parsed.error)
@@ -67,7 +66,6 @@ export const agentSessionHandlers: HandlersFor<AgentSessionSchemas> = {
 
   '/agent-sessions/:id/order': {
     PATCH: async ({ params, body }) => {
-      // Mutations scope like reads: background sessions are not addressable here.
       agentSessionService.getConversationById(params.id)
       const parsed = OrderRequestSchema.parse(body)
       agentSessionService.reorder(params.id, parsed)

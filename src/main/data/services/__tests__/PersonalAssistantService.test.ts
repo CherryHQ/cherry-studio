@@ -100,6 +100,47 @@ describe('Personal Assistant global identity', () => {
     expect(personalAssistantService.ensureGlobal()).toEqual(initial)
   })
 
+  it('keeps the coordinator out of ordinary Agent selection and session creation', () => {
+    const binding = personalAssistantService.ensureGlobal()
+    const ordinary = createBuiltinAssistantSession()
+
+    expect(agentService.listAgents().agents.map((agent) => agent.id)).toEqual([ordinary.agentId])
+    expect(() =>
+      agentSessionService.create({
+        agentId: binding.agentId,
+        name: '',
+        workspace: { type: 'system' }
+      })
+    ).toThrow(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
+    expect(() =>
+      agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: binding.agentId,
+        workspace: { type: 'system' }
+      })
+    ).toThrow(expect.objectContaining({ code: ErrorCode.NOT_FOUND }))
+    expect(personalAssistantService.ensureGlobal()).toEqual(binding)
+  })
+
+  it.each(['agent', 'session'] as const)('keeps the scope and fails closed when the bound %s is archived', (target) => {
+    const binding = personalAssistantService.ensureGlobal()
+    if (target === 'agent') {
+      dbh.db.update(agentTable).set({ deletedAt: Date.now() }).where(eq(agentTable.id, binding.agentId)).run()
+    } else {
+      dbh.db
+        .update(agentSessionTable)
+        .set({ deletedAt: Date.now() })
+        .where(eq(agentSessionTable.id, binding.mainSessionId))
+        .run()
+    }
+    expect(() => personalAssistantService.ensureGlobal()).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+    expect(dbh.sqlite.prepare(bindingsSql).get('global')).toEqual({
+      agent_id: binding.agentId,
+      main_session_id: binding.mainSessionId
+    })
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+    expect(dbh.db.select().from(agentTable).all()).toHaveLength(1)
+  })
+
   it('preserves a binding to a removed main session and refuses to replace it', () => {
     const { agentId, mainSessionId } = personalAssistantService.ensureGlobal()
     dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, mainSessionId)).run()
@@ -115,7 +156,8 @@ describe('Personal Assistant global identity', () => {
 
   it('refuses to promote an ordinary session when a binding points to it', () => {
     const { agentId } = personalAssistantService.ensureGlobal()
-    const ordinary = agentSessionService.create({ agentId, name: '', workspace: { type: 'system' } })
+    const ordinary = createBuiltinAssistantSession()
+    dbh.db.update(agentSessionTable).set({ agentId }).where(eq(agentSessionTable.id, ordinary.id)).run()
     dbh.sqlite.prepare('UPDATE personal_assistant SET main_session_id = ? WHERE scope = ?').run(ordinary.id, 'global')
 
     expect(() => personalAssistantService.ensureGlobal()).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))

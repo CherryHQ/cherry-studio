@@ -32,6 +32,7 @@ import {
   CreateAssistantToolInputSchema,
   SelfUpdateToolInputSchema
 } from '@main/ai/agents/agentConfigToolSchemas'
+import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import {
   createAgentChannel,
   createAgentChannelAndWaitForQr,
@@ -608,6 +609,7 @@ function assertCurrentSessionIdentity(ctx: AutonomyToolsContext): void {
 }
 
 function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
+  assertSessionAccess(ctx.sessionId, ordinarySessionAccess)
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId)
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
     throw new AgentSessionDeliveryRoutingError(
@@ -676,6 +678,7 @@ function listAgents(): CallToolResult {
 
 function renameSession(ctx: AutonomyToolsContext, args: z.output<typeof SessionRenameInputSchema>): CallToolResult {
   const sessionId = args.session_id ?? ctx.sessionId
+  assertSessionAccess(sessionId, ordinarySessionAccess)
   const updated = agentSessionService.update(sessionId, { name: args.title })
   return {
     content: [{ type: 'text', text: JSON.stringify({ sessionId: updated.id, sessionName: updated.name }) }]

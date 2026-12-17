@@ -96,6 +96,12 @@ background work. Idle connections and warm preloads can be closed and drained. A
 archive checks its associated Sessions too; retaining Sessions is not permission
 to interrupt their generation.
 
+Clearing an Agent's conversations selects only active, ordinary-purpose conversations.
+An internal Personal Assistant worker can keep running under the same Agent. An
+explicit batch containing a managed Session fails before cancellation or runtime
+teardown. Main also protects the Agent and main Session in the global binding.
+See [session visibility](agent-session-runtime.md#background-sessions-and-conversation-navigation).
+
 The Session menu separates recoverable **Archive** from red **Delete Permanently**.
 The latter requires confirmation and uses `ai.agent.session.delete_permanently`
 to remove active Sessions directly, under the same busy check and dispatch lock

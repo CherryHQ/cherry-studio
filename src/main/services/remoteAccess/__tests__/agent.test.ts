@@ -422,6 +422,49 @@ describe('remote agent access', () => {
     await call('connection.authenticate', { deviceId: device.id })
   })
 
+  it('keeps managed session IDs out of remote discovery and exact reads', async () => {
+    const worker = agentSessionService.create({
+      agentId: 'agent-1',
+      name: 'Internal work',
+      workspace: { type: 'system' }
+    })
+    dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, worker.id)).run()
+
+    const message = agentSessionMessageService.saveMessage({
+      sessionId: worker.id,
+      message: {
+        id: randomUUID(),
+        role: 'user',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'private work request' }] }
+      }
+    })
+    const remoteNotFound = { data: { reason: 'NOT_FOUND' } }
+    await expect(call('agent.sessions.get', { sessionId: worker.id })).rejects.toMatchObject(remoteNotFound)
+    await expect(
+      call('agent.parts.list', {
+        sessionId: worker.id,
+        messageId: message.id,
+        messageRevision: String(Date.parse(message.updatedAt))
+      })
+    ).rejects.toMatchObject(remoteNotFound)
+    const commandId = randomUUID()
+    const starts = vi.mocked(startAgentSessionRun).mock.calls.length
+    await expect(
+      call('agent.messages.send', {
+        commandId,
+        sessionId: worker.id,
+        text: 'remote bypass',
+        expectedIdleRevision: String(Date.parse(worker.updatedAt))
+      })
+    ).rejects.toMatchObject(remoteNotFound)
+    await expect(call('agent.commands.get', { commandId })).rejects.toMatchObject(remoteNotFound)
+    expect(vi.mocked(startAgentSessionRun).mock.calls).toHaveLength(starts)
+    const page = await call('agent.sessions.list', {})
+    expect(page.items.map((item: { sessionId: string }) => item.sessionId)).toEqual([sessionId])
+    await expect(call('agent.sessions.get', { sessionId })).resolves.toMatchObject({ session: { sessionId } })
+  })
+
   it('counts all persisted user turns on the selected path on the first messages page', async () => {
     const firstPage = async (partsMode?: 'paged'): Promise<AgentResult<'agent.messages.list'>> => {
       const { session } = await call('agent.sessions.get', { sessionId })
