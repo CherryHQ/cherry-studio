@@ -200,7 +200,7 @@ export function AgentSubscriptionUsage({
 
             return (
               <div key={group} className="flex items-center justify-between gap-2 py-0.5">
-                <span className="min-w-0 truncate text-xs font-medium text-foreground">{group}</span>
+                <h4 className="min-w-0 truncate text-xs font-medium text-foreground">{group}</h4>
                 <div className="flex shrink-0 items-center gap-2.5">
                   {windows.map(({ id, label, usedRatio, resetsAt, durationMinutes }) => {
                     const remaining = Math.max(0, 1 - usedRatio)
