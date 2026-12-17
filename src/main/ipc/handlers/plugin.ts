@@ -26,9 +26,6 @@ async function withSendingWindow<T>(
 }
 
 export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
-  'plugin.atom.read': async ({ pluginId, key }) => application.get('PluginRegistryService').readAtom(pluginId, key),
-  'plugin.atom.write': async ({ pluginId, key, value }) =>
-    application.get('PluginRegistryService').writeAtom(pluginId, key, value),
   'plugin.host.call': (input, ctx) =>
     withSendingWindow(ctx.senderId, (senderId, signal) =>
       application.get('PluginRegistryService').dispatchHostApi(input, {

@@ -54,6 +54,7 @@ export function purgeLegacyGitHubLocalStorage(): void {
   if (typeof window === 'undefined') return
   let storage: Storage
   try {
+    // oxlint-disable-next-line no-restricted-properties -- Purge legacy pre-migration localStorage entries.
     storage = window.localStorage
   } catch {
     return

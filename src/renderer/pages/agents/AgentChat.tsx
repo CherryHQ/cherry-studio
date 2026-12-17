@@ -36,7 +36,6 @@ import PermissionRequestComposer, {
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
 import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
-import { PluginSessionHost, useRegisterPluginSender } from '@renderer/components/plugins/PluginSessionHost'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
@@ -47,6 +46,7 @@ import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSes
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { ipcApi } from '@renderer/ipc'
+import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
   agentWorkspaceProvisioningService,
   type PendingEnvironmentProvision,
@@ -192,7 +192,6 @@ interface AgentChatLayoutProps {
   model?: Model
   /** The same confirmed model switch as the top bar, for the profile pane. */
   onModelChange?: (model: Model) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean>
   center?: ReactNode
   centerClassName?: string
   centerSurface?: ConversationCenterSlot | null
@@ -484,10 +483,27 @@ const AgentChat = ({
     onEnvironmentSessionUpdated
   }
 
-  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
-    async (message, options) => {
+  const runTurnWithProvision = useCallback(
+    async (dispatch: () => Promise<boolean>): Promise<boolean> => {
       const live = liveSessionRef.current
       const targetSession = live.session
+      if (!targetSession) return false
+      return agentWorkspaceProvisioningService.sendWithProvision({
+        session: targetSession,
+        isEmptyConversation: live.isEmptyConversation,
+        onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
+        onProvisionError: () => {
+          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
+        },
+        dispatch
+      })
+    },
+    [t]
+  )
+
+  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      const targetSession = liveSessionRef.current.session
       if (!targetSession) return false
       const page = getPageContext?.()
       if (page?.length && !options?.body?.resendUnsentMessageId) {
@@ -498,32 +514,13 @@ const AgentChat = ({
           }
         else message = { text: (message?.text ?? '') + pageContextText(page) }
       }
-      return agentWorkspaceProvisioningService.sendWithProvision({
-        session: targetSession,
-        isEmptyConversation: live.isEmptyConversation,
-        onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
-        onProvisionError: () => {
-          toast.error({ title: t('agent.session.derived_workspace.create_failed') })
-        },
-        dispatch: () =>
-          liveSessionRef.current.runtimeSessionId === targetSession.id
-            ? liveSessionRef.current.sendMessage(message, options)
-            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
-      })
+      return runTurnWithProvision(() =>
+        liveSessionRef.current.runtimeSessionId === targetSession.id
+          ? liveSessionRef.current.sendMessage(message, options)
+          : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
+      )
     },
-    [t, getPageContext]
-  )
-
-  const sendAgentPrompt = useCallback(
-    async (prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean> => {
-      const trimmed = prompt.trim()
-      if (!trimmed) return false
-      const liveSession = liveSessionRef.current.session
-      if (!liveSession) return false
-      if (opts?.sessionId && opts.sessionId !== liveSession.id) return false
-      return sendMessageWithProvision({ text: trimmed })
-    },
-    [sendMessageWithProvision]
+    [getPageContext, runTurnWithProvision]
   )
 
   const handleSelectEnvironment = useCallback(
@@ -733,6 +730,7 @@ const AgentChat = ({
         environmentBusy={environmentBusy}
         provisioning={provisioning}
         sendMessageWithProvision={sendMessageWithProvision}
+        runTurnWithProvision={runTurnWithProvision}
         onPendingProvisionChange={handlePendingProvisionChange}
         onSelectEnvironment={handleSelectEnvironment}
         onCancelProvision={handleCancelProvision}
@@ -746,7 +744,6 @@ const AgentChat = ({
     subscriptionUsageRevision,
     model: activeModel,
     onModelChange: handleAgentModelChange,
-    onSendAgentPrompt: sendAgentPrompt,
     center,
     centerClassName,
     centerSurface,
@@ -778,23 +775,9 @@ const AgentChat = ({
     topRightTool: hideRightPane ? undefined : rightPaneTools
   }
 
-  const pluginTabId = useCurrentTabId()
-  const pluginTabActive = useIsActiveTab()
-  const renameForPlugin = useCallback(
-    async (id: string, name: string) => {
-      if (!(await updateSession({ id, name, isNameManuallyEdited: true }, { showSuccessToast: false })))
-        throw new Error('Failed to rename session')
-    },
-    [updateSession]
-  )
-
   return (
     <>
-      <PluginSessionHost
-        session={(!pluginTabId || pluginTabActive) && !sessionSnapshot?.deletedAt ? sessionSnapshot : null}
-        rename={renameForPlugin}>
-        <AgentChatLayout {...layoutProps} />
-      </PluginSessionHost>
+      <AgentChatLayout {...layoutProps} />
       <ResourceEditDialogEventHost />
       <ConfirmDialog
         open={modelSwitchConfirmOpen}
@@ -869,6 +852,7 @@ interface AgentChatSessionCenterProps {
   environmentBusy?: boolean
   provisioning: SessionProvisioningSnapshot
   sendMessageWithProvision: AgentChatRuntimeState['sendMessage']
+  runTurnWithProvision: (dispatch: () => Promise<boolean>) => Promise<boolean>
   onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
   onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   onCancelProvision: () => void
@@ -901,6 +885,7 @@ const AgentChatSessionCenter = ({
   environmentBusy = false,
   provisioning,
   sendMessageWithProvision,
+  runTurnWithProvision,
   onPendingProvisionChange,
   onSelectEnvironment,
   onCancelProvision
@@ -927,22 +912,53 @@ const AgentChatSessionCenter = ({
   const tabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
-  const allowPluginSend =
-    (!tabId || isActiveTab) &&
-    !session.deletedAt &&
-    !composerPending &&
-    !environmentBusy &&
-    !historyOnly &&
-    !checkingRestore &&
-    !runtime.editing &&
-    !runtime.editBusy &&
-    !runtime.isLoading &&
-    !runtime.isPending
-  useRegisterPluginSender(sessionId, allowPluginSend ? sendMessageWithProvision : undefined)
   const workspacePath = getSessionWorkingDirectory(session)
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
+  const turnGateRef = useRef({
+    sessionName: session.name,
+    isActive: !tabId || isActiveTab,
+    isEligible:
+      (!tabId || isActiveTab) &&
+      !session.deletedAt &&
+      !composerPending &&
+      !environmentBusy &&
+      !historyOnly &&
+      !checkingRestore &&
+      !runtime.editing &&
+      !runtime.editBusy &&
+      !runtime.isLoading &&
+      !runtime.isPending,
+    runWithProvision: runTurnWithProvision
+  })
+  turnGateRef.current = {
+    sessionName: session.name,
+    isActive: !tabId || isActiveTab,
+    isEligible:
+      (!tabId || isActiveTab) &&
+      !session.deletedAt &&
+      !composerPending &&
+      !environmentBusy &&
+      !historyOnly &&
+      !checkingRestore &&
+      !runtime.editing &&
+      !runtime.editBusy &&
+      !runtime.isLoading &&
+      !runtime.isPending,
+    runWithProvision: runTurnWithProvision
+  }
+  useEffect(
+    () =>
+      registerAgentSessionTurnTarget({
+        sessionId,
+        getSessionName: () => turnGateRef.current.sessionName,
+        isActive: () => turnGateRef.current.isActive,
+        isEligible: () => turnGateRef.current.isEligible,
+        runWithProvision: (dispatch) => turnGateRef.current.runWithProvision(dispatch)
+      }),
+    [sessionId]
+  )
   const canActivateRuntime =
     (!tabId || isActiveTab) &&
     !onStartNewTaskConversation &&
@@ -1131,7 +1147,6 @@ function AgentChatLayout({
   subscriptionUsageRevision,
   model,
   onModelChange,
-  onSendAgentPrompt,
   center,
   centerClassName,
   centerSurface,
@@ -1165,7 +1180,6 @@ function AgentChatLayout({
       browserEnabled={browserEnabled}
       model={model}
       onModelChange={onModelChange}
-      onSendAgentPrompt={onSendAgentPrompt}
       conversationState={conversationState}
       isStreaming={isStreaming}
       streamingLayers={streamingLayers}

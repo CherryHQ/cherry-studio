@@ -1,7 +1,7 @@
 import { GitBranch } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import { useHostActions, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceInlineStatusProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Button,
@@ -30,7 +30,14 @@ interface PendingDirtySwitch {
  */
 export function GitBranchStatusPill({ workspacePath, isIsolated }: AgentWorkspaceInlineStatusProps) {
   const { t } = usePluginTranslation()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+    try {
+      windowApi?.notify(input)
+    } catch {
+      /* ignore when deactivating */
+    }
+  }
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const [branch, setBranch] = useState<string | null>(null)
   const [switching, setSwitching] = useState(false)

@@ -15,11 +15,11 @@ import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useS
 import { useTranslation } from 'react-i18next'
 
 import {
-  type AnyContractRouter,
   createPluginRpcClient,
   PluginScopeProvider,
   useOptionalPluginUiHostBridge
-} from '@cherrystudio/plugin-sdk/ui'
+} from '@cherrystudio/plugin-sdk/host'
+import type { AnyContractRouter } from '@cherrystudio/plugin-sdk/ui'
 import type {
   AgentDiffSourceContext,
   AgentDiffSourceContribution,

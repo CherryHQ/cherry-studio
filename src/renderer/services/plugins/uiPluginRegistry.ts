@@ -27,6 +27,7 @@ import { pluginCommandHost } from '@renderer/services/command'
 import { activateUiPlugin, type UiModule, type Activate } from './pluginActivation'
 import { parseUiManifest } from './pluginManifest'
 import { getBuiltinUiPlugins } from './registerBuiltinUiPlugins'
+import type { RendererWindowCommandOverrides } from './rendererPluginApi'
 import { projectUi, type UiRegistration, type RegisteredExtension, type PluginI18nChangeEvent } from './uiContributions'
 
 export type { RegisteredExtension, PluginI18nChangeEvent } from './uiContributions'
@@ -50,7 +51,14 @@ export class UiPluginRegistry {
   private readonly i18nListeners = new Set<(event: PluginI18nChangeEvent) => void>()
   private readonly revisions = new Map<string, { revision: number }>()
 
-  constructor(private readonly commands?: typeof pluginCommandHost) {}
+  constructor(
+    private readonly commands?: typeof pluginCommandHost,
+    private windowOverrides?: RendererWindowCommandOverrides
+  ) {}
+
+  setWindowOverrides(windowOverrides?: RendererWindowCommandOverrides): void {
+    this.windowOverrides = windowOverrides
+  }
 
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -133,7 +141,8 @@ export class UiPluginRegistry {
       () => {
         if (this.modules.get(module.id) === record) this.publish(module.id, record)
       },
-      generation
+      generation,
+      this.windowOverrides
     )
     try {
       this.publish(module.id, record)
@@ -355,7 +364,8 @@ export function attachPluginI18nBridge(registry: UiPluginRegistry, i18nInstance:
 
 let bootstrapped = false
 
-export function bootstrapBuiltinUiPlugins(): void {
+export function bootstrapBuiltinUiPlugins(windowOverrides?: RendererWindowCommandOverrides): void {
+  if (windowOverrides !== undefined) uiPluginRegistry.setWindowOverrides(windowOverrides)
   if (bootstrapped) return
   bootstrapped = true
 

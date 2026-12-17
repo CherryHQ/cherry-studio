@@ -10,12 +10,26 @@ import type {
 } from '@cherrystudio/plugin-sdk/api'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { ipcApi } from '@renderer/ipc'
+import { toast } from '@renderer/services/toast'
+import * as websiteService from '@renderer/services/website'
 
 import { createIpcHostApiTransport } from '../hostApiTransport'
-import { pluginApiService } from '../PluginApiService'
+import { createHostPluginApi, resetExternalUrlCooldownsForTest } from '../rendererPluginApi'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
-afterEach(() => vi.restoreAllMocks())
+function setUserActivation(isActive: boolean): () => void {
+  const original = Object.getOwnPropertyDescriptor(navigator, 'userActivation')
+  Object.defineProperty(navigator, 'userActivation', { configurable: true, value: { isActive } })
+  return () => {
+    if (original) Object.defineProperty(navigator, 'userActivation', original)
+    else Reflect.deleteProperty(navigator, 'userActivation')
+  }
+}
+
+afterEach(() => {
+  resetExternalUrlCooldownsForTest()
+  vi.restoreAllMocks()
+})
 
 it('routes trusted setup session creation and turn submission through controlled plugin.host.call with pluginId', async () => {
   const session = {
@@ -165,9 +179,10 @@ it('cancels only its own pending host call, scopes progress by callId, and isola
 it('keeps session interactions in the renderer domain and revokes captured window methods', async () => {
   const open = vi.fn()
   const requestDeletion = vi.fn().mockResolvedValue(false)
-  const detach = pluginApiService.attach({ sessions: { open, requestDeletion } })
   let api!: PluginApi
-  const registration = new UiPluginRegistry().registerPlugin(
+  const registration = new UiPluginRegistry(undefined, {
+    agent: { sessions: { open, requestDeletion } }
+  }).registerPlugin(
     defineUiPlugin({
       id: 'fixture.interactions',
       setup(ctx) {
@@ -180,6 +195,8 @@ it('keeps session interactions in the renderer domain and revokes captured windo
     const sessions = api.agent.sessions
     sessions.open('s')
     expect(open).toHaveBeenCalledWith('s')
+    expect(() => sessions.open('')).toThrowError(expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT }))
+    expect(open).toHaveBeenCalledTimes(1)
     expect(await sessions.requestDeletion('s')).toBe(false)
     registration.dispose()
     expect(() => sessions.open('s')).toThrow()
@@ -187,7 +204,38 @@ it('keeps session interactions in the renderer domain and revokes captured windo
     expect(requestDeletion).toHaveBeenCalledTimes(1)
   } finally {
     registration.dispose()
-    detach()
+  }
+})
+
+it('routes default sessions.open through navigation IPC and rejects default requestDeletion', async () => {
+  const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(undefined)
+  let api!: PluginApi
+  const registration = new UiPluginRegistry().registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.default-sessions',
+      setup(ctx) {
+        api = ctx.api
+      }
+    })
+  )
+
+  try {
+    api.agent.sessions.open('session-42')
+    expect(request).toHaveBeenCalledWith('navigation.focus_or_open_conversation', {
+      target: { conversationType: 'agent', conversationId: 'session-42' },
+      title: ''
+    })
+    expect(() => api.agent.sessions.open('   ')).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+    await expect(api.agent.sessions.requestDeletion('')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    await expect(api.agent.sessions.requestDeletion('session-42')).rejects.toMatchObject({
+      code: PluginErrorCode.UNAVAILABLE
+    })
+  } finally {
+    registration.dispose()
   }
 })
 
@@ -206,7 +254,7 @@ it('detaches progress on completion so later disposal does not emit cancel', asy
   }
   const request = vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: session })
   const controller = new AbortController()
-  const created = await pluginApiService.host(controller.signal).agent.sessions.create(
+  const created = await createHostPluginApi(controller.signal).agent.sessions.create(
     {
       agentId: 'a',
       name: 'Review',
@@ -315,4 +363,119 @@ it('binds createIpcHostApiTransport to HostApiContract and rejects fake contract
   vi.spyOn(ipcApi, 'request').mockResolvedValue({ ok: true, data: sample })
   const agents: readonly AgentSummary[] = await transport.call(['agent', 'list'], undefined)
   expect(agents).toEqual(sample)
+})
+
+it('validates window.notify and window.openExternalUrl inputs and revokes them on disposal', async () => {
+  const infoSpy = vi.spyOn(toast, 'info').mockImplementation(() => '')
+  const warnSpy = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+  const successSpy = vi.spyOn(toast, 'success').mockImplementation(() => '')
+  const errorSpy = vi.spyOn(toast, 'error').mockImplementation(() => '')
+  const openWebsiteSpy = vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+
+  let api!: PluginApi
+  const registration = new UiPluginRegistry().registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.window',
+      setup(ctx) {
+        api = ctx.api
+      }
+    })
+  )
+
+  const restoreActivation = setUserActivation(true)
+  let now = 10_000
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+
+  try {
+    api.window.notify({ level: 'info', title: 'Info' })
+    api.window.notify({ level: 'warn', title: 'Warn', description: 'careful' })
+    api.window.notify({ level: 'success', title: 'Done' })
+    api.window.notify({ level: 'error', title: 'Failed' })
+
+    expect(infoSpy).toHaveBeenCalledWith({ title: 'Info', description: undefined })
+    expect(warnSpy).toHaveBeenCalledWith({ title: 'Warn', description: 'careful' })
+    expect(successSpy).toHaveBeenCalledWith({ title: 'Done', description: undefined })
+    expect(errorSpy).toHaveBeenCalledWith({ title: 'Failed', description: undefined })
+
+    expect(() => api.window.notify({ level: 'info', title: '' })).toThrowError(
+      expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT })
+    )
+    expect(() =>
+      api.window.notify({ level: 'info', title: 'Hi', extra: true } as unknown as Parameters<
+        PluginApi['window']['notify']
+      >[0])
+    ).toThrowError(expect.objectContaining({ code: PluginErrorCode.INVALID_ARGUMENT }))
+
+    await expect(api.window.openExternalUrl('https://example.org/docs')).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledWith('https://example.org/docs')
+
+    // Rapid second open within 1s fails with RATE_LIMITED without opening browser.
+    await expect(api.window.openExternalUrl('https://example.org/second')).rejects.toMatchObject({
+      code: PluginErrorCode.RATE_LIMITED
+    })
+
+    // Advancing past the 1s cooldown permits another open.
+    now += 1_000
+    await expect(api.window.openExternalUrl('https://example.org/after-cooldown')).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledTimes(2)
+
+    await expect(api.window.openExternalUrl('javascript:alert(1)')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    await expect(api.window.openExternalUrl('file:///etc/passwd')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+    await expect(api.window.openExternalUrl(' https://example.org/docs')).rejects.toMatchObject({
+      code: PluginErrorCode.INVALID_ARGUMENT
+    })
+
+    // Missing transient user activation fails with PERMISSION_DENIED and does not consume cooldown.
+    const restoreInactive = setUserActivation(false)
+    try {
+      now += 1_000
+      await expect(api.window.openExternalUrl('https://example.org/unactivated')).rejects.toMatchObject({
+        code: PluginErrorCode.PERMISSION_DENIED
+      })
+    } finally {
+      restoreInactive()
+    }
+    setUserActivation(true)
+    await expect(api.window.openExternalUrl('https://example.org/reactivated')).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledTimes(3)
+  } finally {
+    restoreActivation()
+    registration.dispose()
+  }
+
+  expect(() => api.window.notify({ level: 'info', title: 'After dispose' })).toThrowError(
+    expect.objectContaining({ code: PluginErrorCode.UNAVAILABLE })
+  )
+  await expect(api.window.openExternalUrl('https://example.org/late')).rejects.toMatchObject({
+    code: PluginErrorCode.UNAVAILABLE
+  })
+})
+
+it('blocks plugin openExternalUrl during setup without user activation while allowing host callers', async () => {
+  const openWebsiteSpy = vi.spyOn(websiteService, 'openExternalWebsite').mockResolvedValue(undefined)
+  const restoreActivation = setUserActivation(false)
+  let setupPromise!: Promise<void>
+  const registration = new UiPluginRegistry().registerPlugin(
+    defineUiPlugin({
+      id: 'fixture.setup-open',
+      setup({ api }) {
+        setupPromise = api.window.openExternalUrl('https://example.org/during-setup')
+      }
+    })
+  )
+
+  try {
+    await expect(setupPromise).rejects.toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED })
+    await expect(
+      createHostPluginApi(new AbortController().signal).window.openExternalUrl('https://example.org/host')
+    ).resolves.toBeUndefined()
+    expect(openWebsiteSpy).toHaveBeenCalledExactlyOnceWith('https://example.org/host')
+  } finally {
+    restoreActivation()
+    registration.dispose()
+  }
 })

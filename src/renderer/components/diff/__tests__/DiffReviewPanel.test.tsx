@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { describe, expect, it, vi } from 'vitest'
 
-import { defineUiPlugin, type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import {
   agentDiffSourcePoint,
   type AgentDiffSourceContribution,
@@ -705,9 +706,6 @@ describe('DiffReviewPanel', () => {
       return []
     })
     const bridge: PluginUiHostBridge = {
-      useHostActions: () => {
-        throw new Error('Unexpected host action request')
-      },
       invokeRpc,
       subscribeEvent: () => () => {},
       usePersistCache: (_pluginId, _key, initialValue) => [initialValue, vi.fn()] as const,

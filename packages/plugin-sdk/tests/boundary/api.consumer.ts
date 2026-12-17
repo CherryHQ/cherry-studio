@@ -26,12 +26,16 @@ export async function submitSelection({ agent, workspace }: ServerPluginApi, sel
 export function checkWindowCommands(server: ServerPluginApi, renderer: PluginApi) {
   // @ts-expect-error Server plugins have no directory picker.
   server.files.pickDirectory()
+  // @ts-expect-error Server plugins have no window notifications or external link actions.
+  server.window.notify({ level: 'info', title: 'Server' })
   // @ts-expect-error Navigation requires a renderer.
   server.agent.sessions.open('s')
   // @ts-expect-error Permanent deletion requires the host confirmation flow.
   server.agent.sessions.requestDeletion('s')
   // @ts-expect-error Window commands belong to their respective domains.
   renderer.ui.openSession('s')
+  renderer.window.notify({ level: 'info', title: 'Ready' })
+  void renderer.window.openExternalUrl('https://example.org/')
   renderer.agent.sessions.open('s')
   return renderer.agent.sessions.requestDeletion('s')
 }
@@ -96,6 +100,8 @@ export async function checkTypedTransport(transport: HostApiTransport<HostApiCon
   const serverApi = createPluginApi(transport, lifetime)
   // @ts-expect-error Server createPluginApi returns ServerPluginApi without files.
   void serverApi.files
+  // @ts-expect-error Server createPluginApi returns ServerPluginApi without window.
+  void serverApi.window
 
   return { accepted, session, agents, spreadResult, narrowedResult, wrongOutput, invalidSessionInput }
 }

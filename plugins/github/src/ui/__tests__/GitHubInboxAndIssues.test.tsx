@@ -93,7 +93,7 @@ const mockRpcClient = {
 }
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
-  useHostActions: () => ({ notify: mockNotify, openExternalUrl: mockOpenExternalUrl }),
+  useWindow: () => ({ notify: mockNotify, openExternalUrl: mockOpenExternalUrl }),
   usePersistCache: <T,>(key: string, initialValue: T) => {
     const [val, setVal] = useState<T>(() => (persistStore.has(key) ? (persistStore.get(key) as T) : initialValue))
     return [
