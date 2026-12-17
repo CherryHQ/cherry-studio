@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-02-per-agent-builtin-skills.md
+2026-12-02-per-agent-builtin-skills.md: 4e6d6ddf54250750404d5bb18c92ce614354107a
+2026-12-02-per-agent-builtin-skills.zh.md: 64471561bdc4c712456a3e75e932148e3b5224a3

@@ -41,6 +41,7 @@ export type ResourceCreateWizardFormValues = {
   knowledgeBaseIds: string[]
   // agent step 3
   skillIds: string[]
+  disabledSkillIds: string[]
   // agent MCP step, or auto create
   mcpServerIds: string[]
   // set only by auto create
