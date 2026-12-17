@@ -54,6 +54,7 @@ import {
 } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { DiffFileTree } from './DiffFileTree'
+import { shouldTreatBackslashAsSeparator } from './diffFileTreeModel'
 import { type DiffLineComment, StyledDiffView } from './StyledDiffView'
 import { usePluginDiffSources } from './usePluginDiffSources'
 
@@ -131,11 +132,19 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   if (!targetPath) return files[0]
   const exact = files.find((file) => file.path === targetPath)
   if (exact) return exact
-  const normalizedTarget = targetPath.replace(/\\/g, '/')
-  const normalizedMatch = files.find(
-    (file) => file.path === normalizedTarget || normalizedTarget.endsWith(`/${file.path}`)
-  )
-  return normalizedMatch ?? files[0]
+  const comparableTarget = shouldTreatBackslashAsSeparator(targetPath) ? targetPath.replace(/\\/g, '/') : targetPath
+  if (comparableTarget !== targetPath) {
+    const normalizedExact = files.find((file) => file.path === comparableTarget)
+    if (normalizedExact) return normalizedExact
+  }
+  let bestSuffix: DiffFileSummary | null = null
+  for (const file of files) {
+    if (!file.path) continue
+    if (comparableTarget.endsWith(`/${file.path}`) && (!bestSuffix || file.path.length > bestSuffix.path.length)) {
+      bestSuffix = file
+    }
+  }
+  return bestSuffix ?? files[0]
 }
 
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {

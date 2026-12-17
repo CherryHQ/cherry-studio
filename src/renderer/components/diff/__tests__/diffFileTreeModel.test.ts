@@ -46,10 +46,54 @@ describe('diffFileTreeModel', () => {
   })
 
   it('preserves full hierarchy when compactSingleChildDirs is false and collects dir ids', () => {
-    const files = [makeFile('a\\b\\c.ts', 1, 0)]
+    const files = [makeFile('a/b/c.ts', 1, 0)]
     const tree = buildDiffFileTree(files, { compactSingleChildDirs: false })
 
     expect(collectDiffTreeDirIds(tree)).toEqual(['dir:a', 'dir:a/b'])
+  })
+
+  it('preserves the full hierarchy of Windows relative paths', () => {
+    const files = [makeFile('a\\b\\c.ts', 1, 0)]
+    const tree = buildDiffFileTree(files, { compactSingleChildDirs: false, treatBackslashAsSeparator: true })
+
+    expect(collectDiffTreeDirIds(tree)).toEqual(['dir:a', 'dir:a/b'])
+  })
+
+  it.each([
+    ['C:\\a\\b\\c.ts', ['dir:C:', 'dir:C:/a', 'dir:C:/a/b']],
+    ['\\\\server\\share\\c.ts', ['dir:server', 'dir:server/share']],
+    ['//server/share\\c.ts', ['dir:server', 'dir:server/share']]
+  ] as const)('recognizes Windows absolute paths on POSIX: %s', (path, ids) => {
+    const tree = buildDiffFileTree([makeFile(path)], {
+      compactSingleChildDirs: false,
+      treatBackslashAsSeparator: false
+    })
+    expect(collectDiffTreeDirIds(tree)).toEqual(ids)
+  })
+
+  it.each(['folder\\leaf.ts', '\\leaf.ts', '.\\leaf.ts', 'dir\\'])('keeps %s as one POSIX root filename', (path) => {
+    expect(buildDiffFileTree([makeFile(path)])).toMatchObject([{ kind: 'file', name: path, path }])
+  })
+
+  it('counts only the real child when its path resembles a root filename', () => {
+    const root = makeFile('folder\\leaf.ts', 7, 3)
+    const child = makeFile('folder/leaf.ts', 2, 1)
+    expect(buildDiffFileTree([root, child])).toMatchObject([
+      {
+        kind: 'dir',
+        name: 'folder',
+        fileCount: 1,
+        additions: 2,
+        deletions: 1,
+        children: [{ kind: 'file', id: 'file:folder/leaf.ts', name: 'leaf.ts', path: child.path, file: child }]
+      },
+      { kind: 'file', id: 'file:folder\\leaf.ts', name: 'folder\\leaf.ts', path: root.path, file: root }
+    ])
+  })
+
+  it.each(['src/folder\\leaf.ts', '/src/folder\\leaf.ts'])('keeps the POSIX basename in %s', (path) => {
+    const tree = buildDiffFileTree([makeFile(path)], { treatBackslashAsSeparator: path.startsWith('/') })
+    expect(tree).toMatchObject([{ kind: 'dir', name: 'src', children: [{ name: 'folder\\leaf.ts', path }] }])
   })
 
   it('filters files case-insensitively across path and previousPath', () => {
