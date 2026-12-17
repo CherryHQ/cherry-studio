@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
+import { session as electronSession } from 'electron'
 import * as z from 'zod'
+
+import { application } from '@application'
+import { getWebviewPartition, WebviewSecurityProfile } from '@shared/utils/webviewSecurity'
 
 import { selectOption } from './actions/forms'
 import { pressKey, typeText } from './actions/keyboard'
@@ -58,7 +62,16 @@ const schemas = {
     .object({ role: ref.optional(), name: ref.optional() })
     .strict()
     .refine((value) => value.role || value.name),
-  handleDialog: z.object({ accept: z.boolean(), promptText: z.string().optional() }).strict()
+  handleDialog: z.object({ accept: z.boolean(), promptText: z.string().optional() }).strict(),
+  listSavedCredentials: z.object({ origin: z.string().min(1).optional() }).strict(),
+  fillCredential: z
+    .object({
+      credentialId: z.string().min(1),
+      frameId: z.union([z.number().int(), z.tuple([z.number().int(), z.number().int()])]).optional(),
+      processId: z.number().int().optional(),
+      submit: z.boolean().optional()
+    })
+    .strict()
 }
 
 export interface BrowserAutomationResult {
@@ -74,8 +87,35 @@ const DANGEROUS_BLOCKED_OPERATIONS = new Set([
   'pressKey',
   'selectOption',
   'handleDialog',
-  'callWebTool'
+  'callWebTool',
+  'fillCredential'
 ])
+
+function resolvePasswordManager(controller: BrowserController) {
+  if (controller.getPasswordManager) return controller.getPasswordManager()
+  try {
+    return application.get('BrowserSessionService').passwords
+  } catch {
+    return undefined
+  }
+}
+
+function getHttpOriginFromUrl(rawUrl: string): string | undefined {
+  if (!rawUrl) return undefined
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function assertAgentBrowserPartition(guest: Electron.WebContents): void {
+  const ordinary = electronSession.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
+  if (guest.isDestroyed() || guest.session !== ordinary) {
+    throw new BrowserSessionError('not_allowed')
+  }
+}
 
 export async function executeBrowserOperation(
   controller: BrowserController,
@@ -100,12 +140,80 @@ export async function executeBrowserOperation(
   if (DANGEROUS_BLOCKED_OPERATIONS.has(name) && getWebContentsSecurityState(session.guest).level === 'dangerous') {
     throw new BrowserSessionError('unsafe_page')
   }
-  if (name === 'evaluate')
+  if (name === 'evaluate') {
+    const passwordManager = resolvePasswordManager(controller)
+    if (passwordManager?.isGuestCredentialPopulated(session.guest)) {
+      throw new BrowserSessionError('not_allowed')
+    }
     return {
       value: {
         result: await controller.execute(schemas.evaluate.parse(args).code, 5000, false, target.tabId, options.signal)
       }
     }
+  }
+  if (name === 'listSavedCredentials') {
+    assertAgentBrowserPartition(session.guest)
+    const passwordManager = resolvePasswordManager(controller)
+    if (!passwordManager) {
+      return { value: { supported: false, credentials: [] } }
+    }
+    const input = schemas.listSavedCredentials.parse(args)
+    const effectiveOrigin = input.origin?.trim() || getHttpOriginFromUrl(session.guest.getURL())
+    if (!effectiveOrigin) {
+      return { value: { supported: passwordManager.isSupported, credentials: [] } }
+    }
+    const { supported, credentials } = await passwordManager.listSummaries(effectiveOrigin)
+    return {
+      value: {
+        supported,
+        credentials: credentials
+          .filter((item) => !item.blockedByUser)
+          .map((item) => ({
+            id: item.id,
+            origin: item.origin,
+            username: item.username,
+            ...(item.displayName ? { displayName: item.displayName } : {}),
+            createdAt: item.createdAt,
+            ...(item.lastUsedAt !== undefined ? { lastUsedAt: item.lastUsedAt } : {})
+          }))
+      }
+    }
+  }
+  if (name === 'fillCredential') {
+    assertAgentBrowserPartition(session.guest)
+    const passwordManager = resolvePasswordManager(controller)
+    if (!passwordManager) {
+      throw new BrowserSessionError('not_allowed')
+    }
+    const input = schemas.fillCredential.parse(args)
+    const origin = getHttpOriginFromUrl(session.guest.getURL()) ?? ''
+    if (!origin) {
+      return { value: { filled: false, reason: 'insecure_context' } }
+    }
+    const { credentials } = await passwordManager.listSummaries(origin)
+    const matched = credentials.find((item) => item.id === input.credentialId)
+    const approved = controller.requestCredentialApproval
+      ? await controller.requestCredentialApproval({
+          webContentsId: session.guest.id,
+          origin,
+          credentialId: input.credentialId,
+          ...(matched?.username ? { username: matched.username } : {}),
+          signal: options.signal
+        })
+      : false
+    if (!approved) {
+      throw new BrowserSessionError('approval_required')
+    }
+    const outcome = await passwordManager.fillSavedCredentialForAgent(session.guest, {
+      credentialId: input.credentialId,
+      frameId: input.frameId,
+      processId: input.processId,
+      submit: input.submit
+    })
+    return {
+      value: outcome.reason ? { filled: outcome.filled, reason: outcome.reason } : { filled: outcome.filled }
+    }
+  }
   if (name === 'goto') {
     const result = await controller.open(schemas.goto.parse(args).url, 10_000, false, false, true, signal, target.tabId)
     return {

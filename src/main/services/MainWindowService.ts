@@ -363,6 +363,7 @@ export class MainWindowService extends BaseService {
         const { url, resourceType } = details
         if (url === 'about:blank') return true
         const protocol = new URL(url).protocol
+        if (protocol === 'chrome-extension:') return this.isAllowedExtensionPopupUrl(url)
         if (resourceType !== 'mainFrame' && ['data:', 'blob:', 'ws:', 'wss:'].includes(protocol)) return true
         normalizeBrowserUrl(url)
         try {
@@ -466,6 +467,14 @@ export class MainWindowService extends BaseService {
     }
   }
 
+  private isAllowedExtensionPopupUrl(url: string): boolean {
+    try {
+      return application.get('BrowserSessionService').isAllowedExtensionPopupUrl(url)
+    } catch {
+      return false
+    }
+  }
+
   private setupWebviewSecurityProfiles(mainWindow: BrowserWindow) {
     const previewSession = session.fromPartition(HTML_ARTIFACT_PREVIEW_PARTITION)
     const agentBrowserSession = session.fromPartition(getWebviewPartition(WebviewSecurityProfile.AgentBrowser))
@@ -484,10 +493,14 @@ export class MainWindowService extends BaseService {
       }
       if (securityProfile === WebviewSecurityProfile.MiniApp) return
 
+      const isExtensionPopup =
+        securityProfile === WebviewSecurityProfile.AgentBrowser && this.isAllowedExtensionPopupUrl(params.src)
+
       if (
         (securityProfile === WebviewSecurityProfile.AgentBrowser &&
           params.src !== 'about:blank' &&
-          !this.isBrowserEntryUrl(params.src)) ||
+          !this.isBrowserEntryUrl(params.src) &&
+          !isExtensionPopup) ||
         (securityProfile === WebviewSecurityProfile.HtmlArtifactPreview &&
           !params.src.startsWith(HTML_ARTIFACT_PREVIEW_DATA_URL_PREFIX)) ||
         (securityProfile === WebviewSecurityProfile.AgentDevPreview && !isAllowedAgentDevPreviewEntryUrl(params.src)) ||
@@ -498,7 +511,7 @@ export class MainWindowService extends BaseService {
         return
       }
 
-      if (securityProfile === WebviewSecurityProfile.HtmlArtifactPreview) {
+      if (securityProfile === WebviewSecurityProfile.HtmlArtifactPreview || isExtensionPopup) {
         delete webPreferences.preload
       } else {
         webPreferences.preload = application.getPath('feature.webview.preload_file')
@@ -748,14 +761,33 @@ export class MainWindowService extends BaseService {
     await shell.openExternal(destination, options)
   }
 
-  openBrowserTab(url: string): void {
-    const normalized = normalizeBrowserEntryUrl(url)
+  openBrowserTab(url: string, options?: { active?: boolean }): string {
+    const raw = url?.trim() ?? ''
+    let targetUrl: string
+    let title: string
+    if (!raw || raw === 'about:blank') {
+      targetUrl = 'about:blank'
+      title = 'about:blank'
+    } else if (/^chrome-extension:\/\//i.test(raw)) {
+      if (!this.isAllowedExtensionPopupUrl(raw)) {
+        throw new Error('Blocked extension tab navigation to disallowed extension URL')
+      }
+      const parsed = new URL(raw)
+      targetUrl = parsed.toString()
+      title = parsed.hostname
+    } else {
+      targetUrl = normalizeBrowserEntryUrl(raw)
+      title = new URL(targetUrl).hostname
+    }
+    const tabId = randomUUID()
     openTabInMainWindow({
-      id: randomUUID(),
+      id: tabId,
       type: 'route',
-      url: `/app/browser?${new URLSearchParams({ url: normalized })}`,
-      title: new URL(normalized).hostname
+      url: `/app/browser?${new URLSearchParams({ url: targetUrl })}`,
+      title,
+      ...(options?.active === false ? { metadata: { activate: false } } : {})
     })
+    return tabId
   }
 
   private setupExternalWebsiteHandlers(window: BrowserWindow) {
