@@ -103,7 +103,7 @@ export function WorkspaceProvisioningCard({
   const busy = status === 'stopping' || status === 'switching'
   const [expanded, setExpanded] = useState(failed)
   const current = stages.at(-1)
-  const warning = stages.find((stage) => stage.warningKey)?.warningKey
+  const warning = activity.warningKey
   const completedTitle = t('agent.session.derived_workspace.menu_title') + ' · ' + t('common.completed')
   const title = activity.cleanupFailed
     ? t('agent.session.derived_workspace.cleanup_failed')
@@ -111,7 +111,7 @@ export function WorkspaceProvisioningCard({
       ? t('agent.session.derived_workspace.create_failed')
       : done
         ? warning
-          ? completedTitle + ' · ' + translate(warning, { defaultValue: t('common.detail') })
+          ? [completedTitle, translate(warning, { defaultValue: '' })].filter(Boolean).join(' · ')
           : completedTitle
         : busy
           ? t('common.loading')
@@ -121,7 +121,7 @@ export function WorkspaceProvisioningCard({
   const cancel = () => agentWorkspaceProvisioningService.decide(sessionId, 'cancel')
   return (
     <div className={done ? 'py-1' : 'mx-auto w-full max-w-3xl px-5 py-6'}>
-      {(!done || activity.text) && (
+      {(!done || activity.text || activity.files.length > 0) && (
         <div className="mb-6 ml-auto w-fit max-w-[85%] rounded-2xl bg-muted px-4 py-2 whitespace-pre-wrap wrap-anywhere">
           {activity.text}
           {activity.files.map((name, index) => (
@@ -131,43 +131,46 @@ export function WorkspaceProvisioningCard({
           ))}
         </div>
       )}
-      <MessageTimelineMarker interactive>
-        <button
-          type="button"
-          className="flex min-w-0 items-center gap-1.5 text-center hover:text-foreground"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}>
-          {failed ? (
-            <CircleAlert className="size-4 shrink-0 text-destructive" />
-          ) : done && warning ? (
-            <CircleAlert className="size-4 shrink-0 text-warning" />
-          ) : done ? (
-            <Check className="size-4" />
+      {done ? (
+        <MessageTimelineMarker>
+          {warning ? (
+            <CircleAlert className="size-3.5 shrink-0 text-warning" />
           ) : (
-            <ProgressRing stage={current} />
+            <Check className="size-3.5 shrink-0" />
           )}
-          <span className="wrap-anywhere" aria-live="polite">
-            {title}
-          </span>
-          <ChevronRight className={expanded ? 'size-3 shrink-0 rotate-90' : 'size-3 shrink-0'} />
-        </button>
-        {!done && !busy && (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={t('agent.session.derived_workspace.cancel')}
-            onClick={cancel}>
-            <X className="size-3" />
-          </Button>
-        )}
-      </MessageTimelineMarker>
-      {expanded && (
+          <span className="text-center wrap-anywhere">{title}</span>
+        </MessageTimelineMarker>
+      ) : (
+        <MessageTimelineMarker interactive>
+          <button
+            type="button"
+            className="flex min-w-0 items-center gap-1.5 text-center hover:text-foreground"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}>
+            {failed ? <CircleAlert className="size-4 shrink-0 text-destructive" /> : <ProgressRing stage={current} />}
+            <span className="wrap-anywhere" aria-live="polite">
+              {title}
+            </span>
+            <ChevronRight className={expanded ? 'size-3 shrink-0 rotate-90' : 'size-3 shrink-0'} />
+          </button>
+          {!busy && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t('agent.session.derived_workspace.cancel')}
+              onClick={cancel}>
+              <X className="size-3" />
+            </Button>
+          )}
+        </MessageTimelineMarker>
+      )}
+      {!done && expanded && (
         <div className="mx-auto mb-3 w-full max-w-xl space-y-2 rounded-lg border p-3 text-sm">
           {stages.map((stage, index) => (
             <div className="flex items-center gap-2" key={index}>
               {stage.warningKey ? (
                 <CircleAlert className="size-4 shrink-0 text-warning" />
-              ) : index < stages.length - 1 || done ? (
+              ) : index < stages.length - 1 ? (
                 <Check className="size-4" />
               ) : failed ? (
                 <CircleAlert className="size-4 shrink-0 text-destructive" />
@@ -180,7 +183,7 @@ export function WorkspaceProvisioningCard({
             </div>
           ))}
           {activity.logs.length > 0 && <ProvisioningLogs logs={activity.logs} failed={failed} />}
-          {!done && !busy && (
+          {!busy && (
             <div className="flex justify-end gap-2">
               {failed && (
                 <Button size="sm" onClick={() => agentWorkspaceProvisioningService.decide(sessionId, 'retry')}>

@@ -415,6 +415,36 @@ describe('first-turn provisioning recovery', () => {
     return { service, submit, dispatch }
   }
 
+  it('discards checkout details on success while keeping the submodule warning', async () => {
+    const { service, submit } = setup()
+    let progress: ((event: { operationId: string; progress: WorkspaceEnvironmentProgress }) => void) | undefined
+    vi.spyOn(ipcApi, 'on').mockImplementation((event, listener) => {
+      if (event === 'agent.workspace.environment.progress') progress = listener as typeof progress
+      return () => {}
+    })
+    vi.spyOn(ipcApi, 'request').mockResolvedValueOnce({ ...session1, environmentId: 'env' })
+    try {
+      const pending = submit()
+      const operationId = service.getSnapshot(session1.id).operationId!
+      progress?.({ operationId, progress: { stageKey: 'checkout', logLine: 'Preparing worktree' } })
+      progress?.({
+        operationId,
+        progress: { stageKey: 'submodules', warningKey: 'missing', logLine: 'uninitialized: 1' }
+      })
+      expect(service.getSnapshot(session1.id).activity?.logs).toHaveLength(2)
+      expect(await pending).toBe(true)
+      expect(service.getSnapshot(session1.id).activity).toMatchObject({
+        status: 'completed',
+        warningKey: 'missing',
+        logs: [],
+        stages: []
+      })
+    } finally {
+      service.reset()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('keeps the submission across a failed attempt and dispatches once on retry', async () => {
     const { service, submit, dispatch } = setup()
     const request = vi

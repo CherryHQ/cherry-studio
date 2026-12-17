@@ -29,6 +29,7 @@ export interface ProvisioningActivity {
   readonly files: readonly string[]
   readonly pluginId: string
   readonly messageId?: string
+  readonly warningKey?: string
   readonly cleanupFailed?: boolean
   readonly logs: readonly string[]
   readonly stages: readonly WorkspaceEnvironmentProgress[]
@@ -386,7 +387,13 @@ export class AgentWorkspaceProvisioningService {
             ...record.snapshot,
             activity:
               updated && !cancelled && !skipping && record.snapshot.activity
-                ? { ...record.snapshot.activity, status: 'completed' }
+                ? {
+                    ...record.snapshot.activity,
+                    status: 'completed',
+                    warningKey: record.snapshot.activity.stages.find((stage) => stage.warningKey)?.warningKey,
+                    stages: [],
+                    logs: []
+                  }
                 : undefined
           }
           this.pruneIfIdle(sessionId)
