@@ -1,16 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import {
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
-  type MouseEvent,
-  type ReactElement,
-  type ReactNode,
-  cloneElement,
-  createContext,
-  isValidElement,
-  use
-} from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GitBranchStatusPill } from '../GitBranchStatusPill'
@@ -32,94 +21,55 @@ const mockRpcClient = {
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginRpcClient: () => mockRpcClient,
-  usePluginTranslation: () => ({ t: (key: string) => key })
+  usePluginTranslation: () => ({ t: (key: string, vars?: { ref: string }) => vars?.ref ?? key })
 }))
-
-vi.mock('@cherrystudio/ui', () => {
-  type PopoverCtx = { open: boolean; onOpenChange: (next: boolean) => void }
-  const PopoverContext = createContext<PopoverCtx>({ open: false, onOpenChange: () => {} })
-
-  const Popover = ({
-    children,
-    open = false,
-    onOpenChange = () => {}
-  }: {
-    children?: ReactNode
-    open?: boolean
-    onOpenChange?: (next: boolean) => void
-  }) => <PopoverContext value={{ open, onOpenChange }}>{children}</PopoverContext>
-
-  const PopoverTrigger = ({ children, asChild }: { children: ReactNode; asChild?: boolean }) => {
-    const { open, onOpenChange } = use(PopoverContext)
-    const toggle = () => onOpenChange(!open)
-    if (asChild && isValidElement(children)) {
-      const child = children as ReactElement<{ onClick?: (event: MouseEvent) => void }>
-      // eslint-disable-next-line @eslint-react/no-clone-element -- mock reproduces Radix asChild slot behavior
-      return cloneElement(child, {
-        onClick: (event: MouseEvent) => {
-          child.props.onClick?.(event)
-          toggle()
-        }
-      })
-    }
-    return (
-      <button type="button" onClick={toggle}>
-        {children}
-      </button>
-    )
-  }
-
-  const PopoverContent = ({ children }: { children?: ReactNode }) => {
-    const { open } = use(PopoverContext)
-    return open ? <div data-testid="popover-content">{children}</div> : null
-  }
-
-  const Button = ({
-    children,
-    type = 'button',
-    ...props
-  }: ButtonHTMLAttributes<HTMLButtonElement> & { size?: string; variant?: string }) => (
-    <button type={type} {...props}>
-      {children}
-    </button>
-  )
-
-  const Input = (props: InputHTMLAttributes<HTMLInputElement>) => <input {...props} />
-  const ScrollArea = ({ children, className }: { children?: ReactNode; className?: string }) => (
-    <div className={className}>{children}</div>
-  )
-  const Dialog = ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <div>{children}</div> : null)
-  const DialogContent = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const DialogDescription = ({ children }: { children?: ReactNode }) => <p>{children}</p>
-  const DialogFooter = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const DialogHeader = ({ children }: { children?: ReactNode }) => <div>{children}</div>
-  const DialogTitle = ({ children }: { children?: ReactNode }) => <h2>{children}</h2>
-
-  return {
-    Button,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-    Input,
-    Popover,
-    PopoverContent,
-    PopoverTrigger,
-    ScrollArea
-  }
-})
 
 describe('GitBranchStatusPill', () => {
   beforeEach(() => {
     mockGetCurrentBranch.mockReset()
     mockListRefs.mockReset()
     mockNotify.mockReset()
+    mockRpcClient.branch.inspectSwitch.mockReset()
+    mockRpcClient.branch.switch.mockReset()
   })
 
   afterEach(() => {
     cleanup()
+  })
+
+  it('checks the live checkout before treating the displayed branch as a no-op', async () => {
+    const item = {
+      ref: 'refs/heads/main',
+      name: 'main',
+      kind: 'local',
+      isCurrent: true,
+      isDefault: true,
+      isWorktree: false
+    }
+    mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
+    mockListRefs.mockResolvedValue({ items: [item], totalCount: 1, currentBranch: 'main' })
+    mockRpcClient.branch.inspectSwitch
+      .mockResolvedValueOnce({ isCurrent: true, dirtyCount: 1, targetBranchName: 'main' })
+      .mockResolvedValueOnce({ isCurrent: false, dirtyCount: 0, targetBranchName: 'main' })
+    mockRpcClient.branch.switch.mockResolvedValue({ branch: 'main', stashed: false })
+    render(<GitBranchStatusPill workspacePath="/repo" isIsolated={false} />)
+    const trigger = await screen.findByTestId('git-branch-switcher-trigger')
+    const choose = async () => {
+      fireEvent.click(trigger)
+      fireEvent.click(await screen.findByTitle('main'))
+      await act(async () => {})
+    }
+    await choose()
+    expect(mockRpcClient.branch.inspectSwitch).toHaveBeenCalledTimes(1)
+    expect(screen.queryByTestId('git-branch-switch-carry')).toBeNull()
+    expect(mockRpcClient.branch.switch).not.toHaveBeenCalled()
+    await choose()
+    expect(mockRpcClient.branch.switch).toHaveBeenCalledWith({
+      workspacePath: '/repo',
+      targetRef: item.ref,
+      targetKind: 'local',
+      strategy: 'normal'
+    })
   })
 
   it('fetches getCurrentBranch once on mount, preserves loaded pill if listRefs fails, and refreshes via listRefs on open', async () => {
