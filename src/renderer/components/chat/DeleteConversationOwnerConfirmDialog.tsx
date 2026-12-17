@@ -174,8 +174,8 @@ export interface PermanentConversationDeleteDialogProps {
   /** Plugin-provisioned workspace environment bound to the session, if any. */
   environment?: Pick<AgentWorkspaceEnvironmentEntity, 'id' | 'path' | 'releasedAt'> | null
   sessionId?: string
-  /** The scheduled task that reports to this conversation; the dialog offers to delete it too. */
-  boundTaskName?: string
+  /** The scheduled tasks bound to this conversation; the dialog offers to delete them too. */
+  boundTaskNames?: readonly string[]
   name: string
   open: boolean
   pending: boolean
@@ -188,7 +188,7 @@ export function PermanentConversationDeleteDialog({
   workspace,
   environment,
   sessionId,
-  boundTaskName,
+  boundTaskNames = [],
   name,
   open,
   pending,
@@ -227,9 +227,9 @@ export function PermanentConversationDeleteDialog({
             <WorkspaceEnvironmentReleaseSection path={environment.path} state={environmentRelease} disabled={pending} />
           )}
           <p className="text-muted-foreground">{t('conversation.delete_permanently.attachments')}</p>
-          {boundTaskName && (
+          {boundTaskNames.length > 0 && (
             <BoundTaskDeleteOption
-              taskName={boundTaskName}
+              taskNames={boundTaskNames}
               checked={deleteBoundTask}
               disabled={pending}
               onCheckedChange={setDeleteBoundTask}
@@ -246,7 +246,7 @@ export function PermanentConversationDeleteDialog({
       onOpenChange={handleOpenChange}
       onConfirm={() =>
         runConfirm(async () => {
-          await onConfirm(!!boundTaskName && deleteBoundTask)
+          await onConfirm(boundTaskNames.length > 0 && deleteBoundTask)
           await environmentRelease.release()
         })
       }
@@ -308,7 +308,7 @@ export type PermanentDeletePopupParams =
       workspace?: Pick<AgentWorkspaceEntity, 'type' | 'path'>
       environment?: PermanentConversationDeleteDialogProps['environment']
       sessionId?: string
-      boundTaskName?: string
+      boundTaskNames?: readonly string[]
       name: string
       action: (deleteBoundTask: boolean) => void | Promise<void>
     }
@@ -355,7 +355,7 @@ function PermanentDeletePopupContainer(props: PermanentDeletePopupParams & Popup
         workspace={props.workspace}
         environment={props.environment}
         sessionId={props.sessionId}
-        boundTaskName={props.boundTaskName}
+        boundTaskNames={props.boundTaskNames}
         name={props.name}
         open={open}
         pending={pending}

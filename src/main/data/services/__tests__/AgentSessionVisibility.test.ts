@@ -163,6 +163,7 @@ describe('background session isolation', () => {
           taskId: 'task',
           sessionId: session.id,
           isBound: session === sticky,
+          hasDelivered: session !== sticky,
           createdAt: 1,
           updatedAt: 1
         }))

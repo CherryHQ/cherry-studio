@@ -103,7 +103,7 @@ import { useAgentSessionCost } from '@renderer/hooks/agent/useAgentSessionCost'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useAgentSessionTaskEvents } from '@renderer/hooks/agent/useAgentSessionTaskEvents'
 import { useAgentToolParts } from '@renderer/hooks/agent/useAgentToolParts'
-import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
+import { type TaskConversation, useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
@@ -2547,6 +2547,8 @@ export function AgentTaskProgressCapsule() {
   )
 }
 
+const EMPTY_TASK_CONVERSATIONS: readonly TaskConversation[] = []
+
 type DesktopControls = ReturnType<typeof useAgentDesktopControls>
 const DesktopControlsContext = createContext<{
   rows: NonNullable<DesktopControls['controls']>
@@ -2576,8 +2578,8 @@ function AgentDetailsScope({ children, present }: { children: ReactNode; present
   const detailsAvailable =
     present && meta.conversationState === 'ready' && !!meta.sessionId && !panel.presentationMaximized
   const taskConversations = useTaskConversations(detailsAvailable)
-  const scheduledTask = meta.sessionId ? taskConversations.get(meta.sessionId) : undefined
-  const scheduledTasks = useMemo(() => (scheduledTask ? [scheduledTask] : []), [scheduledTask])
+  const scheduledTasks =
+    (meta.sessionId ? taskConversations.get(meta.sessionId) : undefined) ?? EMPTY_TASK_CONVERSATIONS
   const automationsIndicator = getAutomationsIndicator(scheduledTasks, [])
   return (
     <DesktopControlsContext
@@ -2665,8 +2667,7 @@ function AgentDetailsContent() {
   const desktopControls = use(DesktopControlsContext)
   const mcpActivity = useOptionalSessionMcpActivity()
   const taskConversations = useTaskConversations(!!sessionId)
-  const scheduledTask = sessionId ? taskConversations.get(sessionId) : undefined
-  const scheduledTasks = useMemo(() => (scheduledTask ? [scheduledTask] : []), [scheduledTask])
+  const scheduledTasks = (sessionId ? taskConversations.get(sessionId) : undefined) ?? EMPTY_TASK_CONVERSATIONS
   const refreshMissingUsage = useEffectEvent(async (sessionId: string) => {
     if (percentage !== null || compaction.status === 'compacting') return
     try {
