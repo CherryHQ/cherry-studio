@@ -27,6 +27,7 @@ import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
+import { isSupportedFile } from '@renderer/utils/file'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
@@ -785,11 +786,19 @@ const StartEditingWithLockedModelsOnMount = ({
   return null
 }
 
-const StartEditingButton = ({ message, parts }: { message: any; parts: any }) => {
+const StartEditingButton = ({
+  message,
+  parts,
+  lockedMentionedModels
+}: {
+  message: any
+  parts: any
+  lockedMentionedModels?: Model[]
+}) => {
   const { startEditing } = useMessageEditing()
 
   return (
-    <button type="button" onClick={() => startEditing(message, parts)}>
+    <button type="button" onClick={() => startEditing(message, parts, { lockedMentionedModels })}>
       start editing
     </button>
   )
@@ -3834,7 +3843,7 @@ describe('ChatComposer', () => {
     expect(forkAndResend).toHaveBeenCalledWith('message-1', [{ type: 'text', text: 'edited prompt' }], undefined)
   })
 
-  it('does not lock the model selector while editing without a multi-model cohort', async () => {
+  it('allows switching models when editing a single-model turn with an assistant', async () => {
     const message = {
       id: 'message-1',
       role: 'user',
@@ -3846,7 +3855,7 @@ describe('ChatComposer', () => {
 
     render(
       <MessageEditingProvider>
-        <StartEditingOnMount message={message as any} parts={parts} />
+        <StartEditingWithLockedModelsOnMount message={message} parts={parts} lockedMentionedModels={[model]} />
         <ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />
       </MessageEditingProvider>
     )
@@ -3855,6 +3864,8 @@ describe('ChatComposer', () => {
 
     expect(screen.getByTestId('model-selector')).toBeInTheDocument()
     expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-disabled', 'false')
+    await userEvent.setup().click(screen.getByText('select model 2'))
+    expect(screen.getByTestId('selected-models-trigger')).toHaveTextContent(modelB.name)
   })
 
   it('does not carry models selected during an edit into the next normal send', async () => {
@@ -5050,19 +5061,28 @@ describe('ChatComposer', () => {
         ...model,
         id: 'openai::gpt-6.3-astra',
         providerId: 'openai',
+        name: 'MCV Direct Astra',
         apiModelId: 'gpt-6.3-astra',
         endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
         capabilities: [MODEL_CAPABILITY.VIDEO_RECOGNITION]
       }
-      const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
+      const gateway: Model = {
+        ...direct,
+        id: 'provider::gpt-6.3-astra',
+        providerId: 'provider',
+        name: 'AiHubMix Astra'
+      }
       mocks.providerPreset = 'aihubmix'
-      mocks.model = original === 'openai' ? gateway : direct
+      const user = userEvent.setup()
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      mocks.assistant = undefined
+      mocks.selectedModel = original === 'openai' ? gateway : direct
       mocks.historicalModel = original === 'openai' ? direct : gateway
       const forkAndResend = vi.fn().mockResolvedValue(undefined)
       mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
       render(
         <MessageEditingProvider>
-          <StartEditingWithLockedModelsOnMount
+          <StartEditingButton
             message={{
               id: 'old-turn',
               role: 'user',
@@ -5073,10 +5093,18 @@ describe('ChatComposer', () => {
             parts={[{ type: 'text', text: 'old' }]}
             lockedMentionedModels={[{ ...mocks.historicalModel, capabilities: [] }]}
           />
-          <ChatComposer topic={unlinkedTopic} onSend={vi.fn()} />
+          <ChatComposer topic={unlinkedTopic} onSend={onSend} useMentionedModelSelector />
         </MessageEditingProvider>
       )
+      await user.click(screen.getByText('select model 2'))
+      expect(screen.getByTestId('selected-models-trigger')).toHaveTextContent(mocks.selectedModel.name)
+      await user.click(screen.getByText('start editing'))
       await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
+      const trigger = screen.getByTestId('selected-models-trigger')
+      expect.soft(trigger).toHaveTextContent(mocks.historicalModel.name)
+      expect.soft(trigger).toHaveAttribute('data-disabled', 'true')
+      expect(trigger).toHaveAttribute('data-model-count', '1')
+      expect(screen.queryByTestId('model-selector')).not.toBeInTheDocument()
       expect(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(original === 'openai')
       const file = {
         fileTokenSourceId: 'clip',
@@ -5087,18 +5115,37 @@ describe('ChatComposer', () => {
         size: 1024,
         type: 'video'
       }
-      act(() => {
-        mocks.files = [file]
-        mocks.surfaceProps?.onTextChange('watch')
-      })
-      await act(async () => {
-        await mocks.surfaceProps?.onSendDraft({
-          text: 'watch',
-          tokens: [{ id: 'file:clip', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+      const canDropVideo = () => isSupportedFile(file.path, new Set(mocks.surfaceProps?.supportedExts))
+      expect(await canDropVideo()).toBe(original === 'openai')
+      const sendVideo = async () => {
+        act(() => {
+          mocks.files = [file]
+          mocks.surfaceProps?.onTextChange('watch')
         })
-      })
-      expect(forkAndResend).toHaveBeenCalledTimes(original === 'openai' ? 1 : 0)
-      if (original === 'aihubmix') expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+        await act(async () => {
+          await mocks.surfaceProps?.onSendDraft({
+            text: 'watch',
+            tokens: [{ id: 'file:clip', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+          })
+        })
+      }
+      await sendVideo()
+      if (original === 'openai') {
+        expect(forkAndResend).toHaveBeenCalledWith('old-turn', expect.any(Array), undefined)
+        return
+      }
+
+      expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+      expect(forkAndResend).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      const restored = screen.getByTestId('selected-models-trigger')
+      expect(restored).toHaveAttribute('data-disabled', 'false')
+      expect(restored).toHaveTextContent(direct.name)
+      expect(mocks.derivedToolState?.extensions).toContain('.mp4')
+      expect(await canDropVideo()).toBe(true)
+      await sendVideo()
+      expect(onSend).toHaveBeenCalledWith('watch', expect.objectContaining({ mentionedModels: [direct.id] }))
     }
   )
 

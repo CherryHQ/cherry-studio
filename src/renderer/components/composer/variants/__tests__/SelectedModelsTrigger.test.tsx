@@ -131,6 +131,24 @@ function openSelectedModelsPopover() {
 }
 
 describe('SelectedModelsTrigger', () => {
+  it('shows the provider in the compact label for a locked model with the same name', () => {
+    render(
+      <SelectedModelsTrigger
+        models={[{ ...modelB, name: modelA.name }]}
+        assistantModel={modelA}
+        providers={providers}
+        fallbackLabel="Select model"
+        compactLabel
+        showProviderInCompactLabel
+        disabled
+        onModelsChange={vi.fn()}
+        onRestore={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole('button')).toHaveTextContent('Model A | Provider B')
+  })
+
   it('returns the filtered model list when removing one selected model', () => {
     const onModelsChange = vi.fn()
     render(

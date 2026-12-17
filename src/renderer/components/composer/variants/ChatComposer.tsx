@@ -797,12 +797,19 @@ const ChatComposerInner = ({
 
   const selectedModelForMissingAssistantDefault =
     assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined
-  const originalModels = editingMessageForCurrentTopic?.lockedMentionedModels ?? EMPTY_MODELS
-  const lockedMentionedModels = originalModels.length > 1 ? originalModels : EMPTY_MODELS
+  const originalModels =
+    editingMessageForCurrentTopic?.message.role === 'user'
+      ? (editingMessageForCurrentTopic.lockedMentionedModels ?? EMPTY_MODELS)
+      : EMPTY_MODELS
   // forkAndResend also preserves a single original model on assistant-free topics.
   // The message snapshot has no capabilities, so resolve it before checking attachments.
   const inheritedModel = !assistantId && originalModels.length === 1 ? originalModels[0] : undefined
   const { model: resolvedInheritedModel } = useModelById(inheritedModel?.id)
+  const resolvedLockedModel = resolvedInheritedModel ?? inheritedModel
+  const lockedMentionedModels = useMemo(() => {
+    if (originalModels.length > 1) return originalModels
+    return resolvedLockedModel ? [resolvedLockedModel] : EMPTY_MODELS
+  }, [originalModels, resolvedLockedModel])
   const shouldLoadProviders =
     !resolvedProviders &&
     Boolean(
@@ -813,16 +820,16 @@ const ChatComposerInner = ({
     )
   const { providers: loadedProviders } = useProviders(undefined, { enabled: shouldLoadProviders })
   const providers = resolvedProviders ?? loadedProviders
-  const effectiveSubmittedModels =
-    lockedMentionedModels.length > 1
-      ? lockedMentionedModels
-      : useMentionedModelSelector
-        ? mentionedModelSelectorValue
-        : mentionedModels.length > 0
-          ? mentionedModels
-          : runtimeModel
-            ? [runtimeModel]
-            : EMPTY_MODELS
+  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 0
+  const effectiveSubmittedModels = isMentionedModelSelectorLocked
+    ? lockedMentionedModels
+    : useMentionedModelSelector
+      ? mentionedModelSelectorValue
+      : mentionedModels.length > 0
+        ? mentionedModels
+        : runtimeModel
+          ? [runtimeModel]
+          : EMPTY_MODELS
   const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
   const supportsImageInputRef = useLatest(supportsImageInput)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
@@ -946,7 +953,6 @@ const ChatComposerInner = ({
     return () => onConversationControlsChange(null)
   }, [onConversationControlsChange])
   const hasEffectiveSubmittedModels = effectiveSubmittedModels.length > 0
-  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1
   const missingAssistantMessage = hasMissingPersistedAssistant ? selectAssistantMessage : undefined
   const missingModelMessage =
     assistant && isModelMissing && !hasEffectiveSubmittedModels && !isMentionedModelSelectorLocked
@@ -985,8 +991,8 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
-    models: inheritedModel ? EMPTY_MODELS : effectiveSubmittedModels,
-    fallbackModel: resolvedInheritedModel ?? inheritedModel ?? runtimeModel
+    models: effectiveSubmittedModels,
+    fallbackModel: runtimeModel
   })
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the

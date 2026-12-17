@@ -79,9 +79,7 @@ describe('ChatConversationControls', () => {
     expect(screen.queryByRole('button', { name: 'Select model' })).not.toBeInTheDocument()
   })
 
-  it('renders a separate compact speed trigger beside the model button and updates effort via its menu', async () => {
-    const user = userEvent.setup()
-    const onReasoningEffortChange = vi.fn()
+  function renderSpeedControls(locked: boolean, onReasoningEffortChange = vi.fn()) {
     const model: Model = {
       id: 'openai::gpt-5',
       providerId: 'openai',
@@ -97,13 +95,13 @@ describe('ChatConversationControls', () => {
       }
     }
 
-    render(
+    return render(
       <ChatModelControl
         model={model}
         providers={[]}
         mentionedModels={[]}
         mentionedModelSelectorValue={[]}
-        lockedMentionedModels={[]}
+        lockedMentionedModels={locked ? [{ ...model, id: 'aihubmix::gpt-5', providerId: 'aihubmix' }] : []}
         mentionedModelMultiSelectMode={false}
         useMentionedModelSelector={false}
         selectModelLabel="Select model"
@@ -120,6 +118,21 @@ describe('ChatConversationControls', () => {
         onMentionedModelSelectorRestore={vi.fn()}
       />
     )
+  }
+
+  it('locks a single original model and hides speed controls outside the mentioned model selector', () => {
+    renderSpeedControls(true)
+    expect(screen.queryByTestId('model-speed-trigger')).not.toBeInTheDocument()
+
+    const trigger = screen.getByRole('button')
+    expect(trigger).toBeDisabled()
+    expect(trigger).toHaveTextContent('GPT-5 | AiHubMix')
+  })
+
+  it('renders a separate compact speed trigger beside the model button and updates effort via its menu', async () => {
+    const user = userEvent.setup()
+    const onReasoningEffortChange = vi.fn()
+    renderSpeedControls(false, onReasoningEffortChange)
 
     expect(screen.getByRole('button', { name: /GPT-5/ })).toBeInTheDocument()
     const speedTrigger = screen.getByTestId('model-speed-trigger')
