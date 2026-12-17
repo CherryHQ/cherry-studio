@@ -8,7 +8,7 @@ import {
   agentTurnBeforeHook
 } from '@cherrystudio/plugin-sdk/server/agent'
 
-import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
+import { gitPluginId, vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
@@ -20,10 +20,8 @@ import { createTurnSnapshotManager } from './turnSnapshots'
 import { createGitVcsProvider } from './vcsProvider'
 import { createWorktreeProvisioner } from './worktreeProvisioner'
 
-export const VCS_PLUGIN_ID = gitProviderId
-
-export const vcsServerPlugin = defineServerPlugin({
-  id: VCS_PLUGIN_ID,
+export const gitServerPlugin = defineServerPlugin({
+  id: gitPluginId,
   hooks: [agentContextProviderHook, agentTurnBeforeHook, agentTurnAfterHook].map(({ id }) => ({ id, onError: 'pass' })),
   setup(ctx) {
     const getSettings = () => readVcsSettings(ctx.storage)

@@ -78,7 +78,7 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### 检查边界
 
-- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) 与 [GitHub 模块边界测试](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译各自的服务端和 UI，再验证禁止 `@cherrystudio/plugin-sdk/host` 与其他非法导入。
+- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs-git/src/server/__tests__/moduleBoundaries.test.ts) 与 [GitHub 模块边界测试](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译各自的服务端和 UI，再验证禁止 `@cherrystudio/plugin-sdk/host` 与其他非法导入。
 - **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入（含插件中禁止导入 `@cherrystudio/plugin-sdk/host`）、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约、`plugin-sdk/src/ui` 禁止导出宿主装配符号，以及已退役的兼容逃生出口（`useHostActions`、`PluginHostActions`、`sendAgentPrompt`、`PluginHostBridge`、`PluginSessionHost`、`useRegisterPluginSender`）。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
 - **验证行为**。用同一组输入核对服务端和窗口端的结果。让两个窗口跨越一次插件重启，验证新客户端可用、旧引用失效、进度只到达发起窗口。再验证校验中取消、执行中取消和已受理回合的不同结果。
 

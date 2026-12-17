@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process'
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DEFAULT_GITHUB_SETTINGS } from '../../settings'
 import { createGhCliRunner } from '../cli'
-import { DEFAULT_GITHUB_SETTINGS } from '../settings'
 
 vi.mock('node:child_process', () => ({
   execFile: vi.fn()

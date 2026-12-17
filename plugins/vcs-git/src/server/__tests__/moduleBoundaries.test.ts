@@ -24,7 +24,7 @@ function diagnoseProbes(tsconfig: string, probes: Record<string, string>): Recor
   )
 }
 
-describe('plugin-vcs TypeScript module boundaries', () => {
+describe('plugin-vcs-git TypeScript module boundaries', () => {
   it('enforces standalone server boundaries (no host aliases or DOM globals)', () => {
     const diagnostics = diagnoseProbes('tsconfig.server.json', {
       'src/server/__probe_main__.ts': "import { app } from '@main/core/application'\nexport const x = app\n",

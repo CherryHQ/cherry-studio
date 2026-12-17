@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { VcsProvider, VcsRemoteInfo, VcsTargetBranch } from '@cherrystudio/plugin-vcs/contract'
+import {
+  gitProviderId,
+  type VcsProvider,
+  type VcsRemoteInfo,
+  type VcsTargetBranch
+} from '@cherrystudio/plugin-vcs-git/contract'
 
 import { CliCommandError, type CliRunOptions, type CliRunResult, type GhCliRunner } from '../cli'
 import { createGhCliGitHubAdapter } from '../githubAdapter'
@@ -46,7 +51,7 @@ function createFakeVcs(opts?: {
   const branch = opts?.branch ?? 'feat/test'
 
   return {
-    id: 'builtin.vcs',
+    id: gitProviderId,
     detectRepository: vi.fn(async () => ({
       root: '/repo',
       commonDir: '/repo/.git',

@@ -1220,7 +1220,7 @@ describe('PluginRegistryService', () => {
 
   it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
     const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
-    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs.git', 'builtin.github']))
 
     for (const mod of builtins) {
       const summary = await service.registerPlugin(mod)

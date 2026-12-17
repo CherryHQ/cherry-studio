@@ -189,7 +189,7 @@ describe('agent_delegate project and admission contract', () => {
         workspaceId: parentWorkspaceId,
         path: '/tmp/delegate-caller-project-worktree',
         name: 'worktree',
-        pluginId: 'builtin.vcs',
+        pluginId: 'builtin.vcs.git',
         provisionerId: 'worktree'
       })
       agentSessionService.setEnvironmentTx(tx, context.sessionId, env.id)

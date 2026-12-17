@@ -19,6 +19,9 @@ import {
 import { getBuiltinServerPlugins } from '../registerBuiltinPlugins'
 import { createServerPluginApi } from '../serverPluginApi'
 
+const gitPluginId = 'builtin.vcs.git'
+const githubPluginId = 'builtin.github'
+
 interface RecordedGhCall {
   readonly args: readonly string[]
   readonly cwd?: string
@@ -218,7 +221,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       paths: {
         cache: baseTmp,
         data: baseTmp,
-        userAssets: path.join(baseTmp, pluginId === 'builtin.vcs' ? 'worktrees' : 'repos')
+        userAssets: path.join(baseTmp, pluginId === gitPluginId ? 'worktrees' : 'repos')
       },
       system: {
         shellEnv: async () => envStrings,
@@ -290,7 +293,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
 
     const { callRpc } = await setupBuiltinPlugins(tmp, env)
 
-    const pushOutcome = await callRpc('builtin.github', ['action', 'runStacked'], {
+    const pushOutcome = await callRpc(githubPluginId, ['action', 'runStacked'], {
       workspacePath: work,
       action: 'commit_push',
       commitMessage: 'feat: private push'
@@ -310,7 +313,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
 
     sh(work, env, 'checkout', '-b', 'feat/ambiguous-pr')
     await writeFile(path.join(work, 'pr-only.txt'), 'must not commit\n')
-    const prOutcome = await callRpc('builtin.github', ['action', 'runStacked'], {
+    const prOutcome = await callRpc(githubPluginId, ['action', 'runStacked'], {
       workspacePath: work,
       action: 'commit_push_pr',
       commitMessage: 'feat: should reject pre-mutation',
@@ -321,7 +324,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       error: expect.objectContaining({ code: 'GIT_AMBIGUOUS_REMOTE' })
     })
 
-    const vcsStatus = await callRpc('builtin.vcs', ['changes', 'status'], { workspacePath: work })
+    const vcsStatus = await callRpc(gitPluginId, ['changes', 'status'], { workspacePath: work })
     expect(vcsStatus).toEqual({ ok: true, data: expect.objectContaining({ dirtyCount: 1 }) })
     expect(shAllowFail(gitlabBare, env, 'rev-parse', '--verify', 'refs/heads/feat/ambiguous-pr')).toBe('')
     expect(shAllowFail(githubBare, env, 'rev-parse', '--verify', 'refs/heads/feat/ambiguous-pr')).toBe('')
@@ -352,7 +355,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
 
     const { callRpc } = await setupBuiltinPlugins(tmp, env)
 
-    const outcome = await callRpc('builtin.github', ['action', 'runStacked'], {
+    const outcome = await callRpc(githubPluginId, ['action', 'runStacked'], {
       workspacePath: work,
       action: 'commit_push',
       commitMessage: 'feat: should reject before commit'
@@ -362,7 +365,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       error: expect.objectContaining({ code: 'GIT_AMBIGUOUS_REMOTE' })
     })
 
-    const vcsStatus = await callRpc('builtin.vcs', ['changes', 'status'], { workspacePath: work })
+    const vcsStatus = await callRpc(gitPluginId, ['changes', 'status'], { workspacePath: work })
     expect(vcsStatus).toEqual({ ok: true, data: expect.objectContaining({ dirtyCount: 1 }) })
     expect(shAllowFail(githubBare, env, 'rev-parse', '--verify', 'refs/heads/feat/no-default')).toBe('')
   })
@@ -412,7 +415,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
 
     const { callRpc } = await setupBuiltinPlugins(tmp, env)
 
-    const prOutcome = await callRpc('builtin.github', ['action', 'runStacked'], {
+    const prOutcome = await callRpc(githubPluginId, ['action', 'runStacked'], {
       workspacePath: work,
       action: 'commit_push_pr',
       commitMessage: 'feat: triangular fork PR',
@@ -432,7 +435,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
     expect(sh(forkBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toMatch(/^[0-9a-f]{40}$/)
     expect(shAllowFail(upstreamBare, env, 'rev-parse', '--verify', 'refs/heads/topic')).toBe('')
 
-    const vcsStatus = await callRpc('builtin.vcs', ['changes', 'status'], { workspacePath: work })
+    const vcsStatus = await callRpc(gitPluginId, ['changes', 'status'], { workspacePath: work })
     expect(vcsStatus).toEqual({
       ok: true,
       data: expect.objectContaining({

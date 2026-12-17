@@ -1,8 +1,8 @@
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 import type { AgentContextInput, AgentContextItem } from '@cherrystudio/plugin-sdk/server/agent'
 
+import type { GitHubPluginSettings } from '../settings'
 import type { GitHubAdapter } from './githubAdapter'
-import type { GitHubPluginSettings } from './settings'
 
 /** Injects active Pull Request summary (number, CI checks, unresolved threads) into Agent context. */
 export function createGitHubAgentContextProvider(

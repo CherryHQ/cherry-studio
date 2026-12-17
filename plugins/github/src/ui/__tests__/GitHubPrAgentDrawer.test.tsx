@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
-import { gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
+import { gitPluginId, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs-git/contract'
 
 import {
   buildPrWorktreeBranchName,
@@ -416,7 +416,7 @@ describe('GitHubPrAgentDrawer (B1, B2, B3, B4, B6)', () => {
     await waitFor(() => expect(mockSessionCreate).toHaveBeenCalledTimes(1))
     expect(mockSessionCreate.mock.calls[0][0]).toMatchObject({
       provisioner: {
-        pluginId: 'builtin.vcs',
+        pluginId: gitPluginId,
         provisionerId: 'worktree',
         options: {
           branch: 'pr/55-fix-lock',

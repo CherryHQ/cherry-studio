@@ -5,8 +5,9 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
-import { parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs/contract'
+import { gitProviderId, parseTargetBranchRef, type VcsProvider } from '@cherrystudio/plugin-vcs-git/contract'
 
+import { githubPluginId } from '../../identity'
 import { createGitHubAgentContextProvider } from '../agentContext'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from '../cli'
 import {
@@ -91,7 +92,7 @@ function createMockVcs(overrides?: Partial<MockVcsState>): {
   const pull = vi.fn(async () => {})
 
   const provider: VcsProvider = {
-    id: 'builtin.vcs',
+    id: gitProviderId,
     detectRepository: vi.fn(async () => ({
       root: '/repo',
       commonDir: '/repo/.git',
@@ -451,7 +452,7 @@ describe('createGhCliGitHubAdapter', () => {
     expect(getArgValue(createCall!, '--head')).toBe('cherry/fix-ci')
   })
 
-  it('degrades gracefully when builtin.vcs provider is disabled or unavailable', async () => {
+  it('degrades gracefully when the Git provider is disabled or unavailable', async () => {
     const { runner } = createMockGh(() => ({ stdout: '' }))
     const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => null })
 
@@ -545,7 +546,7 @@ describe('createGhCliGitHubAdapter', () => {
     const providerFn = createGitHubAgentContextProvider(adapter)
     const callCtx = {
       signal: new AbortController().signal,
-      pluginId: 'builtin.github',
+      pluginId: githubPluginId,
       generation: 1
     }
 

@@ -3,6 +3,8 @@ import { CircleDot, GitPullRequest } from 'lucide-react'
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { githubPluginId } from '../identity'
+import { DEFAULT_GITHUB_SETTINGS, GITHUB_SETTING_KEYS } from '../settings'
 import githubPluginSvg from './assets/github-plugin.svg'
 import launchpadIssuesSvg from './assets/launchpad-issues.svg'
 import launchpadPrReviewSvg from './assets/launchpad-pr-review.svg'
@@ -23,7 +25,7 @@ const localeLoaders = Object.fromEntries(
 )
 
 export const githubUiPlugin = defineUiPlugin({
-  id: 'builtin.github',
+  id: githubPluginId,
   icon: GitPullRequest,
   svgIcon: githubPluginSvg,
   i18n: {
@@ -39,20 +41,20 @@ export const githubUiPlugin = defineUiPlugin({
     componentTitleKey: 'settings.status.title',
     schema: [
       {
-        key: 'pr.defaultDraft',
+        key: GITHUB_SETTING_KEYS.prDefaultDraft,
         type: 'boolean',
         sectionKey: 'settings.section.workflow',
         labelKey: 'settings.default_draft.label',
         descriptionKey: 'settings.default_draft.description',
-        defaultValue: false
+        defaultValue: DEFAULT_GITHUB_SETTINGS.prDefaultDraft
       },
       {
-        key: 'pr.defaultMergeMethod',
+        key: GITHUB_SETTING_KEYS.prDefaultMergeMethod,
         type: 'select',
         sectionKey: 'settings.section.workflow',
         labelKey: 'settings.default_merge.label',
         descriptionKey: 'settings.default_merge.description',
-        defaultValue: 'squash',
+        defaultValue: DEFAULT_GITHUB_SETTINGS.prDefaultMergeMethod,
         options: [
           { value: 'squash', labelKey: 'settings.default_merge.squash' },
           { value: 'merge', labelKey: 'settings.default_merge.merge' },
@@ -60,32 +62,32 @@ export const githubUiPlugin = defineUiPlugin({
         ]
       },
       {
-        key: 'agent.injectContext',
+        key: GITHUB_SETTING_KEYS.agentInjectContext,
         type: 'boolean',
         sectionKey: 'settings.section.workflow',
         labelKey: 'settings.inject_context.label',
         descriptionKey: 'settings.inject_context.description',
-        defaultValue: true
+        defaultValue: DEFAULT_GITHUB_SETTINGS.agentInjectContext
       },
       {
-        key: 'github.host',
+        key: GITHUB_SETTING_KEYS.githubHost,
         type: 'string',
         sectionKey: 'settings.section.connection',
         inputKind: 'code',
         labelKey: 'settings.host.label',
         descriptionKey: 'settings.host.description',
         placeholderKey: 'settings.host.placeholder',
-        defaultValue: 'github.com'
+        defaultValue: DEFAULT_GITHUB_SETTINGS.githubHost
       },
       {
-        key: 'gh.executablePath',
+        key: GITHUB_SETTING_KEYS.ghExecutablePath,
         type: 'string',
         sectionKey: 'settings.section.connection',
         inputKind: 'path',
         labelKey: 'settings.gh_path.label',
         descriptionKey: 'settings.gh_path.description',
         placeholderKey: 'settings.gh_path.placeholder',
-        defaultValue: ''
+        defaultValue: DEFAULT_GITHUB_SETTINGS.ghExecutablePath
       }
     ]
   },

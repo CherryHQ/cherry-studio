@@ -4,12 +4,14 @@ import path from 'node:path'
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import {
+  gitPluginId,
   parseTargetBranchRef,
   type VcsProvider,
   type VcsPushTarget,
   type VcsRemoteInfo
-} from '@cherrystudio/plugin-vcs/contract'
+} from '@cherrystudio/plugin-vcs-git/contract'
 
+import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings } from '../settings'
 import { CliBinaryUnavailableError, CliCommandError, type GhCliRunner } from './cli'
 import type {
   AccountIssueDetail,
@@ -50,7 +52,7 @@ import type {
   StackedActionOutput,
   WorkspaceGitHubStatus
 } from './rpcContract'
-import { DEFAULT_GITHUB_SETTINGS, type GitHubPluginSettings, normalizeGitHubHost } from './settings'
+import { normalizeGitHubHost } from './settings'
 
 export function extractPrNumberFromBranch(branch: string | null | undefined): number | null {
   if (!branch) return null
@@ -2495,7 +2497,7 @@ export function createGhCliGitHubAdapter(
   const requireVcs = (): VcsProvider => {
     const vcs = opts.getVcsProvider()
     if (!vcs) {
-      throw new PluginError('VCS_UNAVAILABLE', 'Git plugin (builtin.vcs) is disabled or unavailable', {
+      throw new PluginError('VCS_UNAVAILABLE', `Git plugin (${gitPluginId}) is disabled or unavailable`, {
         outcome: 'response-received'
       })
     }
@@ -4988,7 +4990,7 @@ export function createGhCliGitHubAdapter(
       assertValidOwnerRepo(owner, repo)
       const settings = await getSettings()
       const args = ['pr', 'merge', String(number), '-R', `${owner}/${repo}`]
-      if (enabled) args.push('--auto', `--${method ?? 'squash'}`)
+      if (enabled) args.push('--auto', `--${method ?? DEFAULT_GITHUB_SETTINGS.prDefaultMergeMethod}`)
       else args.push('--disable-auto')
       try {
         await cli.runGh(args, { host: settings.githubHost, signal, timeoutMs: 45_000 })

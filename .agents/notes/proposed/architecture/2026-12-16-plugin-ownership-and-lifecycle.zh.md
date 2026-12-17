@@ -59,7 +59,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 | 清单与 SDK | [管理服务](../../../../src/main/features/plugins/PluginManagerService.ts)的 `readUiManifest` 排除外部可执行清单。[IPC 路由](../../../../src/shared/ipc/schemas/plugin.ts)将返回值声明为 `z.unknown()`。[窗口宿主](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)收到数据后调用[清单解析器](../../../../src/renderer/services/plugins/pluginManifest.ts)重新解析。 | 保留文件和 IPC 两处边界校验。公开位置及执行模式须与宿主许可一致。分开验证可信夹具和外部安装包（I7）。 |
 | 窗口贡献 | [UI 注册表](../../../../src/renderer/services/plugins/uiPluginRegistry.ts)按插件持有激活记录。[投影函数](../../../../src/renderer/services/plugins/uiContributions.ts)从同一批记录生成插槽、面板、主题、设置、语言资源和[命令索引](../../../../src/renderer/services/command/contributions.ts)。 | 只有窗口宿主可以替换已发布的贡献。菜单和快捷键只读同一版本的索引，索引不保存组件引用。最后一项失败时检查所有通知，不能只检查最终状态（I3）。 |
 
-**如何追踪一条命令。** 从[现有清单测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)中的 `resource.context` 用例查看宿主实际接受的输入，再查看同文件的懒激活与卸载用例。前者检验菜单能否解析，后者检验命令和快捷键能否共享一次激活。两者都不能证明外部包能执行命令。内置双端插件的真实写法见 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)与 [VCS 前端](../../../../plugins/vcs/src/ui/index.ts)。
+**如何追踪一条命令。** 从[现有清单测试](../../../../src/renderer/services/plugins/__tests__/pluginActivation.test.ts)中的 `resource.context` 用例查看宿主实际接受的输入，再查看同文件的懒激活与卸载用例。前者检验菜单能否解析，后者检验命令和快捷键能否共享一次激活。两者都不能证明外部包能执行命令。内置双端插件的真实写法见 [VCS 后端](../../../../plugins/vcs-git/src/server/index.ts)与 [VCS 前端](../../../../plugins/vcs-git/src/ui/index.ts)。
 
 ### Invariants — 状态与实例变化时，哪些事实必须成立？
 
@@ -113,7 +113,7 @@ SDK 导出类型、插件编写辅助函数和局部释放原语。宿主提供 
 
 ### Evolution — 接入第二、第三个插件要改哪些宿主代码？
 
-以现有 [VCS 后端](../../../../plugins/vcs/src/server/index.ts)和 [UI](../../../../plugins/vcs/src/ui/index.ts) 为第一个实现。以下两个例子用于检验设计，均未交付。
+以现有 [VCS 后端](../../../../plugins/vcs-git/src/server/index.ts)和 [UI](../../../../plugins/vcs-git/src/ui/index.ts) 为第一个实现。以下两个例子用于检验设计，均未交付。
 
 | 接入场景 | 插件作者改什么 | 宿主允许改什么 | 哪些改动说明设计失效 |
 | --- | --- | --- | --- |

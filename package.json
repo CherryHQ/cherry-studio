@@ -260,7 +260,7 @@
     "@cherrystudio/openai": "6.15.0",
     "@cherrystudio/plugin-github": "workspace:*",
     "@cherrystudio/plugin-sdk": "workspace:*",
-    "@cherrystudio/plugin-vcs": "workspace:*",
+    "@cherrystudio/plugin-vcs-git": "workspace:*",
     "@cherrystudio/protocol": "workspace:*",
     "@cherrystudio/provider-registry": "workspace:*",
     "@cherrystudio/relay-client": "0.1.0",

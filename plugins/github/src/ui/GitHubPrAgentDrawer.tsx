@@ -27,7 +27,7 @@ import {
   useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import { AgentConversation } from '@cherrystudio/plugin-sdk/ui/agent'
-import { gitReviewWorktree, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
+import { gitReviewWorktree, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs-git/contract'
 import {
   Badge,
   Button,

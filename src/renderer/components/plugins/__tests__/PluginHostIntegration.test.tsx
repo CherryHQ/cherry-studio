@@ -1570,21 +1570,21 @@ describe('Renderer plugin host bridges', () => {
       </CherryPluginUiHostProvider>
     )
 
+    const pluginIds = ['builtin.vcs.git', 'builtin.github']
     try {
       await waitFor(() => {
-        expect(registry.isEnabled('builtin.vcs')).toBe(true)
-        expect(registry.isEnabled('builtin.github')).toBe(true)
+        for (const id of pluginIds) expect(registry.isEnabled(id)).toBe(true)
       })
-      expect(registry.getSettingsPage('builtin.vcs')?.contribution.titleKey).toBe('plugin.title')
-      expect(registry.getSettingsPage('builtin.github')?.contribution.titleKey).toBe('plugin.title')
-      expect(registry.getPluginIcon('builtin.vcs')?.svgIcon).toBeTruthy()
-      expect(registry.getPluginIcon('builtin.github')?.svgIcon).toBeTruthy()
+      for (const id of pluginIds) {
+        expect(registry.getSettingsPage(id)?.contribution.titleKey).toBe('plugin.title')
+        expect(registry.getPluginIcon(id)?.svgIcon).toBeTruthy()
+      }
 
       view.unmount()
-      expect(registry.isRegistered('builtin.vcs')).toBe(false)
-      expect(registry.isRegistered('builtin.github')).toBe(false)
-      expect(registry.getSettingsPage('builtin.vcs')).toBeUndefined()
-      expect(registry.getSettingsPage('builtin.github')).toBeUndefined()
+      for (const id of pluginIds) {
+        expect(registry.isRegistered(id)).toBe(false)
+        expect(registry.getSettingsPage(id)).toBeUndefined()
+      }
     } finally {
       view.unmount()
     }

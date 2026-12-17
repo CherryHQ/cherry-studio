@@ -19,7 +19,7 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p plugins/github/tsconfig.server.json && pnpm --workspace-root exec tsrs --noEmit -p plugins/github/tsconfig.ui.json"
   },
   "dependencies": {
-    "@cherrystudio/plugin-vcs": "workspace:*",
+    "@cherrystudio/plugin-vcs-git": "workspace:*",
     "lucide-react": "^0.545.0",
     "zod": "4.6.6"
   },

@@ -8,7 +8,8 @@ import {
   agentWorkspaceProvisionerOptionsSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
-import { gitProviderId, gitWorktreeId } from '../contract'
+import { gitPluginId, gitWorktreeId } from '../contract'
+import { DEFAULT_VCS_SETTINGS, VCS_SETTING_KEYS } from '../settings'
 import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
 import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
@@ -24,8 +25,8 @@ const localeLoaders = Object.fromEntries(
   ])
 )
 
-export const vcsUiPlugin = defineUiPlugin({
-  id: gitProviderId,
+export const gitUiPlugin = defineUiPlugin({
+  id: gitPluginId,
   icon: GitLogoIcon,
   svgIcon: vcsPluginSvg,
   i18n: {
@@ -40,32 +41,32 @@ export const vcsUiPlugin = defineUiPlugin({
     componentTitleKey: 'settings.status.title',
     schema: [
       {
-        key: 'worktree.branchPrefix',
+        key: VCS_SETTING_KEYS.worktreeBranchPrefix,
         type: 'string',
         sectionKey: 'settings.section.worktree',
         inputKind: 'code',
         labelKey: 'settings.worktree.branch_prefix.label',
         descriptionKey: 'settings.worktree.branch_prefix.description',
         placeholderKey: 'settings.worktree.branch_prefix.placeholder',
-        defaultValue: 'cherry/'
+        defaultValue: DEFAULT_VCS_SETTINGS.worktreeBranchPrefix
       },
       {
-        key: 'worktree.rootDir',
+        key: VCS_SETTING_KEYS.worktreeRootDir,
         type: 'string',
         sectionKey: 'settings.section.worktree',
         inputKind: 'directory',
         labelKey: 'settings.worktree.root_dir.label',
         descriptionKey: 'settings.worktree.root_dir.description',
         placeholderKey: 'settings.worktree.root_dir.placeholder',
-        defaultValue: ''
+        defaultValue: DEFAULT_VCS_SETTINGS.worktreeRootDir
       },
       {
-        key: 'worktree.deleteBranchDefault',
+        key: VCS_SETTING_KEYS.worktreeDeleteBranchDefault,
         type: 'select',
         sectionKey: 'settings.section.worktree',
         labelKey: 'settings.worktree.delete_branch.label',
         descriptionKey: 'settings.worktree.delete_branch.description',
-        defaultValue: 'when-safe',
+        defaultValue: DEFAULT_VCS_SETTINGS.worktreeDeleteBranchDefault,
         options: [
           { value: 'when-safe', labelKey: 'settings.worktree.delete_branch.when_safe' },
           { value: 'always', labelKey: 'settings.worktree.delete_branch.always' },
@@ -73,22 +74,22 @@ export const vcsUiPlugin = defineUiPlugin({
         ]
       },
       {
-        key: 'git.injectAgentContext',
+        key: VCS_SETTING_KEYS.gitInjectAgentContext,
         type: 'boolean',
         sectionKey: 'settings.section.git',
         labelKey: 'settings.git.inject_agent_context.label',
         descriptionKey: 'settings.git.inject_agent_context.description',
-        defaultValue: true
+        defaultValue: DEFAULT_VCS_SETTINGS.gitInjectAgentContext
       },
       {
-        key: 'git.executablePath',
+        key: VCS_SETTING_KEYS.gitExecutablePath,
         type: 'string',
         sectionKey: 'settings.section.git',
         inputKind: 'path',
         labelKey: 'settings.git.executable_path.label',
         descriptionKey: 'settings.git.executable_path.description',
         placeholderKey: 'settings.git.executable_path.placeholder',
-        defaultValue: ''
+        defaultValue: DEFAULT_VCS_SETTINGS.gitExecutablePath
       }
     ]
   },

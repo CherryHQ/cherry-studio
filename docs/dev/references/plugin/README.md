@@ -1,7 +1,7 @@
 ---
 description: How VCS and GitHub declare host-provided modules, plugin dependencies, and development tools
 sources:
-  - plugins/vcs/package.json
+  - plugins/vcs-git/package.json
   - plugins/github/package.json
   - packages/plugin-sdk/src/ui/scope.ts
   - packages/ui/src/components/primitives/portal-container.tsx
@@ -14,7 +14,7 @@ sources:
 
 English | [中文](README.zh.md)
 
-When adding an import to [VCS](../../../../plugins/vcs/package.json) or [GitHub](../../../../plugins/github/package.json), decide who supplies the module at runtime. A package can appear in both the app and the plugin without requiring a shared instance.
+When adding an import to [VCS](../../../../plugins/vcs-git/package.json) or [GitHub](../../../../plugins/github/package.json), decide who supplies the module at runtime. A package can appear in both the app and the plugin without requiring a shared instance.
 
 ## Choose a dependency field
 

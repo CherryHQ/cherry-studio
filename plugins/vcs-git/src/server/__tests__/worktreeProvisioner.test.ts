@@ -8,10 +8,10 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
-import { gitWorktreeHeadMoved } from '../../contract'
+import { gitPluginId, gitWorktreeHeadMoved } from '../../contract'
+import { DEFAULT_VCS_SETTINGS } from '../../settings'
 import { createGitContextProvider } from '../agentContext'
 import { createGit, GitCommandError, normalizeGitStderr } from '../git'
-import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createGitVcsProvider } from '../vcsProvider'
 import {
   createWorktreeProvisioner,
@@ -54,7 +54,7 @@ const git = createGit({
 })
 const call = (signal = new AbortController().signal): CallContext => ({
   signal,
-  pluginId: 'builtin.vcs',
+  pluginId: gitPluginId,
   generation: 1,
   requestId: 'r'
 })
