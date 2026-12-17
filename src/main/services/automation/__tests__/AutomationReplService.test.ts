@@ -286,11 +286,29 @@ describe('automation run authority', () => {
     const readResult = await run.execute(
       JSON.stringify([
         { name: 'getTab', args: {} },
-        { name: 'getAXState', args: {} }
+        { name: 'getAXState', args: {} },
+        { name: 'listSavedCredentials', args: {}, target: 'tab-1' }
       ])
     )
     expect(readResult.isError).not.toBe(true)
-    expect(effects).toBe(2)
+    expect(effects).toBe(3)
+
+    const fillBlocked = await run.execute(
+      JSON.stringify([{ name: 'fillCredential', args: { credentialId: 'cred-1' }, target: 'tab-1' }])
+    )
+    expect(fillBlocked.isError).toBe(true)
+    expect(fillBlocked.structuredContent).toMatchObject({
+      execution: {
+        events: [
+          expect.objectContaining({
+            domain: 'browser',
+            operation: 'fillCredential',
+            status: 'failed',
+            error: expect.objectContaining({ code: 'READ_ONLY', effect: 'none' })
+          })
+        ]
+      }
+    })
 
     const mutatingResult = await run.execute(
       JSON.stringify([{ name: 'goto', args: { url: 'https://example.com' }, target: 'tab-1' }])
@@ -308,7 +326,7 @@ describe('automation run authority', () => {
         ]
       }
     })
-    expect(effects).toBe(2)
+    expect(effects).toBe(3)
     await run.finish()
   })
 })

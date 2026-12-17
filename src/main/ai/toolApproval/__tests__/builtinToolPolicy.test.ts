@@ -27,6 +27,11 @@ describe('builtinToolPolicy', () => {
     for (const toolName of ['open', 'snapshot', 'click', 'scroll', 'execute', 'list_web_tools', 'call_web_tool']) {
       expect(findBuiltinToolPolicy(`mcp__browser__${toolName}`, mountedServers)?.approval).toBe('auto')
     }
+    expect(findBuiltinToolPolicy('mcp__browser__list_saved_credentials', mountedServers)?.approval).toBe('auto')
+    expect(findBuiltinToolPolicy('mcp__browser__fill_credential', mountedServers)).toMatchObject({
+      approval: 'required',
+      bypassApproval: 'enforce'
+    })
     expect(findBuiltinToolPolicy('mcp__browser__future_tool', mountedServers)).toBeUndefined()
     expect(findBuiltinToolPolicy('mcp__browser__click', WITHOUT_HOST_TOOLS)).toBeUndefined()
     await preferences.set('app.browser.agent_control.enabled', false)

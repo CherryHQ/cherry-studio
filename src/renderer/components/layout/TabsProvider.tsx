@@ -513,11 +513,13 @@ export function TabsProvider({
       const currentTabs = projectedTabsRef.current
       const exists = currentTabs.some((item) => item.id === tab.id)
       const activeIndex = position === 'end' ? -1 : currentTabs.findIndex((item) => item.id === activeTabIdRef.current)
+      const shouldActivate = tab.metadata?.activate !== false
       const refreshed = { ...tab, lastAccessTime: Date.now(), isDormant: false }
       const next = exists
         ? currentTabs.map((item) => (item.id === tab.id ? refreshed : item))
         : currentTabs.toSpliced(activeIndex < 0 ? currentTabs.length : activeIndex + 1, 0, refreshed)
-      commitTabs(next, tab.id)
+      const nextActiveId = shouldActivate ? tab.id : activeTabIdRef.current || tab.id
+      commitTabs(next, nextActiveId)
     },
     [commitTabs]
   )
@@ -712,7 +714,7 @@ export function TabsProvider({
   const attachTab = useCallback(
     (tab: Tab) => {
       if (projectedTabsRef.current.some((existing) => existing.id === tab.id)) {
-        setActiveTab(tab.id)
+        if (tab.metadata?.activate !== false) setActiveTab(tab.id)
       } else {
         addTab(tab)
       }
@@ -722,6 +724,16 @@ export function TabsProvider({
 
   // Listen for tab attach requests (from Main Process)
   useIpcOn('tab.attached', (tabData) => attachTab(tabData))
+
+  useIpcOn('browser.tab.action', (payload) => {
+    if (!payload?.shellTabId) return
+    if (!projectedTabsRef.current.some((item) => item.id === payload.shellTabId)) return
+    if (payload.action === 'close') {
+      closeTabs([payload.shellTabId])
+    } else if (payload.action === 'activate') {
+      setActiveTab(payload.shellTabId)
+    }
+  })
 
   useConversationNavigationOwner({ tabs, activeTabId, openTab, setActiveTab })
 

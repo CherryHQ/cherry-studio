@@ -27,6 +27,8 @@ import { isHttpUrl } from '@shared/utils/url'
 
 import { WebviewAnnotationControls, type WebviewAnnotationSavedPayload } from './WebviewAnnotationControls'
 import { WebviewDownloads } from './WebviewDownloads'
+import { WebviewExtensions } from './WebviewExtensions'
+import { WebviewPasswordPrompt } from './WebviewPasswordPrompt'
 import { WebviewPermissionPrompt } from './WebviewPermissionPrompt'
 import { WebviewSiteInfo } from './WebviewSiteInfo'
 
@@ -116,6 +118,21 @@ export function WebviewNavigation({
   useEffect(() => {
     setSiteInfoOpen(false)
   }, [currentPageUrl, isHostActive])
+  useEffect(() => {
+    if (!historyEnabled || !isWebviewReady || !isHostActive) return
+    const webview = webviewRef.current
+    if (!webview || typeof webview.getWebContentsId !== 'function') return
+    let webviewId: number
+    try {
+      webviewId = webview.getWebContentsId()
+    } catch {
+      return
+    }
+    if (webviewId <= 0) return
+    void ipcApi.request('browser.extensions.tab_active', { webviewId }).catch((error) => {
+      logger.debug('Failed to update active extension tab', { error })
+    })
+  }, [historyEnabled, isHostActive, isWebviewReady, webviewRef, webviewRevision])
   const handleSiteInfoOpenChange = useCallback((nextOpen: boolean) => {
     setSiteInfoOpen(nextOpen)
     if (nextOpen) setHistoryOpen(false)
@@ -341,13 +358,21 @@ export function WebviewNavigation({
               />
             )}
             {permissionsEnabled && (
-              <WebviewPermissionPrompt
-                webviewRef={webviewRef}
-                webviewRevision={webviewRevision}
-                isWebviewReady={isWebviewReady}
-                isHostActive={isHostActive}
-                suppressed={siteInfoOpen}
-              />
+              <>
+                <WebviewPermissionPrompt
+                  webviewRef={webviewRef}
+                  webviewRevision={webviewRevision}
+                  isWebviewReady={isWebviewReady}
+                  isHostActive={isHostActive}
+                  suppressed={siteInfoOpen}
+                />
+                <WebviewPasswordPrompt
+                  webviewRef={webviewRef}
+                  isWebviewReady={isWebviewReady}
+                  isHostActive={isHostActive}
+                  suppressed={siteInfoOpen}
+                />
+              </>
             )}
             <Input
               ref={addressInputRef}
@@ -485,6 +510,12 @@ export function WebviewNavigation({
           />
         )}
         <WebviewDownloads visible={historyEnabled} isHostActive={isHostActive} />
+        <WebviewExtensions
+          visible={historyEnabled}
+          webviewRef={webviewRef}
+          isWebviewReady={isWebviewReady}
+          isHostActive={isHostActive}
+        />
         {canOpenExternal ? (
           <Tooltip content={t('webview.navigation.open_external')} placement="bottom">
             <Button

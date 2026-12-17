@@ -72,6 +72,20 @@ export class SessionBrowserController extends BrowserPageController {
     return this.service.history
   }
 
+  getPasswordManager() {
+    return this.service.passwords
+  }
+
+  requestCredentialApproval(req: {
+    webContentsId?: number
+    origin: string
+    credentialId: string
+    username?: string
+    signal?: AbortSignal
+  }): Promise<boolean> {
+    return this.service.requestCredentialFillApproval(req)
+  }
+
   async getSession(privateMode = false, tabId?: string) {
     return this.leaseMutex.runExclusive(async () => {
       this.operationSignal.throwIfAborted()

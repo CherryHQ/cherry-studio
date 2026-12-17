@@ -22,7 +22,9 @@ export const BROWSER_TOOL_NAMES = [
   'download',
   'list_downloads',
   'cancel_download',
-  'history_search'
+  'history_search',
+  'list_saved_credentials',
+  'fill_credential'
 ] as const
 
 export type BrowserToolName = (typeof BROWSER_TOOL_NAMES)[number]

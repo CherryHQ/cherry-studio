@@ -55,6 +55,7 @@ const READ_OPERATIONS = new Set([
   'getConsoleMessages',
   'getNetworkRequests',
   'listWebTools',
+  'listSavedCredentials',
   'waitFor'
 ])
 
@@ -352,7 +353,16 @@ export class AutomationReplService extends BaseService {
               let result
               if (domain === 'browser') {
                 browser ??= application.get('BrowserSessionService').createControl(owner)
-                result = await browser.execute(name, args, target, childSignal)
+                if (name === 'fillCredential') {
+                  approvalWaiting(true)
+                  try {
+                    result = await browser.execute(name, args, target, childSignal)
+                  } finally {
+                    approvalWaiting(false)
+                  }
+                } else {
+                  result = await browser.execute(name, args, target, childSignal)
+                }
               } else {
                 computer ??= application
                   .get('ComputerUseService')

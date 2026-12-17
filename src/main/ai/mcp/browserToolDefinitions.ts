@@ -319,6 +319,42 @@ const historySearchToolDefinition = {
   inputSchema: HistorySearchSchema
 }
 
+export const ListSavedCredentialsSchema = z.strictObject({
+  origin: z
+    .string()
+    .optional()
+    .describe(
+      'Optional exact origin (e.g. https://example.com) to filter saved credentials; defaults to current tab origin'
+    ),
+  ...targetShape
+})
+
+export const FillCredentialSchema = z.strictObject({
+  credentialId: z.string().min(1).describe('Saved credential ID returned by list_saved_credentials'),
+  frameId: z
+    .union([z.number().int(), z.tuple([z.number().int(), z.number().int()])])
+    .optional()
+    .describe('Optional target frame routing ID or [processId, frameId] pair inside the tab'),
+  processId: z.number().int().optional().describe('Optional renderer process ID for out-of-process subframes'),
+  submit: z.boolean().optional().describe('Whether to submit the form after filling (default: false)'),
+  ...targetShape
+})
+
+const passwordToolDefinitions = [
+  {
+    name: 'list_saved_credentials',
+    description:
+      'List saved login credential summaries (origin, username, displayName, IDs) without exposing plaintext passwords. Disabled when privateMode is true.',
+    inputSchema: ListSavedCredentialsSchema
+  },
+  {
+    name: 'fill_credential',
+    description:
+      'Fill a saved credential directly inside the browser C++ engine into a secure HTTPS login form without revealing the plaintext password to the model. Always requires explicit user approval and is disabled when privateMode is true.',
+    inputSchema: FillCredentialSchema
+  }
+]
+
 export const toolDefinitions = [
   openToolDefinition,
   executeToolDefinition,
@@ -334,5 +370,6 @@ export const toolDefinitions = [
   ...webMcpToolDefinitions,
   ...navigateToolDefinitions,
   ...downloadToolDefinitions,
-  historySearchToolDefinition
+  historySearchToolDefinition,
+  ...passwordToolDefinitions
 ]

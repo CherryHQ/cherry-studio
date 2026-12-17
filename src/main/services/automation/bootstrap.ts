@@ -26,7 +26,9 @@ export function automationBootstrap(): string {
       scroll: (pages, ref) => invoke('browser', 'scroll', {pages, ref}, target),
       selectOption: (ref, values) => invoke('browser', 'selectOption', {ref, values}, target),
       find: query => invoke('browser', 'find', query, target),
-      handleDialog: options => invoke('browser', 'handleDialog', options, target)
+      handleDialog: options => invoke('browser', 'handleDialog', options, target),
+      listSavedCredentials: (options = {}) => invoke('browser', 'listSavedCredentials', options, target),
+      fillCredential: options => invoke('browser', 'fillCredential', options, target)
     });
     const app = target => Object.freeze({
       getAXState: (options = {}) => invoke('computer', 'getAXState', options, target),

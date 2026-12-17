@@ -868,4 +868,39 @@ describe('Browser start page', () => {
     rerender()
     expect(input).toHaveValue('external invalid text')
   })
+
+  it('opens the Passwords manager dialog, renders saved entries without plaintext, and removes entries', async () => {
+    const user = userEvent.setup()
+    vi.mocked(ipcApi.request).mockImplementation(async (channel: string) => {
+      if (channel === 'browser.passwords.list') {
+        return {
+          supported: true,
+          credentials: [
+            {
+              id: 'cred-1',
+              origin: 'https://github.com',
+              username: 'octocat',
+              createdAt: 1000,
+              blockedByUser: false
+            }
+          ]
+        }
+      }
+      if (channel === 'browser.passwords.remove') {
+        return { removed: true }
+      }
+      return {}
+    })
+
+    renderSettings()
+    await user.click(screen.getByRole('button', { name: /Manage Passwords/i }))
+
+    expect(await screen.findByText('github.com')).toBeVisible()
+    expect(screen.getByText('octocat')).toBeVisible()
+    expect(screen.getByText('••••••••')).toBeVisible()
+
+    await user.click(screen.getByRole('button', { name: en['common.delete'] }))
+    await waitFor(() => expect(ipcApi.request).toHaveBeenCalledWith('browser.passwords.remove', { id: 'cred-1' }))
+    await waitFor(() => expect(screen.queryByText('github.com')).not.toBeInTheDocument())
+  })
 })
