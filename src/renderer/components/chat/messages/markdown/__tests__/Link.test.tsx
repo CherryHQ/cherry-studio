@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import type { Citation } from '@renderer/types/message'
-import { isKnownNavigationPath } from '@shared/utils/navigationPath'
 
 import type * as CitationTooltipModule from '../CitationTooltip'
 import Link from '../Link'
@@ -152,16 +151,19 @@ describe('Link', () => {
     expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/local-agents', query: { id: 'codex' } })
   })
 
-  it('navigates a gateway route instead of opening it as a file', async () => {
+  it.each([
+    ['/app/api-gateway', /统一网关|Unified Gateway/],
+    ['/settings/labs', /实验室|Labs/]
+  ] as const)('navigates to %s with a localized label instead of opening a file', async (path, label) => {
     const openFilePath = vi.fn()
-    expect(isKnownNavigationPath('/app/api-gateway')).toBe(true)
     render(
-      <Link href="/app/api-gateway" openFilePath={openFilePath}>
-        Gateway
+      <Link href={path} openFilePath={openFilePath}>
+        {path}
       </Link>
     )
-    await userEvent.click(screen.getByRole('button'))
-    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/app/api-gateway' })
+
+    await userEvent.click(screen.getByRole('button', { name: label }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path })
     expect(openFilePath).not.toHaveBeenCalled()
   })
 

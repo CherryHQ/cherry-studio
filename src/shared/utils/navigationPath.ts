@@ -74,6 +74,7 @@ const KNOWN_NAVIGATION_ROUTES = [
   '/settings/shortcut',
   '/settings/quick-assistant',
   '/settings/selection-assistant',
+  '/settings/labs',
   '/settings/about',
   '/settings/channels',
   '/settings/code-execution',
