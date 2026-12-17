@@ -81,6 +81,8 @@ async function openPage({
   }
   const reads: Record<string, unknown> = {
     '/pa/conversation': conversation,
+    '/pa/scopes': [],
+    '/agent-workspaces': [],
     '/agents/pa': { id: 'pa', type: 'pi-durable', name: 'Personal Assistant', model: 'p::chat', configuration: {} },
     '/models/p::chat': {
       id: 'p::chat',
@@ -154,6 +156,17 @@ async function openPage({
   )
   return { send, conversation, reads }
 }
+
+it('shows the missing parts of a joint request even after this worker completed', async () => {
+  await openPage({ work: [{ ...makeWork('ready', 1), missingItems: ['Migration', 'Testing'] }] })
+  const card = await screen.findByRole('article', { name: 'Weekly report' })
+  const list = within(card).getByRole('list', { name: 'Still to assign' })
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent)
+  ).toEqual(['Migration', 'Testing'])
+})
 
 it('revises the chosen same-name item and can remove the selection to send independent work', async () => {
   const user = userEvent.setup()
