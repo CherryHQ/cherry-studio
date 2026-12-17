@@ -35,7 +35,7 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
     await Packer.toBuffer(
       new Document({
         sections: [
-          { children: Array.from({ length: 60 }, (_, i) => new Paragraph(`MP19 selectable document paragraph ${i}`)) }
+          { children: Array.from({ length: 180 }, (_, i) => new Paragraph(`MP19 selectable document paragraph ${i}`)) }
         ]
       })
     )
@@ -159,6 +159,10 @@ export async function agentPreviewPanel(app: RegressionApp, page: Page, testInfo
   })
   expect(await page.evaluate(() => window.getSelection()?.toString())).toBe('MP19 selectable document paragraph 0')
   const docxScroll = overlay.getByRole('region', { name: docxName, exact: true })
+  expect(
+    await docxScroll.evaluate((el) => el.scrollHeight - el.clientHeight),
+    'DOCX fixture should overflow the preview before scrolling'
+  ).toBeGreaterThan(0)
   await docxScroll.hover()
   await page.mouse.wheel(0, 300)
   await expect.poll(() => docxScroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
