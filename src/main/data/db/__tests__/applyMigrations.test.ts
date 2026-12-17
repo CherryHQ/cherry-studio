@@ -8,6 +8,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
+import { runMigrations } from '@data/db/runMigrations'
 import { MESSAGE_FTS_STATEMENTS } from '@data/db/schemas/message'
 import type { DbType } from '@data/db/types'
 
@@ -121,6 +122,36 @@ describe('applyMigrations', () => {
 
     expect(sqlite.prepare('SELECT id, parent_id FROM `recreated_ref`').all()).toEqual([{ id: 'c1', parent_id: 'p1' }])
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  describe('foreign key report', () => {
+    const stageWithDanglingRow = (): string => {
+      const staged = stageMigrations()
+      appendMigration(staged, '0001_parent_child', [
+        'CREATE TABLE `fk_parent` (\n\t`id` text PRIMARY KEY NOT NULL\n);',
+        'CREATE TABLE `fk_child` (\n\t`id` text PRIMARY KEY NOT NULL,\n\t`parent_id` text NOT NULL,\n\tFOREIGN KEY (`parent_id`) REFERENCES `fk_parent`(`id`) ON UPDATE no action ON DELETE cascade\n);'
+      ])
+      applyMigrations(db, staged)
+      sqlite.pragma('foreign_keys = OFF')
+      sqlite.exec("INSERT INTO `fk_child` VALUES ('c1', 'missing');")
+      sqlite.pragma('foreign_keys = ON')
+      return staged
+    }
+
+    it('skips the check when no migration was applied', () => {
+      const staged = stageWithDanglingRow()
+
+      expect(runMigrations(db, staged).violations).toEqual([])
+    })
+
+    it('reports dangling references once a migration was applied', () => {
+      const staged = stageWithDanglingRow()
+      appendMigration(staged, '0002_unrelated', ['CREATE TABLE `unrelated` (\n\t`id` text PRIMARY KEY NOT NULL\n);'])
+
+      expect(runMigrations(db, staged).violations).toEqual([
+        { table: 'fk_child', rowid: 1, parent: 'fk_parent', fkid: 0 }
+      ])
+    })
   })
 
   it.each([
