@@ -22,6 +22,7 @@ import { DEFAULT_VCS_SETTINGS, resolveWorktreesRoot, type VcsPluginSettings } fr
 function reportGitOutput(stageKey: string, report: (progress: WorkspaceEnvironmentProgress) => void) {
   let lastPercent = -1
   let lastPhase = ''
+  let lastError: string | undefined
   return (line: string) => {
     const progress =
       /^(Receiving objects|Resolving deltas|Updating files|Checking out files|Filtering content):\s*\d+% \((\d+)\/(\d+)\)/.exec(
@@ -47,7 +48,14 @@ function reportGitOutput(stageKey: string, report: (progress: WorkspaceEnvironme
         /No space left on device|Permission denied|Authentication failed|Could not resolve host|Connection timed out|not a git repository|already checked out|smudge filter lfs failed/i.exec(
           line
         )
-      report({ stageKey, logLine: reason ? `Git: ${reason[0]}` : 'Git: command failed' })
+      const logLine = reason
+        ? `Git: ${reason[0]}`
+        : /external filter |smudge filter /i.test(line)
+          ? 'Git: checkout filter failed'
+          : 'Git: command failed'
+      if (lastError === logLine) return
+      lastError = logLine
+      report({ stageKey, logLine })
     }
   }
 }

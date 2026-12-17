@@ -101,6 +101,8 @@ describe('worktree provisioner', () => {
         if (args[0] === 'worktree' && args[1] === 'add') {
           options.onOutputLine?.('Updating files:  42% (42/100)')
           options.onOutputLine?.('remote: secret-token')
+          options.onOutputLine?.("error: external filter 'secret-token' failed 1")
+          options.onOutputLine?.('fatal: fixture.txt: smudge filter secret-token failed')
           options.onOutputLine?.('fatal: Authentication failed for https://name:secret-token@example.com')
         }
         return git.run(args, options)
@@ -114,6 +116,7 @@ describe('worktree provisioner', () => {
       expect.objectContaining({ completed: 42, total: 100, logLine: 'Updating files: 42% (42/100)' })
     )
     expect(events).toContainEqual(expect.objectContaining({ logLine: 'Git: Authentication failed' }))
+    expect(events.filter((event) => event.logLine === 'Git: checkout filter failed')).toHaveLength(1)
     expect(JSON.stringify(events)).not.toContain('secret-token')
   })
 
