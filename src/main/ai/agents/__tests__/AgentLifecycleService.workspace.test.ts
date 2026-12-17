@@ -372,6 +372,57 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(archived).toMatchObject({ deletedAt: expect.any(Number), taskId: null })
       expect(notify.mock.calls.flatMap(([taskIds]) => taskIds)).toContain(otherTaskId)
     })
+
+    // Catches rejected deletion destroying retained background run sessions or cancelling active runs prematurely.
+    it('preserves retained background run sessions and skips admission callback when a chosen conversation is busy', async () => {
+      const taskId = createTask('digest')
+      const bound = conversation('bound')
+      bind(bound, taskId)
+      const backgroundRun = agentSessionService.create(
+        { agentId: 'agent', name: 'failed-run', workspace: { type: 'system' } },
+        'background',
+        taskId
+      )
+      const onAdmitted = vi.fn(async () => {})
+      mocks.busyForArchive.mockImplementation((sessionId: string) => sessionId === bound)
+
+      await expect(
+        lifecycle.deleteTaskWithSessions(taskId, { deleteConversations: true, onAdmitted })
+      ).rejects.toBeInstanceOf(AgentSessionArchiveBusyError)
+      expect(onAdmitted).not.toHaveBeenCalled()
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, backgroundRun.id)).get()
+      ).toBeDefined()
+    })
+
+    // Catches a concurrent rebind while closing admitted sessions archiving a conversation that was never locked or checked.
+    it('archives only the admitted conversation snapshot if the task is rebound mid-close', async () => {
+      const taskId = createTask('digest')
+      const original = conversation('original')
+      const rebound = conversation('rebound')
+      bind(original, taskId)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      mocks.closeSessionForArchive.mockImplementationOnce(async () => {
+        // Simulate rebinding the task to a fresh conversation while closing the original one.
+        dbh.db.update(agentSessionTable).set({ taskId: null, isTaskReuseTarget: false }).run()
+        bind(rebound, taskId)
+        await gate
+      })
+
+      const deletion = lifecycle.deleteTaskWithSessions(taskId, { deleteConversations: true })
+      release()
+      await deletion
+
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, original)).get()?.deletedAt
+      ).toEqual(expect.any(Number))
+      expect(
+        dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, rebound)).get()?.deletedAt
+      ).toBeNull()
+    })
   })
 
   const createChild = (ownerSessionId: string) => {

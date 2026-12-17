@@ -8,9 +8,11 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import {
+  RETAINED_RUN_SESSION_MS,
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
-  agentTaskRunService
+  agentTaskRunService,
+  runSessionClearsAt
 } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -872,5 +874,19 @@ describe('AgentTaskRunService', () => {
       .run()
 
     expect(agentTaskRunService.countOutcomesSince(taskId, since).missed).toBe(7)
+  })
+
+  it('reports clearsAt only for runs whose sessions are retained rather than released immediately', () => {
+    const scheduledAt = 1_000
+    const finishedAt = 5_000
+    expect(runSessionClearsAt({ status: 'running', report: 'none', finishedAt: null, scheduledAt })).toBeNull()
+    expect(runSessionClearsAt({ status: 'completed', report: 'none', finishedAt, scheduledAt })).toBeNull()
+    expect(runSessionClearsAt({ status: 'completed', report: 'relayed', finishedAt, scheduledAt })).toBeNull()
+    expect(runSessionClearsAt({ status: 'completed', report: 'undelivered', finishedAt, scheduledAt })).toBe(
+      finishedAt + RETAINED_RUN_SESSION_MS
+    )
+    expect(runSessionClearsAt({ status: 'failed', report: 'none', finishedAt, scheduledAt })).toBe(
+      finishedAt + RETAINED_RUN_SESSION_MS
+    )
   })
 })

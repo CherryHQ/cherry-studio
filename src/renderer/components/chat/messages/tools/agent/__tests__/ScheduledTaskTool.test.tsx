@@ -1,4 +1,4 @@
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
@@ -123,13 +123,44 @@ describe('ScheduledTaskToolInline', () => {
 
   it('requires confirmation before deleting from the menu', async () => {
     const user = userEvent.setup()
+    const defaultQuery = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((queryPath, options) => {
+      if (queryPath === '/agent-tasks/:taskId') {
+        return {
+          data: scheduledTask(),
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          refetch: vi.fn(),
+          mutate: vi.fn()
+        }
+      }
+      if (queryPath === '/agent-tasks/:taskId/related-conversations') {
+        return {
+          data: { count: 2 },
+          isLoading: false,
+          isRefreshing: false,
+          error: undefined,
+          refetch: vi.fn(),
+          mutate: vi.fn()
+        }
+      }
+      return defaultQuery(queryPath, options)
+    })
     renderCard()
     await user.click(screen.getByRole('button', { name: 'More' }))
     await user.click(screen.getByRole('menuitem', { name: en['agent.tasks.delete.label'] }))
     expect(request).not.toHaveBeenCalled()
     const dialog = await screen.findByRole('dialog')
+    const checkbox = within(dialog).getByRole('checkbox')
+    expect(checkbox).not.toBeChecked()
+    await user.click(checkbox)
     await user.click(within(dialog).getByRole('button', { name: en['agent.tasks.delete.label'] }))
-    expect(request).toHaveBeenCalledWith('ai.agent.task.delete', { agentId: 'agent-1', taskId: 'task-1' })
+    expect(request).toHaveBeenCalledWith('ai.agent.task.delete', {
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      deleteConversations: true
+    })
   })
 
   it('removes all actions after deletion even with a cached task', () => {

@@ -375,10 +375,14 @@ export class AgentJobsService extends BaseService {
       await jobs.pauseJobScheduleById(taskId)
       let deleted: boolean
       try {
-        for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
-          await jobs.cancel(job.id, 'Task deleted')
-        }
-        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId, options)
+        deleted = await application.get('AgentLifecycleService').deleteTaskWithSessions(taskId, {
+          ...options,
+          onAdmitted: async () => {
+            for (const job of jobService.list({ scheduleId: taskId, status: ['pending', 'delayed', 'running'] })) {
+              await jobs.cancel(job.id, 'Task deleted')
+            }
+          }
+        })
       } catch (error) {
         if (wasEnabled) jobs.resumeJobScheduleById(taskId)
         throw error

@@ -69,11 +69,12 @@ export const MISSED_TASK_RUN_IDEMPOTENCY_PREFIX = 'agent-task-missed:'
 /** How long the session of a run that did not complete stays readable from its run record. */
 export const RETAINED_RUN_SESSION_MS = 7 * 86_400_000
 
-/** When retention clears a settled run's session; null while the run is still active. */
+/** When retention clears a settled run's session; null while active or released immediately on settle. */
 export function runSessionClearsAt(
-  run: Pick<AgentTaskRunRecord, 'status' | 'finishedAt' | 'scheduledAt'>
+  run: Pick<AgentTaskRunRecord, 'status' | 'report' | 'finishedAt' | 'scheduledAt'>
 ): number | null {
   if (isActiveAgentTaskRunStatus(run.status)) return null
+  if (run.status === 'completed' && run.report !== 'undelivered') return null
   return (run.finishedAt ?? run.scheduledAt) + RETAINED_RUN_SESSION_MS
 }
 

@@ -200,13 +200,17 @@ describe('convertHeartbeatSchedules', () => {
   })
 
   // Catches an Agent named with a leading `__` failing conversion on every launch: schedule names reserve that prefix.
-  it('converts the heartbeat of an Agent whose name starts with __', async () => {
-    await seedAgent('agent-a', '__Team', '- Check the inbox')
+  it.each([
+    ['__Team', 'Team heartbeat'],
+    ['__ __Team', 'Team heartbeat'],
+    ['____', 'heartbeat']
+  ])('converts the heartbeat of an Agent named %s into a valid schedule name', async (agentName, expectedName) => {
+    await seedAgent('agent-a', agentName, '- Check the inbox')
     const heartbeat = seedHeartbeat('agent-a')
 
     await convertHeartbeatSchedules()
 
-    expect(agentTaskService.getTaskById(heartbeat.id)).toMatchObject({ name: 'Team heartbeat' })
+    expect(agentTaskService.getTaskById(heartbeat.id)).toMatchObject({ name: expectedName })
   })
 
   // Catches a heartbeat job queued before the upgrade running the reserved prompt as an instruction.

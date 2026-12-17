@@ -332,11 +332,17 @@ function daysUntil(time: string): number {
 export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem | null; onClose: () => void }) {
   const { t } = useTranslation()
   const running = run?.status === 'running'
-  const { data, error, isLoading } = useQuery('/agent-task-runs/:runId/process', {
+  const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
     enabled: !!run,
     swrOptions: { keepPreviousData: false, refreshInterval: running ? 3000 : 0 }
   })
+  const prevRef = useRef<{ id: string; running: boolean } | null>(null)
+  useEffect(() => {
+    const prev = prevRef.current
+    if (run && prev && prev.id === run.id && prev.running && !running) void refetch()
+    prevRef.current = run ? { id: run.id, running } : null
+  }, [run, running, refetch])
   const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
   if (data) {
     for (const step of data.steps) {
