@@ -3228,6 +3228,50 @@ describe('OpenClawService gateway status state machine', () => {
       })
     })
 
+    it('serializes a Chat-elected anthropic-preset provider through the production syncConfig path', async () => {
+      // Production path (not a hand-built sync provider): syncConfig →
+      // resolveSyncConfig elects Chat for the duplicated Anthropic provider
+      // retargeted at a relay, then syncProviderConfig serializes it.
+      // Deleting the endpoint plumbing in any of resolveSyncConfig /
+      // toOpenClawProviderType / applyCherryProvider must fail this test.
+      const { modelService } = await import('@data/services/ModelService')
+      const { providerService } = await import('@data/services/ProviderService')
+      const duplicatedId = 'duplicated-anthropic'
+      vi.mocked(providerService.getByProviderId).mockReturnValue(
+        createProvider({
+          id: duplicatedId,
+          presetProviderId: 'anthropic',
+          name: 'Duplicated Anthropic',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' }
+          }
+        })
+      )
+      const claude = createModel({
+        id: `${duplicatedId}::claude-sonnet-4-6`,
+        providerId: duplicatedId,
+        apiModelId: 'claude-sonnet-4-6',
+        name: 'Claude Sonnet 4.6',
+        endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+      })
+      vi.mocked(modelService.getByKey).mockReturnValue(claude)
+      vi.mocked(modelService.list).mockReturnValue([claude])
+      vi.mocked(providerService.getApiKeys).mockReturnValue([{ id: 'key-1', key: 'sk-test', isEnabled: true }])
+
+      const result = await service.syncConfig(`${duplicatedId}::claude-sonnet-4-6` as UniqueModelId)
+
+      expect(result).toEqual({ success: true })
+      const written = JSON.parse(fs.readFileSync(path.join(configDir, 'openclaw.json'), 'utf-8'))
+      expect(written.models.providers[`cherry-${duplicatedId}`]).toMatchObject({
+        api: 'openai-completions',
+        baseUrl: 'https://relay.example.com/v1',
+        models: [{ id: 'claude-sonnet-4-6' }]
+      })
+      expect(written.agents.defaults.model.primary).toBe(`cherry-${duplicatedId}/claude-sonnet-4-6`)
+    })
+
     it('disables the OpenClaw update hint so its banner cannot swap the managed binary', async () => {
       await service.syncProviderConfig(legacyProvider, legacyModel)
 

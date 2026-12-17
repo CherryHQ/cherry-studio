@@ -88,6 +88,48 @@ describe('buildProviderBuiltinWebSearchConfig', () => {
     )
     expect(config).toEqual({ openai: { searchContextSize: 'medium' } })
   })
+
+  // CherryIN proxies web search to the transport canonical resolution
+  // elects. Its Chat transport is OpenAI-compatible and discards
+  // provider-defined tools, so no config may be emitted there — routing
+  // falls back to client search instead of injecting a dead tool.
+  it('suppresses the CherryIN web-search config on the Chat transport', () => {
+    const cherryin = {
+      id: 'cherryin',
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://open.cherryin.net' },
+        [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT]: { baseUrl: 'https://open.cherryin.net' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://open.cherryin.net' }
+      }
+    } as unknown as Provider
+    const geminiOnChat = model({
+      id: 'cherryin::google/gemini-3.5-flash',
+      providerId: 'cherryin',
+      apiModelId: 'google/gemini-3.5-flash',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    expect(buildProviderBuiltinWebSearchConfig('cherryin', webSearchConfig, geminiOnChat, cherryin)).toBeUndefined()
+
+    const gptOnResponses = model({
+      id: 'cherryin::openai/gpt-5.5',
+      providerId: 'cherryin',
+      apiModelId: 'openai/gpt-5.5',
+      capabilities: [],
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    const responsesProvider = {
+      ...cherryin,
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_RESPONSES
+    } as unknown as Provider
+    expect(buildProviderBuiltinWebSearchConfig('cherryin', webSearchConfig, gptOnResponses, responsesProvider)).toEqual(
+      {
+        openai: { searchContextSize: 'medium' }
+      }
+    )
+  })
 })
 
 /**

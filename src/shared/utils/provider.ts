@@ -497,6 +497,14 @@ function isBuiltinServerToolAvailable(
   endpointType?: EndpointType
 ): boolean {
   const endpoint = resolveServerToolEndpoint(model, provider, endpointType)
+  // CherryIN's Chat transport is an OpenAI-compatible language model, whose
+  // serializer discards provider-defined tools — a native web-search/url-context
+  // tool elected there would silently serve nothing and suppress the client
+  // fallback. CherryIN's Anthropic/Google/Responses transports do deliver
+  // provider tools, so only the Chat endpoint is withheld.
+  if (matchesPreset(provider, 'cherryin') && endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) {
+    return false
+  }
   const declarations =
     provider.serverTools?.filter(
       (tool) =>

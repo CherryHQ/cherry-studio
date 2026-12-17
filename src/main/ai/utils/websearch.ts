@@ -268,14 +268,19 @@ export function buildProviderBuiltinWebSearchConfig(
               model.capabilities ? { isNonChat: isNonChatModel(model) } : undefined
             ) ?? model.endpointTypes?.[0])
           : model?.endpointTypes?.[0]
+      // CherryIN's Chat endpoint is an OpenAI-compatible model whose
+      // serializer discards provider-defined tools, so an `openai-chat`
+      // web-search config there would inject a tool that never reaches the
+      // wire. Suppress it (routing already falls back to client search via
+      // `isBuiltinWebSearchAvailable`); Anthropic/Google/Responses proxied
+      // transports do deliver provider tools.
+      if (endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS) return undefined
       const proxied: AppProviderId | undefined =
         endpoint === ENDPOINT_TYPE.OPENAI_RESPONSES
           ? 'openai'
-          : endpoint === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS
-            ? 'openai-chat'
-            : endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
-              ? 'anthropic'
-              : endpoint
+          : endpoint === ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+            ? 'anthropic'
+            : endpoint
       return proxied ? buildProviderBuiltinWebSearchConfig(proxied, webSearchConfig, model, provider, serving) : {}
     }
     default: {

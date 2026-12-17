@@ -29,13 +29,16 @@ Status: implemented
 - 带有陈旧原生 URL 的复制/自建中转站，现在所有聊天模型统一走修改后的 OpenAI 默认地址；聊天、兼容性、联网搜索与导出的 CLI 配置保持一致。同时声明 OpenAI 端点的模型、以及分协议路由与默认端点同源的提供方，仍走其原生路由。
 - 残留歧义：Chat 与 Anthropic 地址刻意不同源的自建提供方，在行数据上与“改作中转、原生 URL 为陈旧预设残留”的复制提供方不可区分，仍按 #25759 行为走默认；OpenClaw 直连同步按同一选定端点推导 API 类型与 base URL，序列化结果不会自相矛盾。
 - 原生规范提供方、网关按模型路由与多协议中转保持原协议；未配置的次端点仍以模型协议回退到默认主机。
+- CherryIN 的 Chat 传输为 OpenAI 兼容实现，其序列化器会丢弃提供方定义的工具，因此该端点上不提供原生联网搜索/URL 上下文资格（路由回退到客户端工具），也不再为其生成 CherryIN 联网搜索插件配置；其 Anthropic/Google/Responses 传输仍能投递提供方工具。
 - 同时声明 Responses 与 Chat Completions 的 DeepSeek 类模型，现在解析到配置的默认端点而非声明顺序（属于 #19688 预期的行为变更）。
 
 ## Verification
 
 - 回归 — `pnpm vitest run --project main src/main/ai/provider/__tests__/endpoint.test.ts`（98 通过）。覆盖默认优先、中转覆盖、原生 Minimax 保持、网关保持、非聊天保护；以及复制的 Poe 提供方经 `resolveGatewayRequest` + 物化 + 重新解析后 Pi 选定 Anthropic 不丢失。故障证据：回退 `shouldUseRelayDefault` 的两条保留约束时，两个 Poe 用例均失败（重新解析处选出 `openai-responses` 而非 `anthropic-messages`）；恢复后通过（Poe 过滤运行 9 通过）。
-- OpenClaw — `OpenClawService.test.ts` 改为断言直连同步的序列化配置（写入的 JSON 中 Anthropic 预设提供方在选定 Chat 时 API 为 `openai-completions` 且 base URL 为 Chat 主机），不再只测私有的 `determineApiType`。
-- 回归 — `pnpm vitest run --project main src/main/ai/provider/__tests__/listModels.test.ts src/main/ai/provider/__tests__/config.test.ts src/main/services/__tests__/OpenClawService.test.ts src/main/services/deepSeekHarness/__tests__/config.test.ts src/main/ai/utils/__tests__/websearch.test.ts src/main/ai/utils/__tests__/provider.test.ts`（最终合并运行 7 个文件 748 通过）。
-- 回归 — `pnpm vitest run --project shared src/shared/cliConfig/__tests__/resolvers.test.ts src/shared/utils/__tests__/provider.serverTools.test.ts src/shared/utils/__tests__/providerTopology.test.ts`（139 通过）。
-- 回归 — `pnpm vitest run --project renderer src/renderer/components/composer/tools/components/__tests__/WebSearchButton.test.tsx`（12 通过）。
+- OpenClaw — `OpenClawService.test.ts` 改为断言直连同步的序列化配置（写入的 JSON 中 Anthropic 预设提供方在选定 Chat 时 API 为 `openai-completions` 且 base URL 为 Chat 主机），不再只测私有的 `determineApiType`，并覆盖生产路径 `syncConfig → resolveSyncConfig → syncProviderConfig`。故障证据：将 `getModelEndpointType` 回退为声明顺序时，生产路径用例失败（序列化出 `anthropic-messages` 与 `api.anthropic.com`）；移除 `determineApiType` 的 Chat 分支时，序列化配置用例失败；恢复后通过（Chat 选定用例 2 通过）。
+- 联网搜索 — CherryIN Chat 传输不提供资格的选择由 `provider.serverTools.test.ts`（Chat 上原生搜索/抓取不可用、选定客户端路由、Google 传输仍合格）与 `websearch.test.ts`（Chat 上不生成插件配置、Responses 仍生成 openai 配置）锁定。故障证据：移除 CherryIN Chat 保护时，server-tools 用例失败（选出 `true` 而非 `false`）；恢复后通过（127 通过）。
+- 回归 — `pnpm vitest run --project main src/main/ai/provider/__tests__/endpoint.test.ts src/main/ai/provider/__tests__/listModels.test.ts src/main/ai/provider/__tests__/config.test.ts src/main/services/__tests__/OpenClawService.test.ts src/main/services/deepSeekHarness/__tests__/config.test.ts src/main/ai/utils/__tests__/websearch.test.ts src/main/ai/utils/__tests__/provider.test.ts`（最终合并运行 7 个文件 794 通过）。
+- 回归 — `pnpm vitest run --project main src/main/ai/runtime/piDurable/gatewayModelBinding.test.ts src/main/ai/runtime/aiSdk/params/__tests__/buildAgentParams.test.ts`（376 通过）。
+- 回归 — `pnpm vitest run --project shared src/shared/cliConfig/__tests__/resolvers.test.ts src/shared/utils/__tests__/provider.serverTools.test.ts src/shared/utils/__tests__/providerTopology.test.ts`（152 通过）。
+- 回归 — `pnpm vitest run --project renderer src/renderer/components/composer/tools/components/__tests__/WebSearchButton.test.tsx`（14 通过）。
 - `pnpm typecheck:web`、`pnpm typecheck:node`、改动文件的 `pnpm oxlint --deny-warnings`、`pnpm format:check` 与 `pnpm docs:check` 全部通过。
