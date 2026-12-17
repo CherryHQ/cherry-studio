@@ -33,6 +33,18 @@ result.
 The [ownership Spec](../../../../.agents/notes/proposed/architecture/2026-11-08-cherry-cloud-ownership-convergence.md)
 records the preservation boundary, deliberate fixes and offline verification limits.
 
+## Token refresh
+
+Concurrent requests in one Session share a single token refresh. Cloud rotates
+the refresh token when it commits the refresh, so a lost response would leave the
+desktop holding a consumed token. For 60 seconds after the commit, Cloud returns
+the same rotated token set to a refresh that carries the old token with a new
+`Cherry-Request-ID`. A refresh that fails with `409 REQUEST_REPLAYED`, a 5xx, a
+transport error or a timeout is therefore retried with bounded backoff and a fresh
+device signature inside that window. The old token stays stored until a new token
+set is persisted. Other refusals are not retried, and service stop ends the
+backoff. Each failed attempt logs its request ID, status and `Cherry-Error-Code`.
+
 ## Returning to the desktop
 
 The loopback callback alone completes sign-in. On `desktop_result=success`
