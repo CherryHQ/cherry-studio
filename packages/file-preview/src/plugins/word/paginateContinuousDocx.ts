@@ -12,8 +12,9 @@
  * `renderAsync` and before the page count is derived, so the existing toolbar,
  * navigation and selection code works unchanged.
  *
- * v1 splits at block boundaries only: a single block taller than one page is
- * left on its own overflowing page rather than being sliced mid-paragraph.
+ * v1 splits at block boundaries only: a single block taller than a column is
+ * left alone in its overflowing column (its own page for single-column
+ * documents) rather than being sliced mid-paragraph.
  */
 
 const PT_TO_PX = 96 / 72
@@ -198,6 +199,75 @@ function collectFlowNodes(section: HTMLElement): Node[] {
   })
 }
 
+type FlowMetric = { layout: number; top: number; bottom: number }
+
+/**
+ * Plan block placement by simulating fragmentation into columns, then pages.
+ *
+ * Blocks are monolithic in v1, so a block that does not fit in the remaining
+ * height of the current column moves to the next column — the leftover space
+ * at the column end is wasted. Comparing the aggregate height against
+ * `usableHeight * columnCount` misses that waste: 37 indivisible 32px lines
+ * total 1184px and fit two 600px columns on paper, yet only 18 lines fit per
+ * column (576px), so the 37th line overflows onto a second page. Planning
+ * column by column gives the true page count (used both for the
+ * fits-on-one-page check and for the actual split) and subsumes the
+ * single-column case, where each page holds one column.
+ *
+ * Adjoining margins collapse within a column; a block starting a column
+ * carries its own top and bottom margins, matching the earlier single-column
+ * packing. Unmeasurable blocks (layout 0) stay on the current page.
+ */
+function planFlowPages(metrics: FlowMetric[], usableHeight: number, columnCount: number): number[] {
+  const assignments: number[] = []
+  let pageIndex = 0
+  let columnIndex = 0
+  let columnHeight = 0
+  let previousBottom: number | null = null
+  let hasBlocksInColumn = false
+
+  const advanceColumn = (): void => {
+    columnHeight = 0
+    previousBottom = null
+    hasBlocksInColumn = false
+    columnIndex += 1
+    if (columnIndex >= columnCount) {
+      columnIndex = 0
+      pageIndex += 1
+    }
+  }
+
+  for (const metric of metrics) {
+    if (metric.layout <= 0) {
+      assignments.push(pageIndex)
+      continue
+    }
+    const ownHeight = Math.max(0, metric.layout + metric.top + metric.bottom)
+    if (!hasBlocksInColumn) {
+      // First block in a column is placed even when taller than the column:
+      // it overflows its column alone instead of looping.
+      columnHeight = ownHeight
+    } else {
+      const nextHeight =
+        columnHeight -
+        (previousBottom ?? 0) +
+        collapseMargins(previousBottom ?? 0, metric.top) +
+        metric.layout +
+        metric.bottom
+      if (nextHeight > usableHeight) {
+        advanceColumn()
+        columnHeight = ownHeight
+      } else {
+        columnHeight = nextHeight
+      }
+    }
+    previousBottom = metric.bottom
+    hasBlocksInColumn = true
+    assignments.push(pageIndex)
+  }
+  return assignments
+}
+
 function cloneEmptySection(section: HTMLElement): HTMLElement {
   const clone = section.cloneNode(false) as HTMLElement
   clone.removeAttribute('id')
@@ -239,8 +309,9 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     const firstArticle = directChildren.find(
       (child): child is HTMLElement => child instanceof HTMLElement && child.tagName.toUpperCase() === 'ARTICLE'
     )
-    // Multi-column articles balance content across columns.
-    const pageCapacity = usableHeight * getColumnCount(firstArticle)
+    // Multi-column articles fragment across columns; placement is planned
+    // per column below rather than by aggregate height.
+    const columnCount = getColumnCount(firstArticle)
     const hasArticles = firstArticle != null
     const articleTemplate = hasArticles ? (firstArticle.cloneNode(false) as HTMLElement) : null
 
@@ -271,24 +342,15 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     // on, so leave the DOM untouched (preserves existing jsdom behaviour).
     if (metrics.every((metric) => metric.layout <= 0)) return sections
 
-    // Collapse adjoining margins instead of summing both sides.
-    let totalHeight = 0
-    let firstTop: number | null = null
-    let previousBottom: number | null = null
-    let lastBottom = 0
-    for (const metric of metrics) {
-      if (metric.layout <= 0) continue
-      if (firstTop == null) {
-        firstTop = metric.top
-        totalHeight += metric.layout
-      } else {
-        totalHeight += collapseMargins(previousBottom ?? 0, metric.top) + metric.layout
-      }
-      previousBottom = metric.bottom
-      lastBottom = metric.bottom
-    }
-    totalHeight += (firstTop ?? 0) + lastBottom
-    if (totalHeight <= pageCapacity) return sections
+    // Plan placement column by column (collapsing adjoining margins within
+    // a column). The plan decides whether the content fits on one page and
+    // where the split falls, so the two can never disagree. It is computed
+    // before any node is moved, so the page-limit guard below can bail out
+    // with the DOM untouched instead of losing already-moved blocks.
+    const plan = planFlowPages(metrics, usableHeight, columnCount)
+    const plannedPages = plan.reduce((max, pageIndex) => Math.max(max, pageIndex), -1) + 1
+    if (plannedPages <= 1) return sections
+    if (plannedPages > MAX_FLOW_PAGES) return sections
 
     const sectionTemplate = cloneEmptySection(section)
 
@@ -306,45 +368,16 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
       }
       const page = { section: pageSection, container }
       pages.push(page)
-      if (pages.length > MAX_FLOW_PAGES) throw new Error('flow pagination overflow guard')
       return page
     }
 
-    let current = newPage()
-    let currentHeight = 0
-    let previousBottomOnPage: number | null = null
-    let hasBlocksOnPage = false
-
+    // Execute the plan: create pages on demand and append each node to its
+    // planned page. Oversized blocks already occupy a column on their own in
+    // the plan, so no empty page is forced before them.
     flowNodes.forEach((node, index) => {
-      const metric = metrics[index] ?? { layout: 0, top: 0, bottom: 0 }
-      if (!(node instanceof HTMLElement) || metric.layout <= 0) {
-        current.container.appendChild(node)
-        return
-      }
-      let nextHeight: number
-      if (!hasBlocksOnPage || previousBottomOnPage == null) {
-        nextHeight = Math.max(0, metric.layout + metric.top + metric.bottom)
-      } else {
-        nextHeight =
-          currentHeight -
-          previousBottomOnPage +
-          collapseMargins(previousBottomOnPage, metric.top) +
-          metric.layout +
-          metric.bottom
-      }
-      // Oversized single blocks get their own page instead of forcing an
-      // empty page before them.
-      if (hasBlocksOnPage && nextHeight > pageCapacity) {
-        current = newPage()
-        currentHeight = Math.max(0, metric.layout + metric.top + metric.bottom)
-        previousBottomOnPage = metric.bottom
-        hasBlocksOnPage = true
-      } else {
-        currentHeight = nextHeight
-        previousBottomOnPage = metric.bottom
-        hasBlocksOnPage = true
-      }
-      current.container.appendChild(node)
+      const pageIndex = plan[index] ?? 0
+      while (pages.length <= pageIndex) newPage()
+      pages[pageIndex].container.appendChild(node)
     })
 
     // Keep footnotes/endnotes with the last page, before its footer.

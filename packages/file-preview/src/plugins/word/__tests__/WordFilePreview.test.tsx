@@ -538,8 +538,15 @@ describe('WordFilePreview', () => {
       // 3 x 400px blocks over a ~933px usable page split 2 + 1.
       await waitFor(() => expect(screen.getByTestId('docx-preview-page-indicator')).toHaveTextContent('1 / 2'))
 
+      const scrolledToPageIds: string[] = []
+      vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+        scrolledToPageIds.push(this.id)
+      })
       fireEvent.click(screen.getByRole('button', { name: 'common.next' }))
       await waitFor(() => expect(screen.getByTestId('docx-preview-page-indicator')).toHaveTextContent('2 / 2'))
+      // Navigation must scroll the generated second page into view, not just
+      // update the indicator.
+      expect(scrolledToPageIds).toContain('docx-preview-page-2')
 
       fireEvent.click(screen.getByRole('button', { name: 'preview.zoom_in' }))
       expect(screen.getByTestId('docx-preview-zoom-value')).toHaveTextContent('110%')
