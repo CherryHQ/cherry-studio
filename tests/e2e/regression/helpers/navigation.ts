@@ -154,7 +154,7 @@ export async function openMarketplace(page: Page): Promise<Locator> {
   const apps = page
     .locator('[data-ui~="app.content"] section:visible')
     .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
-  await apps.getByRole('button', { name: 'Extensions', exact: true }).click()
+  await apps.getByRole('button', { name: 'Extensions', exact: true }).and(page.locator('button')).click()
   const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
   await expect(marketplace).toBeVisible()
   return marketplace
