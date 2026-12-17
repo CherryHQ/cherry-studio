@@ -138,6 +138,29 @@ function isConceptLookupError(output: object): output is KnowledgeLookupError {
   return 'error' in output
 }
 
+function searchFailureLogFields(error: unknown): {
+  errorName: string
+  statusCode?: number
+  errorCode?: string
+} {
+  const leaf =
+    error && typeof error === 'object' && 'lastError' in error && error.lastError instanceof Error
+      ? error.lastError
+      : error
+  const statusCode =
+    leaf && typeof leaf === 'object' && 'statusCode' in leaf && typeof leaf.statusCode === 'number'
+      ? leaf.statusCode
+      : isDataApiError(leaf)
+        ? leaf.status
+        : undefined
+  const errorCode = isDataApiError(leaf) ? leaf.code : undefined
+  return {
+    errorName: error instanceof Error ? error.name : typeof error,
+    ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(errorCode ? { errorCode } : {})
+  }
+}
+
 export async function searchKnowledge(
   query: string,
   baseIds: string[],
@@ -164,7 +187,7 @@ export async function searchKnowledge(
         return { ok: true as const, results: results.map((result) => ({ result, baseId })) }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        logger.warn('KnowledgeService.search failed', { baseId, query, error: message })
+        logger.warn('KnowledgeService.search failed', { baseId, ...searchFailureLogFields(error) })
         return { ok: false as const, error: message }
       }
     })

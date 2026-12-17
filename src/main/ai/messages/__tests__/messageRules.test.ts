@@ -14,6 +14,47 @@ const ui = (role: UIMessage['role'], parts: UIMessage['parts'], id = 'm'): UIMes
 // toModelMessages runs the exact Agent.stream order; these guard each step so deleting
 // one (coalesce, ignoreIncompleteToolCalls, the empty-content placeholder) fails a test.
 describe('toModelMessages', () => {
+  it('drops pre-retrieved knowledge parts while replaying genuine knowledge tool calls and results', async () => {
+    const genuine = {
+      type: 'tool-kb_search',
+      toolCallId: 'real-search',
+      state: 'output-available',
+      input: { query: 'compass', baseIds: ['kb-a'] },
+      output: [{ id: 'real-citation', content: 'A compass opens the archive.' }]
+    } as const
+    const synthetic = {
+      ...genuine,
+      toolCallId: 'pre-retrieval',
+      output: [{ id: 'synthetic-citation', content: 'Previously retrieved text.' }],
+      callProviderMetadata: { cherry: { transport: 'kb-pre-retrieval' } }
+    }
+    const messages = [
+      ui('user', [{ type: 'text', text: 'What opens the archive?' }], 'user'),
+      ui('assistant', [synthetic, genuine, { type: 'text', text: 'A compass.' }], 'assistant')
+    ]
+    const original = JSON.stringify(messages)
+
+    const model = await toModelMessages(messages)
+
+    expect(JSON.stringify(model)).not.toMatch(/pre-retrieval|synthetic-citation/)
+    expect(model).toContainEqual({
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId: 'real-search', toolName: 'kb_search', input: genuine.input }]
+    })
+    expect(model).toContainEqual({
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'real-search',
+          toolName: 'kb_search',
+          output: { type: 'json', value: genuine.output }
+        }
+      ]
+    })
+    expect(JSON.stringify(messages)).toBe(original)
+  })
+
   it('keeps system cache boundaries separate and tool result metadata distinct from the tool call', async () => {
     const callMetadata = { anthropic: { cacheControl: { type: 'ephemeral', ttl: '1h' } } }
     const resultMetadata = { anthropic: { cacheControl: { type: 'ephemeral', ttl: '5m' } } }
