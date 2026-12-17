@@ -187,7 +187,9 @@ const EnvironmentDependencies: FC<EnvironmentDependenciesProps> = ({
   // the captured message would step a dialog that already learned the app's new
   // language back into the language of the failure.
   const lastReRenderedMessageRef = useRef<string | null>(null)
-  const displayedErrorSourceRef = useRef<BinaryOperationError & { fromOperation?: boolean; operationSeq?: number } | null>(null)
+  const displayedErrorSourceRef = useRef<
+    (BinaryOperationError & { fromOperation?: boolean; operationSeq?: number }) | null
+  >(null)
   if (displayedErrorSourceRef.current !== installError) {
     displayedErrorSourceRef.current = installError
     lastReRenderedMessageRef.current = null
