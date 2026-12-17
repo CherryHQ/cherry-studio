@@ -69,7 +69,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
-import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { assistantAssignmentTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
@@ -1740,6 +1740,279 @@ console.log(JSON.stringify({ visible, denied }));`
           })
         )
         expect(mocks.coordinatorDispatch).toHaveBeenCalledTimes(revoked ? 0 : 1)
+      }
+    )
+
+    const coordinateProjectTool = 'mcp__cherry_tools__coordinate_project'
+    const parentReplyTool = 'mcp__cherry_tools__reply'
+
+    async function useActualProjectTools() {
+      mocks.useActualCoordinatorTools = true
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => {
+        const servers = buildAgentMcpServers(...args)
+        return { 'cherry-tools': servers['cherry-tools'] }
+      })
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      return kick
+    }
+
+    it('admits a fixed project from the global native coordinator using its discovered project reference', async () => {
+      const workspaceId = snapshot.session.workspaceId
+      await selectCoordinator()
+      personalAssistantService.enableProject({ workspaceId })
+      const kick = await useActualProjectTools()
+      const workText = 'Check the figures.'
+      const acceptance = 'Report the total.'
+      const user = message(workText + ' ' + acceptance)
+      script = respondingModel((request, index) => {
+        if (index === 1)
+          return assistantReply([toolCallPart('find-project-for-handoff', 'mcp__cherry_tools__list_work')], 'toolUse')
+        if (index === 2) {
+          const listed = request.messages.find(
+            (part) => part.role === 'toolResult' && part.toolCallId === 'find-project-for-handoff'
+          )
+          if (!listed || listed.role !== 'toolResult' || listed.isError) throw new Error('Project discovery failed')
+          const { workspaces } = JSON.parse(messageText(listed)) as {
+            workspaces: Array<{ name: string; ref: string }>
+          }
+          const project = workspaces.find(({ name }) => name === 'Work')?.ref
+          if (!project) throw new Error('Project discovery did not return the expected workspace')
+          return assistantReply(
+            [
+              toolCallPart('start-native-project-handoff', coordinateProjectTool, {
+                project,
+                item: 1,
+                title: 'Figures',
+                message: workText,
+                acceptance
+              })
+            ],
+            'toolUse'
+          )
+        }
+        return assistantReply('The project received the request.')
+      })
+      const { settled } = await mainTurn(user, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls[0].tools.map(({ name }) => name)).toContain(coordinateProjectTool)
+      expect(findToolOutput('start-native-project-handoff')).toMatchObject({ isError: false })
+      const [work] = dbh.db.select().from(assistantWorkTable).where(eq(assistantWorkTable.sourceId, user.id)).all()
+      expect(work).toMatchObject({ ownerSessionId: input.sessionId, workspaceId, item: 1 })
+      const assignment = dbh.db
+        .select()
+        .from(assistantAssignmentTable)
+        .where(eq(assistantAssignmentTable.deliveryId, work.deliveryId))
+        .get()
+      expect(assignment).toMatchObject({ acceptance, outcome: null, finalDeliveryId: null })
+      const project = personalAssistantService.ensureProjectCoordinator(workspaceId)
+      expect(work.sessionId).toBe(project.mainSessionId)
+      expect(messages.getSessionMessage(project.mainSessionId, work.deliveryId).delivery).toMatchObject({
+        coordinated: true,
+        status: 'accepted',
+        replyPolicy: 'none',
+        inReplyTo: null
+      })
+      expect(kick).toHaveBeenCalledExactlyOnceWith(project.mainSessionId)
+    })
+
+    it('runs default project work and returns one terminal reply from the authorized headless native project root', async () => {
+      const workerAgentId = input.agentId
+      const workspaceId = snapshot.session.workspaceId
+      dbh.db
+        .update(agentTable)
+        .set({ configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT } })
+        .where(eq(agentTable.id, workerAgentId))
+        .run()
+      await selectCoordinator()
+      personalAssistantService.enableProject({ workspaceId })
+      const project = personalAssistantService.ensureProjectCoordinator(workspaceId)
+      const workText = 'Check the figures.'
+      const acceptance = 'Report the total.'
+      const origin = seedCoordinatorTurn(dbh.db).next(uuid(), workText + ' ' + acceptance)
+      const { coordinateProject } = await import('@main/ai/agentSession/coordinatorAssignments')
+      const { deliveryId } = await coordinateProject(origin, {
+        project: workspaceId,
+        item: 1,
+        title: 'Figures',
+        message: workText,
+        acceptance
+      })
+      dbh.db
+        .update(agentSessionMessageTable)
+        .set({ status: 'success' })
+        .where(eq(agentSessionMessageTable.id, origin.turnRef))
+        .run()
+      const globalRoot = dbh.db.transaction((tx) => ensureAgentSessionRootTx(tx, origin.sessionId))
+      const laterBranch = messages.saveMessage({
+        sessionId: origin.sessionId,
+        parentId: globalRoot,
+        message: { role: 'user', data: { parts: [{ type: 'text', text: 'Unrelated revision' }] } }
+      })
+      messages.selectBranch(origin.sessionId, laterBranch.id)
+      input = { ...input, sessionId: project.mainSessionId, agentId: project.agentId }
+      snapshot = {
+        ...snapshot,
+        session: agentSessionService.getById(project.mainSessionId),
+        agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
+      }
+      const kick = await useActualProjectTools()
+      const start = messages.getSessionMessage(project.mainSessionId, deliveryId)
+      let interactionAtDispatch: ToolGuardInteractionState | undefined
+      script = respondingModel((_request, index) => {
+        if (index === 1) {
+          interactionAtDispatch = application
+            .get('AgentSessionRuntimeService')
+            .getInteractionState(project.mainSessionId)
+          return assistantReply(
+            [
+              toolCallPart('accepted-native-project-worker', dispatch, { message: workText, item: 1, title: 'Figures' })
+            ],
+            'toolUse'
+          )
+        }
+        if (index === 2) {
+          // The target queue is held. Commit a worker result through the existing completion protocol.
+          const [work] = dbh.db
+            .select()
+            .from(assistantWorkTable)
+            .where(eq(assistantWorkTable.parentDeliveryId, start.id))
+            .all()
+          if (!work) return assistantReply('No worker was admitted.')
+          const result = messages.saveMessage({
+            sessionId: work.sessionId,
+            parentId: work.deliveryId,
+            message: {
+              role: 'assistant',
+              status: 'success',
+              data: { parts: [{ type: 'text', text: 'The total is 41.' }] }
+            }
+          })
+          messages.linkReply(work.sessionId, [work.deliveryId], result.id)
+          dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, work.sessionId, work.deliveryId, result.id))
+          messages.finalizeSessionDelivery({
+            requestSessionId: work.sessionId,
+            requestMessageId: work.deliveryId,
+            assistantMessageId: result.id,
+            outcome: 'success'
+          })
+          return assistantReply(
+            [
+              toolCallPart('native-project-progress', parentReplyTool, {
+                message: 'The check is complete.',
+                final: false
+              })
+            ],
+            'toolUse'
+          )
+        }
+        if (index === 3)
+          return assistantReply(
+            [
+              toolCallPart('native-project-final', parentReplyTool, {
+                message: 'The total is 41.',
+                final: true,
+                outcome: 'success'
+              })
+            ],
+            'toolUse'
+          )
+        return assistantReply('The final result was sent to the delegator.')
+      })
+      const { settled } = await mainTurn(start, 'default', true)
+      expect((await settled).threw).toBeUndefined()
+      expect(interactionAtDispatch).toMatchObject({ currentTurn: 'headless', userResponse: 'unavailable' })
+      expect(script.calls[0].tools.map(({ name }) => name)).toEqual(expect.arrayContaining([dispatch, parentReplyTool]))
+      expect(script.calls[0].tools.map(({ name }) => name)).not.toContain(coordinateProjectTool)
+      for (const id of ['accepted-native-project-worker', 'native-project-progress', 'native-project-final'])
+        expect(findToolOutput(id)).toMatchObject({ isError: false })
+      const [work] = dbh.db
+        .select()
+        .from(assistantWorkTable)
+        .where(eq(assistantWorkTable.parentDeliveryId, start.id))
+        .all()
+      expect(work).toMatchObject({ ownerSessionId: project.mainSessionId, workspaceId, agentId: workerAgentId })
+      expect(personalAssistantService.getPurpose(work.sessionId)).toBe('worker')
+      expect(messages.getSessionMessage(work.sessionId, work.deliveryId).delivery).toMatchObject({
+        replyPolicy: 'completion',
+        outcome: 'success'
+      })
+      const accepted = messages.listAcceptedSessionDeliveries(origin.sessionId)
+      expect(accepted.map(({ delivery }) => delivery?.inReplyTo)).toEqual([null, start.id])
+      const final = accepted[1]
+      expect(final.delivery).toMatchObject({ sender: { sessionId: project.mainSessionId }, replyPolicy: 'none' })
+      expect(messages.sharesBranch(origin.sessionId, origin.turnRef, final.id)).toBe(true)
+      expect(messages.sharesBranch(origin.sessionId, laterBranch.id, final.id)).toBe(false)
+      expect(messages.captureHead(origin.sessionId)).toBe(laterBranch.id)
+      expect(
+        dbh.db.select().from(assistantAssignmentTable).where(eq(assistantAssignmentTable.deliveryId, start.id)).get()
+      ).toMatchObject({ outcome: 'success', finalDeliveryId: final.id })
+      expect(kick).toHaveBeenCalledWith(work.sessionId)
+      expect(kick).toHaveBeenCalledWith(origin.sessionId)
+      expect(toolApprovalRegistry.listForSession(project.mainSessionId)).toEqual([])
+    })
+
+    it.each(['ordinary', 'project without an assignment'] as const)(
+      'rejects discovery and direct project-tool calls on a headless %s native root',
+      async (scenario) => {
+        let user = message('Check the figures.')
+        if (scenario === 'project without an assignment') {
+          const workspaceId = snapshot.session.workspaceId
+          await selectCoordinator()
+          personalAssistantService.enableProject({ workspaceId })
+          const project = personalAssistantService.ensureProjectCoordinator(workspaceId)
+          const upstream = messages.saveMessage({
+            sessionId: input.sessionId,
+            message: { role: 'assistant', status: 'success', data: { parts: [] } }
+          })
+          // A genuine envelope with no recorded responsibility must not confer project authority.
+          user = dbh.db.transaction((tx) =>
+            messages.acceptCoordinatorNoticeTx(tx, {
+              senderAgentId: input.agentId,
+              senderSessionId: input.sessionId,
+              senderMessageId: upstream.id,
+              receiverSessionId: project.mainSessionId,
+              content: 'Check the figures.'
+            })
+          )
+          input = { ...input, sessionId: project.mainSessionId, agentId: project.agentId }
+          snapshot = {
+            ...snapshot,
+            session: agentSessionService.getById(project.mainSessionId),
+            agent: { ...agentService.getAgent(project.agentId)!, model: modelId }
+          }
+        }
+        const kick = await useActualProjectTools()
+        setScript([
+          assistantReply(
+            [
+              toolCallPart('unauthorized-native-coordinate', coordinateProjectTool, {
+                project: 'forged-project',
+                item: 1,
+                title: 'Figures',
+                message: 'Check the figures.',
+                acceptance: 'Report the total.'
+              }),
+              toolCallPart('unauthorized-native-parent-reply', parentReplyTool, {
+                message: 'The total is 41.',
+                final: true,
+                outcome: 'success'
+              })
+            ],
+            'toolUse'
+          ),
+          assistantReply('The operations are unavailable.')
+        ])
+        const { settled } = await mainTurn(user, 'default', true)
+        expect((await settled).threw).toBeUndefined()
+        expect(script.calls[0].tools.map(({ name }) => name)).not.toContain(coordinateProjectTool)
+        expect(script.calls[0].tools.map(({ name }) => name)).not.toContain(parentReplyTool)
+        expect(findToolOutput('unauthorized-native-coordinate')).toMatchObject({ isError: true })
+        expect(findToolOutput('unauthorized-native-parent-reply')).toMatchObject({ isError: true })
+        expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
+        expect(dbh.db.select().from(assistantAssignmentTable).all()).toEqual([])
+        expect(kick).not.toHaveBeenCalled()
       }
     )
 

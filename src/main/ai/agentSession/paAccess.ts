@@ -98,10 +98,15 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
       })
     return facts
   }
-  const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled' } as const
+  const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled', partial: 'partial' } as const
   const ref = receipt.workRef
     ? coordinatorRef('w', sessionId, inputId, receipt.workRef, receipt.revision)
     : receipt.requestId
+  if (!receipt.outcome)
+    return [
+      { kind: 'request', ref: coordinatorInputRef(sessionId, inputId) },
+      { kind: 'pending', ref }
+    ]
   return [{ kind: 'result', ref, status: statuses[receipt.outcome] }]
 }
 
@@ -140,14 +145,13 @@ export function createTrustedTurn<Permission extends object>(
   if (!source || source.data.locallyHandled || source.data.stagedFollowup || source.data.wakeupKind) return undefined
 
   try {
-    const binding = personalAssistantService.getGlobalBinding()
-    if (!binding) return undefined
     if (source.purpose === 'coordinator') {
-      if (binding.mainSessionId !== sessionId || binding.agentId !== agentId) return undefined
+      const binding = personalAssistantService.getCoordinatorBinding(sessionId)
+      if (!binding || binding.agentId !== agentId) return undefined
       if (headless) {
         const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef)
         if (receipt?.status !== 'delivering' || receipt.turnRef !== turnRef) return undefined
-      } else if (source.envelope || source.status !== null || source.inReplyTo !== null) {
+      } else if (binding.workspaceId || source.envelope || source.status !== null || source.inReplyTo !== null) {
         return undefined
       }
     } else if (source.purpose === 'worker' || (source.purpose === 'ordinary' && source.envelope?.coordinated)) {
@@ -161,7 +165,9 @@ export function createTrustedTurn<Permission extends object>(
       if (source.envelope?.coordinated) {
         const tx = application.get('DbService').getDb()
         const work = assistantWorkService.byDeliveryTx(tx, sourceRef)
-        if (!work || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId) return undefined
+        const binding = work && personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
+        if (!work || !binding || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId)
+          return undefined
         assistantWorkService.verifyTx(tx, work, binding.mainSessionId, sessionId)
       } else assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
     } else {
@@ -198,7 +204,7 @@ export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactive
     !turn.permission ||
     typeof turn.permission !== 'object' ||
     !createTrustedTurn({ ...turn, headless, permission: turn.permission }) ||
-    personalAssistantService.getGlobalBinding()?.mainSessionId !== turn.sessionId
+    !personalAssistantService.getCoordinatorBinding(turn.sessionId)
   )
     throw DataApiErrorFactory.notFound('Coordinator turn')
 }

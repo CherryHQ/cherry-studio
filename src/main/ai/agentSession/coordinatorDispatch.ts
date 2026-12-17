@@ -16,6 +16,7 @@ import { projectWorkTitleTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { isCoordinatorAgentTx } from '@data/services/utils/coordinatorAgent'
 import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
 import {
@@ -34,6 +35,7 @@ import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
+import { closeCancelledAssignment, listParentAssignments } from './coordinatorReply'
 import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
 
 export type WorkInput = {
@@ -67,7 +69,8 @@ function conflict(): never {
 }
 
 function assertAvailable(origin: TrustedTurn) {
-  assertCoordinatorTurn(origin, { interactiveOnly: true })
+  const project = pa.getCoordinatorBinding(origin.sessionId)?.workspaceId
+  assertCoordinatorTurn(origin, { interactiveOnly: !project })
   if (
     application.get('AgentSessionDeliveryService').isWriteQuiesced ||
     application.get('AiStreamManager').isWriteQuiesced
@@ -94,8 +97,26 @@ export function directoryIdentity(path: string) {
   return [canonical, String(info.dev), String(info.ino)]
 }
 
+function projectHandoffTx(tx: DbOrTx, origin: TrustedTurn) {
+  const binding = pa.getCoordinatorBindingTx(tx, origin.sessionId)
+  if (!binding?.workspaceId) return
+  const parent = pa.readProjectHandoffTx(tx, origin.sessionId, origin.sourceRef)
+  if (!parent) conflict()
+  return parent
+}
+
 function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInput {
   const scope = selectedProjectTx(tx, origin)
+  const parent = projectHandoffTx(tx, origin)
+  if (
+    parent &&
+    (input.target_agent_id ||
+      input.target_session_id ||
+      input.transfer ||
+      input.environment ||
+      (input.workRef && works.currentTx(tx, input.workRef)?.parentDeliveryId !== parent.deliveryId))
+  )
+    conflict()
   if (!scope) return input
   if (input.workspace_id && input.workspace_id !== scope) conflict()
   return { ...input, workspace_id: scope }
@@ -303,6 +324,7 @@ export async function dispatchWork(
     assertAvailable(origin)
     const replay = existing(tx)
     if (replay) return { row: replay }
+    const parent = projectHandoffTx(tx, origin)
     if (approvedIdentity && describeDispatchWork(origin, input).identity !== approvedIdentity) conflict()
     assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
     const previous = input.workRef
@@ -384,6 +406,7 @@ export async function dispatchWork(
       workspaceId: target.workspaceId,
       environmentId: target.environmentId,
       grantId: target.grantId,
+      parentDeliveryId: parent?.deliveryId,
       jointItems: input.group?.items
     })
     if (materials.length) bindMaterialsTx(tx, request.id, materials)
@@ -411,6 +434,15 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
     works.verifyTx(db, work, origin.sessionId, sessionId)
     const request = messages.getSessionMessage(sessionId, deliveryId)
     const delivery = request.delivery
+    if (readAssignmentTx(db, deliveryId)) {
+      closeCancelledAssignment(origin, work)
+      if (delivery?.status === 'accepted')
+        messages.failSessionDelivery(request, {
+          code: 'CANCELLED',
+          message: 'Project assignment cancelled before start'
+        })
+      return
+    }
     if (delivery?.status === 'accepted') {
       const reply = messages.failSessionDelivery(request, { code: 'CANCELLED', message: 'Work cancelled before start' })
       if (reply) application.get('AgentSessionDeliveryService').kick(reply.sessionId)
@@ -441,6 +473,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   const db = application.get('DbService').getDb()
   const scope = selectedProjectTx(db, origin)
   const project = scope ? readProjectTx(db, scope).scope : undefined
+  const asProject = !!pa.getCoordinatorBindingTx(db, origin.sessionId)?.workspaceId
   const work = works.listCurrent(origin.sessionId, db, scope).flatMap(({ work, status, delivery }) => {
     try {
       works.verifyTx(db, work, origin.sessionId, work.sessionId)
@@ -452,14 +485,15 @@ export function listWorkTargets(origin: TrustedTurn) {
     const assignment = readAssignmentTx(db, work.deliveryId)
     const joint = readJointWorkTx(db, work.deliveryId)
     current.set(ref, work)
-    const results =
-      status === 'consumed' && delivery?.outcome === 'success'
-        ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
-            const ref = key('r', work.workRef, work.revision, fileEntryId)
-            files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
-            return { ref, name }
-          })
-        : []
+    const results = (
+      assignment ? assignment.outcome === 'success' : status === 'consumed' && delivery?.outcome === 'success'
+    )
+      ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
+          const ref = key('r', work.workRef, work.revision, fileEntryId)
+          files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
+          return { ref, name }
+        })
+      : []
     return [
       {
         ref,
@@ -488,6 +522,21 @@ export function listWorkTargets(origin: TrustedTurn) {
     return { ref, name: row.name }
   }
   const locations = works.locations()
+  const projects = new Map(pa.listProjects().map((item) => [item.workspaceId, item]))
+  const global = asProject && scope ? pa.getGlobalBindingTx(db) : undefined
+  const previousWork =
+    global && scope
+      ? works.listCurrent(global.mainSessionId, db, scope).flatMap(({ work }) => {
+          if (readAssignmentTx(db, work.deliveryId)) return []
+          try {
+            const card = publications.work(work.workRef, scope)
+            return [{ title: card.title, status: card.status }]
+          } catch (error) {
+            if (isDataApiError(error)) return []
+            throw error
+          }
+        })
+      : undefined
   const visible = {
     ...(project && {
       project: {
@@ -498,24 +547,38 @@ export function listWorkTargets(origin: TrustedTurn) {
         instructions: project.instructions
       }
     }),
-    materials: coordinatorAttachmentLabels(messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts),
+    ...(asProject && { assignments: listParentAssignments(origin), previousWork }),
+    materials: coordinatorAttachmentLabels(
+      messages.getSessionMessage(
+        origin.sessionId,
+        pa.readProjectHandoffTx(db, origin.sessionId, origin.sourceRef)?.deliveryId ?? origin.sourceRef
+      ).data.parts
+    ),
     requests: (origin.sourceRefs ?? [origin.sourceRef]).map((id) => coordinatorInputRef(origin.sessionId, id)),
     work,
-    agents: agentService
-      .listAgents()
-      .agents.filter(
-        (a) => runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
-      )
-      .map((a) => choice(agents, 'a', a)),
-    sessions: works
-      .listLinked(origin.sessionId)
-      .filter((s) => !scope || s.workspaceId === scope)
-      .map((s) => choice(linked, 's', s, s.grantId)),
+    agents: asProject
+      ? []
+      : agentService
+          .listAgents()
+          .agents.filter(
+            (a) =>
+              runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
+          )
+          .map((a) => choice(agents, 'a', a)),
+    sessions: asProject
+      ? []
+      : works
+          .listLinked(origin.sessionId)
+          .filter((s) => !scope || s.workspaceId === scope)
+          .map((s) => choice(linked, 's', s, s.grantId)),
     workspaces: locations.workspaces
       .filter((w) => !scope || w.id === scope)
       .map((w) => ({
         ...choice(workspace, 'p', w),
-        environments: locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
+        ...(projects.has(w.id) && { project: projects.get(w.id)!.state }),
+        environments: asProject
+          ? []
+          : locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
       }))
   }
   return {

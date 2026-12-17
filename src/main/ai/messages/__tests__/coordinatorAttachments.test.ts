@@ -30,8 +30,11 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { coordinatorResultFilePartsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import { describeDispatchWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
 import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
+import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
 import { registerDocumentTools } from '@main/ai/mcp/servers/cherryDocumentTools'
@@ -478,6 +481,96 @@ describe('coordinator attachment delivery', () => {
       await client.close()
     }
   })
+
+  it.each(['managed', 'workspace'] as const)(
+    'rechecks the original %s source through the project and returns only the child result',
+    async (kind) => {
+      pa.enableProject({ workspaceId: 'target' })
+      const wording = 'Check the figures.'
+      const global = host.next('project-files', wording)
+      const sourcePath = path.join(source, 'figures.csv')
+      const resultPath = path.join(target, 'verified.csv')
+      await writeFile(sourcePath, 'current numbers')
+      const selected = kind === 'managed' ? await managed('figures', 'uploaded numbers') : direct(sourcePath, 'numbers')
+      const second = await managed('figures', 'wrong input')
+      const originalId = readCherryMeta(selected)?.fileEntryId
+      setSource(
+        global,
+        [textWithFile(wording, 'numbers'), second, selected],
+        [readCherryMeta(second)!.fileEntryId!, ...(originalId ? [originalId] : [])]
+      )
+      publications.recordInputTx(db.db, global.sessionId, global.sourceRef)
+      const assignment = await coordinateProject(global, {
+        project: 'target',
+        message: wording,
+        acceptance: wording,
+        attachments: ['f2']
+      })
+      const owner = seedCoordinatorTurn(db.db, 'target')
+      const start = owner.receive(assignment.deliveryId)
+      expect(listWorkTargets(start).visible.materials).toEqual(['f1 "figures.csv"'])
+      await expect(dispatchWork(start, { message: wording, attachments: ['f2'] })).rejects.toThrow()
+      const child = await dispatchWork(start, { message: wording, attachments: ['f1'] })
+      targetId = child.sessionId
+      const turnRef = claim(child.deliveryId, [{ type: 'text', text: 'Verified.' }])
+      owner.setWorkerTurn(turnRef)
+      const { id } = messages.getSessionMessage(targetId, child.deliveryId)
+      const scope = { sessionId: targetId, deliveryId: id, isCurrent: () => true }
+      const current = () =>
+        runWithCoordinatorToolScope(scope, () =>
+          readLiveCoordinatorMaterial(targetId, originalId ? files.getPhysicalPath(originalId) : sourcePath)
+        )
+      await writeFile(sourcePath, 'changed numbers')
+      expect(await current()).toMatchObject({
+        data: Buffer.from(originalId ? 'uploaded numbers' : 'changed numbers').toString('base64')
+      })
+      setSource(global, [{ type: 'text', text: 'Attachment removed' }])
+      expect(await current()).toBeUndefined()
+      await writeFile(resultPath, 'only the verified bytes')
+      const artifacts = await registerCoordinatorArtifacts(
+        { sessionId: targetId, agentId: 'worker-agent' },
+        { artifacts: [{ path: resultPath }] },
+        new AbortController().signal,
+        scope
+      )
+      const childReceipt = messages.finalizeSessionDelivery({
+        requestSessionId: targetId,
+        requestMessageId: id,
+        assistantMessageId: turnRef,
+        outcome: 'success'
+      })!
+      db.db
+        .update(agentSessionMessageTable)
+        .set({ status: 'success' })
+        .where(eq(agentSessionMessageTable.id, start.turnRef))
+        .run()
+      messages.finalizeSessionDelivery({
+        requestSessionId: start.sessionId,
+        requestMessageId: assignment.deliveryId,
+        assistantMessageId: start.turnRef,
+        outcome: 'success'
+      })
+      const resumed = owner.receive(childReceipt.id)
+      const [file] = listWorkTargets(resumed).visible.work[0].results!
+      const result = { message: 'Verified.', final: true, outcome: 'success' as const }
+      await expect(replyToParent(resumed, { ...result, attachments: ['f1'] })).rejects.toThrow()
+      const final = await replyToParent(resumed, { ...result, attachments: [file.ref] })
+      const upper = host.receive(final.deliveryId)
+      const [item] = listWorkTargets(upper).visible.work
+      expect(item.results).toMatchObject([{ name: 'verified.csv' }])
+      await publishToUser(upper, {
+        message: 'Here are the figures.',
+        work: item.ref,
+        attachments: [item.results![0].ref]
+      })
+      const last = publications.conversation().entries.at(-1)!
+      expect(last.attachments.map((item) => item.fileEntryId)).toEqual(artifacts)
+      await writeFile(resultPath, 'a later version')
+      expect(await readFile(files.getPhysicalPath(last.attachments[0].fileEntryId), 'utf8')).toBe(
+        'only the verified bytes'
+      )
+    }
+  )
 
   it('publishes only registered managed outputs and reopens the fixed bytes from persisted state', async () => {
     const unrelated = await managed('forged', 'private outside source')

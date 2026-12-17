@@ -235,12 +235,14 @@ class AssistantPublicationService {
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work || work.ownerSessionId !== sessionId) return
     const owner = inputTx(tx, sessionId, work.sourceId)
-    return owner ? { input: owner, work } : undefined
+    const progress = receipt.kind === 'progress'
+    if (progress && readAssignmentTx(tx, work.deliveryId)?.outcome) return
+    return owner ? { input: owner, work, progress } : undefined
   }
 
   claimMissingTx(tx: DbOrTx, sessionId: string, sourceId: string) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || answeredTx(tx, sessionId, sourceId)) return false
+    if (!target || target.progress || answeredTx(tx, sessionId, sourceId)) return false
     const group = jointResponseTx(tx, sessionId, sourceId, target.work)
     if (group && (!group.ready || group.sent)) return false
     if (
@@ -262,7 +264,7 @@ class AssistantPublicationService {
 
   publishTx(tx: DbOrTx, sessionId: string, sourceId: string, response: Response) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || !response.text.trim()) unavailable()
+    if (!target || !response.text.trim() || (target.progress && response.kind !== 'progress')) unavailable()
     const work = target.work ?? response.work
     if (work) {
       if (response.work && response.work.deliveryId !== work.deliveryId) unavailable()

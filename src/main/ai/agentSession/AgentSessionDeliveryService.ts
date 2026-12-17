@@ -274,7 +274,10 @@ export class AgentSessionDeliveryService extends BaseService {
       )
         return
       const accepted = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)
-      const next = sessionId === this.coordinatorId ? coordinatorService.nextReceipt(sessionId, accepted) : accepted[0]
+      const coordinated =
+        sessionId === this.coordinatorId ||
+        (accepted.some((m) => m.delivery?.coordinated) && !!personalAssistantService.getCoordinatorBinding(sessionId))
+      const next = coordinated ? coordinatorService.nextReceipt(sessionId, accepted) : accepted[0]
       if (!next) return
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {

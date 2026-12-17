@@ -1,0 +1,259 @@
+import { createHash } from 'node:crypto'
+
+import { and, eq, isNull, or, sql } from 'drizzle-orm'
+
+import { application } from '@application'
+import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
+import {
+  assistantAssignmentTable as assignments,
+  assistantWorkTable as works,
+  type AssistantAssignmentRow,
+  type AssistantWorkRow
+} from '@data/db/schemas/personalAssistant'
+import type { DbOrTx } from '@data/db/types'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { readAssignmentTx, readJointWorkTx } from '@data/services/assistantAssignments'
+import {
+  coordinatorResultFilePartsTx,
+  hasMaterialFileRefTx,
+  projectWorkTitleTx,
+  recordCoordinatorArtifactsTx
+} from '@data/services/assistantMaterials'
+import { assistantWorkService as workService } from '@data/services/AssistantWorkService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
+import { readCherryMeta } from '@shared/data/types/uiParts'
+
+import type { AssignmentReceipt } from './coordinatorAssignments'
+import { assertCoordinatorTurn, coordinatorRef, type TrustedTurn } from './paAccess'
+
+export type ParentReply = {
+  assignment?: string
+  message: string
+  final: boolean
+  outcome?: NonNullable<AssistantAssignmentRow['outcome']>
+  attachments?: readonly string[]
+}
+
+function unavailable(): never {
+  throw DataApiErrorFactory.notFound('Current project assignment')
+}
+
+function ref(origin: TrustedTurn, work: AssistantWorkRow) {
+  return coordinatorRef('d', origin.sessionId, origin.sourceRef, work.workRef, work.revision)
+}
+
+function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
+  const binding = pa.getCoordinatorBindingTx(tx, origin.sessionId)
+  if (!binding?.workspaceId) return []
+  const global = pa.getGlobalBindingTx(tx)
+  if (!global) return []
+  return tx
+    .select({ work: works, obligation: assignments })
+    .from(assignments)
+    .innerJoin(works, eq(works.deliveryId, assignments.deliveryId))
+    .leftJoin(inputs, eq(inputs.id, assignments.finalDeliveryId))
+    .where(
+      and(
+        eq(works.ownerSessionId, global.mainSessionId),
+        eq(works.sessionId, origin.sessionId),
+        eq(works.workspaceId, binding.workspaceId),
+        or(
+          isNull(assignments.outcome),
+          closed ? sql`json_extract(${inputs.delivery}, '$.projectEvent.sourceId') = ${origin.sourceRef}` : undefined
+        )
+      )
+    )
+    .orderBy(works.createdAt, works.deliveryId)
+    .all()
+    .flatMap(({ work, obligation }) => {
+      try {
+        const start = workService.verifyTx(tx, work, global.mainSessionId, origin.sessionId)
+        if (start.envelope.sender.agentId !== global.agentId) return []
+        const choice = {
+          ref: ref(origin, work),
+          title: projectWorkTitleTx(tx, work),
+          acceptance: obligation.acceptance,
+          revision: work.revision
+        }
+        return [{ work, obligation, choice, status: start.status }]
+      } catch (error) {
+        if (isDataApiError(error)) return []
+        throw error
+      }
+    })
+}
+
+export function listParentAssignments(origin: TrustedTurn) {
+  assertCoordinatorTurn(origin)
+  return candidatesTx(application.get('DbService').getDb(), origin).map((entry) => entry.choice)
+}
+
+export class AssignmentChoiceRequired extends Error {
+  readonly code = 'AMBIGUOUS_TARGET'
+  constructor(readonly choices: ReturnType<typeof listParentAssignments>) {
+    super('Select one current assignment reference.')
+  }
+}
+
+function returnFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow, labels: readonly string[]) {
+  if (!labels.length) return []
+  if (new Set(labels).size !== labels.length) unavailable()
+  const candidates = new Map<string, { fileEntryId: string; mediaType: string; url: string; path: string }>()
+  for (const row of tx.select().from(works).where(eq(works.parentDeliveryId, parent.deliveryId)).all()) {
+    if (
+      row.ownerSessionId !== origin.sessionId ||
+      workService.currentTx(tx, row.workRef)?.deliveryId !== row.deliveryId
+    )
+      continue
+    const receipt = tx
+      .select({ id: inputs.id })
+      .from(inputs)
+      .where(and(eq(inputs.sessionId, origin.sessionId), eq(inputs.deliveryInReplyTo, row.deliveryId)))
+      .get()
+    if (!receipt || pa.readCoordinatorReceipt(origin.sessionId, receipt.id, tx)?.outcome !== 'success') continue
+    for (const file of coordinatorResultFilePartsTx(tx, row.deliveryId)) {
+      const fileEntryId = readCherryMeta(file)?.fileEntryId
+      if (!fileEntryId || !hasMaterialFileRefTx(tx, receipt.id, fileEntryId)) continue
+      const key = coordinatorRef('r', origin.sessionId, origin.sourceRef, row.workRef, row.revision, fileEntryId)
+      candidates.set(key, {
+        fileEntryId,
+        mediaType: file.mediaType,
+        url: file.url,
+        path: row.workRef + '/' + fileEntryId
+      })
+    }
+  }
+  const selected = labels.map((label) => candidates.get(label) ?? unavailable())
+  const start = tx
+    .select({ id: inputs.id, data: inputs.data })
+    .from(inputs)
+    .where(and(eq(inputs.sessionId, origin.sessionId), eq(inputs.id, parent.deliveryId)))
+    .get()
+  if (!start) unavailable()
+  recordCoordinatorArtifactsTx(tx, start, selected)
+  const files = coordinatorResultFilePartsTx(tx, parent.deliveryId)
+  return selected.map(
+    (entry) => files.find((file) => readCherryMeta(file)?.fileEntryId === entry.fileEntryId) ?? unavailable()
+  )
+}
+
+function reportTx(
+  tx: DbOrTx,
+  work: AssistantWorkRow,
+  obligation: AssistantAssignmentRow,
+  sourceId: string,
+  senderMessageId: string,
+  input: ParentReply,
+  origin?: TrustedTurn
+) {
+  const kind = input.final ? 'final' : 'progress'
+  const message = input.message.trim()
+  if (
+    !message ||
+    input.final !== (input.outcome !== undefined) ||
+    (input.attachments?.length && (!input.final || input.outcome !== 'success' || !origin))
+  )
+    unavailable()
+  const startId = work.deliveryId
+  const fingerprint = createHash('sha256')
+    .update(JSON.stringify([kind, sourceId, startId, message, input.outcome, input.attachments ?? []]))
+    .digest('base64url')
+  const receipt = (deliveryId: string): AssignmentReceipt => ({
+    assignmentRef: work.workRef,
+    revision: work.revision,
+    deliveryId
+  })
+  if (obligation.finalDeliveryId) {
+    const final = tx
+      .select({ delivery: inputs.delivery })
+      .from(inputs)
+      .where(eq(inputs.id, obligation.finalDeliveryId))
+      .get()
+    if (final?.delivery?.projectEvent?.fingerprint !== fingerprint) unavailable()
+    return { result: receipt(obligation.finalDeliveryId) }
+  }
+  if (!input.final) {
+    const seen = tx
+      .select({ id: inputs.id })
+      .from(inputs)
+      .where(
+        and(
+          eq(inputs.sessionId, work.ownerSessionId),
+          eq(inputs.deliverySenderSessionId, work.sessionId),
+          sql`json_extract(${inputs.delivery},'$.projectEvent.fingerprint')=${fingerprint}`
+        )
+      )
+      .get()
+    if (seen) return { result: receipt(seen.id) }
+  }
+  if (input.outcome === 'success') {
+    for (const child of tx.select().from(works).where(eq(works.parentDeliveryId, startId)).all()) {
+      if (readJointWorkTx(tx, child.deliveryId)?.ready === false) unavailable()
+    }
+  }
+  const files = origin && input.attachments ? returnFilesTx(tx, origin, work, input.attachments) : []
+  const parentId = messages.branchTip(work.ownerSessionId, obligation.replyAnchor, tx)
+  const notice = messages.acceptCoordinatorNoticeTx(tx, {
+    senderAgentId: work.agentId,
+    senderSessionId: work.sessionId,
+    senderMessageId,
+    receiverSessionId: work.ownerSessionId,
+    parentId,
+    projectEvent: { kind, startId, sourceId, fingerprint },
+    ...(input.final && { inReplyTo: startId }),
+    parts: [{ type: 'text', text: message }, ...files]
+  })
+  if (input.final) {
+    const written = tx
+      .update(assignments)
+      .set({ outcome: input.outcome, finalDeliveryId: notice.id, needsReview: false })
+      .where(and(eq(assignments.deliveryId, startId), isNull(assignments.outcome)))
+      .run()
+    if (written.changes !== 1) unavailable()
+  }
+  return { result: receipt(notice.id), notice }
+}
+
+function publish(report: ReturnType<typeof reportTx>) {
+  if (report.notice) {
+    messages.publishDeliveryChanges([report.notice])
+    application.get('AgentSessionDeliveryService').kick(report.notice.sessionId)
+  }
+  return report.result
+}
+
+export async function replyToParent(origin: TrustedTurn, input: ParentReply): Promise<AssignmentReceipt> {
+  assertCoordinatorTurn(origin)
+  if (
+    application.get('AiStreamManager').isWriteQuiesced ||
+    application.get('AgentSessionDeliveryService').isWriteQuiesced
+  )
+    unavailable()
+  const report = application.get('DbService').withWriteTx((tx) => {
+    assertCoordinatorTurn(origin)
+    const available = candidatesTx(tx, origin, true)
+    const choices = available.filter((c) => !c.obligation.outcome)
+    const replay = available.find((c) => !!c.obligation.finalDeliveryId)
+    if (!input.assignment && choices.length > 1) throw new AssignmentChoiceRequired(choices.map((c) => c.choice))
+    const match = input.assignment ? available.find((c) => c.choice.ref === input.assignment) : (replay ?? choices[0])
+    if (!match || match.status === 'accepted') unavailable()
+    return reportTx(tx, match.work, match.obligation, origin.sourceRef, origin.turnRef, input, origin)
+  })
+  return publish(report)
+}
+
+export function closeCancelledAssignment(origin: TrustedTurn, work: AssistantWorkRow) {
+  const report = application.get('DbService').withWriteTx((tx) => {
+    assertCoordinatorTurn(origin, { interactiveOnly: true })
+    workService.verifyTx(tx, work, origin.sessionId, work.sessionId)
+    const assignment = readAssignmentTx(tx, work.deliveryId)
+    if (!assignment || assignment.outcome) return
+    return reportTx(tx, work, assignment, work.deliveryId, work.deliveryId, {
+      final: true,
+      outcome: 'cancelled',
+      message: 'The requester cancelled the project assignment.'
+    })
+  })
+  if (report) publish(report)
+}

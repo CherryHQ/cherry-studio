@@ -153,6 +153,20 @@ class AssistantWorkService {
       (requireCurrent && this.currentTx(tx, work.workRef)?.deliveryId !== work.deliveryId)
     )
       throw DataApiErrorFactory.notFound('Work revision')
+    if (work.parentDeliveryId) {
+      const parent = this.byDeliveryTx(tx, work.parentDeliveryId)
+      if (
+        !parent ||
+        parent.parentDeliveryId ||
+        parent.sessionId !== owner ||
+        parent.workspaceId !== work.workspaceId ||
+        !readAssignmentTx(tx, parent.deliveryId) ||
+        work.grantId ||
+        work.environmentId
+      )
+        throw DataApiErrorFactory.notFound('Parent assignment')
+      this.verifyTx(tx, parent, parent.ownerSessionId, owner, requireCurrent)
+    }
     const assignment = readAssignmentTx(tx, work.deliveryId)
     const target = assignment ? verifyAssignmentHolderTx(tx, work) : this.resolveTargetTx(tx, owner, sessionId, work)
     const request = tx
