@@ -50,6 +50,16 @@ const buildV1Routes = (mcpSessions: McpSessionStore, surface: GatewaySurface) =>
           authorizeApiRequest(headers['x-api-key'], bearer, undefined, request.headers, surface) ??
           authorizeCredentialScope(request, body, surface)
         if (!failure) return undefined
+        if (surface === 'internal' && failure.status === 403) {
+          logger.warn('Internal API gateway request rejected', {
+            method: request.method,
+            path: new URL(request.url).pathname,
+            reason: failure.reason,
+            ...(failure.reason === 'scope_model_mismatch'
+              ? { expectedModel: failure.expectedModel, presentedModel: failure.presentedModel }
+              : {})
+          })
+        }
         set.status = failure.status
         return { error: failure.error }
       }
