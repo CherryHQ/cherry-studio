@@ -153,7 +153,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
           id: 'mp136-model',
           method: 'POST',
           path: '/models',
-          body: [{ providerId, modelId, endpointTypes: ['openai-chat-completions'] }]
+          body: [{ providerId, modelId, endpointTypes: ['openai-chat-completions'], capabilities: ['function-call'] }]
         })
         const assistant = await window.api.dataApi.request({
           id: 'mp136-assistant',
@@ -215,7 +215,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
     )
 
     await openSettingsSection(page, 'MCP')
-    await page.getByText(name, { exact: true }).click()
+    await page.getByText(name, { exact: true }).first().click()
     await page.getByLabel('Headers', { exact: true }).fill('X-MP136=edited-value')
     await page.getByLabel('Timeout', { exact: true }).fill('75')
     await page.getByLabel('Timeout', { exact: true }).press('Tab')

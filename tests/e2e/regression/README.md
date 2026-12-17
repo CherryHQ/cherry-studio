@@ -55,8 +55,10 @@ module task also includes the implemented knowledge case-library scenarios.
 
 - `MP-10` and `MP-40` reopen the conversation sidebar after reload when needed and reveal their assistant in the virtualized list. `MP-40` then positions the code preview inside the message list and measures wheel scrolling in the list and preview separately.
 - `MP-107` opens Settings through the sidebar account trigger, which can display a profile name. The case verifies the keyboard bindings, long-paste attachment, delete confirmation, and persisted preferences.
+- `MP-111` enables Start Automatically on Boot and Minimize to Tray on Launch, fully restarts the application, and checks the OS login item, the hidden main window with its live tray icon, and the persisted switches through the main-process inspector. Activation raises the window; the native close request then verifies close-to-tray with the switch on and quit on Windows or a hidden window with the Dock icon kept on macOS with it off. Both options are turned off again before the closing restart. The case is selected by `daily-1217` or `daily-20261217`.
 - `MP-68` reconnects to the controller-owned profile for file cleanup if a restart closes the original page. See the [controller shutdown contract](../../../scripts/e2e/regression/README.md#responsibilities) for the Windows CDP release check. `MP-70` uses case-specific file names so its open and reveal actions resolve to the files it imported.
 - `CODE-03` starts OpenClaw from Agent Services using a prepared provider selection, then opens its dashboard explicitly. Older releases use the legacy Code Mate controls. A failure reports launch alerts and, in branch runs, redacted OpenClaw entries from the run-owned application log. The case verifies the real gateway and dashboard.
+- `MP-96` binds the Unified Gateway to a reserved loopback port from its Launchpad page, reads the base URL and API key shown there, and checks `/health`, `/v1/models` (including the case provider's `providerId:model`), the panel's model list, a 401 for missing credentials, a 403 for a wrong key, and a refused connection after Stop. A bare loopback `GET /v1/models` is keyless by design, so the credential checks send a cross-origin `Origin` header. The keep-running hint has no reachable control and is recorded as an annotation instead of an assertion.
 
 ## Adding or selecting a case
 
@@ -185,6 +187,7 @@ A passing implemented flow does not cover capabilities absent from the current p
 | MP-82 | Document import, size limit, translation and Notes export control | Source character counter, Markdown save-as and translated-file naming |
 | MP-90 | Preview zoom, pan, rotation and saving the original image | Image upscaling or enhancement |
 | MP-107 | Shortcut configuration, paste-as-file, delete confirmation and settings persistence | Live token counting in the draft composer |
+| MP-111 | Login item registration, hidden launch-to-tray startup, activation, close-to-tray and Windows quit-on-close, and turning both options off | A real reboot into the registered login item, reading the system tray UI, pointer clicks on the title-bar close button, tray icon, or Dock icon, and quitting from the close button on macOS |
 | MP-115 | Backup archive creation and backup-manager visibility | Native notification delivery |
 | MP-144 | Queue, steer, edited queue targets and exclusion of conflicting shortcuts | A warning after attempting to select a conflicting shortcut; those choices are absent |
 | MP-150 | Files RTF formatting, encoding, validation, preview switching, links and restart; Chat attachment transport | Ordinary Chat RTF side panel, a 360px side panel, and Shift-JIS/Big5 fixtures |

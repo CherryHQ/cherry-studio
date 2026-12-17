@@ -15,7 +15,7 @@ const MAIN_WINDOW_PATH = '/windows/main/index.html'
 
 export const CHERRYIN_CALLBACK = 'http://127.0.0.1:29873/oauth/callback'
 
-async function ownedMainInspectorUrl(record: AppRecord): Promise<string> {
+export async function ownedMainInspectorUrl(record: AppRecord): Promise<string> {
   if (findListeningPid(record.platform, MAIN_INSPECTOR_PORT) !== record.electronPid) {
     throw new Error('Owned Cherry Studio instance does not own the main-process inspector')
   }
@@ -284,6 +284,32 @@ export async function setOwnedMainWindowFocus(record: AppRecord, focused: boolea
       } else {
         window.blur()
       }
+      return { focused: window.isFocused() }
+    })()`
+  )
+}
+
+/**
+ * Focus the already visible main window without re-showing it. Quick Assistant hides itself on the
+ * main window's 'show' event, so `setOwnedMainWindowFocus` would defeat pin and blur checks.
+ */
+export async function focusOwnedMainWindow(record: AppRecord): Promise<{ focused: boolean }> {
+  assertOwnedProcess(record, record.electronPid, 'electron')
+  return evaluateCdpExpression(
+    await ownedMainInspectorUrl(record),
+    `(() => {
+      const { app, BrowserWindow } = process.mainModule.require('electron')
+      const window = BrowserWindow.getAllWindows().find(candidate => {
+        try {
+          return new URL(candidate.webContents.getURL()).pathname.endsWith(${JSON.stringify(MAIN_WINDOW_PATH)})
+        } catch {
+          return false
+        }
+      })
+      if (!window) throw new Error('Owned main window is unavailable')
+      if (${JSON.stringify(record.platform)} === 'macos') app.focus({ steal: true })
+      window.focus()
+      window.webContents.focus()
       return { focused: window.isFocused() }
     })()`
   )

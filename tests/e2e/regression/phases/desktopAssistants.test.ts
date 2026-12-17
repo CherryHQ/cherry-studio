@@ -9,43 +9,10 @@ import {
 import { expect, test } from '../fixture'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { dismissOnboarding } from '../helpers/navigation'
-import { closeSettings, openSettingsSection } from '../helpers/settings'
+import { closeSettings } from '../helpers/settings'
+import { configureQuickAssistant, quickAssistantActions } from '../scenarios/quickAssistantActions'
 
 test.afterEach(({ app }) => closeExternalText(app.record.platform))
-
-async function configureQuickAssistant(
-  page: Parameters<typeof dismissOnboarding>[0],
-  providerId: string,
-  model: string
-): Promise<void> {
-  await page.evaluate(() => window.api.preference.set('feature.quick_assistant.enabled', false))
-  await page.evaluate(
-    ({ providerId, model }) =>
-      window.api.preference.setMultiple({
-        'feature.quick_assistant.enabled': true,
-        'feature.quick_assistant.read_clipboard_at_startup': false,
-        'feature.quick_assistant.model_id': `${providerId}::${model}`,
-        'shortcut.quick_assistant.toggle': {
-          binding: ['CommandOrControl', 'Alt', 'Shift', 'E'],
-          enabled: true
-        }
-      }),
-    { model, providerId }
-  )
-  await openSettingsSection(page, 'Quick Assistant')
-  const enabled = page.getByRole('switch').first()
-  await expect(enabled).toHaveAttribute('aria-checked', 'true')
-  const usageMethod = page.getByRole('group', { name: 'Usage Method', exact: true })
-  await expect(usageMethod).toBeVisible()
-  const defaultModel = usageMethod.getByRole('radio', { name: 'Default Model', exact: true })
-  if ((await defaultModel.getAttribute('aria-checked')) !== 'true') await defaultModel.click()
-
-  await page.getByRole('button', { name: 'Keyboard Shortcuts', exact: true }).click()
-  await page.getByPlaceholder('Search shortcuts').fill('Quick Assistant')
-  const shortcut = page.getByRole('switch').first()
-  if ((await shortcut.getAttribute('aria-checked')) !== 'true') await shortcut.click()
-  await page.keyboard.press('Escape')
-}
 
 async function invokeQuickAssistant(
   app: Parameters<typeof ensureCustomChatProvider>[0],
@@ -96,4 +63,8 @@ test(...caseDefinition('C-02'), async ({ app, mainWindow: page }) => {
       readClipboard
     )
   }
+})
+
+test(...caseDefinition('MP-126'), async ({ app, mainWindow: page }) => {
+  await quickAssistantActions(app, page, test.info())
 })

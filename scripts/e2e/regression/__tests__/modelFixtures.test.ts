@@ -9,7 +9,9 @@ import { generateText, stepCountIs, tool } from 'ai'
 import { afterEach, beforeEach } from 'vitest'
 import * as z from 'zod'
 
-import { addModelFixtures } from '../modelFixtures'
+import { TRANSLATE_PROMPT } from '@shared/ai/prompts'
+
+import { addModelFixtures, QUICK_ASSISTANT_CLIPBOARD } from '../modelFixtures'
 
 let mock: LLMock
 let directory: string
@@ -198,6 +200,27 @@ it('rejects a prompt outside the reviewed scenario fixtures', async () => {
     body: JSON.stringify({
       model: 'mock-chat',
       messages: [{ role: 'user', content: 'make up an unregistered successful response' }]
+    })
+  })
+  expect(response.status).toBe(503)
+  await response.text()
+})
+
+it('answers each Quick Assistant action from the clipboard paragraph and rejects other translations of it', async () => {
+  const { paragraph, answer, summary, explanation, translation } = QUICK_ASSISTANT_CLIPBOARD
+  const reply = async (prompt: string) => (await generateText({ model: openai(), prompt })).text
+  expect(await reply(paragraph)).toBe(answer)
+  expect(await reply(`Summarize this text\n\n${paragraph}`)).toBe(summary)
+  expect(await reply(`Explain this concept to me\n\n${paragraph}`)).toBe(explanation)
+  const translatePrompt = (targetLanguage: string) =>
+    TRANSLATE_PROMPT.replaceAll('{{target_language}}', targetLanguage).replaceAll('{{text}}', paragraph)
+  expect(await reply(translatePrompt('Chinese (Simplified)'))).toBe(translation)
+  const response = await fetch(`http://127.0.0.1:${mock.port}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'mock-chat',
+      messages: [{ role: 'user', content: translatePrompt('English') }]
     })
   })
   expect(response.status).toBe(503)
