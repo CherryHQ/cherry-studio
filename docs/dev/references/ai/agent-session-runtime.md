@@ -231,9 +231,11 @@ gone, or when they point at a conversation from before run sessions. Retention o
 deletes background sessions, never a bound or report conversation.
 
 `AgentSessionService.listByCursor` also requires an internal `ordinary` or
-`all-conversations` scope. Desktop DataApi chooses ordinary discovery; remote
-session lists include scheduled-task conversations so their saved results remain
-reachable. Both scopes retain background exclusion and pin ordering. Public request
+`all-conversations` scope. Desktop DataApi chooses ordinary discovery, which admits
+conversations without a task and a task's bound conversation (`isTaskReuseTarget`) and
+leaves out per-run task conversations. Unbinding a conversation clears its `taskId` with
+the flag, so it stays ordinary. Remote session lists include scheduled-task conversations
+so their saved results remain reachable. Both scopes retain background exclusion and pin ordering. Public request
 schemas do not expose this internal choice.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
