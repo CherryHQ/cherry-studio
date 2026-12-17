@@ -1,3 +1,4 @@
+import { mockFileObservationService } from '@test-mocks/renderer/FileObservationService'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -18,6 +19,10 @@ vi.unmock('@cherrystudio/ui')
 const ipc = vi.hoisted(() => ({ request: vi.fn(), on: vi.fn(() => () => {}) }))
 const navigation = vi.hoisted(() => ({ openTab: vi.fn() }))
 vi.mock('@renderer/ipc', () => ({ ipcApi: ipc }))
+vi.mock('@renderer/services/fileObservation', async () => {
+  const { mockFileObservationService } = await import('@test-mocks/renderer/FileObservationService')
+  return { fileObservationService: mockFileObservationService }
+})
 vi.mock('@renderer/hooks/tab', () => ({ useTabs: () => navigation }))
 const handle = { kind: 'path', path: AbsoluteFilePathSchema.parse('/notes/A.md') } as const
 let disk: string
@@ -42,18 +47,35 @@ function ActivePath() {
   return <output aria-label="selected note">{path}</output>
 }
 
+function RemoveNote() {
+  const { prepareMutation } = useFileEditSession(undefined, 'notes')
+  return (
+    <button
+      type="button"
+      onClick={async () => {
+        const prepared = await prepareMutation()
+        await prepared.finish({ displacedPaths: [handle.path] })
+      }}>
+      Remove note
+    </button>
+  )
+}
+
 function View({
   visible,
   reopenNotes = false,
-  ownerId = 'notes'
+  ownerId = 'notes',
+  canRemove = false
 }: {
   visible: boolean
   reopenNotes?: boolean
   ownerId?: string
+  canRemove?: boolean
 }) {
   return (
     <FileEditSessionProvider>
       {visible && <Editor ownerId={ownerId} />}
+      {canRemove && <RemoveNote />}
       <ActivePath />
       {reopenNotes ? <WindowFileEditRecovery /> : <FileEditRecovery />}
     </FileEditSessionProvider>
@@ -61,6 +83,7 @@ function View({
 }
 
 beforeEach(() => {
+  mockFileObservationService.reset()
   MockUseCacheUtils.resetMocks()
   disk = 'original'
   fail = false
@@ -92,6 +115,25 @@ async function edit(ownerId = 'notes') {
   await user.type(editor, 'changed')
   return { user, view }
 }
+
+it('offers only copy and confirmed discard when a commit displaces a failed draft', async () => {
+  const { user, view } = await edit()
+  fail = true
+  view.rerender(<View visible={false} reopenNotes canRemove />)
+  await waitFor(() => expect(screen.getByRole('button', { name: '重试' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: 'Remove note' }))
+
+  const alert = screen.getByRole('alert')
+  await waitFor(() => expect(alert).toHaveTextContent('文件不可用'))
+  const actions = within(alert)
+  expect(actions.queryByRole('button', { name: '打开' })).not.toBeInTheDocument()
+  expect(actions.queryByRole('button', { name: '重试' })).not.toBeInTheDocument()
+  await user.click(actions.getByRole('button', { name: '复制' }))
+  expect(await navigator.clipboard.readText()).toBe('changed')
+  await user.click(actions.getByRole('button', { name: '放弃修改' }))
+  await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '放弃修改' }))
+  expect(screen.queryByText('文件不可用')).not.toBeInTheDocument()
+})
 
 // A pending detached write must not be presented as a failure or lose its draft.
 it('saves a detached draft without a failure alert while the write is pending', async () => {

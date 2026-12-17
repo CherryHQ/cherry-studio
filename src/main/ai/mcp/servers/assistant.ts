@@ -8,16 +8,30 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { mcpServerService } from '@data/services/McpServerService'
-import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
-import { createAgent as createAgentCommand } from '@main/ai/agents/createAgent'
+import {
+  CREATE_AGENT_TOOL_DESCRIPTION,
+  CREATE_ASSISTANT_TOOL_DESCRIPTION,
+  createAgentFromTool,
+  createAssistantFromTool,
+  toolOutput,
+  updateAgentFromTool
+} from '@main/ai/agents/agentConfigTool'
+import {
+  CreateAgentToolInputSchema,
+  CreateAssistantToolInputSchema,
+  UpdateAgentToolInputSchema
+} from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
+import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
-import { ErrorCode as DataApiErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
 import { ThemeMode } from '@shared/data/preference/preferenceTypes'
-import { parseUniqueModelId, type UniqueModelId, UniqueModelIdSchema } from '@shared/data/types/model'
+import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorRunTier } from '@shared/types/doctor'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import {
   DIAGNOSTIC_DESCRIPTION_MAX_BYTES,
   diagnosticDescriptionByteLength,
@@ -241,84 +255,6 @@ async function applySetting({ setting, value }: z.infer<typeof ApplySettingInput
   return textResult(message)
 }
 
-const CreateAgentInputSchema = z.object({
-  name: z.string().trim().min(1).describe('Short human-readable name (e.g. "Python Reviewer", "周报助手"). Required.'),
-  description: z
-    .string()
-    .optional()
-    .describe('One-line description shown in the agent list. Optional but recommended.'),
-  instructions: z
-    .string()
-    .trim()
-    .min(1)
-    .describe(
-      "The agent's system prompt — role, behavior, output format. Required. Write it in the user's preferred language. Keep concise (under ~300 lines)."
-    ),
-  model: z
-    .string()
-    .optional()
-    .describe(
-      'Optional model id in the form "providerId::modelId" (e.g. "cherryin::agent/glm-5.1", "anthropic::claude-sonnet"). When omitted, the new agent uses Cherry Assistant\'s current model.'
-    )
-})
-
-const CreateAgentOutputSchema = z.object({
-  ok: z.literal(true),
-  agentId: z.string(),
-  name: z.string(),
-  model: z.string()
-})
-
-async function createAgent(
-  args: z.infer<typeof CreateAgentInputSchema>,
-  defaultModel: UniqueModelId | undefined
-): Promise<CallToolResult> {
-  const { name, instructions } = args
-  const model = args.model?.trim() || defaultModel
-  const description = args.description?.trim() || undefined
-
-  if (!model) throw new Error("'model' is required when no default model is configured")
-
-  const parsedModel = UniqueModelIdSchema.safeParse(model)
-  if (!parsedModel.success) {
-    throw new Error(`'model' must be in the form "providerId::modelId" (got "${model}")`)
-  }
-
-  const { providerId, modelId } = parseUniqueModelId(parsedModel.data)
-  try {
-    modelService.getByKey(providerId, modelId)
-  } catch (error) {
-    if (isDataApiError(error) && error.code === DataApiErrorCode.NOT_FOUND) {
-      throw new Error(`Model is not configured in Cherry Studio: ${parsedModel.data}`)
-    }
-    throw error
-  }
-
-  try {
-    const result = await createAgentCommand({
-      type: 'claude-code',
-      name,
-      description,
-      instructions,
-      model: parsedModel.data,
-      configuration: {
-        permission_mode: 'default',
-        env_vars: {}
-      }
-    })
-    logger.info('create_agent succeeded', { agentId: result.id, name })
-    const output = { ok: true as const, agentId: result.id, name: result.name, model: result.model }
-    return {
-      content: [{ type: 'text', text: JSON.stringify(output) }],
-      structuredContent: output
-    }
-  } catch (error) {
-    const msg = errorMessage(error)
-    logger.error('create_agent failed', { error: msg, name })
-    throw new Error(`Failed to create agent: ${msg}`)
-  }
-}
-
 const PrepareDiagnosticReportInputSchema = z.strictObject({
   description: z
     .string()
@@ -379,9 +315,9 @@ async function diagnose(args: z.infer<typeof DiagnoseInputSchema>, signal: Abort
     case 'doctor':
       return await diagnoseDoctor(args.tier ?? 'quick')
     case 'logs':
-      return diagnoseLogs(args.lines)
+      return await diagnoseLogs(args.lines)
     case 'errors':
-      return diagnoseErrors(args.lines)
+      return await diagnoseErrors(args.lines)
     case 'mcp_status':
       return diagnoseMcpStatus()
     case 'read_source':
@@ -511,7 +447,20 @@ async function diagnoseDoctor(tier: DoctorRunTier): Promise<CallToolResult> {
   return jsonResult(projectDoctorReport(outcome.report, 'upload'))
 }
 
-function diagnoseLogs(requestedLines?: number): CallToolResult {
+const LOG_TAIL_BYTES = 512 * 1024
+const ERROR_SCAN_TAIL_BYTES = 1024 * 1024
+
+function newestLogFilesFirst(logsDir: string): { name: string; logFile: LogFileName }[] {
+  return fs
+    .readdirSync(logsDir)
+    .flatMap((name) => {
+      const logFile = parseLogFileName(name)
+      return logFile ? [{ name, logFile }] : []
+    })
+    .sort((a, b) => compareLogFileNames(b.logFile, a.logFile))
+}
+
+async function diagnoseLogs(requestedLines?: number): Promise<CallToolResult> {
   const maxLines = 500
   const lines = Math.min(Math.max(requestedLines || 50, 1), maxLines)
 
@@ -519,31 +468,19 @@ function diagnoseLogs(requestedLines?: number): CallToolResult {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult(`Logs directory not found: ${logsDir}`, true)
 
-    // Find the most recent .log file
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({
-        name: f,
-        mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime()
-      }))
-      .sort((a, b) => b.mtime - a.mtime)
+    const latestLog = newestLogFilesFirst(logsDir).find(({ logFile }) => logFile.family === 'app')
+    if (!latestLog) return textResult('No log files found', true)
 
-    if (logFiles.length === 0) return textResult('No log files found', true)
-
-    const latestLog = logFiles[0]
     const logPath = path.join(logsDir, latestLog.name)
-    const content = fs.readFileSync(logPath, 'utf-8')
-    const allLines = content.split('\n')
-    const tailLines = allLines.slice(-lines).join('\n')
+    const tailLines = (await readTailLines(AbsoluteFilePathSchema.parse(logPath), LOG_TAIL_BYTES)).slice(-lines)
 
-    return textResult(`=== ${latestLog.name} (last ${lines} lines) ===\n${tailLines}`)
+    return textResult(`=== ${latestLog.name} (last ${tailLines.length} lines) ===\n${tailLines.join('\n')}`)
   } catch (error) {
     return textResult(`Failed to read logs: ${errorMessage(error)}`, true)
   }
 }
 
-function diagnoseErrors(requestedLines?: number): CallToolResult {
+async function diagnoseErrors(requestedLines?: number): Promise<CallToolResult> {
   const maxEntries = 200
   const limit = Math.min(Math.max(requestedLines || 50, 1), maxEntries)
 
@@ -551,12 +488,7 @@ function diagnoseErrors(requestedLines?: number): CallToolResult {
     const logsDir = application.getPath('app.logs')
     if (!fs.existsSync(logsDir)) return textResult('Logs directory not found', true)
 
-    const logFiles = fs
-      .readdirSync(logsDir)
-      .filter((f) => f.endsWith('.log'))
-      .map((f) => ({ name: f, mtime: fs.statSync(path.join(logsDir, f)).mtime.getTime() }))
-      .sort((a, b) => b.mtime - a.mtime)
-
+    const logFiles = newestLogFilesFirst(logsDir)
     if (logFiles.length === 0) return textResult('No log files found', true)
 
     // Scan up to 3 most recent log files for error/warn lines
@@ -565,8 +497,10 @@ function diagnoseErrors(requestedLines?: number): CallToolResult {
 
     for (const logFile of logFiles.slice(0, 3)) {
       if (errorLines.length >= limit) break
-      const content = fs.readFileSync(path.join(logsDir, logFile.name), 'utf-8')
-      const lines = content.split('\n')
+      const lines = await readTailLines(
+        AbsoluteFilePathSchema.parse(path.join(logsDir, logFile.name)),
+        ERROR_SCAN_TAIL_BYTES
+      )
       for (let i = lines.length - 1; i >= 0 && errorLines.length < limit; i--) {
         if (errorPattern.test(lines[i])) {
           errorLines.push(`[${logFile.name}] ${lines[i]}`)
@@ -741,11 +675,32 @@ ${Object.values(APPLY_SETTING_REGISTRY)
     server.registerTool(
       'create_agent',
       {
-        description: `Create an Agent only after the user asks for one and confirms the proposed config. type is fixed to claude-code.`,
-        inputSchema: CreateAgentInputSchema,
-        outputSchema: CreateAgentOutputSchema
+        description: CREATE_AGENT_TOOL_DESCRIPTION,
+        inputSchema: CreateAgentToolInputSchema,
+        outputSchema: AgentConfigToolOutputSchema
       },
-      async (args) => createAgent(args, defaultModel)
+      async (args) => toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
+    ),
+  create_assistant: (server, defaultModel) =>
+    server.registerTool(
+      'create_assistant',
+      {
+        description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
+        inputSchema: CreateAssistantToolInputSchema,
+        outputSchema: AssistantCreateToolOutputSchema
+      },
+      async (args) => toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
+    ),
+  update_agent: (server) =>
+    server.registerTool(
+      'update_agent',
+      {
+        description:
+          'Change the settings of a user-created Agent when the user asks to edit one. Find its ID with agent_list and pass only the fields to change; the user approves every call. Built-in Agents are refused.',
+        inputSchema: UpdateAgentToolInputSchema,
+        outputSchema: AgentConfigToolOutputSchema
+      },
+      async ({ agentId, ...settings }) => toolOutput(updateAgentFromTool(agentId, settings, { self: false }))
     ),
   prepare_diagnostic_report: (server) =>
     server.registerTool(

@@ -1,3 +1,4 @@
+/* oxlint-disable syntax/no-restricted-syntax */
 import os from 'os'
 import path from 'path'
 import { isMainThread } from 'worker_threads'
@@ -6,7 +7,6 @@ import { app, ipcMain } from 'electron'
 import winston from 'winston'
 import DailyRotateFile from 'winston-daily-rotate-file'
 
-/* eslint-disable no-restricted-syntax */
 import { DIAGNOSTICS_ENABLED } from '@main/core/diagnostics'
 import { LOGS_DIR } from '@main/core/paths/constants'
 import { isDev } from '@main/core/platform'
@@ -169,7 +169,8 @@ export class LoggerService {
     // Daily rotate file transport for general logs
     transports.push(
       new DailyRotateFile({
-        filename: path.join(this.logsDir, 'app.%DATE%.log'),
+        filename: path.join(this.logsDir, 'app.%DATE%'),
+        extension: '.log',
         datePattern: 'YYYY-MM-DD',
         maxSize: '10m',
         maxFiles: `${MAX_LOG_RETENTION_DAYS}d`
@@ -180,7 +181,8 @@ export class LoggerService {
     transports.push(
       new DailyRotateFile({
         level: 'warn',
-        filename: path.join(this.logsDir, 'app-error.%DATE%.log'),
+        filename: path.join(this.logsDir, 'app-error.%DATE%'),
+        extension: '.log',
         datePattern: 'YYYY-MM-DD',
         maxSize: '10m',
         maxFiles: `${MAX_LOG_RETENTION_DAYS}d`

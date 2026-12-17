@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Tooltip } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import type { ResolvedAction } from '@renderer/components/chat/actions/actionTypes'
+import type { ResolvedAction } from '@renderer/components/chat/actions/menuPresentation'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,
@@ -571,14 +571,18 @@ export function AgentResourceList({
           icon: <SidebarShortcutIcon size={14} pinned={sidebarPinned} />,
           order: 22
         }),
-        buildResolvedIconTypeMenuAction(
-          AGENT_ENTITY_ICON_TYPE_ACTION_ID,
-          t('agent.icon.type'),
-          <Smile size={14} />,
-          25,
-          assistantIconType,
-          t
-        ),
+        ...(owner?.localRuntime
+          ? []
+          : [
+              buildResolvedIconTypeMenuAction(
+                AGENT_ENTITY_ICON_TYPE_ACTION_ID,
+                t('agent.icon.type'),
+                <Smile size={14} />,
+                25,
+                assistantIconType,
+                t
+              )
+            ]),
         buildResolvedResourceEntityMenuAction({
           id: AGENT_ENTITY_ARCHIVE_SESSIONS_ACTION_ID,
           commandId: AGENT_ENTITY_ARCHIVE_SESSIONS_ACTION_ID,

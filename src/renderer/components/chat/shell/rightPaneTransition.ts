@@ -43,6 +43,7 @@ export interface PersistentRightPaneReconnectPlan {
 const RIGHT_PANE_RESTORE_TRANSITION = { duration: 0.42, ease: CHAT_SHELL_TRANSITION.ease } as const
 
 export const RIGHT_PANE_CLIP_COLLAPSED = 'inset(0% 0% 0% 100%)'
+export const BOTTOM_PANE_CLIP_COLLAPSED = 'inset(100% 0% 0% 0%)'
 export const RIGHT_PANE_CLIP_REVEALED = 'inset(0% 0% 0% 0%)'
 /** Resolves against the main region, so spanning it never depends on a measurement. */
 export const RIGHT_PANE_WIDTH_FULL = '100%'
@@ -167,7 +168,12 @@ export function planPersistentRightPaneTransition(
   const revealFromClosed = isClosedRightPanePhase(currentPhase)
 
   return {
-    animateTo: { clipPath: RIGHT_PANE_CLIP_REVEALED, opacity: 1, width: RIGHT_PANE_WIDTH_FULL, transition },
+    animateTo: {
+      clipPath: RIGHT_PANE_CLIP_REVEALED,
+      opacity: 1,
+      width: RIGHT_PANE_WIDTH_FULL,
+      transition
+    },
     completedMode: 'maximized',
     deferUntilNextFrame: revealFromClosed,
     runningState: {
@@ -177,7 +183,11 @@ export function planPersistentRightPaneTransition(
       reservesDockedSpace: false
     },
     setBeforeStart: revealFromClosed
-      ? { clipPath: RIGHT_PANE_CLIP_COLLAPSED, opacity: 1, width: RIGHT_PANE_WIDTH_FULL }
+      ? {
+          clipPath: RIGHT_PANE_CLIP_COLLAPSED,
+          opacity: 1,
+          width: RIGHT_PANE_WIDTH_FULL
+        }
       : undefined,
     settledState: { phase: 'maximized', reservesDockedSpace: false }
   }

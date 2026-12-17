@@ -31,7 +31,7 @@ export function resolveGeminiBaseUrl(provider: Provider): string {
     if (!chatBaseUrl) return GEMINI_AGGREGATOR_BASE_URLS[provider.id]
     return `${withoutTrailingSlash(chatBaseUrl).replace(/\/v1$/, '')}/gemini`
   }
-  // Aggregators allow-listed for Gemini-compatible CLIs (CLI_TOOL_PROVIDER_MAP) without a
+  // Aggregators allow-listed for Gemini-compatible CLIs (gemini-with-aggregators) without a
   // dedicated google-generate-content endpoint or an entry above (e.g. CherryIN, DMXAPI)
   // proxy every protocol off the same host as their default chat endpoint — mirrors the
   // fallback buildCherryinConfig/dmxapiProvider.ts already rely on for real chat requests.

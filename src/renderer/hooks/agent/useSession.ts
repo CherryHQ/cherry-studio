@@ -27,6 +27,7 @@ import { useCloseConversationTabs } from '@renderer/hooks/tab'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { UpdateAgentBaseOptions } from '@renderer/types/agent'
+import { conversationListSortQuery, getConversationListSortLocale } from '@renderer/utils/chat/conversationListSort'
 import type { SessionListItem } from '@renderer/utils/chat/sessionListHelpers'
 import { formatErrorMessageWithPrefix, getErrorMessage } from '@renderer/utils/error'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
@@ -39,6 +40,7 @@ import type {
   UpdateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
+import type { ConversationListSort } from '@shared/data/types/conversationList'
 import type { Pin } from '@shared/data/types/pin'
 import { isAgentSessionPinnedError } from '@shared/ipc/errors/ai'
 
@@ -51,6 +53,7 @@ type UseSessionsOptions = {
   pageSize?: number
   loadAll?: boolean
   enabled?: boolean
+  sort?: ConversationListSort
 }
 
 export type SessionDeleteOutcome = { status: 'succeeded' } | { status: 'stale' } | { status: 'failed'; error: string }
@@ -252,6 +255,15 @@ export const useSessions = (
   const pageSize = typeof options === 'number' ? options : (options.pageSize ?? DEFAULT_SESSION_PAGE_SIZE)
   const loadAll = typeof options === 'number' ? false : (options.loadAll ?? false)
   const enabled = typeof options === 'number' ? undefined : options.enabled
+  const sort = typeof options === 'number' ? undefined : options.sort
+  const sortLocale = getConversationListSortLocale()
+  const query = useMemo(
+    () =>
+      sort
+        ? { ...getSessionListQuery(agentId), ...conversationListSortQuery(sort, sortLocale) }
+        : getSessionListQuery(agentId),
+    [agentId, sort, sortLocale]
+  )
 
   // A load-all source must refresh every loaded page once the chain is complete,
   // but it should fetch only the new page while the chain is growing. SWR
@@ -261,16 +273,16 @@ export const useSessions = (
   // complete. Progressive pagination retains SWR's first-page revalidation.
   const [revalidateAllPages, setRevalidateAllPages] = useState(false)
   const { pages, isLoading, isRefreshing, error, hasNext, loadNext, refresh } = useInfiniteQuery('/agent-sessions', {
-    query: getSessionListQuery(agentId),
+    query,
     limit: pageSize,
     enabled,
     swrOptions: { revalidateAll: revalidateAllPages, revalidateFirstPage: !loadAll }
   })
   // Cache key includes the query, so reorder operates on the same key.
-  const { applyReorderedList } = useReorder('/agent-sessions')
+  const { applyReorderedList } = useReorder('/agent-sessions', { query, infinite: { limit: pageSize } })
 
   // AgentSessionService returns sessions pinned-first (by `pin.orderKey`) then by
-  // the persisted `orderKey`, `id`. The `/pins` map is composed in the renderer
+  // the selected sort key and `id`. The `/pins` map is composed in the renderer
   // for row indicators, toggle handling, and display grouping/sorting that
   // promotes pinned sessions.
   const flatSessions = useInfiniteFlatItems(pages)
@@ -291,17 +303,15 @@ export const useSessions = (
   const pinIdBySessionIdRef = useRef(pinIdBySessionId)
   pinIdBySessionIdRef.current = pinIdBySessionId
   const readSessionListItems = useCallback((): SessionListItem[] => {
-    const loadedPages = readCache<CursorPaginationResponse<AgentSessionEntity>[]>(
-      '/agent-sessions',
-      getSessionListQuery(agentId),
-      { limit: pageSize }
-    )
+    const loadedPages = readCache<CursorPaginationResponse<AgentSessionEntity>[]>('/agent-sessions', query, {
+      limit: pageSize
+    })
     const pins = readCache<Pin[]>('/pins', SESSION_PINS_QUERY)
     const pinnedIds = new Set(pins?.map((pin) => pin.entityId))
     return (loadedPages ?? []).flatMap((page) =>
       page.items.map((session) => ({ ...session, pinned: pinnedIds.has(session.id) }))
     )
-  }, [agentId, pageSize, readCache])
+  }, [pageSize, query, readCache])
   const total = sessions.length
   const hasMore = hasNext
   const isFullyLoaded = !loadAll || (!isLoading && !hasMore)
@@ -463,6 +473,7 @@ export const useSessions = (
   const { trigger: reorderTrigger } = useMutation('PATCH', '/agent-sessions/:id/order', {
     refresh: ['/agent-sessions']
   })
+  const { trigger: moveTrigger } = useMutation('POST', '/agent-sessions/:sessionId/move')
   const reorderSession = useCallback(
     async (id: string, anchor: OrderRequest): Promise<boolean> => {
       try {
@@ -474,6 +485,29 @@ export const useSessions = (
       }
     },
     [reorderTrigger, t]
+  )
+  const moveSession = useCallback(
+    async (id: string, { groupId, anchor }: { groupId?: string | null; anchor: OrderRequest }): Promise<boolean> => {
+      if (groupId === undefined) {
+        return reorderSession(id, anchor)
+      }
+
+      try {
+        const session = await moveTrigger({ params: { sessionId: id }, body: { groupId, order: anchor } })
+        await writeCache(`/agent-sessions/${id}`, session)
+        await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
+        return true
+      } catch (error) {
+        toast.error(formatErrorMessageWithPrefix(error, t('agent.session.reorder.error.failed')))
+        try {
+          await invalidate(['/agent-sessions', `/agent-sessions/${id}`])
+        } catch (refreshError) {
+          logger.warn('Failed to refresh sessions after session move error', refreshError as Error, { sessionId: id })
+        }
+        return false
+      }
+    },
+    [invalidate, moveTrigger, reorderSession, t, writeCache]
   )
 
   // Server returns pinned-first via the two-section cursor in
@@ -517,6 +551,7 @@ export const useSessions = (
     deleteSessions,
     readSessionListItems,
     restoreSession,
+    moveSession,
     reorderSession,
     reorderSessions,
     togglePin,
@@ -528,13 +563,15 @@ export const useSessions = (
 }
 
 /**
- * Patch session-level fields (`name`, `description`, `agentId`, `model`). Remaining
+ * Patch session-level fields (`name`, `description`, `model`). Remaining
  * config fields (instructions, configuration, ...) live on the parent agent — use
  * {@link import('./useAgent').useUpdateAgent} for those. The workspace binding
- * is changed separately via {@link setSessionWorkspace} (only while empty).
+ * is changed separately via {@link setSessionWorkspace} (only while empty), and
+ * the owning agent via {@link reassignSessionAgent}.
  */
 export const useUpdateSession = () => {
   const { t } = useTranslation()
+  const invalidate = useInvalidateCache()
   const { trigger: updateTrigger } = useMutation('PATCH', '/agent-sessions/:sessionId', {
     // `args.params.sessionId` is always supplied by `updateSession` below.
     // The non-null assertion mirrors useTopic.ts and crashes loud
@@ -542,12 +579,6 @@ export const useUpdateSession = () => {
     // '/agent-sessions/undefined' (which would miss every cache entry).
     refresh: ({ args }) => ['/agent-sessions', `/agent-sessions/${args!.params.sessionId}`]
   })
-  const { trigger: setWorkspaceTrigger } = useMutation('PUT', '/agent-sessions/:sessionId/workspace', {
-    // Switching workspace creates/deletes a backing system workspace row, so
-    // refresh the workspace list alongside the session caches.
-    refresh: ({ args }) => ['/agent-sessions', `/agent-sessions/${args!.params.sessionId}`, '/agent-workspaces']
-  })
-
   const updateSession = useCallback(
     async (form: UpdateSessionForm, options?: UpdateAgentBaseOptions): Promise<AgentSessionEntity | undefined> => {
       try {
@@ -573,16 +604,32 @@ export const useUpdateSession = () => {
   const setSessionWorkspace = useCallback(
     async (id: string, workspace: SetAgentSessionWorkspaceDto): Promise<AgentSessionEntity | undefined> => {
       try {
-        return await setWorkspaceTrigger({ params: { sessionId: id }, body: workspace })
+        const session = await ipcApi.request('ai.agent.session.workspace.set', { sessionId: id, workspace })
+        await invalidate(['/agent-sessions', `/agent-sessions/${id}`, '/agent-workspaces'])
+        return session
       } catch (error) {
         toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
         return undefined
       }
     },
-    [setWorkspaceTrigger, t]
+    [invalidate, t]
   )
 
-  return { updateSession, setSessionWorkspace }
+  const reassignSessionAgent = useCallback(
+    async (sessionId: string, agentId: string): Promise<AgentSessionEntity | undefined> => {
+      try {
+        const session = await ipcApi.request('ai.agent.session.reassign', { sessionId, agentId })
+        await invalidate(['/agent-sessions', `/agent-sessions/${sessionId}`])
+        return session
+      } catch (error) {
+        toast.error({ title: t('agent.session.update.error.failed'), description: getErrorMessage(error) })
+        return undefined
+      }
+    },
+    [invalidate, t]
+  )
+
+  return { updateSession, setSessionWorkspace, reassignSessionAgent }
 }
 
 /**

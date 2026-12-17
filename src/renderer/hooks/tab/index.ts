@@ -6,9 +6,17 @@ export {
 } from './useCloseConversationTabs'
 export { useConversationTabTitleChangeSync } from './useConversationTabTitleChangeSync'
 export { useConversationNavigationOwner } from './useConversationNavigationOwner'
-export { TabIdContext, useCurrentTab, useCurrentTabId, useIsActiveTab } from './useCurrentTab'
+export {
+  TabIdContext,
+  TabRouteActiveContext,
+  TabRouteReadyContext,
+  useCurrentTab,
+  useCurrentTabId,
+  useIsActiveTab
+} from './useCurrentTab'
 export { useMainWindowNavigation } from './useMainWindowNavigation'
 export { useTabs } from './useTabs'
+export { useTabInputFocus } from './useTabInputFocus'
 export {
   type OpenTabOptions,
   TabsContext,

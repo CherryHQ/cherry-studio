@@ -13,9 +13,12 @@
 
 import { CLI_INSTALL_TOOL_NAME, CLI_LIST_TOOL_NAME, CLI_SEARCH_TOOL_NAME } from '@main/ai/mcp/servers/cherryCliTools'
 import { computerUseToolDefinitions } from '@main/ai/tools/computerUse'
+import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { MOVE_TO_TRASH_TOOL_NAME } from '@main/ai/tools/moveToTrash'
 import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
 import {
+  AGENT_DELEGATE_TOOL_NAME,
+  DELEGATION_CANCEL_TOOL_NAME,
   SESSION_CREATE_TOOL_NAME,
   SESSION_DELIVERIES_TOOL_NAME,
   SESSION_LIST_TOOL_NAME,
@@ -25,13 +28,22 @@ import {
   SESSION_SEND_TOOL_NAME
 } from '@shared/ai/agentSessionDelivery'
 import {
+  AGENT_CREATE_TOOL_NAME,
+  ASSISTANT_CREATE_TOOL_NAME,
   CONFIG_TOOL_NAME,
+  CONFIG_UPDATE_TOOL_NAME,
   CRON_TOOL_NAME,
   GENERATE_IMAGE_TOOL_NAME,
   KB_LIST_TOOL_NAME,
   KB_MANAGE_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
+  MCP_EVENTS_LIST_TOOL_NAME,
+  MCP_EVENTS_UNWATCH_TOOL_NAME,
+  MCP_EVENTS_WATCH_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME,
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
   NOTIFY_TOOL_NAME,
   READ_FILE_TOOL_NAME,
   REPORT_ARTIFACTS_TOOL_NAME,
@@ -39,25 +51,15 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { listBrowserToolPolicies } from './browserToolPolicy'
 
 export type BuiltinToolApproval = 'auto' | 'required' | 'delegation'
 export type BuiltinToolBypassApproval = 'lift' | 'enforce'
 
-/** The Cherry-owned MCP servers. Which of them a session mounts is the runtime's call. */
-export const CHERRY_MCP_SERVER = {
-  CHERRY_TOOLS: 'cherry-tools',
-  BROWSER: 'browser',
-  COMPUTER: 'computer',
-  AUTOMATION: 'automation',
-  AGENT_MEMORY: 'agent-memory',
-  SKILLS: 'skills',
-  MCP_MANAGER: 'mcp-manager',
-  ASSISTANT: 'assistant',
-  ASSISTANT_FILES: 'assistant-files',
-  DOCTOR: 'doctor'
-} as const
+/** Re-export shared Cherry MCP server identifiers for approval-layer consumers. */
+export { CHERRY_MCP_SERVER }
 
 export interface BuiltinToolPolicyEntry {
   readonly serverName: string
@@ -100,16 +102,32 @@ const BUILTIN_TOOL_POLICIES = {
   cherrySessionRead: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, SESSION_READ_TOOL_NAME, 'auto'),
   cherrySessionRename: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, SESSION_RENAME_TOOL_NAME, 'auto'),
   cherryAgentList: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'agent_list', 'auto'),
+  // An Agent creating Agents or Assistants or changing its own prompt always asks, Full Access included.
+  cherryAgentCreate: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, AGENT_CREATE_TOOL_NAME, 'required', 'enforce'),
+  cherryAssistantCreate: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, ASSISTANT_CREATE_TOOL_NAME, 'required', 'enforce'),
+  cherryConfigUpdate: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_UPDATE_TOOL_NAME, 'required', 'enforce'),
   cherrySessionDeliveries: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, SESSION_DELIVERIES_TOOL_NAME, 'auto'),
   cherrySessionCreate: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, SESSION_CREATE_TOOL_NAME, 'delegation'),
+  cherryDelegationCancel: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, DELEGATION_CANCEL_TOOL_NAME, 'auto'),
+  cherryAgentDelegate: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, AGENT_DELEGATE_TOOL_NAME, 'delegation'),
   cherrySessionSend: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, SESSION_SEND_TOOL_NAME, 'delegation'),
   cherryCliList: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CLI_LIST_TOOL_NAME, 'auto'),
   cherryCliSearch: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CLI_SEARCH_TOOL_NAME, 'auto'),
   cherryCliInstall: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CLI_INSTALL_TOOL_NAME, 'required'),
   cherryToMarkdown: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, TO_MARKDOWN_TOOL_NAME, 'auto'),
   cherryGenerateImage: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GENERATE_IMAGE_TOOL_NAME, 'required'),
+  cherryGenUi: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME, 'auto'),
+  cherryMcpTaskList: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_TASK_LIST_TOOL_NAME, 'auto'),
+  cherryMcpTaskStatus: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_TASK_STATUS_TOOL_NAME, 'auto'),
+  cherryMcpTaskCancel: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_TASK_CANCEL_TOOL_NAME, 'auto'),
+  cherryMcpEventsList: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_EVENTS_LIST_TOOL_NAME, 'auto'),
+  cherryMcpEventsWatch: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_EVENTS_WATCH_TOOL_NAME, 'required', 'enforce'),
+  cherryMcpEventsUnwatch: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_EVENTS_UNWATCH_TOOL_NAME, 'auto'),
 
   agentMemory: tool(CHERRY_MCP_SERVER.AGENT_MEMORY, 'memory', 'auto'),
+  listMcpSkills: tool(CHERRY_MCP_SERVER.SKILLS, 'list_mcp_skills', 'auto'),
+  loadMcpSkill: tool(CHERRY_MCP_SERVER.SKILLS, 'load_mcp_skill', 'required'),
+  readMcpSkillFile: tool(CHERRY_MCP_SERVER.SKILLS, 'read_mcp_skill_file', 'required'),
   searchSkills: tool(CHERRY_MCP_SERVER.SKILLS, 'search_skills', 'auto'),
   // Installs third-party skill code: only bypassPermissions may skip the prompt, Pi's auto mode included.
   installSkill: tool(CHERRY_MCP_SERVER.SKILLS, 'install_skill', 'required'),
@@ -121,7 +139,10 @@ const BUILTIN_TOOL_POLICIES = {
   assistantProductInfo: tool(CHERRY_MCP_SERVER.ASSISTANT, 'product_info', 'auto'),
   assistantDiagnose: tool(CHERRY_MCP_SERVER.ASSISTANT, 'diagnose', 'required'),
   assistantApplySetting: tool(CHERRY_MCP_SERVER.ASSISTANT, 'apply_setting', 'required'),
-  assistantCreateAgent: tool(CHERRY_MCP_SERVER.ASSISTANT, 'create_agent', 'required'),
+  // Creating Agents or Assistants and rewriting another Agent's prompt always ask, Full Access included.
+  assistantCreateAgent: tool(CHERRY_MCP_SERVER.ASSISTANT, 'create_agent', 'required', 'enforce'),
+  assistantCreateAssistant: tool(CHERRY_MCP_SERVER.ASSISTANT, 'create_assistant', 'required', 'enforce'),
+  assistantUpdateAgent: tool(CHERRY_MCP_SERVER.ASSISTANT, 'update_agent', 'required', 'enforce'),
   assistantPrepareDiagnosticReport: tool(CHERRY_MCP_SERVER.ASSISTANT, 'prepare_diagnostic_report', 'auto'),
   assistantReadFile: tool(CHERRY_MCP_SERVER.ASSISTANT_FILES, READ_FILE_TOOL_NAME, 'auto'),
   assistantMoveToTrash: tool(CHERRY_MCP_SERVER.ASSISTANT_FILES, MOVE_TO_TRASH_TOOL_NAME, 'required'),

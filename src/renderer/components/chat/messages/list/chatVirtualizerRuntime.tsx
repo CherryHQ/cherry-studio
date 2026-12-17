@@ -127,7 +127,7 @@ export interface ChatVirtualizerRuntime<T> {
   isScrollToBottomButtonVisible: boolean
   /** Enter reading mode for an explicit reading action and freeze its anchor. */
   takeUserControl(reason: ReadingReason, preferredAnchor?: Element | null): void
-  scrollToBottom(): void
+  scrollToBottom(behavior?: 'instant' | 'smooth'): void
   /** Navigate within the outer message scroller under the reading-mode owner. */
   scrollToElement(element: HTMLElement): void
   /** Mark a wheel that will reach this viewport through native boundary chaining. */
@@ -341,15 +341,18 @@ export function useChatVirtualizerRuntime<T>({
       if (bottomScrollAnimatingRef.current && behavior !== 'smooth') return
       smoothScroll.cancel()
       const target = getRealBottom(el, bottomFollowInsetRef.current)
-      if (Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX) {
+      const isAwayFromBottom = Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
+      if (isAwayFromBottom) {
         suppressNextAutoscrollConfirm()
       }
       // Virtua must own the scroll so pending measurements cannot discard
       // historical rows as though the user had scrolled past them.
-      bottomScrollAnimatingRef.current =
-        behavior === 'smooth' && Math.abs(el.scrollTop - target) > FREEZE_REASSERT_TOLERANCE_PX
+      bottomScrollAnimatingRef.current = behavior === 'smooth' && isAwayFromBottom
       handle.scrollToIndex(itemsRef.current.length - 1, { align: 'end', smooth: bottomScrollAnimatingRef.current })
-      if (Math.abs(getDistanceToBottom(el, bottomFollowInsetRef.current)) <= FREEZE_REASSERT_TOLERANCE_PX) {
+      if (
+        bottomScrollAnimatingRef.current &&
+        Math.abs(getDistanceToBottom(el, bottomFollowInsetRef.current)) <= FREEZE_REASSERT_TOLERANCE_PX
+      ) {
         bottomScrollAnimatingRef.current = false
       }
       lastScrollOffsetRef.current = el.scrollTop
@@ -962,7 +965,7 @@ export function useChatVirtualizerRuntime<T>({
   const onScrollEnd = useCallback(() => {
     if (bottomScrollAnimatingRef.current) {
       bottomScrollAnimatingRef.current = false
-      stickToEffectiveBottom('smooth')
+      stickToEffectiveBottom()
     }
     // virtua synthesizes scroll-end after a short quiet period. A user can
     // still be holding the native thumb while pausing to reverse direction.
@@ -1070,11 +1073,15 @@ export function useChatVirtualizerRuntime<T>({
     [clampToReachable, prepareReadingNavigation, smoothScroll, suppressNextAutoscrollConfirm, takeUserControl]
   )
 
-  const scrollToBottom = useCallback(() => {
-    readNavigationActiveRef.current = false
-    enterFollowingMode('scroll-to-bottom')
-    stickToEffectiveBottom('smooth')
-  }, [enterFollowingMode, stickToEffectiveBottom])
+  const scrollToBottom = useCallback(
+    (behavior: 'instant' | 'smooth' = 'smooth') => {
+      readNavigationActiveRef.current = false
+      if (behavior === 'instant') cancelBottomScroll()
+      enterFollowingMode('scroll-to-bottom')
+      stickToEffectiveBottom(behavior)
+    },
+    [cancelBottomScroll, enterFollowingMode, stickToEffectiveBottom]
+  )
 
   const scrollToTop = useCallback(
     (behavior: ScrollBehavior = 'instant') => {

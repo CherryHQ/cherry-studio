@@ -1,59 +1,67 @@
-import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
-const eslint = new ESLint()
-const ruleId = 'tx-boundary/no-ambient-db-in-tx'
+import { lintFixture } from '../lint/__tests__/lint-fixture'
 
-async function diagnostics(code: string, file = 'ModelService.ts') {
-  const [result] = await eslint.lintText(code, { filePath: `src/main/data/services/${file}` })
-  expect(result.messages.filter((message) => message.fatal)).toEqual([])
-  return result.messages.filter((message) => message.ruleId === ruleId)
+function diagnostics(code: string, file = 'ModelService.ts') {
+  return lintFixture(code, `src/main/data/services/${file}`).filter(
+    ({ ruleId }) => ruleId === 'tx-boundary/no-ambient-db-in-tx'
+  )
 }
 
 describe('transaction boundary lint gate', () => {
-  it('blocks a global database lookup in a transaction method as an error', async () => {
-    const messages = await diagnostics(`
+  it('blocks a global database lookup in a transaction method as an error', () => {
+    const messages = diagnostics(`
       class ModelService {
         findByIdTx(tx, id) { return application.get('DbService').getDb().select(id) }
       }
     `)
-    expect(messages).toEqual(expect.arrayContaining([expect.objectContaining({ severity: 2, messageId: 'ambientDb' })]))
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ severity: 'error', message: expect.stringContaining('depends on DbService') })
+      ])
+    )
   })
 
-  it('blocks transaction escape through multiple same-class helpers', async () => {
-    const messages = await diagnostics(`
+  it('blocks transaction escape through multiple same-class helpers', () => {
+    const messages = diagnostics(`
       class ModelService {
         findByIdTx(tx, id) { return this.enrich(id) }
         enrich(id) { return this.lookup(id) }
         lookup(id) { return providerRegistryService.lookupModel('provider', id) }
       }
     `)
-    expect(messages).toEqual([expect.objectContaining({ severity: 2, messageId: 'serviceEscape', line: 5 })])
+    expect(messages).toEqual([
+      expect.objectContaining({ severity: 'error', message: expect.stringContaining('Use a `*Tx` method'), line: 5 })
+    ])
   })
 
-  it('blocks global database access through a same-class getter', async () => {
-    const messages = await diagnostics(`
+  it('blocks global database access through a same-class getter', () => {
+    const messages = diagnostics(`
       class ModelService {
         get db() { return application.get('DbService').getDb() }
         findByIdTx(tx, id) { return this.db.select(id) }
       }
     `)
-    expect(messages.some((message) => message.severity === 2 && message.messageId === 'ambientDb')).toBe(true)
+    expect(
+      messages.some((message) => message.severity === 'error' && message.message.includes('depends on DbService'))
+    ).toBe(true)
   })
 
-  it('checks callbacks in a helper reached from a transaction', async () => {
-    const messages = await diagnostics(`
+  it('checks callbacks in a helper reached from a transaction', () => {
+    const messages = diagnostics(`
       class ModelService {
         listTx(tx, ids) { return this.enrich(ids) }
         enrich(ids) { return ids.map(id => providerService.getByProviderId(id)) }
       }
     `)
-    expect(messages).toEqual([expect.objectContaining({ severity: 2, messageId: 'serviceEscape' })])
+    expect(messages).toEqual([
+      expect.objectContaining({ severity: 'error', message: expect.stringContaining('Use a `*Tx` method') })
+    ])
   })
 
-  it('allows caller-owned reads followed by explicit-context resolution', async () => {
+  it('allows caller-owned reads followed by explicit-context resolution', () => {
     expect(
-      await diagnostics(`
+      diagnostics(`
       class ModelService {
         findByIdTx(tx, id) {
           const context = providerService.getReasoningContextsByProviderIdsTx(tx, [id]).get(id)
@@ -65,8 +73,8 @@ describe('transaction boundary lint gate', () => {
     ).toEqual([])
   })
 
-  it('blocks reintroducing a service lookup behind the explicit-context resolver', async () => {
-    const messages = await diagnostics(
+  it('blocks reintroducing a service lookup behind the explicit-context resolver', () => {
+    const messages = diagnostics(
       `
       class ProviderRegistryService {
         resolveModel(context, id) { return this.getContext(context.id) }
@@ -75,12 +83,17 @@ describe('transaction boundary lint gate', () => {
     `,
       'ProviderRegistryService.ts'
     )
-    expect(messages).toEqual([expect.objectContaining({ severity: 2, messageId: 'contextLookup' })])
+    expect(messages).toEqual([
+      expect.objectContaining({
+        severity: 'error',
+        message: expect.stringContaining('without looking up another data service')
+      })
+    ])
   })
 
-  it('permits the runtime convenience wrapper to acquire provider context', async () => {
+  it('permits the runtime convenience wrapper to acquire provider context', () => {
     expect(
-      await diagnostics(
+      diagnostics(
         `
       class ProviderRegistryService {
         lookupModel(id) { return this.getContext(id) }
@@ -93,9 +106,9 @@ describe('transaction boundary lint gate', () => {
     ).toEqual([])
   })
 
-  it('handles recursive helpers without confusing methods on another class', async () => {
+  it('handles recursive helpers without confusing methods on another class', () => {
     expect(
-      await diagnostics(`
+      diagnostics(`
       class ModelService {
         listTx(tx, rows) { return this.enrich(rows) }
         enrich(rows) { return rows.length ? this.enrich(rows.slice(1)) : rows }

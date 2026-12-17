@@ -12,6 +12,8 @@ import { mcpServerService } from '@data/services/McpServerService'
 import type { McpServerSchemas } from '@shared/data/api/schemas/mcpServers'
 import {
   CreateMcpServerSchema,
+  ImportMcpServersSchema,
+  InstallMcpServerPresetSchema,
   ListMcpServersQuerySchema,
   ReorderMcpServersSchema,
   UpdateMcpServerSchema
@@ -35,6 +37,17 @@ export const mcpServerHandlers: HandlersFor<McpServerSchemas> = {
       mcpServerService.reorder(parsed.orderedIds)
       return undefined
     }
+  },
+
+  '/mcp-servers/import': {
+    POST: async ({ body }) => {
+      const { servers, idempotencyKey } = ImportMcpServersSchema.parse(body)
+      return mcpServerService.importMany(servers, { idempotencyKey })
+    }
+  },
+
+  '/mcp-servers/install-preset': {
+    POST: async ({ body }) => mcpServerService.installPreset(InstallMcpServerPresetSchema.parse(body))
   },
 
   '/mcp-servers/:id': {

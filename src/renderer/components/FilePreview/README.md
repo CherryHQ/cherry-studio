@@ -1,9 +1,9 @@
 # FilePreview
 
-`FilePreview` is the canonical read-only preview host for local files. Callers provide a file path and decide where the preview appears. The host validates the path target and selects the preview strategy. PDF, DOCX, PPTX, XLSX, RTF and images use the portable [file-preview package](../../../../packages/file-preview/README.md); HTML, Markdown, Mermaid, text and video remain local plugins. The Mermaid plugin renders the
+`FilePreview` is the canonical read-only preview host for local files. Callers provide a file path and decide where the preview appears. The host validates the path target and selects the preview strategy. PDF, DOCX, PPTX, XLSX, RTF and images use the portable [file-preview package](../../../../packages/file-preview/README.md); HTML, Markdown, Mermaid, EPUB, text and video remain local plugins. The Mermaid plugin renders the
 file with `MermaidPreview` in `contain` fit, edge to edge on the host's own background.
 
-The built-in plugins currently support HTML, images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp`, `.avif`, `.ico`, `.svg` — SVG renders via `<img>`, which never executes embedded scripts), browser-playable video (`.mp4`, `.webm`, `.m4v`), PDF, Word (`.docx`), Rich Text Format (`.rtf`), PowerPoint (`.pptx`), spreadsheets (`.xlsx`), Markdown (`.md`, `.markdown`, `.mdx`), Mermaid diagrams (`.mmd`, `.mermaid`), and text/source files. Files outside the text extension whitelist still use the text plugin when content sniffing identifies them as text.
+The built-in plugins currently support HTML, images (`.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp`, `.avif`, `.ico`, `.svg` — SVG renders via `<img>`, which never executes embedded scripts), browser-playable video (`.mp4`, `.webm`, `.m4v`), PDF, Word (`.docx`), Rich Text Format (`.rtf`), PowerPoint (`.pptx`), spreadsheets (`.xlsx`), Markdown (`.md`, `.markdown`, `.mdx`), Mermaid diagrams (`.mmd`, `.mermaid`), EPUB (`.epub`), and text/source files. EPUB displays text in spine order without images, original formatting, or a table-of-contents tree; the plugin explains preview failures. Files outside the text extension whitelist still use the text plugin when content sniffing identifies them as text.
 
 ## Path Contract
 
@@ -108,7 +108,7 @@ Embedded and tab previews are host composition choices, not `FilePreview` displa
 The public package has a static registry for its document and image formats. `ElectronFilePreview` supplies
 `PreviewSource` through file IPC, forwards PDF resource reads and diagnostics, and builds
 `SelectionReference` from its path and the same metadata request used to open the document. The desktop registry routes those formats through
-that adapter. Only HTML, Markdown, text and video keep application-owned plugins under `plugins/`.
+that adapter. HTML, Markdown, Mermaid, EPUB, text and video keep application-owned plugins under `plugins/`.
 All formats reuse layout and toolbar components exported by the package.
 
 For a desktop-only plugin, use this structure:
@@ -191,8 +191,8 @@ export const filePreviewRegistry = createFilePreviewRegistry({
 
 ## Composition Rules
 
-Keep the public `FilePreview` props minimal: `filePath`, optional `header`, optional `refreshKey`, optional `type`, and
-optional `onSelectionReference` and `onLineComment`. Follow these boundaries when adding formats or capabilities:
+Keep the public `FilePreview` props minimal: `filePath`, optional `header`, optional `origin`, optional `refreshKey`, optional `type`, and
+optional `onSelectionReference`, `onLineComment`, and `onLoadStateChange`. Follow these boundaries when adding formats or capabilities:
 
 - Express format differences as independent plugins. Do not add booleans such as `isPdf` or `isImage` to `FilePreview`.
 - The plugin owns its loading state, view state, and actions. Its toolbar receives only the state and callbacks required for rendering.
@@ -210,6 +210,8 @@ optional `onSelectionReference` and `onLineComment`. Follow these boundaries whe
   centered in its own row for Tab and standalone previews.
 
 This composition lets the same plugin work in embedded and tab hosts without format-specific branches.
+
+`onLoadStateChange` reports host metadata/plugin-resolution progress together with the caller's `refreshKey`; format-specific content loading remains inside the plugin. A failed refresh uses the existing explicit read-error state. The host rejects selection callbacks belonging to obsolete metadata while a refreshed request is pending.
 
 ## Selection References
 
@@ -288,6 +290,8 @@ and the target is in the viewport, rather than when an off-screen DOM line happe
 
 ## File I/O, States, and Errors
 
+The host acquires [file observation](../../../../docs/dev/references/file/file-observation.md) independently of any directory tree. The host attempts activation before reading metadata and content, and still allows a one-shot read when observation fails. External changes invalidate the source even when size and timestamps appear unchanged. Focus/visibility return revalidates; format plugins never create watchers. Observation availability remains separate from a successful read.
+
 - Opening surfaces should classify a clicked path before choosing UI: open directories in the file browser without a preview selection; send concrete files to `FilePreview`; let missing or inaccessible file selections reach `FilePreview` so it can show the unavailable state.
 - `FilePreview` uses this routing model:
 
@@ -299,14 +303,14 @@ and the target is in the viewport, rather than when an off-screen DOM line happe
 | Existing text file with a registered text plugin | Registered plugin after content sniff | Inline preview |
 | Existing text file with no registered extension | Text fallback plugin | Source preview |
 | Existing binary file with no registered plugin | Unsupported | Explanation plus safe default-app action |
-| Missing or inaccessible path | Unavailable | Explanation without an open action |
+| Missing or inaccessible path | Unavailable | Explanation without an open action. With `origin="internal"`, the description says the in-app file may be missing or damaged and points to Files for deletion. |
 | Invalid or non-absolute path | Invalid | Explanation without an open action |
 
 - Markdown previews read the complete document without a fixed file-size rejection limit.
 - Text, Markdown and HTML source bodies use the renderer's `FileEditor` in read-only mode, with Pierre
   row virtualization bound to the preview scroller. File editing uses the same component and
   viewer-theme preferences; the existing host still owns permissions, drafts and saving.
-- Local text plugins use `window.api.fs.readText`. Shared plugins read through `PreviewDocument`;
+- Local text plugins use `file.read_text`. Shared plugins read through `PreviewDocument`;
   they never access Electron APIs. The adapter serves whole-document reads with one full
   `file.read` and PDF ranges with 1 MiB range requests, checking every response against the
   metadata version. Size/mtime consistency checks apply to DOCX, PPTX, XLSX, RTF and images as

@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vitest'
 
 import { settingsMenu } from '@renderer/components/settingsMenu'
 import enUS from '@renderer/i18n/locales/en-us.json'
+import koKR from '@renderer/i18n/locales/ko-kr.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 
 import { settingsSearchSections } from '../aggregate'
+import { extensionsSearchSections } from '../extensionsSearch'
 import { rankEntries } from '../searchEngine'
 import { getSettingDomId } from '../types'
 
@@ -206,5 +208,50 @@ describe('settings search index aliases', () => {
   ])('query "%s" hits the indexed row via alias', (query, anchorId) => {
     const focusIds = rankEntries(query, settingsSearchSections, tEnUs).map((r) => r.focusId)
     expect(focusIds).toContain(focusIdOf(anchorId))
+  })
+})
+
+describe('Korean settings discovery', () => {
+  it.each([
+    ['언어', 'setting-general-display-language'],
+    ['프록시', 'setting-general-proxy-mode'],
+    ['자동시작', 'setting-general-launch-onboot'],
+    ['proxy', 'setting-general-proxy-mode']
+  ])('finds the setting for %s with a Korean interface', (query, focusId) => {
+    const results = rankEntries(
+      query,
+      settingsSearchSections,
+      (key) => String(lookup(koKR, key) ?? key),
+      (key) => String(lookup(enUS, key) ?? key)
+    )
+    expect(results.some((result) => result.focusId === focusId)).toBe(true)
+  })
+})
+
+describe('extensions search entries', () => {
+  it('excludes MCP, Skills, and Plugins from settingsMenu while resolving them via extensionsSearchSections', () => {
+    expect(settingsMenu.some((item) => /^\/settings\/(mcp|skills|plugins)/.test(item.route))).toBe(false)
+
+    for (const section of extensionsSearchSections) {
+      expect(lookup(zhCN, section.sectionTitleKey)).toBeTruthy()
+      expect(lookup(enUS, section.sectionTitleKey)).toBeTruthy()
+      for (const entry of section.entries) {
+        expect(lookup(zhCN, entry.titleKey)).toBeTruthy()
+        expect(lookup(enUS, entry.titleKey)).toBeTruthy()
+      }
+    }
+
+    const tEn = (key: string) => String(lookup(enUS, key) ?? key)
+    const mcpHits = rankEntries('mcp', extensionsSearchSections, tEn)
+    expect(mcpHits[0]).toMatchObject({ route: '/app/marketplace/mcp' })
+
+    const pluginHits = rankEntries('plugins', extensionsSearchSections, tEn)
+    expect(pluginHits[0]).toMatchObject({ route: '/app/marketplace/plugins' })
+
+    const skillHits = rankEntries('skills', extensionsSearchSections, tEn)
+    expect(skillHits[0]).toMatchObject({ route: '/app/marketplace/skills' })
+
+    const sourceHits = rankEntries('sources', extensionsSearchSections, tEn)
+    expect(sourceHits[0]).toMatchObject({ route: '/app/marketplace/sources' })
   })
 })

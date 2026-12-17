@@ -1,7 +1,10 @@
 import * as fs from 'node:fs'
 import { readFile } from 'node:fs/promises'
-import os from 'node:os'
 import path from 'node:path'
+
+import chardet from 'chardet'
+import iconv from 'iconv-lite'
+import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
@@ -25,9 +28,6 @@ import {
 // SoT lives in `@shared/utils/file` (filename topic); callers migrate to the
 // shared path opportunistically.
 export { sanitizeFilename, validateFileName } from '@shared/utils/file'
-import chardet from 'chardet'
-import iconv from 'iconv-lite'
-import { v4 as uuidv4 } from 'uuid'
 
 const logger = loggerService.withContext('Utils:File')
 
@@ -67,7 +67,7 @@ export function resolveAndValidatePath(baseDir: string, relativePath: string): s
 
 export function untildify(pathWithTilde: string) {
   if (pathWithTilde.startsWith('~')) {
-    const homeDirectory = os.homedir()
+    const homeDirectory = application.getPath('sys.home')
     return pathWithTilde.replace(/^~(?=$|\/|\\)/, homeDirectory)
   }
   return pathWithTilde

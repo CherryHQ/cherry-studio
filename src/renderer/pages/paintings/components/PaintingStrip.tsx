@@ -6,10 +6,11 @@ import { useTranslation } from 'react-i18next'
 import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@cherrystudio/ui/lib/utils'
 
+import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
 import type { PaintingStripEntry } from '../hooks/usePaintingHistory'
 import type { PaintingData } from '../model/types/paintingData'
 import { paintingClasses } from '../paintingPrimitives'
-import { getPaintingFileUrl } from '../utils/paintingFileUrl'
+import { isSvgPaintingFile } from '../utils/paintingSvgFile'
 import PaintingSkeletonSurface from './PaintingSkeletonSurface'
 
 interface PaintingStripProps {
@@ -34,14 +35,15 @@ const PaintingStripItem: FC<{
   selectLabel: string
   deleteLabel: string
 }> = ({ painting, selected, loading, onDelete, onSelect, selectLabel, deleteLabel }) => {
-  const previewFile = painting.files?.[0]
-  const previewUrl = previewFile ? getPaintingFileUrl(previewFile) : undefined
+  // Layered SVG output ships with a raster preview; it makes the cheaper thumbnail.
+  const previewFile = painting.files?.find((file) => !isSvgPaintingFile(file)) ?? painting.files?.[0]
+  const previewUrl = usePaintingFileDisplayUrl(previewFile)
 
   return (
     <div className={cn(paintingClasses.historyItem, selected && paintingClasses.historyItemActive)}>
       <button
         type="button"
-        className="absolute inset-0 z-0"
+        className="absolute inset-0 z-0 rounded-[12px]"
         aria-label={selectLabel}
         onClick={() => onSelect(painting)}>
         <span className="pointer-events-none absolute inset-0 overflow-hidden rounded-[12px]">

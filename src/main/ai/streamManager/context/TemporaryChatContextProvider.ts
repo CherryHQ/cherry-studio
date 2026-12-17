@@ -8,10 +8,10 @@ import { v7 as uuidv7 } from 'uuid'
 
 import { assistantDataService } from '@data/services/AssistantService'
 import { loggerService } from '@logger'
-import { isAgentSessionTopic } from '@main/ai/agentSession/topic'
 import { resolveContextSettings } from '@main/ai/contextBuild/resolveContextSettings'
 import { resolveGlobalContextSettings } from '@main/ai/contextBuild/resolveRequestContextSettings'
 import { temporaryChatService } from '@main/data/services/TemporaryChatService'
+import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { toContentRole } from '@shared/data/types/message'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import { getKnowledgeBaseIdsFromParts } from '@shared/data/types/uiParts'
@@ -139,7 +139,8 @@ export class TemporaryChatContextProvider implements ChatContextProvider {
       knowledgeBaseIds: getKnowledgeBaseIdsFromParts(req.userMessageParts),
       reasoningEffort: req.trigger === 'submit-message' ? req.reasoningEffort : undefined,
       serviceTier: req.trigger === 'submit-message' ? req.serviceTier : undefined,
-      ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {})
+      ...(req.trigger === 'submit-message' && req.fastMode ? { fastMode: true } : {}),
+      ...(req.trigger === 'submit-message' && req.oneShot ? { oneShot: true } : {})
     }
 
     temporaryChatService.retainAvatar(req.topicId, messageSnapshot?.avatarFileId)

@@ -353,6 +353,18 @@ describe('Windows system TTS adapter', () => {
     expect(await readdir(directory)).toEqual([])
   })
 
+  it('replaces isolated UTF-16 surrogates and preserves emoji in Windows synthesis text', async () => {
+    const result = await createWindowsSpeechModel({ voice: voices[0].id }).doGenerate({
+      text: 'High \uD800, low \uDC00, emoji \u{1F600}'
+    })
+
+    expect(mocks.nativeRequest.mock.lastCall?.[0]).toMatchObject({
+      operation: 'synthesize',
+      text: 'High \uFFFD, low \uFFFD, emoji \u{1F600}'
+    })
+    expect(result.audio).toEqual(new Uint8Array(wav))
+  })
+
   it.each([{ voice: 'missing' }, { voice: voices[0].id, language: 'en-US' }])(
     'does not substitute another voice for %j',
     async (options) => {

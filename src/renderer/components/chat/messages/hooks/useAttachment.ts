@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { loggerService } from '@logger'
 import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
-import { FILE_TYPE, type FileType } from '@renderer/types/file'
+import { readTextFile } from '@renderer/utils/file'
+import { FILE_TYPE, type FileType } from '@shared/types/file'
 
 const logger = loggerService.withContext('FileAction')
 
@@ -19,7 +20,7 @@ export function useAttachment() {
     async (path: string, title: string, fileType: FileType, extension?: string) => {
       try {
         if (fileType === FILE_TYPE.TEXT) {
-          const content = await window.api.fs.readText(path)
+          const content = await readTextFile(path, { detectEncoding: true })
           let ext = extension
           if (ext?.startsWith('.')) {
             ext = ext.replace('.', '')

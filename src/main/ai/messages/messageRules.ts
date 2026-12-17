@@ -11,6 +11,7 @@ import { convertToModelMessages, isToolUIPart, type ModelMessage, type ToolSet, 
 
 import { withUserDenialFeedback } from '@shared/ai/toolDenialFeedback'
 
+import { isSignedGeminiWhitespace } from './geminiTextSignature'
 import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
 import { renderPersistedToolOutputs } from './persistedOutputRendering'
 
@@ -97,10 +98,29 @@ export function coalesceConsecutiveSameRole(messages: ModelMessage[]): ModelMess
  */
 export function ensureNonEmptyAssistantContent(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((m) =>
-    m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0
+    m.role === 'assistant' &&
+    ((Array.isArray(m.content) && m.content.length === 0) ||
+      (typeof m.content === 'string' && m.content.trim().length === 0))
       ? { ...m, content: [{ type: 'text', text: '...' }] }
       : m
   )
+}
+
+/** Opaque provider replay state that makes an otherwise blank reasoning block meaningful on replay. */
+function hasOpaqueReasoningReplayState(metadata: Record<string, unknown> | undefined): boolean {
+  if (!metadata) return false
+  const anthropic = metadata.anthropic as Record<string, unknown> | undefined
+  if (typeof anthropic?.redactedData === 'string' && anthropic.redactedData.length > 0) return true
+  const openrouter = metadata.openrouter as Record<string, unknown> | undefined
+  if (Array.isArray(openrouter?.reasoning_details) && openrouter.reasoning_details.length > 0) return true
+  return Object.values(metadata).some((entry) => {
+    if (!entry || typeof entry !== 'object') return false
+    const record = entry as Record<string, unknown>
+    return (
+      (typeof record.reasoningEncryptedContent === 'string' && record.reasoningEncryptedContent.length > 0) ||
+      (typeof record.itemId === 'string' && record.itemId.length > 0)
+    )
+  })
 }
 
 /** Intersection of the provider rules: OpenAI `^[a-zA-Z0-9_-]{1,64}$`, Gemini's leading letter/underscore. */
@@ -176,6 +196,37 @@ export function dropUnansweredApprovals<T extends UIMessage>(messages: T[]): T[]
       parts: message.parts.filter((part) => !isToolUIPart(part) || part.state !== 'approval-requested')
     }
   })
+}
+
+function hasEncryptedWebSearchResult(output: unknown): boolean {
+  if (!Array.isArray(output)) return false
+  return output.some((result) => {
+    if (typeof result !== 'object' || result === null) return false
+    const block = result as { type?: unknown; encryptedContent?: unknown; encrypted_content?: unknown }
+    return (
+      block.type === 'web_search_result' &&
+      (typeof block.encryptedContent === 'string' || typeof block.encrypted_content === 'string')
+    )
+  })
+}
+
+function isEncryptedProviderWebSearch(part: UIMessage['parts'][number]): boolean {
+  if (!isToolUIPart(part) || part.providerExecuted !== true || part.state !== 'output-available') return false
+  const toolName = part.type === 'dynamic-tool' ? part.toolName : part.type.slice('tool-'.length)
+  return toolName === 'webSearch' && hasEncryptedWebSearchResult(part.output)
+}
+
+/** Drop opaque provider search payloads because history edits can invalidate them. */
+function dropEncryptedProviderWebSearchResults<T extends UIMessage>(messages: T[]): T[] {
+  let out: T[] | undefined
+  messages.forEach((message, messageIndex) => {
+    if (message.role !== 'assistant') return
+    const parts = message.parts.filter((part) => !isEncryptedProviderWebSearch(part))
+    if (parts.length === message.parts.length) return
+    out ??= [...messages]
+    out[messageIndex] = { ...message, parts }
+  })
+  return out ?? messages
 }
 
 /** Replay input that is not a JSON object reaches providers as tool_use.input; Anthropic rejects it: "Input should be an object" (#22503).
@@ -326,8 +377,8 @@ export function renderEditedReasoningAsThinkText<T extends UIMessage>(messages: 
  * render persisted tool-output envelopes back into their <persisted-output> markers →
  * attribute a user's denial reason to the user → make legacy v1 tool names wire-legal →
  * strip media the model can't accept → drop tool
- * calls parked on an unanswered approval → drop tool parts with non-object replay inputs →
- * restore inferable legacy step boundaries →
+ * calls parked on an unanswered approval → drop provider search results with opaque encrypted
+ * payloads → drop tool parts with non-object replay inputs → restore inferable legacy step boundaries →
  * rewrite renderer-edited signed reasoning as `<think>` text →
  * convert, dropping incomplete tool calls that would otherwise dangle without a result →
  * gate media inside tool-result outputs by `toolResultCaps` (wire-aware, see
@@ -338,23 +389,36 @@ export async function toModelMessages(
   messages: UIMessage[],
   caps?: MediaCapabilities,
   tools?: ToolSet,
-  toolResultCaps?: MediaCapabilities
+  toolResultCaps?: MediaCapabilities,
+  options: { preserveEmptyAnthropicThinking?: boolean; preserveSignedGeminiWhitespace?: boolean } = {}
 ): Promise<ModelMessage[]> {
   const rendered = attributeUserDenialReasons(sanitizeDynamicToolNames(renderPersistedToolOutputs(messages), tools))
   const shaped = restoreLegacyToolStepBoundaries(
     deduplicateLocalToolParts(
-      dropNonObjectToolInputs(dropUnansweredApprovals(stripUnsupportedMedia(rendered, caps ?? ALL_MEDIA)))
+      dropNonObjectToolInputs(
+        dropEncryptedProviderWebSearchResults(
+          dropUnansweredApprovals(stripUnsupportedMedia(rendered, caps ?? ALL_MEDIA))
+        )
+      )
     )
   )
-  // Anthropic serializes signed reasoning even when blank, which Bedrock rejects.
-  // Redacted thinking has redactedData instead of a signature and must survive.
+  // Anthropic Messages needs signed blocks even without display text. Keep the existing
+  // blank-reasoning filter for other adapters, which can reject those blocks.
   const replayable = shaped.map((message) => {
-    const parts = message.parts.filter(
-      (part) =>
-        part.type !== 'reasoning' ||
-        part.text.trim().length > 0 ||
-        typeof part.providerMetadata?.anthropic?.signature !== 'string'
-    )
+    const parts = message.parts.filter((part) => {
+      if (message.role === 'assistant' && part.type === 'text') {
+        return (
+          part.text.trim().length > 0 ||
+          (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata))
+        )
+      }
+      if (part.type !== 'reasoning' || part.text.trim().length > 0) return true
+      return (
+        (options.preserveEmptyAnthropicThinking && !!part.providerMetadata?.anthropic?.signature) ||
+        (options.preserveSignedGeminiWhitespace && isSignedGeminiWhitespace(part.text, part.providerMetadata)) ||
+        hasOpaqueReasoningReplayState(part.providerMetadata)
+      )
+    })
     return parts.length === message.parts.length ? message : { ...message, parts }
   })
   const model = await convertToModelMessages(renderEditedReasoningAsThinkText(replayable), {

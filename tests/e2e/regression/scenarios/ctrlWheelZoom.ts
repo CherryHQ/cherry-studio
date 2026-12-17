@@ -129,7 +129,16 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     return state
   }
   const detach = async () => {
-    const tab = page.getByTestId('app-shell-tab-strip').locator(`[data-tab-id="${detachedTabId}"]`)
+    const strip = page.getByTestId('app-shell-tab-strip')
+    const tab = detachedTabId
+      ? strip.locator(`[data-tab-id="${detachedTabId}"]`)
+      : strip.getByRole('button', { name: 'Knowledge Base', exact: true })
+    if (!detachedTabId) {
+      const tabId = await tab.getAttribute('data-tab-id')
+      if (!tabId) throw new Error('Knowledge Base tab ID is missing')
+      detachedTabId = tabId
+      await screenshot(page, 'ZOOM-01 tab identity before detach')
+    }
     await tab.click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Open in New Window', exact: true }).click()
     child = await app.window('/windows/subWindow/', detachedTabId)
@@ -144,7 +153,7 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     await screenshot(page, 'ZOOM-01 baseline 100 percent on fixed display')
     expect(resetFactor).toBe(1)
     await selectSidebarApp(page, 'Chat')
-    const ordinaryHost = () => page.locator('[data-ui~="app.sidebar"]')
+    const ordinaryHost = () => page.locator('#app-sidebar')
     await wheel(ordinaryHost(), 'main increase')
     await check(page, 'ZOOM-01 main 110 percent', 1.1, { feedback: true })
     const firstToastStillVisible = await zoomToasts(page).isVisible()
@@ -184,12 +193,6 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
 
     await adjust(0, true)
     await selectSidebarApp(page, 'Knowledge Base')
-    const knowledgeTab = page
-      .getByTestId('app-shell-tab-strip')
-      .getByRole('button', { name: 'Knowledge Base', exact: true })
-    detachedTabId = (await knowledgeTab.getAttribute('data-tab-id'))!
-    await screenshot(page, 'ZOOM-01 tab identity before detach')
-    expect(detachedTabId).toBeTruthy()
     let detached = await detach()
     const detachedHost = () => detached.getByRole('button', { name: 'Back to Main Window', exact: true })
     await wheel(detachedHost(), 'detached first mount')
@@ -209,15 +212,18 @@ export async function ctrlWheelZoom(app: RegressionApp, mainWindow: Page, testIn
     await page.bringToFront()
 
     const image = await readFile('resources/data/painting-templates/images/monochrome-suit.webp')
-    const entry: FileEntry = await page.evaluate(
-      (data) =>
-        window.api.file.createInternalEntry({
+    const entry = await page.evaluate(
+      async (data) => {
+        const response = (await window.api.ipcApi.request('file.create_internal_entry', {
           source: 'bytes',
           data: new Uint8Array(data),
           name: 'ZOOM-01 ownership',
           ext: 'webp',
           cleanupPolicy: 'manual'
-        }),
+        })) as { ok: boolean; data?: FileEntry; error?: unknown }
+        if (!response.ok || !response.data) throw new Error(JSON.stringify(response.error ?? response))
+        return response.data
+      },
       [...image]
     )
     file = entry

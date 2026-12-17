@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
+import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 
 import { getContextUsageColor, normalizeContextUsagePercentage } from './contextUsageColor'
 import { ContextUsageMeter } from './ContextUsageMeter'
@@ -25,6 +26,7 @@ interface ContextUsageSummaryProps {
   summaryClassName?: string
   isBusy?: boolean
   collapsible?: boolean
+  tokenFormat?: ContextUsageDisplayFormat
   description?: string
   children?: ReactNode
 }
@@ -37,6 +39,7 @@ export function ContextUsageSummary({
   summaryClassName,
   isBusy = false,
   collapsible = false,
+  tokenFormat = 'exact',
   description,
   children
 }: ContextUsageSummaryProps) {
@@ -48,6 +51,8 @@ export function ContextUsageSummary({
 
   const exact = (tokens: number) => tokens.toLocaleString(i18n.resolvedLanguage)
   const compact = (tokens: number) => tokens.toLocaleString('en-US', { notation: 'compact', maximumFractionDigits: 1 })
+  const compactSummary = (tokens: number) => tokens.toLocaleString('en-US', { notation: 'compact' })
+  const formatTokenCount = tokenFormat === 'compact' ? compactSummary : exact
   const details = [data?.estimated && t('chat.message.token_details.cost_estimated'), description]
     .filter(Boolean)
     .join(' · ')
@@ -95,8 +100,7 @@ export function ContextUsageSummary({
           {!collapsible && (
             <div className="flex items-center justify-between gap-3 text-muted-foreground">
               <span className="shrink-0" title={details || undefined}>
-                {data.usedTokens.toLocaleString(i18n.resolvedLanguage)} /{' '}
-                {data.maxTokens.toLocaleString(i18n.resolvedLanguage)} ({percentage}%)
+                {formatTokenCount(data.usedTokens)} / {formatTokenCount(data.maxTokens)} ({percentage}%)
               </span>
               <span className="min-w-0 truncate">{data.modelName}</span>
             </div>

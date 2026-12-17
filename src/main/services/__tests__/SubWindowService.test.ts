@@ -53,6 +53,7 @@ const {
 })
 
 vi.mock('@main/core/platform', () => ({
+  isDev: false,
   get isMac() {
     return platformState.isMac
   },

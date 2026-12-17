@@ -8,8 +8,8 @@ import { drizzle } from 'drizzle-orm/better-sqlite3'
 import { afterAll, beforeAll, beforeEach } from 'vitest'
 
 import { applyMigrations } from '@data/db/applyMigrations'
-import { registerKnowledgeFunctions } from '@data/db/knowledgeFunctions'
 import { SeedRunner } from '@data/db/seeding/SeedRunner'
+import { registerSqliteFunctions } from '@data/db/sqliteFunctions'
 import type { DbType, ISeeder } from '@data/db/types'
 
 import { copyMigrationPrefix, resolveMigrationsPath } from './internal/migrationsPath'
@@ -20,6 +20,8 @@ export interface TestDatabaseOptions {
   seeders?: ISeeder[]
   /** Initialize from the real migration prefix strictly before this tag. */
   beforeMigration?: string
+  /** Use the same WAL journal mode as the production database. */
+  wal?: boolean
 }
 
 export interface TestDatabaseHandle {
@@ -84,10 +86,13 @@ export function setupTestDatabase(options: TestDatabaseOptions = {}): TestDataba
     tempDir = mkdtempSync(join(tmpdir(), 'cs-test-db-'))
     const dbPath = join(tempDir, 'test.db')
     sqlite = new Database(dbPath)
-    registerKnowledgeFunctions(sqlite)
+    registerSqliteFunctions(sqlite)
     db = drizzle({ client: sqlite, casing: 'snake_case' })
 
     // Per-connection PRAGMAs — better-sqlite3 keeps one connection, so set once.
+    if (options.wal && sqlite.pragma('journal_mode = WAL', { simple: true }) !== 'wal') {
+      throw new Error('Harness init: could not enable WAL journal mode')
+    }
     sqlite.pragma('foreign_keys = ON')
     sqlite.pragma('synchronous = NORMAL')
 

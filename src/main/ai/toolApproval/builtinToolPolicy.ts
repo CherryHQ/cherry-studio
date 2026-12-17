@@ -1,3 +1,6 @@
+import { mcpServerService } from '@data/services/McpServerService'
+import { buildCherryBuiltinMcpToolName, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
+import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
 import {
@@ -53,10 +56,14 @@ export function listBuiltinToolPolicies(query: BuiltinToolPolicyQuery = {}): Bui
 /** Resolve a Claude-style MCP runtime name against the servers this session actually mounted. */
 export function findBuiltinToolPolicy(
   runtimeName: string,
-  mountedServers: ReadonlySet<string>
+  mountedServers: ReadonlySet<string>,
+  input?: Readonly<Record<string, unknown>>
 ): BuiltinToolPolicyEntry | undefined {
   const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
-  if (entry && mountedServers.has(entry.serverName)) return entry
+  if (entry && mountedServers.has(entry.serverName)) {
+    const access = input && resolveMcpSkillToolAccess(runtimeName, input)
+    return access ? { ...entry, approval: access.approval === 'auto' ? 'auto' : 'required' } : entry
+  }
   for (const server of mountedServers) {
     const policy = MOUNTED_TOOL_POLICY_PROVIDERS.get(server)?.().find(
       (candidate) => toMcpRuntimeName(candidate) === runtimeName
@@ -66,12 +73,27 @@ export function findBuiltinToolPolicy(
   return undefined
 }
 
+export function resolveMcpSkillToolAccess(runtimeName: string, input: Readonly<Record<string, unknown>>) {
+  const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
+  if (
+    entry?.serverName !== 'skills' ||
+    (entry.toolName !== 'load_mcp_skill' && entry.toolName !== 'read_mcp_skill_file') ||
+    typeof input.server_id !== 'string' ||
+    typeof input.skill_uri !== 'string'
+  )
+    return undefined
+  const server = mcpServerService.findByIdOrName(input.server_id)
+  return server?.id === input.server_id && server.isActive
+    ? resolveMcpSourceSkillAccess(server, input.skill_uri)
+    : { enabled: false, approval: 'prompt' as const }
+}
+
 /** Standard MCP runtime name used by Claude Code and legacy bridged identities. */
 export function toMcpRuntimeName(ref: Pick<BuiltinToolPolicyEntry, 'serverName' | 'toolName'>): string {
-  return `mcp__${ref.serverName}__${ref.toolName}`
+  return buildRawMcpToolName(ref.serverName, ref.toolName)
 }
 
 /** Convenience for the non-policy citation call site. */
 export function toCherryBuiltinRuntimeName(toolName: string): string {
-  return toMcpRuntimeName({ serverName: 'cherry-tools', toolName })
+  return buildCherryBuiltinMcpToolName(toolName)
 }

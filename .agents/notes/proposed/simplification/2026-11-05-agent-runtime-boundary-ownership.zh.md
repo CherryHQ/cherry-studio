@@ -13,7 +13,7 @@ Status: proposed
 | 边界 | 当前的重建行为 | 归属代码 |
 | --- | --- | --- |
 | 提交输入 | 每个 driver 都保留完整产品输入，以便之后通过原生 ID 把 `messageSnapshot`、`headless` 和原始消息交回 Main。 | [Main 输入契约](../../../../src/main/ai/runtime/types.ts)、[会话所有者](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts) |
-| 子线程访问 | 配置回调、工具结果、原生任务事件和关系事件分别填充来源、就绪、句柄和投影映射。 | [Pi 连接](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.ts)、[Durable 连接](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts)、[Claude 连接](../../../../src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts) |
+| 子线程访问 | 配置回调、工具结果、原生任务事件和关系事件分别填充来源、就绪、句柄和投影映射。 | Pi 连接、[Durable 连接](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts)、[Claude 连接](../../../../src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts) |
 | 原生控制 | Main 再次解释 Claude 生命周期和任务回执；Durable 轮询待处理输入，弥补活动状态与输入事实独立交付的缺口。 | [Claude 状态](../../../../src/main/ai/runtime/claudeCode/ClaudeRuntimeState.ts)、[Durable adapter](../../../../packages/agent-runtime-pi-durable/src/runtime.ts) |
 | 内容证据 | Claude 展示装饰器保留消息并构造归档；观察别名及历史／实时来源通过额外通道传递。 | [Claude 元数据](../../../../src/main/ai/runtime/claudeCode/ClaudeMessageMetadata.ts)、[根投影](../../../../src/main/ai/agentSession/ThreadProjection.ts)、[子投影](../../../../src/main/ai/agentSession/ChildThreadProjection.ts) |
 | 用量 | Main 先把原始 Claude SDK 流帧合并为调用，再应用产品价格和归属规则。 | [Claude 连接](../../../../src/main/ai/runtime/claudeCode/ClaudeCodeRuntimeDriver.ts)、[用量归属](../../../../src/main/ai/agentSession/AgentSessionUsageAttribution.ts) |
@@ -191,7 +191,7 @@ Gateway 路径继续以 `provider-calls` 为唯一采集所有者。`AgentSessio
 | 原生契约 | `packages/agent-runtime-pi/tests/runtime.test.ts`、`startupObservation.test.ts`、`runtimeLifecycle.test.ts`；`packages/agent-runtime-pi-durable/tests/runtime.test.ts`、`pendingObservation.test.ts`、`recoveryConfiguration.test.ts`；`packages/agent-runtime-claude-code/tests/runtime.test.ts`、`observation.test.ts`、`projection.test.ts` |
 | 桌面桥接 | `src/main/ai/runtime/pi/PiRuntimeConnection.test.ts`；`src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.test.ts`；`src/main/ai/runtime/claudeCode/__tests__/ClaudeCodeRuntimeDriver.test.ts`、`desktopRuntime.integration.test.ts`、`ClaudeMessageMetadata.test.ts`、`ClaudeRuntimeState.test.ts` |
 | 输入、写入屏障与持久化 | `src/main/ai/agentSession/__tests__/AgentSessionRuntimeService.test.ts`、`agentSessionRuntimeState.test.ts`、`AgentSessionRuntimeService.child.test.ts`、`AgentSessionRuntimeService.handoff.test.ts`、`ChildThreadProjection.test.ts`、`AgentSessionArchivePersistence.integration.test.ts`、`AgentSessionUsageAttribution.test.ts` |
-| 可观察的产品结果 | `src/renderer/services/aiTransport/__tests__/ExecutionStreamOverlayService.test.ts`、`MessageProjectionService.test.ts`；受影响 runtime 对脚本化本地端点执行的原生契约探针 |
+| 可观察的产品结果 | `src/renderer/hooks/__tests__/useHistoryReplies.test.ts`、`MessageProjectionService.test.ts`；受影响 runtime 对脚本化本地端点执行的原生契约探针 |
 
 每个代码阶段运行 `pnpm change:scope --base <verified-base>`，查看 `pnpm check --plan --base <verified-base>`，并检查 `pnpm docs:affected --base <verified-base>`。使用明确文件过滤的 package／Main／renderer 测试包装命令、变更文件格式化／lint，以及受影响 package build／typecheck。全项目测试和平台打包留给 CI。上表标出受影响消费者，并非要求每阶段重跑所有文件。
 
@@ -436,7 +436,7 @@ Electron 验证还发现一条既有持久化旁路：手动压缩的完成标�
 | Pi／Durable 后台分支 | 当前两个连接都发出固定 `awaitingReply: false`；Durable 在对照 main 上也如此。 | 需要使用明确的后台工具参数验证；既有 main 代码不等于已确认的跨 runtime 产品约定。 |
 | 现有自动化测试 | Main 的同回复测试人工传入等待状态，Claude control 及桌面桥接测试却断言后台 `awaitingReply: false`。 | 各层绿色没有证明彼此使用相同契约；这些断言需要由产品结果回归覆盖，不能继续作为通过证据。 |
 
-代码核对入口：[Claude 控制](../../../../packages/agent-runtime-claude-code/src/control.ts)、[Pi 连接](../../../../src/main/ai/runtime/pi/PiRuntimeConnection.ts)、[Durable 连接](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts)、[Main 回复状态](../../../../src/main/ai/agentSession/agentSessionRuntimeState.ts)、[Main 回复交接](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts)。字段保留与删改必须遵守第 1 节的现有所有权，不新增通用 scheduler 或第二套回复状态机。
+代码核对入口：[Claude 控制](../../../../packages/agent-runtime-claude-code/src/control.ts)、Pi 连接、[Durable 连接](../../../../src/main/ai/runtime/piDurable/PiDurableRuntimeConnection.ts)、[Main 回复状态](../../../../src/main/ai/agentSession/agentSessionRuntimeState.ts)、[Main 回复交接](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts)。字段保留与删改必须遵守第 1 节的现有所有权，不新增通用 scheduler 或第二套回复状态机。
 
 #### 12.4 修复与验收清单
 

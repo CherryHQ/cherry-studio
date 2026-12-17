@@ -541,12 +541,7 @@ describe('useChatVirtualizerRuntime', () => {
         }
         act(() => runtime!.scrollerProps.onScrollEnd())
         if (ending === 'finish') {
-          expect(scroller.scrollTop).toBe(800)
-          act(() => {
-            scroller.scrollTop = 1100
-            runtime!.scrollerProps.onScroll(1100)
-            runtime!.scrollerProps.onScrollEnd()
-          })
+          expect(scroller.scrollTop).toBe(1100)
         }
         act(() => {
           scrollHeight = 1700
@@ -558,6 +553,29 @@ describe('useChatVirtualizerRuntime', () => {
       }
     }
   )
+
+  it('reaches the last message immediately when an instant jump replaces a bottom animation', () => {
+    let runtime: ChatVirtualizerRuntime<string> | undefined
+    render(<RuntimeDomProbe items={['message-a', 'message-b']} onRuntime={(value) => (runtime = value)} />)
+    const scroller = runtime!.scrollerRef.current!
+    setElementMetric(scroller, 'scrollHeight', () => 2400)
+    setElementMetric(scroller, 'clientHeight', () => 400)
+    runtime!.vlistHandleRef.current = createHandle(scroller, {
+      scrollToIndex: (index, options) => {
+        if (index === 1 && !options?.smooth) scroller.scrollTop = 2000
+      },
+      scrollTo: (offset) => {
+        scroller.scrollTop = offset
+      }
+    })
+    scroller.scrollTop = 100
+    act(() => runtime!.takeUserControl('user-scrolled-up'))
+    act(() => runtime!.scrollToBottom())
+    expect(scroller.scrollTop).toBe(100)
+
+    act(() => runtime!.scrollToBottom('instant'))
+    expect(scroller.scrollTop).toBe(2000)
+  })
 
   it('hides the scroll-to-bottom button after programmatic scroll to bottom', () => {
     let runtime: ChatVirtualizerRuntime<string> | undefined

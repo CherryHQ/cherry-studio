@@ -1,5 +1,5 @@
 import { MockUseDataApiUtils, mockUseQuery } from '@test-mocks/renderer/useDataApi'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import i18next from 'i18next'
 import type { ComponentProps } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -18,7 +18,9 @@ vi.unmock('@cherrystudio/ui')
 
 const state = vi.hoisted(() => ({
   active: true,
+  navigate: vi.fn(),
   visible: true,
+  taskId: 'task' as string | undefined,
   notificationId: undefined as string | undefined,
   runStatus: 'failed' as 'failed' | 'completed'
 }))
@@ -27,8 +29,8 @@ vi.mock('@renderer/hooks/tab', async (importOriginal) => ({
   useIsActiveTab: () => state.active
 }))
 vi.mock('@tanstack/react-router', () => ({
-  getRouteApi: () => ({ useSearch: () => ({ taskId: 'task', notificationId: state.notificationId }) }),
-  useNavigate: () => vi.fn()
+  getRouteApi: () => ({ useSearch: () => ({ taskId: state.taskId, notificationId: state.notificationId }) }),
+  useNavigate: () => state.navigate
 }))
 vi.mock('@renderer/hooks/agent/useTasks', () => ({
   TASKS_PAGE_LIMIT: 50,
@@ -51,11 +53,19 @@ vi.mock('../AgentChat', () => ({
     locateMessageId,
     locateToEnd,
     onLocateMessageHandled,
+    pane,
     paneOpen,
-    conversationToolbar
+    conversationToolbar,
+    onStartNewTaskConversation,
+    centerSurface
   }: ComponentProps<typeof AgentChat>) => (
     <>
       <header>{conversationToolbar}</header>
+      <aside>{pane}</aside>
+      <main>{centerSurface?.content}</main>
+      <button type="button" onClick={() => onStartNewTaskConversation?.('task-agent')}>
+        New conversation
+      </button>
       <button type="button" aria-expanded={paneOpen} onClick={onLocateMessageHandled}>
         {locateMessageId ?? (locateToEnd ? 'latest' : 'no request')}
       </button>
@@ -67,9 +77,26 @@ afterEach(() => {
   clearConversationLocate('task-tab')
   state.visible = true
   state.active = true
+  state.taskId = 'task'
   state.notificationId = undefined
   state.runStatus = 'failed'
+  state.navigate.mockReset()
   MockUseDataApiUtils.resetMocks()
+  vi.restoreAllMocks()
+})
+
+it('opens the newly created conversation by ID instead of routing to the existing conversations', async () => {
+  MockUseDataApiUtils.mockMutationSuccess('POST', '/agent-sessions', { id: 'created-session' } as never)
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+
+  act(() => screen.getByRole('button', { name: 'New conversation' }).click())
+  await waitFor(() =>
+    expect(state.navigate).toHaveBeenCalledWith({ to: '/app/agents', search: { sessionId: 'created-session' } })
+  )
 })
 
 it.each(['message', null])('delivers navigation %s only when the task conversation is visible', (messageId) => {

@@ -31,7 +31,7 @@ Model makers based in China. Several offer international platforms (linked below
 | Provider | Key Feature | Official Website | Dedicated Doc |
 |---|---|---|---|
 | **DeepSeek** | Best value for coding and reasoning | [deepseek.com](https://platform.deepseek.com/) | [→](deepseek.md) |
-| **Moonshot AI (Kimi)** | Ultra-long context (up to 2 million words) | [moonshot.ai](https://platform.moonshot.ai/) | [→](moonshot.md) |
+| **Moonshot AI (Kimi)** | Ultra-long context (1M tokens) | [kimi.ai](https://platform.kimi.ai/) | [→](moonshot.md) |
 | **ZhiPu (Z.ai)** | GLM series, multimodal, Anthropic-compatible for Agents | [z.ai](https://z.ai/) | [→](zhipu.md) |
 | **MiniMax** | Multimodal (voice, video) | [minimax.io](https://platform.minimax.io/) | [→](minimax.md) |
 | **StepFun** | StepFun (Jieyue Xingchen) | [stepfun.com](https://platform.stepfun.com/) | — |

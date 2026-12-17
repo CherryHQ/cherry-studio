@@ -2,7 +2,7 @@ import { Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, MenuItem, MenuList, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import { formatRelativeTime } from '@renderer/utils/time'
 import type { KnowledgeItemType } from '@shared/data/types/knowledge'
 
@@ -105,41 +105,31 @@ const DataSourcePanelHeader = ({
             ) : null}
           </>
         ) : canAddSource ? (
-          <Popover open={isSourceMenuOpen} onOpenChange={setIsSourceMenuOpen}>
-            <PopoverTrigger asChild>
+          <DropdownMenu open={isSourceMenuOpen} onOpenChange={setIsSourceMenuOpen}>
+            <DropdownMenuTrigger asChild>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-haspopup="menu"
-                aria-expanded={isSourceMenuOpen}
                 className="h-7 min-h-0 gap-1 rounded-md bg-transparent px-2 py-1 text-xs leading-4 font-medium text-muted-foreground shadow-none hover:bg-accent hover:text-foreground">
                 <Plus className="size-3" />
                 {t('knowledge.data_source.toolbar.add')}
               </Button>
-            </PopoverTrigger>
-            <PopoverContent
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
               align="end"
               side="top"
               sideOffset={8}
               collisionPadding={8}
-              className="w-[var(--radix-popover-trigger-width)] rounded-xl p-1.5"
-              onOpenAutoFocus={(event) => event.preventDefault()}
+              className="w-(--radix-dropdown-menu-trigger-width) min-w-36"
               onCloseAutoFocus={(event) => event.preventDefault()}>
-              <MenuList role="menu" className="gap-1">
-                {KNOWLEDGE_DATA_SOURCE_TYPES.map((source) => (
-                  <MenuItem
-                    key={source.value}
-                    role="menuitem"
-                    variant="ghost"
-                    label={t(source.labelKey)}
-                    className="h-8 rounded-lg px-2.5 text-sm"
-                    onClick={() => handleSourceSelect(source.value)}
-                  />
-                ))}
-              </MenuList>
-            </PopoverContent>
-          </Popover>
+              {KNOWLEDGE_DATA_SOURCE_TYPES.map((source) => (
+                <DropdownMenuItem key={source.value} onSelect={() => handleSourceSelect(source.value)}>
+                  {t(source.labelKey)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         ) : null}
       </div>
     </div>

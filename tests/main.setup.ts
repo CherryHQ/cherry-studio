@@ -15,6 +15,27 @@ vi.mock('@main/ai/messages/attachmentWorker?nodeWorker', () => ({
   })
 }))
 
+vi.mock('@main/data/db/databaseUpgradeWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
+  const { resolve } = await import('node:path')
+  return {
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker("require('tsx/cjs'); require('./src/main/data/db/databaseUpgradeWorker.ts')", {
+        ...options,
+        eval: true,
+        env: { ...process.env, TSX_TSCONFIG_PATH: resolve('tsconfig.node.json') }
+      })
+  }
+})
+
+vi.mock('@main/services/file/watcherWorker?nodeWorker', async () => {
+  const { Worker } = await import('node:worker_threads')
+  return {
+    default: (options: ConstructorParameters<typeof Worker>[1]) =>
+      new Worker("require('tsx/cjs'); require('./src/main/services/file/watcherWorker.ts')", { ...options, eval: true })
+  }
+})
+
 // Mock LoggerService globally for main process tests
 vi.mock('@logger', async () => {
   const { MockMainLoggerService, mockMainLoggerService } = await import('./__mocks__/MainLoggerService')
@@ -86,10 +107,12 @@ vi.mock('electron', async () => {
             return '/mock/unknown'
         }
       }),
+      getAppPath: vi.fn(() => '/mock/app'),
       getVersion: vi.fn(() => '1.0.0'),
       whenReady: vi.fn().mockResolvedValue(undefined),
       runningUnderARM64Translation: false,
       getLocale: vi.fn(() => 'en-US'),
+      getLocaleCountryCode: vi.fn(() => 'US'),
       getPreferredSystemLanguages: vi.fn(() => ['en-US']),
       // Explicit false (matching the previous `undefined` semantics) so the
       // dev-only logs diversion in core/paths/constants.ts stays exercised.
@@ -148,6 +171,7 @@ vi.mock('electron', async () => {
         const created = Object.assign(new EventEmitter(), {
           fetch: vi.fn(),
           clearCache: vi.fn(),
+          clearData: vi.fn(),
           clearStorageData: vi.fn(),
           clearCodeCaches: vi.fn(),
           setProxy: vi.fn(async () => {}),
@@ -186,7 +210,8 @@ vi.mock('electron', async () => {
     },
     Notification: vi.fn(),
     net: {
-      fetch: vi.fn()
+      fetch: vi.fn(),
+      request: vi.fn()
     }
   }
 

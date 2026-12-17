@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import {
   Button,
   Checkbox,
+  ControlRow,
   Dialog,
   DialogContent,
   DialogFooter,
@@ -109,10 +110,10 @@ export const InstallConsentDialog: FC<{
             )}
             {/* Both lines truncate; hover shows the whole thing — a 64-char name or a 120-char id is legal. */}
             <div className="min-w-0">
-              <Tooltip content={name} fullWidthTrigger>
+              <Tooltip content={name} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate font-semibold text-base">{name}</div>
               </Tooltip>
-              <Tooltip content={preview.manifest.id} fullWidthTrigger>
+              <Tooltip content={preview.manifest.id} fullWidthTrigger classNames={{ placeholder: 'w-fit' }}>
                 <div className="truncate text-muted-foreground text-xs">
                   {t('miniApp.install.version', { version: preview.manifest.version })} · {preview.manifest.id}
                 </div>
@@ -182,16 +183,18 @@ export const InstallConsentDialog: FC<{
               `justify-center` because the footer stretches it to button height. */}
           {preview.kind === 'install' && installed && (
             <div className="flex min-w-0 flex-col justify-center gap-1 sm:mr-auto">
-              <label className="flex cursor-pointer items-center gap-2 text-sm">
-                <Checkbox
-                  size="sm"
-                  checked={clearData}
-                  disabled={busy}
-                  aria-label={t('miniApp.install.clear_data')}
-                  onCheckedChange={(checked) => setClearData(checked === true)}
-                />
+              <ControlRow
+                control={
+                  <Checkbox
+                    size="sm"
+                    checked={clearData}
+                    disabled={busy}
+                    aria-label={t('miniApp.install.clear_data')}
+                    onCheckedChange={(checked) => setClearData(checked === true)}
+                  />
+                }>
                 <span>{t('miniApp.install.clear_data')}</span>
-              </label>
+              </ControlRow>
               {relation === 'downgrade' && !clearData && (
                 <p className="text-warning-subtle-foreground text-xs">
                   {t('miniApp.install.downgrade_keep_data_warning', { installed: installed.version })}

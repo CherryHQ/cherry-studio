@@ -21,7 +21,6 @@ import {
   restoreInterruptedPortableTraySetting
 } from '../legacyUpgrade'
 import { MIGRATION_V2_STATUS, readMigrationV2CompletedAt } from '../migrationStatus'
-import { isMigratedFromV1 } from '../v1MigrationOrigin'
 
 vi.mock('@main/data/bootConfig', () => ({ bootConfigService: { get: vi.fn() } }))
 vi.mock('@main/core/preboot/userDataLocation', async (importOriginal) => ({
@@ -112,7 +111,6 @@ describe('legacy profile detection', () => {
     const before = fs.readFileSync(file)
     expect(findLegacyUpgradeProfile()).toBeUndefined()
     expect(fs.readFileSync(file)).toEqual(before)
-    expect(isMigratedFromV1()).toBe(true)
     expect(readMigrationV2CompletedAt(dbh.db)).toBe(1234)
   })
 
@@ -121,7 +119,6 @@ describe('legacy profile detection', () => {
     await copyDatabase()
     fs.writeFileSync(path.join(profile, 'version.log'), '2.2.0')
     expect(findLegacyUpgradeProfile()).toBeUndefined()
-    expect(isMigratedFromV1()).toBe(false)
   })
 
   it('blocks a converter crash after schema creation but before the first status record', async () => {
@@ -137,7 +134,6 @@ describe('legacy profile detection', () => {
     const before = fs.readFileSync(file)
     expect(findLegacyUpgradeProfile()).toEqual({ kind: 'legacy', path: profile })
     expect(fs.readFileSync(file)).toEqual(before)
-    expect(isMigratedFromV1()).toBe(false)
   })
 
   it('does not mistake an empty SQLite file for migrated data', () => {
@@ -236,7 +232,7 @@ describe('legacy profile detection', () => {
 describe('fixed migration release downloads', () => {
   it.each([
     ['2.2.2', 'gitcode.com', 'Cherry-Studio-CN-2.2.2-mac-arm64.dmg'],
-    ['1.9.12', 'github.com', 'Cherry-Studio-1.9.12-arm64.dmg']
+    ['1.9.13', 'github.com', 'Cherry-Studio-1.9.13-arm64.dmg']
   ] as const)('uses a published China-edition download for %s', (version, host, asset) => {
     expect(
       getLegacyUpgradeDownloadUrl({
@@ -258,8 +254,8 @@ describe('fixed migration release downloads', () => {
     ['linux', 'x64', false, false, 'x86_64.AppImage'],
     ['linux', 'arm64', false, false, 'arm64.AppImage']
   ] as const)('selects prerequisite installer for %s/%s', (platform, arch, translated, portable, asset) => {
-    expect(getLegacyUpgradeDownloadUrl({ platform, arch, translated, portable, version: '1.9.12' })).toBe(
-      `https://github.com/CherryHQ/cherry-studio/releases/download/v1.9.12/Cherry-Studio-1.9.12-${asset}`
+    expect(getLegacyUpgradeDownloadUrl({ platform, arch, translated, portable, version: '1.9.13' })).toBe(
+      `https://github.com/CherryHQ/cherry-studio/releases/download/v1.9.13/Cherry-Studio-1.9.13-${asset}`
     )
   })
 

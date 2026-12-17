@@ -7,6 +7,7 @@ import { Button, RowFlex, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { getMessageDeleteUnavailableText } from '@renderer/components/chat/messages/utils/messageDeleteAvailability'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
+import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { resolveUniqueModelId } from '@renderer/utils/message/modelIdentity'
 import type { MultiModelMessageStyle } from '@shared/data/preference/preferenceTypes'
 
@@ -87,12 +88,13 @@ const MessageGroupMenuBar: FC<Props> = ({
 
   const isFailedMessage = (m: MessageListItem) => {
     if (m.role !== 'assistant') return false
-    const parts = partsMap?.[m.id]
+    const parts = messagePartsAt(partsMap, m.id)
     return m.status === 'error' || m.status === 'paused' || parts?.length === 0
   }
 
   const hasFailedMessages =
-    !!actions.regenerateMessage && messages.some((m) => isFailedMessage(m) && m.status !== 'pending')
+    !!(actions.regenerateMessage || actions.regenerateMessageUsingModel) &&
+    messages.some((m) => isFailedMessage(m) && m.status !== 'pending')
 
   const handleRetryAll = async () => {
     const retryableMessages = messages.filter((m) => isFailedMessage(m) && m.status !== 'pending')
@@ -102,7 +104,15 @@ const MessageGroupMenuBar: FC<Props> = ({
 
     for (const msg of candidates) {
       try {
-        await actions.regenerateMessage?.(msg.id)
+        // Candidates are the newest failure of each model. Retry one with its own model so the
+        // attempt keeps that reply's identity instead of collapsing every model onto the
+        // composer's current selection.
+        const modelId = resolveUniqueModelId(msg.modelId, msg.model ?? msg.messageSnapshot?.model)
+        if (modelId && actions.regenerateMessageUsingModel) {
+          await actions.regenerateMessageUsingModel(msg.id, modelId)
+        } else {
+          await actions.regenerateMessage?.(msg.id)
+        }
       } catch (e) {
         failedCount++
         lastError = e
@@ -126,7 +136,7 @@ const MessageGroupMenuBar: FC<Props> = ({
   } as const
 
   return (
-    <GroupMenuBar $layout={multiModelMessageStyle} className="group-menu-bar">
+    <GroupMenuBar $layout={multiModelMessageStyle}>
       <RowFlex className="min-w-0 flex-1 items-center gap-1 overflow-hidden">
         <LayoutContainer>
           {(['fold', 'vertical', 'horizontal', 'grid'] as const).map((layout) => (
@@ -167,12 +177,13 @@ const MessageGroupMenuBar: FC<Props> = ({
                   size="icon-sm"
                   type="button"
                   aria-label={foldToggleLabel}
+                  className="text-muted-foreground"
                   onClick={() =>
                     actions.updateRenderConfig?.({
                       multiModelFoldDisplayMode: isCompactFoldDisplay ? 'expanded' : 'compact'
                     })
                   }>
-                  {isCompactFoldDisplay ? <Expand size={14} /> : <Shrink size={14} />}
+                  {isCompactFoldDisplay ? <Expand className="size-3.5" /> : <Shrink className="size-3.5" />}
                 </Button>
               </Tooltip>
             )}
@@ -188,8 +199,8 @@ const MessageGroupMenuBar: FC<Props> = ({
               size="sm"
               aria-label={t('message.group.retry_failed')}
               onClick={handleRetryAll}
-              className="size-7 min-w-7 p-0">
-              <RotateCcw size={14} />
+              className="size-7 min-w-7 p-0 text-muted-foreground">
+              <RotateCcw className="size-3.5" />
             </Button>
           </Tooltip>
         )}
@@ -200,8 +211,8 @@ const MessageGroupMenuBar: FC<Props> = ({
               size="sm"
               disabled={isDeleteDisabled}
               onClick={handleDeleteGroup}
-              className="size-7 min-w-7 p-0">
-              <Trash2 size={14} className="text-error" />
+              className="size-7 min-w-7 p-0 text-muted-foreground hover:text-destructive focus-visible:text-destructive">
+              <Trash2 className="size-3.5" />
             </Button>
           </Tooltip>
         )}

@@ -93,20 +93,19 @@ describe('scheduled session visibility', () => {
     }
     // Ordinary tasks in this test use a fresh session; heartbeat must ignore stale reuse settings.
     if (prompt !== '__heartbeat__') jobScheduleService.update(schedule.id, { metadata: {} })
-    await runAgentTask(context)
+    // The start stub never starts a turn, so every run that opens a session fails to start.
+    await runAgentTask(context).catch((error: Error) => expect(error.message).toContain('could not start'))
     return dbh.db.select().from(agentSessionTable).all()
   }
 
   it.each([undefined, { type: 'system' }, { type: 'user', workspaceId: 'deleted-workspace' }] as const)(
     'creates hidden system sessions regardless of the queued workspace source: %j',
     async (workspace) => {
-      startRun.mockResolvedValueOnce({ mode: 'not-started', reason: 'session-invalid' })
       const sessions = await run('__heartbeat__', workspace)
-      expect(sessions).toHaveLength(2)
-      expect(sessions.map((row) => row.type)).toEqual(['background', 'background'])
+      expect(sessions.map((row) => row.type)).toEqual(['background'])
       expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items).toEqual([])
       expect(agentSessionService.getLatestActive()).toBeNull()
-      expect(sessions.map((row) => agentSessionService.getById(row.id).workspace.type)).toEqual(['system', 'system'])
+      expect(sessions.map((row) => agentSessionService.getById(row.id).workspace.type)).toEqual(['system'])
       expect(agentWorkspaceService.list()).toEqual([])
       expect(startRun).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -142,17 +141,17 @@ describe('scheduled session visibility', () => {
     expect(agentWorkspaceService.list({ includeSystem: true })).toEqual([])
   })
 
-  it('keeps scheduled task sessions addressable but out of ordinary conversations', async () => {
+  // AC1: catches a task run surfacing as a conversation of any list.
+  it('runs every fire of a task in its own background session of the task', async () => {
     const sessions = await run('summarize the project')
-    expect(sessions).toHaveLength(1)
-    expect(agentSessionService.listByCursor({ scope: 'ordinary' }).items).toEqual([])
-    expect(
-      agentSessionService.listByCursor({ scope: 'ordinary', ids: [sessions[0].id] }).items.map((row) => row.id)
-    ).toEqual([sessions[0].id])
+    expect(sessions).toMatchObject([{ type: 'background', isTaskReuseTarget: false }])
     expect(sessions[0].taskId).toBeTruthy()
     const repeated = await run('summarize the project', undefined, sessions[0].taskId!)
     expect(repeated).toHaveLength(2)
-    expect(repeated.every((row) => row.taskId === sessions[0].taskId && !row.isTaskReuseTarget)).toBe(true)
+    expect(
+      repeated.every((row) => row.type === 'background' && row.taskId === sessions[0].taskId && !row.isTaskReuseTarget)
+    ).toBe(true)
+    expect(agentSessionService.listByCursor({ scope: 'all-conversations' }).items).toEqual([])
     expect(agentSessionService.getLatestActive()).toBeNull()
     expect(agentSessionService.getById(sessions[0].id).workspace.type).toBe('system')
   })
