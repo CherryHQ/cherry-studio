@@ -163,6 +163,7 @@ export const FileList = memo(function FileList({
             <div
               data-ui="files.row"
               data-file-entry-id={file.id}
+              tabIndex={-1}
               onClick={() => {
                 if (!isRenaming && !file.isMissing) onOpen(file)
               }}

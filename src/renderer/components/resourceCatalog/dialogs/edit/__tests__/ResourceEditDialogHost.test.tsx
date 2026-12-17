@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { Activity, useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -193,38 +193,53 @@ describe('ResourceEditDialogHost', () => {
   })
 
   it('returns focus to the opener when closing leaves focus on <body>', async () => {
-    function Workspace() {
-      const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
-      return (
-        <>
-          <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
-            Edit assistant
-          </button>
-          <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
-        </>
-      )
+    vi.useFakeTimers()
+    try {
+      function Workspace() {
+        const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
+        return (
+          <>
+            <button type="button" onClick={() => setTarget({ kind: 'assistant', id: 'assistant-1' })}>
+              Edit assistant
+            </button>
+            <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
+          </>
+        )
+      }
+
+      render(<Workspace />)
+      const opener = screen.getByRole('button', { name: 'Edit assistant' })
+      opener.focus()
+      expect(opener).toHaveFocus()
+
+      fireEvent.click(opener)
+      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+
+      // Focus is on the dialog's own close control while it is mounted, as in
+      // production (no manual blur: the real dialog unmounts out from under it).
+      const close = screen.getByRole('button', { name: 'close' })
+      close.focus()
+      fireEvent.click(close)
+      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
+
+      // The close delay fires first: the target unmounts and focus drops to
+      // <body>. The restore timer has not fired yet, so focus must be untouched.
+      act(() => {
+        vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS)
+      })
+      expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
+      expect(document.activeElement).toBe(document.body)
+      expect(opener).not.toHaveFocus()
+
+      // Only once the unmount has landed does the host hand focus back.
+      act(() => {
+        vi.advanceTimersByTime(50)
+      })
+      expect(opener).toHaveFocus()
+      expect(document.activeElement).not.toBe(document.body)
+    } finally {
+      vi.useRealTimers()
     }
-
-    render(<Workspace />)
-    const opener = screen.getByRole('button', { name: 'Edit assistant' })
-    opener.focus()
-    expect(opener).toHaveFocus()
-
-    fireEvent.click(opener)
-    expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
-
-    const close = screen.getByRole('button', { name: 'close' })
-    close.focus()
-    fireEvent.click(close)
-    expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
-
-    // The dialog unmounts its focused content without Radix restoring focus
-    // (e.g. the tracked opener was inside the menu that opened this dialog):
-    // focus lands on <body> and the host must hand it back to the opener.
-    close.blur()
-    expect(document.activeElement).toBe(document.body)
-
-    await waitFor(() => expect(opener).toHaveFocus())
   })
 
   it('returns focus to the pre-menu trigger when opened from a closing menu', () => {

@@ -9,15 +9,22 @@ interface OwnProps {
   text: string
   title: string
   extension?: string
-  // Opener captured at show() time so focus can return to the attachment card.
-  // Radix would otherwise return to <body> when the opener wasn't focused at
-  // mount (mouse open) or when the exit-phase unmount beats its restore.
+  // Opener captured at the initiating click (MessageAttachments) and threaded
+  // through previewFile -> preview before any async work, so focus returns to
+  // the attachment card. Radix would otherwise return to <body> when the opener
+  // wasn't focused at mount (mouse open) or when the exit-phase unmount beats it.
   // Per-instance prop (not module state) so the single-flight second show()
   // returning the first promise cannot overwrite the first opener.
   opener?: HTMLElement | null
 }
 
 type Props = OwnProps & PopupInjectedProps<void>
+
+function captureActiveOpener(): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  const active = document.activeElement
+  return active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
+}
 
 const PopupContainer: React.FC<Props> = ({ text, title, extension, opener, open, resolve }) => {
   const handleCloseAutoFocus = useCallback(
@@ -43,20 +50,14 @@ const PopupContainer: React.FC<Props> = ({ text, title, extension, opener, open,
         <div className="min-h-0 overflow-hidden">
           {extension !== undefined ? (
             <Suspense fallback={null}>
-              <div
-                tabIndex={0}
-                role="document"
-                aria-label={title}
-                className="h-full overflow-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
-                <FileEditor className="h-full" readOnly value={text} fileName={`${title}.${extension}`} />
-              </div>
+              <FileEditor className="h-full" readOnly value={text} fileName={`${title}.${extension}`} />
             </Suspense>
           ) : (
             <div
               tabIndex={0}
               role="document"
               aria-label={title}
-              className="h-full cursor-text overflow-auto px-5 py-4 text-sm whitespace-pre text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset">
+              className="m-[3px] h-[calc(100%-6px)] cursor-text overflow-auto px-5 py-4 text-sm whitespace-pre text-foreground">
               {text}
             </div>
           )}
@@ -72,22 +73,28 @@ const TextFilePreviewPopupHandle = createPopup<OwnProps, void>(PopupContainer)
  * Adapter preserving the popup's positional call form `show(text, title, extension?)`
  * over the createPopup handle, whose `show` takes a single props object.
  *
- * Captures the opener so focus returns to the attachment card on close.
- * Callers fire-and-forget (`void show(...)`), so the restore lives here —
- * the returned promise settles on close and the finally runs then.
+ * Prefer passing the initiating button as `opener`: path resolution, file
+ * reading and the lazy editor import all await before the dialog mounts, and
+ * focus may move meanwhile. Without it, fall back to whatever is focused now
+ * (still before the dialog mounts). Callers fire-and-forget (`void show(...)`),
+ * so the restore lives here — the returned promise settles on close and the
+ * finally runs then.
  */
 const TextFilePreviewPopup = {
-  show: async (text: string, title: string, extension?: string): Promise<void> => {
-    const active = typeof document !== 'undefined' ? document.activeElement : null
-    const opener = active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
+  show: async (text: string, title: string, extension?: string, opener?: HTMLElement | null): Promise<void> => {
+    const resolvedOpener = opener?.isConnected ? opener : captureActiveOpener()
     try {
-      await TextFilePreviewPopupHandle.show({ text, title, extension, opener })
+      await TextFilePreviewPopupHandle.show({ text, title, extension, opener: resolvedOpener })
     } finally {
       // Radix onCloseAutoFocus already restores synchronously; this covers
       // the exit-phase unmount beating it. Local to this call, so a
-      // single-flight duplicate show() cannot steal or clear it.
-      if (opener?.isConnected) {
-        opener.focus({ preventScroll: true })
+      // single-flight duplicate show() cannot steal or clear it. Only restore
+      // when focus was actually dropped, never steal a deliberate target.
+      if (
+        resolvedOpener?.isConnected &&
+        (document.activeElement === document.body || document.activeElement === null)
+      ) {
+        resolvedOpener.focus({ preventScroll: true })
       }
     }
   },

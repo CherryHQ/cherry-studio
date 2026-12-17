@@ -60,4 +60,45 @@ describe('TextFilePreviewPopup focus (fix/26145)', () => {
     await waitFor(() => expect(opener).toHaveFocus())
     expect(document.activeElement).not.toBe(document.body)
   })
+
+  it('returns focus to the explicitly passed opener, not the element focused at show time', async () => {
+    const user = userEvent.setup()
+    render(
+      <>
+        <button type="button" data-testid="card">
+          Attachment card
+        </button>
+        <button type="button" data-testid="other">
+          Open
+        </button>
+        <PopupHost />
+      </>
+    )
+
+    // Focus has already moved to the adjacent button by the time the async
+    // file read and lazy import finish: the threading from the initiating
+    // click must win over this stale element.
+    const card = screen.getByTestId('card')
+    const other = screen.getByTestId('other')
+    other.focus()
+    expect(other).toHaveFocus()
+
+    let result!: Promise<void>
+    act(() => {
+      result = TextFilePreviewPopup.show('hello\nworld', 'notes.txt', undefined, card)
+    })
+
+    await screen.findByRole('dialog')
+    expect(card).not.toHaveFocus()
+
+    // Escape closes the Dialog (Radix) which settles the popup.
+    await user.keyboard('{Escape}')
+    await result
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, POPUP_EXIT_MS))
+    })
+
+    await waitFor(() => expect(card).toHaveFocus())
+    expect(document.activeElement).not.toBe(document.body)
+  })
 })

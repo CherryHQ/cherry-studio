@@ -43,6 +43,7 @@ interface Props {
 }
 
 const SiblingNavigator: FC<Props> = ({ messageId }) => {
+  const rootRef = useRef<HTMLDivElement>(null)
   const currentItemRef = useRef<HTMLDivElement>(null)
   const prevRef = useRef<HTMLButtonElement>(null)
   const nextRef = useRef<HTMLButtonElement>(null)
@@ -57,21 +58,35 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
     target?.focus({ preventScroll: true })
   }, [])
 
+  // Restoring is only safe when focus was actually dropped (remount lands it
+  // on <body>) or is already inside this pager. If the user deliberately moved
+  // focus elsewhere (e.g. the composer) while the switch was in flight,
+  // stealing it back would break their flow.
+  const canRestoreFocus = useCallback(() => {
+    const active = typeof document === 'undefined' ? null : document.activeElement
+    if (active === null || active === document.body) return true
+    return rootRef.current?.contains(active) ?? false
+  }, [])
+
   // Consume a pending restore left by the unmounted navigator for this branch.
+  // Only the navigator for the activated branch may consume it: a fresh
+  // siblings identity (e.g. a pagination rebuild landing first) also reaches
+  // the still-mounted source navigator, and letting it consume would drop the
+  // restore when the source then unmounts.
   useEffect(() => {
     if (!siblings) return
     const pending = pendingSiblingNavigatorFocus
-    if (!pending) return
-    const isTargetBranch = pending.targetId === messageId || siblings.group.some((item) => item.id === pending.targetId)
-    if (!isTargetBranch) return
+    if (!pending || pending.targetId !== messageId) return
     pendingSiblingNavigatorFocus = null
     // Radix menu close and list re-render settle first; then place focus.
     // No cleanup cancellation: `siblings` is a fresh object per render in
     // some adapters, so a re-render before the frame would cancel it and
     // silently drop the restore. After unmount the refs are null and
     // focusKind no-ops, so letting the frame fire is safe.
-    requestAnimationFrame(() => focusKind(pending.kind))
-  }, [focusKind, messageId, siblings])
+    requestAnimationFrame(() => {
+      if (canRestoreFocus()) focusKind(pending.kind)
+    })
+  }, [canRestoreFocus, focusKind, messageId, siblings])
 
   const switchTo = useCallback(
     async (targetId: string, focusKindOnReturn?: SiblingNavFocusKind) => {
@@ -94,7 +109,7 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
             const stillMounted = prevRef.current !== null || nextRef.current !== null || triggerRef.current !== null
             if (stillMounted && pendingSiblingNavigatorFocus === pending) {
               pendingSiblingNavigatorFocus = null
-              focusKind(pending.kind)
+              if (canRestoreFocus()) focusKind(pending.kind)
             }
           })
         }
@@ -106,7 +121,7 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
         actions.notifyError?.(error instanceof Error ? error.message : String(error))
       }
     },
-    [actions, focusKind]
+    [actions, canRestoreFocus, focusKind]
   )
 
   const handleSwitch = useCallback(
@@ -124,7 +139,9 @@ const SiblingNavigator: FC<Props> = ({ messageId }) => {
   const { group, activeIndex } = siblings
 
   return (
-    <div className="inline-flex items-center gap-0.5 text-[11px] leading-none text-muted-foreground select-none">
+    <div
+      ref={rootRef}
+      className="inline-flex items-center gap-0.5 text-[11px] leading-none text-muted-foreground select-none">
       <button
         ref={prevRef}
         type="button"

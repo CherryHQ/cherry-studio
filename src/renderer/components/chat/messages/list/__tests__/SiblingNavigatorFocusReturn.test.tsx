@@ -16,6 +16,16 @@ afterAll(() => {
   HTMLElement.prototype.scrollIntoView = scrollIntoView
 })
 
+// Mirrors production (siblingsMap): every member maps to the same group, and
+// the active index tracks the activated branch — not a fixed position.
+const navigatorState = vi.hoisted(() => ({ activeBranchId: 'current' }))
+
+const GROUP = [
+  { id: 'first', preview: 'First branch' },
+  { id: 'current', preview: 'Current branch' },
+  { id: 'last', preview: 'Last branch' }
+] as const
+
 const setActiveBranch = vi.fn()
 
 vi.mock('../../MessageListProvider', () => ({
@@ -25,12 +35,8 @@ vi.mock('../../MessageListProvider', () => ({
   }),
   useMessageListUi: () => ({
     getMessageSiblings: () => ({
-      group: [
-        { id: 'first', preview: 'First branch' },
-        { id: 'current', preview: 'Current branch' },
-        { id: 'last', preview: 'Last branch' }
-      ],
-      activeIndex: 1
+      group: [...GROUP],
+      activeIndex: GROUP.findIndex((item) => item.id === navigatorState.activeBranchId)
     })
   })
 }))
@@ -42,8 +48,13 @@ vi.mock('react-i18next', () => ({
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  navigatorState.activeBranchId = 'current'
   __testResetPendingSiblingNavigatorFocus()
 })
+
+function nextButton() {
+  return document.querySelector('[data-sibling-nav="next"]') as HTMLButtonElement
+}
 
 describe('SiblingNavigator focus return (fix/26145)', () => {
   it('keeps focus on Next after switching branches', async () => {
@@ -51,7 +62,7 @@ describe('SiblingNavigator focus return (fix/26145)', () => {
     const user = userEvent.setup()
     render(<SiblingNavigator messageId="current" />)
 
-    const next = document.querySelector('[data-sibling-nav="next"]') as HTMLButtonElement
+    const next = nextButton()
     expect(next).toBeInTheDocument()
 
     next.focus()
@@ -81,22 +92,81 @@ describe('SiblingNavigator focus return (fix/26145)', () => {
     setActiveBranch.mockImplementation(() => Promise.resolve(undefined))
     const { unmount } = render(<SiblingNavigator messageId="current" />)
 
-    const next = document.querySelector('[data-sibling-nav="next"]') as HTMLButtonElement
+    const next = nextButton()
     next.focus()
     // Sync click + immediate unmount simulates the pane revalidating before
     // the restoration frame runs; the new branch navigator must consume it.
     fireEvent.click(next)
+    expect(setActiveBranch).toHaveBeenCalledWith('last')
 
     // Simulate the messages pane revalidating: old navigator unmounts,
     // new navigator for the target branch mounts.
     unmount()
-    const { rerender } = render(<SiblingNavigator messageId="last" />)
+    navigatorState.activeBranchId = 'last'
+    const { rerender: rerenderDestination } = render(<SiblingNavigator messageId="last" />)
     // A re-render before the restoration frame (fresh `siblings` identity
-    // re-runs the consume effect) must not cancel the pending restore.
-    rerender(<SiblingNavigator messageId="last" />)
+    // re-runs the consume effect) must not drop the pending restore.
+    rerenderDestination(<SiblingNavigator messageId="last" />)
 
-    const nextInNewBranch = document.querySelector('[data-sibling-nav="next"]') as HTMLButtonElement
+    const nextInNewBranch = nextButton()
     await waitFor(() => expect(nextInNewBranch).toHaveFocus())
-    expect(screen.getByText('2/3')).toBeInTheDocument()
+    expect(screen.getByText('3/3')).toBeInTheDocument()
+  })
+
+  it('ignores a fresh group on the still-mounted source navigator (pagination race)', async () => {
+    let resolveSwitch!: () => void
+    setActiveBranch.mockImplementation(() => new Promise<void>((resolve) => (resolveSwitch = resolve)))
+    navigatorState.activeBranchId = 'current'
+    const { unmount, rerender } = render(<SiblingNavigator messageId="current" />)
+
+    const next = nextButton()
+    next.focus()
+    fireEvent.click(next)
+    expect(setActiveBranch).toHaveBeenCalledWith('last')
+
+    // Pagination completes before the branch switch: the source navigator
+    // receives a fresh siblings identity that already contains the target.
+    // Consuming here would drop the restore when the source then unmounts.
+    rerender(<SiblingNavigator messageId="current" />)
+    // Let any restoration frame the re-render scheduled run before unmounting.
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+
+    // The branch switch lands: source unmounts, destination mounts.
+    unmount()
+    navigatorState.activeBranchId = 'last'
+    render(<SiblingNavigator messageId="last" />)
+    resolveSwitch()
+
+    await waitFor(() => expect(nextButton()).toHaveFocus())
+    expect(screen.getByText('3/3')).toBeInTheDocument()
+  })
+
+  it('does not steal focus the user moved to the composer while switching', async () => {
+    let resolveSwitch!: () => void
+    setActiveBranch.mockImplementation(() => new Promise<void>((resolve) => (resolveSwitch = resolve)))
+    render(
+      <>
+        <SiblingNavigator messageId="current" />
+        <input aria-label="composer" />
+      </>
+    )
+
+    const next = nextButton()
+    next.focus()
+    fireEvent.click(next)
+    expect(setActiveBranch).toHaveBeenCalledWith('last')
+
+    // The user tabs to the composer while the branch switch is in flight.
+    const composer = screen.getByLabelText('composer')
+    composer.focus()
+    expect(composer).toHaveFocus()
+
+    resolveSwitch()
+    // Flush the switch continuation, then the restoration frame.
+    await Promise.resolve()
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()))
+    await new Promise<void>((resolve) => window.setTimeout(resolve, 0))
+
+    expect(composer).toHaveFocus()
   })
 })

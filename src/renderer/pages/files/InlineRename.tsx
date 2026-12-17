@@ -37,16 +37,16 @@ export function InlineRename({
     if (finishedRef.current) return
     finishedRef.current = true
     // Enter/Escape unmount the input, dropping focus to <body>. Return it to
-    // the row. Blur passes no trigger: the user (or Tab) already moved focus.
+    // the row, which carries a permanent tabIndex={-1} (programmatic target,
+    // not a Tab stop). The attribute must stay: Chromium blurs the row when a
+    // focused tabindex is removed, which jsdom does not reproduce.
+    // Blur passes no trigger: the user (or Tab) already moved focus.
     if (trigger) {
       const row =
         trigger.closest<HTMLElement>('[data-file-entry-id]') ?? trigger.closest<HTMLElement>('[data-ui="files.row"]')
       if (row) {
-        const hadTabIndex = row.hasAttribute('tabindex')
-        if (!hadTabIndex) row.setAttribute('tabindex', '-1')
         requestAnimationFrame(() => {
           if (row.isConnected) row.focus({ preventScroll: true })
-          if (!hadTabIndex && row.getAttribute('tabindex') === '-1') row.removeAttribute('tabindex')
         })
       }
     }

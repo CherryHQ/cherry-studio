@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import type { FC } from 'react'
+import type { FC, MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, CircularProgress } from '@cherrystudio/ui'
@@ -59,11 +59,16 @@ const MessageAttachments: FC<Props> = ({ handle, inputFilePreview, name, ext, cr
     })
   }
 
-  const handlePreview = () => {
+  const handlePreview = (event: MouseEvent<HTMLButtonElement>) => {
+    // Capture the initiating button synchronously: path resolution, file
+    // reading and the lazy preview import all await before the dialog mounts,
+    // and focus may move meanwhile (e.g. Tab to the adjacent Open button).
+    // Thread it through so closing the preview returns focus to this card.
+    const opener = event.currentTarget
     if (previewInputFile && inputFilePreview) {
       void previewInputFile({ ...inputFilePreview, displayName: fileName })
     } else if (target) {
-      void previewFile?.(target)
+      void previewFile?.(target, opener)
     }
   }
 

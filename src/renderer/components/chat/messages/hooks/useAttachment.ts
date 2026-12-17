@@ -17,7 +17,14 @@ const logger = loggerService.withContext('FileAction')
 export function useAttachment() {
   const { t } = useTranslation()
   const preview = useCallback(
-    async (path: string, title: string, fileType: FileType, extension?: string) => {
+    async (path: string, title: string, fileType: FileType, extension?: string, opener?: HTMLElement | null) => {
+      // Capture synchronously on entry, before the first await: by the time the
+      // file is read and the lazy preview mounts, focus may already have moved.
+      // Prefer the opener threaded from the initiating click when present.
+      const entryActive = typeof document !== 'undefined' ? document.activeElement : null
+      const entryOpener =
+        entryActive instanceof HTMLElement && !entryActive.closest('[data-slot="dialog-content"]') ? entryActive : null
+      const resolvedOpener = opener?.isConnected ? opener : entryOpener
       try {
         if (fileType === FILE_TYPE.TEXT) {
           const content = await readTextFile(path, { detectEncoding: true })
@@ -26,7 +33,7 @@ export function useAttachment() {
             ext = ext.replace('.', '')
           }
           const { default: TextFilePreviewPopup } = await import('@renderer/components/TextFilePreviewPopup')
-          void TextFilePreviewPopup.show(content, title, ext)
+          void TextFilePreviewPopup.show(content, title, ext, resolvedOpener)
         } else {
           void ipcApi.request('system.shell.open_path', path)
         }

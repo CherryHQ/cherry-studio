@@ -86,20 +86,24 @@ export function ResourceEditDialogHost({ target, onOpenChange }: ResourceEditDia
   // Radix returns focus to the opener on close, but the sidebar "More" menu
   // indirection (menu close -> rAF -> dialog open) can leave it on <body>.
   // If close leaves focus on <body>, put it back on the opener.
+  //
+  // The dialog content stays mounted through the shared exit delay, so a
+  // next-frame check would still see dialog-internal focus, give up and clear
+  // the opener — and Radix's own close handling then focuses <body> with no
+  // trigger to return to. Wait until our own unmount has landed instead, then
+  // restore only if focus was actually dropped (never steal a deliberate
+  // target the user or Radix placed meanwhile).
   useEffect(() => {
     if (open || !openerRef.current) return
     const opener = openerRef.current
-    const frame = requestAnimationFrame(() => {
-      if (document.activeElement === document.body && opener.isConnected) {
+    const timer = setTimeout(() => {
+      if (openerRef.current !== opener) return
+      openerRef.current = null
+      if (typeof document !== 'undefined' && document.activeElement === document.body && opener.isConnected) {
         opener.focus({ preventScroll: true })
       }
-      // One restore per open: a stale opener must not refocus on a later,
-      // unrelated close that Radix already handled.
-      if (openerRef.current === opener) {
-        openerRef.current = null
-      }
-    })
-    return () => cancelAnimationFrame(frame)
+    }, DIALOG_UNMOUNT_DELAY_MS + 50)
+    return () => clearTimeout(timer)
   }, [open])
 
   const handleOpenChange = useCallback(

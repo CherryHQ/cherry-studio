@@ -11,11 +11,11 @@ afterEach(() => {
 })
 
 describe('InlineRename focus return (fix/26145)', () => {
-  it('returns focus to the file row on Escape', async () => {
+  it('returns focus to the file row on Escape without touching its tabindex', async () => {
     const onConfirm = vi.fn()
     const onCancel = vi.fn()
     render(
-      <div data-file-entry-id="file-1" data-ui="files.row">
+      <div data-file-entry-id="file-1" data-ui="files.row" tabIndex={-1}>
         <InlineRename value="report.md" onConfirm={onConfirm} onCancel={onCancel} />
       </div>
     )
@@ -33,6 +33,9 @@ describe('InlineRename focus return (fix/26145)', () => {
 
     const row = document.querySelector('[data-file-entry-id="file-1"]') as HTMLElement
     expect(row).toHaveFocus()
+    // Chromium blurs a focused element whose tabindex is removed; the
+    // production rows keep tabIndex={-1}, so the restore must not remove it.
+    expect(row).toHaveAttribute('tabindex', '-1')
     expect(document.activeElement).not.toBe(document.body)
   })
 
@@ -40,7 +43,7 @@ describe('InlineRename focus return (fix/26145)', () => {
     const onConfirm = vi.fn()
     const onCancel = vi.fn()
     render(
-      <div data-file-entry-id="file-1" data-ui="files.row">
+      <div data-file-entry-id="file-1" data-ui="files.row" tabIndex={-1}>
         <InlineRename value="report.md" onConfirm={onConfirm} onCancel={onCancel} />
       </div>
     )
@@ -57,6 +60,7 @@ describe('InlineRename focus return (fix/26145)', () => {
 
     const row = document.querySelector('[data-file-entry-id="file-1"]') as HTMLElement
     expect(row).toHaveFocus()
+    expect(row).toHaveAttribute('tabindex', '-1')
     expect(document.activeElement).not.toBe(document.body)
   })
 })
