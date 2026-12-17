@@ -409,6 +409,8 @@ export interface ComposerSurfaceProps {
     unifiedPanelControl?: ComposerUnifiedPanelControl
   ) => React.ReactNode
   sendAccessory?: React.ReactNode | ComposerSurfaceSendAccessoryRenderer
+  /** Optional control rendered in the send slot when not loading and send is disabled (e.g. end voice call). */
+  idleSendAction?: React.ReactNode
   deferQuickPanel?: boolean
   initialTextSelection?: { start: number; end: number }
   deferredIntent?: ComposerDeferredIntent
@@ -750,6 +752,7 @@ export default function ComposerSurfaceRuntime({
   markdownLivePreview = false,
   renderCompactControls,
   sendAccessory,
+  idleSendAction,
   deferQuickPanel = false,
   initialTextSelection,
   deferredIntent,
@@ -2663,6 +2666,8 @@ export default function ComposerSurfaceRuntime({
         <CirclePause size={20} />
       </button>
     </Tooltip>
+  ) : sendDisabled && idleSendAction ? (
+    idleSendAction
   ) : (
     <SendMessageButton
       sendMessage={sendDraft}

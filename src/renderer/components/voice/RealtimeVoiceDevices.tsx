@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
@@ -8,100 +7,6 @@ import { settingsControlClasses } from '@renderer/components/settingsLayoutStyle
 import { SettingDivider, SettingRow, SettingRowTitle } from '@renderer/components/SettingsPrimitives'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { appLanguageOptions } from '@renderer/i18n/languages'
-import { enumerateAudioDeviceGroups, subscribeMicrophoneChanges, type MicrophoneDevice } from '@renderer/services/voice'
-
-type DeviceKind = 'input' | 'output'
-const SYSTEM_DEFAULT = 'default'
-
-export function RealtimeVoiceDevices({
-  input,
-  output,
-  disabled,
-  onSelect
-}: {
-  input: string | null
-  output: string | null
-  disabled: boolean
-  onSelect: (kind: DeviceKind, id: string | null) => void
-}) {
-  const { t } = useTranslation()
-  const [devices, setDevices] = useState<Record<DeviceKind, readonly MicrophoneDevice[]>>()
-  const [failed, setFailed] = useState(false)
-
-  useEffect(() => {
-    let current = true
-    const refresh = () => {
-      void enumerateAudioDeviceGroups().then(
-        ({ microphones, outputs }) => {
-          if (!current) return
-          setDevices({ input: microphones, output: outputs })
-          setFailed(false)
-        },
-        () => {
-          if (current) setFailed(true)
-        }
-      )
-    }
-    if (!navigator.mediaDevices) {
-      setFailed(true)
-      return
-    }
-    refresh()
-    const unsubscribe = subscribeMicrophoneChanges(refresh)
-    return () => {
-      current = false
-      unsubscribe()
-    }
-  }, [])
-
-  return (
-    <>
-      {failed && <span role="alert">{t('voice.realtime.devices_failed')}</span>}
-      {(['input', 'output'] as const).map((kind) => {
-        const list = devices?.[kind] ?? []
-        const selected = kind === 'input' ? input : output
-        const inputDevice = kind === 'input'
-        const name = t(inputDevice ? 'settings.voice.microphone.label' : 'settings.voice.realtime.output_device')
-        return (
-          <div key={kind} className="grid min-w-0 gap-1.5">
-            <span className="text-sm font-medium">{name}</span>
-            <Select
-              value={selected ?? SYSTEM_DEFAULT}
-              disabled={disabled || !devices}
-              onValueChange={(id) => onSelect(kind, id === SYSTEM_DEFAULT ? null : id)}>
-              <SelectTrigger aria-label={name} size="sm" className="w-full min-w-0">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={SYSTEM_DEFAULT}>{t('settings.voice.microphone.system_default')}</SelectItem>
-                {selected && !list.some(({ deviceId }) => deviceId === selected) && (
-                  <SelectItem value={selected} disabled>
-                    {t(
-                      inputDevice
-                        ? 'settings.voice.status.microphone_unavailable'
-                        : 'settings.voice.realtime.output_device_unavailable'
-                    )}
-                  </SelectItem>
-                )}
-                {list.map(({ deviceId, label }, index) => (
-                  <SelectItem key={deviceId} value={deviceId}>
-                    {label ||
-                      t(
-                        inputDevice
-                          ? 'settings.voice.microphone.unnamed'
-                          : 'settings.voice.realtime.unnamed_output_device',
-                        { number: index + 1 }
-                      )}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )
-      })}
-    </>
-  )
-}
 
 const CALL_LANGUAGES = [...new Set(appLanguageOptions.map(({ value }) => new Intl.Locale(value).language))]
 const FOLLOW_INTERFACE = '__interface__'

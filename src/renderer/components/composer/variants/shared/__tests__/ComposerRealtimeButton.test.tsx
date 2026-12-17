@@ -1,5 +1,5 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18n from 'i18next'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import type * as IpcModule from '@renderer/ipc'
 import { realtimeVoiceService } from '@renderer/services/voice'
 import { createUniqueModelId, MODEL_CAPABILITY } from '@shared/data/types/model'
 
-import { ComposerRealtimeButton } from '../ComposerRealtimeButton'
+import { ComposerRealtimeButton, ComposerRealtimeEndButton } from '../ComposerRealtimeButton'
 
 vi.unmock('@cherrystudio/ui')
 
@@ -131,17 +131,30 @@ describe('ComposerRealtimeButton', () => {
     )
   })
 
-  it('hides while the session voice dock is expanded and acts as an expand trigger when minimized', async () => {
+  it('switches to inline speaker/mic mute controls while active and ends the call via the close button', async () => {
     const user = userEvent.setup()
-    render(<ComposerRealtimeButton topicId={topicId} />)
+    const { rerender } = render(
+      <>
+        <ComposerRealtimeButton topicId={topicId} />
+        <ComposerRealtimeEndButton topicId={topicId} />
+      </>
+    )
     await user.click(screen.getByRole('button', { name: 'Start realtime conversation' }))
     expect(screen.queryByRole('button', { name: 'Start realtime conversation' })).not.toBeInTheDocument()
 
-    const callId = realtimeVoiceService.getSnapshot()!.id
-    act(() => realtimeVoiceService.setMinimized(callId, true))
-    const expandButton = await screen.findByRole('button', { name: 'Expand voice panel' })
-    await user.click(expandButton)
-    expect(realtimeVoiceService.getSnapshot()?.minimized).toBe(false)
-    expect(screen.queryByRole('button', { name: 'Expand voice panel' })).not.toBeInTheDocument()
+    const muteOutput = await screen.findByRole('button', { name: 'Mute audio output' })
+    const muteMic = screen.getByRole('button', { name: 'Mute microphone' })
+    expect(muteOutput).toBeEnabled()
+    expect(muteMic).toBeEnabled()
+
+    await user.click(muteOutput)
+    expect(screen.getByRole('button', { name: 'Unmute audio output' })).toBeInTheDocument()
+
+    await user.click(muteMic)
+    expect(screen.getByRole('button', { name: 'Unmute microphone' })).toBeInTheDocument()
+
+    rerender(<ComposerRealtimeButton topicId={topicId} showInlineEndButton />)
+    await user.click(screen.getByRole('button', { name: 'End conversation' }))
+    await waitFor(() => expect(realtimeVoiceService.getSnapshot()).toBeUndefined())
   })
 })

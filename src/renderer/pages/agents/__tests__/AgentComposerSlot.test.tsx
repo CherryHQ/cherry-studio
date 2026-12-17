@@ -93,18 +93,18 @@ describe('AgentComposerSlot', () => {
     rightPanelPresentationMock.maximized = false
   })
 
-  it('keeps the normal composer interactive below the call card and preserves call controls during permission or question overrides', async () => {
+  it('keeps the normal composer interactive below the voice orb and preserves the orb during permission or question overrides', async () => {
     await openCall()
     const { rerender } = render(<AgentComposerSlot {...baseProps} />)
     expect(screen.getByTestId('agent-composer')).toBeVisible()
-    const hangUp = screen.getByRole('button', { name: 'End conversation' })
+    const voiceRegion = screen.getByRole('region', { name: 'Realtime conversation' })
     for (const id of ['permission', 'question']) {
       const composerContext: ComposerContextValue = {
         overrides: [{ id, priority: 100, render: () => <button type="button">{id}</button> }]
       }
       rerender(<AgentComposerSlot {...baseProps} composerContext={composerContext} />)
       expect(screen.getByRole('button', { name: id })).toBeVisible()
-      expect(screen.getByRole('button', { name: 'End conversation' })).toBe(hangUp)
+      expect(screen.getByRole('region', { name: 'Realtime conversation' })).toBe(voiceRegion)
     }
   })
 
@@ -116,10 +116,10 @@ describe('AgentComposerSlot', () => {
     expect(
       screen.queryByRole('button', { name: 'Stop the active run and cancel queued tasks' })
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'End conversation' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'Realtime conversation' })).toBeInTheDocument()
   })
 
-  it('keeps mute and hang-up accessible in the floating window during multi-select', async () => {
+  it('keeps mute and hang-up accessible in the floating pill during multi-select', async () => {
     await openCall()
     const view = (multi: boolean) => (
       <>
@@ -128,13 +128,16 @@ describe('AgentComposerSlot', () => {
       </>
     )
     const { rerender } = render(view(false))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible())
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Realtime conversation' })).toBeVisible())
+    expect(screen.queryByRole('button', { name: 'Return to voice session' })).not.toBeInTheDocument()
     rerender(view(true))
-    expect(screen.getAllByRole('button', { name: 'Return to voice session' }).length).toBeGreaterThan(0)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Return to voice session' })).toBeVisible())
+    expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible()
     expect(screen.getByRole('button', { name: /^Mute microphone/i })).toBeVisible()
     rerender(view(false))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'End conversation' })).toBeVisible())
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Return to voice session' })).not.toBeInTheDocument()
+    )
   })
 
   it('lets an unlinked session select an active agent', async () => {

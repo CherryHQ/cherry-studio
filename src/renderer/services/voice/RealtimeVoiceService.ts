@@ -21,13 +21,10 @@ export interface ActiveRealtimeVoiceCall {
   readonly controller: RealtimeVoiceController
   readonly startedAt: number
   readonly connectedAt?: number
-  readonly minimized: boolean
   readonly sessionVisible: boolean
   readonly primer?: RealtimeMicPrimer
   readonly startError?: VoiceErrorReason
   readonly busy: boolean
-  readonly handedOffTurnCount?: number
-  readonly handingOff?: boolean
 }
 
 export interface OpenRealtimeVoiceCallInput {
@@ -144,7 +141,6 @@ export class RealtimeVoiceService {
     if (this.active?.topicId === input.topicId) {
       this.transitionToken += 1
       this.pendingOpenTopicId = undefined
-      if (this.active.minimized) this.setMinimized(this.active.id, false)
       return
     }
     const token = ++this.transitionToken
@@ -165,18 +161,12 @@ export class RealtimeVoiceService {
       options: input.options,
       controller: controllerFactory(),
       startedAt: Date.now(),
-      minimized: false,
       sessionVisible: false,
       busy: true
     }
     this.active = call
     this.emit()
     await this.requestMicrophoneAndStart(call.id, false)
-  }
-
-  setMinimized(callId: string, minimized: boolean): void {
-    if (this.active?.id !== callId || this.active.minimized === minimized) return
-    this.patch(callId, { minimized })
   }
 
   registerSessionVisible(callId: string): () => void {
@@ -198,27 +188,6 @@ export class RealtimeVoiceService {
       } else {
         this.sessionVisibleCounts.set(callId, remaining)
       }
-    }
-  }
-
-  selectDevice(callId: string, kind: 'input' | 'output', id: string | null): void {
-    if (this.active?.id !== callId) return
-    const key = kind === 'input' ? 'microphoneDeviceId' : 'outputDeviceId'
-    this.patch(callId, { options: { ...this.active.options, [key]: id } })
-  }
-
-  async handOff(callId: string): Promise<boolean> {
-    const call = this.active
-    if (call?.id !== callId || call.handingOff) return false
-    const turnCount = call.controller.getSnapshot().turns.length
-    if (call.handedOffTurnCount === turnCount) return true
-    this.patch(callId, { handingOff: true })
-    try {
-      const accepted = await call.controller.handOffToAgent()
-      if (accepted) this.patch(callId, { handedOffTurnCount: turnCount })
-      return accepted
-    } finally {
-      this.patch(callId, { handingOff: false })
     }
   }
 

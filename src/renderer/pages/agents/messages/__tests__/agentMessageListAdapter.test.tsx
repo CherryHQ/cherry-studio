@@ -17,6 +17,7 @@ import type { Topic } from '@renderer/types/topic'
 import { messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { CherryUIMessage } from '@shared/data/types/message'
+import { withCherryMeta } from '@shared/data/types/uiParts'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { AbsoluteFilePath } from '@shared/types/file'
@@ -1476,6 +1477,64 @@ describe('useAgentMessageListProviderValue', () => {
       } finally {
         release()
       }
+    })
+
+    it('disables edit and fork actions on voice-turn rows while keeping ordinary rows editable/forkable', () => {
+      const voiceUserPart = withCherryMeta(
+        { type: 'text' as const, text: 'Spoken question' },
+        { voiceTurn: { callId: 'call-1', turnId: 'turn-0' } }
+      )
+      const voiceAssistantPart = withCherryMeta(
+        { type: 'text' as const, text: 'Spoken reply' },
+        { voiceTurn: { callId: 'call-1', turnId: 'turn-1', modelName: 'GPT Realtime' } }
+      )
+      const normalUserPart = { type: 'text' as const, text: 'Typed task' }
+      const normalAssistantPart = { type: 'text' as const, text: 'Durable reply' }
+      const voiceUser: CherryUIMessage = { id: 'voice-u1', role: 'user', parts: [voiceUserPart], partIds: ['vp-1'] }
+      const voiceAssistant: CherryUIMessage = {
+        id: 'voice-a1',
+        role: 'assistant',
+        parts: [voiceAssistantPart],
+        partIds: ['vp-2'],
+        metadata: { status: 'success' }
+      }
+      const normalUser: CherryUIMessage = { id: 'normal-u1', role: 'user', parts: [normalUserPart], partIds: ['np-1'] }
+      const normalAssistant: CherryUIMessage = {
+        id: 'normal-a1',
+        role: 'assistant',
+        parts: [normalAssistantPart],
+        partIds: ['np-2'],
+        metadata: { status: 'success' }
+      }
+      const { result } = renderHook(() =>
+        useAgentMessageListProviderValue({
+          topic: { id: 'agent-session:session-voice', name: 'Session', messages: [] } as unknown as Topic,
+          messages: [voiceUser, voiceAssistant, normalUser, normalAssistant],
+          partsByMessageId: {
+            'voice-u1': [voiceUserPart],
+            'voice-a1': [voiceAssistantPart],
+            'normal-u1': [normalUserPart],
+            'normal-a1': [normalAssistantPart]
+          },
+          historyActions: {
+            'voice-u1': { edit: null, fork: null },
+            'voice-a1': { edit: null, fork: null },
+            'normal-u1': { edit: null, fork: null },
+            'normal-a1': { edit: null, fork: null }
+          },
+          startEditing: vi.fn(async () => {}),
+          isLoading: false,
+          messageNavigation: 'none'
+        })
+      )
+      const [voiceUserItem, voiceAssistantItem, normalUserItem, normalAssistantItem] = result.current.state.messages
+      expect(result.current.actions.canEditMessage?.(voiceUserItem)).toBe(false)
+      expect(result.current.actions.canEditMessage?.(normalUserItem)).toBe(true)
+      expect(result.current.actions.forkSession?.availability(voiceAssistantItem)).toBe(false)
+      expect(result.current.actions.forkSession?.availability(normalAssistantItem)).toMatchObject({
+        visible: true,
+        enabled: true
+      })
     })
   })
 })

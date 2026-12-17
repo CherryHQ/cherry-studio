@@ -59,6 +59,7 @@ import { useCherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuo
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
+import { useHasActiveRealtimeVoice } from '@renderer/hooks/useRealtimeVoice'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
@@ -165,7 +166,7 @@ import { ComposerDictationButton } from './shared/ComposerDictationButton'
 import { emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions'
 import { buildComposerQueuedPayload, getComposerHistoryText } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
-import { ComposerRealtimeButton } from './shared/ComposerRealtimeButton'
+import { ComposerRealtimeButton, ComposerRealtimeEndButton } from './shared/ComposerRealtimeButton'
 import { type ComposerToolbarCustomTool, ComposerToolbarShortcuts } from './shared/ComposerToolbarShortcuts'
 import { useComposerFileCapabilities } from './shared/useComposerFileCapabilities'
 import { useComposerKnowledgeBaseScope } from './shared/useComposerKnowledgeBaseScope'
@@ -2333,6 +2334,16 @@ const AgentComposerInner = ({
     [agent?.type, isStreaming, launchOptions?.editing, localEffort, sessionId]
   )
 
+  const hasActiveRealtimeVoice = useHasActiveRealtimeVoice(sessionTopicId)
+  const composerSendDisabled =
+    sendDisabled ||
+    isDirectSending ||
+    hasPendingReference ||
+    modelPending ||
+    !!missingModelMessage ||
+    quotaBlocksSend ||
+    (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
+
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => (
       <>
@@ -2353,15 +2364,24 @@ const AgentComposerInner = ({
           thoughtControl={localThoughtControl}
         />
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
-        <ComposerDictationButton inputAdapter={inputAdapter} />
-        {!launchOptions?.editing && <ComposerRealtimeButton topicId={sessionTopicId} agentName={agent?.name} />}
+        {!hasActiveRealtimeVoice && <ComposerDictationButton inputAdapter={inputAdapter} />}
+        {!launchOptions?.editing && (
+          <ComposerRealtimeButton
+            topicId={sessionTopicId}
+            agentName={agent?.name}
+            showInlineEndButton={isStreaming || !composerSendDisabled}
+          />
+        )}
       </>
     ),
     [
       agent,
       agentModelFilter,
       canChangeModel,
+      composerSendDisabled,
       handleModelSelect,
+      hasActiveRealtimeVoice,
+      isStreaming,
       launchOptions?.editing,
       localThoughtControl,
       localView,
@@ -2404,15 +2424,7 @@ const AgentComposerInner = ({
           onDismissPromptSuggestion={promptSuggestion.dismiss}
           sendMessageShortcut={sendMessageShortcut}
           steerShortcut={isStreaming && !steerWhileBusy ? resolvedSteerShortcut : undefined}
-          sendDisabled={
-            sendDisabled ||
-            isDirectSending ||
-            hasPendingReference ||
-            modelPending ||
-            !!missingModelMessage ||
-            quotaBlocksSend ||
-            (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
-          }
+          sendDisabled={composerSendDisabled}
           sendBlockedReason={
             sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
           }
@@ -2520,6 +2532,11 @@ const AgentComposerInner = ({
           onRootPanelOpen={handleRootPanelOpen}
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
           sendAccessory={sendAccessory}
+          idleSendAction={
+            !launchOptions?.editing && hasActiveRealtimeVoice ? (
+              <ComposerRealtimeEndButton topicId={sessionTopicId} />
+            ) : undefined
+          }
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}

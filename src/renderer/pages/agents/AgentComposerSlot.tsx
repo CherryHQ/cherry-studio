@@ -234,7 +234,7 @@ function AgentComposerSlot({
       <ConversationComposerSlot
         composerContext={context}
         dock={
-          !isMultiSelectMode && activeRealtimeVoice && !activeRealtimeVoice.minimized ? (
+          !isMultiSelectMode && activeRealtimeVoice ? (
             <RealtimeVoiceDock key={activeRealtimeVoice.id} call={activeRealtimeVoice} />
           ) : undefined
         }

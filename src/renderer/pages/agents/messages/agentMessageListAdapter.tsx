@@ -47,6 +47,7 @@ import type { ProjectionTarget } from '@shared/ai/messageProjection'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
+import { isVoiceTurnPart } from '@shared/data/types/uiParts'
 import { agentSessionForkFailureReason } from '@shared/ipc/errors/ai'
 import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
@@ -62,6 +63,7 @@ import {
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
 import { useAgentTimeline } from './useAgentTimeline'
+import { isLiveVoiceMessageId } from './useRealtimeVoiceMessages'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
   const { default: popup } = await import('@renderer/components/ObsidianExportPopup')
@@ -72,7 +74,8 @@ const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
 const workBuddyReminder =
   /^(?:\s*(?:<system-reminder data-role="user-context">\s*<craft_mode>[^<]*<\/craft_mode>|<system-reminder data-role="additional-data">\s*<current_time>[^<]*<\/current_time>)\s*<\/system-reminder>)+\s*$/
 
-const canDeleteMessage = (message: MessageListItem): boolean => message.role !== 'assistant'
+const canDeleteMessage = (message: MessageListItem): boolean =>
+  message.role !== 'assistant' && !isLiveVoiceMessageId(message.id)
 
 const legacySetupHeaders = new Map([
   ['claude-code', /^\[Historical local command(?: output)?\]\r?\n/],
@@ -650,13 +653,19 @@ export function useAgentMessageListProviderValue({
       resendUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, true) : undefined,
       editUnsentMessage: normalInteractionsEnabled ? (message) => restoreUnsentMessage(message, false) : undefined,
       editLabel: t('agent.edit_resend.label'),
-      canEditMessage: (message) =>
-        normalInteractionsEnabled &&
-        !!startEditing &&
-        !editBusy &&
-        historyActions?.[message.id]?.edit === null &&
-        message.role === 'user' &&
-        !message.delivery,
+      canEditMessage: (message) => {
+        if (isLiveVoiceMessageId(message.id)) return false
+        const parts = messagePartsAt(partsByMessageIdRef.current, message.id) ?? []
+        if (parts.length > 0 && parts.every(isVoiceTurnPart)) return false
+        return (
+          normalInteractionsEnabled &&
+          !!startEditing &&
+          !editBusy &&
+          historyActions?.[message.id]?.edit === null &&
+          message.role === 'user' &&
+          !message.delivery
+        )
+      },
       startEditing: startEditing
         ? (message) => {
             void startEditing(message.id)
@@ -666,8 +675,12 @@ export function useAgentMessageListProviderValue({
       forkSession: normalInteractionsEnabled
         ? {
             label: t('agent_session_fork.label'),
-            availability: (message) =>
-              agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
+            availability: (message) => {
+              if (isLiveVoiceMessageId(message.id)) return false
+              const parts = messagePartsAt(partsByMessageIdRef.current, message.sourceMessageId ?? message.id) ?? []
+              if (parts.length > 0 && parts.every(isVoiceTurnPart)) return false
+              return agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id])
+            },
             run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
         : undefined,

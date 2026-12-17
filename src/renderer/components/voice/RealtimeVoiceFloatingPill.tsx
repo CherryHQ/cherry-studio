@@ -1,4 +1,4 @@
-import { Maximize2, MessageSquare, Mic, MicOff, PhoneOff } from 'lucide-react'
+import { Mic, MicOff, X } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import {
   type PointerEvent as ReactPointerEvent,
@@ -17,6 +17,8 @@ import { useGlobalRealtimeVoice, useRealtimeMuteShortcut } from '@renderer/hooks
 import { type ActiveRealtimeVoiceCall, realtimeVoiceService } from '@renderer/services/voice'
 import { isMac } from '@renderer/utils/platform'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+
+import { RealtimeVoiceOrb } from './RealtimeVoiceVisualizer'
 
 const DEFAULT_EDGE_INSET = 20
 const VIEWPORT_MARGIN = 16
@@ -146,16 +148,12 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
 
   const active = phase === 'listening' || phase === 'speaking' || phase === 'thinking' || phase === 'interrupted'
   const running = active || phase === 'connecting' || phase === 'reconnecting'
-  const isConnecting = phase === 'connecting' || phase === 'reconnecting' || (phase === 'idle' && !call.startError)
-  const isError = phase === 'error' || Boolean(call.startError)
-  const isDifferentView = !call.sessionVisible
-  const expandLabel = t(isDifferentView ? 'voice.realtime.return_to_session' : 'voice.realtime.expand')
+  const returnLabel = t('voice.realtime.return_to_session')
   const muteLabel = t(muted ? 'voice.realtime.unmute' : 'voice.realtime.mute')
 
-  useRealtimeMuteShortcut(call.controller, active, muted)
+  useRealtimeMuteShortcut(call.controller, running, muted)
 
-  const expandOrReturn = () => {
-    realtimeVoiceService.setMinimized(call.id, false)
+  const returnToSession = () => {
     realtimeVoiceService.requestReturnToSession(call.topicId)
     if (!call.sessionVisible && isAgentSessionTopic(call.topicId)) {
       const sessionId = extractAgentSessionId(call.topicId)
@@ -180,80 +178,59 @@ function FloatingVoicePillContent({ call }: { call: ActiveRealtimeVoiceCall }) {
         bottom: DEFAULT_EDGE_INSET - offset.y
       }}
       className={cn(
-        'fixed z-40 flex touch-none items-center gap-2 select-none',
+        'fixed z-40 flex touch-none items-center gap-1.5 rounded-full border border-border/65 bg-popover p-1.5 text-foreground shadow-md select-none',
         dragging ? 'cursor-grabbing' : 'cursor-grab'
       )}>
-      <Tooltip asChild content={expandLabel}>
+      <Tooltip asChild content={returnLabel}>
+        <button
+          type="button"
+          aria-label={returnLabel}
+          onClick={returnToSession}
+          className="relative flex size-8 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <RealtimeVoiceOrb
+            size="sm"
+            phase={phase === 'idle' ? (call.startError ? 'error' : 'connecting') : phase}
+            muted={muted}
+            inputAnalyser={snapshot.inputAnalyser}
+            outputAnalyser={snapshot.outputAnalyser}
+          />
+        </button>
+      </Tooltip>
+
+      <Tooltip asChild content={`${muteLabel} (${isMac ? 'Option' : 'Alt'}+M)`}>
         <Button
           type="button"
           variant="ghost"
           size="icon"
-          aria-label={expandLabel}
-          onClick={expandOrReturn}
-          className="size-10 rounded-full border border-border/65 bg-popover text-muted-foreground shadow-md hover:bg-accent hover:text-foreground">
-          {isDifferentView ? <MessageSquare className="size-4" /> : <Maximize2 className="size-4" />}
+          aria-label={muteLabel}
+          aria-pressed={muted}
+          disabled={!running}
+          className={cn(
+            'size-8 rounded-full text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+            muted && 'bg-destructive/15 text-destructive hover:bg-destructive/20 hover:text-destructive'
+          )}
+          onClick={() => call.controller.setMuted(!muted)}>
+          {muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
         </Button>
       </Tooltip>
 
-      <div className="flex items-center gap-1.5 rounded-full border border-border/65 bg-popover p-1.5 pl-2.5 text-foreground shadow-md">
-        <Tooltip asChild content={call.agentName || call.modelName}>
-          <button
-            type="button"
-            aria-label={expandLabel}
-            onClick={expandOrReturn}
-            className="relative flex size-8 items-center justify-center rounded-full">
-            <span
-              aria-hidden
-              className={cn(
-                'size-6 rounded-full transition-all duration-300',
-                isError
-                  ? 'bg-error'
-                  : muted
-                    ? 'bg-muted-foreground'
-                    : isConnecting || phase === 'speaking' || phase === 'thinking'
-                      ? 'bg-info motion-safe:animate-pulse'
-                      : 'bg-success'
-              )}
-            />
-          </button>
-        </Tooltip>
-
-        <Tooltip asChild content={`${muteLabel} (${isMac ? 'Option' : 'Alt'}+M)`}>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={muteLabel}
-            aria-pressed={muted}
-            disabled={!running}
-            className={cn(
-              'size-9 rounded-full text-muted-foreground hover:bg-muted/80 hover:text-foreground',
-              muted &&
-                'bg-destructive text-destructive-foreground hover:bg-destructive/90 hover:text-destructive-foreground'
-            )}
-            onClick={() => call.controller.setMuted(!muted)}>
-            {muted ? <MicOff className="size-4" /> : <Mic className="size-4" />}
-          </Button>
-        </Tooltip>
-
-        <Tooltip asChild content={t('voice.realtime.end')}>
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon"
-            aria-label={t('voice.realtime.end')}
-            className="size-9 rounded-full bg-destructive text-destructive-foreground shadow-none hover:bg-destructive/90 active:bg-destructive/80"
-            onClick={() => void realtimeVoiceService.endCall(call.topicId)}>
-            <PhoneOff className="size-4" />
-          </Button>
-        </Tooltip>
-      </div>
+      <Tooltip asChild content={t('voice.realtime.end')}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={t('voice.realtime.end')}
+          className="size-8 rounded-full bg-foreground text-background shadow-none hover:bg-foreground/85 hover:text-background"
+          onClick={() => void realtimeVoiceService.endCall(call.topicId)}>
+          <X className="size-4" />
+        </Button>
+      </Tooltip>
     </motion.div>
   )
 }
 
 export function RealtimeVoiceFloatingPill(): React.ReactElement | null {
   const call = useGlobalRealtimeVoice()
-  if (!call || (call.sessionVisible && !call.minimized)) return null
+  if (!call || call.sessionVisible) return null
   return <FloatingVoicePillContent key={call.id} call={call} />
 }

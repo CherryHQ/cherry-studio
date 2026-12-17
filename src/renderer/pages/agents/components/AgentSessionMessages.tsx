@@ -25,9 +25,14 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionHistoryActions } from '@shared/data/api/schemas/agentSessionMessages'
 import type { CherryUIMessage } from '@shared/data/types/message'
 
-import { type NavigateToForkSource, useAgentMessageListProviderValue } from '../messages/agentMessageListAdapter'
+import {
+  type NavigateToForkSource,
+  scrollAgentMessageListToEnd,
+  useAgentMessageListProviderValue
+} from '../messages/agentMessageListAdapter'
 import { AgentPendingAttachments } from '../messages/AgentPendingAttachments'
 import AgentSessionBackgroundTasks from '../messages/AgentSessionBackgroundTasks'
+import { useRealtimeVoiceMessages } from '../messages/useRealtimeVoiceMessages'
 
 type Props = {
   agentId?: string
@@ -110,6 +115,12 @@ const AgentSessionMessages = ({
   }, [sessionId, onLocalRestoreChecked])
 
   const sessionTopicId = useMemo(() => buildAgentSessionTopicId(sessionId), [sessionId])
+  const { messages: displayMessages, partsByMessageId: displayParts } = useRealtimeVoiceMessages(
+    sessionTopicId,
+    messages,
+    partsByMessageId,
+    () => scrollAgentMessageListToEnd(sessionTopicId)
+  )
   const streamTopicId = useAgentSessionStreamTopic(sessionId)
   const target = useMemo(() => ({ kind: 'topic' as const, topicId: streamTopicId }), [streamTopicId])
   const partReader = useMemo(() => messageProjectionService.partsFor(target), [target])
@@ -177,9 +188,9 @@ const AgentSessionMessages = ({
   const messageList = useAgentMessageListProviderValue({
     topic: derivedTopic,
     projectionTarget: target,
-    messages,
+    messages: displayMessages,
     historyActions,
-    partsByMessageId,
+    partsByMessageId: displayParts,
     streamingLayers,
     assistantProfile,
     assistantId: agentId,
@@ -219,7 +230,7 @@ const AgentSessionMessages = ({
   return (
     <AskUserQuestionOptimisticInputProvider value={optimisticAskUserQuestionInputsByToolCallId}>
       <ProjectionReaderProvider reader={partReader}>
-        <MessageListProvider value={messageList} taskRows={partsByMessageId} taskTarget={target}>
+        <MessageListProvider value={messageList} taskRows={displayParts} taskTarget={target}>
           <MessageList enableSearch />
         </MessageListProvider>
       </ProjectionReaderProvider>

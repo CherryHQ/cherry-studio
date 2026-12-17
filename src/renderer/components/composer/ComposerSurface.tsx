@@ -347,6 +347,8 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
         onClick={() => void props.onPause()}>
         <CirclePause size={20} />
       </button>
+    ) : props.sendDisabled && props.idleSendAction ? (
+      props.idleSendAction
     ) : (
       <SendMessageButton
         disabled={props.sendDisabled}

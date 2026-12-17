@@ -297,7 +297,7 @@ function VoiceStoppedCard({
   )
 }
 
-/** Antigravity-style voice session timeline entry (started divider or stopped summary card). */
+/** Voice session timeline entry (started divider or stopped divider; legacy calls may also include turns). */
 export function VoiceSessionMarker({ data, createdAt }: { data: VoiceSessionPartData; createdAt?: string | number }) {
   const { t, i18n } = useTranslation()
 
@@ -331,7 +331,7 @@ export function VoiceSessionMarker({ data, createdAt }: { data: VoiceSessionPart
   )
 }
 
-/** Legacy voice transcript rows render as the same Antigravity stopped divider + Open card. */
+/** Legacy voice transcript rows render as a stopped divider with an expandable transcript dialog. */
 export function VoiceTranscriptCard({
   text,
   transcript,
