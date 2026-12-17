@@ -4,6 +4,7 @@ import {
   isIdentifier,
   isImportDeclaration,
   isNamedImports,
+  isNewExpression,
   isPropertyAssignment,
   isStringLiteral
 } from '@typescript/native/ast/is'
@@ -20,9 +21,12 @@ export function collectMainTranslationKeys(
   const names = new Set<string>()
   // A stored diagnostic (LocalizableMessage) carries its key in a `key:` property
   // to be re-rendered later by a dynamic t() call, so the literal that must exist
-  // in the catalog sits at the construction site, not inside a t() call. Files
-  // importing a localizable-message module spend their keys right there.
+  // in the catalog sits at the construction site, not inside a t() call. The
+  // construction hands the message to a helper imported from a localizable-message
+  // module (new LocalizableError(...)), so the keys are read exactly there —
+  // an unrelated `key:` property elsewhere in the file stays out of the catalog.
   let storesLocalizableMessages = false
+  const localizableNames = new Set<string>()
   for (const statement of source.statements) {
     if (
       !isImportDeclaration(statement) ||
@@ -31,12 +35,16 @@ export function collectMainTranslationKeys(
         !statement.moduleSpecifier.text.endsWith('localizableMessage'))
     )
       continue
-    if (statement.moduleSpecifier.text.endsWith('localizableMessage')) {
-      storesLocalizableMessages = true
-      continue
-    }
     const clause = statement.importClause
     const bindings = clause?.namedBindings
+    if (statement.moduleSpecifier.text.endsWith('localizableMessage')) {
+      storesLocalizableMessages = true
+      if (clause?.phaseModifier === SyntaxKind.TypeKeyword || !bindings || !isNamedImports(bindings)) continue
+      for (const binding of bindings.elements) {
+        if (!binding.isTypeOnly) localizableNames.add(binding.name.text)
+      }
+      continue
+    }
     if (clause?.phaseModifier === SyntaxKind.TypeKeyword || !bindings || !isNamedImports(bindings)) continue
     for (const binding of bindings.elements) {
       if (!binding.isTypeOnly && (binding.propertyName ?? binding.name).text === 't') names.add(binding.name.text)
@@ -45,6 +53,35 @@ export function collectMainTranslationKeys(
   const keys: string[] = []
   const dynamic: string[] = []
   if (!names.size && !storesLocalizableMessages) return { keys, dynamic }
+  // The object a `key:` property belongs to counts as a stored message only when
+  // it is handed to one of those helpers or is the value the file returns to its
+  // caller (a bare `return { key: ... }`, an arrow's concise body); any other
+  // `key:` — a column id, a cache entry — is unrelated state and must not enter
+  // the catalog checks.
+  const insideLocalizableConstruction = (start: Node): boolean => {
+    let child = start
+    let parent = child.parent
+    while (parent.kind !== SyntaxKind.SourceFile) {
+      if (
+        (isCallExpression(parent) || isNewExpression(parent)) &&
+        isIdentifier(parent.expression) &&
+        localizableNames.has(parent.expression.text)
+      ) {
+        return true
+      }
+      // A bare `return { key: ... }` (or an arrow's concise body) builds the stored
+      // message to hand back to the caller; the key is spent the same way.
+      if (
+        parent.kind === SyntaxKind.ReturnStatement ||
+        (parent.kind === SyntaxKind.ArrowFunction && child.kind !== SyntaxKind.Block)
+      ) {
+        return true
+      }
+      child = parent
+      parent = parent.parent
+    }
+    return false
+  }
   const visit = (node: Node) => {
     if (isCallExpression(node) && isIdentifier(node.expression) && names.has(node.expression.text)) {
       const key = node.arguments[0]
@@ -55,7 +92,8 @@ export function collectMainTranslationKeys(
       isPropertyAssignment(node) &&
       isIdentifier(node.name) &&
       node.name.text === 'key' &&
-      isStringLiteral(node.initializer)
+      isStringLiteral(node.initializer) &&
+      insideLocalizableConstruction(node)
     ) {
       keys.push(node.initializer.text)
     }

@@ -45,4 +45,38 @@ describe('main translation key coverage', () => {
       dynamic: []
     })
   })
+
+  it('collects a key handed to a localizable-message helper, nested params included', () => {
+    const source = `import { LocalizableError } from './localizableMessage'
+      throw new LocalizableError({
+        key: 'binary.manager.record_failed',
+        params: { reason: { key: 'binary.manager.reason_denied' } }
+      })`
+    expect(collectMainTranslationKeys(api, source, 'manager.ts')).toEqual({
+      keys: ['binary.manager.record_failed', 'binary.manager.reason_denied'],
+      dynamic: []
+    })
+  })
+
+  it('leaves unrelated key properties of the same file out of the catalog', () => {
+    const source = `import { LocalizableError } from './localizableMessage'
+      const cache = { key: 'cache.entry' }
+      throw new LocalizableError({ key: 'binary.manager.record_failed' })`
+    expect(collectMainTranslationKeys(api, source, 'manager.ts')).toEqual({
+      keys: ['binary.manager.record_failed'],
+      dynamic: []
+    })
+  })
+
+  it('collects keys returned as stored diagnostic values', () => {
+    const source = `import { type LocalizableMessage } from './localizableMessage'
+      function runnabilityFailure(): LocalizableMessage | undefined {
+        return { key: 'binary.verification.no_runnable_shim' }
+      }
+      const factory = () => ({ key: 'binary.verification.no_active_installation' })`
+    expect(collectMainTranslationKeys(api, source, 'binary.ts')).toEqual({
+      keys: ['binary.verification.no_runnable_shim', 'binary.verification.no_active_installation'],
+      dynamic: []
+    })
+  })
 })

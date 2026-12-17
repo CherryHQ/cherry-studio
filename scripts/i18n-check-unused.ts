@@ -305,13 +305,49 @@ export function collectUsedMainI18nKeysFromSource(sourceFile: SourceFile, locale
    * A stored diagnostic (LocalizableMessage) carries its key in a `key:`
    * property to be re-rendered later, so the t() call that spends the key
    * sits behind the store. Files importing the localizable-message helpers
-   * therefore spend their keys right there, as `key: 'dotted'` properties.
+   * therefore spend their keys right there, as `key: 'dotted'` properties —
+   * but only when the object is handed to those helpers (new
+   * LocalizableError(...)) or is the value the file returns to its caller
+   * (a bare `return { key: ... }`, an arrow's concise body). An unrelated
+   * `key:` property elsewhere in the file — a column id, a cache entry — is
+   * other state and must not keep a translation alive.
    */
-  const storesLocalizableMessages = sourceFile
-    .getImportDeclarations()
-    .some((declaration) => declaration.getModuleSpecifierValue().endsWith('localizableMessage'))
+  const localizableNames = new Set<string>()
+  const storesLocalizableMessages = sourceFile.getImportDeclarations().some((declaration) => {
+    if (!declaration.getModuleSpecifierValue().endsWith('localizableMessage')) return false
+    if (!declaration.isTypeOnly()) {
+      for (const specifier of declaration.getNamedImports()) {
+        if (!specifier.isTypeOnly()) {
+          localizableNames.add(specifier.getAliasNode()?.getText() ?? specifier.getName())
+        }
+      }
+    }
+    return true
+  })
 
   if (!tImport && !storesLocalizableMessages) return usedKeys
+
+  const insideLocalizableConstruction = (start: Node<string>): boolean => {
+    let child: Node<string> = start
+    let parent = child.getParent()
+    while (parent && !Node.isSourceFile(parent)) {
+      if (
+        (Node.isCallExpression(parent) || Node.isNewExpression(parent)) &&
+        Node.isIdentifier(parent.getExpression()) &&
+        localizableNames.has(parent.getExpression().getText())
+      ) {
+        return true
+      }
+      // A bare `return { key: ... }` (or an arrow's concise body) builds the stored
+      // message to hand back to the caller; the key is spent the same way.
+      if (Node.isReturnStatement(parent) || (Node.isArrowFunction(parent) && !Node.isBlock(child))) {
+        return true
+      }
+      child = parent
+      parent = parent.getParent()
+    }
+    return false
+  }
 
   const tName = tImport?.getAliasNode()?.getText() ?? 't'
   sourceFile.forEachDescendant((node) => {
@@ -327,7 +363,9 @@ export function collectUsedMainI18nKeysFromSource(sourceFile: SourceFile, locale
     if (storesLocalizableMessages && Node.isPropertyAssignment(node)) {
       const propertyName = getPropertyName(node.getNameNode())
       const value = getStringValue(node.getInitializer())
-      if (propertyName === 'key' && value && localeKeys.has(value)) usedKeys.add(value)
+      if (propertyName === 'key' && value && insideLocalizableConstruction(node) && localeKeys.has(value)) {
+        usedKeys.add(value)
+      }
     }
   })
 
