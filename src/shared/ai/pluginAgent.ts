@@ -6,14 +6,19 @@ import type {
   WorkspaceSummary
 } from '@cherrystudio/protocol/domain/agent-session'
 import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import {
+  CreateAgentSessionSchema,
   type AgentSessionEntity,
   getSessionWorkingDirectory,
   type CreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { CherryMessagePart } from '@shared/data/types/message'
+import { agentRequestSchemas } from '@shared/ipc/schemas/agent'
+
+import { buildAgentSessionTopicId } from './agentSessionTopic'
 
 export function isSelectableAgent(agent: AgentEntity): boolean {
   if (agent.type !== 'local') return true
@@ -53,8 +58,8 @@ export function toWorkspaceSummary({ id, name, path }: AgentWorkspaceEntity): Wo
   return { id, name, path }
 }
 
-export function sessionInput(input: CreateAgentSessionInput): CreateAgentSessionDto {
-  return {
+export function sessionInput(input: Omit<CreateAgentSessionInput, 'provisioner'>): CreateAgentSessionDto {
+  return CreateAgentSessionSchema.parse({
     agentId: input.agentId,
     name: input.name,
     workspace: input.workspaceId
@@ -63,5 +68,36 @@ export function sessionInput(input: CreateAgentSessionInput): CreateAgentSession
           workspaceId: input.workspaceId
         }
       : { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+  })
+}
+
+const provisionSchema = agentRequestSchemas['agent.workspace.environment.create_session'].input.omit({
+  sessionId: true,
+  model: true,
+  operationId: true
+})
+
+export function provisionInput(request: unknown) {
+  return { ...provisionSchema.parse(request), operationId: crypto.randomUUID() }
+}
+
+export async function readSessionSummary(read: () => AgentSessionEntity | Promise<AgentSessionEntity>) {
+  try {
+    return toSessionSummary(await read())
+  } catch (error) {
+    if (isDataApiNotFoundError(error)) return null
+    throw error
+  }
+}
+
+export function summarizeWorkspaces(items: readonly AgentWorkspaceEntity[]) {
+  return items.filter((item) => item.type === AGENT_WORKSPACE_TYPE.USER).map(toWorkspaceSummary)
+}
+
+export function submissionRequest(id: string, text: string, context?: readonly AgentPageContext[]) {
+  return {
+    trigger: 'submit-message' as const,
+    topicId: buildAgentSessionTopicId(id),
+    userMessageParts: withPageContext([{ type: 'text', text }], context)
   }
 }

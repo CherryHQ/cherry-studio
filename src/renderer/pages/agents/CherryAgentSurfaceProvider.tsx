@@ -2,8 +2,7 @@ import { useRouter } from '@tanstack/react-router'
 import { lazy, type ReactNode, useLayoutEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { asAgentClient } from '@cherrystudio/plugin-sdk/api'
-import { AgentClientProvider } from '@cherrystudio/plugin-sdk/ui/agent'
+import { AgentSurfaceProvider } from '@cherrystudio/plugin-sdk/ui/agent'
 import { dataApiService } from '@data/DataApiService'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
@@ -14,12 +13,11 @@ import { pluginApiService } from '@renderer/services/plugins/PluginApiService'
 const AgentConversation = lazy(() => import('./AgentConversation'))
 const ChatSlot = lazy(() => import('./AgentChatSlot'))
 const surface = {
-  client: asAgentClient(pluginApiService.host()),
   Conversation: AgentConversation,
   ChatSlot
 }
 
-export function CherryAgentClientProvider({ children }: { readonly children: ReactNode }): ReactNode {
+export function CherryAgentSurfaceProvider({ children }: { readonly children: ReactNode }): ReactNode {
   const router = useRouter({ warn: false })
   const invalidate = useInvalidateCache()
   const remove = useDeleteSessionWithOutcome(invalidate)
@@ -53,5 +51,5 @@ export function CherryAgentClientProvider({ children }: { readonly children: Rea
     [invalidate, router, remove, t]
   )
 
-  return <AgentClientProvider value={surface}>{children}</AgentClientProvider>
+  return <AgentSurfaceProvider value={surface}>{children}</AgentSurfaceProvider>
 }

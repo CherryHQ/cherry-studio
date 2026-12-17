@@ -1,4 +1,4 @@
-import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use, useMemo } from 'react'
+import { type ComponentType, createContext, createElement, Suspense, type ReactNode, use } from 'react'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
@@ -19,7 +19,6 @@ import type {
 } from '@cherrystudio/protocol/ui/right-panel'
 
 import {
-  usePluginApi,
   type AnyContractRouter,
   type ContractRouterClient,
   defineExtensionPoint,
@@ -31,7 +30,7 @@ import {
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
-import { asAgentClient, type AgentClient, type AgentPageContext, type AgentSessionSummary } from '../../api'
+import type { AgentPageContext, AgentSessionSummary } from '../../api'
 
 export type {
   AgentSessionScope,
@@ -237,16 +236,6 @@ export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
 }
 
-export type {
-  AgentClient,
-  AgentSummary,
-  WorkspaceSummary,
-  AgentSessionSummary,
-  CreateAgentSessionInput,
-  WorkspaceEnvironmentProgress,
-  AgentPageContext
-} from '../../api'
-
 export interface AgentConversationProps {
   readonly sessionId: string
   readonly toolbar?: ReactNode
@@ -263,18 +252,11 @@ export interface AgentChatSlotProps extends Omit<AgentConversationProps, 'sessio
 
 interface AgentSurface {
   readonly ChatSlot: ComponentType<AgentChatSlotProps>
-  readonly client: AgentClient
   readonly Conversation: ComponentType<AgentConversationProps>
 }
 
 const AgentSurfaceContext = createContext<AgentSurface | null>(null)
-export const AgentClientProvider = AgentSurfaceContext.Provider
-
-export function useAgentClient(): AgentClient | null {
-  const scoped = usePluginApi()
-  const surface = use(AgentSurfaceContext)
-  return useMemo(() => (scoped ? asAgentClient(scoped) : (surface?.client ?? null)), [scoped, surface])
-}
+export const AgentSurfaceProvider = AgentSurfaceContext.Provider
 
 export function AgentConversation(props: AgentConversationProps): ReactNode {
   const surface = use(AgentSurfaceContext)
