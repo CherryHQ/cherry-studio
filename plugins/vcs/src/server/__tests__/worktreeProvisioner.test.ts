@@ -319,6 +319,52 @@ describe('worktree provisioner', () => {
     ])
   })
 
+  it('excludes retained remote and local branches when counting unpushed commits even with a resolved baseRef', async () => {
+    const remote = path.join(tmp, 'remote-no-upstream.git')
+    sh(tmp, 'init', '--bare', remote)
+    sh(repo, 'remote', 'add', 'origin', remote)
+    sh(repo, 'push', '-u', 'origin', 'main')
+
+    const { path: worktree, state } = await provision({ branch: 'feat/partial-push-no-upstream' })
+    await writeFile(path.join(worktree, 'c1.txt'), 'c1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c1')
+    // Push c1 to origin without setting an upstream (`-u`).
+    sh(worktree, 'push', 'origin', state.branch)
+
+    await writeFile(path.join(worktree, 'c2.txt'), 'c2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'c2')
+
+    sh(worktree, 'checkout', '--detach', 'main')
+    await writeFile(path.join(worktree, 'd1.txt'), 'd1')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'd1')
+
+    const beforeUpstreamInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(beforeUpstreamInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 2 } }])
+    expect(beforeUpstreamInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Setting an upstream and adding a second detached commit must increase the reported unpushed count.
+    sh(worktree, 'branch', '-u', `origin/${state.branch}`, state.branch)
+    await writeFile(path.join(worktree, 'd2.txt'), 'd2')
+    sh(worktree, 'add', '.')
+    sh(worktree, 'commit', '-m', 'd2')
+
+    const afterCommitInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(afterCommitInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 3 } }])
+    expect(afterCommitInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Saving detached HEAD onto another local branch retains d1/d2 while still counting c2 on the provisioned branch.
+    sh(worktree, 'branch', 'saved-detached')
+    const savedDetachedInspect = await provisioner().inspectRelease({ path: worktree, state }, call())
+    expect(savedDetachedInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+  })
+
   it('deduplicates unpushed commits when HEAD is detached and Cherry branch diverged', async () => {
     const { path: worktree, state } = await provision({ branch: 'feat/diverged-head' })
     await writeFile(path.join(worktree, 'shared.txt'), 'shared')

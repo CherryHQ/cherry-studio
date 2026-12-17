@@ -525,8 +525,12 @@ async function countUnpushed(
   const validUpstreams = resolvedUpstreams.filter((oid): oid is string => oid !== null)
   if (validTips.length > 0) {
     // `--exclude` before `--branches` matches short branch names and spares remote-tracking refs.
-    const exclusions =
-      retainedBaseRef !== null ? [retainedBaseRef] : [`--exclude=${stateBranch}`, '--branches', '--remotes']
+    const exclusions = [
+      ...(retainedBaseRef !== null ? [retainedBaseRef] : []),
+      `--exclude=${stateBranch}`,
+      '--branches',
+      '--remotes'
+    ]
     try {
       const count = Number.parseInt(
         (await runGit(['rev-list', '--count', ...validTips, '--not', ...validUpstreams, ...exclusions])).trim(),
