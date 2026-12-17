@@ -4,6 +4,7 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/main/ai/agentSession/CoordinatorService.ts
+  - src/main/ai/agentSession/recoverCoordinatorInput.ts
   - src/main/ai/agentSession/coordinatorEvents.ts
   - src/main/ai/agentSession/coordinatorScheduler.ts
   - src/main/ai/agentSession/paAccess.ts
@@ -445,18 +446,25 @@ Repeated wake-ups can share one check. Each distinct message keeps its own ID.
 
 Both the delivery owner and the runtime's queued-turn launcher take the same
 topic lock and wait for terminal persistence. An eligible user input takes
-priority over a work receipt. A receipt arriving during a turn waits. Main
+priority over a work receipt. Receipts on other branches stay pending without
+blocking the selected branch. A receipt arriving during a turn waits. Main
 rechecks the branch, the original completion request, both participants and the
 current binding before claiming a receipt. A receipt opens a headless turn
 without a user response channel or implicit tool approval.
 
 A busy user submission records its options on the existing user row. A native
 Steer or explicit Follow-up keeps its original ID. An unknown receipt requires
-reconciliation. Only confirmed rejection and release of the native binding
-allow the same input to return to the front of the queue. On restart Main
-can resume an unclaimed input on the selected branch with the original
-options. It links the reply placeholder in the same transaction as the claim.
-Paused, already bound and answered inputs are ineligible for that fallback.
+reconciliation. A live rejection can return an input to the front of the queue
+only after Main releases its native binding.
+
+On restart, an older unclaimed input on the selected branch takes precedence
+over a fresh submission. Pi leaves later Main-owned Follow-ups staged. If a
+binding survived a crash, Main checks the original store, thread and input ID.
+It releases the binding only when that store proves the input was never
+accepted and the binding still matches under the topic lock. An inconclusive
+check keeps later work waiting. Main rechecks the input version and links the
+reply placeholder in the same transaction as the claim. Paused or answered
+inputs are excluded from this fallback.
 
 ### Follow-up admission
 

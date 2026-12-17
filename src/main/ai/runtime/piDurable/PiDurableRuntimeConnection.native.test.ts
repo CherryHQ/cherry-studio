@@ -27,6 +27,7 @@ import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import {
   assistantReply,
@@ -351,12 +352,17 @@ describe('desktop Pi Durable connection', () => {
 
   it('keeps the serialized Pi coordinator prefix stable across a receipt and a cold reopen', async () => {
     await useCoordinator()
+    const { assertCoordinatorReceipt, readCoordinatorFacts } = await vi.importActual<typeof PaAccess>(
+      '@main/ai/agentSession/paAccess'
+    )
+    mocks.coordinatorFacts.mockImplementation(readCoordinatorFacts)
     sharedHosts()
     const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
     mocks.binding.mockImplementation(gateway.createPiGatewayModelBinding)
     const transport = application.get('ApiGatewayService')
     const transports = transport.createAgentObjectTransports
-    const requests: { messages: readonly unknown[]; tools: readonly unknown[] }[] = []
+    type Body = Parameters<NonNullable<ReturnType<typeof transports>['openai-completions']>>[0]
+    const requests: Pick<Body, 'messages' | 'tools'>[] = []
     const unexpectedProtocol = async (): Promise<never> => {
       throw new Error('Expected an OpenAI Chat Completions request')
     }
@@ -386,15 +392,30 @@ describe('desktop Pi Durable connection', () => {
     })
 
     const { connection, events } = await connect()
-    await connection.send({ message: message('Check A and B independently.') })
+    const { sessionId } = input
+    const anchor = message('Check A and B independently.')
+    await connection.send({ message: anchor })
     await done(events)
     expect(events.filter((event) => event.type === 'error')).toEqual([])
-    const receipt = message('The assigned review has returned.')
-    mocks.coordinatorFacts.mockImplementation((sessionId, inputId) =>
-      sessionId === input.sessionId && inputId === receipt.id
-        ? [{ kind: 'result', ref: 'review-4', status: 'completed' }]
-        : []
-    )
+
+    const result = 'The assigned review has returned.'
+    const receipt = seedCoordinatorReceipt(dbh.db, sessionId, {
+      anchor: anchor.id,
+      text: result,
+      requestId: 'review-4'
+    })
+    const replyId = uuid()
+    dbh.db.transaction((tx) => {
+      assertCoordinatorReceipt(sessionId, receipt.id, tx)
+      messages.saveMessagesTx(tx, {
+        sessionId,
+        parentId: receipt.id,
+        messages: [{ id: replyId, role: 'assistant', status: 'pending', data: { parts: [] } }]
+      })
+      expect(messages.claimSessionDeliveryTx(tx, sessionId, receipt.id, replyId)?.delivery?.status).toBe('delivering')
+    })
+    messages.linkReply(sessionId, [receipt.id], replyId)
+
     events.length = 0
     await connection.send({ message: receipt })
     await done(events)
@@ -408,6 +429,22 @@ describe('desktop Pi Durable connection', () => {
       status: 'confirmed',
       value: { found: true, input: { nativeInput: duplicate.nativeInput, outcome: 'completed' } }
     })
+    messages.saveMessage({
+      sessionId,
+      message: {
+        id: replyId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: text(events) }] }
+      }
+    })
+    messages.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: receipt.id,
+      assistantMessageId: replyId,
+      outcome: 'success'
+    })
+    expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('consumed')
 
     await connection.close()
     driver = new PiDurableRuntimeDriver()
@@ -425,26 +462,31 @@ describe('desktop Pi Durable connection', () => {
     const tools = JSON.stringify(initial.tools)
     expect(JSON.stringify(received.tools)).toBe(tools)
     expect(JSON.stringify(followup.tools)).toBe(tools)
-    expect(JSON.stringify([...followup.tools].reverse())).not.toBe(tools)
-    expect(received.messages.at(-1)).toEqual({
+    expect(JSON.stringify([...(followup.tools ?? [])].reverse())).not.toBe(tools)
+    const receiptInput = received.messages.at(-1)
+    expect(receiptInput).toEqual({
       role: 'user',
       content: [
-        { type: 'text', text: 'The assigned review has returned.' },
+        { type: 'text', text: expect.stringContaining(result) },
         { type: 'text', text: expect.stringContaining('<result ref="review-4" status="completed" />') }
       ]
     })
+    const resultBlock = receiptInput?.role === 'user' && Array.isArray(receiptInput.content) && receiptInput.content[0]
+    if (!resultBlock || resultBlock.type !== 'text') throw new Error('The receipt body was not sent as text')
     expect(JSON.stringify(followup.messages).match(/<system-reminder>/g)).toHaveLength(1)
-    expect(JSON.stringify(followup.messages)).not.toContain(receipt.id)
-    expect(messages.getSessionMessage(input.sessionId, receipt.id)?.data.parts).toEqual([
-      { type: 'text', text: 'The assigned review has returned.' }
-    ])
+    expect(JSON.stringify(followup.messages)).not.toContain('cherryInputId')
+    expect(messages.getSessionMessage(sessionId, receipt.id).data.parts).toEqual(receipt.data.parts)
 
-    mocks.coordinatorFacts.mockReturnValue([])
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, receipt.delivery!.sender.sessionId))
+      .run()
     reopened.events.length = 0
     await reopened.connection.send({ message: message('What can I verify now?') })
     await done(reopened.events)
     expect(requests).toHaveLength(4)
-    expect(requests[3].messages).toContainEqual({ role: 'user', content: 'The assigned review has returned.' })
+    expect(requests[3].messages).toContainEqual({ role: 'user', content: resultBlock.text })
     expect(JSON.stringify(requests[3].messages)).not.toContain('<system-reminder>')
     expect(requests[3].messages[0]).toEqual(initial.messages[0])
   })
@@ -950,6 +992,59 @@ describe('desktop Pi Durable connection', () => {
       message: expect.stringContaining(replacement.path),
       cause: expect.stringContaining('no such table: durable_metadata')
     })
+  })
+
+  it('preserves the second staged coordinator Follow-up when Pi cold-opens for the first', async () => {
+    await useCoordinator()
+    const original = await connect()
+    await original.connection.send({ message: message('Previous coordinator turn') })
+    const anchor = await savedAnswer(original)
+    await original.connection.close()
+
+    const { sessionId } = input
+    const stage = (text: string) =>
+      messages.saveMessage({
+        sessionId,
+        coordinatorInput: { followUp: true },
+        stageFollowup: true,
+        message: { id: uuid(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      })
+    const first = stage('First explicit Follow-up')
+    const second = stage('Second explicit Follow-up')
+    const replyId = uuid()
+    expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(first.id)
+
+    dbh.db.transaction((tx) => {
+      messages.prepareCoordinatorReplayTx(tx, sessionId, first.id)
+      messages.saveMessagesTx(tx, {
+        sessionId,
+        parentId: first.id,
+        messages: [{ id: replyId, role: 'assistant', status: 'pending', data: { parts: [] } }]
+      })
+      messages.claimCoordinatorInputTx(tx, sessionId, first.id, replyId)
+    })
+    expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(second.id)
+
+    driver = new PiDurableRuntimeDriver()
+    input.branchHead = anchor.id
+    const reopened = await connect()
+    expect(reopened.connection.contextId).toBe(original.connection.contextId)
+    expect(messages.getSessionMessage(sessionId, second.id).status).toBe('success')
+    expect(messages.stagedFollowups(sessionId)).toEqual([{ contextId: null, messageId: second.id }])
+    expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(second.id)
+  })
+
+  it('releases an ordinary unbound staged Follow-up as unsent on cold open', async () => {
+    const { sessionId } = input
+    const staged = messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Unsent Follow-up' }] } }
+    })
+
+    await connect()
+    expect(messages.getSessionMessage(sessionId, staged.id).status).toBe('paused')
+    expect(messages.stagedFollowups(sessionId)).toEqual([])
   })
 
   it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {

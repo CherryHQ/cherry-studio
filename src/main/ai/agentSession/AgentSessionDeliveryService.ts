@@ -271,7 +271,8 @@ export class AgentSessionDeliveryService extends BaseService {
         (await coordinatorService.recover(sessionId, new AgentSessionDeliverySubscriber(sessionId)))
       )
         return
-      const next = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)[0]
+      const accepted = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)
+      const next = sessionId === this.coordinatorId ? coordinatorService.nextReceipt(sessionId, accepted) : accepted[0]
       if (!next) return
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {

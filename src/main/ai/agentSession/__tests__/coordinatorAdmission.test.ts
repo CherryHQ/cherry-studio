@@ -1,14 +1,14 @@
-import { insertAgentSessionMessages, seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { agentTable } from '@data/db/schemas/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { BaseService } from '@main/core/lifecycle/BaseService'
@@ -89,60 +89,8 @@ describe('coordinator admission through Main', () => {
     BaseService.resetInstances()
   })
 
-  function workerResult() {
-    const workerId = crypto.randomUUID()
-    const requestId = crypto.randomUUID()
-    const replyId = crypto.randomUUID()
-    const sender = { agentId: pa.getGlobalBinding()!.agentId, sessionId }
-    const receiver = { agentId: 'worker-agent', sessionId: workerId }
-    dbh.db
-      .insert(agentTable)
-      .values({ id: receiver.agentId, type: 'pi-durable', name: 'Worker', instructions: '', orderKey: 'a1' })
-      .run()
-    dbh.db.transaction((tx) =>
-      sessions.createTx(
-        tx,
-        workerId,
-        { agentId: receiver.agentId, name: 'Worker', workspace: { type: 'system' } },
-        { type: 'conversation', purpose: 'worker' }
-      )
-    )
-    insertAgentSessionMessages(dbh.db, {
-      id: requestId,
-      sessionId: workerId,
-      role: 'user',
-      status: 'success',
-      data: { ...parts('A job'), deliveryReplyAnchor: seedSessionRoot(dbh.db, sessionId) },
-      deliveryStatus: 'accepted',
-      deliverySenderSessionId: sessionId,
-      delivery: {
-        version: 1,
-        sender,
-        receiver,
-        replyPolicy: 'completion',
-        sourceMessageId: null,
-        outcome: null,
-        error: null,
-        statusAt: new Date().toISOString()
-      }
-    })
-    insertAgentSessionMessages(dbh.db, {
-      id: replyId,
-      parentId: requestId,
-      sessionId: workerId,
-      role: 'assistant',
-      data: parts('Done'),
-      status: 'success'
-    })
-    messages.linkReply(workerId, [requestId], replyId)
-    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, workerId, requestId, replyId))
-    return messages.finalizeSessionDelivery({
-      requestSessionId: workerId,
-      requestMessageId: requestId,
-      assistantMessageId: replyId,
-      outcome: 'success'
-    })!
-  }
+  const workerResult = (anchor?: string) => seedCoordinatorReceipt(dbh.db, sessionId, { anchor })
+
   function parts(text: string) {
     return { parts: input(text).userMessageParts }
   }
@@ -289,6 +237,70 @@ describe('coordinator admission through Main', () => {
     expect(launched).toHaveLength(0)
     expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('failed')
     expect(messages.replyTo(sessionId, receipt.id)).toBeUndefined()
+  })
+
+  it('keeps a cold user input ahead of a new submission without taking the topic lock twice', async () => {
+    const first = messages.saveMessage({
+      sessionId,
+      coordinatorInput: {},
+      message: { role: 'user', data: parts('First') }
+    })
+    await coordinatorService.submit(input('Second'), subscriber)
+    await delivery.drainSessionQueues([sessionId])
+    expect(launched.map((t) => t.userMessage?.id)).toEqual([first.id])
+    const second = messages.getPendingCoordinatorInput(sessionId)
+    expect(second?.id).toBeDefined()
+    expect(second?.id).not.toBe(first.id)
+    busy = false
+    idle.fire({ sessionId })
+    await delivery.drainSessionQueues([sessionId])
+    expect(launched.map((t) => t.userMessage?.id)).toEqual([first.id, second?.id])
+    expect(launched[1].userMessage?.data.parts).toEqual(parts('Second').parts)
+  })
+
+  it('leaves an old off-branch result pending without starving the selected branch', async () => {
+    const old = workerResult()
+    const root = seedSessionRoot(dbh.db, sessionId)
+    const other = messages.saveMessage({ sessionId, parentId: root, message: { role: 'user', data: parts('Other') } })
+    messages.selectBranch(sessionId, other.id)
+    const active = workerResult(other.id)
+    expect(messages.listAcceptedSessionDeliveries(sessionId).map((m) => m.id)).toEqual([old.id, active.id])
+    vi.spyOn(runtime, 'whenStartupRecoverySettles').mockResolvedValue()
+    await delivery._doAllReady()
+    await delivery.drainSessionQueues([sessionId])
+    expect(launched.map((t) => t.userMessage?.id)).toEqual([active.id])
+    expect(messages.getSessionMessage(sessionId, old.id).delivery?.status).toBe('accepted')
+  })
+
+  it('keeps later user input and receipts behind a native submission with an unknown outcome', async () => {
+    const a = messages.saveMessage({
+      sessionId,
+      coordinatorInput: {},
+      message: { role: 'user', data: parts('Earlier input') }
+    })
+    const context = prepareDurableBranch(sessionId)
+    dbh.db.transaction((tx) => messages.bindInputContextTx(tx, sessionId, a.id, context.id))
+    const original = messages.getCoordinatorInputOwner(sessionId)
+    expect(original).toMatchObject({ id: a.id, contextId: context.id })
+    const receipt = workerResult()
+    const check = vi.spyOn(runtime, 'reconcileCoordinatorInput')
+    await coordinatorService.submit(input('Later input'), subscriber)
+    await delivery.drainSessionQueues([sessionId])
+    expect(check).toHaveBeenCalledWith(sessionId)
+    expect(launched).toHaveLength(0)
+    expect(messages.getCoordinatorInputOwner(sessionId)).toEqual(original)
+    expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('accepted')
+
+    const released = dbh.db.transaction((tx) => messages.releaseInputBindingTx(tx, sessionId, a.id, context.id))
+    expect(released).toBe(true)
+    delivery.kick(sessionId)
+    await delivery.drainSessionQueues([sessionId])
+    expect(launched.map((t) => t.userMessage?.id)).toEqual([a.id])
+    busy = false
+    idle.fire({ sessionId })
+    await delivery.drainSessionQueues([sessionId])
+    expect(launched[1]?.userMessage?.data.parts).toEqual(parts('Later input').parts)
+    expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('accepted')
   })
 
   it('never replays a user-looking row without a Main admission, even across two startup checks', async () => {

@@ -102,8 +102,13 @@ class CoordinatorService {
     const runtime = application.get('AgentSessionRuntimeService')
     runtime.resumeCoordinatorInput(sessionId)
     if (runtime.isSessionBusy(sessionId) || this.hasWaitingUser(sessionId)) return false
-    const pending = messages.getPendingCoordinatorInput(sessionId)
-    if (!pending) return false
+    let pending = messages.getCoordinatorInputOwner(sessionId)
+    if (pending?.contextId) {
+      await runtime.reconcileCoordinatorInput(sessionId)
+      if (runtime.isSessionBusy(sessionId) || this.hasWaitingUser(sessionId)) return false
+      pending = messages.getCoordinatorInputOwner(sessionId)
+    }
+    if (!pending || pending.contextId) return false
     const message = messages.getSessionMessage(sessionId, pending.id)
     await this.dispatch(
       { sessionId, ref: pending.id, readyAt: pending.createdAt, recover: true, updatedAt: pending.updatedAt },
@@ -120,6 +125,14 @@ class CoordinatorService {
     return Array.from(this.waiting).some((item) => item.sessionId === sessionId)
   }
 
+  /** Keep the original order among receipts whose branch can currently be advanced. */
+  nextReceipt(sessionId: string, accepted: readonly AgentSessionMessageEntity[]) {
+    if (!accepted.length) return undefined
+    const db = application.get('DbService').getDb()
+    const head = getAgentSessionHead(db, sessionId)
+    return accepted.find((message) => messages.branchTip(sessionId, message.id, db) === head)
+  }
+
   /** The delivery owner calls this inside its existing lock, including after any awaited validation. */
   allowsReceipt(receipt: AgentSessionMessageEntity, head: string): boolean {
     const { sessionId } = receipt
@@ -133,7 +146,7 @@ class CoordinatorService {
     ]
     const user =
       Array.from(this.waiting).find((item) => item.sessionId === sessionId) ??
-      messages.getPendingCoordinatorInput(sessionId)
+      messages.getCoordinatorInputOwner(sessionId)
     if (user)
       candidates.push({
         ref: 'ref' in user ? user.ref : user.id,

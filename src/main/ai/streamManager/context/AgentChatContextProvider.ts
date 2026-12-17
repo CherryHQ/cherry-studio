@@ -550,15 +550,20 @@ export class AgentChatContextProvider implements ChatContextProvider {
       if (application.get('AiStreamManager').isWriteQuiesced)
         throw DataApiErrorFactory.resourceLocked('Session', validated.sessionId, 'paused writes')
     }
-    // Ordinary interactive follow-ups still use the runtime FIFO. Durable cross-Session deliveries
-    // are gated by AgentSessionDeliveryService and never enter this branch.
-    if (application.get('AgentSessionRuntimeService').isSessionBusy(validated.sessionId)) {
+    // The runtime FIFO is empty after a restart. Leave later inputs on their original rows
+    // until the earlier one has an owner, even if recovery hasn't acquired the topic lock yet.
+    const waitingForRecovery =
+      input &&
+      !input.recover &&
+      !runtime.hasPendingCoordinatorInput(validated.sessionId) &&
+      !!agentSessionMessageService.getCoordinatorInputOwner(validated.sessionId)
+    if (waitingForRecovery || runtime.isSessionBusy(validated.sessionId)) {
       if (ctx?.requireIdle) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
       this.assertAppendable(validated)
       const followUp = req.trigger === 'submit-message' ? req.followUp : undefined
-      const stageFollowup = validated.agentType === 'pi-durable' && followUp === true
+      const stageFollowup = validated.agentType === 'pi-durable' && (followUp === true || waitingForRecovery)
       const params = {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
@@ -589,19 +594,20 @@ export class AgentChatContextProvider implements ChatContextProvider {
       if (resendUnsent) this.notifyReservedMessages({ validated, savedMessages: [savedUserMessage] })
 
       if (input) publishCoordinatorEvent({ kind: 'input', sessionId: validated.sessionId, ref: savedUserMessage.id })
-      application.get('AgentSessionRuntimeService').enqueueUserMessage(validated.sessionId, savedUserMessage, {
-        ...(input && { coordinatorInput: true }),
-        headless: validated.headless,
-        ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
-        ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
-        ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
-        trustedNotifyChannels: validated.trustedNotifyChannels,
-        messageSnapshot: validated.messageSnapshot,
-        reasoningEffort: validated.reasoningEffort,
-        serviceTier: validated.serviceTier,
-        fastMode: validated.fastMode,
-        followUp
-      })
+      if (!waitingForRecovery)
+        runtime.enqueueUserMessage(validated.sessionId, savedUserMessage, {
+          ...(input && { coordinatorInput: true }),
+          headless: validated.headless,
+          ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
+          ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
+          ...(validated.permissionModeOverride ? { permissionModeOverride: validated.permissionModeOverride } : {}),
+          trustedNotifyChannels: validated.trustedNotifyChannels,
+          messageSnapshot: validated.messageSnapshot,
+          reasoningEffort: validated.reasoningEffort,
+          serviceTier: validated.serviceTier,
+          fastMode: validated.fastMode,
+          followUp
+        })
 
       return {
         topicId: validated.topicId,

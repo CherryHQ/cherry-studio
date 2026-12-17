@@ -219,6 +219,7 @@ import {
 } from './nativeSubmission'
 import { assertSessionAccess } from './paAccess'
 import { AgentSessionMessageBackend } from './persistence/AgentSessionMessageBackend'
+import { isDurableCoordinatorInputAbsent } from './recoverCoordinatorInput'
 import { relocateSystemWorkspaces } from './relocateSystemWorkspaces'
 import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
@@ -2376,6 +2377,65 @@ export class AgentSessionRuntimeService extends BaseService {
     } else if (entry.runtimeState.queueBlocked) {
       this.applyRuntimeStateEvent(entry, { type: 'queue-recheck' })
     }
+  }
+
+  async reconcileCoordinatorInput(sessionId: string): Promise<void> {
+    try {
+      if (!this.canReconcileCoordinatorInput(sessionId)) return
+      assertSessionAccess(sessionId, { kind: 'coordinator-input' })
+      const input = agentSessionMessageService.getCoordinatorInputOwner(sessionId)
+      if (!input?.contextId) return
+      const context = childContexts.context(input.contextId)
+      if (context.sessionId !== sessionId || !(await isDurableCoordinatorInputAbsent(context, input.id))) return
+
+      await withCoordinatorAdmission(sessionId, async () => {
+        if (
+          !this.canReconcileCoordinatorInput(sessionId) ||
+          application.get('AiStreamManager').hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId))
+        )
+          return
+        assertSessionAccess(sessionId, { kind: 'coordinator-input' })
+        application.get('DbService').withWriteTx((tx) => {
+          const latest = agentSessionMessageService.getCoordinatorInputOwnerTx(tx, sessionId)
+          if (latest?.id !== input.id || latest.contextId !== context.id || latest.updatedAt !== input.updatedAt) return
+          const current = childContexts.contextTx(tx, context.id)
+          if (
+            current.sessionId !== sessionId ||
+            current.status !== context.status ||
+            current.durableStoreId !== context.durableStoreId ||
+            current.nativeThreadId !== context.nativeThreadId ||
+            current.updatedAt !== context.updatedAt
+          )
+            return
+          agentSessionMessageService.releaseInputBindingTx(tx, sessionId, input.id, context.id)
+        })
+      })
+    } catch (error) {
+      logger.warn('Failed to verify the original coordinator input', { sessionId, error })
+    }
+  }
+
+  private canReconcileCoordinatorInput(sessionId: string): boolean {
+    if (
+      this.isShuttingDown ||
+      this.isWriteQuiesced ||
+      this.recovery ||
+      this.blockedRecovery.has(sessionId) ||
+      this.failedClosures.has(sessionId) ||
+      this.closingSessions.has(sessionId) ||
+      this.workspaceChanges.has(sessionId) ||
+      this.forks.edits.has(sessionId)
+    )
+      return false
+    if (application.get('AiStreamManager').isWriteQuiesced) return false
+    return !Iterator.from(this.allEntries()).some(
+      (entry) =>
+        entry.sessionId === sessionId &&
+        (this.entryCanWrite(entry) ||
+          entry.pendingInputs?.size ||
+          this.connectionAttempts.has(entry) ||
+          this.currentConnection(entry))
+    )
   }
 
   isSlashCommandPending(sessionId: string): boolean {

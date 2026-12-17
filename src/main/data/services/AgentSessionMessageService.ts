@@ -4289,11 +4289,21 @@ export class AgentSessionMessageService {
   }
 
   getPendingCoordinatorInputTx(tx: DbOrTx, sessionId: string, inputId?: string) {
+    const owner = this.getCoordinatorInputOwnerTx(tx, sessionId, inputId)
+    return owner?.contextId === null ? owner : undefined
+  }
+
+  getCoordinatorInputOwner(sessionId: string) {
+    return this.getCoordinatorInputOwnerTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  /** Select the earliest retained user input before deciding whether Main or Pi still owns it. */
+  getCoordinatorInputOwnerTx(tx: DbOrTx, sessionId: string, inputId?: string) {
     const m = sessionMessagesTable
     const head = getAgentSessionHead(tx, sessionId)
     if (!head) return undefined
     const row = tx
-      .select({ id: m.id, data: m.data, updatedAt: m.updatedAt, createdAt: m.createdAt })
+      .select({ id: m.id, contextId: m.inputContextId, data: m.data, updatedAt: m.updatedAt, createdAt: m.createdAt })
       .from(m)
       .where(
         and(
@@ -4302,7 +4312,6 @@ export class AgentSessionMessageService {
           eq(m.role, 'user'),
           eq(m.status, 'success'),
           isNull(m.deliveryStatus),
-          isNull(m.inputContextId),
           isNull(m.nativeInputId),
           isNull(m.replyId),
           isNull(m.pos),
@@ -4319,7 +4328,13 @@ export class AgentSessionMessageService {
       .limit(1)
       .get()
     if (row?.data.coordinatorInput)
-      return { id: row.id, options: row.data.coordinatorInput, updatedAt: row.updatedAt, createdAt: row.createdAt }
+      return {
+        id: row.id,
+        contextId: row.contextId,
+        options: row.data.coordinatorInput,
+        updatedAt: row.updatedAt,
+        createdAt: row.createdAt
+      }
     return undefined
   }
 
