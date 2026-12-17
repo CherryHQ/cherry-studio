@@ -56,7 +56,7 @@ const appQuery = z.strictObject({
     action: z.string().optional()
   }),
   cursor: ref.optional(),
-  limit: z.number().int().min(1).max(100).default(20),
+  limit: z.number().int().min(1).max(100).optional(),
   emit: z.boolean().optional()
 })
 const schemas = {
@@ -88,7 +88,7 @@ interface AppBinding {
     id: string
     offset: number
     cursor?: string
-    query?: { cursor: string; offset: number; selector: z.infer<typeof appQuery>['selector'] }
+    query?: { cursor: string; offset: number; limit: number; selector: z.infer<typeof appQuery>['selector'] }
   }
 }
 
@@ -147,9 +147,10 @@ export class ComputerAutomationSession {
           tree: tree?.status === 'available' ? { ...tree, elements: previewElements(tree.elements) } : tree,
           controlRoles: controlRoles(binding.snapshot!.tree)
         }
-        if (!binding.windows) return { ...preview, summary }
+        const readOnly = this.service.isReadOnly(this.task)
+        if (!binding.windows) return { ...preview, summary, readOnly }
         const controls = this.bindWindow(binding, binding.windows, preview.value.window.id)
-        return { ...preview, summary, value: { ...preview.value, controls } }
+        return { ...preview, summary, readOnly, value: { ...preview.value, controls } }
       } catch (cause) {
         if (cause instanceof ComputerUseError)
           throw new ComputerUseError(
@@ -293,12 +294,13 @@ export class ComputerAutomationSession {
   }
 
   private querySnapshot(binding: AppBinding, args: Record<string, unknown>) {
-    const { selector, cursor, limit, emit } = appQuery.parse(args)
+    const { selector, cursor, limit: requestedLimit, emit } = appQuery.parse(args)
     const { snapshot, page } = binding
     if (!snapshot || !page) throw new ComputerUseError('STALE_SNAPSHOT', 'Read getAXState() before querying controls.')
     const next = cursor ? page.query : undefined
     if (cursor && (cursor !== next?.cursor || !isDeepStrictEqual(selector, next.selector)))
       throw new ComputerUseError('STALE_SNAPSHOT', 'Query cursor expired or selector changed.')
+    const limit = requestedLimit ?? next?.limit ?? 20
     const offset = next?.offset ?? 0
     page.query = undefined
     const { tree } = snapshot
@@ -327,7 +329,7 @@ export class ComputerAutomationSession {
       binding.refs.set(match.ref, node.id)
     }
     const end = offset + matches.length
-    if (matches.length && end < found.length) page.query = { cursor: randomUUID(), offset: end, selector }
+    if (matches.length && end < found.length) page.query = { cursor: randomUUID(), offset: end, limit, selector }
     const summary = {
       nextCursor: page.query?.cursor,
       inspected: elements.length,

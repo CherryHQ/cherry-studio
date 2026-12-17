@@ -658,8 +658,8 @@ importers:
         specifier: 1.4.0
         version: 1.4.0(typescript@5.9.3)
       '@cherrystudio/computer-use':
-        specifier: 0.4.0
-        version: 0.4.0
+        specifier: 0.4.1
+        version: 0.4.1
       '@cherrystudio/extension-table-plus':
         specifier: workspace:^
         version: link:packages/extension-table-plus
@@ -4103,38 +4103,38 @@ packages:
       typescript:
         optional: true
 
-  '@cherrystudio/computer-use-darwin-arm64@0.4.0':
-    resolution: {integrity: sha512-u/RNx4zN7nqcWeFiByMExHfk4hj0RhMqJ4BTeD/Mekxgu6SMsA125ECQKATDyUiHw1ns5JdfxVb07dfff90sMQ==}
+  '@cherrystudio/computer-use-darwin-arm64@0.4.1':
+    resolution: {integrity: sha512-y2cgLHg6bxDczZh/IKva/50D+3i0m4AB2nSBi4sQTqPRxy0gS/wMkp6v6wBUHTeiBkSUR0hBxPbYv+Jt48ik1Q==}
     cpu: [arm64]
     os: [darwin]
 
-  '@cherrystudio/computer-use-darwin-x64@0.4.0':
-    resolution: {integrity: sha512-dBIIIhmeQ2Hw3+puT22PsZuxvDIyCWr36PzHbUXKrqqwUfyS5hDgW/pKeCj0qigfrd5fLpMgFjGwPKgWRumynw==}
+  '@cherrystudio/computer-use-darwin-x64@0.4.1':
+    resolution: {integrity: sha512-6VdCb3Pbc/t0S121HS8pKsqK2lXQQy+dx8D8j5tZAbAQl/jbgwPo7F0MitBvWkMCr9aQwYx8Omiae6iWNiKeuw==}
     cpu: [x64]
     os: [darwin]
 
-  '@cherrystudio/computer-use-linux-arm64@0.4.0':
-    resolution: {integrity: sha512-Ikt8JQA70wbAneUhu5aNTTc/UX0iVgpeWkVlKgeIhsrG+35FhLIBsEDDpLRnmCQcZV6+ZSDGFbiRVtftp8i0+g==}
+  '@cherrystudio/computer-use-linux-arm64@0.4.1':
+    resolution: {integrity: sha512-nVrptVXMZns1CN9zSzGKG+q+hSD11XOM4LJdTBti/c5DJYhodOoOgetRpIdF+gVCbUb6VAqq0dL7Pyvrt16mcw==}
     cpu: [arm64]
     os: [linux]
 
-  '@cherrystudio/computer-use-linux-x64@0.4.0':
-    resolution: {integrity: sha512-0/DyPE9vPQvDO7to9X2dNBJQipNJttBFdXLD5/+JatuaFow8a2IlP2R2DI8GNTRwimUlzhUGL43BZy4a5hzPeg==}
+  '@cherrystudio/computer-use-linux-x64@0.4.1':
+    resolution: {integrity: sha512-C6EEiqcNRzREspf77XlrTNqO7g164A3wIyU7SwPpP8yG3r3h/cWY5fQOSAvoM/olHGz+fz4A7PUuHcx8u+q18g==}
     cpu: [x64]
     os: [linux]
 
-  '@cherrystudio/computer-use-win32-arm64@0.4.0':
-    resolution: {integrity: sha512-BeUXu3xgMq5MCd5N+hkgTd07flyy38p6psPXens51FYOtjFL8kmTBjnyTLtyJxS3JcwgeqVNOs2Y9KEpzTw5cg==}
+  '@cherrystudio/computer-use-win32-arm64@0.4.1':
+    resolution: {integrity: sha512-lLDyO4RUZLmFiCrOzxuuC4gIGAx+PnA+mcjhmZPjV+VG6LaB6OncW1cIOCyUQoki+Ub4fFysh058wSB8+A4hNg==}
     cpu: [arm64]
     os: [win32]
 
-  '@cherrystudio/computer-use-win32-x64@0.4.0':
-    resolution: {integrity: sha512-QJuEMeVvExIFnedaSz4wtN5Vo1Cq3tmjD2xipaZA3u1dEPd7SxPuRa7a8FKqBgKp++Ueowtm7fox4zG0qgML0w==}
+  '@cherrystudio/computer-use-win32-x64@0.4.1':
+    resolution: {integrity: sha512-YQd5d43zA/MPPPAIxuSIrm6dkJrTOxZR2eHeoHXQdUSGoaoLux/jw6rVrcGm04LdhOjTGTaSfxzgYIPA2px/Aw==}
     cpu: [x64]
     os: [win32]
 
-  '@cherrystudio/computer-use@0.4.0':
-    resolution: {integrity: sha512-Ti3e22fjgHkekWCUKE/ek6vju3gENDJJ2O4pzdA9TDxV2ykt+0I1yFl4cGHMlaAYldFEGcbvK5c6o41kh0e8yw==}
+  '@cherrystudio/computer-use@0.4.1':
+    resolution: {integrity: sha512-9UheTZplHzQWCwSIvhqeCfJ4RxMy7JmviErc2LZwrEpUfT9J47AIPGpu15pocZ1SHds3LTAvsDOHF/oL9iJuXA==}
     engines: {node: '>=24'}
 
   '@cherrystudio/mlx-asr@https://codeload.github.com/CherryHQ/mlx-node/tar.gz/ad3bf3ec3a141ec06fb8f73933685b1420ed09ac#path:distribution/asr':
@@ -18797,32 +18797,32 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
 
-  '@cherrystudio/computer-use-darwin-arm64@0.4.0':
+  '@cherrystudio/computer-use-darwin-arm64@0.4.1':
     optional: true
 
-  '@cherrystudio/computer-use-darwin-x64@0.4.0':
+  '@cherrystudio/computer-use-darwin-x64@0.4.1':
     optional: true
 
-  '@cherrystudio/computer-use-linux-arm64@0.4.0':
+  '@cherrystudio/computer-use-linux-arm64@0.4.1':
     optional: true
 
-  '@cherrystudio/computer-use-linux-x64@0.4.0':
+  '@cherrystudio/computer-use-linux-x64@0.4.1':
     optional: true
 
-  '@cherrystudio/computer-use-win32-arm64@0.4.0':
+  '@cherrystudio/computer-use-win32-arm64@0.4.1':
     optional: true
 
-  '@cherrystudio/computer-use-win32-x64@0.4.0':
+  '@cherrystudio/computer-use-win32-x64@0.4.1':
     optional: true
 
-  '@cherrystudio/computer-use@0.4.0':
+  '@cherrystudio/computer-use@0.4.1':
     optionalDependencies:
-      '@cherrystudio/computer-use-darwin-arm64': 0.4.0
-      '@cherrystudio/computer-use-darwin-x64': 0.4.0
-      '@cherrystudio/computer-use-linux-arm64': 0.4.0
-      '@cherrystudio/computer-use-linux-x64': 0.4.0
-      '@cherrystudio/computer-use-win32-arm64': 0.4.0
-      '@cherrystudio/computer-use-win32-x64': 0.4.0
+      '@cherrystudio/computer-use-darwin-arm64': 0.4.1
+      '@cherrystudio/computer-use-darwin-x64': 0.4.1
+      '@cherrystudio/computer-use-linux-arm64': 0.4.1
+      '@cherrystudio/computer-use-linux-x64': 0.4.1
+      '@cherrystudio/computer-use-win32-arm64': 0.4.1
+      '@cherrystudio/computer-use-win32-x64': 0.4.1
 
   '@cherrystudio/mlx-asr@https://codeload.github.com/CherryHQ/mlx-node/tar.gz/ad3bf3ec3a141ec06fb8f73933685b1420ed09ac#path:distribution/asr': {}
 

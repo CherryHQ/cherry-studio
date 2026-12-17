@@ -95,7 +95,7 @@ const wait = z.strictObject({
 export class ComputerWindow {
   private readonly observer
   private baseline?: AXView
-  private continuation?: { id: string; selector: ControlSelector; cursor: ControlCursor }
+  private continuation?: { id: string; selector: ControlSelector; cursor: ControlCursor; limit?: number }
 
   constructor(
     private readonly client: WindowClient,
@@ -240,16 +240,18 @@ export class ComputerWindow {
           emit: z.boolean().optional()
         })
         .parse(args)
-      const next = this.continuation
+      const next = cursor ? this.continuation : undefined
       if (cursor && (cursor !== next?.id || !isDeepStrictEqual(criteria, next.selector)))
         throw new ComputerUseError('STALE_SNAPSHOT', 'Query cursor expired or selector changed.')
       this.invalidate()
+      const pageSize = limit ?? next?.limit
       const result = await createLocator(client, target, criteria).find({
         signal,
-        limit,
-        cursor: cursor ? next?.cursor : undefined
+        limit: pageSize,
+        cursor: next?.cursor
       })
-      if (result.nextCursor) this.continuation = { id: randomUUID(), selector: criteria, cursor: result.nextCursor }
+      if (result.nextCursor)
+        this.continuation = { id: randomUUID(), selector: criteria, cursor: result.nextCursor, limit: pageSize }
       const value = { ...result, nextCursor: this.continuation?.id }
       const { inspected, matchCount, incomplete, nextCursor } = value
       // Native element IDs are neither record identifiers nor actionable refs.

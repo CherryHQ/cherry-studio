@@ -113,4 +113,9 @@ it('constructs tray actions from real stopped, active and unconfirmed controls',
     label: 'tray.computer_use.stop',
     enabled: false
   })
+  const acknowledge = menu().find((item) => item.label === 'tray.computer_use.all_apps:tray.computer_use.unconfirmed')
+    ?.submenu?.[0]
+  expect(acknowledge).toMatchObject({ label: 'tray.computer_use.allow', enabled: true })
+  acknowledge?.click?.()
+  expect(service.getControls()).toEqual([])
 })

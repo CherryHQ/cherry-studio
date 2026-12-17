@@ -136,7 +136,7 @@ export function ComputerUseSettings() {
           />
         </SettingRow>
         {options.map(({ key, label, help, checked, set, available }) => {
-          const disabled = !enabled || (!checked && !available)
+          const disabled = key === 'globalInput' ? !enabled : !checked && (!enabled || !available)
           const id = 'computer-use-' + key
           return (
             <Fragment key={key}>

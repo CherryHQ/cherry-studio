@@ -97,7 +97,7 @@ export class ComputerUseService extends BaseService {
     application.get('IpcApiService').broadcast('computer_use.approvals_changed', undefined)
   })
   private readonly desktop = new Mutex()
-  private readonly coordinator = createDesktopCoordinator()
+  private coordinator = this.createCoordinator()
   private readonly permissionMutex = new Mutex()
   private shutdown = new AbortController()
   private readonly tasks = new Map<string, ControlTask>()
@@ -120,7 +120,7 @@ export class ComputerUseService extends BaseService {
       ] as const) {
         this.registerDisposable(
           application.get('PreferenceService').subscribeChange(key, () => {
-            void this.stopAll()
+            void this.finishActiveTasks()
           })
         )
       }
@@ -326,6 +326,10 @@ export class ComputerUseService extends BaseService {
     })
   }
 
+  isReadOnly(context: ComputerUseTask): boolean {
+    return Boolean(this.getTask(context).inputGapError)
+  }
+
   windowClient(context: ComputerUseTask, appSessionId: string): WindowClient | undefined {
     const task = this.getTask(context)
     const client = task.windows
@@ -458,14 +462,23 @@ export class ComputerUseService extends BaseService {
     return control.stopping
   }
 
+  private createCoordinator() {
+    const coordinator = createDesktopCoordinator()
+    coordinator.cleanupUnconfirmed.addEventListener('abort', () => void this.finishActiveTasks(), { once: true })
+    return coordinator
+  }
+
+  private async finishActiveTasks(): Promise<void> {
+    await Promise.all([...this.tasks.values()].map((task) => this.finishTask(task.context)))
+  }
+
   async stopAll(): Promise<void> {
-    const tasks = [...this.tasks.values()]
-    for (const task of tasks) {
+    for (const task of this.tasks.values()) {
       const owner = this.owners.get(task.context.ownerId)!
       for (const [appId, control] of task.apps) owner.blockedApps.set(appId, control.app)
       owner.stopped = true
     }
-    await Promise.all(tasks.map((task) => this.finishTask(task.context)))
+    await this.finishActiveTasks()
     this.changed.fire()
   }
 
@@ -504,7 +517,7 @@ export class ComputerUseService extends BaseService {
   finishTask(context: ComputerUseTask): Promise<void> {
     context.closed = true
     const task = this.tasks.get(context.id)
-    if (!task) return Promise.resolve()
+    if (!task || task.cleanupUnconfirmed) return Promise.resolve()
     if (task.closing) return task.closing
     task.detach()
     task.abort.abort()
@@ -567,6 +580,11 @@ export class ComputerUseService extends BaseService {
   }
 
   private assertCleanupConfirmed(ownerId: string): void {
+    if (this.coordinator.cleanupUnconfirmed.aborted) {
+      // Other runtimes must drain and every failed cleanup must be acknowledged before accepting new work.
+      if (this.tasks.size) throw new ComputerUseControlError('CLEANUP_UNCONFIRMED')
+      this.coordinator = this.createCoordinator()
+    }
     if ([...this.tasks.values()].some((task) => task.context.ownerId === ownerId && task.cleanupUnconfirmed))
       throw new ComputerUseControlError('CLEANUP_UNCONFIRMED')
   }
@@ -609,29 +627,30 @@ export class ComputerUseService extends BaseService {
       task.inputGapError = error
       return ComputerUse.start({ runtimePath: start.runtimePath }, options)
     })
-    task.client = starting.then(async (client) => {
-      client.onClosed(({ cleanup }) => {
-        task.context.closed = true
-        task.abort.abort()
-        this.releaseTask(task, cleanup === 'complete')
-      })
-      try {
-        const { capabilities } = await client.getCapabilities(options)
-        const available = new Set<string>(
-          capabilities.filter((c) => c.availability.status === 'available').map((c) => c.name)
-        )
-        if (available.has('getWindowInventory') && available.has('windowSelection')) {
-          const coordinated = await this.coordinator.attach(client, options)
-          task.windows = coordinated
-          if (available.has('query')) task.windowSearch = coordinated.query.bind(coordinated)
-          return coordinated
+    task.client = starting
+      .then(async (client) => {
+        client.onClosed(({ cleanup }) => this.releaseTask(task, cleanup === 'complete'))
+        try {
+          const { capabilities } = await client.getCapabilities(options)
+          const available = new Set<string>(
+            capabilities.filter((c) => c.availability.status === 'available').map((c) => c.name)
+          )
+          if (available.has('getWindowInventory') && available.has('windowSelection')) {
+            const coordinated = await this.coordinator.attach(client, options)
+            task.windows = coordinated
+            if (available.has('query')) task.windowSearch = coordinated.query.bind(coordinated)
+            return coordinated
+          }
+        } catch (error) {
+          await client.close()
+          throw error
         }
-      } catch (error) {
-        await client.close()
+        return client
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ComputerUseError && error.cleanup === 'unconfirmed') this.releaseTask(task, false)
         throw error
-      }
-      return client
-    })
+      })
     return task.client
   }
 
@@ -641,7 +660,11 @@ export class ComputerUseService extends BaseService {
   }
 
   private releaseTask(task: ControlTask, confirmed: boolean): void {
+    // A later finish or a late close notification cannot clear a failure or resurrect an acknowledged task.
+    if (this.tasks.get(task.context.id) !== task || task.cleanupUnconfirmed) return
+    task.context.closed = true
     task.detach()
+    task.abort.abort()
     if (confirmed) {
       for (const appId of task.apps.keys()) this.releaseApp(task, appId)
       this.tasks.delete(task.context.id)

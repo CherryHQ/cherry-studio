@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { application } from '@application'
-import { ComputerUse, type ComputerUseClient, type Element, type Snapshot } from '@cherrystudio/computer-use'
+import {
+  ComputerUse,
+  ComputerUseError,
+  type ComputerUseClient,
+  type Element,
+  type Snapshot
+} from '@cherrystudio/computer-use'
 import type * as ComputerUseModule from '@cherrystudio/computer-use'
 import { BaseService } from '@main/core/lifecycle'
 import type { UtilityProcessRequestOptions } from '@main/core/utilityProcess/types'
@@ -321,7 +327,9 @@ it('limits query continuations to one selector, one use and one authorized captu
   await expect(run('appQuery', { selector: { role: 'AXButton' }, cursor: first })).rejects.toMatchObject({
     code: 'STALE_SNAPSHOT'
   })
-  const next = await read(first)
+  const continued = await run('appQuery', { selector: {}, cursor: first })
+  expect(continued.value).toMatchObject({ returned: 1 })
+  const next = z.object({ nextCursor: z.string() }).parse(continued.value).nextCursor
   await expect(read(first)).rejects.toMatchObject({ code: 'STALE_SNAPSHOT' })
   await run('getAXState')
   await expect(read(next)).rejects.toMatchObject({ code: 'STALE_SNAPSHOT' })
@@ -330,6 +338,7 @@ it('limits query continuations to one selector, one use and one authorized captu
 it('separates native IDs from labels and collects only complete window queries', async () => {
   const native = await vi.mocked(ComputerUse.start).getMockImplementation()!()
   let missing = false
+  let pageSize: number | undefined
   Object.assign(native, {
     getCapabilities: async () => ({
       platform: 'darwin',
@@ -344,7 +353,9 @@ it('separates native IDs from labels and collects only complete window queries',
       windows: [snapshot.window],
       complete: true
     }),
-    queryControls: async ({ cursor }: { cursor?: { token: string } }) => {
+    queryControls: async ({ cursor, limit }: { cursor?: { token: string }; limit?: number }) => {
+      if (cursor && limit !== pageSize) throw new ComputerUseError('STALE_SNAPSHOT', 'Changed page size')
+      pageSize = limit
       const second = cursor?.token === 'more'
       return {
         appSessionId: snapshot.appSessionId,
@@ -369,6 +380,10 @@ it('separates native IDs from labels and collects only complete window queries',
   })
   const task = await startRepl()
   await task.execute("var app=await computer.getApp('Dia')")
+  const page = await task.execute(
+    "var sel={role:'AXButton'}; var p=await app.query(sel,{limit:1,emit:false}); (await app.query(sel,{cursor:p.nextCursor,emit:false})).matches[0].name"
+  )
+  expect(page.content).toContainEqual({ type: 'text', text: 'M02' })
   const shown = await task.execute("console.log('selected'); var q=await app.query({role:'AXButton'}); q")
   const text = shown.content.map((p) => (p.type === 'text' ? p.text : '')).join('\n')
   expect(text).toContain('M01')
@@ -481,6 +496,26 @@ it('deduplicates overlapping mailbox observations and reports partial coverage u
   expect((await task.execute(setup + collect)).content).toContainEqual({ type: 'text', text: 'partial' })
 })
 
+it('offers observation methods without input examples on a read-only X11 binding', async () => {
+  vi.stubGlobal('process', Object.create(process, { platform: { value: 'linux' } }))
+  vi.stubEnv('WAYLAND_DISPLAY', undefined)
+  vi.stubEnv('XDG_SESSION_TYPE', 'x11')
+  try {
+    vi.mocked(ComputerUse.start).mockRejectedValueOnce(new ComputerUseError('UNSUPPORTED_CAPABILITY', 'No idle source'))
+    const task = await startRepl()
+    const opened = await task.execute("var app=await computer.getApp('Dia')")
+    expect(opened.isError).toBe(false)
+    const guide = opened.content.map((part) => (part.type === 'text' ? part.text : '')).join(' ')
+    expect(guide).toContain('app.query(')
+    expect(guide).not.toMatch(/\.(click|drag|setValue|scroll|typeText|pressKey)\(/)
+    expect((await task.execute("await app.pressKey('Return')")).isError).toBe(true)
+    expect(actions).toEqual([])
+    await task.finish()
+  } finally {
+    vi.unstubAllEnvs()
+  }
+})
+
 it('keeps protections opt-in, stops existing tasks on revocation and preserves capability checks', async () => {
   vi.stubGlobal('process', Object.create(process, { platform: { value: 'darwin' } }))
   const native = await vi.mocked(ComputerUse.start).getMockImplementation()!()
@@ -504,14 +539,14 @@ it('keeps protections opt-in, stops existing tasks on revocation and preserves c
   expect(start.mock.lastCall?.[0]).not.toHaveProperty('taskOptions.lockedUse')
   MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', true)
   expect(standard.closed).toBe(true)
-  const active = service.createTask('watching', 'Conversation')
+  const active = service.createTask('baseline', 'Conversation')
   await service.listApps(active)
   expect(start.mock.lastCall?.[0]).toMatchObject({ taskOptions: { pointerActivity: true } })
   MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', false)
   expect(active.closed).toBe(true)
   MockMainPreferenceServiceUtils.setPreferenceValue('app.computer_use.agent_control.locked_use', true)
   start.mockRejectedValueOnce(new Error('Missing components'))
-  await expect(service.listApps(service.createTask('protected', 'Conversation'))).rejects.toThrow('Missing components')
+  await expect(service.listApps(service.createTask('baseline', 'Conversation'))).rejects.toThrow('Missing components')
   expect(start.mock.lastCall?.[0]).toMatchObject({ taskOptions: { lockedUse: true } })
 })
 

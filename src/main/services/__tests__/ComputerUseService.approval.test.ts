@@ -151,13 +151,22 @@ describe('native application authorization boundary', () => {
     vi.stubEnv('XDG_SESSION_TYPE', 'x11')
   }
 
-  it('does not restart an X11 runtime whose cleanup is unconfirmed', async () => {
-    useX11()
-    const failure = new ComputerUseError('UNSUPPORTED_CAPABILITY', 'No idle source', { cleanup: 'unconfirmed' })
-    vi.mocked(ComputerUse.start).mockRejectedValueOnce(failure)
-    const task = service.createTask('owner', 'Agent', undefined, authorization)
-    await expect(service.listApps(task)).rejects.toBe(failure)
-  })
+  it.each(['UNSUPPORTED_CAPABILITY', 'CLEANUP_FAILED'] as const)(
+    'does not restart X11 after unconfirmed cleanup (%s)',
+    async (code) => {
+      useX11()
+      const failure = new ComputerUseError(code, 'Shutdown failed', { cleanup: 'unconfirmed' })
+      vi.mocked(ComputerUse.start).mockRejectedValueOnce(failure)
+      const task = service.createTask('owner', 'Agent', undefined, authorization)
+      await expect(service.listApps(task)).rejects.toBe(failure)
+      await service.finishTask(task)
+      await expect(
+        service.listApps(service.createTask('owner', 'Agent', undefined, authorization))
+      ).rejects.toMatchObject({
+        code: 'CLEANUP_UNCONFIRMED'
+      })
+    }
+  )
 
   it('keeps X11 observations available without an idle source but blocks input and launch', async () => {
     useX11()

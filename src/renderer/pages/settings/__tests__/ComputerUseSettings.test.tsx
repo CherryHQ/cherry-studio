@@ -81,22 +81,26 @@ describe('Computer Use permission settings', () => {
     expect(screen.getByRole('switch', { name: 'Allow agents to control desktop applications' })).toBeChecked()
     expect(screen.queryByRole('switch', { name: 'Global input' })).not.toBeInTheDocument()
   })
-  it('allows opting out after macOS support is lost and blocks unavailable protection', async () => {
-    platform.current = 'darwin'
-    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', true)
-    MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.locked_use', false)
-    vi.mocked(ipcApi.request).mockResolvedValue({
-      permissions: [],
-      features: { pointerActivity: false, lockedUse: false }
-    })
-    showSettings()
-    const pointer = await screen.findByRole('switch', { name: 'Monitor pointer activity' })
-    expect(pointer).toBeChecked()
-    await userEvent.click(pointer)
-    await waitFor(() => expect(pointer).toBeDisabled())
-    expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.pointer_activity')).toBe(false)
-    expect(screen.getByRole('switch', { name: 'Locked Use' })).toBeDisabled()
-  })
+  it.each([true, false])(
+    'allows opting out after macOS support is lost with desktop control enabled=%s',
+    async (enabled) => {
+      MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.enabled', enabled)
+      platform.current = 'darwin'
+      MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.pointer_activity', true)
+      MockUsePreferenceUtils.setPreferenceValue('app.computer_use.agent_control.locked_use', false)
+      vi.mocked(ipcApi.request).mockResolvedValue({
+        permissions: [],
+        features: { pointerActivity: false, lockedUse: false }
+      })
+      showSettings()
+      const pointer = await screen.findByRole('switch', { name: 'Monitor pointer activity' })
+      expect(pointer).toBeChecked()
+      await userEvent.click(pointer)
+      await waitFor(() => expect(pointer).toBeDisabled())
+      expect(MockUsePreferenceUtils.getPreferenceValue('app.computer_use.agent_control.pointer_activity')).toBe(false)
+      expect(screen.getByRole('switch', { name: 'Locked Use' })).toBeDisabled()
+    }
+  )
   it('revokes only the selected saved app through the main-process authority', async () => {
     MockUsePreferenceUtils.setPreferenceValue('app.computer_use.approved_apps', [
       'com.example.editor',

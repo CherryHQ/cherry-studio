@@ -30,7 +30,7 @@ Preserve legacy receipt fields. Distinguish successful dispatch from observed ou
 
 ### Runtime and settings
 
-Cherry Studio uses the published 0.4.0 SDK and matching native packages. Runtime capabilities determine whether the host can bind a window. On macOS, pointer monitoring and Locked Use default to off. Users can turn off an existing choice even when its native capability becomes unavailable. A change stops active tasks. Reverting the client change requires no data migration.
+Cherry Studio uses the published 0.4.1 SDK and matching native packages. Runtime capabilities determine whether the host can bind a window. On macOS, pointer monitoring and Locked Use default to off. Users can turn off an existing choice even when its native capability becomes unavailable. Changing either option ends active tasks without blocking future turns. An unconfirmed coordinator shutdown stops peer tasks and blocks new tasks until cleanup finishes and the user acknowledges the failure. Reverting the client change requires no data migration.
 
 ## Alternatives considered
 
