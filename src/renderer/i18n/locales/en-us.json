@@ -3827,6 +3827,7 @@
   "miniApps.zhihu": "Zhihu",
   "minimal.input.placeholder": "Describe what you want to do…",
   "minimal.return_home": "Return home",
+  "minimal.session_list": "Conversation List",
   "minimal.start_chat_prompt": "Let’s chat",
   "models.action.configure_custom": "Configure custom models",
   "models.action.pin": "Add to favorites",

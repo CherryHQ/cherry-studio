@@ -56,6 +56,13 @@ export {
   useResourceListView
 } from './ResourceList'
 export { remapResourceListCollapsedGroupIds } from './resourceListExpansion'
+export {
+  RESOURCE_LIST_DEFAULT_ROW_LAYOUT,
+  RESOURCE_LIST_INTERACTIVE_ROW_CLASS,
+  RESOURCE_LIST_LABEL_CLASS,
+  RESOURCE_LIST_SELECTED_ROW_CLASS,
+  RESOURCE_LIST_VISUAL_ROW_CLASS
+} from './resourceListLayout'
 export { SESSION_DISPLAY_LABEL_KEYS, SessionListOptionsMenu } from './SessionListOptionsMenu'
 export { TopicListOptionsMenu } from './TopicListOptionsMenu'
 export type { UseResourceListPinnedStateOptions, UseResourceListPinnedStateResult } from './useResourceListPinnedState'

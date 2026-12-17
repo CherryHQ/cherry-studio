@@ -3,7 +3,8 @@ import { cancelRowDrag, dropRow, hoverRow, startRowDrag, withManagerProbe } from
 import { mockDataApiService } from '@test-mocks/renderer/DataApiService'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
+import type * as MotionReact from 'motion/react'
+import { type PropsWithChildren, useState } from 'react'
 import { getI18n } from 'react-i18next'
 import { beforeAll, expect, it, vi } from 'vitest'
 
@@ -21,6 +22,11 @@ import { MinimalAgentList } from '../MinimalAgentList'
 vi.unmock('@cherrystudio/ui')
 vi.unmock('@data/hooks/useDataApi')
 vi.unmock('@renderer/services/popup')
+// jsdom can leave an exiting panel mounted when selection immediately changes the active session.
+vi.mock('motion/react', async (importOriginal) => ({
+  ...(await importOriginal<typeof MotionReact>()),
+  AnimatePresence: ({ children }: PropsWithChildren) => <>{children}</>
+}))
 vi.mock('@cherrystudio/ui/components/composites/sortable/drag-drop-root', async (importOriginal) => {
   const module = await importOriginal<typeof DragDropRootModule>()
   return { ...module, DragDropRoot: withManagerProbe(module.DragDropRoot) }
@@ -41,10 +47,10 @@ vi.mock('@renderer/hooks/agent/useAgent', () => ({
 beforeAll(installDndDomStubs)
 
 const session = (id: string, agentId: string, date: string) =>
-  ({ id, agentId, lastActivityAt: date }) as AgentSessionEntity
+  ({ id, agentId, name: id, lastActivityAt: date }) as AgentSessionEntity
 const sessions = [
-  session('old', 'a', '2026-01-01'),
-  session('latest', 'a', '2026-02-01'),
+  session('old', 'a', '2020-01-01'),
+  session('latest', 'a', new Date().toISOString()),
   session('other', 'b', '2026-01-15')
 ]
 
@@ -65,7 +71,14 @@ function Harness({
   return (
     <>
       <MinimalAgentList
-        source={{ sessions, loadLatestSession, isFullyLoaded: true, reload: async () => {} }}
+        source={{
+          sessions,
+          loadLatestSession,
+          isFullyLoaded: true,
+          error: undefined,
+          refreshError: undefined,
+          reload: async () => {}
+        }}
         dataEnabled={dataEnabled}
         activeSessionId={selection === 'none' ? null : selection}
         onSelect={(selected) => setSelection(selected.id)}
@@ -82,7 +95,43 @@ function Harness({
   )
 }
 
-it('keeps a later sidebar selection after an earlier new task finishes creating', async () => {
+async function openSessionList(user: ReturnType<typeof userEvent.setup>, name: string) {
+  const { t } = getI18n()
+  await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name }) })
+  await user.click(screen.getByRole('menuitem', { name: t('minimal.session_list') }))
+  return screen.findByRole('dialog', { name: `${t('minimal.session_list')} ${name}` })
+}
+
+it('lists only this agent’s conversations newest first and opens the selected older conversation', async () => {
+  const user = userEvent.setup()
+  render(<Harness initialSessionId="latest" loadLatestSession={async () => sessions[1]} />)
+  const drawer = await openSessionList(user, 'Writer')
+  const rows = within(drawer).getAllByRole('listitem')
+  expect(rows).toHaveLength(2)
+  expect(within(rows[0]).getByRole('button', { name: /latest/, pressed: true })).toBeVisible()
+  await user.click(within(rows[1]).getByRole('button', { name: /old/ }))
+  await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('old'))
+  await waitFor(() => expect(drawer).not.toBeInTheDocument())
+})
+
+it('filters the session list by title, hides empty time groups and clears the search', async () => {
+  const user = userEvent.setup()
+  const { t } = getI18n()
+  render(<Harness initialSessionId="latest" loadLatestSession={async () => sessions[1]} />)
+  const drawer = await openSessionList(user, 'Writer')
+  const search = within(drawer).getByRole('searchbox')
+  expect(within(drawer).getByText(t('agent.session.group.today'))).toBeVisible()
+  await user.type(search, 'OLD')
+  expect(within(drawer).queryByText(t('agent.session.group.today'))).not.toBeInTheDocument()
+  expect(within(drawer).getByText(t('agent.session.group.earlier'))).toBeVisible()
+  expect(within(drawer).getByRole('button', { name: 'old' })).toBeVisible()
+  await user.type(search, 'x')
+  expect(within(drawer).getByRole('status')).toHaveTextContent(t('common.no_results'))
+  await user.click(within(drawer).getByRole('button', { name: t('globalSearch.clear') }))
+  expect(within(drawer).getAllByRole('listitem')).toHaveLength(2)
+})
+
+it('keeps a later sidebar selection after an earlier drawer creation finishes', async () => {
   const user = userEvent.setup()
   const creation = Promise.withResolvers<AgentSessionEntity>()
   const started = Promise.withResolvers<void>()
@@ -96,9 +145,10 @@ it('keeps a later sidebar selection after an earlier new task finishes creating'
       }}
     />
   )
-  await user.pointer({ keys: '[MouseRight]', target: screen.getByRole('button', { name: 'Writer' }) })
-  await user.click(screen.getByRole('menuitem', { name: getI18n().t('agent.session.new') }))
+  const drawer = await openSessionList(user, 'Writer')
+  await user.click(within(drawer).getByRole('button', { name: getI18n().t('chat.add.topic.title') }))
   await started.promise
+  await waitFor(() => expect(drawer).not.toBeInTheDocument())
   await user.click(screen.getByRole('button', { name: 'Researcher' }))
   await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('other'))
 
@@ -247,14 +297,17 @@ it('opens actions for the right-clicked agent without changing the current conve
     const { t } = getI18n()
 
     await user.pointer({ keys: '[MouseRight]', target: researcher })
+    expect(screen.queryByRole('menuitem', { name: t('agent.session.new') })).not.toBeInTheDocument()
     await user.click(screen.getByRole('menuitem', { name: t('agent.edit.title') }))
     await expect(editing.promise).resolves.toEqual({ kind: 'agent', id: 'b' })
     expect(screen.getByRole('button', { name: 'Writer', pressed: true })).toBeVisible()
 
-    await user.pointer({ keys: '[MouseRight]', target: researcher })
+    const drawer = await openSessionList(user, 'Researcher')
+    expect(within(drawer).getByRole('button', { name: /other/ })).toBeVisible()
     expect(screen.getByLabelText('Current conversation')).toHaveTextContent('latest')
-    await user.click(screen.getByRole('menuitem', { name: t('agent.session.new') }))
+    await user.click(within(drawer).getByRole('button', { name: t('chat.add.topic.title') }))
     await waitFor(() => expect(screen.getByLabelText('Current conversation')).toHaveTextContent('new:b'))
+    await waitFor(() => expect(drawer).not.toBeInTheDocument())
   } finally {
     unsubscribe()
   }

@@ -3895,6 +3895,7 @@
   "miniApps.zhihu": "Zhihu",
   "minimal.input.placeholder": "Опишите, что вы хотите сделать…",
   "minimal.return_home": "Вернуться на главную",
+  "minimal.session_list": "Список диалогов",
   "minimal.start_chat_prompt": "Давай пообщаемся",
   "models.action.configure_custom": "Настроить пользовательские модели",
   "models.action.pin": "Добавить в избранное",

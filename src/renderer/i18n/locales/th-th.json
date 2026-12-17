@@ -3827,6 +3827,7 @@
   "miniApps.zhihu": "Zhihu",
   "minimal.input.placeholder": "อธิบายสิ่งที่คุณต้องการทำ…",
   "minimal.return_home": "กลับหน้าหลัก",
+  "minimal.session_list": "รายการสนทนา",
   "minimal.start_chat_prompt": "มาคุยกันเถอะ",
   "models.action.configure_custom": "กำหนดค่าโมเดลแบบกำหนดเอง",
   "models.action.pin": "เพิ่มในรายการโปรด",

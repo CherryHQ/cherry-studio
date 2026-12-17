@@ -3827,6 +3827,7 @@
   "miniApps.zhihu": "Zhihu",
   "minimal.input.placeholder": "やりたいことを入力してください…",
   "minimal.return_home": "ホームに戻る",
+  "minimal.session_list": "会話一覧",
   "minimal.start_chat_prompt": "話してみよう",
   "models.action.configure_custom": "カスタムモデルを設定",
   "models.action.pin": "お気に入りに追加",

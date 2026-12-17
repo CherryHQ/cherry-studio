@@ -3831,6 +3831,7 @@
   "miniApps.zhihu": "Zhihu",
   "minimal.input.placeholder": "Descrieți ce doriți să faceți…",
   "minimal.return_home": "Revino la pagina principală",
+  "minimal.session_list": "Lista conversațiilor",
   "minimal.start_chat_prompt": "Hai să vorbim",
   "models.action.configure_custom": "Configurează modele personalizate",
   "models.action.pin": "Adaugă la favorite",
