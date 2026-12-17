@@ -922,6 +922,34 @@ describe('permanent deletion confirmation', () => {
     expect(action).toHaveBeenCalledOnce()
   })
 
+  it.each([false, true])(
+    'offers to delete the task bound to a session and passes the choice (%s)',
+    async (deleteBoundTask) => {
+      const user = userEvent.setup()
+      const action = vi.fn()
+      render(<PopupHost />)
+
+      let result!: Promise<boolean>
+      act(() => {
+        result = permanentDeletePopup.show({
+          kind: 'conversation',
+          target: 'session',
+          name: 'Inbox',
+          boundTaskName: 'Daily digest',
+          action
+        })
+      })
+
+      const checkbox = await screen.findByRole('checkbox', { name: 'Also delete this scheduled task' })
+      expect(checkbox).not.toBeChecked()
+      expect(screen.getByText(/Scheduled task “Daily digest” reports to this conversation/)).toBeInTheDocument()
+      if (deleteBoundTask) await user.click(checkbox)
+      await user.click(screen.getByRole('button', { name: 'Delete Permanently' }))
+      await expect(result).resolves.toBe(true)
+      expect(action).toHaveBeenCalledExactlyOnceWith(deleteBoundTask)
+    }
+  )
+
   it('keeps a second permanent-delete request on the same open confirmation', async () => {
     const user = userEvent.setup()
     const action = vi.fn()

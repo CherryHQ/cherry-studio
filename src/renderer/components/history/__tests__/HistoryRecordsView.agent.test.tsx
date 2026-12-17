@@ -256,6 +256,22 @@ const { confirmActionShow } = vi.hoisted(() => ({
 }))
 vi.mock('@renderer/components/popups/ConfirmActionPopup', () => ({ default: { show: confirmActionShow } }))
 
+const boundConversationMocks = vi.hoisted(() => ({
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }>(),
+  archivePopup: { show: vi.fn() },
+  deleteTask: vi.fn()
+}))
+vi.mock('@renderer/components/ScheduledTask/BoundConversationDelete', () => ({
+  boundConversationArchivePopup: boundConversationMocks.archivePopup
+}))
+vi.mock('@renderer/hooks/agent/useTaskRuns', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useBoundTasks: () => boundConversationMocks.boundTasks
+}))
+vi.mock('@renderer/hooks/agent/useTasks', () => ({
+  useDeleteTask: () => ({ deleteTask: boundConversationMocks.deleteTask })
+}))
+
 const permanentDeletePopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => ({
   permanentDeletePopup: permanentDeletePopupMocks
@@ -495,6 +511,9 @@ describe('HistoryRecordsView agent mode', () => {
     document.body.innerHTML = '<div id="agent-page"></div><div id="home-page"></div>'
     MockCacheUtils.resetMocks()
     confirmActionShow.mockClear()
+    boundConversationMocks.boundTasks.clear()
+    boundConversationMocks.archivePopup.show.mockReset().mockResolvedValue(null)
+    boundConversationMocks.deleteTask.mockReset().mockResolvedValue(true)
     hookMocks.deleteSession.mockReset()
     hookMocks.deleteSession.mockResolvedValue(true)
     hookMocks.deleteSessionWithOutcome.mockReset()
@@ -1222,6 +1241,40 @@ describe('HistoryRecordsView agent mode', () => {
     await vi.waitFor(() => expect(hookMocks.deleteSession).toHaveBeenCalledWith('session-alpha'))
     expect(onActiveRecordChange).toHaveBeenCalledWith('session-beta')
   })
+
+  it.each([null, { deleteTask: false }, { deleteTask: true }])(
+    'asks before archiving a conversation a task reports to (%o)',
+    async (choice) => {
+      const user = userEvent.setup()
+      boundConversationMocks.boundTasks.set('session-alpha', { id: 'task-daily', agentId: 'agent-1', name: 'Daily' })
+      boundConversationMocks.archivePopup.show.mockResolvedValue(choice)
+      setupAgentHistory({ activeRecordId: 'session-alpha' })
+
+      const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+      const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
+      await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
+      await act(async () => {
+        await flushCommandMenuAction()
+      })
+
+      await vi.waitFor(() =>
+        expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
+          conversationName: 'Alpha session',
+          taskName: 'Daily'
+        })
+      )
+      if (choice === null) {
+        expect(hookMocks.deleteSession).not.toHaveBeenCalled()
+        return
+      }
+      await vi.waitFor(() => expect(hookMocks.deleteSession).toHaveBeenCalledWith('session-alpha'))
+      if (choice.deleteTask) {
+        await vi.waitFor(() => expect(boundConversationMocks.deleteTask).toHaveBeenCalledWith('agent-1', 'task-daily'))
+      } else {
+        expect(boundConversationMocks.deleteTask).not.toHaveBeenCalled()
+      }
+    }
+  )
 
   it('clears the active session after archiving the last session from history', async () => {
     const user = userEvent.setup()

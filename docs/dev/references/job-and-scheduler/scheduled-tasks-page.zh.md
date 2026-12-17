@@ -10,6 +10,7 @@ sources:
   - src/renderer/pages/agents/components/AgentRightPane/AgentSessionDetailsSections.tsx
   - src/renderer/pages/agents/components/AgentRightPane/SessionAutomationsSection.tsx
   - src/renderer/pages/agents/components/AgentRightPane/SessionMcpConnectorsSection.tsx
+  - src/renderer/components/ScheduledTask/BoundConversationDelete.tsx
   - src/renderer/hooks/agent/useTaskRuns.ts
   - src/renderer/components/app/sidebarIcons.tsx
   - src/main/data/services/AgentTaskService.ts
@@ -60,6 +61,8 @@ sources:
 - 智能体对话列表中，该对话行末显示任务状态：进行中的运行；任务暂停或错过时显示“已暂停”；已完成时显示“已结束”；否则显示下次运行时间。对话有未读内容时仍显示任务状态，并以未读圆点代替闹钟图标。对话自身的待审批、正在回复或出错状态优先占用这个位置。悬停或聚焦该行时改为显示操作按钮。
 - 会话详情将绑定任务与 MCP 事件监听合并在“自动化”分组中，显示当前状态（运行耗时、排队中、已暂停或已错过、已完成或下次运行时间）并提供“管理”，在本页打开该任务。存在排队中或进行中的运行，或任务处于已错过状态时，会话详情按钮会以状态圆点提示。
 - 每份报告前有标记，写明任务和时间，并提供“查看运行”，在本页打开这次运行。
+
+从对话列表或历史记录归档或永久删除该对话时，会询问是否同时删除它的任务，该选项默认不勾选。保留的任务下次运行时会新建并绑定一个对话。删除的任务与在本页删除效果相同，恢复对话时只恢复对话本身。批量删除多个对话、删除工作目录分组或删除智能体时不会询问。
 
 ## 读取与命令边界
 

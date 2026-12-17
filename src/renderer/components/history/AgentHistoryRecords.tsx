@@ -9,12 +9,15 @@ import type { ResolvedAction } from '@renderer/components/chat/actions/menuPrese
 import { useSessionMenuPreset } from '@renderer/components/chat/actions/useSessionMenuActions'
 import { permanentDeletePopup } from '@renderer/components/chat/DeleteConversationOwnerConfirmDialog'
 import { AgentSelector } from '@renderer/components/resourceCatalog/selectors'
+import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamStatuses } from '@renderer/hooks/agent/useAgentSessionStreamStatuses'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
+import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
+import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useConversationNavigation } from '@renderer/hooks/useConversationNavigation'
@@ -126,6 +129,8 @@ const AgentHistoryRecords = ({
   } = useAgentSessionsSource()
   const { agents } = useAgents()
   const { updateSession } = useUpdateSession()
+  const { deleteTask } = useDeleteTask()
+  const boundTasks = useBoundTasks()
   const { items: optimisticSessions, rename: renameSessionOptimistically } = useOptimisticResourceName(sessions)
 
   const isSessionPinned = useCallback((sessionId: string) => pinIdBySessionId.has(sessionId), [pinIdBySessionId])
@@ -197,6 +202,17 @@ const AgentHistoryRecords = ({
     async (id: string) => {
       if (isSessionPinned(id)) return
 
+      const boundTask = boundTasks.get(id)
+      let deleteBoundTask = false
+      if (boundTask) {
+        const choice = await boundConversationArchivePopup.show({
+          conversationName: historySessionLabel(sessionItems.find((candidate) => candidate.id === id)?.name),
+          taskName: boundTask.name
+        })
+        if (!choice) return
+        deleteBoundTask = choice.deleteTask
+      }
+
       const success = await deleteSession(id)
       if (!success) return
 
@@ -222,10 +238,14 @@ const AgentHistoryRecords = ({
             refresh: reload
           })
       })
+      if (boundTask && deleteBoundTask) await deleteTask(boundTask.agentId, boundTask.id)
     },
     [
       activeRecordId,
+      boundTasks,
       deleteSession,
+      deleteTask,
+      historySessionLabel,
       isSessionPinned,
       onActiveSessionChange,
       reload,
@@ -245,6 +265,7 @@ const AgentHistoryRecords = ({
       if (permanentDeleteLockRef.current) return Promise.resolve()
       permanentDeleteLockRef.current = true
       const current = sessionItemsRef.current.find((session) => session.id === id)
+      const boundTask = boundTasks.get(id)
       return permanentDeletePopup
         .show({
           kind: 'conversation',
@@ -252,8 +273,9 @@ const AgentHistoryRecords = ({
           workspace: current?.workspace,
           environment: current?.environment,
           sessionId: id,
+          boundTaskName: boundTask?.name,
           name: historySessionLabel(current?.name),
-          action: async () => {
+          action: async (deleteBoundTask) => {
             if (pinIdBySessionIdRef.current.has(id)) {
               throw new Error(t('recycle_bin.delete.pinned'))
             }
@@ -278,6 +300,7 @@ const AgentHistoryRecords = ({
                     : t('recycle_bin.delete.stale')
                 )
               }
+              if (boundTask && deleteBoundTask) await deleteTask(boundTask.agentId, boundTask.id)
 
               const activeId = activeRecordIdRef.current
               const clearedDuringDelete = activeId == null && wasActiveAtStart
@@ -301,7 +324,9 @@ const AgentHistoryRecords = ({
         })
     },
     [
+      boundTasks,
       deleteSessionWithOutcome,
+      deleteTask,
       historySessionLabel,
       onActiveSessionChange,
       onLocalPermanentDeletePendingChange,
