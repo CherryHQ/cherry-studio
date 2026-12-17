@@ -623,8 +623,10 @@ the effect under the default policy. Main uses the built-in VCS provider
 and the [fork resource journal](agent-session-fork.md#personal-assistant-checkouts).
 An explicit existing checkout, a new checkout, and a continuation are
 distinct choices. A missing or released checkout cannot fall back to the
-main directory. Main verifies the selected directory identity at admission,
-at claim and again on the active worker's native tool calls.
+main directory. The built-in Git provider records a canonical path. If a
+link redirects that path, Main refuses both preview and dispatch. Main
+verifies the selected directory identity at admission, at claim and again
+on the active worker's native tool calls.
 
 In a managed Pi worker, native `read` records the physical file and its
 content hash for the current delivery. Native `edit` and `write` require

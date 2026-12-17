@@ -61,6 +61,11 @@ function Preview({ preview, onPreviewWork }: PreviewProps) {
           revision: preview.revision
         })}
       </p>
+      {preview.effect === 'coordinate-project' && preview.revision !== undefined ? (
+        <p className="text-xs text-muted-foreground">
+          {t('personal_assistant.work.revision', { revision: preview.revision })}
+        </p>
+      ) : null}
       <p className="text-xs text-muted-foreground">{t(workScopeKeys[preview.scope])}</p>
       {preview.conversationName || preview.conversationLabel ? (
         <p className="flex flex-wrap items-baseline gap-x-2 break-all">

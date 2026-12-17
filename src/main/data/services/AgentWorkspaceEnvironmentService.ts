@@ -152,6 +152,13 @@ export class AgentWorkspaceEnvironmentService {
     const environment = this.assertBindableTx(tx, id, workspaceId, 'dispatch work')
     try {
       const canonical = realpathSync(environment.path)
+      // The Git provisioner stores canonical paths. A new link in any segment redirects the selected checkout.
+      if (
+        environment.pluginId === 'builtin.vcs' &&
+        environment.provisionerId === 'worktree' &&
+        path.relative(environment.path, canonical) !== ''
+      )
+        throw DataApiErrorFactory.notFound('Worktree directory')
       const info = statSync(canonical, { bigint: true })
       if (info.isDirectory() && info.ino)
         return createHash('sha256')

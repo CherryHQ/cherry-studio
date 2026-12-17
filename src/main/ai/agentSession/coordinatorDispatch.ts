@@ -226,6 +226,7 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
   const environment =
     input.environment && !sessionId ? agentWorkspaceEnvironmentService.getById(input.environment) : undefined
   if (environment && (environment.releasedAt || environment.workspaceId !== workspace?.id)) conflict()
+  const environmentId = environment?.id ?? target?.environmentId
   const session = sessionId && sessions.getById(sessionId)
   const scopedTarget =
     input.target_session_id ||
@@ -280,7 +281,9 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
     preview,
     identity: digest([
       preview,
-      preview.workingDirectory && directoryIdentity(preview.workingDirectory),
+      environmentId && destination
+        ? agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, environmentId, destination)
+        : preview.workingDirectory && directoryIdentity(preview.workingDirectory),
       origin.sourceRef,
       origin.turnRef,
       input,

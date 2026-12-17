@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -250,6 +250,16 @@ describe('Personal Assistant work environment', () => {
     const turn = host.next('blocked', 'Write the report')
     await expect(dispatchWork(turn, request())).rejects.toThrow()
     expect(dbh.db.select().from(assistantWorkTable).all()).toHaveLength(0)
+    expect(host.kick).not.toHaveBeenCalled()
+  })
+
+  it('does not approve or accept a saved checkout redirected to its primary workspace', async () => {
+    await rename(checkout, path.join(root, 'prior-checkout'))
+    await symlink(workingCopy, checkout, 'junction')
+    const origin = host.next('redirected', 'Write the report')
+    expect(() => describeDispatchWork(origin, request())).toThrow()
+    await expect(dispatchWork(origin, request())).rejects.toThrow()
+    expect(dbh.db.select().from(assistantWorkTable).all()).toEqual([])
     expect(host.kick).not.toHaveBeenCalled()
   })
 

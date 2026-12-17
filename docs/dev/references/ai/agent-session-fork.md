@@ -34,8 +34,10 @@ Concurrent attempts to create the same delivery share a lock.
 
 If publication fails, the built-in VCS provider removes only its own
 verified, unchanged checkout. It checks the checkout and Git registration,
-locks, ignored and untracked files, submodules and branch state. Uncertain
-ownership or user changes leave the directory in place. Automatic rollback
+locks, ignored and untracked files, submodules and branch state. Any Git
+submodule entry keeps the checkout in place. Git can report a clean status
+even when an uninitialized submodule directory contains user files.
+Uncertain ownership or user changes also prevent removal. Automatic rollback
 uses a non-forced removal and checks the expected branch commit before
 deleting a branch it created. A recovery provider that cannot confirm the
 protected rollback mode leaves the journal for investigation. Existing

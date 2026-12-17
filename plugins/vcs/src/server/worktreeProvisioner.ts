@@ -587,7 +587,13 @@ export function createWorktreeProvisioner(deps: {
         inspectSubmodules(git, worktreePath, signal),
         git.run(['ls-files', '-v', '-z'], { cwd: worktreePath, signal })
       ])
-      if (submodules.count || submodules.inspectionFailed || flags.split('\0').some((entry) => /^[a-zS] /.test(entry)))
+      // Git status can hide ordinary files inside an uninitialized gitlink directory.
+      if (
+        submodules.hasGitlinks ||
+        submodules.count ||
+        submodules.inspectionFailed ||
+        flags.split('\0').some((entry) => /^[a-zS] /.test(entry))
+      )
         throw new Error('Worktree content cannot be safely verified')
       const status = await git.run(
         [
@@ -976,13 +982,15 @@ async function inspectSubmodules(
   git: Git,
   worktreePath: string,
   signal: AbortSignal
-): Promise<{ readonly count: number; readonly inspectionFailed: boolean }> {
+): Promise<{ readonly count: number; readonly hasGitlinks: boolean; readonly inspectionFailed: boolean }> {
   const found = new Set<string>()
+  let hasGitlinks = false
   let inspectionFailed = false
 
   const subPaths: string[] = []
   const onStageRecord = (entry: string) => {
     if (!entry.startsWith('160000 ')) return
+    hasGitlinks = true
     const tabIndex = entry.indexOf('\t')
     if (tabIndex < 0) return
     const subPath = entry.slice(tabIndex + 1)
@@ -1059,7 +1067,7 @@ async function inspectSubmodules(
     inspectionFailed = true
   }
 
-  return { count: found.size, inspectionFailed }
+  return { count: found.size, hasGitlinks, inspectionFailed }
 }
 
 async function collectSubmoduleAdminDirs(

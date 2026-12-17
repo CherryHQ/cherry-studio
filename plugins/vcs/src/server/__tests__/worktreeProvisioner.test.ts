@@ -239,7 +239,11 @@ describe('worktree provisioner', () => {
     expect(sh(repo, 'rev-parse', 'refs/heads/protected-moved')).toBe(result.state.rollbackHeadOid)
   })
 
-  it('keeps the initialized submodule of a protected checkout', async () => {
+  it.each([
+    { scenario: 'an initialized submodule', initialized: true, hasUserFile: true },
+    { scenario: 'an uninitialized submodule containing a user file', initialized: false, hasUserFile: true },
+    { scenario: 'an empty uninitialized submodule', initialized: false, hasUserFile: false }
+  ])('keeps $scenario in a protected checkout', async ({ initialized, hasUserFile }) => {
     const source = path.join(tmp, 'submodule')
     await mkdir(source)
     sh(source, 'init', '-b', 'main')
@@ -249,12 +253,29 @@ describe('worktree provisioner', () => {
     sh(repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', source, 'modules/submodule')
     sh(repo, 'commit', '-m', 'record submodule')
     const result = await provisionWithProtectedRollback('protected-submodule')
-    sh(result.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
     const submodulePath = path.join(result.path, 'modules', 'submodule')
-    await writeFile(path.join(submodulePath, 'personal.txt'), 'survives rollback')
+    const userFile = path.join(submodulePath, 'personal.txt')
+    if (initialized) sh(result.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
+    if (hasUserFile) await writeFile(userFile, 'survives rollback')
+    if (!initialized) {
+      expect(existsSync(path.join(submodulePath, '.git'))).toBe(false)
+      expect(
+        sh(
+          result.path,
+          'status',
+          '--porcelain=v1',
+          '--untracked-files=all',
+          '--ignored=matching',
+          '--ignore-submodules=none'
+        )
+      ).toBe('')
+    }
+
     await provisioner().rollback(result, call())
-    expect(await readFile(path.join(submodulePath, 'personal.txt'), 'utf8')).toBe('survives rollback')
+
+    if (hasUserFile) expect(await readFile(userFile, 'utf8')).toBe('survives rollback')
     expect(sh(repo, 'worktree', 'list', '--porcelain')).toContain(result.path)
+    expect(sh(repo, 'rev-parse', 'refs/heads/protected-submodule')).toBe(result.state.rollbackHeadOid)
   })
 
   it('preserves a checkout whose Git registration was never checkpointed by this operation', async () => {

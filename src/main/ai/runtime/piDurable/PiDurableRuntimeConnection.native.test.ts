@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -492,7 +492,7 @@ describe('desktop Pi Durable connection', () => {
             id: environmentId,
             name: 'Selected',
             workspaceId: workerSnapshot.session.workspaceId,
-            path: workspace,
+            path: realpathSync(workspace),
             pluginId: 'builtin.vcs',
             provisionerId: 'worktree'
           })

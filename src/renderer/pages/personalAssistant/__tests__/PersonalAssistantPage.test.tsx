@@ -321,6 +321,25 @@ it.each([
   expect(await screen.findByText(text)).toBeInTheDocument()
 })
 
+it('shows both project coordination and the source revision on a continued project decision', async () => {
+  await openPage({
+    approval: {
+      kind: 'dispatch-work',
+      effect: 'coordinate-project',
+      scope: 'workspace',
+      workTitle: 'Keep branches',
+      workRef: 'old-item',
+      agentName: 'Accounting',
+      revision: 15,
+      excerpts: ['Review previous work'],
+      attachments: []
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(within(panel).getByText(/Let project “Accounting” coordinate/)).toBeInTheDocument()
+  expect(panel).toHaveTextContent('Version 15')
+})
+
 it.each([undefined, 'Quarterly updates'])(
   'uses the same conversation marker on the approval and the conversation picker (%s)',
   async (conversationName) => {
