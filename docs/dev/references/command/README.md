@@ -132,6 +132,11 @@ with `editable: false` as fixed. A keyboard-only `when` condition does not hide 
 configured shortcut from settings or its label from a menu. Platform support,
 command enablement and user shortcut enable switches still apply.
 
+A renderer rule may use `yieldSharedDefaultTo` to share its shipped primary
+shortcut with another renderer command. If both can handle that key, the named
+command wins. Distinct rebindings still work, and collisions on other bindings
+are still reported in Settings.
+
 ## Dispatch flows
 
 ### Renderer keyboard
@@ -139,7 +144,8 @@ command enablement and user shortcut enable switches still apply.
 `keydown` → event path's nearest registered focus scope → scoped context and
 shortcut normalization → matching command and scoped handler → that same handler.
 
-The renderer matches built-in and plugin bindings in registration order.
+The renderer matches built-in and plugin bindings in registration order, except
+for explicitly shared defaults.
 A built-in binding takes priority when its effective shortcut matches and the
 scope has an enabled handler. A disabled or remapped binding leaves the key
 available to later candidates. If the selected handler rejects the event, the

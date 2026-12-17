@@ -246,35 +246,65 @@ export const resolveCommandKeybinding = ({
   }
 }
 
+const yieldsSharedDefaultTo = (
+  rule: RegisteredKeybindingRule<CommandId>,
+  target: RegisteredKeybindingRule<CommandId>,
+  binding: ShortcutBinding,
+  platform?: SupportedPlatform
+): boolean =>
+  rule.scope === 'renderer' &&
+  target.scope === 'renderer' &&
+  rule.yieldSharedDefaultTo === target.command &&
+  shortcutBindingMatches(binding, getDefaultShortcutPreferenceForRule(rule, platform).binding) &&
+  shortcutBindingMatches(binding, getDefaultShortcutPreferenceForRule(target, platform).binding)
+
 export type KeybindingCandidate =
   | RegisteredKeybindingRule<CommandId>
   | (Pick<RegisteredKeybindingRule, 'command' | 'when'> & { scope: 'renderer'; binding: ShortcutBinding })
 
-/** Registration order breaks ties. Only ask for a handler once its trigger and context match. */
+/** Registration order breaks ties except declared shared defaults. Check triggers before handlers. */
 export function resolveKeybinding<Rule extends KeybindingCandidate, T>(
   rules: Iterable<Rule>,
   { binding, preferences, context, platform, scope }: Omit<ResolveCommandByKeybindingOptions, 'canExecuteCommand'>,
   select: (rule: Rule) => T | undefined
 ): T | undefined {
   if (!binding.length) return undefined
-  for (const rule of rules) {
-    if (!isScopeSupported(rule, scope)) continue
-    if ('preferenceKey' in rule && !isPlatformSupported(rule, platform)) continue
+  const matchTrigger = (rule: Rule): KeybindingTriggerSource | undefined => {
+    if (!isScopeSupported(rule, scope)) return undefined
+    if ('preferenceKey' in rule && !isPlatformSupported(rule, platform)) return undefined
     const resolved =
       'preferenceKey' in rule
         ? resolveRulePreference(rule, preferences?.[rule.command], platform)
         : { binding: rule.binding, enabled: true }
-    if (!resolved.enabled || !resolved.binding.length) continue
+    if (!resolved.enabled || !resolved.binding.length) return undefined
+    const primary = shortcutBindingMatches(binding, resolved.binding)
     const additional = 'additionalBindings' in rule ? rule.additionalBindings : undefined
-    if (
-      !shortcutBindingMatches(binding, resolved.binding) &&
-      !additional?.some((other) => shortcutBindingMatches(binding, other))
-    ) {
-      continue
-    }
-    if (!evaluateContextExpr(rule.when, context)) continue
+    if (!primary && !additional?.some((other) => shortcutBindingMatches(binding, other))) return undefined
+    if (!evaluateContextExpr(rule.when, context)) return undefined
+    return primary ? 'primary' : 'additional'
+  }
+
+  const candidates: readonly Rule[] = Array.isArray(rules) ? rules : Array.from(rules)
+  for (const [index, rule] of candidates.entries()) {
+    const trigger = matchTrigger(rule)
+    if (!trigger) continue
     const match = select(rule)
-    if (match !== undefined) return match
+    if (match === undefined) continue
+
+    if (trigger === 'primary' && 'preferenceKey' in rule && rule.yieldSharedDefaultTo) {
+      const preferred = candidates.find(
+        (candidate, otherIndex) =>
+          otherIndex > index &&
+          'preferenceKey' in candidate &&
+          yieldsSharedDefaultTo(rule, candidate, binding, platform) &&
+          matchTrigger(candidate) === 'primary'
+      )
+      if (preferred) {
+        const preferredMatch = select(preferred)
+        if (preferredMatch !== undefined) return preferredMatch
+      }
+    }
+    return match
   }
   return undefined
 }
@@ -342,6 +372,14 @@ export const findKeybindingConflicts = ({
     for (const candidate of candidateTriggers) {
       for (const conflicting of conflictingTriggers) {
         if (shortcutBindingMatches(candidate.binding, conflicting.binding)) {
+          if (
+            candidate.trigger === 'primary' &&
+            conflicting.trigger === 'primary' &&
+            (yieldsSharedDefaultTo(commandRule, rule, candidate.binding, platform) ||
+              yieldsSharedDefaultTo(rule, commandRule, candidate.binding, platform))
+          ) {
+            continue
+          }
           conflicts.push({
             command,
             conflictingCommand: rule.command,

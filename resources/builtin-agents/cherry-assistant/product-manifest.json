@@ -171,6 +171,19 @@
       }
     },
     {
+      "id": "app.quick_switcher.open",
+      "titleKey": "settings.shortcuts.quick_switcher",
+      "categoryKey": "settings.shortcuts.general",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Shift",
+          "P"
+        ]
+      }
+    },
+    {
       "id": "app.print",
       "titleKey": "settings.shortcuts.print",
       "categoryKey": "settings.shortcuts.general",
@@ -442,7 +455,62 @@
         "defaultBinding": [
           "CommandOrControl",
           "K"
-        ]
+        ],
+        "yieldSharedDefaultTo": "chat.message.focus_prev"
+      }
+    },
+    {
+      "id": "chat.conversation.next",
+      "titleKey": "settings.shortcuts.next_conversation",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "N"
+        ],
+        "when": "!input.focused"
+      }
+    },
+    {
+      "id": "chat.conversation.prev",
+      "titleKey": "settings.shortcuts.prev_conversation",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "Alt",
+          "P"
+        ],
+        "when": "!input.focused"
+      }
+    },
+    {
+      "id": "chat.message.focus_next",
+      "titleKey": "settings.shortcuts.focus_next_message",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "J"
+        ],
+        "when": "chat.messages.focused"
+      }
+    },
+    {
+      "id": "chat.message.focus_prev",
+      "titleKey": "settings.shortcuts.focus_prev_message",
+      "categoryKey": "settings.shortcuts.chat",
+      "scope": "renderer",
+      "keybinding": {
+        "defaultBinding": [
+          "CommandOrControl",
+          "K"
+        ],
+        "when": "chat.messages.focused"
       }
     },
     {
@@ -944,7 +1012,8 @@
           "CommandOrControl",
           "J"
         ],
-        "when": "agent.workbench.active && !input.focused && !webview.focused"
+        "when": "agent.workbench.active && !input.focused && !webview.focused",
+        "yieldSharedDefaultTo": "chat.message.focus_next"
       }
     },
     {

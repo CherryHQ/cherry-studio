@@ -37,6 +37,8 @@ export interface KeybindingRule<TCommand extends string = string> {
   command: TCommand
   defaultBinding: PlatformDefaultBinding
   additionalBindings?: readonly ShortcutBinding[]
+  /** Yield to this renderer command when both use the same shipped primary binding. */
+  yieldSharedDefaultTo?: TCommand
   scope: CommandScope
   global?: boolean
   editable?: boolean

@@ -20,6 +20,7 @@ export type RendererCommandContextKey =
   | 'input.composing'
   | 'webview.focused'
   | 'agent.workbench.active'
+  | 'chat.messages.focused'
   | PluginCommandContextKey
 
 export type RegisterContextKey = (key: RendererCommandContextKey, value: ContextValue) => () => void

@@ -34,6 +34,16 @@ export const COMMAND_DEFINITIONS = [
     }
   }),
   defineCommand({
+    id: 'app.quick_switcher.open',
+    titleKey: 'settings.shortcuts.quick_switcher',
+    categoryKey: 'settings.shortcuts.general',
+    scope: 'renderer',
+    keybinding: {
+      // Ctrl/Cmd+P is already the (Notes-only) print shortcut.
+      defaultBinding: ['CommandOrControl', 'Shift', 'P']
+    }
+  }),
+  defineCommand({
     id: 'app.print',
     titleKey: 'settings.shortcuts.print',
     categoryKey: 'settings.shortcuts.general',
@@ -236,7 +246,49 @@ export const COMMAND_DEFINITIONS = [
     categoryKey: 'settings.shortcuts.chat',
     scope: 'renderer',
     keybinding: {
-      defaultBinding: ['CommandOrControl', 'K']
+      defaultBinding: ['CommandOrControl', 'K'],
+      yieldSharedDefaultTo: 'chat.message.focus_prev'
+    }
+  }),
+  defineCommand({
+    id: 'chat.conversation.next',
+    titleKey: 'settings.shortcuts.next_conversation',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      // Ctrl/Cmd+Alt+arrows remain available to the topic navigation commands.
+      defaultBinding: ['CommandOrControl', 'Alt', 'N'],
+      when: '!input.focused'
+    }
+  }),
+  defineCommand({
+    id: 'chat.conversation.prev',
+    titleKey: 'settings.shortcuts.prev_conversation',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'Alt', 'P'],
+      when: '!input.focused'
+    }
+  }),
+  defineCommand({
+    id: 'chat.message.focus_next',
+    titleKey: 'settings.shortcuts.focus_next_message',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'J'],
+      when: 'chat.messages.focused'
+    }
+  }),
+  defineCommand({
+    id: 'chat.message.focus_prev',
+    titleKey: 'settings.shortcuts.focus_prev_message',
+    categoryKey: 'settings.shortcuts.chat',
+    scope: 'renderer',
+    keybinding: {
+      defaultBinding: ['CommandOrControl', 'K'],
+      when: 'chat.messages.focused'
     }
   }),
   defineCommand({
@@ -563,7 +615,8 @@ export const COMMAND_DEFINITIONS = [
     scope: 'renderer',
     keybinding: {
       defaultBinding: ['CommandOrControl', 'J'],
-      when: 'agent.workbench.active && !input.focused && !webview.focused'
+      when: 'agent.workbench.active && !input.focused && !webview.focused',
+      yieldSharedDefaultTo: 'chat.message.focus_next'
     }
   }),
   defineCommand({
