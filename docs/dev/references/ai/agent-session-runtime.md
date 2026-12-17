@@ -223,7 +223,8 @@ only by a soft reference, so it is still relayed and shown. The session of a run
 did not complete, or whose report was `undelivered`, stays for 7 days so the failure
 can be read from the run record. A run replayed after a crash links a new session and
 deletes the one it replaces. The daily `agent.task-run-retention` job deletes those
-sessions and any completed run session that a busy runtime or a crash left behind. It
+sessions, any completed run session that a busy runtime or a crash left behind, and
+orphaned background task sessions no audit record links after a one-hour grace period. It
 deletes them one at a time, so a busy session waits for the next sweep without holding
 back the rest. It also deletes audit rows older than 180 days once their run session is
 gone, or when they point at a conversation from before run sessions. Retention only

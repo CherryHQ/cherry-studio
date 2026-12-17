@@ -33,6 +33,9 @@ export const AGENT_TASK_RUN_RETENTION_JOB = 'agent.task-run-retention'
 /** How long the session of a run that did not complete stays readable from its run record. */
 export const RETAINED_RUN_SESSION_MS = 7 * DAY_MS
 
+/** Grace window before an unlinked background task run session is reaped as an orphan. */
+export const ORPHAN_RUN_SESSION_GRACE_MS = 60 * 60 * 1000
+
 /** How long an audit record is kept. */
 export const AGENT_TASK_RUN_AUDIT_RETENTION_MS = 180 * DAY_MS
 
@@ -79,6 +82,21 @@ export const agentTaskRunRetentionJobHandler: JobHandlerFor<'agent.task-run-rete
       }
       if (batch.length < SESSION_BATCH_SIZE) break
       afterRunId = batch[batch.length - 1].runId
+    }
+
+    let afterOrphanSessionId: string | undefined
+    for (;;) {
+      ctx.signal.throwIfAborted()
+      const orphans = agentTaskRunService.listOrphanedRunSessions(now - ORPHAN_RUN_SESSION_GRACE_MS, {
+        afterSessionId: afterOrphanSessionId,
+        limit: SESSION_BATCH_SIZE
+      })
+      for (const sessionId of orphans) {
+        if (await deleteRunSession(sessionId)) deletedSessions++
+        else deferredSessions++
+      }
+      if (orphans.length < SESSION_BATCH_SIZE) break
+      afterOrphanSessionId = orphans[orphans.length - 1]
     }
 
     let purgedRecords = 0

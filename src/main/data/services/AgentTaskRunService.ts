@@ -93,6 +93,8 @@ export type AgentTaskRunOutcome = {
   contextReason: AgentTaskRunFreshReason | null
   /** The completed run's summary for the user; null without a valid result. */
   summary: string | null
+  /** Set when delivery acceptance failed so settlement still preserves the run session even if the inline audit write failed. */
+  reportUndelivered?: boolean
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -172,7 +174,12 @@ export function agentTaskRunOutcomeFromJob(job: JobSnapshot): AgentTaskRunOutcom
         // Output from before result schemas has no summary key; its stored reply excerpt is what users saw.
         const summary =
           output && !('summary' in output) ? stringField(output, 'result') : stringField(output, 'summary')
-        return { ...base, status: 'completed', summary }
+        return {
+          ...base,
+          status: 'completed',
+          summary,
+          ...(output?.reportUndelivered === true ? { reportUndelivered: true } : {})
+        }
       }
       // Older readers see a coalesced run as skipped; the audit keeps it apart because it never started.
       return stringField(output, 'reasonCode') === AGENT_TASK_RUN_COALESCED_REASON
@@ -295,7 +302,8 @@ export class AgentTaskRunService {
       runSessionId: this.existingSessionIdTx(tx, outcome.runSessionId),
       contextSource: outcome.contextSource,
       contextReason: outcome.contextReason,
-      summary: outcome.summary
+      summary: outcome.summary,
+      ...(outcome.reportUndelivered ? { report: 'undelivered' as const } : {})
     }
     tx.insert(agentTaskRunTable)
       .values(values)
@@ -310,7 +318,12 @@ export class AgentTaskRunService {
           runSessionId: values.runSessionId,
           contextSource: values.contextSource,
           contextReason: values.contextReason,
-          summary: values.summary
+          summary: values.summary,
+          ...(outcome.reportUndelivered
+            ? {
+                report: sql`CASE WHEN ${agentTaskRunTable.report} = 'none' THEN 'undelivered' ELSE ${agentTaskRunTable.report} END`
+              }
+            : {})
         }
       })
       .run()
@@ -433,6 +446,37 @@ export class AgentTaskRunService {
       .orderBy(asc(agentTaskRunTable.id))
       .limit(options.limit)
       .all()
+  }
+
+  /**
+   * Live background task run sessions no audit record points to anymore (for example, a
+   * replaced crash-replay session whose immediate discard failed or ran during shutdown).
+   */
+  listOrphanedRunSessions(createdBefore: number, options: { afterSessionId?: string; limit: number }): string[] {
+    const db = application.get('DbService').getDb()
+    return db
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
+      .where(
+        and(
+          eq(agentSessionTable.type, 'background'),
+          isNotNull(agentSessionTable.taskId),
+          isNull(agentSessionTable.ownerSessionId),
+          isNull(agentSessionTable.deletedAt),
+          lt(agentSessionTable.createdAt, createdBefore),
+          notExists(
+            db
+              .select({ id: agentTaskRunTable.id })
+              .from(agentTaskRunTable)
+              .where(eq(agentTaskRunTable.runSessionId, agentSessionTable.id))
+          ),
+          options.afterSessionId ? gt(agentSessionTable.id, options.afterSessionId) : undefined
+        )
+      )
+      .orderBy(asc(agentSessionTable.id))
+      .limit(options.limit)
+      .all()
+      .map((row) => row.id)
   }
 
   /**

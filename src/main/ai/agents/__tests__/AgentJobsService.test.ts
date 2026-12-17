@@ -78,7 +78,11 @@ vi.mock('../runAgentTask', () => ({ runAgentTask: vi.fn(async () => ({})) }))
 
 import { AgentJobsService } from '../AgentJobsService'
 import { AgentLifecycleService } from '../AgentLifecycleService'
-import { AGENT_TASK_RUN_RETENTION_JOB, agentTaskRunRetentionJobHandler } from '../agentTaskRunRetentionJobHandler'
+import {
+  AGENT_TASK_RUN_RETENTION_JOB,
+  agentTaskRunRetentionJobHandler,
+  ORPHAN_RUN_SESSION_GRACE_MS
+} from '../agentTaskRunRetentionJobHandler'
 import { runAgentTask } from '../runAgentTask'
 import { workspaceEnvironmentService } from '../WorkspaceEnvironmentService'
 
@@ -2175,6 +2179,29 @@ describe('AgentJobsService', () => {
         } as never)
       ).resolves.toMatchObject({ deletedSessions: 51, deferredSessions: 0 })
       expect(runRows(task.id).every((row) => row.runSessionId === null)).toBe(true)
+    })
+
+    // Catches crash-replaced or shutdown-skipped background run sessions no audit record links staying around forever.
+    it('sweeps orphaned unlinked background task sessions past the grace period and keeps fresh ones', async () => {
+      const task = service.createTask(AGENT_ID, form)
+      const oldOrphan = seedRunSession(task.id)
+      const freshOrphan = seedRunSession(task.id)
+      dbh.db
+        .update(agentSessionTable)
+        .set({ createdAt: Date.now() - ORPHAN_RUN_SESSION_GRACE_MS - 60_000 })
+        .where(eq(agentSessionTable.id, oldOrphan.id))
+        .run()
+
+      await expect(
+        agentTaskRunRetentionJobHandler.execute({
+          jobId: 'sweep',
+          input: {},
+          signal: new AbortController().signal
+        } as never)
+      ).resolves.toEqual({ deletedSessions: 1, deferredSessions: 0, purgedRecords: 0 })
+
+      expect(sessionRow(oldOrphan.id)).toBeUndefined()
+      expect(sessionRow(freshOrphan.id)).toBeDefined()
     })
 
     // Catches one more sweep schedule row on every launch.

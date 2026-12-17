@@ -509,5 +509,57 @@ describe('AgentTaskRunService', () => {
           .sort()
       ).toEqual(['old-with-session', 'recent'])
     })
+
+    // Catches an undelivered report whose inline audit write failed being released when settled outcome keeps report='none'.
+    it('records undelivered from job output during outcome upsert without clobbering relayed state', () => {
+      const taskId = seedTask()
+      seedSession('run', 'background')
+      const job = seedJob('job-undelivered', taskId, {
+        status: 'completed',
+        startedAt: 1100,
+        finishedAt: 1500,
+        output: { kind: 'executed', result: 'Summary', summary: 'Summary', reportUndelivered: true },
+        metadata: { sessionId: 'run' }
+      })
+      const facts = agentTaskRunFactsFromJob(job)!
+      const outcome = agentTaskRunOutcomeFromJob(job)
+
+      dbh.db.transaction((tx) => agentTaskRunService.recordOutcomeTx(tx, facts, outcome))
+      expect(records(taskId)[0]).toMatchObject({ status: 'completed', report: 'undelivered', runSessionId: 'run' })
+      expect(agentTaskRunService.getReleasableRunSession('job-undelivered')).toBeNull()
+
+      dbh.db.transaction((tx) => agentTaskRunService.recordReportOutcomeTx(tx, 'job-undelivered', 'relayed'))
+      dbh.db.transaction((tx) => agentTaskRunService.recordOutcomeTx(tx, facts, outcome))
+      expect(records(taskId)[0].report).toBe('relayed')
+    })
+
+    // Catches unlinked background task sessions (such as failed crash-replay discards) leaking past retention, or stealing live/conversation sessions.
+    it('lists only live unlinked background task sessions older than the grace cutoff', () => {
+      const taskId = seedTask()
+      const cutoff = now - 60 * 60 * 1000
+      const specs = [
+        { id: 'orphan-a', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
+        { id: 'orphan-b', type: 'background' as const, taskId, createdAt: cutoff - 5_000, deletedAt: null },
+        { id: 'orphan-fresh', type: 'background' as const, taskId, createdAt: cutoff + 5_000, deletedAt: null },
+        { id: 'orphan-trashed', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: now },
+        { id: 'linked-bg', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
+        { id: 'conv-unlinked', type: 'conversation' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
+        { id: 'no-task-bg', type: 'background' as const, taskId: null, createdAt: cutoff - 10_000, deletedAt: null }
+      ]
+      for (const spec of specs) {
+        seedSession(spec.id, spec.type)
+        dbh.db
+          .update(agentSessionTable)
+          .set({ taskId: spec.taskId, createdAt: spec.createdAt, deletedAt: spec.deletedAt })
+          .where(eq(agentSessionTable.id, spec.id))
+          .run()
+      }
+      seedRun('run-linked', taskId, { runSessionId: 'linked-bg' })
+
+      expect(agentTaskRunService.listOrphanedRunSessions(cutoff, { limit: 10 })).toEqual(['orphan-a', 'orphan-b'])
+      expect(agentTaskRunService.listOrphanedRunSessions(cutoff, { afterSessionId: 'orphan-a', limit: 1 })).toEqual([
+        'orphan-b'
+      ])
+    })
   })
 })

@@ -678,6 +678,22 @@ describe('runAgentTask', () => {
       expect(agentTaskRunService.recordReportOutcomeTx).toHaveBeenCalledWith(expect.anything(), 'j1', 'undelivered')
       expect(agentTaskRunService.notifyRunChange).toHaveBeenCalledWith('s1', 'j1', 'projection')
     })
+
+    // Catches delivery failure + audit write failure leaving report='none' in job output so retention would drop the session.
+    it('flags reportUndelivered on the job output even if the inline undelivered audit write fails', async () => {
+      mockAcceptDelivery.mockImplementationOnce(() => {
+        throw new Error('Target Session not found')
+      })
+      vi.mocked(agentTaskRunService.recordReportOutcomeTx).mockImplementationOnce(() => {
+        throw new Error('SQLITE_BUSY')
+      })
+
+      await expect(completeRun(result('PR #12 needs your review.'), 'bound-1')).resolves.toMatchObject({
+        kind: 'executed',
+        summary: 'Checked 3 PRs.',
+        reportUndelivered: true
+      })
+    })
   })
 
   it.each([
