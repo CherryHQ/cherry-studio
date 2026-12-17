@@ -2,17 +2,19 @@ CREATE TABLE `agent_task_conversation` (
 	`task_id` text NOT NULL,
 	`session_id` text NOT NULL,
 	`is_bound` integer DEFAULT false NOT NULL,
+	`has_delivered` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	PRIMARY KEY(`task_id`, `session_id`),
 	FOREIGN KEY (`task_id`) REFERENCES `job_schedule`(`id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`session_id`) REFERENCES `agent_session`(`id`) ON UPDATE no action ON DELETE cascade
+	FOREIGN KEY (`session_id`) REFERENCES `agent_session`(`id`) ON UPDATE no action ON DELETE cascade,
+	CONSTRAINT "agent_task_conversation_active_check" CHECK("agent_task_conversation"."is_bound" = 1 OR "agent_task_conversation"."has_delivered" = 1)
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `agent_task_conversation_bound_uq` ON `agent_task_conversation` (`task_id`) WHERE "agent_task_conversation"."is_bound" = 1;--> statement-breakpoint
 CREATE INDEX `agent_task_conversation_session_idx` ON `agent_task_conversation` (`session_id`);--> statement-breakpoint
-INSERT INTO `agent_task_conversation`(`task_id`, `session_id`, `is_bound`, `created_at`, `updated_at`) SELECT `task_id`, `id`, `is_task_reuse_target`, `created_at`, `updated_at` FROM `agent_session` WHERE `type` = 'conversation' AND `task_id` IS NOT NULL;--> statement-breakpoint
-INSERT OR IGNORE INTO `agent_task_conversation`(`task_id`, `session_id`, `is_bound`, `created_at`, `updated_at`) SELECT `run`.`task_id`, `run`.`report_session_id`, 0, min(`run`.`created_at`), max(`run`.`updated_at`) FROM `agent_task_run` `run` INNER JOIN `agent_session` `session` ON `session`.`id` = `run`.`report_session_id` WHERE `session`.`type` = 'conversation' GROUP BY `run`.`task_id`, `run`.`report_session_id`;--> statement-breakpoint
+INSERT INTO `agent_task_conversation`(`task_id`, `session_id`, `is_bound`, `has_delivered`, `created_at`, `updated_at`) SELECT `task_id`, `id`, `is_task_reuse_target`, CASE WHEN `is_task_reuse_target` = 1 THEN 0 ELSE 1 END, `created_at`, `updated_at` FROM `agent_session` WHERE `type` = 'conversation' AND `task_id` IS NOT NULL;--> statement-breakpoint
+INSERT INTO `agent_task_conversation`(`task_id`, `session_id`, `is_bound`, `has_delivered`, `created_at`, `updated_at`) SELECT `run`.`task_id`, `session`.`id`, 0, 1, min(`run`.`created_at`), max(`run`.`updated_at`) FROM `agent_task_run` `run` INNER JOIN `agent_session` `session` ON `session`.`id` IN (`run`.`report_session_id`, `run`.`run_session_id`) WHERE `session`.`type` = 'conversation' GROUP BY `run`.`task_id`, `session`.`id` ON CONFLICT(`task_id`, `session_id`) DO UPDATE SET `has_delivered` = 1, `updated_at` = max(`agent_task_conversation`.`updated_at`, excluded.`updated_at`);--> statement-breakpoint
 PRAGMA foreign_keys=OFF;--> statement-breakpoint
 CREATE TABLE `__new_agent_session` (
 	`id` text PRIMARY KEY NOT NULL,

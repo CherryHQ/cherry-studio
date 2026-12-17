@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "f999b308-e321-47ca-8cbb-43c4ad980ccd",
+  "id": "38da6f6c-7ac8-4e39-b4a3-c0239b3fe37c",
   "prevId": "3631d23b-9f62-42b7-b186-584088494778",
   "tables": {
     "agent": {
@@ -2297,6 +2297,14 @@
           "autoincrement": false,
           "default": false
         },
+        "has_delivered": {
+          "name": "has_delivered",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -2367,7 +2375,12 @@
         }
       },
       "uniqueConstraints": {},
-      "checkConstraints": {}
+      "checkConstraints": {
+        "agent_task_conversation_active_check": {
+          "name": "agent_task_conversation_active_check",
+          "value": "\"agent_task_conversation\".\"is_bound\" = 1 OR \"agent_task_conversation\".\"has_delivered\" = 1"
+        }
+      }
     },
     "agent_task_run": {
       "name": "agent_task_run",

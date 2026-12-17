@@ -1,11 +1,13 @@
 /**
  * Links between scheduled Agent tasks and conversations (`agent_task_conversation`).
  *
- * A task links every conversation it bound or delivered a report into and keeps
- * the link after unbinding, so task-filtered discovery and "delete related
- * conversations" stay complete. Binding is a flag on the link: a task binds at
- * most one conversation, and a conversation can be bound by several tasks.
- * Callers validate the task and the conversation; this owner keeps the links.
+ * A task links a conversation while it is bound (`isBound`) or after the task has
+ * delivered a report or run directly inside it (`hasDelivered`). Unbinding keeps
+ * the link only when output was delivered, so never-used bindings leave no stale
+ * entry in task-filtered discovery or "delete related conversations". Binding is
+ * a flag on the link: a task binds at most one conversation, and a conversation
+ * can be bound by several tasks. Callers validate the task and the conversation;
+ * this owner keeps the links.
  */
 
 import { and, eq, inArray } from 'drizzle-orm'
@@ -23,7 +25,7 @@ export class AgentTaskConversationService {
   bindTx(tx: DbOrTx, taskId: string, sessionId: string): void {
     const now = Date.now()
     tx.insert(agentTaskConversationTable)
-      .values({ taskId, sessionId, isBound: true, createdAt: now, updatedAt: now })
+      .values({ taskId, sessionId, isBound: true, hasDelivered: false, createdAt: now, updatedAt: now })
       .onConflictDoUpdate({
         target: [agentTaskConversationTable.taskId, agentTaskConversationTable.sessionId],
         set: { isBound: true, updatedAt: now }
@@ -39,33 +41,70 @@ export class AgentTaskConversationService {
     }
     const now = Date.now()
     tx.insert(agentTaskConversationTable)
-      .values({ taskId, sessionId, isBound: false, createdAt: now, updatedAt: now })
-      .onConflictDoNothing()
+      .values({ taskId, sessionId, isBound: false, hasDelivered: true, createdAt: now, updatedAt: now })
+      .onConflictDoUpdate({
+        target: [agentTaskConversationTable.taskId, agentTaskConversationTable.sessionId],
+        set: { hasDelivered: true, updatedAt: now }
+      })
       .run()
   }
 
-  /** Unbind the task's bound conversation, which stays linked. */
+  /** Unbind the task's bound conversation, keeping the link only if the task delivered output into it. */
   unbindTaskTx(tx: DbOrTx, taskId: string): boolean {
-    return (
-      tx
-        .update(agentTaskConversationTable)
-        .set({ isBound: false, updatedAt: Date.now() })
-        .where(and(eq(agentTaskConversationTable.taskId, taskId), eq(agentTaskConversationTable.isBound, true)))
-        .run().changes > 0
-    )
+    const deleted = tx
+      .delete(agentTaskConversationTable)
+      .where(
+        and(
+          eq(agentTaskConversationTable.taskId, taskId),
+          eq(agentTaskConversationTable.isBound, true),
+          eq(agentTaskConversationTable.hasDelivered, false)
+        )
+      )
+      .run()
+    const updated = tx
+      .update(agentTaskConversationTable)
+      .set({ isBound: false, updatedAt: Date.now() })
+      .where(
+        and(
+          eq(agentTaskConversationTable.taskId, taskId),
+          eq(agentTaskConversationTable.isBound, true),
+          eq(agentTaskConversationTable.hasDelivered, true)
+        )
+      )
+      .run()
+    return deleted.changes + updated.changes > 0
   }
 
-  /** Unbind the conversations from every task that binds them; returns those tasks. */
+  /** Unbind the conversations from every task that binds them, pruning never-delivered links; returns those tasks. */
   unbindSessionsTx(tx: DbOrTx, sessionIds: readonly string[]): string[] {
+    const now = Date.now()
     const taskIds: string[] = []
     for (const ids of chunk([...new Set(sessionIds)], SQLITE_INARRAY_CHUNK)) {
-      const rows = tx
-        .update(agentTaskConversationTable)
-        .set({ isBound: false, updatedAt: Date.now() })
-        .where(and(inArray(agentTaskConversationTable.sessionId, ids), eq(agentTaskConversationTable.isBound, true)))
+      const deleted = tx
+        .delete(agentTaskConversationTable)
+        .where(
+          and(
+            inArray(agentTaskConversationTable.sessionId, ids),
+            eq(agentTaskConversationTable.isBound, true),
+            eq(agentTaskConversationTable.hasDelivered, false)
+          )
+        )
         .returning({ taskId: agentTaskConversationTable.taskId })
         .all()
-      taskIds.push(...rows.map((row) => row.taskId))
+      const updated = tx
+        .update(agentTaskConversationTable)
+        .set({ isBound: false, updatedAt: now })
+        .where(
+          and(
+            inArray(agentTaskConversationTable.sessionId, ids),
+            eq(agentTaskConversationTable.isBound, true),
+            eq(agentTaskConversationTable.hasDelivered, true)
+          )
+        )
+        .returning({ taskId: agentTaskConversationTable.taskId })
+        .all()
+      for (const row of deleted) taskIds.push(row.taskId)
+      for (const row of updated) taskIds.push(row.taskId)
     }
     return [...new Set(taskIds)]
   }

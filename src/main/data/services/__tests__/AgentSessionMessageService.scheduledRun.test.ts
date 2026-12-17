@@ -14,6 +14,7 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { createScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: vi.fn() }))
@@ -82,7 +83,8 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       .select({
         taskId: agentTaskConversationTable.taskId,
         sessionId: agentTaskConversationTable.sessionId,
-        isBound: agentTaskConversationTable.isBound
+        isBound: agentTaskConversationTable.isBound,
+        hasDelivered: agentTaskConversationTable.hasDelivered
       })
       .from(agentTaskConversationTable)
       .all()
@@ -111,6 +113,7 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       }
     ])
     expect(auditRow()).toMatchObject({ report: 'pending', reportSessionId: 'bound', reportMessageId: report.id })
+    expect(links()).toContainEqual({ taskId: 'task-1', sessionId: 'bound', isBound: true, hasDelivered: true })
     expect(notifyDataApiDataChange).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({
@@ -164,7 +167,7 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     [
       'no longer bound',
       async () => {
-        await dbh.db.update(agentTaskConversationTable).set({ isBound: false })
+        dbh.db.transaction((tx) => agentTaskConversationService.unbindTaskTx(tx, 'task-1'))
       }
     ]
   ] as const)('rejects a report for a conversation %s', async (_case, change) => {
@@ -192,6 +195,7 @@ describe('AgentSessionMessageService scheduled run reports', () => {
     const report = acceptReport()
 
     expect(auditRow()).toMatchObject({ report: 'pending', reportSessionId: 'bound', reportMessageId: report.id })
+    expect(links()).toContainEqual({ taskId: 'task-1', sessionId: 'bound', isBound: true, hasDelivered: true })
   })
 
   // AC7: one ordinary conversation of the Agent, in the run's workspace, whose first message is the report.
@@ -225,7 +229,12 @@ describe('AgentSessionMessageService scheduled run reports', () => {
       reportSessionId: created.session.id,
       reportMessageId: created.message.id
     })
-    expect(links()).toContainEqual({ taskId: 'task-1', sessionId: created.session.id, isBound: false })
+    expect(links()).toContainEqual({
+      taskId: 'task-1',
+      sessionId: created.session.id,
+      isBound: false,
+      hasDelivered: true
+    })
 
     vi.mocked(notifyDataApiDataChange).mockClear()
     const replayed = agentSessionMessageService.createSessionWithDelivery(input)

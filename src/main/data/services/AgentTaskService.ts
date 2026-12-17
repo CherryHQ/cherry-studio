@@ -419,8 +419,8 @@ export class AgentTaskService {
   }
 
   /**
-   * Live conversations of the task's Agent that the task bound or sent a report to: what "also delete
-   * related conversations" removes.
+   * Live conversations of the task's Agent that the task currently binds or delivered output into:
+   * what "also delete related conversations" removes.
    */
   listRelatedConversationIds(taskId: string): string[] {
     const task = this.getTaskById(taskId)

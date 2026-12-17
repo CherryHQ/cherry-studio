@@ -123,6 +123,7 @@ describe('remote task queries', () => {
         agentTaskConversationService.linkTx(tx, source.id, session.id)
       }
       agentTaskConversationService.bindTx(tx, source.id, reused.id)
+      agentTaskConversationService.linkTx(tx, source.id, reused.id)
       agentTaskConversationService.linkTx(tx, otherTask.id, unrelated.id)
     })
     dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, trashed.id)).run()

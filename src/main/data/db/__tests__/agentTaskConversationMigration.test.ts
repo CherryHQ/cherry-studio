@@ -40,6 +40,7 @@ describe('agent_task_conversation migration (0061)', () => {
              ('other', 'agent.task', 'Other', '{}', '{}', '{}', 1, 1);
     `)
     seedSession('bound', 'conversation', 'task', 1)
+    seedSession('bound-unused', 'conversation', 'other', 1)
     seedSession('per-run', 'conversation', 'task')
     seedSession('run', 'background', 'task')
     seedSession('report', 'conversation', null)
@@ -55,22 +56,32 @@ describe('agent_task_conversation migration (0061)', () => {
     expect(
       dbh.sqlite
         .prepare(
-          'SELECT task_id, session_id, is_bound, created_at, updated_at FROM agent_task_conversation ORDER BY session_id, task_id'
+          'SELECT task_id, session_id, is_bound, has_delivered, created_at, updated_at FROM agent_task_conversation ORDER BY session_id, task_id'
         )
         .all()
     ).toEqual([
-      { task_id: 'other', session_id: 'bound', is_bound: 0, created_at: 40, updated_at: 45 },
-      { task_id: 'task', session_id: 'bound', is_bound: 1, created_at: 1, updated_at: 1 },
-      { task_id: 'task', session_id: 'per-run', is_bound: 0, created_at: 1, updated_at: 1 },
-      { task_id: 'task', session_id: 'report', is_bound: 0, created_at: 10, updated_at: 25 }
+      { task_id: 'other', session_id: 'bound', is_bound: 0, has_delivered: 1, created_at: 40, updated_at: 45 },
+      { task_id: 'task', session_id: 'bound', is_bound: 1, has_delivered: 1, created_at: 1, updated_at: 35 },
+      { task_id: 'other', session_id: 'bound-unused', is_bound: 1, has_delivered: 0, created_at: 1, updated_at: 1 },
+      { task_id: 'task', session_id: 'per-run', is_bound: 0, has_delivered: 1, created_at: 1, updated_at: 1 },
+      { task_id: 'task', session_id: 'report', is_bound: 0, has_delivered: 1, created_at: 10, updated_at: 25 }
     ])
     expect(dbh.sqlite.prepare('SELECT id, task_id FROM agent_session ORDER BY id').all()).toEqual([
       { id: 'bound', task_id: null },
+      { id: 'bound-unused', task_id: null },
       { id: 'ordinary', task_id: null },
       { id: 'per-run', task_id: null },
       { id: 'report', task_id: null },
       { id: 'run', task_id: 'task' }
     ])
+    expect(() =>
+      dbh.sqlite
+        .prepare(
+          `INSERT INTO agent_task_conversation (task_id, session_id, is_bound, has_delivered, created_at, updated_at)
+           VALUES ('other', 'ordinary', 0, 0, 1, 1)`
+        )
+        .run()
+    ).toThrow(/CHECK/i)
     expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
     expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
   })

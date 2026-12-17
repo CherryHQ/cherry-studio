@@ -1360,40 +1360,49 @@ describe('AgentSessionService', () => {
     expect(agentService.getStats('agent-session-test')?.sessionCount).toBe(3)
   })
 
-  // Catches archiving or restoring a conversation dropping its task links, or restoring its binding.
-  it('restores archived task conversations unbound but still linked to the task', async () => {
+  // Catches archiving or restoring a delivered conversation dropping its task link, or keeping an unused binding.
+  it('restores archived task conversations unbound and keeps only delivered links', async () => {
     const task = createTaskSchedule()
-    const bound = await createSession('Bound')
-    bindTaskSession(bound.id, task.id)
+    const unusedTask = createTaskSchedule()
+    const delivered = await createSession('Delivered')
+    const unused = await createSession('Unused')
+    bindTaskSession(delivered.id, task.id)
     const perRun = await createSession('Per-run')
-    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, perRun.id))
+    dbh.db.transaction((tx) => {
+      agentTaskConversationService.linkTx(tx, task.id, delivered.id)
+      agentTaskConversationService.linkTx(tx, task.id, perRun.id)
+    })
+    bindTaskSession(unused.id, unusedTask.id)
 
     dbh.db.transaction((tx) => {
-      agentSessionService.trashByIdsTx(tx, [bound.id, perRun.id], { deletedAt: 5 })
+      agentSessionService.trashByIdsTx(tx, [delivered.id, perRun.id, unused.id], { deletedAt: 5 })
       agentSessionService.restoreTrashedWithAgentTx(tx, 'agent-session-test', 5)
     })
 
-    const linked = [bound.id, perRun.id].sort()
+    const allSessions = [delivered.id, perRun.id, unused.id].sort()
+    const retainedLinks = [delivered.id, perRun.id].sort()
     expect(
       agentSessionService
         .listByCursor({})
         .items.map((s) => s.id)
         .sort()
-    ).toEqual(linked)
+    ).toEqual(allSessions)
     expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
+    expect(agentSessionService.getByTaskScheduleId(unusedTask.id)).toBeNull()
     expect(
       agentSessionService
         .listByCursor({ taskId: task.id })
         .items.map((s) => s.id)
         .sort()
-    ).toEqual(linked)
+    ).toEqual(retainedLinks)
+    expect(agentSessionService.listByCursor({ taskId: unusedTask.id }).items).toEqual([])
   })
 
-  // AC10: catches unbinding dropping the conversation from its task, or from the Agent's list.
-  it('keeps a conversation listed and linked to its task after the task unbinds it', async () => {
+  // AC10: catches unbinding dropping a delivered conversation from its task or retaining an unused binding.
+  it('keeps a delivered conversation linked after unbinding while dropping a never-delivered binding', async () => {
     const task = createTaskSchedule()
-    const first = await createSession('First')
-    const second = await createSession('Second')
+    const delivered = await createSession('Delivered')
+    const unused = await createSession('Unused')
     const listed = () =>
       agentSessionService
         .listByCursor({})
@@ -1404,21 +1413,23 @@ describe('AgentSessionService', () => {
         .listByCursor({ taskId: task.id })
         .items.map((s) => s.id)
         .sort()
-    bindTaskSession(first.id, task.id)
-    expect(linked()).toEqual([first.id])
+    bindTaskSession(delivered.id, task.id)
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, delivered.id))
+    expect(linked()).toEqual([delivered.id])
 
     dbh.db.transaction((tx) => agentSessionService.clearTaskScheduleTx(tx, task.id))
     expect(agentSessionService.getByTaskScheduleId(task.id)).toBeNull()
-    expect(linked()).toEqual([first.id])
-    expect(listed()).toEqual([first.id, second.id].sort())
+    expect(linked()).toEqual([delivered.id])
+    expect(listed()).toEqual([delivered.id, unused.id].sort())
 
-    bindTaskSession(second.id, task.id)
-    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(second.id)
-    expect(linked()).toEqual([first.id, second.id].sort())
+    bindTaskSession(unused.id, task.id)
+    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(unused.id)
+    expect(linked()).toEqual([delivered.id, unused.id].sort())
 
     dbh.db.transaction((tx) => agentSessionService.clearTaskScheduleTx(tx, task.id))
-    bindTaskSession(first.id, task.id)
-    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(first.id)
+    expect(linked()).toEqual([delivered.id])
+    bindTaskSession(delivered.id, task.id)
+    expect(agentSessionService.getByTaskScheduleId(task.id)?.id).toBe(delivered.id)
   })
 
   // Catches a conversation bound by one task refusing another task.
@@ -1462,19 +1473,32 @@ describe('AgentSessionService', () => {
       instructions: '',
       orderKey: 'z0'
     })
-    const task = createTaskSchedule()
+    const deliveredTask = createTaskSchedule()
+    const unusedTask = createTaskSchedule()
     const session = await createSession('Bound reassigned task')
-    bindTaskSession(session.id, task.id)
+    const unused = await createSession('Unused reassigned task')
+    bindTaskSession(session.id, deliveredTask.id)
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, deliveredTask.id, session.id))
+    bindTaskSession(unused.id, unusedTask.id)
     notifyDataApiDataChangeMock.mockClear()
 
     agentSessionService.update(session.id, { agentId: 'agent-session-reassigned' })
+    agentSessionService.update(unused.id, { agentId: 'agent-session-reassigned' })
 
-    expect(agentTaskService.getTaskById(task.id)?.reuseSessionId).toBeNull()
+    expect(agentTaskService.getTaskById(deliveredTask.id)?.reuseSessionId).toBeNull()
+    expect(agentTaskService.getTaskById(unusedTask.id)?.reuseSessionId).toBeNull()
     const links = await dbh.db
-      .select({ taskId: agentTaskConversationTable.taskId, isBound: agentTaskConversationTable.isBound })
+      .select({
+        taskId: agentTaskConversationTable.taskId,
+        isBound: agentTaskConversationTable.isBound,
+        hasDelivered: agentTaskConversationTable.hasDelivered
+      })
       .from(agentTaskConversationTable)
       .where(eq(agentTaskConversationTable.sessionId, session.id))
-    expect(links).toEqual([{ taskId: task.id, isBound: false }])
+    expect(links).toEqual([{ taskId: deliveredTask.id, isBound: false, hasDelivered: true }])
+    expect(
+      await dbh.db.select().from(agentTaskConversationTable).where(eq(agentTaskConversationTable.sessionId, unused.id))
+    ).toEqual([])
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       { endpoint: '/agent-sessions', kind: 'projection', entityIds: [session.id] },
       { endpoint: '/agent-sessions', kind: 'order', dimension: 'lastActivityAt', entityIds: [session.id] },
@@ -1895,17 +1919,29 @@ describe('AgentSessionService', () => {
   })
 
   it('detaches a bound task schedule when a session moves to the Recycle Bin', async () => {
-    const session = await createSession('Scheduled')
-    const task = createTaskSchedule()
-    bindTaskSession(session.id, task.id)
+    const delivered = await createSession('Delivered scheduled')
+    const unused = await createSession('Unused scheduled')
+    const deliveredTask = createTaskSchedule()
+    const unusedTask = createTaskSchedule()
+    bindTaskSession(delivered.id, deliveredTask.id)
+    dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, deliveredTask.id, delivered.id))
+    bindTaskSession(unused.id, unusedTask.id)
 
-    agentSessionService.delete(session.id)
+    agentSessionService.delete(delivered.id)
+    agentSessionService.delete(unused.id)
 
     const links = await dbh.db
-      .select({ taskId: agentTaskConversationTable.taskId, isBound: agentTaskConversationTable.isBound })
+      .select({
+        taskId: agentTaskConversationTable.taskId,
+        isBound: agentTaskConversationTable.isBound,
+        hasDelivered: agentTaskConversationTable.hasDelivered
+      })
       .from(agentTaskConversationTable)
-      .where(eq(agentTaskConversationTable.sessionId, session.id))
-    expect(links).toEqual([{ taskId: task.id, isBound: false }])
+      .where(eq(agentTaskConversationTable.sessionId, delivered.id))
+    expect(links).toEqual([{ taskId: deliveredTask.id, isBound: false, hasDelivered: true }])
+    expect(
+      await dbh.db.select().from(agentTaskConversationTable).where(eq(agentTaskConversationTable.sessionId, unused.id))
+    ).toEqual([])
   })
 
   it('deletes the system workspace row when deleting a no-project session', async () => {
@@ -2110,6 +2146,7 @@ describe('AgentSessionService', () => {
                 taskId: task.id,
                 sessionId: id,
                 isBound: id === ids[SESSION_COUNT - 1],
+                hasDelivered: id !== ids[SESSION_COUNT - 1],
                 createdAt: 1,
                 updatedAt: 1
               }))

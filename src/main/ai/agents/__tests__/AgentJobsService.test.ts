@@ -1495,6 +1495,7 @@ describe('AgentJobsService', () => {
         })
       ).toBe(true)
       expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBe(session.id)
+      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, task.id, session.id))
 
       expect((await lifecycle.archiveAgent(AGENT_ID, { archiveSessions: true })).deleted).toBe(true)
       await lifecycle.restoreAgent(AGENT_ID)
@@ -1502,11 +1503,15 @@ describe('AgentJobsService', () => {
       expect(agentTaskService.getTask(AGENT_ID, task.id)?.reuseSessionId).toBeNull()
       expect(
         dbh.db
-          .select({ taskId: agentTaskConversationTable.taskId, isBound: agentTaskConversationTable.isBound })
+          .select({
+            taskId: agentTaskConversationTable.taskId,
+            isBound: agentTaskConversationTable.isBound,
+            hasDelivered: agentTaskConversationTable.hasDelivered
+          })
           .from(agentTaskConversationTable)
           .where(eq(agentTaskConversationTable.sessionId, session.id))
           .all()
-      ).toEqual([{ taskId: task.id, isBound: false }])
+      ).toEqual([{ taskId: task.id, isBound: false, hasDelivered: true }])
     })
 
     it('trashing and restoring also preserves a legacy task whose template has no workspace', async () => {

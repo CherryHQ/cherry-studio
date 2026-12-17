@@ -1197,9 +1197,11 @@ describe('applyMigrations over a populated database', () => {
     // 0061 moves the binding from agent_session.task_id into agent_task_conversation.
     const links = () =>
       sqlite
-        .prepare(`SELECT task_id, is_bound FROM agent_task_conversation WHERE session_id = 'session-task-migrate'`)
+        .prepare(
+          `SELECT task_id, is_bound, has_delivered FROM agent_task_conversation WHERE session_id = 'session-task-migrate'`
+        )
         .all()
-    expect(links()).toEqual([{ task_id: 'schedule-new', is_bound: 1 }])
+    expect(links()).toEqual([{ task_id: 'schedule-new', is_bound: 1, has_delivered: 0 }])
     expect(sqlite.prepare(`SELECT task_id FROM agent_session WHERE id = 'session-task-migrate'`).get()).toEqual({
       task_id: null
     })

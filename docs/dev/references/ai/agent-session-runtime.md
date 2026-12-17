@@ -187,11 +187,10 @@ The bound conversation is the Agent's conversation chosen in the task form
 (`reuseSessionId`), or one the Agent binds through the `cron` tool. `add` binds the
 calling conversation unless `reuse_session` is false, `update` with `reuse_session`
 binds it, and `session_id` names another conversation of the same Agent instead.
-When the calling conversation already serves another task, the task stays where it
-was and the tool result tells the Agent where its results go. Without a bound
-conversation, the first run creates and binds it.
-A conversation serves at most one task, and a task bound to a chosen
-conversation uses that conversation's workspace.
+Several tasks can bind the same conversation, and each task receives its own relay
+turn when reporting into it; another Agent's conversation and background sessions
+are refused. Without a bound conversation, the first run creates and binds it.
+A task bound to a chosen conversation uses that conversation's workspace.
 
 A run of a task does not start while another run of that task is running: the start
 write in `agent_task_run` marks it `coalesced` instead, in the same transaction
@@ -257,9 +256,11 @@ derives from the schedule. `session_read` reads background sessions like any oth
 the Agent can open a retained run session through the run's `runSessionId`.
 
 Conversations link to scheduled tasks through `agent_task_conversation`, owned by
-`AgentTaskConversationService`. A task links each conversation it bound or delivered a
-report into and keeps the link when it stops binding the conversation; binding is a flag
-on the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
+`AgentTaskConversationService`. A task links a conversation while it is bound
+(`isBound`) or after the task has delivered output or run directly inside it
+(`hasDelivered`), and keeps the link after unbinding only when `hasDelivered` is
+set so never-used bindings leave no stale relation behind; binding is a flag on
+the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
 a task's background run sessions. Session lists tell conversations apart by type alone,
 so desktop DataApi and remote lists show every conversation, task-linked or not, with
 background exclusion and pin ordering.

@@ -290,7 +290,10 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       const [taskId, otherTaskId] = [createTask('digest'), createTask('inbox')]
       const shared = conversation('shared')
       bind(shared, otherTaskId)
-      dbh.db.transaction((tx) => agentTaskConversationService.linkTx(tx, taskId, shared))
+      dbh.db.transaction((tx) => {
+        agentTaskConversationService.linkTx(tx, otherTaskId, shared)
+        agentTaskConversationService.linkTx(tx, taskId, shared)
+      })
       const notify = vi.spyOn(agentTaskService, 'notifyReadModelChange')
 
       await lifecycle.deleteTaskWithSessions(taskId, { deleteConversations: true })
@@ -299,11 +302,35 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(archived).toMatchObject({ deletedAt: expect.any(Number) })
       expect(
         dbh.db
-          .select({ taskId: agentTaskConversationTable.taskId, isBound: agentTaskConversationTable.isBound })
+          .select({
+            taskId: agentTaskConversationTable.taskId,
+            isBound: agentTaskConversationTable.isBound,
+            hasDelivered: agentTaskConversationTable.hasDelivered
+          })
           .from(agentTaskConversationTable)
           .all()
-      ).toEqual([{ taskId: otherTaskId, isBound: false }])
+      ).toEqual([{ taskId: otherTaskId, isBound: false, hasDelivered: true }])
       expect(notify.mock.calls.flatMap(([taskIds]) => taskIds)).toContain(otherTaskId)
+    })
+
+    // Catches rebinding a task away from an existing conversation before any report was delivered leaving it marked related.
+    it('does not archive an existing conversation that was unbound before receiving any report', async () => {
+      const taskId = createTask('digest')
+      const original = conversation('original')
+      const next = conversation('next')
+      bind(original, taskId)
+      dbh.db.transaction((tx) => {
+        agentTaskConversationService.unbindTaskTx(tx, taskId)
+        agentTaskConversationService.bindTx(tx, taskId, next)
+      })
+
+      expect(agentTaskService.listRelatedConversationIds(taskId)).toEqual([next])
+      await lifecycle.deleteTaskWithSessions(taskId, { deleteConversations: true })
+
+      expect(agentSessionService.getById(original).deletedAt).toBeUndefined()
+      expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, next)).get()?.deletedAt).toEqual(
+        expect.any(Number)
+      )
     })
 
     // Catches rejected deletion destroying retained background run sessions or cancelling active runs prematurely.
