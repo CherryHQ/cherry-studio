@@ -4839,18 +4839,27 @@ export function createGhCliGitHubAdapter(
       const vcs = opts.getVcsProvider()
       if (!vcs || workspacePaths.length === 0) return []
       const settings = await getSettings()
+      const targetHost = normalizeGitHubHost(settings.githubHost)
       const targetOwner = owner.toLowerCase()
       const targetRepo = repo.toLowerCase()
 
       const results = await Promise.all(
         workspacePaths.map(async (workspacePath) => {
-          const detected = await vcs.detectRepository(workspacePath, { signal }).catch(() => null)
+          const detected = await vcs.detectRepository(workspacePath, { signal }).catch((err) => {
+            if (signal?.aborted) throw err
+            return null
+          })
           if (!detected || detected.remotes.length === 0) return null
           const origin = detected.remotes.find((r) => r.name === 'origin')
           const ordered = origin ? [origin, ...detected.remotes.filter((r) => r.name !== 'origin')] : detected.remotes
           for (const remote of ordered) {
-            const parsed = parseGitHubRemoteUrl(remote.url, settings.githubHost)
-            if (parsed && parsed.owner.toLowerCase() === targetOwner && parsed.repo.toLowerCase() === targetRepo) {
+            const parsed = parseGitHubRemoteUrl(remote.url, targetHost)
+            if (
+              parsed &&
+              parsed.host.toLowerCase() === targetHost &&
+              parsed.owner.toLowerCase() === targetOwner &&
+              parsed.repo.toLowerCase() === targetRepo
+            ) {
               return { path: workspacePath, remoteName: remote.name }
             }
           }
@@ -4873,20 +4882,30 @@ export function createGhCliGitHubAdapter(
         )
       }
       const settings = await getSettings()
-      const targetDir = path.join(reposRoot, owner, repo)
+      const targetHost = normalizeGitHubHost(settings.githubHost)
+      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${settings.githubHost}"`, {
+          outcome: 'not-dispatched'
+        })
+      }
+      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+      const targetDir = isDefaultHost
+        ? path.join(reposRoot, owner, repo)
+        : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
       const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
       if (existing.length > 0) {
         return { path: targetDir, reused: true }
       }
       await mkdir(path.dirname(targetDir), { recursive: true })
+      const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
       try {
-        await cli.runGh(['repo', 'clone', `${owner}/${repo}`, targetDir], {
-          host: settings.githubHost,
+        await cli.runGh(['repo', 'clone', repoSpec, targetDir], {
+          host: targetHost,
           signal,
           timeoutMs: 180_000
         })
       } catch (err) {
-        mapAdapterError(err, `Failed to clone ${owner}/${repo}`)
+        mapAdapterError(err, `Failed to clone ${repoSpec}`)
       }
       return { path: targetDir, reused: false }
     },

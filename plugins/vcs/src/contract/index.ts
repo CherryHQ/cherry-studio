@@ -24,6 +24,11 @@ export interface VcsPushTarget {
   readonly branch: string
 }
 
+export interface VcsFetchSource {
+  readonly remote: string
+  readonly ref: string
+}
+
 export interface VcsStatus {
   readonly head: VcsHead
   /** Tracking ref of the current branch, e.g. `origin/main`; `null` when unset. */
@@ -216,10 +221,18 @@ export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 // The Git implementation owns its provisioner identity and branch collision policy.
 export const gitProviderId = 'builtin.vcs'
 export const gitWorktreeId = 'worktree'
-export function gitReviewWorktree(input: { branch: string; remote: string; ref: string }) {
+export const gitWorktreeHeadMoved = 'GIT_WORKTREE_HEAD_MOVED'
+
+export function gitReviewWorktree(input: { branch: string; remote: string; ref: string; expectedCommitOid?: string }) {
   return {
     pluginId: gitProviderId,
     provisionerId: gitWorktreeId,
-    options: { branch: input.branch, fetchRemote: input.remote, fetchRef: input.ref, allowBranchFallback: true }
+    options: {
+      branch: input.branch,
+      fetchRemote: input.remote,
+      fetchRef: input.ref,
+      ...(input.expectedCommitOid ? { expectedCommitOid: input.expectedCommitOid } : {}),
+      allowBranchFallback: true
+    }
   }
 }

@@ -22,12 +22,12 @@ Cherry Studio 的智能体工作区已支持通过 Pi Durable、Claude Code、Co
 
 ```text
 packages/
-  plugin-sdk/          # Pure host platform SDK: ., /server, /server/agent, /ui, /ui/agent
+  plugin-sdk/          # Host SDK entries: ., /api, /server, /server/agent, /ui, /ui/agent
 
 plugins/
   vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./server, ./ui)
-    src/contract/      # Pure VcsProvider SPI types & vcsProviderToken (zero Node/React/runtime deps)
-    src/shared/        # Pure DTOs & oRPC router contracts (no Node or React)
+    src/contract/      # VCS types, provider token and Git worktree request builder
+    src/server/rpcContract.ts  # IPC-free oRPC schemas, imported by UI for types only
     src/server/        # Main entry: defineServerPlugin — built-in Git adapter, worktree/snapshot hooks, oRPC router, prompt context
     src/ui/            # Renderer entry: defineUiPlugin — VCS diff source (agentDiffSourcePoint), Worktree/TargetBranch UI, VCS settings
   github/              # @cherrystudio/plugin-github (exports: ./server, ./ui)
@@ -55,7 +55,7 @@ plugins/
 | 强类型 UI Slot（`agentRightPanelSlot`、`agentDiffSourcePoint`、`agentSessionHeaderSlot`、`agentSessionSidebarBadgeSlot`、`agentWorkspaceProvisionerOptionsSlot`、`settingsPage`） | Renderer（启动注册） | 领域自持 `SlotToken`（`@cherrystudio/plugin-sdk/ui/agent`），经 `ctx.slots.register(token, contribution)` 注册（一律由宿主包 `ErrorBoundary`） | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx)、`DiffReviewPanel.tsx`、[SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx)、`AgentChat` |
 | UI Context Keys（自动冠名 `plugin.<pluginId>.<key>`，如 `plugin.builtin.vcs.isRepo`、`plugin.builtin.github.hasPr`） | Renderer（组件渲染） | `usePluginContextKey(pluginId, key, value)` 栈式注册（自动按插件隔离并在卸载或停用时释放） | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
 | 命令、QuickPanel 条目与插件 i18n | Renderer（启动注册） | `ctx.commands.register(...)`、`ctx.i18n.registerLoaders(...)` / `registerResources(...)` 写入隔离命名空间 `plugin:<pluginId>`（`plugins/*/src/locales/*.json` 接入 `i18n:sync` 与 `i18n:check` 自动校验） | `CommandProvider`、`QuickPanel`、`i18next` |
-| 会话状态、宿主交互、oRPC 客户端、事件、持久 Cache、文案 | Renderer（组件渲染） | React Hooks：`useSessionContext`、`useHostActions`（`toast`、`confirm`、`openExternal`、`submitAgentTurn`、`rightPanel`）、`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` | 宿主 `PluginUiHostProvider` |
+| 会话与界面绑定 | 渲染进程（组件渲染） | `usePluginApi` 提供领域命令，`useAgentSessionScope` 和 `useAgentSessionActions` 访问已挂载的工作台，`useHostActions` 提供界面操作，`usePluginRpcClient`、`usePluginEvent`、`usePersistCache`、`usePluginTranslation` 提供插件服务 | `PluginUiHostProvider` 和 `AgentSessionPluginProvider` |
 
 **双层设置页 Slot（`Settings > Plugins`）**：
 
@@ -133,7 +133,7 @@ plugins/
    - **Review 页签**：按文件分组展示评审线程与 diff 上下文，支持行内回复、`Resolve` / `Unresolve`，以及单条或批量 **交给智能体处理（Address with Agent）**。
    - **Timeline 页签**：按时间顺序展示提交、评论、评审决策、force-push 与状态变更，支持发表评论。
 4. **智能体联动（`Autofix`、`Resolve Conflict`、`Address with Agent`）**：
-   - 三项操作均构造有界结构化提示（失败检查名与截断尾部日志、冲突文件列表与相对 `targetBranch` 的合并/变基指引、或评审线程文件/行号/内容），通过 `useHostActions().submitAgentTurn(...)`（桥接至 Cherry 标准回合准入）提交到当前智能体会话，绝不绕过工具审批也不静默修改文件。
+   - 三项操作均构造有界结构化提示（失败检查名与截断尾部日志、冲突文件列表与相对 `targetBranch` 的合并/变基指引、或评审线程文件/行号/内容），通过 `useAgentSessionActions().sendAgentPrompt(...)`（桥接至 Cherry 标准回合准入）提交到当前智能体会话，绝不绕过工具审批也不静默修改文件。
    - 非 Git 工作区或非 GitHub 远端平滑降级（展示清晰空态/不支持态，零后台轮询）。
 
 ### 7. Git 与 GitHub 如何协作
@@ -143,9 +143,11 @@ plugins/
 | 步骤 | 谁负责 | 失败时的行为 |
 |---|---|---|
 | 选择实现 | GitHub 通过 `vcsProviderToken` 查询并匹配 `gitProviderId` | 找不到 Git 时禁用依赖 Git 的操作，不按注册顺序选择其他实现 |
-| 描述评审对象 | GitHub 提供 PR 编号、远端和 `refs/pull/<number>/head` | 缺少仓库关联时提示选择仓库 |
-| 准备工作树 | Git 通过 `gitReviewWorktree` 封装供应器身份和选项，处理抓取与分支回退 | 不允许 GitHub 复制私有参数，也不允许宿主强制转换绕过类型检查 |
+| 描述评审对象 | GitHub 核对主机、所有者、仓库和 PR 编号，为选中的工作区解析远端和 `refs/pull/<number>/head` | 无匹配或查询失败时暂停隔离创建，允许选择其他目录或克隆仓库 |
+| 准备工作树 | Git 通过 `gitReviewWorktree` 封装供应器身份、选项、分支命名与回退策略 | 抓取结果绑定到本次操作，其他请求覆盖 `FETCH_HEAD` 时仍须检出原提交或停止创建 |
 | 创建会话 | [宿主客户端](../architecture/2026-12-17-agent-plugin-client.md)协调环境、进度与会话提交 | 取消或提交失败时由供应器回滚 |
+
+抽屉按账号、主机、仓库和 PR 编号隔离状态。切换标签后，旧请求只能更新原 PR 的关联。恢复会话时，只有 `sessions.get` 明确返回 `null` 才能移除关联。暂时的读取错误应允许重试。普通会话可以使用用户主动选择的工作区，隔离评审还要验证远端。
 
 GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面布局。只有其他插件确实需要共享仓库关联、变更请求身份或评审数据时，才把相应能力抽成公开契约。无需提前把整个适配器变成 `CodeHostingProvider`。
 
@@ -192,7 +194,7 @@ GitHub 自行维护登录、收件箱、评审线程、CI、提示词和页面�
 
 以下验证所有者为模块职责，非具体个人。所有验收标准在对应实现 PR 落地前均为待验证状态。
 
-- AC1 — `packages/plugin-sdk` 严格保持宿主所有权（`.`、`./server`、`./server/agent`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin` 以及宿主桥接的 `/ui` Slot 与 Hooks）；`plugins/vcs` 公开 `./contract`，`plugins/github` 仅消费该契约。两个插件位于 `plugins/*` 下，具备独立 `tsconfig`、封闭 `exports`、`oxlint.config.mts` 边界约束（零宿主/深层导入、跨插件导入仅放行 `@cherrystudio/plugin-*/contract`、禁 `exec`/`execSync`、仅两个启动注册白名单文件允许引用具体插件）与边界及 Second-Plugin 防泄漏单测，通信仅经基于 oRPC 的 `plugin.rpc.*`/`plugin.event` 漏斗且零 Zod 运行时进入 Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
+- AC1 — `packages/plugin-sdk` 严格保持宿主所有权（`.`、`./api`、`./server`、`./server/agent`、`./ui`、`./ui/agent`；开放 `PluginErrorCode`、`define*Hook`、`defineSlot`、`defineProvider` 加 `ctx.getProviders`、`defineServerPlugin`、`defineUiPlugin` 以及宿主桥接的 `/ui` Slot 与 Hooks）；`plugins/vcs` 公开 `./contract`，`plugins/github` 仅消费该契约。两个插件位于 `plugins/*` 下，具备独立 `tsconfig`、封闭 `exports`、`oxlint.config.mts` 边界约束（零宿主/深层导入、跨插件导入仅放行 `@cherrystudio/plugin-*/contract`、禁 `exec`/`execSync`、仅两个启动注册白名单文件允许引用具体插件）与边界及 Second-Plugin 防泄漏单测，通信仅经基于 oRPC 的 `plugin.rpc.*`/`plugin.event` 漏斗且零 Zod 运行时进入 Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
 - AC2 — 在新建或已有的托管 Git worktree 环境中启动智能体会话时，规范校验仓库身份，将会话的执行目录绑定到 `agent_workspace_environment` 的 worktree 根目录（同时保持 `workspace_id` 指向仓库工作区），在 `agent_workspace_environment.provisioner_state_json`（跨 `plugin.clear_data` 保留）持久化托管 worktree 的供给与身份状态（`repoRoot`、`commonDir`、`branch`、`baseRef`、`branchCreatedByCherry`、`managedRoot`），并在会话级 `ctx.storage.entity`（`(sessionId, repoKey)`）持久化用户选择的 `targetBranch` 覆盖值与非 worktree Git 绑定，显式处理 detached HEAD 与外部删除状态，且会话移入回收站时不删除 worktree（外部手动创建的 linked worktree 作为普通文件夹打开时仍按普通 `type: 'user'` 工作区在 Current Checkout 下运行，并通过 `git rev-parse --git-common-dir` 规范校验仓库身份） (verification: real Git fixture, database migration, and Electron tests; owner: VCS service and workspace)
 - AC3 — 智能体回合开始与结束时通过 `agent.turn.before`/`after` 与临时 `GIT_INDEX_FILE` 按 `(sessionId, assistantMessageId, repoKey)` 采集 `beforeTreeOid` 与 `afterTreeOid` 存入主进程持久 `Cache`，不改写 `.git/index`、reflog 或提交记录（包含回合中途提交场景），在超时或超大仓库下降级为 `skipped-large` / `failed` 且不阻塞回合 (verification: real Git fixture and runtime hook tests; owner: VCS turn snapshot)
 - AC4 — `plugins/vcs` 通过 `agentDiffSourcePoint` 向宿主 `Changes` 面板暴露 `unstaged`、`staged`、`all working`、`vs targetBranch`（merge-base 三点 diff）、单个 `commit` 与 `per turn` diff 作用域及操作（零直接导入 `@pierre/diffs`），并在宿主 `Changes` 面板中精确筛选文件并渲染 diff (verification: renderer and Electron tests; owner: VCS diff source and host Changes panel)

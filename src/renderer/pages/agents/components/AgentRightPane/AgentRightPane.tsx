@@ -577,9 +577,9 @@ function AgentRightPaneActionsProvider({
   const [autoOpenPanel] = usePreference('app.browser.auto_open_panel')
   const [fileAutoSave] = usePreference('feature.agent.file_pane.auto_save')
   const panelActions = useRightPanelActions()
-  const { isActive } = useRightPanelState()
+  const { isActive, presentationEnabled } = useRightPanelState()
   const isAgentToolFlowActive = useCallback((toolCallId: string) => isActive(getFlowTabValue(toolCallId)), [isActive])
-  const canOpenBrowser = panelActions.canOpen(BROWSER_PANE_ID)
+  const canOpenBrowser = presentationEnabled && panelActions.canOpen(BROWSER_PANE_ID)
   const openBrowserPanel = useCallback(
     (url: string) => {
       openBrowserUrl(url)
@@ -604,7 +604,7 @@ function AgentRightPaneActionsProvider({
   useIpcOn('browser.pane.open_requested', (request) => {
     if (request.sessionId !== sessionId) return
     if (request.url) openBrowserUrl(request.url)
-    if (autoOpenPanel) panelActions.tryOpen(BROWSER_PANE_ID, { userInitiated: false })
+    if (autoOpenPanel && presentationEnabled) panelActions.tryOpen(BROWSER_PANE_ID, { userInitiated: false })
   })
 
   // Invalidate in-flight artifact-open requests when the session or workspace
@@ -615,10 +615,12 @@ function AgentRightPaneActionsProvider({
       artifactOpenRequestRef.current += 1
     }
   }, [artifactOpenRequestRef, sessionId, workspacePath])
-  const canOpenAgentToolFlow = conversationState === 'ready' && Boolean(sessionId)
-  const canOpenArtifactFile = workspaceCurrent && Boolean(workspacePath) && conversationState === 'ready'
-  const canOpenDiffReview = conversationState === 'ready' && Boolean(sessionId)
-  const canPreviewInputFileInRightPane = conversationState === 'ready'
+  // Right-pane targets require a presented viewport so embedded views fall back to openPath / previewFile.
+  const canOpenAgentToolFlow = presentationEnabled && conversationState === 'ready' && Boolean(sessionId)
+  const canOpenArtifactFile =
+    presentationEnabled && workspaceCurrent && Boolean(workspacePath) && conversationState === 'ready'
+  const canOpenDiffReview = presentationEnabled && conversationState === 'ready' && Boolean(sessionId)
+  const canPreviewInputFileInRightPane = presentationEnabled && conversationState === 'ready'
   const {
     clearReturnTarget,
     closeFilePreview,

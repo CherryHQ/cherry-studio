@@ -2178,10 +2178,12 @@ export function GitHubPrInboxPage() {
                       className="flex min-h-0 min-w-0 flex-col border-l border-border-subtle">
                       <div className="flex min-h-0 flex-1 flex-col motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-4 motion-safe:duration-200 motion-safe:ease-out">
                         <GitHubPrAgentDrawer
+                          key={activeTab.key}
                           prKey={activeTab.key}
                           owner={activeTab.owner}
                           repo={activeTab.repo}
                           detail={activeDetail}
+                          onRefreshDetail={() => loadDetail(activeTab, true)}
                           onClose={() => setAgentDrawerOpen(false)}
                         />
                       </div>
