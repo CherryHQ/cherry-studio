@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "删除全部会话",
   "agent.session.agent.delete.trigger": "删除全部会话",
   "agent.session.agent_switch_disabled_busy": "请先完成或停止当前操作后再切换智能体",
-  "agent.session.agent_switch_locked": "回复生成期间无法切换智能体",
   "agent.session.api_retry.reason": "请求失败（{{error}}，HTTP {{status}}），正在重试",
   "agent.session.api_retry.retrying": "正在重试 {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "{{seconds}} 秒后重试 {{attempt}}/{{max}}",

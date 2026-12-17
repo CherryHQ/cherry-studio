@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "Șterge toate sesiunile",
   "agent.session.agent.delete.trigger": "Șterge toate sesiunile",
   "agent.session.agent_switch_disabled_busy": "Finalizați sau opriți operațiunea curentă înainte de a schimba agentul",
-  "agent.session.agent_switch_locked": "Nu se poate schimba agentul în timp ce un răspuns este în curs",
   "agent.session.api_retry.reason": "Cerere eșuată ({{error}}, HTTP {{status}}) — se reîncearcă",
   "agent.session.api_retry.retrying": "Se reîncearcă {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "Reîncercare {{attempt}}/{{max}} în {{seconds}}s",

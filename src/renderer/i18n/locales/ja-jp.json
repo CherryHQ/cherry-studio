@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "すべてのセッションを削除",
   "agent.session.agent.delete.trigger": "すべてのセッションを削除",
   "agent.session.agent_switch_disabled_busy": "現在の操作を完了または停止してからエージェントを切り替えてください",
-  "agent.session.agent_switch_locked": "返信の生成中はエージェントを切り替えられません",
   "agent.session.api_retry.reason": "リクエスト失敗（{{error}}、HTTP {{status}}）— 再試行中",
   "agent.session.api_retry.retrying": "{{attempt}}/{{max}}を再試行中…",
   "agent.session.api_retry.retrying_in": "{{attempt}}/{{max}}回目の再試行まであと{{seconds}}秒",

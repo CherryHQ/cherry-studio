@@ -224,6 +224,46 @@ describe('native association transactions', () => {
     })
     expect(contexts.activateContext(dur3.id, 'dur-thread-3').superseded).toEqual([])
     expect(contexts.context(dur2.id).status).toBe('active')
+
+    // Peer roots sharing the same durable store (e.g. edit/secondary roots) stay intact until referenced or closed.
+    const sharedPeer = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store3.id
+    })
+    const siblingOnSameStore = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store3.id
+    })
+    expect(contexts.activateContext(siblingOnSameStore.id, 'dur-thread-3-sibling').superseded).toEqual([])
+    expect(contexts.context(sharedPeer.id).status).toBe('pending')
+
+    // Peer roots anchored to a distinct sibling branch cutoff also stay intact across independent store activation.
+    const siblingMsg = messages.saveMessage({
+      sessionId: 'session',
+      parentId: rootId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'sibling branch anchor' }] } }
+    })
+    const branchStore = contexts.createDurableStoreTx(dbh.db, 'dur-branch-anchored.sqlite', 'bound')
+    const branchAnchored = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: branchStore.id,
+      handoffCutoffMessageId: siblingMsg.id
+    })
+    const otherBranchStore = contexts.createDurableStoreTx(dbh.db, 'dur-other-branch.sqlite', 'bound')
+    const otherBranchRoot = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: otherBranchStore.id,
+      handoffCutoffMessageId: null
+    })
+    const otherSuperseded = contexts
+      .activateContext(otherBranchRoot.id, 'dur-thread-other-branch')
+      .superseded.map((c) => c.id)
+    expect(otherSuperseded).not.toContain(branchAnchored.id)
+    expect(contexts.context(branchAnchored.id).status).toBe('pending')
   })
 
   it('resolves delta counts, branch divergence, lastCommittedAgent, and /clear isolation via resolveBranchContextsTx', () => {

@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "Tüm oturumları sil",
   "agent.session.agent.delete.trigger": "Tüm oturumları sil",
   "agent.session.agent_switch_disabled_busy": "Ajanı değiştirmeden önce mevcut işlemi tamamlayın veya durdurun",
-  "agent.session.agent_switch_locked": "Yanıt devam ederken ajan değiştirilemez",
   "agent.session.api_retry.reason": "İstek başarısız oldu ({{error}}, HTTP {{status}}) — yeniden deneniyor",
   "agent.session.api_retry.retrying": "Yeniden deneniyor {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "{{seconds}}s sonra yeniden deneniyor {{attempt}}/{{max}}",

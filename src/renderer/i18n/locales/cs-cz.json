@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "Smazat všechny relace",
   "agent.session.agent.delete.trigger": "Smazat všechny relace",
   "agent.session.agent_switch_disabled_busy": "Před přepnutím agenta dokončete nebo zastavte aktuální operaci",
-  "agent.session.agent_switch_locked": "Během probíhající odpovědi nelze přepnout agenta",
   "agent.session.api_retry.reason": "Požadavek selhal ({{error}}, HTTP {{status}}) — opakování",
   "agent.session.api_retry.retrying": "Opakování {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "Opakování {{attempt}}/{{max}} za {{seconds}} s",

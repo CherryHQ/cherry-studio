@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "모든 세션 삭제",
   "agent.session.agent.delete.trigger": "모든 세션 삭제",
   "agent.session.agent_switch_disabled_busy": "에이전트를 전환하기 전에 현재 작업을 완료하거나 중지하세요",
-  "agent.session.agent_switch_locked": "응답이 진행 중일 때는 에이전트를 전환할 수 없습니다",
   "agent.session.api_retry.reason": "요청 실패({{error}}, HTTP {{status}}) — 재시도 중",
   "agent.session.api_retry.retrying": "재시도 중 {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "{{seconds}}초 후 재시도 {{attempt}}/{{max}}",

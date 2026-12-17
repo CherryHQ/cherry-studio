@@ -399,7 +399,6 @@
   "agent.session.agent.delete.title": "Supprimer toutes les sessions",
   "agent.session.agent.delete.trigger": "Supprimer toutes les sessions",
   "agent.session.agent_switch_disabled_busy": "Terminez ou arrêtez l’opération en cours avant de changer d’agent",
-  "agent.session.agent_switch_locked": "Impossible de changer d’agent pendant qu’une réponse est en cours",
   "agent.session.api_retry.reason": "La requête a échoué ({{error}}, HTTP {{status}}) — nouvelle tentative",
   "agent.session.api_retry.retrying": "Nouvelle tentative {{attempt}}/{{max}}…",
   "agent.session.api_retry.retrying_in": "Réessai {{attempt}}/{{max}} dans {{seconds}}s",

@@ -584,6 +584,10 @@ class AgentSessionContextService {
       .filter(
         (candidate) =>
           this.matchesBackendTuple(candidate, target) &&
+          !(row.durableStoreId && candidate.durableStoreId === row.durableStoreId) &&
+          !(
+            candidate.handoffCutoffMessageId !== null && candidate.handoffCutoffMessageId !== row.handoffCutoffMessageId
+          ) &&
           !this.isRootContextReferencedTx(tx, row.sessionId, candidate.id)
       )
       .map((candidate) => candidate.id)
