@@ -72,8 +72,11 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function externalServer(html: string) {
-  server = createServer((_req, res) => res.end(html))
+async function externalServer(html: string | Buffer, headers?: Record<string, string>) {
+  server = createServer((_req, res) => {
+    if (headers) res.writeHead(200, headers)
+    res.end(html)
+  })
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('No listening port')
@@ -106,12 +109,46 @@ it.each([
   '\nWorkBuddy Code Remote Control\t '
 ])('reuses a recorded %s Web UI without stopping the external service', async (title) => {
   const url = await externalServer(`<title>${title}</title>`)
+  await expectExternalService(url)
+})
+
+const workBuddyTitle = '<title>WorkBuddy\u00a0Code Remote Control</title>'
+const windows1252 = 'text/html; charset=windows-1252'
+const metaCharset = '<meta charset="windows-1252">'
+const metaHttpEquiv = '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">'
+
+it.each<[string, BufferEncoding, string, string?]>([
+  ['HTTP charset', 'latin1', workBuddyTitle, windows1252],
+  ['quoted charset', 'latin1', workBuddyTitle, 'text/html; Charset="windows-1252"'],
+  ['meta charset', 'latin1', metaCharset + workBuddyTitle, 'text/html'],
+  ['meta without Content-Type', 'latin1', metaCharset + workBuddyTitle],
+  ['meta http-equiv', 'latin1', metaHttpEquiv + workBuddyTitle, 'text/html'],
+  ['CodeBuddy', 'latin1', '<title>CodeBuddy\u00a0Code Remote Control</title>', windows1252],
+  ['undeclared UTF-8', 'utf8', workBuddyTitle],
+  ['HTTP over meta', 'utf8', metaCharset + workBuddyTitle, 'text/html; charset=utf-8'],
+  ['BOM over HTTP', 'utf8', '\ufeff' + workBuddyTitle, windows1252]
+])('reuses a Web UI with a literal NBSP (%s)', async (_, encoding, html, contentType) => {
+  const headers = contentType ? { 'Content-Type': contentType } : undefined
+  await expectExternalService(await externalServer(Buffer.from(html, encoding), headers))
+})
+
+it.each([
+  '<template>' + workBuddyTitle + '</template><title>WorkBuddy Calendar Dashboard</title>',
+  '<svg>' + workBuddyTitle + '</svg>',
+  '<script>const oldTitle = "' + workBuddyTitle + '"</script>',
+  '<body>WorkBuddy\u00a0Code Remote Control</body>'
+])('rejects a windows-1252 page without a matching document title: %s', async (html) => {
+  await externalServer(Buffer.from(html, 'latin1'), { 'Content-Type': windows1252 })
+  expect(await service.getStatus()).toEqual({ status: 'stopped', owned: false, url: undefined })
+})
+
+async function expectExternalService(url: string) {
   expect(await service.getStatus()).toEqual({ status: 'running', owned: false, url })
   expect(await service.start(config)).toEqual({ status: 'running', owned: false, url })
   await service.stop()
   await manager._doStop()
   expect((await fetch(url)).ok).toBe(true)
-})
+}
 
 it('starts an authenticated owned process when a recorded port belongs to another app, then releases it', async () => {
   const externalUrl = await externalServer('<title>Unrelated app</title>')

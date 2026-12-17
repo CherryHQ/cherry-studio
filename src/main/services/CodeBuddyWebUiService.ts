@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
+import { MIMEType } from 'node:util'
 
 import { Mutex } from 'async-mutex'
 
@@ -146,9 +147,14 @@ async function isCodeBuddyWebUi(url: string): Promise<boolean> {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(1000), redirect: 'error' })
     if (!response.ok) return false
-    const html = await response.text()
-    const { load } = await import('cheerio')
-    const $ = load(html)
+    const body = Buffer.from(await response.arrayBuffer())
+    const { loadBuffer } = await import('cheerio')
+    const $ = loadBuffer(body, {
+      encoding: {
+        transportLayerEncodingLabel: responseCharset(response.headers.get('content-type')),
+        defaultEncoding: 'UTF-8'
+      }
+    })
     // Template contents and SVG titles do not set document.title.
     const title = $('html title')
       .filter((_, element) => element.namespace === 'http://www.w3.org/1999/xhtml')
@@ -156,6 +162,15 @@ async function isCodeBuddyWebUi(url: string): Promise<boolean> {
     return codeBuddyWebUi.matchesTitle(title.text())
   } catch {
     return false
+  }
+}
+
+function responseCharset(contentType: string | null): string | undefined {
+  if (!contentType) return undefined
+  try {
+    return new MIMEType(contentType).params.get('charset') ?? undefined
+  } catch {
+    return undefined
   }
 }
 
