@@ -57,8 +57,13 @@ import { usePluginCatalogCacheActions } from './usePluginCatalog'
 const INITIAL_VISIBLE_SKILLS = 6
 const SUBTITLE_OVERFLOW_TOLERANCE_PX = 1
 
-function isSubtitleTruncated(element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): boolean {
-  return element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX
+function isSubtitleTruncated(
+  element: Pick<HTMLElement, 'scrollHeight' | 'clientHeight' | 'scrollWidth' | 'clientWidth'>
+): boolean {
+  return (
+    element.scrollHeight - element.clientHeight > SUBTITLE_OVERFLOW_TOLERANCE_PX ||
+    element.scrollWidth - element.clientWidth > SUBTITLE_OVERFLOW_TOLERANCE_PX
+  )
 }
 
 interface PluginSchemaFieldRowProps {
@@ -507,7 +512,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
       setSubtitleOverflowing(false)
       return
     }
-    // Only the clamped paragraph exposes the difference between visible and full height.
+    // Measure the collapsed preview because it can clip text vertically or horizontally.
     if (subtitleExpanded) return
 
     let cancelled = false
@@ -616,7 +621,10 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 <div className="mt-1">
                   <p
                     ref={subtitleRef}
-                    className={cn('text-[13px] leading-5 text-muted-foreground', !subtitleExpanded && 'line-clamp-3')}>
+                    className={cn(
+                      'text-[13px] leading-5 wrap-anywhere text-muted-foreground select-text',
+                      !subtitleExpanded && 'line-clamp-3'
+                    )}>
                     {subtitleText}
                   </p>
                   {(subtitleExpanded || subtitleOverflowing) && (
