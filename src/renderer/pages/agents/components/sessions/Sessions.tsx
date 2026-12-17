@@ -3,9 +3,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
-import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
   deleteConversationOwnerPopup,
@@ -39,11 +37,14 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
+import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
+import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
+import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
@@ -55,8 +56,10 @@ import { useOptimisticResourceName } from '@renderer/hooks/useOptimisticResource
 import { usePins } from '@renderer/hooks/usePins'
 import { useSidebarShortcuts } from '@renderer/hooks/useSidebarShortcuts'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
+import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
+import { isAgentSessionBusy } from '@renderer/services/agentTurns'
 import {
   restoreRecycleBinItem,
   restoreRecycleBinItems,
@@ -108,11 +111,9 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
-import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { classifyTurn } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
+import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
@@ -126,7 +127,7 @@ import {
 import { rejectPendingAgentSessionImageActions } from '../../messages/agentSessionImageActionBus'
 import type { CreateAgentSessionDefaults } from '../../types'
 import { useOptionalAgentFileNavigation } from '../AgentRightPane'
-import { type AgentGroupActionContext, executeAgentGroupAction, resolveAgentGroupActions } from './agentGroupActions'
+import { type AgentGroupActionContext, agentGroupMenu } from './agentGroupActions'
 import { buildCreateSessionSeedIndex } from './createSessionSeed'
 import { AgentGroupMoreMenu, WorkdirGroupMoreMenu } from './groupMoreMenus'
 import { SessionListBody } from './SessionListBody'
@@ -137,11 +138,7 @@ import { useSessionGroupStructure } from './useSessionGroupStructure'
 import { useSessionItemMenuActions } from './useSessionItemMenuActions'
 import { useSessionRename } from './useSessionRename'
 import { useWorkdirGroupHandlers } from './useWorkdirGroupHandlers'
-import {
-  executeWorkdirGroupAction,
-  resolveWorkdirGroupActions,
-  type WorkdirGroupActionContext
-} from './workdirGroupActions'
+import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
 const AgentSessionImageCaptureHost = lazy(() => import('../../messages/AgentSessionImageCaptureHost'))
 
@@ -177,14 +174,6 @@ type SessionsProps = ControlledSessionsProps
 const EMPTY_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
 
 const logger = loggerService.withContext('AgentSessions')
-
-function isAgentSessionBusy(sessionId: string): boolean {
-  const topicId =
-    cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
-  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
-  const flags = classifyTurn(entry?.status)
-  return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0
-}
 
 function permanentAgentDeleteError(err: unknown, message: (key: string) => string): Error {
   if (isAgentNotFoundError(err)) return new Error(message('recycle_bin.delete.stale'))
@@ -256,6 +245,8 @@ const Sessions = ({
     togglePin
   } = agentSessionsSource
   const { agents, error: agentsError, isLoading: isAgentsLoading, refetch: refetchAgents } = useAgents()
+  const { deleteTask } = useDeleteTask()
+  const boundTasks = useBoundTasks()
   const {
     groups: sessionGroups,
     isLoading: isSessionGroupsLoading,
@@ -328,8 +319,9 @@ const Sessions = ({
     [orderedSessionGroups]
   )
 
-  const defaultGroupVisibleCount =
-    !isRightPanel && displayMode === 'time'
+  const defaultGroupVisibleCount = isRightPanel
+    ? Number.POSITIVE_INFINITY
+    : displayMode === 'time'
       ? LEFT_PANEL_TIME_SESSION_GROUP_VISIBLE_COUNT
       : DEFAULT_SESSION_GROUP_VISIBLE_COUNT
   const baseDragReady = isFullyLoaded && !isLoadingAll && !isLoadingMore && !isValidating && !isLoading
@@ -677,6 +669,16 @@ const Sessions = ({
 
   const handleDeleteSession = useCallback(
     async (id: string) => {
+      const tasks = boundTasks.get(id) ?? []
+      let tasksToDelete: readonly ScheduledTaskEntity[] = []
+      if (tasks.length > 0) {
+        const choice = await boundConversationArchivePopup.show({
+          conversationName: sessionItemsRef.current.find((session) => session.id === id)?.name || t('common.unnamed'),
+          taskNames: tasks.map((task) => task.name)
+        })
+        if (!choice) return
+        if (choice.deleteTask) tasksToDelete = tasks
+      }
       const { deletedSession, replacement, wasActive, preservesFileWorkspace } = planSessionRemoval(id)
 
       const performDelete = async () => {
@@ -700,6 +702,7 @@ const Sessions = ({
               refresh: reload
             })
         })
+        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
       }
 
       // Switch away from the URL-bound session before deletion so its invalidation cannot trigger
@@ -720,7 +723,9 @@ const Sessions = ({
       await performDelete()
     },
     [
+      boundTasks,
       deleteSession,
+      deleteTask,
       planSessionRemoval,
       reload,
       requestFileNavigation,
@@ -732,7 +737,7 @@ const Sessions = ({
   )
 
   const runPermanentDelete = useCallback(
-    async (id: string) => {
+    async (id: string, tasksToDelete: readonly ScheduledTaskEntity[] = []) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
       if (!latest) {
         await reload().catch(() => undefined)
@@ -755,6 +760,7 @@ const Sessions = ({
           await reload().catch(() => undefined)
           throw new Error(t('recycle_bin.delete.stale'))
         }
+        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
         // Tabs close inside deleteSessionWithOutcome only when this id was actually deleted.
         // Invalidation can clear the current id while the user is still on the deleted session.
         const current = activeSessionIdRef.current
@@ -770,6 +776,7 @@ const Sessions = ({
     },
     [
       deleteSessionWithOutcome,
+      deleteTask,
       onLocalPermanentDeletePendingChange,
       planSessionRemoval,
       reload,
@@ -785,23 +792,27 @@ const Sessions = ({
       setDeletingSessionId(id)
       const current = sessionItemsRef.current.find((session) => session.id === id)
       try {
+        const tasks = boundTasks.get(id) ?? []
         await permanentDeletePopup.show({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
+          environment: current?.environment,
+          sessionId: id,
+          boundTaskNames: tasks.map((task) => task.name),
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')
               : current.name
             : t('common.unnamed'),
-          action: () => runPermanentDelete(id)
+          action: (deleteBoundTask) => runPermanentDelete(id, deleteBoundTask ? tasks : [])
         })
       } finally {
         permanentDeleteLockRef.current = false
         setDeletingSessionId((currentId) => (currentId === id ? null : currentId))
       }
     },
-    [runPermanentDelete, t]
+    [boundTasks, runPermanentDelete, t]
   )
 
   const {
@@ -1922,11 +1933,7 @@ const Sessions = ({
           sidebarPinned: sidebarAgentFavoriteIdSet.has(agentId),
           t
         }
-        const actions = resolveAgentGroupActions(actionContext)
-
-        return actionsToCommandMenuExtraItems(actions, (action) => {
-          void executeAgentGroupAction(action, actionContext)
-        })
+        return agentGroupMenu(actionContext)
       }
 
       if (displayMode !== 'workdir') return null
@@ -1950,11 +1957,7 @@ const Sessions = ({
         t,
         workdirPath
       }
-      const actions = resolveWorkdirGroupActions(actionContext)
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        void executeWorkdirGroupAction(action, actionContext)
-      })
+      return workdirGroupMenu(actionContext)
     },
     [
       agentById,
@@ -2002,6 +2005,16 @@ const Sessions = ({
     () => (metadataLoading ? [] : filteredGroupedSessions),
     [filteredGroupedSessions, metadataLoading]
   )
+  const workspaceIds = useMemo(
+    () =>
+      new Set(
+        visibleGroupedSessions
+          .filter((session) => session.workspace?.type === 'user')
+          .map((session) => session.workspaceId)
+      ),
+    [visibleGroupedSessions]
+  )
+  useRetainWorkspaceEnvironmentCatalogs(workspaceIds)
   const listStatus = listError
     ? 'error'
     : listLoading && visibleGroupedSessions.length === 0
@@ -2034,7 +2047,7 @@ const Sessions = ({
       getSectionHeaderAction={getSectionHeaderAction}
       getGroupHeaderAction={getGroupHeaderAction}
       hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
-      getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+      getGroupHeaderMenu={getGroupHeaderContextMenu}
       getGroupHeaderLabelSuffix={getGroupHeaderLabelSuffix}
       getGroupHeaderIcon={getGroupHeaderIcon}
       isGroupHeaderIconVisible={isGroupHeaderIconVisible}
@@ -2053,8 +2066,8 @@ const Sessions = ({
       canDragItem={canDragSessionItem}
       canDropItem={canDropSessionItem}
       groupEmptyLabel={t('agent.session.empty.title')}
-      groupShowMoreLabel={t('agent.session.group.show_more')}
-      groupCollapseLabel={t('agent.session.group.collapse')}
+      groupShowMoreLabel={isRightPanel ? undefined : t('agent.session.group.show_more')}
+      groupCollapseLabel={isRightPanel ? undefined : t('agent.session.group.collapse')}
       onRenameItem={handleRenameSession}
       onGroupHeaderSelectItem={handleSelectSession}
       onReorder={handleSessionReorder}

@@ -37,6 +37,8 @@ vi.mock('electron', () => ({ session: { fromPartition }, webContents: { fromId: 
 const { runtimeStub } = vi.hoisted(() => ({
   runtimeStub: {
     isPartitionReady: vi.fn(() => false),
+    resolveAppIdBySender: vi.fn(),
+    beginCapabilityCall: vi.fn(),
     withAppQuiesced: vi.fn(async (_id: string, mutate: () => Promise<unknown>) => mutate())
   }
 }))
@@ -75,6 +77,9 @@ beforeEach(() => {
   )
   runtimeStub.isPartitionReady.mockClear().mockReturnValue(false)
   runtimeStub.withAppQuiesced.mockClear()
+  runtimeStub.resolveAppIdBySender.mockReset()
+  runtimeStub.beginCapabilityCall.mockClear()
+  vi.mocked(application.getExisting).mockReset()
 })
 
 afterEach(() => fs.rmSync(work, { recursive: true, force: true }))
@@ -269,7 +274,7 @@ describe('MiniAppPreviewService', () => {
     expect(svc.listSessionPreviews('session-race')).toEqual([])
   })
 
-  it('pins grants and network hosts from the validated manifest while the preview lives', async () => {
+  it('pins allowed grants from the validated manifest while the preview lives', async () => {
     const svc = new MiniAppPreviewService()
     const declared = {
       ...MANIFEST,
@@ -287,7 +292,6 @@ describe('MiniAppPreviewService', () => {
     // Only the preview's own directory survives the open — the staging snapshot is gone.
     expect(fs.readdirSync(previewsRoot)).toEqual([summary.previewId])
     const record = svc.getPreviewByRuntimeId(summary.runtimeId)
-    expect(record?.networkHosts).toEqual(['api.example.com'])
     expect(record?.grants).toContain('ai.chat')
     expect(record?.grants).toContain('storage.set')
     // Declared or not, the clipboard's read primitive never reaches a
@@ -307,11 +311,7 @@ describe('MiniAppPreviewService', () => {
     expect(svc.getPreviewByRuntimeId(summary.runtimeId)).toBeUndefined()
   })
 
-  it('withholds the clipboard read primitive and the bridge gate refuses it', async () => {
-    // A model-authored package declaring optional clipboard.read + network.fetch
-    // must not be able to read the user's clipboard in preview: the grant set
-    // drops the read primitive, so the bridge's grant gate denies the call even
-    // for a visible, focused guest.
+  it('reports denied preview capabilities and refuses them before dispatching their handlers', async () => {
     const svc = new MiniAppPreviewService()
     const declared = {
       ...MANIFEST,
@@ -322,21 +322,44 @@ describe('MiniAppPreviewService', () => {
     const pkg = await writePackage((zip) => {
       zip.file('manifest.json', JSON.stringify(declared))
     })
-    const token = await validatePackage(pkg, 'session-clip')
-
-    const summary = await svc.openPreview({ sessionId: 'session-clip', artifactToken: token.token })
+    const token = await validatePackage(pkg, 'session-capabilities')
+    const summary = await svc.openPreview({ sessionId: 'session-capabilities', artifactToken: token.token })
     const record = svc.getPreviewByRuntimeId(summary.runtimeId)
+    expect(record?.declaredGrants).toEqual(expect.arrayContaining(['clipboard.read', 'network.fetch']))
     expect(record?.grants).not.toContain('clipboard.read')
-    expect(record?.grants).toContain('network.fetch')
+    expect(record?.grants).not.toContain('network.fetch')
 
     vi.mocked(application.getExisting).mockImplementation((name: string) =>
       name === 'MiniAppPreviewService' ? svc : undefined
     )
-    const { assertMethodAllowed } = await import('../../grants')
-    expect(() => assertMethodAllowed(summary.runtimeId, 'clipboard.read')).toThrowError(/clipboard\.read/)
-    expect(() => assertMethodAllowed(summary.runtimeId, 'network.fetch')).not.toThrow()
+    runtimeStub.resolveAppIdBySender.mockReturnValue(summary.runtimeId)
+    const { clipboardCapability } = await import('../../capabilities/clipboard')
+    const { networkCapability } = await import('../../capabilities/network')
+    const { handleBridgeRequest } = await import('../../runtime/bridge')
+    await expect(networkCapability.fetch(summary.runtimeId, undefined, 42)).rejects.toMatchObject({
+      name: 'PermissionDeniedError'
+    })
+    const clipboardRead = vi.spyOn(clipboardCapability, 'read').mockResolvedValue({ text: '' })
+    const networkFetch = vi.spyOn(networkCapability, 'fetch')
+    const call = (method: string, params?: unknown) => handleBridgeRequest(42, { method, params }, () => {})
+    try {
+      await expect(call('app.getPermissions')).resolves.toMatchObject({
+        ok: true,
+        value: { 'clipboard.read': false, 'network.fetch': false, 'storage.set': true }
+      })
+      await expect(call('clipboard.read')).resolves.toMatchObject({ ok: false, error: { name: 'PermissionDenied' } })
+      await expect(call('network.fetch')).resolves.toMatchObject({ ok: false, error: { name: 'PermissionDenied' } })
+      expect(clipboardRead).not.toHaveBeenCalled()
+      expect(networkFetch).not.toHaveBeenCalled()
 
-    await svc.closePreview(summary.previewId)
+      await expect(call('storage.set', { key: 'example', value: 'preview' })).resolves.toMatchObject({ ok: true })
+      await expect(call('storage.get', { key: 'example' })).resolves.toEqual({ ok: true, value: { value: 'preview' } })
+      await expect(call('storage.usage')).resolves.toMatchObject({ ok: true, value: { count: 1 } })
+    } finally {
+      clipboardRead.mockRestore()
+      networkFetch.mockRestore()
+      await svc.closePreview(summary.previewId)
+    }
   })
 
   it('drops the preview-owned storage and file state on close', async () => {

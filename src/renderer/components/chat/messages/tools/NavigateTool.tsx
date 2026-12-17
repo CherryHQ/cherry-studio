@@ -1,5 +1,8 @@
 import { Compass } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+
+import { getNodeText } from '@renderer/utils/reactNodeText'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
 export { isKnownNavigationPath } from '@shared/utils/navigationPath'
@@ -11,6 +14,11 @@ interface NavigateToolInput {
 
 const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
   // Top-level pages
+  '/app': { icon: '🏠', labelKey: 'title.home' },
+  '/app/browser': { icon: '🌐', labelKey: 'settings.browser.title' },
+  '/app/file-preview': { icon: '📄', labelKey: 'common.preview' },
+  '/app/plugins': { icon: '🧩', labelKey: 'settings.plugins.title' },
+  '/app/release-notes': { icon: '✨', labelKey: 'settings.about.releases.title' },
   '/app/chat': { icon: '💬', labelKey: 'agent.session.group.conversation' },
   '/app/scheduled-tasks': { icon: '⏰', labelKey: 'settings.scheduledTasks.title' },
   '/app/paintings': { icon: '🎨', labelKey: 'title.paintings' },
@@ -19,13 +27,33 @@ const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
   '/app/notes': { icon: '📝', labelKey: 'title.notes' },
   '/app/knowledge': { icon: '📚', labelKey: 'title.knowledge' },
   '/app/mini-app': { icon: '📦', labelKey: 'title.apps' },
+  '/app/local-agents': { icon: '💻', labelKey: 'local_agents.title' },
   '/app/code': { icon: '💻', labelKey: 'title.code' },
   '/app/api-gateway': { icon: '🌐', labelKey: 'apiGateway.title' },
   '/app/usage': { icon: '📊', labelKey: 'settings.usage.title' },
   '/app/launchpad': { icon: '🚀', labelKey: 'title.launchpad' },
   '/app/agents': { icon: '🤖', labelKey: 'agent.sidebar_title' },
+  '/app/marketplace': { icon: '🧩', labelKey: 'extensions.title' },
+  '/app/marketplace/plugins': { icon: '🧩', labelKey: 'settings.plugins.title' },
+  '/app/marketplace/skills': { icon: '🧰', labelKey: 'settings.skills.title' },
+  '/app/marketplace/mcp': { icon: '🔌', labelKey: 'settings.mcp.title' },
+  '/app/marketplace/sources': { icon: '🌐', labelKey: 'extensions.nav.sources' },
 
   // Settings pages
+  '/settings': { icon: '⚙️', labelKey: 'title.settings' },
+  '/settings/archive': { icon: '🗄️', labelKey: 'settings.data.trash.title' },
+  '/settings/browser': { icon: '🌐', labelKey: 'settings.browser.title' },
+  '/settings/computer-use': { icon: '🖱️', labelKey: 'settings.computerUse.title' },
+  '/settings/gen-ui': { icon: '🧩', labelKey: 'settings.genUi.title' },
+  '/settings/local-agents': { icon: '💻', labelKey: 'local_agents.title' },
+  '/settings/plugins': { icon: '🧩', labelKey: 'settings.plugins.title' },
+  '/settings/prompts': { icon: '⚡', labelKey: 'settings.prompts.title' },
+  '/settings/scheduled-tasks': { icon: '⏰', labelKey: 'settings.scheduledTasks.title' },
+  '/settings/screenshot': { icon: '📸', labelKey: 'settings.screenshot.title' },
+  '/settings/search': { icon: '🔍', labelKey: 'common.search' },
+  '/settings/subscription': { icon: '💳', labelKey: 'settings.subscription.title' },
+  '/settings/system': { icon: '⚙️', labelKey: 'settings.system.title' },
+  '/settings/voice': { icon: '🎙️', labelKey: 'settings.voice.title' },
   '/settings/general': { icon: '⚙️', labelKey: 'settings.general.common.title' },
   '/settings/provider': { icon: '🔑', labelKey: 'settings.provider.title' },
   '/settings/model': { icon: '🤖', labelKey: 'settings.model' },
@@ -45,6 +73,7 @@ const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
   '/settings/shortcut': { icon: '⌨️', labelKey: 'settings.shortcuts.title' },
   '/settings/quick-assistant': { icon: '🪟', labelKey: 'settings.quickAssistant.title' },
   '/settings/selection-assistant': { icon: '✂️', labelKey: 'selection.name' },
+  '/settings/labs': { icon: '🧪', labelKey: 'settings.labs.title' },
   '/settings/about': { icon: 'ℹ️', labelKey: 'settings.about.label' },
   '/settings/channels': { icon: '📡', labelKey: 'settings.channels.title' },
   '/settings/code-execution': { icon: '⚙️', labelKey: 'chat.settings.code_execution.title' },
@@ -65,7 +94,7 @@ const ROUTE_LABELS: Record<string, { icon: string; labelKey: string }> = {
 // Sorted by path length descending for longest prefix match
 const SORTED_ROUTES = Object.entries(ROUTE_LABELS).sort((a, b) => b[0].length - a[0].length)
 
-function getRouteInfo(path: string): { icon: string; labelKey?: string; label?: string } {
+function getRouteInfo(path: string) {
   // Exact match first
   if (ROUTE_LABELS[path]) return ROUTE_LABELS[path]
 
@@ -78,7 +107,7 @@ function getRouteInfo(path: string): { icon: string; labelKey?: string; label?: 
     if (cleanPath.startsWith(route + '/') || cleanPath === route) return info
   }
 
-  return { icon: '📍', label: path }
+  return { icon: '📍', labelKey: 'common.open' }
 }
 
 /**
@@ -87,8 +116,10 @@ function getRouteInfo(path: string): { icon: string; labelKey?: string; label?: 
  */
 export function NavigateToolInline({
   input,
-  output
+  output,
+  children
 }: {
+  children?: ReactNode
   input?: NavigateToolInput | Record<string, unknown>
   output?: unknown
 }) {
@@ -113,6 +144,9 @@ export function NavigateToolInline({
 
   const routeInfo = getRouteInfo(fullPath)
   const { t } = useTranslation()
+
+  const text = getNodeText(children).trim()
+  const label = text && text !== basePath && text !== fullPath ? children : t(routeInfo.labelKey)
 
   const outputText =
     output && typeof output === 'string'
@@ -140,7 +174,7 @@ export function NavigateToolInline({
       type="button">
       <Compass className="h-3.5 w-3.5 opacity-60" />
       <span>
-        {routeInfo.icon} {routeInfo.labelKey ? t(routeInfo.labelKey) : routeInfo.label}
+        {routeInfo.icon} {label}
       </span>
       {isSuccess && <span className="text-success">✓</span>}
     </button>

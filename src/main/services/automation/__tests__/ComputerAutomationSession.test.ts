@@ -8,6 +8,7 @@ import type * as ComputerUseModule from '@cherrystudio/computer-use'
 import { BaseService } from '@main/core/lifecycle'
 import type { UtilityProcessRequestOptions } from '@main/core/utilityProcess/types'
 
+import { windowSDK } from '../../ComputerUseSdk'
 import { ComputerUseService } from '../../ComputerUseService'
 import { AutomationOutput } from '../AutomationOutput'
 import { AutomationReplService } from '../AutomationReplService'
@@ -16,7 +17,9 @@ import type { AutomationKernelContract } from '../contracts'
 import { AutomationKernel } from '../utilityEntries/AutomationKernel'
 
 vi.mock('@cherrystudio/computer-use', async (original) => ({
-  ...(await original<typeof ComputerUseModule>()),
+  ...(process.env.CHERRY_TEST_COMPUTER_SDK
+    ? (await import('node:module')).createRequire(import.meta.url)(process.env.CHERRY_TEST_COMPUTER_SDK)
+    : await original<typeof ComputerUseModule>()),
   ComputerUse: { start: vi.fn() }
 }))
 
@@ -90,6 +93,240 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
+async function startRepl(traceOperation?: (runId: string, attributes: Record<string, string | number>) => void) {
+  const kernel = new AutomationKernel()
+  const get = application.getContainer().get.bind(application.getContainer())
+  vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+    if (name === 'ComputerUseService') return service
+    if (name === 'UtilityProcessManager')
+      return {
+        register: () => {},
+        createInstance: () => ({
+          request: async (
+            _method: string,
+            input: AutomationKernelContract['methods']['execute']['input'],
+            options: UtilityProcessRequestOptions<never>
+          ) =>
+            kernel.execute(input, {
+              signal: options.signal!,
+              callHost: (domain, input) => options.onHostCall!(domain, input, options.signal!),
+              emit: () => {},
+              logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+            }),
+          stop: async () => kernel.dispose(),
+          dispose: async () => kernel.dispose()
+        })
+      }
+    return get(name as Parameters<typeof get>[0])
+  }) as typeof application.get)
+  repl = new AutomationReplService()
+  await repl._doInit()
+  return repl.beginRun({ kind: 'topic', sessionId: 'topic', ownerId: 'assistant', label: 'Test' }, 'run', () => ({
+    browser: false,
+    computer: true,
+    traceOperation
+  }))
+}
+
+it('keeps page warnings and selected fields without echoing silent observations or tracing private values', async () => {
+  const trace = vi.fn()
+  const task = await startRepl(trace)
+  await task.execute("var app=await computer.getApp('Dia')")
+  expect(trace).not.toHaveBeenCalled()
+  MockMainPreferenceServiceUtils.setPreferenceValue('app.developer_mode.enabled', true)
+  const hidden = await task.execute(`
+    var options = {emit: false}
+    var pending = app.getAXState(options)
+    options.emit = true
+    console.log('selected')
+    var page
+    page = await pending
+  `)
+  const text = JSON.stringify(hidden.content)
+  expect(hidden.isError).toBe(false)
+  expect(text).toContain('selected')
+  expect(text).toContain('nextCursor')
+  expect(text).toContain('truncated')
+  expect(text).not.toContain('正文')
+  const fields = await task.execute(
+    'page=await app.getAXState({emit:false,cursor:page.page.nextCursor}); page.tree.elements[0].role'
+  )
+  expect(JSON.stringify(fields.content)).toContain('AXStaticText')
+  expect(JSON.stringify(fields.content)).not.toContain('正文')
+  const failure = await task.execute(
+    "await app.click(page.tree.elements[0].id); await app.typeText('PRIVATE'); await app.click('private-ref')"
+  )
+  expect(failure.isError).toBe(true)
+  expect(failure.structuredContent).toMatchObject({
+    execution: {
+      events: [
+        { operation: 'click', status: 'completed' },
+        { operation: 'typeText', status: 'completed' },
+        { operation: 'click', status: 'failed', error: { code: 'STALE_SNAPSHOT' } }
+      ]
+    }
+  })
+  const cell = z.object({ replContext: z.object({ cell: z.string() }) }).parse(failure.structuredContent)
+    .replContext.cell
+  expect(trace).toHaveBeenCalledWith(
+    'run',
+    expect.objectContaining({ cell, operation: 'typeText', status: 'completed' })
+  )
+  expect(trace).toHaveBeenCalledWith(
+    'run',
+    expect.objectContaining({ cell, operation: 'click', status: 'failed', code: 'STALE_SNAPSHOT' })
+  )
+  expect(JSON.stringify(trace.mock.calls)).not.toMatch(/PRIVATE|private-ref|正文|Dia|Article/)
+})
+
+it('deduplicates overlapping mailbox observations and reports partial coverage until a visible end', async () => {
+  const task = await startRepl()
+  await task.execute("var app=await computer.getApp('Dia')")
+  const rows = (entries: string[]) => {
+    snapshot.tree = {
+      status: 'available',
+      truncated: [],
+      elements: entries.map((value, i) => ({
+        id: String(i),
+        role: 'row',
+        name: 'private',
+        value,
+        actions: [],
+        secondaryActions: []
+      }))
+    }
+  }
+  const collect = `
+    var view = await app.getAXState({emit: false})
+    if (view.window.id !== initialWindow || view.tree.status !== 'available' || view.tree.truncated.length) {
+      complete = false
+    } else {
+      for (const row of view.tree.elements) {
+        if (row.value === 'END') { complete = true; break }
+        const [message, issue] = row.value.split(':')
+        seen.set(message, issue)
+      }
+    }
+    complete ? Array.from(seen.values()).reduce((counts, id) => {
+      counts[id] = (counts[id] || 0) + 1
+      return counts
+    }, {}) : 'partial'`
+  rows(['a:1', 'b:2'])
+  const setup = 'var initialWindow="window", seen=new Map(),complete=false;'
+  const first = await task.execute(setup + collect)
+  expect(JSON.stringify(first.content)).toContain('partial')
+  rows(['b:2', 'c:1', 'END'])
+  const second = await task.execute(collect)
+  expect(second.content).toContainEqual({ type: 'text', text: '{"1":2,"2":1}' })
+  expect(JSON.stringify(second.content)).not.toContain('private')
+  for (const entries of [[], ['b:2', 'c:1']]) {
+    rows(entries)
+    expect((await task.execute(setup + collect)).content).toContainEqual({ type: 'text', text: 'partial' })
+  }
+  rows(['a:1', 'END'])
+  snapshot.window.id = 'other'
+  expect((await task.execute(setup + collect)).content).toContainEqual({ type: 'text', text: 'partial' })
+})
+
+it(
+  windowSDK
+    ? 'uses real SDK windows, locators, deltas and verification and rejects stale targets'
+    : 'hides window methods when the installed SDK lacks the window API',
+  async () => {
+    const native = await vi.mocked(ComputerUse.start).getMockImplementation()!()
+    let ambiguous = false
+    const frame = () => ({
+      ...snapshot,
+      id: String(++captures),
+      tree: { status: 'available', elements: [element], truncated: [] }
+    })
+    const element = { id: 'control', role: 'AXButton', name: 'Check', actions: ['click'], secondaryActions: [] }
+    const act = vi.fn(async () => ({
+      status: 'completed',
+      delivery: 'accessibility',
+      observation: { status: 'available', snapshot: frame() }
+    }))
+    Object.assign(native, {
+      getCapabilities: async () => ({
+        platform: 'darwin',
+        capabilities: ['windowSelection', 'getWindowInventory', 'queryControls'].map((name) => ({
+          name,
+          availability: { status: 'available' }
+        }))
+      }),
+      listAppSessions: async () => [],
+      getWindowInventory: async () => ({
+        appSessionId: snapshot.appSessionId,
+        windows: [snapshot.window],
+        complete: true
+      }),
+      getAppState: async () => frame(),
+      queryControls: async () => ({
+        appSessionId: snapshot.appSessionId,
+        windowId: snapshot.window.id,
+        snapshotId: String(++captures),
+        inspected: 1,
+        matchCount: ambiguous ? 2 : 1,
+        matches: [element],
+        incomplete: []
+      }),
+      act
+    })
+    const task = await startRepl()
+    const opened = await task.execute("var app=await computer.getApp('Dia');typeof app.getWindows")
+    expect(opened.isError).toBe(false)
+    if (process.env.CHERRY_TEST_COMPUTER_SDK) expect(windowSDK).toBeDefined()
+    if (!windowSDK) {
+      expect(JSON.stringify(opened.content)).not.toContain('Window operations')
+      expect((await task.execute('Boolean(app.getWindows)')).content).toContainEqual({ type: 'text', text: 'false' })
+      return
+    }
+    expect(JSON.stringify(opened.content)).toContain('Window operations')
+    const selected = await task.execute(
+      'var windows=await app.getWindows(); var win=await app.getWindow(windows.windows[0].id)'
+    )
+    expect(selected.isError).toBe(false)
+    const page = await task.execute(
+      "var selector={role:'AXButton'}; var matches=await win.query(selector,{emit:false}); matches.matchCount"
+    )
+    expect(page.content).toContainEqual({ type: 'text', text: '1' })
+    expect(JSON.stringify(page.content)).not.toContain('Check')
+    const delta = await task.execute(
+      'var first=await win.getAXState({emit:false});var second=await win.getAXState({since:first.revision,emit:false});second.kind'
+    )
+    expect(delta.content).toContainEqual({ type: 'text', text: 'delta' })
+    const result = await task.execute(
+      'var button=win.locator(selector);await button.click();await button.waitFor({exists:true},{stableSamples:1,timeoutMs:1000})'
+    )
+    expect(result.structuredContent).toMatchObject({
+      execution: {
+        events: [{ operation: 'locatorAct', status: 'completed', receipt: { delivery: 'accessibility' } }]
+      }
+    })
+    expect(JSON.stringify(result.content)).toContain('satisfied')
+    expect(act).toHaveBeenCalledWith(
+      expect.objectContaining({ allowGlobalInput: false, elementId: 'control' }),
+      expect.objectContaining({ includeDelivery: true })
+    )
+    ambiguous = true
+    const rejected = await task.execute('await button.click()')
+    expect(rejected.isError).toBe(true)
+    expect(act).toHaveBeenCalledTimes(1)
+    ambiguous = false
+    const enter = await task.execute("await win.pressKey('Return')")
+    expect(enter.isError).toBe(false)
+    expect(act).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'pressKey', key: 'Return', appSessionId: snapshot.appSessionId }),
+      expect.objectContaining({ includeDelivery: true })
+    )
+    snapshot.window.id = 'different'
+    const stale = await task.execute('await button.click()')
+    expect(stale.isError).toBe(true)
+    expect((await task.execute("await win.pressKey('Return')")).isError).toBe(true)
+    expect(act).toHaveBeenCalledTimes(2)
+  }
+)
+
 describe('computer AX pages', () => {
   it.each<Snapshot['inputChannel']>([
     { kind: 'accessibility' },
@@ -97,38 +334,8 @@ describe('computer AX pages', () => {
     { kind: 'accessibility', reason: { code: 'UNSUPPORTED_CAPABILITY', message: 'Page input unavailable' } }
   ])('delivers input channel %j and structured fields through the real JS kernel', async (inputChannel) => {
     snapshot.inputChannel = inputChannel
-    const kernel = new AutomationKernel()
-    const get = application.getContainer().get.bind(application.getContainer())
-    vi.spyOn(application, 'get').mockImplementation(((name: string) => {
-      if (name === 'ComputerUseService') return service
-      if (name === 'UtilityProcessManager')
-        return {
-          register: () => {},
-          createInstance: () => ({
-            request: async (
-              _method: string,
-              input: AutomationKernelContract['methods']['execute']['input'],
-              options: UtilityProcessRequestOptions<never>
-            ) =>
-              kernel.execute(input, {
-                signal: options.signal!,
-                callHost: (domain, input) => options.onHostCall!(domain, input, options.signal!),
-                emit: () => {},
-                logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
-              }),
-            stop: async () => kernel.dispose(),
-            dispose: async () => kernel.dispose()
-          })
-        }
-      return get(name as Parameters<typeof get>[0])
-    }) as typeof application.get)
-    repl = new AutomationReplService()
-    await repl._doInit()
-    const run = repl.beginRun(
-      { kind: 'topic', sessionId: 'topic', ownerId: 'assistant', label: 'Test' },
-      'run',
-      () => ({ browser: false, computer: true })
-    )
+    const run = await startRepl()
+    if (!repl) throw new Error('Missing REPL')
     for (const code of [
       "var app = await computer.getApp('Dia')",
       'var state = await app.getAXState({ maxTreeNodes: 1200, textLimit: 2000 });',

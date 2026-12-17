@@ -45,19 +45,8 @@ const logger = loggerService.withContext('MiniAppPreviewService')
 
 export const MINI_APP_PREVIEW_RUNTIME_PREFIX = 'preview-'
 
-/**
- * Capabilities a tool-created preview NEVER receives, however the manifest declares
- * them. The exfil pair is `clipboard.read` + `network.fetch`: a visible, focused
- * preview whose package the model authored (and no human reviewed) could read the
- * user's clipboard and post it to a manifest-allowed host, with every host gate
- * passing — the artifact token proves only that the SESSION validated these bytes,
- * not that a person authorized this artifact's privileged access. `clipboard.read`
- * is the half that cannot be scoped by declaration (the network half already is, by
- * `manifest.network`), so it is withheld: the install consent card is where a person
- * authorizes the clipboard for a specific package, and a preview needing clipboard
- * behavior is exercised after install instead.
- */
-export const PREVIEW_WITHHELD_GRANTS: readonly string[] = ['clipboard.read']
+/** A validated preview is not installation consent. Neither capability is available in preview. */
+export const PREVIEW_WITHHELD_GRANTS: readonly string[] = ['clipboard.read', 'network.fetch']
 
 /** The preview's effective grant set: everything declared except the withheld privileged capabilities. */
 export function previewGrantKeys(manifest: MiniAppManifest): string[] {
@@ -97,8 +86,6 @@ export interface MiniAppPreview {
    * set must survive separately from the effective grants.
    */
   readonly declaredGrants: string[]
-  /** The manifest's `network` allowlist — the bridge's host gate has no DB row to read. */
-  readonly networkHosts: string[]
   readonly packageSha256: string
   readonly packagePath: string
   readonly openedAt: number
@@ -252,7 +239,6 @@ export class MiniAppPreviewService extends BaseService {
         entry: manifest.entry,
         grants: previewGrantKeys(manifest),
         declaredGrants: declaredGrantKeys(manifest),
-        networkHosts: [...manifest.network],
         dir,
         packageSha256: record.sha256,
         packagePath: record.packagePath,

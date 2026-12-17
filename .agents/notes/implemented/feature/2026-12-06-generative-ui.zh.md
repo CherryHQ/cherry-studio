@@ -20,12 +20,12 @@ Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，
 
 组件清单由一份 Zod 定义拥有，工具的输入 schema、结构检查和渲染都由它派生。它作为 `@cherrystudio/gen-ui-protocol` 发布，放在 `packages/` 下，发布方式和 `remote-protocol` 一样，因为移动端要渲染同样的存储输入：配对的手机会收到智能体的 `render_ui` 调用。桌面端的主进程和渲染进程引用这个包，移动端从 npm 安装。包里放组件清单、两份 schema、结构检查和下文所说的平台无关逻辑。它只依赖 Zod，不依赖 React 或 json-render。工具说明和提示词文本留在主进程，桌面端渲染放在 `packages/ui`。json-render 的 Spec 只是桌面端渲染内部用的格式，从不存储，也不传输。只有工具叫 `render_ui`；包、目录和文档都用功能名 gen-ui。
 
-第一版清单有 20 个组件：
+清单有 21 个组件：
 
 | 分组 | 组件 |
 |---|---|
 | 布局 | Stack、Grid、Card、Tabs、Tab |
-| 展示 | Text、Icon、Metric、Badge、Progress、Alert、Table、List、Divider、Chart |
+| 展示 | Text、Icon、Image、Metric、Badge、Progress、Alert、Table、List、Divider、Chart |
 | 输入 | Input、Select、RadioGroup、CheckboxGroup、Button |
 
 各组件的 props 如下。加粗的 prop 必填，加粗的 token 取值是默认值。没有加粗取值的 token，不设置时按组件本身的布局或所选 variant 显示。
@@ -39,6 +39,7 @@ Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，
 | Tab | **`label`** | — |
 | Text | **`text`** | `variant`: title · heading · **body** · caption · code; `tone`: **default** · muted · info · success · warning · error; `weight`: regular · medium · semibold · bold; `align`: start · center · end |
 | Icon | **`name`**（59 个图标名） | `size`: sm · **md** · lg; `tone`: **default** · muted · info · success · warning · error |
+| Image | **`src`**, **`alt`** | `aspect`: **auto** · square · landscape; `size`: thumbnail · **full** |
 | Metric | **`label`**, **`value`**, `delta` | `trend`: up · down · flat; `tone`: neutral · success · warning · error |
 | Badge | **`label`** | `tone`: **neutral** · info · success · warning · error |
 | Progress | **`value`** (0–100), `label` | — |
@@ -56,6 +57,8 @@ Cherry Studio 移动端通过远程访问显示智能体会话的工具调用，
 Tabs 里只放 Tab。每个 Tab 自带标签，它的子元素组成面板内容。Chart 根据类别和数据系列画柱状图、折线图和饼图。
 
 图标名描述含义而不是图形，例如 `location`、`success`，取自固定的 59 个名字。协议包把每个名字映射到一个 Lucide 图标，桌面端和移动端都用它绘制；使用其他图标库的读取方自己映射这些名字。图标只作装饰：读取方让读屏软件跳过它，图标要表达的意思由模型用文字写出来。图标和文字并排时，两者放在一个水平 Stack 里；其他组件都没有图标参数。
+
+Image 的 `src` 是 http(s) URL 或图片文件的路径。文件路径用在智能体会话里，由桌面端按工作区解析；助手话题没有可解析的文件，所以在那里工具会返回错误。其他来源在模型写入时和读取方绘制时都会被拒绝：包括其他协议，以及 `\\host\share` 这样的网络路径，因为 Windows 一绘制它，就会把用户的登录凭据发给那台主机。图片被拒绝或加载不了时，读取方在原位显示 `alt` 文字。与桌面端配对的手机拿不到电脑上的文件，所以对这些图片显示 `alt` 文字。`aspect` 把图片裁成同一种形状，让它们在 Grid 里对齐。`thumbnail` 用来在水平 Stack 里和文字并排。
 
 props 只开放设计 token：tone、gap、padding、variant、height 这类枚举，每个值映射到一个预编译的类。没有任何 prop 接受颜色、CSS 或类名。Tailwind v4 在构建时收集类名，模型写出的类名不会生效。随意的样式也会破坏主题一致性。语义色（info、success、warning、error）只出现在承载状态的组件上：Alert、Badge、Text、Icon 和 Metric。结构类组件保持中性。
 
@@ -84,15 +87,17 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - **子代理：** Claude Code 的子代理和 Pi Durable 的子任务都是给父 agent 干活，父 agent 只读它们最后的文字，看不到画出来的界面，所以两者都不能用 `render_ui`。不继承父级上下文的 Pi Durable 子任务只拿到工作区上下文和工作目录，工具里也没有 `render_ui`。Claude Code 的子代理，以及 fork 出来或 Agent 设为继承上下文的 Pi Durable 子任务，保留父级的工具和提示词（包括 Inline UI 段落），对它们在调用时拒绝，并在理由里让模型改用文字回答。Claude Code 靠钩子输入里的 `agent_id` 认出子代理的调用；Pi Durable 靠调用所在线程不是会话的根线程认出子任务的调用。`agent_delegate` 委派出去的会话是人能打开的普通会话，照常提供。
 - **划词动作窗口：** 划词工具栏的动作会打开一个只显示一条回复、不能再发消息的窗口，所以它的请求不提供 `render_ui`。快捷助手和划词智能体窗口可以继续发消息，所以照常提供，Button 也通过它们发出；快捷助手里 Button 发出的消息使用窗口当前设置的模型。
 
-执行时只检查 schema 表达不了的部分：重复的元素 ID 或字段名、缺失的子元素、一个元素被多次列为子元素或嵌套在自己里面、Tabs 里放了 Tab 以外的子元素、Tab 不在 Tabs 里、Button 占位符引用了不存在的字段、字段的默认值不在它的选项里、Chart 的某个 series 没有做到每个类别恰好一个值、饼图有不止一个 series，以及饼图里有负值。存储的输入即使违反这些规则，读取方也只把每个元素渲染一次。失败时工具返回错误，逐条列出问题。成功时模型收到一段简短说明：界面已经显示，不要再复述内容；界面有 Button 时结束本轮。
+执行时只检查 schema 表达不了的部分：重复的元素 ID 或字段名、缺失的子元素、一个元素被多次列为子元素或嵌套在自己里面、Tabs 里放了 Tab 以外的子元素、Tab 不在 Tabs 里、Button 占位符引用了不存在的字段、字段的默认值不在它的选项里、Chart 的某个 series 没有做到每个类别恰好一个值、饼图有不止一个 series、饼图里有负值，以及 Image 的来源没有读取方会加载。存储的输入即使违反这些规则，读取方也只把每个元素渲染一次。失败时工具返回错误，逐条列出问题。成功时模型收到一段简短说明：界面已经显示，不要再复述内容；界面有 Button 时结束本轮。
 
 ### 提示词指引
 
-单靠工具说明，模型很少会主动用这个工具。提供 `render_ui` 时，系统提示词会加一段 Inline UI。它要求模型在回答需要 Markdown 展示不了的内容时主动使用：需要一眼看清的数字，以及由几部分组成的状态总览。Markdown 单独就能展示的表格、列表和文字仍用 Markdown，包括选项之间的比较。套一层 Card 或加一行 Text 也不改变这一点：Table 和 List 只和图表、指标、进度或字段放在一起，组件清单里它们的说明也写明单独的表格或列表属于 Markdown。解释、观点、简短回答和代码仍用文字，界面前后最多加一句话。智能体会话里，提问交给运行时的 AskUserQuestion 工具，不用字段和 Button。助手话题用 Card 里的字段和 Button 收集选择。
+单靠工具说明，模型很少会主动用这个工具。提供 `render_ui` 时，系统提示词会加一段 Inline UI。它要求模型在回答需要 Markdown 展示不了的内容时主动使用：需要一眼看清的数字、由几部分组成的状态总览，以及需要排版的图片，例如各自带图片和详情的几个条目。Markdown 单独就能展示的表格、列表、文字和图片仍用 Markdown，包括不带图片的选项比较。套一层 Card 或加一行 Text 也不改变这一点：Table 和 List 只和图表、指标、进度、图片或字段放在一起，组件清单里它们的说明也写明单独的表格或列表属于 Markdown。解释、观点、简短回答和代码仍用 Markdown，界面前后最多加一句话。智能体会话里，提问交给运行时的 AskUserQuestion 工具，不用字段和 Button。助手话题用 Card 里的字段和 Button 收集选择。
+
+图片单独占一段，因为多数图片不需要排版，用 Markdown 放在正文里就够了。这一段要求模型自己判断配图有没有帮助；对象的样子值得一看时，先找一到三张图再回答。对动物、建筑风格或人物提出的“X 是什么”就算，代码、数学和抽象概念不算。它要求找图最多用三次工具调用，免得为了一张难找的图迟迟不回答，但没有强制限制次数。它写明了带 `https://` 地址的 Markdown 写法；不许用 HTML，因为 HTML 预览会拦截远程图片；还要求模型逐字照抄地址，没有真实地址就不放图。措辞宽松时，DeepSeek V4.1 Flash 即使拿到了真实地址，也会写成占位路径。这一段不受 Inline UI 开关影响，只在模型能查到图片、回复也能显示图片的地方出现：打开了联网搜索的助手话题，以及能调用 `web_search` 或 `web_fetch`、没有关联渠道的智能体会话。渠道能不能显示 Markdown 图片取决于各自的平台，所以关联渠道的会话不加。智能体可以像替换其他提示词区块一样替换这一段。
 
 ### 渲染
 
-消息列表把 `render_ui` 调用显示为回复的一部分，而不是工具卡片。调用流式输出时，渲染端解析不完整的输入，每个元素一解析成功就画出来。第一个元素到达前用占位块撑住空间。不流式输出工具输入的运行时，在调用完成时渲染界面。失败的调用显示为普通工具卡片，列出模型收到的问题。
+消息列表把 `render_ui` 调用显示为回复的一部分，而不是工具卡片。调用流式输出时，渲染端解析不完整的输入，每个元素一解析成功就画出来。第一个元素到达前用占位块撑住空间。输入还在流式输出时，最后写出的元素如果是 Image，就先显示占位块，因为它的地址可能还不完整；前面的图片立即加载。不流式输出工具输入的运行时，在调用完成时渲染界面。失败的调用显示为普通工具卡片，列出模型收到的问题。
 
 平台无关的渲染逻辑也由这个包负责，保证桌面端和移动端表现一致：
 
@@ -101,7 +106,8 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - 界面有表单字段却没有任何 Card 时，外面包一个 Card；
 - 格式化字段值、检查必填项；
 - 决定 Metric 变化值的颜色；
-- 每个图标名用哪个 Lucide 图标绘制。
+- 每个图标名用哪个 Lucide 图标绘制；
+- 区分 Image 的 URL 和文件路径，并拒绝其他来源。
 
 桌面端渲染放在 `packages/ui`，紧挨着它映射到的组件。json-render 把协议元素渲染成 `@cherrystudio/ui` 组件，并跟随当前主题。这个包只有桌面应用在用，移动端有自己的 UI 包，所以它引入 json-render 和协议包不会影响其他使用方。出于同样的原因，基于 ECharts 的 Chart 从应用移进 `packages/ui`，用量统计页改从那里引用。应用里只留下接入对话的部分：解析流式输入、保存草稿、发送消息和消息列表。
 
@@ -127,6 +133,7 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 
 1. [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：当时作为 Spec 的本文、协议包和桌面端渲染：组件清单、严格与宽松两份 schema、结构检查、平台无关逻辑、测试数据和发布配置；`packages/ui` 里的渲染，包括 Chart 的迁移；以及 Storybook 文档。
 2. 接入层：助手话题和智能体会话里的工具、全局开关、Pi Durable 的直接加载规则、渠道开关、提示词段落、渲染和交互。这一层同时更新了 Pi Durable 工具搜索那篇 note。
+3. Image 组件，以及提示词里关于图片的指引。
 
 ## Alternatives considered
 
@@ -134,6 +141,8 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - **OpenUI（Thesys）。** 模型输出的是一门自定义的行式语言，它声称体积约为 JSON 的一半。主流模型专门训练过写 JSON 工具参数。自定义语言只能从提示词现学，而文档没有给出较弱模型或本地模型的数据，Cherry Studio 恰恰要支持这些模型。它是为写在回复正文里设计的，不是工具参数。它内置的界面直接调工具会绕过模型循环和工具审批。最终放弃了对比实验，采用本方案。
 - **把界面放在 Markdown 代码块里，而不是工具调用。** 工具调用带来 schema 校验、模型能在同一轮修正的结构错误、流式参数，以及助手话题和智能体会话共用的同一条路径。
 - **单独一张表格也用 `render_ui` 画。** 用 DeepSeek V4.1 Flash 评测时，41 次调用中有 17 次基本只画了一张表格，产品对比每次都是这样。Cherry Studio 本来就能渲染 Markdown 表格，它更省 token，复制和导出时也是文字。指引只要求 Table 放在更大的界面里时，模型仍会把产品对比装进一个 Card、配一行 Text，所以现在写明了 Table 要和什么放在一起。
+- **图片只交给 Markdown。** Markdown 能显示图片，但没法把几张图和各自的详情排在一起。让 DeepSeek V4.1 Flash 推荐三个庭院时，它在段落之间插入整宽的图片，再把具体信息挪到末尾的表格里。
+- **用生成图片的 ID 作为 Image 来源。** `generate_image` 已经把结果显示在回复里，同一张图会出现两次。以后可以让 `src` 多接受 ID 这一种写法，旧版读取方会显示 `alt` 文字。
 - **开放 HTML、CSS 或类名。** 模型写的类名在构建产物里不存在。任意标记会破坏主题一致性，而且这正是 HTML 预览和 MCP Apps 已经覆盖的场景。
 - **存储 json-render 的 Spec。** json-render 还没到 1.0。移动端不应该依赖桌面端渲染器的格式。
 - **为桌面端渲染单独建一个 private 包，或者在应用里另开一套 Storybook。** `packages/ui` 只有桌面应用在用，渲染可以放在它用到的组件旁边，共用同一套 Storybook。应用层的 Storybook 需要另外配置渲染进程的别名和样式。
@@ -149,8 +158,9 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 ## Consequences
 
 - **永久性。** 每个已发布的组件、prop 和取值都必须在桌面端和移动端一直能渲染，所以第一版清单有意做得很小。Card 的 padding、Text 的 weight 和 tone 仍在观察。以后从工具 schema 里撤掉它们的代价很小，因为读取端会继续接受。
-- **请求体积。** 工具 schema 和说明会让每个提供该工具的请求多出约 13,800 个字符，约 3,300 个 token；提示词段落再多约 820 个字符。开关打开时，助手话题的每次请求都要付出这部分。支持提示词缓存的服务商可以抵消这部分成本，不想付出这部分成本的用户可以关掉开关。
+- **请求体积。** 工具 schema 和说明会让每个提供该工具的请求多出约 14,900 个字符，约 3,600 个 token；Inline UI 段落再多约 1,000 个字符。开关打开时，助手话题的每次请求都要付出这部分。支持提示词缓存的服务商可以抵消这部分成本，不想付出这部分成本的用户可以关掉开关。能联网搜索的请求还会多出图片段落，约 900 个字符，与这个开关无关；模型凭记忆就能回答的问题，也会因为找图多几次工具调用、多等一会儿。
 - **模型差异。** 评测只测了一个模型。较弱的模型可能写出无效结构，或者滥用界面。结构错误会返回给模型，宽松读取让有效部分照常显示。
+- **远程图片。** 绘制 Image 会向地址里的主机发出请求，回复里的 Markdown 图片本来就是这样。那台主机会知道用户的 IP 地址，误导模型的网页也可能把数据藏进地址里。
 - **依赖成熟度。** json-render 0.23 还没到 1.0，版本精确锁定。它的 API 变动只影响 `packages/ui` 里的桌面端渲染，因为存储格式和移动端都不依赖它。
 - **Claude Code 运行时。** 这个运行时正在退役。它通过 SDK 原生的 always-load 支持拿到这个工具，除此之外没有专门为它做的工作。它的系统提示词里有 Claude Code 自己的指令，新建的智能体还有初始设定引导。评测里它画界面的次数比另外两个运行时少，所以 AC5 只记录它的结果，不设门槛。
 - **参数格式错误。** 在智能体会话里，只要工具调用的参数不是合法 JSON，API 网关就会结束这一轮，所有工具都一样（[#25237](https://github.com/CherryHQ/cherry-studio/issues/25237)）。结构检查和同一轮内修正只覆盖能解析的输入。`render_ui` 的输入又长又嵌套，更容易遇到：评测里 Pi Durable 约 6 次调用中有 1 次就是这样失败的。本功能对这种情况不做保证，等网关修复。
@@ -169,3 +179,4 @@ Metric 的箭头和变化值在所有界面语言里都是绿涨红跌。上升�
 - AC10 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：协议测试里，没有 `tone` 的 Metric 上升趋势用 success、下降趋势用 error，计算时不读语言，设置了 `tone` 时以它为准；渲染测试检查最终的 `text-success` 和 `text-error` 类名。
 - AC11 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：`packages/ui` 的测试检查每个组件各有一个 Storybook 页面，控件和默认值与 schema 一致；静态 Storybook 构建在亮色和暗色主题下截图，没有页面错误。
 - AC12 — [#26601](https://github.com/CherryHQ/cherry-studio/pull/26601)：59 个图标名各自画出 `GEN_UI_LUCIDE_ICONS` 映射到的 Lucide 图标，渲染测试检查 Icon 的色调以及读屏软件会跳过它，Storybook 截图展示了各个尺寸。
+- 图片 — 在 Electron 里用 DeepSeek V4.1 Flash、打开联网搜索，问了四个都没提到图片的问题：“想去京都看几个安静的庭院，帮我推荐三个。”“川菜有哪些代表菜？介绍四道。”“水豚是什么？”和“榫卯是什么？”。30 条回复共有 79 张图，78 张能加载。其中 20 条用默认的搜索设置，10 条用应用自己的搜索工具。两条庭院回复画出了 Grid，每张 Card 带一张 Image，其余都用 Markdown。没加载出来的那张，地址是模型自己拼的。有一条回复没有配图；还有一条是空的，因为模型调用了 DeepSeek Flash 不支持的搜索工具，这个问题在加入这一段之前就有。“闭包是什么？”在之前几版措辞下都没有配图。请智能体把工作区里的三版封面摆在一起对比时，它用文件路径通过 Image 画了出来。`gen-ui-protocol` 的 `image.test.ts` 和 `write.test.ts` 覆盖接受哪些来源，`gen-ui-renderer.test.tsx` 和 `MessageGenUi.test.tsx` 覆盖占位块、替代文字和工作区路径，`assembleSystemPrompt.test.ts` 和 `buildAgentPrompt.test.ts` 覆盖图片段落在哪些地方出现。

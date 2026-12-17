@@ -24,6 +24,10 @@ export const SERVER_TOOL_FUNCTION_MIXING_MODEL_IDS: readonly string[] = [
   'gemini-3-6-flash',
   'gemini-3-7-flash',
   'gemini-3-8-flash',
+  'gemini-3-8-flash-lite-tts',
+  'gemini-3-8-flash-tts',
+  'gemini-3-8-live',
+  'gemini-3-8-live-extended',
   'gemini-3-flash',
   'gemini-3-flash-preview',
   'gemini-3-pro-image',
@@ -31,6 +35,7 @@ export const SERVER_TOOL_FUNCTION_MIXING_MODEL_IDS: readonly string[] = [
   'gemini-4-argon',
   'gemini-4-hydrogen',
   'gemini-4-neon',
+  'gemini-4-neon-fast',
   'gemini-flash-latest',
   'gemini-pro-latest'
 ]
@@ -39,7 +44,6 @@ export const SERVER_TOOL_FUNCTION_MIXING_MODEL_IDS: readonly string[] = [
 export const WEB_SEARCH_UNSUPPORTED_EFFORTS: Readonly<Record<string, readonly string[]>> = {
   'gpt-5': ['minimal'],
   'gpt-5-codex': ['minimal'],
-  'gpt-5-image': ['minimal'],
   'gpt-5-image-mini': ['minimal'],
   'gpt-5-mini': ['minimal'],
   'gpt-5-nano': ['minimal'],

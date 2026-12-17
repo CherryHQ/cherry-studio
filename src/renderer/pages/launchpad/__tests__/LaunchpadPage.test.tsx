@@ -1,3 +1,4 @@
+import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
@@ -6,6 +7,11 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
+import type * as UIModule from '@cherrystudio/ui'
+import { WindowFrameContext } from '@renderer/hooks/useWindowFrame'
+import esLocale from '@renderer/i18n/locales/es-es.json'
+import { uiPluginRegistry } from '@renderer/services/plugins/uiPluginRegistry'
 import type { SidebarAppId } from '@renderer/utils/sidebar'
 import {
   createSidebarShortcutId,
@@ -15,8 +21,11 @@ import {
 import type { SiteMiniApp } from '@shared/data/types/miniApp'
 
 const mocks = vi.hoisted(() => ({
+  useRealSortable: false,
+  gatewayLabel: 'Unified Gateway',
+  sortState: { dragging: false, overlay: false },
   navigate: vi.fn(),
-  openSettingsTab: vi.fn(),
+  openWorkspace: vi.fn(),
   pinnedMiniApps: [] as any[],
   openedMiniApps: [] as any[],
   reorderMiniAppsByStatus: vi.fn(() => Promise.resolve()),
@@ -28,22 +37,27 @@ const mocks = vi.hoisted(() => ({
   toastError: vi.fn()
 }))
 
-vi.mock('@cherrystudio/ui', () => ({
-  Button: MockCherrystudioUI.Button,
-  ScrollArea: MockCherrystudioUI.ScrollArea,
-  Sortable: ({ items, itemKey, renderItem, ...props }: any) => {
-    mocks.sortableCalls.push({ items, itemKey, renderItem, ...props })
-    const getKey = typeof itemKey === 'function' ? itemKey : (item: any) => item[itemKey]
+vi.mock('@cherrystudio/ui', async () => {
+  const { Tooltip, Sortable } = await vi.importActual<typeof UIModule>('@cherrystudio/ui')
+  return {
+    Tooltip,
+    Button: MockCherrystudioUI.Button,
+    ScrollArea: MockCherrystudioUI.ScrollArea,
+    Sortable: ({ items, itemKey, renderItem, ...props }: any) => {
+      if (mocks.useRealSortable) return <Sortable {...props} items={items} itemKey={itemKey} renderItem={renderItem} />
+      mocks.sortableCalls.push({ items, itemKey, renderItem, ...props })
+      const getKey = typeof itemKey === 'function' ? itemKey : (item: any) => item[itemKey]
 
-    return (
-      <div data-testid={`sortable-${String(itemKey)}`}>
-        {items.map((item: any) => (
-          <div key={getKey(item)}>{renderItem(item, { dragging: false, overlay: false })}</div>
-        ))}
-      </div>
-    )
+      return (
+        <div data-testid={`sortable-${String(itemKey)}`}>
+          {items.map((item: any) => (
+            <div key={getKey(item)}>{renderItem(item, mocks.sortState)}</div>
+          ))}
+        </div>
+      )
+    }
   }
-}))
+})
 
 vi.mock('@data/hooks/usePreference', () => ({
   usePreference: (key: string) => {
@@ -57,30 +71,37 @@ vi.mock('@renderer/components/icons/SvgIcon', () => ({
   OpenClawSidebarIcon: (props: React.ComponentProps<'svg'>) => <svg aria-hidden="true" {...props} />
 }))
 
+vi.mock('@renderer/components/app/sidebarShortcuts', () => ({
+  useSidebarActivationGateway: () => ({ openWorkspace: mocks.openWorkspace })
+}))
+
 vi.mock('@renderer/components/command', () => ({
   CommandContextMenu: ({
     children,
-    extraItems
+    contributions
   }: {
     children: ReactNode
-    extraItems?: Array<{ type: string; id: string; label: string; enabled?: boolean; onSelect?: () => void }>
-  }) => (
-    <div>
-      {children}
-      {extraItems?.map((item) =>
-        item.type === 'item' ? (
-          <button
-            data-testid={`menu-${item.id}`}
-            disabled={item.enabled === false}
-            key={item.id}
-            onClick={item.onSelect}
-            type="button">
-            {item.label}
-          </button>
-        ) : null
-      )}
-    </div>
-  )
+    contributions?: Array<{ type: string; id: string; label: string; enabled?: boolean; run?: () => void }>
+  }) =>
+    mocks.useRealSortable ? (
+      children
+    ) : (
+      <div>
+        {children}
+        {contributions?.map((item) =>
+          item.type === 'command' ? (
+            <button
+              data-testid={`menu-${item.id}`}
+              disabled={item.enabled === false}
+              key={item.id}
+              onClick={item.run}
+              type="button">
+              {item.label}
+            </button>
+          ) : null
+        )}
+      </div>
+    )
 }))
 
 vi.mock('@renderer/components/MiniApp/MiniApp', () => ({
@@ -119,8 +140,6 @@ vi.mock('@renderer/hooks/useSidebarShortcuts', () => ({
   })
 }))
 
-vi.mock('@renderer/services/mainWindowNavigation', () => ({ openSettingsTab: mocks.openSettingsTab }))
-
 vi.mock('@renderer/services/toast', () => ({
   toast: {
     error: mocks.toastError
@@ -140,11 +159,11 @@ vi.mock('react-i18next', () => ({
           'title.chat': 'Chat',
           'title.work': 'Agent',
           'title.paintings': 'Paintings',
-          'title.marketplace': 'Marketplace',
+          'extensions.title': 'Extensions',
           'settings.scheduledTasks.title': 'Scheduled Tasks',
           'assistants.presets.title': 'Library',
-          'code.title': 'Code',
-          'launchpad.api_gateway': 'Unified Gateway',
+          'code.title': 'Agents',
+          'launchpad.api_gateway': mocks.gatewayLabel,
           'files.title': 'Files',
           'knowledge.title': 'Knowledge',
           'launchpad.apps': 'Apps',
@@ -158,7 +177,7 @@ vi.mock('react-i18next', () => ({
           'paintings.title': 'Paintings',
           'title.launchpad': 'Launchpad',
           'translate.title': 'Translate',
-          'settings.usage.title': 'Usage'
+          'settings.usage.title': mocks.useRealSortable ? esLocale['settings.usage.title'] : 'Usage'
         }[key] ??
         options?.defaultValue ??
         key
@@ -206,10 +225,163 @@ describe('LaunchpadPage', () => {
     mocks.reorderMiniAppsByStatus.mockResolvedValue(undefined)
   })
 
+  describe('tile name tooltips', () => {
+    const gateway = 'Puerta de enlace unificada'
+    let width: number
+    let resize: (() => void) | undefined
+
+    beforeEach(() => {
+      mocks.gatewayLabel = esLocale['launchpad.api_gateway']
+      mocks.appOrder = ['api_gateway']
+      width = 103
+      resize = undefined
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
+        return this.textContent === gateway ? 156 : 32
+      })
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(() => width)
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(private callback: () => void) {}
+          observe(element: Element) {
+            if (element.textContent === gateway) resize = this.callback
+          }
+          unobserve() {}
+          disconnect() {}
+        }
+      )
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+      mocks.gatewayLabel = 'Unified Gateway'
+      mocks.sortState = { dragging: false, overlay: false }
+    })
+
+    it('reveals the full Spanish gateway name on hover', async () => {
+      render(<LaunchpadPage />)
+      await userEvent.hover(screen.getByRole('button', { name: gateway }))
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(gateway)
+    })
+
+    describe('sortable app tiles', () => {
+      beforeEach(() => {
+        installDndDomStubs()
+        mocks.useRealSortable = true
+        mocks.appOrder = ['api_gateway', 'assistants', 'usage']
+      })
+
+      afterEach(() => {
+        mocks.useRealSortable = false
+      })
+
+      async function tabToGateway() {
+        const user = userEvent.setup()
+        render(<LaunchpadPage />)
+        const button = screen.getByText(gateway).closest('button')!
+        await waitFor(() => expect(button.closest('[aria-roledescription="draggable"]')).not.toBeNull())
+        await user.tab()
+        return { user, button }
+      }
+
+      it.each([103, 95])(
+        'shows the full name on the first Tab at %ipx label width and skips duplicate stops',
+        async (labelWidth) => {
+          width = labelWidth
+          const { user, button } = await tabToGateway()
+          expect(document.activeElement).toHaveAccessibleName(gateway)
+          expect.soft(button).toHaveFocus()
+          expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
+          expect(button).toHaveAttribute('aria-roledescription', 'draggable')
+
+          for (const name of ['Chat', 'Uso']) {
+            await user.tab()
+            expect(screen.getByRole('button', { name })).toHaveFocus()
+            await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+          }
+        }
+      )
+
+      it('opens the gateway with Enter on the first focus stop', async () => {
+        const { user } = await tabToGateway()
+        await user.keyboard('{Enter}')
+        expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+      })
+
+      it.each(['Space', 'pointer'])('hides the tooltip during a %s drag without opening the gateway', async (input) => {
+        const { user, button } = await tabToGateway()
+        expect(screen.getByRole('tooltip')).toHaveTextContent(gateway)
+        if (input === 'Space') {
+          await user.keyboard('[Space]')
+        } else {
+          await user.pointer([
+            { target: button, keys: '[MouseLeft>]', coords: { x: 10, y: 10 } },
+            { target: button, coords: { x: 25, y: 10 } }
+          ])
+        }
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'true'))
+        await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
+        await user.keyboard('{Escape}')
+        await waitFor(() => expect(button).toHaveAttribute('aria-grabbed', 'false'))
+        expect(mocks.navigate).not.toHaveBeenCalled()
+      })
+    })
+
+    it('reveals a previously fitting name after the grid narrows', async () => {
+      width = 160
+      render(<LaunchpadPage />)
+      const button = screen.getByRole('button', { name: gateway })
+      act(() => button.focus())
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      act(() => button.blur())
+      width = 95
+      act(() => resize?.())
+      fireEvent.pointerMove(button)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(gateway)
+    })
+
+    it.each(['short', 'dragging', 'overlay'] as const)('keeps tooltips hidden for %s tiles', async (state) => {
+      if (state !== 'short') mocks.sortState[state] = true
+      render(<LaunchpadPage />)
+      const button = screen.getByRole('button', { name: state === 'short' ? 'Chat' : gateway })
+      vi.useFakeTimers()
+      try {
+        fireEvent.pointerMove(button)
+        await act(() => vi.advanceTimersByTimeAsync(500))
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+        act(() => button.focus())
+        expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+  })
+
   it('opens the unified gateway from its launchpad tile', async () => {
     render(<LaunchpadPage />)
     await userEvent.click(screen.getByRole('button', { name: 'Unified Gateway' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/api-gateway' })
+  })
+
+  it('opens a Launchpad app in a new tab without navigating away from Launchpad', async () => {
+    const user = userEvent.setup()
+    render(<LaunchpadPage />)
+
+    await user.click(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway'))
+    expect(mocks.openWorkspace).toHaveBeenCalledWith({ url: '/app/api-gateway', title: 'Unified Gateway' }, 'new-tab')
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
+  it('disables new tabs but still allows new windows in a detached Launchpad', () => {
+    render(
+      <WindowFrameContext value={{ mode: 'window' }}>
+        <LaunchpadPage />
+      </WindowFrameContext>
+    )
+
+    expect(screen.getByTestId('menu-launchpad.open-in-new-tab.api_gateway')).toBeDisabled()
+    expect(screen.getByTestId('menu-launchpad.open-in-new-window.api_gateway')).toBeEnabled()
   })
 
   it('opens the usage page from its launchpad tile', async () => {
@@ -220,7 +392,7 @@ describe('LaunchpadPage', () => {
 
   it('opens the marketplace from its launchpad tile', async () => {
     render(<LaunchpadPage />)
-    await userEvent.click(screen.getByRole('button', { name: 'Marketplace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Extensions' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace' })
   })
 
@@ -245,7 +417,7 @@ describe('LaunchpadPage', () => {
           'Mini Apps',
           'Knowledge',
           'Files',
-          'Code',
+          'Agents',
           'Notes',
           'OpenClaw'
         ].includes(label ?? '')
@@ -278,14 +450,13 @@ describe('LaunchpadPage', () => {
     expect(mocks.setSidebarFavorites).not.toHaveBeenCalled()
   })
 
-  it('opens Agent Services settings from CodeMate without replacing the launchpad tab', async () => {
+  it('opens the standalone Agent Services page in the current launchpad tab', async () => {
     const user = userEvent.setup()
     render(<LaunchpadPage />)
 
-    await user.click(screen.getByRole('button', { name: 'Code' }))
+    await user.click(screen.getByRole('button', { name: 'Agents' }))
 
-    expect(mocks.openSettingsTab).toHaveBeenCalledExactlyOnceWith('/settings/local-agents')
-    expect(mocks.navigate).not.toHaveBeenCalled()
+    expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith({ to: '/app/local-agents' })
   })
 
   it.each([
@@ -535,5 +706,84 @@ describe('LaunchpadPage', () => {
     await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.knowledge'))
 
     expect(mocks.setSidebarFavorites).toHaveBeenCalledWith([])
+  })
+
+  it('renders enabled plugin Launchpad pages with svgIcon tiles, navigates on click, pins to sidebar, and updates on disable', async () => {
+    const user = userEvent.setup()
+    const FallbackComponentIcon = () => <svg data-testid="plugin-component-tile-icon" />
+    const PageBody = () => null
+    const registration = uiPluginRegistry.registerPlugin(
+      defineUiPlugin({
+        id: 'fixture.launchpad',
+        setup(ctx) {
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'board',
+            titleKey: 'page.board',
+            svgIcon: '<svg viewBox="0 0 16 16"><rect width="16" height="16"/></svg>',
+            order: 10,
+            component: PageBody
+          })
+          ctx.slots.register(appLaunchpadPageSlot, {
+            id: 'fallback',
+            titleKey: 'page.fallback',
+            icon: FallbackComponentIcon,
+            order: 20,
+            component: PageBody
+          })
+        }
+      })
+    )
+
+    try {
+      const { rerender } = render(<LaunchpadPage />)
+
+      const sectionHeading = screen.getByRole('button', { name: 'settings.plugins.title' })
+      expect(sectionHeading).toBeInTheDocument()
+
+      const boardButton = screen.getByRole('button', { name: 'page.board' })
+      const boardImg = boardButton.querySelector('img')
+      expect(boardImg).toHaveAttribute('src', expect.stringMatching(/^data:image\/svg\+xml;charset=utf-8,/))
+      expect(screen.getByTestId('plugin-component-tile-icon')).toBeInTheDocument()
+
+      await user.click(boardButton)
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/plugins/fixture.launchpad/board' })
+
+      await user.click(sectionHeading)
+      expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/plugins' })
+
+      await user.click(screen.getByTestId('menu-launchpad.pin-to-sidebar.plugin.fixture.launchpad.board'))
+      const expectedTarget = {
+        kind: 'resource' as const,
+        locator: { providerId: 'core.plugin-page', resourceId: 'fixture.launchpad/board' }
+      }
+      expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith([
+        appFavorite('assistants'),
+        {
+          type: 'shortcut',
+          id: createSidebarShortcutId(expectedTarget),
+          target: expectedTarget,
+          fallbackLabel: 'page.board'
+        }
+      ])
+
+      mocks.sidebarFavorites = [
+        {
+          type: 'shortcut',
+          id: createSidebarShortcutId(expectedTarget),
+          target: expectedTarget
+        }
+      ]
+      rerender(<LaunchpadPage />)
+      await user.click(screen.getByTestId('menu-launchpad.unpin-from-sidebar.plugin.fixture.launchpad.board'))
+      expect(mocks.setSidebarFavorites).toHaveBeenLastCalledWith([])
+
+      act(() => {
+        uiPluginRegistry.disablePlugin('fixture.launchpad')
+      })
+      expect(screen.queryByRole('button', { name: 'page.board' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'settings.plugins.title' })).not.toBeInTheDocument()
+    } finally {
+      registration.dispose()
+    }
   })
 })

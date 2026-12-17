@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Components } from 'streamdown'
 import { describe, expect, it, vi } from 'vitest'
 
 import type * as CherryStudioUi from '@cherrystudio/ui'
 import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
+import { StreamStartContext, StreamText } from '@renderer/components/StreamText'
 
 import { AppMarkdown } from '../AppMarkdown'
 import { MarkdownHostProvider } from '../MarkdownHostProvider'
@@ -20,6 +21,54 @@ const components: Partial<Components> = {
 }
 
 describe('AppMarkdown', () => {
+  it('keeps the chat wait through an empty Markdown heading until the first word renders', async () => {
+    const started = vi.fn()
+    const answer = (source: string) => (
+      <StreamStartContext value={started}>
+        <StreamText live markdown source={source}>
+          {(shown, busy) => <AppMarkdown isStreaming={busy}>{shown}</AppMarkdown>}
+        </StreamText>
+      </StreamStartContext>
+    )
+    const view = render(answer('# Hello'), { wrapper: CodeStyleProvider })
+    expect(await screen.findByRole('heading')).toBeEmptyDOMElement()
+    expect(started).not.toHaveBeenCalled()
+    view.rerender(answer('# Hello '))
+    expect(await screen.findByRole('heading', { name: 'Hello' })).toBeInTheDocument()
+    await waitFor(() => expect(started).toHaveBeenCalledOnce())
+  })
+
+  it('preserves literal emphasis markers after a fence-like line inside streamed code', () => {
+    render(
+      <AppMarkdown isStreaming components={components}>
+        {'~~~txt\n~~~example\nvalue **'}
+      </AppMarkdown>
+    )
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Code draft' }).value).toBe(
+      '~~~example\nvalue **\n'
+    )
+  })
+
+  it('shows a complete pipe header before the separator arrives', () => {
+    render(<AppMarkdown isStreaming>{'| City | Name |\n'}</AppMarkdown>)
+    expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['City', 'Name'])
+  })
+
+  it.each([
+    ['**bold', '[data-streamdown="strong"], strong'],
+    ['*italic', 'em'],
+    ['`code', 'code']
+  ])('previews an unfinished %s run', (source, tag) => {
+    const { container } = render(<AppMarkdown isStreaming>{source}</AppMarkdown>)
+    expect(container.querySelector(tag)).toHaveTextContent(source.replace(/^[*`]+/, ''))
+  })
+  it('hides a partial emphasis marker without changing the final text', () => {
+    const view = render(<AppMarkdown isStreaming>{'A word **'}</AppMarkdown>)
+    expect(view.container.textContent?.trim()).toBe('A word')
+    view.rerender(<AppMarkdown>{'A word **'}</AppMarkdown>)
+    expect(view.container.textContent).toContain('A word **')
+  })
+
   it('preserves a code draft when streaming finishes and resets it for another document', async () => {
     const user = userEvent.setup()
     const source = '```text\noriginal\n```'
