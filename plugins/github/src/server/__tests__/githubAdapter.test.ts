@@ -4037,4 +4037,195 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     await adapter.listAccountPullRequests({ filter: 'all', sort: 'comments' })
     expect(listAttempts).toBe(2)
   })
+
+  it('fences pre-mutation and stale in-flight reads across setRepoFileViewed and forced PR detail reloads', async () => {
+    const { handle: memoryCache } = createMemoryCache()
+    const { provider } = createMockVcs()
+
+    let resolveStaleDetail!: (res: { stdout: string; stderr: string }) => void
+    let resolveStaleInbox!: (res: { stdout: string; stderr: string }) => void
+    let resolveSlowDetail10!: (res: { stdout: string; stderr: string }) => void
+    let detail9Calls = 0
+    let detail10Calls = 0
+    let inboxCalls = 0
+
+    const makeDetailPayload = (number: number, title: string, viewerViewedState: string) =>
+      JSON.stringify({
+        data: {
+          viewer: { login: 'alice' },
+          repository: {
+            nameWithOwner: 'CherryHQ/cherry-studio',
+            viewerPermission: 'WRITE',
+            pullRequest: {
+              id: `PR_${number}`,
+              number,
+              title,
+              body: '',
+              state: 'OPEN',
+              isDraft: false,
+              url: `https://github.com/CherryHQ/cherry-studio/pull/${number}`,
+              updatedAt: '2026-12-03T00:00:00Z',
+              headRefName: `feat/${number}`,
+              baseRefName: 'main',
+              baseRefOid: '1'.repeat(40),
+              headRefOid: '2'.repeat(40),
+              additions: 1,
+              deletions: 0,
+              changedFiles: 1,
+              mergeable: 'MERGEABLE',
+              mergeStateStatus: 'CLEAN',
+              reviewDecision: null,
+              author: { login: 'alice', avatarUrl: null },
+              labels: { nodes: [] },
+              reviewRequests: { nodes: [] },
+              commits: { nodes: [] },
+              commitList: { nodes: [] },
+              reviews: { nodes: [] },
+              comments: { nodes: [] },
+              reviewThreads: { nodes: [] },
+              files: {
+                nodes: [
+                  {
+                    path: 'a.ts',
+                    additions: 1,
+                    deletions: 0,
+                    changeType: 'MODIFIED',
+                    viewerViewedState
+                  }
+                ]
+              }
+            }
+          }
+        }
+      })
+
+    const makeInboxPayload = (title: string) =>
+      JSON.stringify({
+        data: {
+          viewer: { login: 'alice', avatarUrl: null },
+          search: {
+            issueCount: 1,
+            nodes: [
+              {
+                id: 'PR_9',
+                number: 9,
+                title,
+                url: 'https://github.com/CherryHQ/cherry-studio/pull/9',
+                state: 'OPEN',
+                isDraft: false,
+                createdAt: '2026-12-01T00:00:00Z',
+                updatedAt: '2026-12-02T00:00:00Z',
+                baseRefName: 'main',
+                headRefName: 'feat/9',
+                additions: 1,
+                deletions: 0,
+                changedFiles: 1,
+                reviewDecision: null,
+                mergeable: 'MERGEABLE',
+                repository: {
+                  nameWithOwner: 'CherryHQ/cherry-studio',
+                  name: 'cherry-studio',
+                  owner: { login: 'CherryHQ' }
+                },
+                author: { login: 'alice', avatarUrl: null },
+                labels: { nodes: [] },
+                comments: { totalCount: 0 },
+                reviewRequests: { nodes: [] },
+                commits: { nodes: [] }
+              }
+            ]
+          }
+        }
+      })
+
+    const slowRunner: GhCliRunner = {
+      findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+      runGh: vi.fn(async (args) => {
+        const queryArg = getGraphqlField(args, 'query') ?? ''
+        if (args.some((a) => a.startsWith('q='))) {
+          inboxCalls += 1
+          if (inboxCalls === 1) {
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveStaleInbox = resolve
+            })
+          }
+          return { stdout: makeInboxPayload('Fresh Inbox PR 9'), stderr: '' }
+        }
+        if (queryArg.includes('viewerPermission')) {
+          const num = getGraphqlField(args, 'number')
+          if (num === '9') {
+            detail9Calls += 1
+            if (detail9Calls === 1) {
+              return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+                resolveStaleDetail = resolve
+              })
+            }
+            return { stdout: makeDetailPayload(9, 'PR 9', 'VIEWED'), stderr: '' }
+          }
+          if (num === '10') {
+            detail10Calls += 1
+            if (detail10Calls === 1) {
+              return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+                resolveSlowDetail10 = resolve
+              })
+            }
+            return { stdout: makeDetailPayload(10, 'Fresh PR 10', 'UNVIEWED'), stderr: '' }
+          }
+        }
+        if (queryArg.includes('headRefOid')) {
+          return {
+            stdout: JSON.stringify({
+              data: { repository: { pullRequest: { id: 'PR_9', headRefOid: '2'.repeat(40) } } }
+            }),
+            stderr: ''
+          }
+        }
+        return { stdout: JSON.stringify({ data: {} }), stderr: '' }
+      })
+    }
+
+    const adapter = createGhCliGitHubAdapter(slowRunner, { getVcsProvider: () => provider, memoryCache })
+
+    const staleDetailPromise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9)
+    const staleInboxPromise = adapter.listAccountPullRequests({ filter: 'authored' })
+    await vi.waitFor(() => {
+      expect(detail9Calls).toBe(1)
+      expect(inboxCalls).toBe(1)
+    })
+
+    await adapter.setRepoFileViewed('CherryHQ', 'cherry-studio', 9, 'a.ts', true)
+
+    // Non-forced detail read after setRepoFileViewed must not rejoin the pre-mutation flight.
+    const freshDetailPromise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9)
+    await vi.waitFor(() => expect(detail9Calls).toBe(2), { timeout: 1000 })
+    const freshDetail = await freshDetailPromise
+    expect(freshDetail?.files[0]?.viewerViewedState).toBe('VIEWED')
+
+    resolveStaleDetail({ stdout: makeDetailPayload(9, 'PR 9', 'UNVIEWED'), stderr: '' })
+    resolveStaleInbox({ stdout: makeInboxPayload('Stale Inbox PR 9'), stderr: '' })
+    await staleDetailPromise
+    await staleInboxPromise
+
+    const cachedDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 9)
+    expect(detail9Calls).toBe(2)
+    expect(cachedDetail?.files[0]?.viewerViewedState).toBe('VIEWED')
+
+    const freshInbox = await adapter.listAccountPullRequests({ filter: 'authored' })
+    expect(inboxCalls).toBe(2)
+    expect(freshInbox.items[0]?.title).toBe('Fresh Inbox PR 9')
+
+    // Older in-flight detail read must not overwrite a faster forced reload.
+    const slowDetail10Promise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 10)
+    await vi.waitFor(() => expect(detail10Calls).toBe(1))
+    const forcedDetail10 = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 10, undefined, true)
+    expect(detail10Calls).toBe(2)
+    expect(forcedDetail10?.title).toBe('Fresh PR 10')
+
+    resolveSlowDetail10({ stdout: makeDetailPayload(10, 'Stale PR 10', 'UNVIEWED'), stderr: '' })
+    await slowDetail10Promise
+
+    const cachedDetail10 = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 10)
+    expect(detail10Calls).toBe(2)
+    expect(cachedDetail10?.title).toBe('Fresh PR 10')
+  })
 })

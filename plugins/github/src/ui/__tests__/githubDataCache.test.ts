@@ -273,4 +273,120 @@ describe('createSwrCache', () => {
     expect(workspaceStatusCacheKey('/workspace')).toBe('/workspace\0')
     expect(workspaceStatusCacheKey('/workspace', null)).toBe('/workspace\0')
   })
+
+  it('fences pre-delete and prefix-deleted in-flight writes and protects subsequent fresh fetches', async () => {
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 10 })
+
+    let resolveStale!: (val: string) => void
+    const stalePromise = cache.fetch(
+      'pr#1',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveStale = resolve
+        })
+    )
+    let resolveDeletedOnly!: (val: string) => void
+    const deletedOnlyPromise = cache.fetch(
+      'pr#deleted',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDeletedOnly = resolve
+        })
+    )
+
+    cache.delete('pr#1')
+    cache.delete('pr#deleted')
+
+    const fresh = await cache.fetch('pr#1', async () => 'post-mutation')
+    expect(fresh).toBe('post-mutation')
+    expect(cache.get('pr#1')?.value).toBe('post-mutation')
+
+    resolveStale('stale')
+    resolveDeletedOnly('stale-deleted')
+    await expect(stalePromise).resolves.toBe('stale')
+    await expect(deletedOnlyPromise).resolves.toBe('stale-deleted')
+
+    expect(cache.get('pr#1')?.value).toBe('post-mutation')
+    expect(cache.get('pr#deleted')).toBeNull()
+
+    let resolveDiffMatch!: (val: string) => void
+    const diffMatchPromise = cache.fetch(
+      'pr#1@all',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDiffMatch = resolve
+        })
+    )
+    let resolveDiffOther!: (val: string) => void
+    const diffOtherPromise = cache.fetch(
+      'pr#2@all',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveDiffOther = resolve
+        })
+    )
+
+    cache.deletePrefix('pr#1@')
+    resolveDiffMatch('stale-diff')
+    resolveDiffOther('other-val')
+    await expect(diffMatchPromise).resolves.toBe('stale-diff')
+    await expect(diffOtherPromise).resolves.toBe('other-val')
+
+    expect(cache.get('pr#1@all')).toBeNull()
+    expect(cache.get('pr#2@all')?.value).toBe('other-val')
+  })
+
+  it('prevents older in-flight fetches from overwriting set() values or faster forced fetches', async () => {
+    const cache = createSwrCache<string>({ staleTimeMs: 10_000, maxMemory: 10 })
+
+    let resolveForSet!: (val: string) => void
+    const beforeSetPromise = cache.fetch(
+      'k-set',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveForSet = resolve
+        })
+    )
+    cache.set('k-set', 'optimistic')
+    resolveForSet('stale')
+    await expect(beforeSetPromise).resolves.toBe('stale')
+    expect(cache.get('k-set')?.value).toBe('optimistic')
+
+    let resolveSlow!: (val: string) => void
+    const slowPromise = cache.fetch(
+      'k-force',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveSlow = resolve
+        })
+    )
+    const forcedResult = await cache.fetch('k-force', async () => 'forced-fresh', { force: true })
+    expect(forcedResult).toBe('forced-fresh')
+
+    resolveSlow('stale-slow')
+    await expect(slowPromise).resolves.toBe('stale-slow')
+    expect(cache.get('k-force')?.value).toBe('forced-fresh')
+
+    let resolveNormal!: (val: string) => void
+    const normalPromise = cache.fetch(
+      'k-force-err',
+      () =>
+        new Promise<string>((resolve) => {
+          resolveNormal = resolve
+        })
+    )
+    await expect(
+      cache.fetch(
+        'k-force-err',
+        async () => {
+          throw new Error('network')
+        },
+        { force: true }
+      )
+    ).rejects.toThrow('network')
+
+    resolveNormal('valid-fallback')
+    await expect(normalPromise).resolves.toBe('valid-fallback')
+    expect(cache.get('k-force-err')?.value).toBe('valid-fallback')
+  })
 })

@@ -85,9 +85,31 @@ purgeLegacyGitHubLocalStorage()
  * immediately purge remote projections and suppress pre-clear in-flight repopulation.
  */
 export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
+  interface FlightToken {
+    readonly seq: number
+    invalidated: boolean
+  }
+
+  interface InFlightEntry {
+    readonly promise: Promise<T>
+    readonly seq: number
+  }
+
   const memory = new Map<string, MemoryEntry<T>>()
-  const inFlight = new Map<string, Promise<T>>()
+  const inFlight = new Map<string, InFlightEntry>()
+  const activeFlights = new Map<string, Set<FlightToken>>()
   let generation = 0
+  let flightSeq = 0
+
+  const invalidateKeyFlights = (key: string, beforeSeq?: number): void => {
+    const flights = activeFlights.get(key)
+    if (!flights) return
+    for (const token of flights) {
+      if (beforeSeq === undefined || token.seq < beforeSeq) {
+        token.invalidated = true
+      }
+    }
+  }
 
   const touchMemory = (key: string, entry: MemoryEntry<T>): void => {
     memory.delete(key)
@@ -113,6 +135,8 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
     },
 
     set(key, value) {
+      invalidateKeyFlights(key)
+      inFlight.delete(key)
       touchMemory(key, { value, updatedAt: Date.now() })
     },
 
@@ -125,25 +149,55 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
           return mem.value
         }
         const existingFlight = inFlight.get(key)
-        if (existingFlight) return existingFlight
+        if (existingFlight) return existingFlight.promise
       }
 
       const flightGen = generation
-      const promise = fetcher()
+      const token: FlightToken = { seq: ++flightSeq, invalidated: false }
+      let flights = activeFlights.get(key)
+      if (!flights) {
+        flights = new Set()
+        activeFlights.set(key, flights)
+      }
+      flights.add(token)
+
+      const releaseToken = (): void => {
+        const keyFlights = activeFlights.get(key)
+        if (!keyFlights) return
+        keyFlights.delete(token)
+        if (keyFlights.size === 0) activeFlights.delete(key)
+      }
+
+      let rawPromise: Promise<T>
+      try {
+        rawPromise = fetcher()
+      } catch (err) {
+        releaseToken()
+        throw err
+      }
+
+      const promise = rawPromise
         .then((value) => {
-          if (generation === flightGen && (opts?.shouldCache?.(value) ?? true)) {
+          if (generation === flightGen && !token.invalidated && (opts?.shouldCache?.(value) ?? true)) {
+            // Fence older in-flight fetches so an earlier slow response cannot overwrite a newer forced one.
+            invalidateKeyFlights(key, token.seq)
+            const currentFlight = inFlight.get(key)
+            if (currentFlight && currentFlight.seq < token.seq) {
+              inFlight.delete(key)
+            }
             touchMemory(key, { value, updatedAt: Date.now() })
           }
           return value
         })
         .finally(() => {
-          if (inFlight.get(key) === promise) {
+          releaseToken()
+          if (inFlight.get(key)?.promise === promise) {
             inFlight.delete(key)
           }
         })
 
       if (!force) {
-        inFlight.set(key, promise)
+        inFlight.set(key, { promise, seq: token.seq })
       }
       return promise
     },
@@ -151,6 +205,7 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
     delete(key) {
       memory.delete(key)
       inFlight.delete(key)
+      invalidateKeyFlights(key)
     },
 
     deletePrefix(prefix) {
@@ -160,10 +215,19 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       for (const k of [...inFlight.keys()]) {
         if (k.startsWith(prefix)) inFlight.delete(k)
       }
+      for (const [k, flights] of activeFlights) {
+        if (k.startsWith(prefix)) {
+          for (const token of flights) token.invalidated = true
+        }
+      }
     },
 
     clear() {
       generation += 1
+      for (const flights of activeFlights.values()) {
+        for (const token of flights) token.invalidated = true
+      }
+      activeFlights.clear()
       memory.clear()
       inFlight.clear()
     }
