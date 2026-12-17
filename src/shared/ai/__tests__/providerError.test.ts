@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { SerializedError } from '../../types/error'
 import { toExecutionFailure } from '../executionFailure'
 import {
+  getProviderClassificationMessage,
   getSafeProviderErrorMessage,
   PROXY_413_ERROR_MESSAGE,
   serializeNestedProviderError,
@@ -413,6 +414,16 @@ describe('response processing diagnostics', () => {
 
     it.each([
       ['metadata', `event: error\nid: 4\nretry: 2000\n${frame}\n\ndata: [DONE]`, sentence],
+      [
+        'line separator',
+        `data: {"error":{"code":"${code}","message":"Request\u2028declined."}}`,
+        'Request\u2028declined.'
+      ],
+      [
+        'paragraph separator',
+        `data: {"error":{"code":"${code}","message":"Request\u2029declined."}}`,
+        'Request\u2029declined.'
+      ],
       ['heartbeat', `${frame}\n\n: keep-alive\n\ndata: [DONE]`, sentence],
       ['multiple data lines', frame.replace('"error":', '"error":\ndata: '), sentence],
       [
@@ -449,6 +460,37 @@ describe('response processing diagnostics', () => {
         message: 'Bad Request'
       })
     })
+
+    it.each([
+      'data: {\n:heartbeat\ndata: "prompt":"private"}\n\ndata: ping',
+      'event: error\ndata: {\n:heartbeat\ndata: "prompt":"private timeout"}\n\ndata: ping',
+      `event: error\ndata: {"error":{"code":"bad_request","message":"Invalid parameter: timeout"},"prompt":"${sentence}"}`
+    ])('keeps rejected frames out of Chat and Work messages and diagnoses for %j', (message) => {
+      const responseBody = JSON.stringify({ error: { message, code: 'bad_request' } })
+      const api = wrapper({ message: 'Bad Request', statusCode: 400, responseBody })
+      const serialized = serializeNestedProviderError(api)
+      expect.soft(serialized).toMatchObject({ message: 'Bad Request', providerErrorCategory: 'bad_request' })
+      expect.soft(JSON.stringify(serialized)).not.toContain('private')
+      expect.soft(getSafeProviderErrorMessage(api)).toBe('Bad Request')
+      const work = { name: 'Error', message: `400: ${responseBody}`, stack: null }
+      expect(toExecutionFailure(work)).toMatchObject({
+        message: 'Execution failed',
+        failure: { reasonCode: 'unknown' }
+      })
+    })
+
+    it.each(['400:', 'API Error: 400'])('keeps only the %s prefix for rejected Work frames', (prefix) => {
+      const message = 'data: {"error":{"message":"Invalid parameter: timeout"}}'
+      expect(getProviderClassificationMessage(`${prefix} ${JSON.stringify({ error: { message } })}`)).toBe(prefix)
+    })
+
+    it.each(['Invalid data: expected object', 'event: invalid_type\nInvalid data: expected object'])(
+      'preserves ordinary validation text %j',
+      (message) => {
+        expect(getSafeProviderErrorMessage({ message })).toBe(message)
+        expect(getProviderClassificationMessage(message)).toBe(message)
+      }
+    )
 
     it('does not report a rejected Work validation frame as a network failure', () => {
       const message = 'event: error\ndata: {\n:heartbeat\ndata: "error":{"message":"Invalid parameter: timeout"}}'

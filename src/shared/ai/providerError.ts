@@ -11,6 +11,7 @@ const MAX_PROVIDER_ERROR_DECODE_DEPTH = 3
 const MAX_NESTED_PROVIDER_ERROR_DEPTH = 5
 const NON_ACTIONABLE_PROVIDER_TEXT = new Set(['null', 'undefined', '[object object]', '{}', '[]'])
 const HTML_DOCUMENT_PATTERN = /(?:<!doctype\s+html\b|<html(?:\s|>))/i
+const SSE_DATA_OBJECT_LINE = /(?:^|[\r\n])[ \t]*data:[ \t]*\uFEFF?\{/
 const JSON_CONTAINER_PATTERN = /\{\s*(?:["'{[]|\}|[^\s{}[\],:]+\s*:)|\[(?!\s*\d+(?:\s*,\s*\d+)*\s*\])[^\]]*(?:\]|$)/i
 
 const EMPTY_RESPONSE_MESSAGE = 'Invalid response: empty response body. Retry or switch model.'
@@ -55,6 +56,15 @@ function actionableText(value: unknown): string {
   return text && !NON_ACTIONABLE_PROVIDER_TEXT.has(text.toLowerCase()) ? redactSecretText(text) : ''
 }
 
+// Rejected events can still contain private JSON split across data and comment lines.
+function hasSseObjectLine(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    value.length <= MAX_PROVIDER_ERROR_INPUT_LENGTH &&
+    SSE_DATA_OBJECT_LINE.test(value.replace(/^\uFEFF/, ''))
+  )
+}
+
 function containsEncodedContainer(text: string): boolean {
   let candidate = text.trimStart()
   while (candidate.startsWith('"') || candidate.startsWith("'") || candidate.startsWith('\\')) {
@@ -63,6 +73,7 @@ function containsEncodedContainer(text: string): boolean {
   return (
     JSON_CONTAINER_PATTERN.test(candidate) ||
     HTML_DOCUMENT_PATTERN.test(candidate) ||
+    hasSseObjectLine(candidate) ||
     extractSseJsonFrame(candidate) !== undefined
   )
 }
@@ -132,7 +143,7 @@ function extractSseJsonFrame(value: string): string | undefined {
     if (/^[ \t]*:/.test(line)) continue
     if (doneSeen) return undefined
 
-    const match = /^[ \t]*(data|event|id|retry)(?::(.*))?$/.exec(line)
+    const match = /^[ \t]*(data|event|id|retry)(?::(.*))?$/s.exec(line)
     if (!match) return undefined
     if (match[1] !== 'data') continue
     const rawValue = match[2] ?? ''
@@ -151,12 +162,27 @@ function extractSseJsonFrame(value: string): string | undefined {
   return trimmed.startsWith('{') ? trimmed : undefined
 }
 
+function isDashScopeModerationPayload(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { payload, error, detail, detailError, messages } = providerPayloadFields(value)
+  for (const entry of [payload, error, detail, detailError]) {
+    if (!entry || Array.isArray(entry)) continue
+    for (const field of [entry.code, entry.type]) {
+      if (typeof field === 'string' && field.trim().toLowerCase() === 'data_inspection_failed') return true
+    }
+  }
+  return messages.some(
+    (candidate) => typeof candidate === 'string' && isDashScopeModerationError(candidate.toLowerCase())
+  )
+}
+
 function parseProviderJson(value: string): unknown {
   const frame = extractSseJsonFrame(value)
   if (frame === undefined) return JSON.parse(value)
   // Decoding unrelated frames could turn validation messages mentioning timeout into network errors.
   if (!isDashScopeModerationError(frame.toLowerCase())) return null
-  return JSON.parse(frame)
+  const parsed: unknown = JSON.parse(frame)
+  return isDashScopeModerationPayload(parsed) ? parsed : null
 }
 
 function providerPayloadFields(value: object) {
@@ -276,13 +302,22 @@ export function getProviderErrorCodes(source: ProviderErrorSource): string {
 
 // Work carries the original HTTP error. Keep rejected frame contents out of keyword classification.
 export function getProviderClassificationMessage(message: string): string {
-  if (framedMessagePayload(message)) return payloadText(message)
-  const body = prefixedPayload(message)
+  if (framedMessagePayload(message) || hasSseObjectLine(message)) return payloadText(message)
+  const trimmed = message.trimStart()
+  const body = prefixedPayload(trimmed)
   if (!body?.includes('data:')) return message
   try {
     const parsed: unknown = JSON.parse(body)
-    if (parsed && typeof parsed === 'object' && providerPayloadFields(parsed).messages.some(framedMessagePayload)) {
-      return payloadText(body)
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      providerPayloadFields(parsed).messages.some(
+        (candidate) => framedMessagePayload(candidate) !== undefined || hasSseObjectLine(candidate)
+      )
+    ) {
+      const prefix = trimmed.slice(0, trimmed.length - body.length)
+      return (prefix + payloadText(body)).trim()
     }
   } catch {
     return message
