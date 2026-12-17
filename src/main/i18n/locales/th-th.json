@@ -2,6 +2,8 @@
   "agent.builtin.cherry_assistant.description": "ที่ปรึกษาในตัวของ Cherry Studio วินิจฉัยปัญหา แนะนำการใช้งาน รวบรวม FAQ ส่งรายงานบั๊ก/คำขอฟีเจอร์ และค้นหา/สร้าง Skills",
   "agent.builtin.cherry_doctor.description": "เอเจนต์วิเคราะห์ System Doctor ในตัว อ่านรายงานวินิจฉัยและสถานะ runtime อธิบายสาเหตุที่แท้จริง และเสนอวิธีแก้ที่ควบคุมขอบเขตได้",
   "agent.builtin.cherry_support.description": "เอเจนต์สนับสนุนอย่างเป็นทางการของ Cherry Studio สำหรับคำแนะนำการตั้งค่า การแก้ไขปัญหา FAQ และข้อเสนอแนะ",
+  "agent.builtin.personal_assistant.binding_invalid": "ไม่สามารถใช้เซสชันหลักของผู้ช่วยส่วนตัวได้ ต้องซ่อมแซมการเชื่อมโยงที่มีอยู่",
+  "agent.builtin.personal_assistant.name": "ผู้ช่วยส่วนตัว",
   "agent.config_tool.field.avatar": "รูปประจำตัว",
   "agent.config_tool.field.description": "คำอธิบาย",
   "agent.config_tool.field.disabled_tools": "เครื่องมือในตัวที่ปิดไว้",
