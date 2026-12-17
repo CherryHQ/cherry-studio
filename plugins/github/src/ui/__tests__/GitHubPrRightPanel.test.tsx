@@ -132,6 +132,9 @@ vi.mock('@cherrystudio/ui', () => {
 
   return {
     Badge,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Skeleton: () => <div />,
+    Markdown: ({ children }: { children: ReactNode }) => <div>{children}</div>,
     Button,
     Checkbox,
     Dialog,
@@ -236,6 +239,13 @@ function makeDetail(overrides?: Partial<PullRequestDetail>): PullRequestDetail {
 
 describe('GitHubPrRightPanel', () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      }
+    )
     mockWorkspaceStatus.mockReset()
     mockPrDetail.mockReset()
     mockCheckLog.mockReset()
@@ -245,6 +255,7 @@ describe('GitHubPrRightPanel', () => {
   })
 
   afterEach(() => {
+    vi.unstubAllGlobals()
     cleanup()
   })
 
@@ -480,7 +491,7 @@ describe('GitHubPrRightPanel', () => {
 
     // Review thread load error surface
     mockPrDetail.mockResolvedValueOnce(makeDetail({ reviewThreadsError: 'GraphQL timeout', reviewThreads: [] }))
-    fireEvent.click(screen.getByTitle('common.refresh'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
     await waitFor(() => expect(screen.getByText('pr.reviews.load_error')).toBeTruthy())
     expect(screen.getByText('GraphQL timeout')).toBeTruthy()
   })

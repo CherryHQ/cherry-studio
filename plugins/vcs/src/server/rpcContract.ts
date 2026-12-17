@@ -65,6 +65,31 @@ export const VcsChangedFileSchema = z.object({
 })
 export type VcsChangedFileDto = z.infer<typeof VcsChangedFileSchema>
 
+export const VcsCommitSchema = z.object({
+  sha: z.string(),
+  shortSha: z.string(),
+  subject: z.string(),
+  author: z.string(),
+  authoredAt: z.number()
+})
+export type VcsCommitDto = z.infer<typeof VcsCommitSchema>
+
+export const VcsTurnSnapshotSchema = z.object({
+  turnNumber: z.number().int().positive(),
+  assistantMessageId: z.string().min(1),
+  sessionId: z.string().min(1),
+  promptExcerpt: z.string().optional(),
+  beforeTreeOid: z.string().min(1),
+  afterTreeOid: z.string().min(1),
+  status: z.enum(['completed', 'failed', 'stopped']),
+  startedAt: z.number(),
+  completedAt: z.number(),
+  fileCount: z.number().int().nonnegative(),
+  additions: z.number().int().nonnegative(),
+  deletions: z.number().int().nonnegative()
+})
+export type VcsTurnSnapshotDto = z.infer<typeof VcsTurnSnapshotSchema>
+
 export const VcsFileDiffSchema = z.object({
   path: z.string(),
   previousPath: z.string().nullable(),
@@ -78,7 +103,19 @@ export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
 const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
 const OkOutput = z.object({ ok: z.literal(true) })
 
+export const VcsEnvStatusSchema = z.object({
+  installed: z.boolean(),
+  reason: z.enum(['not_found', 'macos_clt_missing']).optional(),
+  binaryPath: z.string().nullable(),
+  version: z.string().nullable(),
+  worktreesRoot: z.string()
+})
+export type VcsEnvStatus = z.infer<typeof VcsEnvStatusSchema>
+
 export const vcsRpcContract = {
+  env: {
+    status: oc.input(z.object({})).output(VcsEnvStatusSchema)
+  },
   worktree: {
     listRefs: oc
       .input(
@@ -133,6 +170,28 @@ export const vcsRpcContract = {
   },
   changes: {
     status: oc.input(WorkspacePathInput).output(VcsStatusSchema),
+    resolveTargetBranch: oc
+      .input(WorkspacePathInput.extend({ sessionId: z.string().optional() }))
+      .output(z.object({ branch: z.string().nullable() })),
+    setTargetBranch: oc
+      .input(WorkspacePathInput.extend({ sessionId: z.string().min(1), targetBranch: z.string().min(1) }))
+      .output(z.object({ branch: z.string() })),
+    commits: oc
+      .input(
+        WorkspacePathInput.extend({
+          baseRef: z.string().optional(),
+          limit: z.number().int().min(1).max(200).optional()
+        })
+      )
+      .output(z.array(VcsCommitSchema)),
+    turns: oc
+      .input(
+        WorkspacePathInput.extend({
+          sessionId: z.string().optional(),
+          limit: z.number().int().min(1).max(200).optional()
+        })
+      )
+      .output(z.array(VcsTurnSnapshotSchema)),
     summary: oc.input(WorkspacePathInput.extend({ scope: VcsDiffScopeSchema })).output(z.array(VcsChangedFileSchema)),
     fileDiff: oc
       .input(

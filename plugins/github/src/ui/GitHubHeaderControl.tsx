@@ -1,7 +1,7 @@
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
-  ChevronDown,
   GitBranch,
   GitCommitHorizontal,
   GitPullRequest,
@@ -23,20 +23,21 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
   Input,
   Label,
-  Textarea
+  Textarea,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
 import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh } from './events'
-import { computeGitActionMenu, type GitActionKind, needsDefaultBranchConfirmation } from './gitActionsLogic'
+import {
+  computeOverviewGitActions,
+  type GitActionKind,
+  needsDefaultBranchConfirmation,
+  type OverviewGitActionButton
+} from './gitActionsLogic'
+import { workspaceStatusCache, workspaceStatusCacheKey } from './githubDataCache'
 
 type StackedMode = 'commit' | 'push' | 'commit_push' | 'commit_push_pr'
 
@@ -84,7 +85,11 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       return
     }
     try {
-      const next = await client.workspace.status({ workspacePath: targetWorkspace })
+      const next = await workspaceStatusCache.fetch(
+        workspaceStatusCacheKey(targetWorkspace, scope.sessionId),
+        () => client.workspace.status({ workspacePath: targetWorkspace, sessionId: scope.sessionId, force: true }),
+        { force: true }
+      )
       if (latestWorkspaceRef.current !== targetWorkspace || refreshSeqRef.current !== seq) return
       setStatus(next)
     } catch (err) {
@@ -94,7 +99,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
         setStatus(null)
       }
     }
-  }, [client, workspacePath])
+  }, [client, scope.sessionId, workspacePath])
 
   useEffect(() => {
     latestWorkspaceRef.current = workspacePath
@@ -105,7 +110,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     setDialogExpectedBranch(null)
     setDefaultBranchGuardAction(null)
     setGuardBranch(null)
-  }, [workspacePath])
+  }, [workspacePath, scope.sessionId])
 
   useEffect(() => {
     if (!status) return
@@ -149,7 +154,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     return () => window.removeEventListener('focus', onFocus)
   }, [refreshStatus, workspacePath])
 
-  const menuModel = useMemo(() => computeGitActionMenu(status), [status])
+  const overviewModel = useMemo(() => computeOverviewGitActions(status), [status])
 
   const executeStacked = useCallback(
     async (input: {
@@ -259,7 +264,7 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
       setDialogFeatureBranch(featureBranch)
       setDialogExpectedBranch(status.branch ?? null)
       setPrDraft(Boolean(status.prDefaultDraft))
-      setBaseBranch(status.defaultBranch ?? 'main')
+      setBaseBranch(status.targetBranch ?? status.defaultBranch ?? 'main')
       setActionDialogOpen(true)
     },
     [executePull, executeStacked, sessionActions, status]
@@ -278,93 +283,143 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     [busy, openModalOrRunDirect, status]
   )
 
-  if (!workspacePath || !status || !menuModel.visible || !menuModel.quickAction) {
+  if (!workspacePath || !status || !overviewModel.visible) {
     return null
   }
 
-  const quick = menuModel.quickAction
   const prSummary = status.pr
 
-  const renderQuickIcon = () => {
-    if (busy) return <Loader2 className="size-3.5 animate-spin" />
-    if (quick.kind === 'view_pr' && prSummary) {
-      return <span className={`size-2 rounded-full ${getPrStatusDotClass(status)}`} />
+  const renderActionIcon = (kind: GitActionKind) => {
+    if (busy) return <Loader2 className="size-3.5 shrink-0 animate-spin" />
+    if (kind === 'view_pr' && prSummary?.state === 'OPEN') {
+      return <span className={`size-2 shrink-0 rounded-full ${getPrStatusDotClass(status)}`} />
     }
-    if (quick.kind === 'push') return <ArrowUp className="size-3.5" />
-    if (quick.kind === 'pull') return <ArrowDown className="size-3.5" />
-    if (quick.kind === 'create_pr') return <GitPullRequestCreate className="size-3.5" />
-    if (quick.kind === 'view_pr') return <GitPullRequest className="size-3.5" />
-    return <GitCommitHorizontal className="size-3.5" />
+    if (kind === 'push' || kind === 'commit_push') return <ArrowUp className="size-3.5 shrink-0" />
+    if (kind === 'pull') return <ArrowDown className="size-3.5 shrink-0" />
+    if (kind === 'create_pr') return <GitPullRequestCreate className="size-3.5 shrink-0" />
+    if (kind === 'view_pr') return <GitPullRequest className="size-3.5 shrink-0" />
+    return <GitCommitHorizontal className="size-3.5 shrink-0" />
   }
 
-  const quickLabel = quick.kind === 'view_pr' && prSummary ? `PR #${prSummary.number}` : t(quick.labelKey)
+  const resolveActionLabel = (action: OverviewGitActionButton) => {
+    if (action.kind === 'view_pr' && action.labelKey === 'header.menu.view_pr_number' && prSummary) {
+      return t('header.menu.view_pr_number', { number: prSummary.number })
+    }
+    return t(action.labelKey)
+  }
+
+  const statusParts: string[] = []
+  if (status.owner && status.repo) statusParts.push(`${status.owner}/${status.repo}`)
+  if (status.dirtyCount > 0) statusParts.push(t('header.status.dirty_count', { count: status.dirtyCount }))
+  if (status.ahead > 0) statusParts.push(`↑${status.ahead}`)
+  if (status.behind > 0) statusParts.push(`↓${status.behind}`)
+  if (prSummary?.state === 'OPEN') statusParts.push(`PR #${prSummary.number}`)
+  if (status.dirtyCount === 0 && status.ahead === 0 && status.behind === 0 && prSummary?.state !== 'OPEN') {
+    statusParts.push(t('header.status.synced'))
+  }
+  const subtitleText = statusParts.join(' · ')
+
+  const renderButton = (action: OverviewGitActionButton, isPrimary: boolean, className: string) => (
+    <Button
+      key={`${action.kind}-${action.labelKey}`}
+      type="button"
+      variant={action.variant}
+      size="sm"
+      data-testid={isPrimary ? 'github-quick-action-btn' : `github-secondary-action-${action.kind}`}
+      disabled={busy || action.disabled}
+      onClick={() => handleTriggerAction(action.kind)}
+      className={`h-7.5 min-w-0 justify-center gap-1.5 px-2.5 text-xs font-medium ${className}`}>
+      {renderActionIcon(action.kind)}
+      <span className="truncate">{resolveActionLabel(action)}</span>
+      {action.count !== undefined && (
+        <Badge variant="secondary" className="h-4 px-1 text-[10px]">
+          {action.count}
+        </Badge>
+      )}
+    </Button>
+  )
 
   return (
     <>
-      <div data-testid="github-header-split-button" className="agent-toolbar-group overflow-hidden">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="github-quick-action-btn"
-          disabled={busy || quick.disabled}
-          onClick={() => handleTriggerAction(quick.kind)}
-          className="h-full min-h-0 gap-1.5 rounded-none px-2 text-xs font-medium text-foreground">
-          {renderQuickIcon()}
-          <span className="max-w-28 truncate">{quickLabel}</span>
-          {status.dirtyCount > 0 && quick.kind === 'commit' && (
-            <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-              {status.dirtyCount}
-            </Badge>
-          )}
-          {status.ahead > 0 && quick.kind === 'push' && (
-            <Badge variant="secondary" className="h-4 px-1 text-[10px]">
-              {status.ahead}
-            </Badge>
-          )}
-        </Button>
-
-        <span className="h-4 w-px bg-border/80" />
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              data-testid="github-action-menu-trigger"
-              disabled={busy}
-              aria-label={t('header.menu.aria_label')}
-              className="h-full min-h-0 w-6 rounded-none px-0 text-muted-foreground hover:text-foreground">
-              <ChevronDown className="size-3.5" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-60">
-            <DropdownMenuLabel className="flex items-center justify-between gap-2 text-xs font-normal text-muted-foreground">
-              <span className="flex min-w-0 items-center gap-1.5 truncate">
-                <GitBranch className="size-3 shrink-0" />
-                <span className="truncate font-mono text-foreground">{status.branch ?? 'HEAD'}</span>
+      <div data-testid="github-overview-actions" className="w-full space-y-2">
+        <div className="space-y-0.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="flex min-w-0 flex-1 items-center gap-1.5">
+              <GitBranch className="size-3.5 shrink-0 text-muted-foreground" />
+              <span title={status.branch ?? 'HEAD'} className="truncate text-xs font-medium text-foreground">
+                {status.branch ?? 'HEAD'}
               </span>
-              {status.owner && status.repo && (
-                <span className="shrink-0 truncate text-[11px]">
-                  {status.owner}/{status.repo}
-                </span>
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              {overviewModel.showPushSync && (
+                <Tooltip content={t('header.quick.push')}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="github-sync-push-btn"
+                    aria-label={t('header.quick.push')}
+                    disabled={busy || !overviewModel.canPushSync}
+                    onClick={() => handleTriggerAction('push')}
+                    className="h-6 gap-0.5 px-1.5 text-[11px] font-medium tabular-nums">
+                    <ArrowUp className="size-3" />
+                    <span>{status.ahead}</span>
+                  </Button>
+                </Tooltip>
               )}
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {menuModel.menuItems.map((item) => (
-              <DropdownMenuItem key={item.id} disabled={item.disabled} onSelect={() => handleTriggerAction(item.id)}>
-                <span className="flex-1">
-                  {item.id === 'view_pr' && prSummary
-                    ? t('header.menu.view_pr_number', { number: prSummary.number })
-                    : t(item.labelKey)}
-                </span>
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+              <Tooltip content={t('header.quick.pull')}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="github-sync-pull-btn"
+                  disabled={busy || !overviewModel.canPull}
+                  onClick={() => handleTriggerAction('pull')}
+                  className="h-6 gap-1 px-1.5 text-[11px] font-medium tabular-nums">
+                  <ArrowDown className="size-3" />
+                  <span>{status.behind > 0 ? status.behind : t('header.quick.pull')}</span>
+                </Button>
+              </Tooltip>
+            </div>
+          </div>
+          {subtitleText && (
+            <div title={subtitleText} className="truncate pl-5 text-[11px] text-muted-foreground">
+              {subtitleText}
+            </div>
+          )}
+        </div>
+
+        {overviewModel.mode === 'conflicts' ? (
+          <div
+            role="status"
+            data-testid="github-conflicts-notice"
+            className="flex w-full items-center gap-1.5 rounded-md border border-error-border bg-error-subtle px-2.5 py-1.5 text-xs text-error-subtle-foreground">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{t('header.status.conflicts')}</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5">
+            {overviewModel.mode === 'dirty' && (
+              <>
+                {overviewModel.secondaryAction && renderButton(overviewModel.secondaryAction, false, 'flex-1')}
+                {overviewModel.primaryAction && renderButton(overviewModel.primaryAction, true, 'flex-1')}
+              </>
+            )}
+            {overviewModel.mode === 'ahead' && (
+              <>
+                {overviewModel.primaryAction && renderButton(overviewModel.primaryAction, true, 'flex-1')}
+                {overviewModel.secondaryAction && renderButton(overviewModel.secondaryAction, false, 'shrink-0')}
+              </>
+            )}
+            {overviewModel.mode !== 'dirty' &&
+              overviewModel.mode !== 'ahead' &&
+              overviewModel.primaryAction &&
+              renderButton(overviewModel.primaryAction, true, 'w-full')}
+          </div>
+        )}
       </div>
 
+      {/* Commit / Push / Create PR Dialog */}
       {/* Commit / Push / Create PR Dialog */}
       <Dialog
         open={actionDialogOpen}

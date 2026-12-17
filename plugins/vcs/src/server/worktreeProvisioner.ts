@@ -150,11 +150,7 @@ export function createWorktreeProvisioner(deps: {
           state.createdBranchOid = baseCommitOid
           await journal?.checkpoint(state)
           onProgress({ stageKey: 'worktree.progress.creating' })
-          await git.run(['worktree', 'add', worktreePath, branch], {
-            cwd,
-            signal,
-            timeoutMs: 120_000
-          })
+          await git.run(['worktree', 'add', worktreePath, branch], { skipHooks: true, cwd, signal, timeoutMs: 120_000 })
           const [checkedOutOid, checkedOutRef] = await Promise.all([
             git.run(['rev-parse', '--verify', 'HEAD'], { cwd: worktreePath, signal }).then((out) => out.trim()),
             currentHeadRef(git, worktreePath, signal)
@@ -166,7 +162,7 @@ export function createWorktreeProvisioner(deps: {
           }
         } else {
           onProgress({ stageKey: 'worktree.progress.creating' })
-          await git.run(['worktree', 'add', worktreePath, branch], { cwd, signal, timeoutMs: 120_000 })
+          await git.run(['worktree', 'add', worktreePath, branch], { skipHooks: true, cwd, signal, timeoutMs: 120_000 })
         }
       } catch (error) {
         // Fork cleanup belongs to the host, which can prove ownership even after a restart.

@@ -87,6 +87,7 @@ import { type DiffReviewTargetRequest, LazyDiffReviewPanel } from '@renderer/com
 import type { DiffLineComment } from '@renderer/components/diff/StyledDiffView'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { FilePreviewNavigationProvider, hasRenderedFilePreview } from '@renderer/components/FilePreview'
+import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
 import type { PluginRightPanelCapability } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { usePluginRightPanelCapabilities } from '@renderer/components/plugins/usePluginRightPanelCapabilities'
 import { letters, StreamStyleContext } from '@renderer/components/StreamText'
@@ -143,6 +144,7 @@ import {
 } from '../../diff/agentTurnDiffModel'
 import { useAgentMessageListProviderValue } from '../../messages/agentMessageListAdapter'
 import { AgentBrowserView } from './AgentBrowserView'
+import { AgentOverviewQuickNav } from './AgentOverviewQuickNav'
 import { AgentResourceHeaderControls, AgentResourceHeaderMenu, useResourceTabPrefix } from './AgentResourceHeaderSlot'
 import {
   type AgentPreviewUrlCandidate,
@@ -278,6 +280,7 @@ interface AgentRightPaneMeta {
   workspacePath?: string
   workspaceName?: string
   workspaceType?: AgentWorkspaceType
+  browserEnabled?: boolean
   /** Active model — supplies the context-usage denominator and guards against stale readings. */
   model?: Model
   /** Switches the session's model, asking first when the session already has messages. */
@@ -1464,6 +1467,7 @@ function AgentRightPaneStateProvider({
       workspacePath,
       workspaceName,
       workspaceType,
+      browserEnabled,
       model,
       onModelChange
     }),
@@ -1473,6 +1477,7 @@ function AgentRightPaneStateProvider({
       subscriptionUsageRevision,
       agentId,
       agentName,
+      browserEnabled,
       conversationState,
       model,
       onModelChange,
@@ -2697,6 +2702,8 @@ function AgentDetailsContent() {
         workspacePath={meta.workspacePath}
         workspaceName={meta.workspaceName}
         workspaceType={meta.workspaceType}
+        quickNav={<AgentOverviewQuickNav browserEnabled={meta.browserEnabled ?? true} />}
+        headerActions={<AgentSessionHeaderSlots />}
         onOpenFlow={
           actions.canOpenAgentToolFlow
             ? (input) => {

@@ -35,7 +35,11 @@ export const githubServerPlugin = defineServerPlugin({
       },
       workspace: {
         status: os.workspace.status.handler(({ input, context }) =>
-          adapter.getWorkspaceStatus(input.workspacePath, context.signal)
+          adapter.getWorkspaceStatus(input.workspacePath, {
+            signal: context.signal,
+            sessionId: input.sessionId,
+            force: input.force
+          })
         )
       },
       pr: {
@@ -46,7 +50,7 @@ export const githubServerPlugin = defineServerPlugin({
           adapter.getCheckLog(
             input.workspacePath,
             input.runId,
-            { jobId: input.jobId, jobName: input.jobName },
+            { jobId: input.jobId, jobName: input.jobName, owner: input.owner, repo: input.repo },
             context.signal
           )
         ),

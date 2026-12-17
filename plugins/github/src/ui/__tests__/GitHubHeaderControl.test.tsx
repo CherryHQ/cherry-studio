@@ -109,6 +109,8 @@ vi.mock('@cherrystudio/ui', () => {
 
   return {
     Badge,
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
+    Skeleton: () => <div />,
     Button,
     Checkbox,
     Dialog,
@@ -231,7 +233,7 @@ describe('GitHubHeaderControl', () => {
       )
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'header.menu.create_pr' }))
+    fireEvent.click(screen.getByRole('button', { name: 'header.quick.create_pr' }))
     const checkbox = screen.getByTestId<HTMLInputElement>('mock-checkbox')
     expect(checkbox.checked).toBe(true)
   })
