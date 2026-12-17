@@ -18,9 +18,9 @@ import {
   ScrollArea
 } from '@cherrystudio/ui'
 
-import type { BranchRow, GitRefItem, VcsRpcContract } from '../server/rpcContract'
-
-const PAGE_SIZE = 100
+import type { BranchPage, BranchRow, GitRefItem, VcsRpcContract } from '../server/rpcContract'
+import { REF_PAGE_SIZE as PAGE_SIZE } from '../shared/refList'
+import type { PickerReadMode } from './useWorkspaceBranch'
 
 export interface GitRefPickerPopoverProps {
   readonly parentPath: string
@@ -34,7 +34,7 @@ export interface GitRefPickerPopoverProps {
   readonly renderFooter?: (item: GitRefItem) => ReactNode
   readonly compare?: boolean
   readonly onSelect: (item: GitRefItem) => void
-  readonly onCurrentBranchChange?: (branch: string | null) => void
+  readonly onCurrentBranchChange?: (branch: string | null, mode?: PickerReadMode) => void
 }
 
 export function GitRefPickerPopover({
@@ -152,6 +152,7 @@ function BranchList({
   const rpc = usePluginRpcClient<VcsRpcContract>()
   // Keep the pinned order stable if the selected base changes between pages.
   const [pinnedRef] = useState(activeRef)
+  const [cached, setCached] = useState<BranchPage>()
   const [ready, setReady] = useState(!query)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => {
@@ -167,9 +168,20 @@ function BranchList({
       ready && (!previous || index * PAGE_SIZE < previous.totalCount)
         ? (['vcs.branches', parentPath, query, pinnedRef, index * PAGE_SIZE] as const)
         : null,
-    ([, path, search, active, offset]: readonly [string, string, string, string | undefined, number]) => {
+    async ([, path, search, active, offset]: readonly [string, string, string, string | undefined, number]) => {
       const controller = new AbortController()
       pending.current = controller
+      if (!offset && !search) {
+        const page = await rpc.worktree.getCachedRefs(
+          { parentPath: path, activeRef: active, limit: PAGE_SIZE },
+          { signal: controller.signal }
+        )
+        controller.signal.throwIfAborted()
+        if (page) {
+          setCached(page)
+          if (!page.shouldRevalidate) return page
+        }
+      }
       return rpc.worktree.listRefs(
         { parentPath: path, query: search || undefined, activeRef: active, offset, limit: PAGE_SIZE },
         { signal: controller.signal }
@@ -177,22 +189,22 @@ function BranchList({
     },
     { revalidateFirstPage: false, revalidateOnFocus: false, revalidateOnReconnect: false, shouldRetryOnError: false }
   )
-  const first = data?.[0]
+  const first = data?.[0] ?? cached
   useEffect(() => {
     if (!first || query) return
-    onCurrentBranchChange?.(first.currentBranch)
+    onCurrentBranchChange?.(first.currentBranch, first === cached ? 'prefer-cache' : 'refresh')
     onInitialSelection?.(
       first.items.find(({ local }) => (pinnedRef ? local?.ref === pinnedRef : local?.isCurrent))?.local
     )
-  }, [first, query, pinnedRef, onCurrentBranchChange, onInitialSelection])
+  }, [first, cached, query, pinnedRef, onCurrentBranchChange, onInitialSelection])
 
   const rows = useMemo(() => {
     const unique = new Map<string, BranchRow>()
-    for (const page of data ?? []) {
+    for (const page of data ?? (cached ? [cached] : [])) {
       for (const row of page.items) unique.set(row.name, row)
     }
     return [...unique.values()]
-  }, [data])
+  }, [data, cached])
   const viewport = useRef<HTMLDivElement>(null)
   const list = useVirtualizer({
     count: rows.length,

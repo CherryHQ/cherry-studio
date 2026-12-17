@@ -8,7 +8,7 @@ import type { BranchRow, GitRefItem } from '../../server/rpcContract'
 import { GitRefPickerPopover } from '../GitRefPickerPopover'
 import { WorktreeBaseRefPicker } from '../WorktreeBaseRefPicker'
 
-const worktree = { getCurrentBranch: vi.fn(), listRefs: vi.fn() }
+const worktree = { getCachedRefs: vi.fn().mockResolvedValue(null), getCurrentBranch: vi.fn(), listRefs: vi.fn() }
 const rpc = { worktree }
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   usePluginRpcClient: () => rpc,
@@ -42,6 +42,14 @@ describe('GitRefPickerPopover', () => {
     cleanup()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('shows the preloaded first page without requesting it again', async () => {
+    worktree.getCachedRefs.mockResolvedValueOnce({ items: [row('cached')], totalCount: 1, currentBranch: 'main' })
+    render(<GitRefPickerPopover parentPath="/repo" triggerText="Pick" triggerTestId="pick" onSelect={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Pick' }))
+    expect(await screen.findByTitle('cached')).toBeTruthy()
+    expect(worktree.listRefs).not.toHaveBeenCalled()
   })
 
   it('appends more rows on scroll and replaces them with full-repository search results', async () => {

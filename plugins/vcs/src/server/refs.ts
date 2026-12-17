@@ -153,6 +153,15 @@ export async function listBranchPage(git: Git, input: ListRefsInput, signal?: Ab
     { query, limit: Number.MAX_SAFE_INTEGER, forPicker: true },
     signal
   )
+  return branchPage({ items, currentBranch }, limit, offset, activeRef)
+}
+
+export function branchPage(
+  { items, currentBranch }: Pick<RefListResult, 'items' | 'currentBranch'>,
+  limit: number,
+  offset = 0,
+  activeRef?: string
+) {
   const rows = groupGitRefs(items, activeRef)
   return { items: rows.slice(offset, offset + limit), totalCount: rows.length, currentBranch }
 }

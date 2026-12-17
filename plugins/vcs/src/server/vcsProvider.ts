@@ -37,6 +37,7 @@ const WORKTREE_ENTITY_NAMESPACE = 'worktree'
 export interface CreateGitVcsProviderOptions {
   /** Directory for the throwaway Git index files `captureTreeSnapshot` writes. */
   readonly tempDir: string
+  readonly onCheckout?: () => void
   readonly storage?: PluginStorageHandle
 }
 
@@ -427,7 +428,11 @@ export function createGitVcsProvider(git: Git, opts: CreateGitVcsProviderOptions
       if (input.baseRef) assertSafeRef(input.baseRef, 'base ref')
       const args = input.create ? ['checkout', '-b', input.branch] : ['checkout', input.branch]
       if (input.create && input.baseRef) args.push(input.baseRef)
-      await git.run(args, { cwd: root, signal })
+      try {
+        await git.run(args, { cwd: root, signal })
+      } finally {
+        opts.onCheckout?.()
+      }
     },
 
     async listCommits(cwd, input, callOpts) {

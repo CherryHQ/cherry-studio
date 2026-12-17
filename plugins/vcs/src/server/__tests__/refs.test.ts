@@ -6,7 +6,12 @@ import path from 'node:path'
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { type ServerPluginContext, invokePluginRpc } from '@cherrystudio/plugin-sdk/server'
+
+import { type VcsProvider, vcsProviderToken } from '../../contract'
+import { REF_LIST_LIMIT } from '../../shared/refList'
 import { createGit, GitCommandError } from '../git'
+import { vcsServerPlugin } from '../index'
 import {
   getWorkspaceCurrentBranch,
   groupGitRefs,
@@ -255,6 +260,60 @@ describe('listGitRefs and getWorkspaceCurrentBranch', () => {
     })
     failure = new GitCommandError('unavailable', [], 128, 'worktree unavailable')
     await expect(listWorktrees(legacyGit, repo)).rejects.toBe(failure)
+  })
+
+  it('serves a cached branch only for its checkout, and invalidates stale refs after checkout or live inspection', async () => {
+    let router!: Parameters<typeof invokePluginRpc>[0]
+    let provider!: VcsProvider
+    await vcsServerPlugin.setup!({
+      system: { shellEnv: async () => cleanShellEnv, findExecutable: async () => gitPath },
+      paths: { data: tmp },
+      storage: { kv: { list: async () => [] } },
+      memoryCache: new Map<string, unknown>(),
+      registerProvider: (token: typeof vcsProviderToken, value: VcsProvider) => {
+        if (token === vcsProviderToken) provider = value
+      },
+      registerRpcRouter: (value: typeof router) => {
+        router = value
+      },
+      hooks: { tap: () => {} },
+      onDispose: () => {}
+    } as unknown as ServerPluginContext)
+    const call = async (method: string[], input: unknown) => {
+      const result = await invokePluginRpc(router, method, input, {
+        pluginId: vcsServerPlugin.id,
+        generation: 1,
+        signal: new AbortController().signal
+      })
+      if (!result.ok) throw new Error(result.error.message)
+      return result.data
+    }
+    const branch = (workspacePath: string, readMode: 'prefer-cache' | 'refresh' = 'prefer-cache') =>
+      call(['worktree', 'getCurrentBranch'], { workspacePath, readMode })
+
+    expect(await branch(repo)).toEqual({ branch: 'feat/current' })
+    sh(repo, 'checkout', 'main')
+    expect(await branch(repo)).toEqual({ branch: 'feat/current', shouldRevalidate: true })
+    expect(await branch(path.join(tmp, 'wt-a'))).toEqual({ branch: 'feat/worktree-a' })
+    expect(await branch(repo, 'refresh')).toEqual({ branch: 'main' })
+
+    await provider.checkoutBranch(repo, { branch: 'feat/current' })
+    expect(await branch(repo)).toEqual({ branch: 'feat/current' })
+    await call(['branch', 'switch'], {
+      workspacePath: repo,
+      targetRef: 'refs/heads/main',
+      targetKind: 'local',
+      strategy: 'normal'
+    })
+    const listInput = { parentPath: repo, limit: REF_LIST_LIMIT }
+    const pickerInput = { workspacePath: repo, readMode: 'prefer-cache', preloadLimit: REF_LIST_LIMIT }
+    expect(await call(['worktree', 'getCurrentBranch'], pickerInput)).toEqual({ branch: 'main' })
+    expect(await call(['worktree', 'listRefs'], listInput)).toEqual(await listBranchPage(git, listInput))
+    expect(await call(['worktree', 'getCachedRefs'], listInput)).toMatchObject({ currentBranch: 'main' })
+    sh(repo, 'checkout', 'feat/current')
+    const target = { workspacePath: repo, targetRef: 'refs/heads/feat/current', targetKind: 'local' }
+    expect(await call(['branch', 'inspectSwitch'], target)).toMatchObject({ isCurrent: true })
+    expect(await call(['worktree', 'getCachedRefs'], listInput)).toBeNull()
   })
 
   it('inspects dirty working trees and linked worktrees before switching', async () => {
