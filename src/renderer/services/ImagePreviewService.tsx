@@ -21,9 +21,11 @@ import { isWin } from '@renderer/utils/platform'
 
 const logger = loggerService.withContext('ImagePreviewService')
 
-type PreviewProps = { src: string } & PopupInjectedProps<void>
+type PreviewImage = Pick<ImagePreviewItem, 'src' | 'mimeType'>
 
-const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, open, resolve }) => {
+type PreviewProps = PreviewImage & PopupInjectedProps<void>
+
+const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, mimeType, open, resolve }) => {
   const { t } = useTranslation()
   const labels = useMemo<Partial<ImagePreviewLabels>>(
     () => ({
@@ -83,7 +85,7 @@ const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, open, resolve }) =
     <ImagePreviewDialog
       actions={contextActions}
       className={isWin ? '[--image-preview-titlebar-height:env(titlebar-area-height,0px)]' : undefined}
-      items={[{ id: src, src }]}
+      items={[{ id: src, src, mimeType }]}
       labels={labels}
       onOpenChange={handleVisibleChange}
       open={open}
@@ -91,7 +93,7 @@ const ImagePreviewContainer: React.FC<PreviewProps> = ({ src, open, resolve }) =
   )
 }
 
-const imagePreviewPopup = createPopup<{ src: string }, void>(ImagePreviewContainer, { dismissResult: undefined })
+const imagePreviewPopup = createPopup<PreviewImage, void>(ImagePreviewContainer, { dismissResult: undefined })
 
 export type { ImageInput, ImagePreviewOptions }
 
@@ -104,7 +106,13 @@ export class ImagePreviewService {
   static async show(input: ImageInput, options: ImagePreviewOptions = {}): Promise<void> {
     try {
       const src = await imageInputToPreviewUrl(input, options)
-      await imagePreviewPopup.show({ src })
+      const mimeType =
+        input instanceof Blob
+          ? input.type
+          : input instanceof SVGElement && options.format === 'svg'
+            ? 'image/svg+xml'
+            : undefined
+      await imagePreviewPopup.show({ src, mimeType })
     } catch (error) {
       logger.error('Failed to show image preview:', error as Error)
       throw error

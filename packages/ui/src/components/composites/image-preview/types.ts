@@ -3,6 +3,7 @@ import type * as React from 'react'
 export interface ImagePreviewItem {
   id: string
   src: string
+  mimeType?: string
   alt?: string
   title?: string
   metadata?: unknown
