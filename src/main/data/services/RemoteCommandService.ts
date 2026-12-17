@@ -1,4 +1,4 @@
-import { and, count, eq } from 'drizzle-orm'
+import { and, count, eq, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import type { RemoteFailure } from '@cherrystudio/remote-protocol'
@@ -94,16 +94,15 @@ export class RemoteCommandService {
           : { kind: 'conflict' }
       }
       // Keep deduplication receipts for the grant lifetime; reject new work instead of replaying expired commands.
-      const deviceCount = tx
-        .select({ count: count() })
+      // Single covering-index scan computes both per-device and global counts without stale in-memory state.
+      const counts = tx
+        .select({
+          globalCount: count(),
+          deviceCount: sql<number>`coalesce(sum(CASE WHEN ${remoteCommandTable.deviceId} = ${key.deviceId} THEN 1 ELSE 0 END), 0)`
+        })
         .from(remoteCommandTable)
-        .where(eq(remoteCommandTable.deviceId, key.deviceId))
-        .get()!.count
-      if (
-        deviceCount >= DEVICE_RECEIPTS ||
-        tx.select({ count: count() }).from(remoteCommandTable).get()!.count >= GLOBAL_RECEIPTS
-      )
-        return { kind: 'exhausted' }
+        .get()!
+      if (counts.deviceCount >= DEVICE_RECEIPTS || counts.globalCount >= GLOBAL_RECEIPTS) return { kind: 'exhausted' }
       const row = tx
         .insert(remoteCommandTable)
         .values({

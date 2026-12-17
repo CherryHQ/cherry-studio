@@ -1,3 +1,4 @@
+import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { artifactService } from '@data/services/ArtifactService'
 import { assistantDataService } from '@data/services/AssistantService'
@@ -19,14 +20,14 @@ export const artifactHandlers: HandlersFor<ArtifactSchemas> = {
   '/agents/:agentId/artifacts': {
     GET: async ({ params, query }) => {
       const parsed = parseQuery(query)
-      if (!agentService.getAgent(params.agentId)) throw DataApiErrorFactory.notFound('Agent', params.agentId)
+      if (!agentService.agentExists(params.agentId)) throw DataApiErrorFactory.notFound('Agent', params.agentId)
       return artifactService.list({ agentId: params.agentId }, parsed)
     }
   },
   '/assistants/:id/artifacts': {
     GET: async ({ params, query }) => {
       const parsed = parseQuery(query)
-      assistantDataService.getById(params.id)
+      assistantDataService.assertActiveTx(application.get('DbService').getDb(), params.id)
       return artifactService.list({ assistantId: params.id }, parsed)
     }
   }

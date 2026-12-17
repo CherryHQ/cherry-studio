@@ -564,9 +564,20 @@ export class AgentTaskService {
           : sorted.slice(0, limit)
         : sorted
 
-    const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(sliced.map((task) => task.id))
+    const slicedIds = sliced.map((task) => task.id)
+    const sessionIds = agentSessionService.getTaskSessionIdsByScheduleIds(slicedIds)
+    const channelIdsByTaskId =
+      typeof agentChannelService.getSubscribedChannelIdsByTaskIds === 'function'
+        ? agentChannelService.getSubscribedChannelIdsByTaskIds(slicedIds)
+        : undefined
     return {
-      tasks: sliced.map((s) => this.toScheduledTaskEntity(s, sessionIds.get(s.id) ?? null)),
+      tasks: sliced.map((s) =>
+        this.toScheduledTaskEntity(
+          s,
+          sessionIds.get(s.id) ?? null,
+          channelIdsByTaskId ? (channelIdsByTaskId.get(s.id) ?? []) : undefined
+        )
+      ),
       total: filtered.length,
       activeTotal: filtered.filter((schedule) => deriveStatus(schedule) === 'active').length
     }
@@ -735,7 +746,11 @@ export class AgentTaskService {
   // Mappers (snapshot → entity)
   // ------------------------------------------------------------------
 
-  private toScheduledTaskEntity(snapshot: JobScheduleSnapshot, reuseSessionId: string | null): ScheduledTaskEntity {
+  private toScheduledTaskEntity(
+    snapshot: JobScheduleSnapshot,
+    reuseSessionId: string | null,
+    preloadedChannelIds?: readonly string[]
+  ): ScheduledTaskEntity {
     const tmpl = normalizeAgentTaskTemplate(snapshot.jobInputTemplate)
     if (!tmpl) {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task template')
@@ -743,7 +758,10 @@ export class AgentTaskService {
     if (snapshot.trigger.kind === 'external') {
       throw DataApiErrorFactory.invalidOperation('read task', 'invalid agent task trigger')
     }
-    const channelRows = agentChannelService.getSubscribedChannels(snapshot.id)
+    const channelIds =
+      preloadedChannelIds !== undefined
+        ? [...preloadedChannelIds]
+        : agentChannelService.getSubscribedChannels(snapshot.id).map((c) => c.id)
     const reuse = readTaskSessionReuse(snapshot.metadata)
     return {
       id: snapshot.id,
@@ -758,7 +776,7 @@ export class AgentTaskService {
       workspace: tmpl.workspace,
       reuseSession: reuse.enabled,
       reuseSessionId: reuse.enabled ? reuseSessionId : null,
-      channelIds: channelRows.map((c) => c.id),
+      channelIds,
       nextRun: snapshot.nextRun,
       lastRun: snapshot.lastRun,
       enabled: snapshot.enabled,
