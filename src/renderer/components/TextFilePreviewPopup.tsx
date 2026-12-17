@@ -23,7 +23,9 @@ type Props = OwnProps & PopupInjectedProps<void>
 function captureActiveOpener(): HTMLElement | null {
   if (typeof document === 'undefined') return null
   const active = document.activeElement
-  return active instanceof HTMLElement && !active.closest('[data-slot="dialog-content"]') ? active : null
+  return active instanceof HTMLElement && active !== document.body && !active.closest('[data-slot="dialog-content"]')
+    ? active
+    : null
 }
 
 const PopupContainer: React.FC<Props> = ({ text, title, extension, opener, open, resolve }) => {

@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Activity, useEffect, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@cherrystudio/ui'
 import { DIALOG_UNMOUNT_DELAY_MS } from '@cherrystudio/ui/utils'
 import { OPEN_MAIN_ROUTE_EVENT } from '@renderer/services/mainWindowNavigation'
 import type { ResourceEditDialogTarget } from '@renderer/types/resourceCatalog'
@@ -263,21 +264,35 @@ describe('ResourceEditDialogHost', () => {
     }
   })
 
-  it('returns focus to the pre-menu trigger when opened from a closing menu', () => {
-    vi.useFakeTimers()
-    // The menu's Edit action, wired to the workspace below, sets the target.
-    let openEditor: () => void = () => {}
-    let menu: HTMLElement | null = null
+  it('returns focus to the pre-menu trigger when opened from a real dropdown menu (conditional host)', async () => {
     try {
       function Workspace() {
         const [target, setTarget] = useState<ResourceEditDialogTarget | null>(null)
-        openEditor = () => setTarget({ kind: 'assistant', id: 'assistant-1' })
+        const [menuOpen, setMenuOpen] = useState(false)
         return (
           <>
-            <button type="button" id="more-trigger">
-              More
-            </button>
-            {/* Conditional mount, as in Topics: no host (hence no focus listener)
+            <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+              <DropdownMenuTrigger asChild>
+                <button type="button">More</button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    // Production (CommandPopupMenu) dispatches Edit while the
+                    // menu is still exiting — immediately, or one frame after
+                    // close starts — so a conditional host mounts with the menu
+                    // content still in the DOM and the item focused. jsdom
+                    // Presence unmounts on close (no exit animation runs), so
+                    // stage that same state with the real Radix DOM: dispatch
+                    // first, close on the next tick.
+                    setTarget({ kind: 'assistant', id: 'assistant-1' })
+                    window.setTimeout(() => setMenuOpen(false), 0)
+                  }}>
+                  Edit assistant
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {/* Conditional mount, as in Topics: no host (hence no focus listener
                 exists before the edit target is set. */}
             {target ? (
               <ResourceEditDialogHost target={target} onOpenChange={(open) => !open && setTarget(null)} />
@@ -292,34 +307,29 @@ describe('ResourceEditDialogHost', () => {
       expect(trigger).toHaveFocus()
       expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
 
-      // The DOM Radix renders for an open/exiting dropdown menu: content labelled
-      // by its trigger's id, focus on the item. Selecting Edit defers the action
-      // one frame, so the host mounts while this content is still in the DOM.
-      menu = document.createElement('div')
-      menu.setAttribute('data-slot', 'dropdown-menu-content')
-      menu.setAttribute('role', 'menu')
-      menu.setAttribute('aria-labelledby', 'more-trigger')
-      const menuItem = document.createElement('div')
-      menuItem.setAttribute('role', 'menuitem')
-      menuItem.tabIndex = -1
-      menuItem.textContent = 'Edit'
-      menu.appendChild(menuItem)
-      document.body.appendChild(menu)
-      menuItem.addEventListener('click', () => openEditor())
-      menuItem.focus()
-      expect(menuItem).toHaveFocus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
+      const item = await screen.findByRole('menuitem', { name: 'Edit assistant' })
 
-      fireEvent.click(menuItem)
-      expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
+      // The contract the host's menu-trigger recovery relies on, asserted
+      // against the real Radix DOM (not a hand-built stand-in): Radix labels
+      // the content with its trigger's id.
+      expect(trigger.id).not.toBe('')
+      expect(item.closest('[data-slot="dropdown-menu-content"]')).toHaveAttribute('aria-labelledby', trigger.id)
+
+      item.focus()
+      expect(item).toHaveFocus()
+
+      fireEvent.click(item)
+      expect(await screen.findByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'true')
       // The real Dialog's focus scope has taken focus into the dialog by now;
       // the host captured the trigger before that, in its layout effect.
-      expect(screen.getByRole('button', { name: 'close' })).toHaveFocus()
+      await waitFor(() => expect(screen.getByRole('button', { name: 'close' })).toHaveFocus())
+      // The staged close lands; the menu content unmounts under the dialog.
+      await waitFor(() => expect(screen.queryByRole('menuitem')).not.toBeInTheDocument())
 
-      // The menu finishes unmounting while the dialog is open, so the focused
-      // item would go stale. Focus the dialog close control as in production.
-      menu.remove()
       const close = screen.getByRole('button', { name: 'close' })
       close.focus()
+      vi.useFakeTimers()
       fireEvent.click(close)
       expect(screen.getByTestId('assistant-edit-dialog')).toHaveAttribute('data-open', 'false')
 
@@ -327,7 +337,6 @@ describe('ResourceEditDialogHost', () => {
         vi.advanceTimersByTime(DIALOG_UNMOUNT_DELAY_MS)
       })
       expect(screen.queryByTestId('assistant-edit-dialog')).not.toBeInTheDocument()
-      expect(document.activeElement).toBe(document.body)
 
       act(() => {
         vi.advanceTimersByTime(50)
@@ -335,7 +344,6 @@ describe('ResourceEditDialogHost', () => {
       expect(trigger).toHaveFocus()
       expect(document.activeElement).not.toBe(document.body)
     } finally {
-      menu?.remove()
       vi.useRealTimers()
     }
   })

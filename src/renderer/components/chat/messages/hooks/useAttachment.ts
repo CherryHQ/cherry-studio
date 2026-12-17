@@ -23,7 +23,11 @@ export function useAttachment() {
       // Prefer the opener threaded from the initiating click when present.
       const entryActive = typeof document !== 'undefined' ? document.activeElement : null
       const entryOpener =
-        entryActive instanceof HTMLElement && !entryActive.closest('[data-slot="dialog-content"]') ? entryActive : null
+        entryActive instanceof HTMLElement &&
+        entryActive !== document.body &&
+        !entryActive.closest('[data-slot="dialog-content"]')
+          ? entryActive
+          : null
       const resolvedOpener = opener?.isConnected ? opener : entryOpener
       try {
         if (fileType === FILE_TYPE.TEXT) {
