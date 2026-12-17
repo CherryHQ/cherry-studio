@@ -360,6 +360,231 @@ describe('useProviderEndpointActions', () => {
     expect(toast.error).toHaveBeenCalledWith('This API host is not allowed')
   })
 
+  it('serializes three overlapping host saves instead of racing their fresh reads', async () => {
+    const PRESET_HOST = 'https://preset.example.com'
+    const staleProvider = {
+      id: 'cohost',
+      name: 'Cohost',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: PRESET_HOST },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: PRESET_HOST }
+      },
+      settings: {}
+    } as any
+
+    const events: string[] = []
+    let resolveFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve
+    })
+    const recordPatch = (payload: any) => {
+      const host = payload.endpointConfigs[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS].baseUrl as string
+      events.push(`patch:${host}`)
+      return events.filter((event) => event.startsWith('patch:')).length === 1 ? firstGate : Promise.resolve(undefined)
+    }
+    patchProviderMock
+      .mockImplementationOnce(recordPatch)
+      .mockImplementationOnce(recordPatch)
+      .mockImplementationOnce(recordPatch)
+    const rowAfter = (host: string) => ({
+      ...staleProvider,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: host },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: host }
+      }
+    })
+    getProviderMock
+      .mockImplementationOnce(async () => {
+        events.push('get')
+        return rowAfter('https://a.example.com')
+      })
+      .mockImplementationOnce(async () => {
+        events.push('get')
+        return rowAfter('https://b.example.com')
+      })
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider: staleProvider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://a.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: PRESET_HOST,
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: PRESET_HOST,
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    let first!: Promise<boolean>
+    let second!: Promise<boolean>
+    let third!: Promise<boolean>
+    await act(async () => {
+      first = result.current.commitApiHost('https://a.example.com')
+      await flushEndpointAction()
+      // Both B and C land while A is still in flight; each must wait for the
+      // save queued ahead of it, not only for A.
+      second = result.current.commitApiHost('https://b.example.com')
+      await flushEndpointAction()
+      third = result.current.commitApiHost('https://c.example.com')
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirst()
+      await expect(first).resolves.toBe(true)
+      await expect(second).resolves.toBe(true)
+      await expect(third).resolves.toBe(true)
+      await flushEndpointAction()
+    })
+
+    expect(events).toEqual([
+      'patch:https://a.example.com',
+      'get',
+      'patch:https://b.example.com',
+      'get',
+      'patch:https://c.example.com'
+    ])
+    expect(patchProviderMock).toHaveBeenNthCalledWith(2, {
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://b.example.com' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://a.example.com' }
+      }
+    })
+    expect(patchProviderMock).toHaveBeenNthCalledWith(3, {
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://c.example.com' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://b.example.com' }
+      }
+    })
+  })
+
+  it('aborts a queued host save when the fresh row read fails instead of using the stale snapshot', async () => {
+    const PRESET_HOST = 'https://preset.example.com'
+    const staleProvider = {
+      id: 'cohost',
+      name: 'Cohost',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: PRESET_HOST },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: PRESET_HOST }
+      },
+      settings: {}
+    } as any
+
+    let resolveFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      resolveFirst = resolve
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+    getProviderMock.mockRejectedValueOnce(new Error('boom'))
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider: staleProvider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://a.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: PRESET_HOST,
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: PRESET_HOST,
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    let first!: Promise<boolean>
+    let second!: Promise<boolean>
+    await act(async () => {
+      first = result.current.commitApiHost('https://a.example.com')
+      await flushEndpointAction()
+      second = result.current.commitApiHost('https://b.example.com')
+      await flushEndpointAction()
+    })
+
+    await act(async () => {
+      resolveFirst()
+      await expect(first).resolves.toBe(true)
+      await expect(second).resolves.toBe(false)
+      await flushEndpointAction()
+    })
+
+    // No B patch from the stale pre-A snapshot (which would pin preset P).
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('settings.provider.save_failed: boom')
+
+    // The claim was restored, so an explicit retry of B goes through.
+    getProviderMock.mockResolvedValue({
+      ...staleProvider,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://a.example.com' },
+        [ENDPOINT_TYPE.OPENAI_RESPONSES]: { baseUrl: 'https://a.example.com' }
+      }
+    })
+    await act(async () => {
+      await expect(result.current.commitApiHost('https://b.example.com')).resolves.toBe(true)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(2)
+    expect(patchProviderMock.mock.calls[1][0].endpointConfigs[ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS].baseUrl).toBe(
+      'https://b.example.com'
+    )
+  })
+
+  it('does not retry a failed in-flight autosave when blur commits the same host', async () => {
+    let rejectFirst!: (error: unknown) => void
+    const firstGate = new Promise<void>((_resolve, reject) => {
+      rejectFirst = reject
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://proxy.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: 'https://api.openai.com',
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: 'https://api.openai.com',
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    let first!: Promise<boolean>
+    let second!: Promise<boolean>
+    await act(async () => {
+      first = result.current.commitApiHost()
+      await flushEndpointAction()
+      // Blur lands after the first patch has started, with the same host.
+      second = result.current.commitApiHost()
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      rejectFirst(
+        DataApiErrorFactory.validation({ endpointConfigs: ['Host is not allowed'] }, 'This API host is not allowed')
+      )
+      await expect(first).resolves.toBe(false)
+      await expect(second).resolves.toBe(false)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('This API host is not allowed')
+  })
+
   it('resets invalid hosts on blur without persisting or syncing', async () => {
     const { result } = renderHook(() =>
       useProviderEndpointActions({

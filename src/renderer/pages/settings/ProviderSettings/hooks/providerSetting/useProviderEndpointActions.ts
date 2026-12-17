@@ -71,10 +71,11 @@ export function useProviderEndpointActions({
 }: UseProviderEndpointActionsParams) {
   const { t } = useTranslation()
   const lastPersistedApiHostRef = useRef(trim(providerApiHost))
-  // Mutation for the most recent Host persist (debounced autosave or blur
-  // commit). A blur that lands mid-flight adopts its outcome instead of
-  // reporting success before it settles.
-  const inflightApiHostPersistRef = useRef<Promise<unknown> | null>(null)
+  // Latest queued Host persist. Each new persist chains onto the previous
+  // one's settlement at enqueue time, so overlapping saves serialize instead
+  // of racing on one captured in-flight promise.
+  const latestHostPersistRef = useRef<{ host: string; promise: Promise<boolean>; settled: Promise<void> } | null>(null)
+  const hostPersistPendingRef = useRef(false)
 
   useEffect(() => {
     lastPersistedApiHostRef.current = trim(providerApiHost)
@@ -94,34 +95,70 @@ export function useProviderEndpointActions({
     [primaryEndpoint, provider]
   )
 
-  // Rebuild a Host payload from a fresh row read when another Host save is
-  // mid-flight. `provider` still holds the pre-edit snapshot until SWR
-  // refreshes, so without this both payloads echo the same stale sibling
-  // (e.g. autosave A racing blur B on a fresh seed both carry preset P) and
-  // the second permanently pins it. Waiting for the earlier write to land
-  // first turns the echo into the post-write sibling, which the write-time
-  // delta already drops. Falls back to the prop snapshot when the row cannot
-  // be read — no worse than today.
-  const buildNextApiEndpointConfigsForHost = useCallback(
-    async (baseUrl: string) => {
-      const inFlight = inflightApiHostPersistRef.current
-      if (!provider || !inFlight) {
-        return buildNextApiEndpointConfigs(baseUrl)
+  // Enqueue a Host persist behind any pending one, registering synchronously
+  // so later saves chain onto this one. A queued save rebuilds its payload
+  // from a fresh row read after its predecessor settles; if that read fails
+  // the save aborts instead of falling back to the stale prop snapshot.
+  const enqueueHostPersist = useCallback(
+    (trimmedApiHost: string): Promise<boolean> => {
+      const previous = latestHostPersistRef.current
+      const needsFreshRead = previous !== null && hostPersistPendingRef.current
+      const run = async (): Promise<boolean> => {
+        if (!needsFreshRead || !previous || !provider) {
+          const configs = buildNextApiEndpointConfigs(trimmedApiHost)
+          if (!configs) {
+            throw new Error(getEndpointActionErrorMessage(undefined, t('settings.provider.save_failed')))
+          }
+          await patchProvider({ endpointConfigs: configs })
+          return true
+        }
+        await previous.settled
+        const fresh = await dataApiService.get(`/providers/${provider.id}`)
+        if (!fresh) {
+          throw new Error(getEndpointActionErrorMessage(undefined, t('settings.provider.save_failed')))
+        }
+        const snapshot = fresh.endpointConfigs
+        await patchProvider({
+          endpointConfigs: {
+            ...snapshot,
+            [primaryEndpoint]: { ...snapshot?.[primaryEndpoint], baseUrl: trimmedApiHost }
+          }
+        })
+        return true
       }
-      try {
-        await inFlight
-      } catch {
-        // The fresh read below still reflects the latest committed row.
-      }
-      const fresh = await dataApiService.get(`/providers/${provider.id}`).catch(() => null)
-      const snapshot = fresh?.endpointConfigs ?? provider.endpointConfigs
-      return {
-        ...snapshot,
-        [primaryEndpoint]: { ...snapshot?.[primaryEndpoint], baseUrl }
-      }
+      const promise = run()
+      const operation = { host: trimmedApiHost, promise, settled: Promise.resolve() }
+      operation.settled = promise.then(
+        () => undefined,
+        () => undefined
+      )
+      void operation.settled.then(() => {
+        if (latestHostPersistRef.current === operation) {
+          latestHostPersistRef.current = null
+          hostPersistPendingRef.current = false
+        }
+      })
+      latestHostPersistRef.current = operation
+      hostPersistPendingRef.current = true
+      return promise
     },
-    [buildNextApiEndpointConfigs, primaryEndpoint, provider]
+    [buildNextApiEndpointConfigs, patchProvider, primaryEndpoint, provider, t]
   )
+
+  // Adopt a pending persist for the same host: await its outcome without
+  // issuing a second mutation (and without retrying after its failure).
+  const adoptPendingHostPersist = useCallback(async (trimmedApiHost: string): Promise<boolean | null> => {
+    const pending = latestHostPersistRef.current
+    if (!pending || pending.host !== trimmedApiHost || !hostPersistPendingRef.current) {
+      return null
+    }
+    try {
+      await pending.promise
+      return true
+    } catch {
+      return false
+    }
+  }, [])
 
   const persistApiHostDraft = useCallback(
     async (nextApiHost: string) => {
@@ -138,34 +175,24 @@ export function useProviderEndpointActions({
         return false
       }
 
-      const nextEndpointConfigs = await buildNextApiEndpointConfigsForHost(trimmedApiHost)
-      if (!nextEndpointConfigs) {
-        return false
+      // Claim synchronously before enqueueing so overlapping saves with the
+      // same value collapse onto one queued mutation (#27843/2).
+      if (trimmedApiHost === lastPersistedApiHostRef.current) {
+        return (await adoptPendingHostPersist(trimmedApiHost)) ?? true
       }
-
-      // Claim the host synchronously before the awaited mutation so an
-      // overlapping blur + debounce pair with the same value cannot both
-      // persist a stale sibling snapshot (#27843/2). Revert on failure so a
-      // retry can proceed.
       const previousPersistedApiHost = lastPersistedApiHostRef.current
       lastPersistedApiHostRef.current = trimmedApiHost
-      const mutation = patchProvider({ endpointConfigs: nextEndpointConfigs })
-      inflightApiHostPersistRef.current = mutation
       try {
-        await mutation
+        await enqueueHostPersist(trimmedApiHost)
       } catch (error) {
         if (lastPersistedApiHostRef.current === trimmedApiHost) {
           lastPersistedApiHostRef.current = previousPersistedApiHost
         }
         throw error
-      } finally {
-        if (inflightApiHostPersistRef.current === mutation) {
-          inflightApiHostPersistRef.current = null
-        }
       }
       return true
     },
-    [buildNextApiEndpointConfigsForHost, patchProvider, provider]
+    [adoptPendingHostPersist, enqueueHostPersist, provider]
   )
 
   const debouncedPersistApiHost = useMemo(
@@ -223,44 +250,26 @@ export function useProviderEndpointActions({
           return false
         }
 
-        const nextEndpointConfigs = await buildNextApiEndpointConfigsForHost(trimmedApiHost)
-        if (!nextEndpointConfigs) {
-          return false
-        }
-
         if (trimmedApiHost !== trim(apiHost)) {
           setApiHost(trimmedApiHost)
         }
 
-        if (trimmedApiHost !== lastPersistedApiHostRef.current) {
-          // Same synchronous claim as the debounced path: overlapping saves
-          // with the same host collapse into one mutation (#27843/2).
-          const previousPersistedApiHost = lastPersistedApiHostRef.current
-          lastPersistedApiHostRef.current = trimmedApiHost
-          const mutation = patchProvider({ endpointConfigs: nextEndpointConfigs })
-          inflightApiHostPersistRef.current = mutation
-          try {
-            await mutation
-          } catch (error) {
-            if (lastPersistedApiHostRef.current === trimmedApiHost) {
-              lastPersistedApiHostRef.current = previousPersistedApiHost
-            }
-            throw error
-          } finally {
-            if (inflightApiHostPersistRef.current === mutation) {
-              inflightApiHostPersistRef.current = null
-            }
+        // Same synchronous claim as the debounced path: a blur for the host
+        // already claimed adopts the pending persist (success or failure)
+        // instead of reporting success early or retrying after a failure.
+        if (trimmedApiHost === lastPersistedApiHostRef.current) {
+          return (await adoptPendingHostPersist(trimmedApiHost)) ?? true
+        }
+
+        const previousPersistedApiHost = lastPersistedApiHostRef.current
+        lastPersistedApiHostRef.current = trimmedApiHost
+        try {
+          await enqueueHostPersist(trimmedApiHost)
+        } catch (error) {
+          if (lastPersistedApiHostRef.current === trimmedApiHost) {
+            lastPersistedApiHostRef.current = previousPersistedApiHost
           }
-        } else if (inflightApiHostPersistRef.current) {
-          // A Host persist for this value is already in flight (e.g. the
-          // debounced autosave fired just before blur): adopt its outcome
-          // instead of reporting success before it settles. The owner reports
-          // the failure toast, so stay silent and return false here.
-          try {
-            await inflightApiHostPersistRef.current
-          } catch {
-            return false
-          }
+          throw error
         }
 
         return true
@@ -271,10 +280,10 @@ export function useProviderEndpointActions({
       }
     },
     [
+      adoptPendingHostPersist,
       apiHost,
-      buildNextApiEndpointConfigsForHost,
       debouncedPersistApiHost,
-      patchProvider,
+      enqueueHostPersist,
       provider,
       providerApiHost,
       setApiHost,
