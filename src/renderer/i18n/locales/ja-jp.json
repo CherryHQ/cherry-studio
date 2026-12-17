@@ -6155,6 +6155,7 @@
   "settings.mcp.updateError": "サーバーの更新に失敗しました",
   "settings.mcp.updateSuccess": "サーバーが正常に更新されました",
   "settings.mcp.url": "URL",
+  "settings.mcp.workingDirectory": "作業ディレクトリ",
   "settings.menuGroups.automation": "効率",
   "settings.menuGroups.builtinTools": "ツール",
   "settings.menuGroups.capabilities": "拡張機能",
