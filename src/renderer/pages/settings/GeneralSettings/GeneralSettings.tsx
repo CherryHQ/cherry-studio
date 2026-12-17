@@ -1,6 +1,6 @@
-import { ChevronDown } from 'lucide-react'
+import { Bug, ChevronDown } from 'lucide-react'
 import type { FC, FocusEvent } from 'react'
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -42,7 +42,12 @@ import { useTimer } from '@renderer/hooks/useTimer'
 import { appLanguageOptions, isAppLanguage } from '@renderer/i18n/languages'
 import i18n from '@renderer/i18n/resolver'
 import { ipcApi } from '@renderer/ipc'
-import { settingsControlClasses } from '@renderer/pages/settings/settingsStyles'
+import {
+  settingsControlClasses,
+  settingsFlatDividerClassName,
+  settingsFlatFieldClassName,
+  settingsFlatGroupClassName
+} from '@renderer/pages/settings/settingsStyles'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { formatErrorMessage } from '@renderer/utils/error'
@@ -129,6 +134,7 @@ const GeneralSettings: FC = () => {
       : defaultLanguage
   const [proxyUrl, setProxyUrl] = useState<string>(storeProxyUrl)
   const [proxyBypassRules, setProxyBypassRules] = useState<string>(storeProxyBypassRules)
+  const developerActionId = useId()
   const [isSavingDeveloperSettings, setIsSavingDeveloperSettings] = useState(false)
   const developerSettingsSaving = useRef(false)
   const [proxyTestLoading, setProxyTestLoading] = useState(false)
@@ -380,17 +386,19 @@ const GeneralSettings: FC = () => {
       <SettingsPageHeader
         title={t('settings.general.common.title')}
         description={t('settings.general.common.description')}
+        className="mb-5"
       />
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('common.language')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={cn(settingsFlatGroupClassName, 'mt-6')}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('common.language')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-display-language" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.general.interface_language')}</SettingRowTitle>
           <Select value={displayLanguage} onValueChange={onSelectLanguage}>
             <SelectTrigger
-              variant="ghost"
               size="sm"
-              className={settingsControlClasses.select}
+              className={settingsFlatFieldClassName}
               aria-label={appLanguageOptions.find((lang) => lang.value === displayLanguage)?.label}>
               <SelectValue />
             </SelectTrigger>
@@ -408,38 +416,61 @@ const GeneralSettings: FC = () => {
             </SelectContent>
           </Select>
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.sections.startup')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.general.sections.startup')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-launch-onboot" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.launch.onboot')}</SettingRowTitle>
-          <Switch checked={launchOnBoot} onCheckedChange={(checked) => void setLaunchOnBoot(checked)} />
+          <Switch
+            aria-label={t('settings.launch.onboot')}
+            checked={launchOnBoot}
+            onCheckedChange={(checked) => void setLaunchOnBoot(checked)}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-tray-show" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.tray.show')}</SettingRowTitle>
-          <Switch checked={tray} onCheckedChange={(checked) => updateTray(checked)} />
+          <Switch
+            aria-label={t('settings.tray.show')}
+            checked={tray}
+            onCheckedChange={(checked) => updateTray(checked)}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-launch-totray" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.launch.totray')}</SettingRowTitle>
-          <Switch checked={launchToTray} onCheckedChange={(checked) => updateLaunchToTray(checked)} />
+          <Switch
+            aria-label={t('settings.launch.totray')}
+            checked={launchToTray}
+            onCheckedChange={(checked) => updateLaunchToTray(checked)}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-tray-onclose" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.tray.onclose')}</SettingRowTitle>
-          <Switch checked={trayOnClose} onCheckedChange={(checked) => updateTrayOnClose(checked)} />
+          <Switch
+            aria-label={t('settings.tray.onclose')}
+            checked={trayOnClose}
+            onCheckedChange={(checked) => updateTrayOnClose(checked)}
+          />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.sections.network')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.general.sections.network')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-proxy-mode" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.proxy.mode.title')}</SettingRowTitle>
-          <div className="flex items-center gap-2">
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
             <Button
               ref={proxyTestButtonRef}
+              className="h-8"
               type="button"
               variant="outline"
               size="sm"
@@ -461,9 +492,8 @@ const GeneralSettings: FC = () => {
                 void setProxyMode(mode)
               }}>
               <SelectTrigger
-                variant="ghost"
                 size="sm"
-                className={settingsControlClasses.select}
+                className={settingsFlatFieldClassName}
                 aria-label={t('settings.proxy.mode.title')}>
                 <SelectValue />
               </SelectTrigger>
@@ -484,7 +514,7 @@ const GeneralSettings: FC = () => {
         )}
         {storeProxyMode === 'custom' && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.proxy.address')}</SettingRowTitle>
               <Input
@@ -495,12 +525,12 @@ const GeneralSettings: FC = () => {
                   setProxyUrl(e.target.value)
                   updateProxyTestInput({ ...proxyTestInput.current, url: e.target.value })
                 }}
-                style={{ width: 220 }}
+                className={cn(settingsFlatFieldClassName, 'h-8 text-right')}
                 onBlur={onSetProxyUrl}
                 type="url"
               />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>
                 <span>{t('settings.proxy.bypass')}</span>
@@ -514,43 +544,56 @@ const GeneralSettings: FC = () => {
                   setProxyBypassRules(e.target.value)
                   updateProxyTestInput({ ...proxyTestInput.current, bypassRules: e.target.value })
                 }}
-                style={{ width: 220 }}
+                className={cn(settingsFlatFieldClassName, 'h-8 text-right')}
                 onBlur={onSetProxyBypassRules}
               />
             </SettingRow>
           </>
         )}
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-allow-private-network" className="scroll-mt-6">
           <SettingRowTitle>
             <span>{t('settings.fetch.allow_private_network')}</span>
             <HelpTooltip content={t('settings.fetch.allow_private_network_tip')} placement="right" />
           </SettingRowTitle>
           <Switch
+            aria-label={t('settings.fetch.allow_private_network')}
             checked={allowPrivateNetworkFetch}
             onCheckedChange={(checked) => void setAllowPrivateNetworkFetch(checked)}
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.sections.runtime')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.general.sections.runtime')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-hardware-acceleration" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.hardware_acceleration.title')}</SettingRowTitle>
-          <Switch checked={disableHardwareAcceleration} onCheckedChange={handleHardwareAccelerationChange} />
+          <Switch
+            aria-label={t('settings.hardware_acceleration.title')}
+            checked={disableHardwareAcceleration}
+            onCheckedChange={handleHardwareAccelerationChange}
+          />
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-prevent-sleep-when-busy" className="scroll-mt-6">
           <SettingRowTitle>{t('settings.power.prevent_sleep_when_busy')}</SettingRowTitle>
-          <Switch checked={preventSleepWhenBusy} onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)} />
+          <Switch
+            aria-label={t('settings.power.prevent_sleep_when_busy')}
+            checked={preventSleepWhenBusy}
+            onCheckedChange={(checked) => void setPreventSleepWhenBusy(checked)}
+          />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
       <ContextManagementSettings />
-      <SettingGroup theme={theme}>
-        <SettingTitle className="justify-start gap-1.5">
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2} className="justify-start gap-1.5">
           {t('settings.general.sections.retry')} <HelpTooltip content={t('settings.models.retry.description')} />
         </SettingTitle>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-retry-enabled" className="scroll-mt-6">
           <SettingRowTitle>
             {t('settings.general.retry.enabled')}
@@ -564,22 +607,22 @@ const GeneralSettings: FC = () => {
         </SettingRow>
         {retryEnabled && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.models.retry.max_attempts')}</SettingRowTitle>
-              <div className={settingsControlClasses.field}>
+              <div className={settingsControlClasses.compact}>
                 <InputNumber
                   min={1}
                   max={10}
                   step={1}
-                  className="h-8 rounded-lg px-2.5"
+                  className="h-8 rounded-lg px-2.5 text-right"
                   aria-label={t('settings.models.retry.max_attempts')}
                   value={retryMaxAttempts}
                   onBlur={(value) => void setRetryMaxAttempts(value ?? 1)}
                 />
               </div>
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
               <SettingRowTitle>{t('settings.models.retry.backoff')}</SettingRowTitle>
               <Switch
@@ -588,7 +631,7 @@ const GeneralSettings: FC = () => {
                 aria-label={t('settings.models.retry.backoff')}
               />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow className="gap-6">
               <div className="min-w-0 flex-1">
                 <SettingRowTitle className="flex items-center gap-1.5">
@@ -609,7 +652,7 @@ const GeneralSettings: FC = () => {
                       variant="outline"
                       aria-invalid={hasInvalidRetryFallbackModels || undefined}
                       className={cn(
-                        'h-7.5 min-w-0 flex-1 justify-between px-2.5 text-left font-normal',
+                        'h-8 min-w-0 flex-1 justify-between px-2.5 text-left font-normal',
                         hasInvalidRetryFallbackModels &&
                           'aria-expanded:border-error-border aria-expanded:ring-error/20 aria-invalid:border-error-border aria-invalid:ring-error/20 dark:aria-expanded:ring-error/40 dark:aria-invalid:ring-error/40'
                       )}>
@@ -622,18 +665,21 @@ const GeneralSettings: FC = () => {
             </SettingRow>
           </>
         )}
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.sections.agent')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.general.sections.agent')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-agent-language" className="scroll-mt-6 gap-x-6">
           <SettingRowTitle>
             {t('settings.agent.language.label')}
             <HelpTooltip content={t('settings.agent.language.description')} />
           </SettingRowTitle>
-          <div className="w-[448px] max-w-full min-w-0">
+          <div className="w-[456px] max-w-full min-w-0">
             <AgentLanguageField
-              className="grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))]"
+              className="grid-cols-[repeat(auto-fit,minmax(min(100%,224px),1fr))] [&>:is(button,input)]:h-8 [&>input]:text-right"
               value={agentLanguage}
               onChange={(next) => void setAgentLanguage(next)}
               nullOptionLabel={t('settings.agent.language.follow_conversation')}
@@ -643,7 +689,7 @@ const GeneralSettings: FC = () => {
             />
           </div>
         </SettingRow>
-        <SettingDivider />
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-commit-attribution" className="scroll-mt-6 flex-nowrap">
           <div className="min-w-0 flex-1">
             <SettingRowTitle className="flex items-center gap-1.5">
@@ -657,10 +703,13 @@ const GeneralSettings: FC = () => {
             aria-labelledby="commit-attribution-title"
           />
         </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
-      <SettingGroup theme={theme}>
-        <SettingTitle>{t('settings.general.sections.developer')}</SettingTitle>
-        <SettingDivider />
+      <SettingGroup theme={theme} variant="plain" className={settingsFlatGroupClassName}>
+        <SettingTitle role="heading" aria-level={2}>
+          {t('settings.general.sections.developer')}
+        </SettingTitle>
+        <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-enable-developer-mode" className="scroll-mt-6">
           <SettingRowTitle>
             <span>{t('settings.developer.enable_developer_mode')}</span>
@@ -675,7 +724,7 @@ const GeneralSettings: FC = () => {
         </SettingRow>
         {enableDeveloperMode && (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow id="setting-general-remote-debugging" className="scroll-mt-6 items-start gap-6">
               <div className="min-w-0 flex-1">
                 <SettingRowTitle>{t('settings.developer.cdp.title')}</SettingRowTitle>
@@ -690,12 +739,13 @@ const GeneralSettings: FC = () => {
                 aria-label={t('settings.developer.cdp.title')}
               />
             </SettingRow>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow id="setting-general-remote-debugging-port" className="scroll-mt-6">
               <SettingRowTitle>{t('settings.developer.cdp.port')}</SettingRowTitle>
               <div className={settingsControlClasses.compact}>
                 <InputNumber
                   value={remoteDebuggingPort}
+                  className="h-8 text-right"
                   disabled={!remoteDebuggingEnabled || isSavingDeveloperSettings}
                   aria-label={t('settings.developer.cdp.port')}
                   onBlur={handleRemoteDebuggingPortChange}
@@ -706,18 +756,34 @@ const GeneralSettings: FC = () => {
         )}
         {enableDeveloperMode && clientId ? (
           <>
-            <SettingDivider />
+            <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow className="gap-3">
               <SettingRowTitle>{t('settings.developer.client_id')}</SettingRowTitle>
               <div className="flex min-w-0 items-center gap-2">
                 <span className="text-right font-mono text-xs break-all text-foreground-tertiary select-text">
                   {clientId}
                 </span>
-                <CopyButton textToCopy={clientId} successFeedback="icon" />
+                <CopyButton textToCopy={clientId} successFeedback="icon" className="size-8 justify-center" />
               </div>
             </SettingRow>
           </>
         ) : null}
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-general-debug-tools" className="scroll-mt-6">
+          <SettingRowTitle id={`${developerActionId}-debug`}>
+            <Bug aria-hidden="true" className="size-4 text-muted-foreground" />
+            {t('settings.about.debug.title')}
+          </SettingRowTitle>
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto min-h-8"
+            aria-describedby={`${developerActionId}-debug`}
+            onClick={() => void ipcApi.request('system.toggle_dev_tools')}>
+            {t('settings.about.debug.open')}
+          </Button>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>
     </SettingsContentColumn>
   )

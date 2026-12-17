@@ -73,12 +73,13 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
     expect(snapshot.isDisabled('Bash')).toBe(true)
   })
 
-  it('honors disabledTools for notify and config autonomy tools', async () => {
+  it('honors disabledTools for notify, config autonomy tools, and PowerShell', async () => {
     const snapshot = await createClaudeAgentToolPolicySnapshot(
-      makeAgent(['mcp__cherry-tools__notify', 'mcp__cherry-tools__config'])
+      makeAgent(['mcp__cherry-tools__notify', 'mcp__cherry-tools__config', 'PowerShell'])
     )
     expect(snapshot.isDisabled('mcp__cherry-tools__notify')).toBe(true)
     expect(snapshot.isDisabled('mcp__cherry-tools__config')).toBe(true)
+    expect(snapshot.isDisabled('PowerShell')).toBe(true)
     expect(snapshot.isDisabled('mcp__cherry-tools__cron')).toBe(false)
   })
 

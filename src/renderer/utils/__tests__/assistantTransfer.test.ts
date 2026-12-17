@@ -30,8 +30,7 @@ function createAssistant(overrides: Partial<Assistant> = {}): Assistant {
       maxToolCalls: 20,
       enableMaxToolCalls: true,
       enableWebSearch: false,
-      enableGenerateImage: false,
-      customParameters: []
+      enableGenerateImage: false
     },
     modelId: 'openai::gpt-4o',
     groupId: '11111111-1111-4111-8111-111111111111',

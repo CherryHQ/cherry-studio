@@ -74,7 +74,7 @@ test('localizes builtins in an open slash-command panel and preserves custom des
   const created = await page.evaluate(
     ({ name, model }) =>
       window.api.ipcApi.request('ai.agent.create', {
-        type: 'pi',
+        type: 'pi-durable',
         name,
         model,
         instructions: 'Do not send any model requests.'

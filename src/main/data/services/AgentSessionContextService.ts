@@ -360,26 +360,50 @@ class AgentSessionContextService {
     return activeClaim !== undefined
   }
 
+  isDurableStoreReferenced(durableStoreId: string): boolean {
+    const reference = application
+      .get('DbService')
+      .getDb()
+      .select({ id: contexts.id })
+      .from(contexts)
+      .where(eq(contexts.durableStoreId, durableStoreId))
+      .limit(1)
+      .get()
+    return reference !== undefined
+  }
+
+  /** Includes stores left without any context row once their Session is permanently deleted. */
   reclaimableDurableStores(): AgentDurableStoreRow[] {
     return application
       .get('DbService')
       .getDb()
-      .selectDistinct({ store: durableStores })
+      .select()
       .from(durableStores)
-      .innerJoin(contexts, eq(contexts.durableStoreId, durableStores.id))
+      .where(
+        sql`NOT EXISTS (
+          SELECT 1 FROM agent_session_context active_ctx
+          WHERE active_ctx.durable_store_id = ${durableStores.id}
+            AND active_ctx.status IN ('pending', 'active')
+        )`
+      )
+      .all()
+  }
+
+  deleteUnreferencedDurableStore(durableStoreId: string): void {
+    application
+      .get('DbService')
+      .getDb()
+      .delete(durableStores)
       .where(
         and(
-          eq(contexts.runtimeKind, 'pi-durable'),
-          eq(contexts.status, 'reclaimable'),
+          eq(durableStores.id, durableStoreId),
           sql`NOT EXISTS (
-            SELECT 1 FROM agent_session_context active_ctx
-            WHERE active_ctx.durable_store_id = ${durableStores.id}
-              AND active_ctx.status IN ('pending', 'active')
+            SELECT 1 FROM agent_session_context ctx
+            WHERE ctx.durable_store_id = ${durableStores.id}
           )`
         )
       )
-      .all()
-      .map((row) => row.store)
+      .run()
   }
 
   listActiveNativeThreadIds(kind?: AgentSessionContextRuntimeKind): Set<string> {

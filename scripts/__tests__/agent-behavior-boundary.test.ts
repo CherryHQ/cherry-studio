@@ -1,27 +1,18 @@
-import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 
-const eslint = new ESLint()
-const GUARDS = new Set([
-  '@typescript-eslint/no-restricted-imports',
-  'no-restricted-syntax',
-  'no-restricted-globals',
-  'no-restricted-properties',
-  'barrel/closed'
-])
-
-async function guardHits(file: string, code: string): Promise<string[]> {
-  const [result] = await eslint.lintText(code, { filePath: file })
-  expect(result.messages.filter((message) => message.fatal)).toEqual([])
-  return result.messages
-    .filter((message) => message.severity === 2 && GUARDS.has(message.ruleId ?? ''))
-    .map((message) => message.ruleId ?? '')
-}
+import { lintFixture } from '../lint/__tests__/lint-fixture'
 
 const SRC = 'packages/agent-behavior/src'
-const IMPORTS = '@typescript-eslint/no-restricted-imports'
-const SYNTAX = 'no-restricted-syntax'
-const GLOBALS = 'no-restricted-globals'
+const IMPORTS = 'eslint/no-restricted-imports'
+const SYNTAX = 'syntax/no-restricted-syntax'
+const GLOBALS = 'eslint/no-restricted-globals'
+const GUARDS = new Set([IMPORTS, SYNTAX, GLOBALS, 'eslint/no-restricted-properties', 'barrel/closed'])
+
+function guardHits(file: string, code: string): string[] {
+  return lintFixture(code, file)
+    .filter(({ severity, ruleId }) => severity === 'error' && GUARDS.has(ruleId))
+    .map(({ ruleId }) => ruleId)
+}
 
 const LAYERS = ['core', 'ports', 'orchestration', 'contract', 'fake']
 const PACKAGE_BANS: readonly (readonly [string, string, string])[] = [
@@ -49,8 +40,8 @@ describe('agent-behavior boundary guards', () => {
   // Catches a layer block that drops a package-level ban: each layer rewrites the import rule (flat config is last-wins).
   it.each(
     LAYERS.flatMap((layer) => PACKAGE_BANS.map(([name, code, rule]) => [`${name} in ${layer}`, layer, code, rule]))
-  )('fires on %s', async (_name, layer, code, rule) => {
-    expect(await guardHits(`${SRC}/${layer}/probe.ts`, code)).toContain(rule)
+  )('fires on %s', (_name, layer, code, rule) => {
+    expect(guardHits(`${SRC}/${layer}/probe.ts`, code)).toContain(rule)
   })
 
   // Catches a guard that silently stops firing (flat-config last-wins override, a glob typo), letting harness, host
@@ -94,7 +85,12 @@ describe('agent-behavior boundary guards', () => {
     ],
     ['core toLocale', `${SRC}/core/probe.ts`, `export const show = (n: number) => n.toLocaleString()`, SYNTAX],
     ['core Date', `${SRC}/core/probe.ts`, `export const at = () => Date.now()`, GLOBALS],
-    ['core Math.random', `${SRC}/core/probe.ts`, `export const roll = () => Math.random()`, 'no-restricted-properties'],
+    [
+      'core Math.random',
+      `${SRC}/core/probe.ts`,
+      `export const roll = () => Math.random()`,
+      'eslint/no-restricted-properties'
+    ],
     ['core crypto', `${SRC}/core/probe.ts`, `export const id = () => crypto.randomUUID()`, GLOBALS],
     ['core performance', `${SRC}/core/probe.ts`, `export const t = () => performance.now()`, GLOBALS],
     ['core process', `${SRC}/core/probe.ts`, `export const env = () => process.env.HOME`, GLOBALS],
@@ -199,8 +195,8 @@ describe('agent-behavior boundary guards', () => {
       `import { x } from '../orchestration/gate'\nexport { x }`,
       IMPORTS
     ]
-  ])('fires on %s', async (_name, file, code, rule) => {
-    expect(await guardHits(file, code)).toContain(rule)
+  ])('fires on %s', (_name, file, code, rule) => {
+    expect(guardHits(file, code)).toContain(rule)
   })
 
   // Catches a guard so broad it blocks the sanctioned shapes (type-only id imports, pure sync core, interface-only
@@ -222,7 +218,7 @@ describe('agent-behavior boundary guards', () => {
       `${SRC}/contract/probe.ts`,
       `import type { Key } from '../core/keys'\nexport const k = (label: string) => \`contract:\${label}\` as Key\nexport const wait = () => new Promise<void>((r) => r())`
     ]
-  ])('allows the sanctioned shape in %s', async (file, code) => {
-    expect(await guardHits(file, code)).toEqual([])
+  ])('allows the sanctioned shape in %s', (file, code) => {
+    expect(guardHits(file, code)).toEqual([])
   })
 })

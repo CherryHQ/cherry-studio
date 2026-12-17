@@ -5,6 +5,8 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { runtimeId, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 import type { ClaudeObservation } from '@cherrystudio/agent-runtime-claude-code'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
+import { projectMessagePartForRenderer } from '@main/utils/messageOutputProjection'
+import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ClaudeMessageMetadata } from '../ClaudeMessageMetadata'
 import type { McpToolDisplayMetadata } from '../types'
@@ -396,3 +398,90 @@ it.each([true, false])(
     expect(cold[0].parts).toEqual([{ type: 'text', text: rejected ? reason : text, state: 'done' }])
   }
 )
+
+it('does not duplicate 64 KiB Read output inside canonicalTool metadata across decoration and renderer projection', () => {
+  const payload = 'r'.repeat(64 * 1024)
+  const metadata = new ClaudeMessageMetadata()
+  const rawPart: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+    type: 'dynamic-tool',
+    toolCallId: 'read-64k',
+    toolName: 'Read',
+    state: 'output-available',
+    input: { file_path: '/repo/large.log' },
+    output: payload
+  }
+  const decorated = metadata.decorateTool(rawPart)
+
+  const callCanonical = (decorated.callProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  const resultCanonical = (decorated.resultProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  expect(callCanonical).toMatchObject({ kind: 'read', filePath: '/repo/large.log' })
+  expect(callCanonical).not.toHaveProperty('output')
+  expect(resultCanonical).not.toHaveProperty('output')
+
+  const projected = projectMessagePartForRenderer(decorated, 'agent-session:sess-1', 'msg-1', undefined, 'part-1')
+  expect(JSON.stringify(projected).length).toBeLessThan(2048)
+})
+
+it('populates canonicalTool line offsets from native user tool_use_result.structuredPatch while keeping part.output clean', () => {
+  const metadata = new ClaudeMessageMetadata()
+  const nativeBatch: ClaudeObservation = {
+    events: [],
+    retracted: [],
+    native: [
+      {
+        source: 'live',
+        message: {
+          type: 'user',
+          uuid: randomUUID(),
+          session_id: 'session',
+          parent_tool_use_id: null,
+          tool_use_result: {
+            filePath: '/repo/a.ts',
+            oldString: 'x = 1',
+            newString: 'x = 2',
+            originalFile: 'should not be kept',
+            structuredPatch: [
+              {
+                oldStart: 42,
+                oldLines: 1,
+                newStart: 42,
+                newLines: 1,
+                lines: ['-x = 1', '+x = 2']
+              }
+            ]
+          },
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'edit-call-1', content: 'Updated /repo/a.ts' }]
+          }
+        }
+      }
+    ]
+  }
+  metadata.accept(nativeBatch)
+
+  const rawPart: Extract<CherryMessagePart, { type: 'dynamic-tool' }> = {
+    type: 'dynamic-tool',
+    toolCallId: 'edit-call-1',
+    toolName: 'Edit',
+    state: 'output-available',
+    input: { file_path: '/repo/a.ts', old_string: 'x = 1', new_string: 'x = 2' },
+    output: [{ type: 'text', text: 'Updated /repo/a.ts' }]
+  }
+  const decorated = metadata.decorateTool(rawPart)
+
+  expect(decorated.output).toBe('Updated /repo/a.ts')
+  const callCanonical = (decorated.callProviderMetadata as { cherry?: { canonicalTool?: Record<string, unknown> } })
+    ?.cherry?.canonicalTool
+  expect(callCanonical).toMatchObject({
+    kind: 'edit',
+    filePath: '/repo/a.ts',
+    oldString: 'x = 1',
+    newString: 'x = 2',
+    oldStartLine: 42,
+    newStartLine: 42
+  })
+  expect(callCanonical).not.toHaveProperty('output')
+})

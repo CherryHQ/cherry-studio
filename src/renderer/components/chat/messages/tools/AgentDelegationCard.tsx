@@ -13,7 +13,7 @@ import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
 import type { MessageToolApprovalInput } from '../types'
-import { parseSessionCreateResult } from './agent'
+import { parseSessionCreateResult } from './agent/sessionToolResult'
 
 export function AgentDelegationCard({ output }: { output: unknown }) {
   const receipt = parseSessionCreateResult(output)
@@ -26,7 +26,7 @@ export function AgentDelegationCard({ output }: { output: unknown }) {
   const { data, error, mutate } = useSWR(
     originSessionId && requestId ? ['agent-delegation', originSessionId, requestId] : null,
     () => ipcApi.request('ai.agent.delegation.read', { originSessionId: originSessionId!, requestId: requestId! }),
-    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000) }
+    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000), shouldRetryOnError: false }
   )
   if (!originSessionId || !requestId) return null
 

@@ -15,6 +15,7 @@ import {
   LocalAgentLaunchSettingsSchema,
   LocalAgentInstallResultSchema,
   LocalAgentModelCatalogSchema,
+  LocalAgentTerminalLoginSchema,
   LocalAgentUninstallResultSchema,
   LocalAgentUninstallComponentSchema,
   LocalAgentCheckResultSchema,
@@ -57,7 +58,7 @@ import {
   AgentWorkspaceEntitySchema,
   AgentWorkspaceNameSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
-import { JobScheduleNameAtomSchema, TriggerSchema } from '@shared/data/api/schemas/jobs'
+import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { ContentHashSchema, CleanupPolicySchema, type FileEntry, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -144,13 +145,13 @@ export type CreateAgentCommand = z.infer<typeof CreateAgentCommandSchema>
 const agentTaskFormSchema = z.strictObject({
   name: JobScheduleNameAtomSchema,
   prompt: z.string().min(1),
-  trigger: TriggerSchema,
+  trigger: TimeTriggerSchema,
   workspace: AgentSessionWorkspaceSourceSchema,
   timeoutMinutes: TimeoutMinutesAtomSchema,
   /**
-   * Continue one sticky session across fires instead of creating a fresh one.
-   * Defaults to off. To start a clean conversation, disable and save, then
-   * enable and save in a separate update.
+   * Start every run from a fork of one bound conversation instead of empty context.
+   * Defaults to off. To bind a new conversation, disable and save, then enable and
+   * save in a separate update.
    */
   reuseSession: z.boolean().optional(),
   channelIds: z.array(z.string()).optional()
@@ -317,6 +318,20 @@ const composerFollowupEditOutgoingSchema = z.strictObject({
   payload: composerFollowupPayloadSchema
 })
 
+const AgentSessionForkTargetEnvironmentSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('inherit') }),
+  z.strictObject({ kind: z.literal('workspace-root') }),
+  z.strictObject({ kind: z.literal('existing'), environmentId: z.uuid() }),
+  z.strictObject({
+    kind: z.literal('provision'),
+    pluginId: z.string().trim().min(1),
+    provisionerId: z.string().trim().min(1),
+    options: z.json()
+  })
+])
+
+export type AgentSessionForkTargetEnvironment = z.infer<typeof AgentSessionForkTargetEnvironmentSchema>
+
 export const aiRequestSchemas = {
   'ai.agent.delegation.read': defineRoute({
     input: z.strictObject({ originSessionId: z.string().min(1), requestId: z.string().min(1) }),
@@ -470,6 +485,7 @@ export const aiRequestSchemas = {
           serviceTier: ServiceTierSelectionSchema.optional(),
           fastMode: z.boolean().optional(),
           followUp: z.boolean().optional(),
+          oneShot: z.boolean().optional(),
           resendUnsentMessageId: z.uuid().optional()
         }),
         z.object({
@@ -613,6 +629,10 @@ export const aiRequestSchemas = {
     input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
     output: z.void()
   }),
+  'ai.local_agents.web_open': defineRoute({
+    input: z.object({ presetId: z.enum(LOCAL_AGENT_WEB_UI_IDS) }),
+    output: z.string()
+  }),
   'ai.codebuddy_web.status': defineRoute({ input: z.void(), output: z.custom<CodeBuddyWebUiStatus>() }),
   'ai.codebuddy_web.start': defineRoute({
     input: localAgentRequestConfigSchema,
@@ -644,7 +664,11 @@ export const aiRequestSchemas = {
     output: LocalAgentInstallResultSchema
   }),
   'ai.local_agents.subscription_usage': defineRoute({
-    input: z.strictObject({ agentId: z.string().min(1), sessionId: z.string().min(1).optional() }),
+    input: z.strictObject({
+      agentId: z.string().min(1),
+      sessionId: z.string().min(1).optional(),
+      force: z.boolean().optional()
+    }),
     output: z.discriminatedUnion('status', [
       z.object({
         status: z.literal('available'),
@@ -711,6 +735,10 @@ export const aiRequestSchemas = {
     input: z.strictObject({ requestId: z.uuid(), promptId: z.uuid(), decision: z.enum(['accept', 'decline']) }),
     output: z.void()
   }),
+  'ai.local_agents.logout': defineRoute({
+    input: localAgentRequestConfigSchema,
+    output: z.void()
+  }),
   'ai.local_agents.select_model': defineRoute({
     input: z.strictObject({
       agentId: z.string().min(1),
@@ -723,9 +751,7 @@ export const aiRequestSchemas = {
   'ai.local_agents.models': defineRoute({ input: localAgentRequestConfigSchema, output: LocalAgentModelCatalogSchema }),
   'ai.local_agents.open_terminal': defineRoute({
     input: localAgentRequestConfigSchema.extend({
-      login: z
-        .union([z.boolean(), z.strictObject({ provider: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/) })])
-        .optional(),
+      login: LocalAgentTerminalLoginSchema.optional(),
       directory: AbsoluteFilePathSchema.optional(),
       terminal: z.string().optional()
     }),
@@ -791,9 +817,15 @@ export const aiRequestSchemas = {
   'ai.agent.session.fork': defineRoute({
     input: z.strictObject({
       sourceSessionId: z.uuid(),
-      messageId: z.uuid()
+      messageId: z.uuid(),
+      operationId: z.uuid().optional(),
+      targetEnvironment: AgentSessionForkTargetEnvironmentSchema.optional()
     }),
     output: z.strictObject({ sessionId: z.uuid() })
+  }),
+  'ai.agent.session.fork.cancel': defineRoute({
+    input: z.strictObject({ operationId: z.uuid() }),
+    output: z.boolean()
   }),
   'ai.agent.session.edit_target': defineRoute({
     input: z.strictObject({ sessionId: z.uuid(), messageId: z.uuid() }),
@@ -843,8 +875,16 @@ export const aiRequestSchemas = {
     }),
     output: z.strictObject({ deletedIds: z.array(z.string()) })
   }),
+  'ai.agent.session.workspace.set': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), workspace: AgentSessionWorkspaceSourceSchema }),
+    output: AgentSessionEntitySchema
+  }),
   'ai.agent.session.restore': defineRoute({
     input: z.strictObject({ sessionId: z.string().min(1) }),
+    output: AgentSessionEntitySchema
+  }),
+  'ai.agent.session.reassign': defineRoute({
+    input: z.strictObject({ sessionId: z.string().min(1), agentId: z.string().min(1) }),
     output: AgentSessionEntitySchema
   }),
   'ai.agent.session.delete_permanently': defineRoute({
@@ -980,6 +1020,10 @@ export type AiEventSchemas = {
   'ai.local_agents.auth_prompt': { requestId: string; url?: string; code?: string }
   'ai.local_agents.auth_consent': { requestId: string; promptId: string; prompt?: { url: string; message: string } }
   'ai.local_agents.notice': { sessionId: string; notice: LocalAgentNotice }
+  'ai.local_agents.subscription_usage_updated': {
+    agentId: string
+    usage: SubscriptionUsageResult
+  }
   'ai.local_agents.session_updated': LocalAgentSessionView & {
     sessionId: string
     restoreUnavailable?: boolean

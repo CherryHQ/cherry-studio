@@ -220,6 +220,23 @@ describe('GeneralSettings', () => {
     ).toBeInTheDocument()
   })
 
+  it('opens developer tools from its search target in General with developer mode off', async () => {
+    const user = userEvent.setup()
+    const { entries } = await import('../general.search')
+    render(<GeneralSettings />)
+
+    const actionRow = (anchorId: string) => {
+      expect(entries).toContainEqual(
+        expect.objectContaining({ anchorId, groupKey: 'settings.general.sections.developer' })
+      )
+      const row = document.getElementById(`setting-general-${anchorId}`)
+      expect(row).toBeVisible()
+      return within(row!)
+    }
+    await user.click(actionRow('debug-tools').getByRole('button', { name: 'settings.about.debug.open' }))
+    expect(ipcRequestMock).toHaveBeenCalledWith('system.toggle_dev_tools')
+  })
+
   it('only exposes local automation after developer mode is enabled', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<GeneralSettings />)
@@ -846,6 +863,8 @@ describe('GeneralSettings', () => {
     fireEvent.pointerDown(proxyModeTrigger)
     fireEvent.click(proxyModeTrigger)
     fireEvent.click(await screen.findByRole('option', { name: 'settings.proxy.mode.none' }))
+    // Radix restores focus asynchronously after the menu closes.
+    await waitFor(() => expect(proxyModeTrigger).toHaveFocus())
     expect(screen.queryByText('settings.proxy.test.success')).not.toBeInTheDocument()
   })
 })

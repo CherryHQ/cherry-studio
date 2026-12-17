@@ -8,13 +8,15 @@ export type ToolCategory = 'read' | 'edit' | 'meta' | 'other'
 export type ApprovalHostFacts = {
   readonly category: ToolCategory
   readonly disabled: boolean
+  /** Host explicitly authorizes unattended execution under the auto-mode baseline for this call. */
+  readonly allowUnattended?: boolean
   readonly autoApproved: boolean
   readonly approvalRequired: boolean
   readonly nonBypassable: boolean
   readonly withinAllowedRoots: boolean
   /** Why the SQLite guard blocks this call, when it does. */
   readonly sqliteGuard?: string
-  /** Arguments after the host's rtk rewrite, when it rewrote them. */
+  /** Rewritten tool arguments supplied by the host, when it rewrote them. */
   readonly rewrittenArgs?: JsonValue
   /** A summary of the global-install command the host's detector found in the call; absent when it found none. */
   readonly globalInstall?: string
@@ -26,6 +28,8 @@ export type ApprovalHostFacts = {
   readonly permissionMode?: PermissionMode
   /** The host's destructive-command detector flagged the call. */
   readonly destructive: boolean
+  /** The call runs in an OS sandbox the host verified, so it needs no approval outside plan mode. */
+  readonly sandboxed?: boolean
   /** A host block enforced before every permission-mode shortcut, such as a mandatory command denial. */
   readonly mandatoryBlock?: string
   /** The host's command-policy check for a shell call; a grant is rejected if `context` changed meanwhile. */
@@ -36,11 +40,14 @@ export type ApprovalHostFacts = {
   }
   /** Cross-session delegation must originate in an interactive turn, even under full access. */
   readonly delegation?: 'interactive' | 'unattended'
+  /** Host-supplied denial reason when an approval-bound call cannot run unattended. */
+  readonly unattendedReason?: string
 }
 export type ApprovalAnswer =
   | { readonly kind: 'granted'; readonly args?: JsonValue }
   | { readonly kind: 'denied'; readonly feedback?: string }
   | { readonly kind: 'unavailable' }
+  | { readonly kind: 'recheck' }
 export type QuestionOption = { readonly label: string; readonly description: string; readonly preview?: string }
 export type QuestionItem = {
   readonly question: string

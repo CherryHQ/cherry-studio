@@ -244,7 +244,7 @@ describe('AgentChatContextProvider', () => {
 
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'session-1', workspace: { path: '/tmp' } }),
-      { headless: false }
+      { useAgentDefaultModel: false }
     )
     expect(mocks.broadcast.mock.calls.flatMap(([, effects]) => effects)).toContainEqual({
       endpoint: '/agent-sessions/:sessionId/messages',
@@ -383,6 +383,22 @@ describe('AgentChatContextProvider', () => {
     expect(mocks.runtimeEnqueueUserMessage).not.toHaveBeenCalled()
   })
 
+  it('limits task authority to headless dispatches, including busy follow-ups', async () => {
+    const authority = { autoApproveHeadlessTools: true, trustedNotifyChannels: [] }
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), openReq(), authority)
+    expect(mocks.runtimeBeginTurn.mock.calls[0][0]).not.toHaveProperty('autoApproveHeadlessTools')
+    const req = openReq({ headless: true })
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), req, authority)
+    expect(mocks.runtimeBeginTurn).toHaveBeenLastCalledWith(expect.objectContaining({ autoApproveHeadlessTools: true }))
+    mocks.runtimeIsSessionBusy.mockReturnValue(true)
+    await provider.prepareAgentSessionDispatch(makeSubscriber(), req, authority)
+    expect(mocks.runtimeEnqueueUserMessage).toHaveBeenCalledWith(
+      'session-1',
+      expect.anything(),
+      expect.objectContaining({ autoApproveHeadlessTools: true })
+    )
+  })
+
   it('forwards headless to the runtime when busy dispatch enqueues a follow-up', async () => {
     const subscriber = makeSubscriber()
     mocks.runtimeIsSessionBusy.mockReturnValue(true)
@@ -489,7 +505,7 @@ describe('AgentChatContextProvider', () => {
     expect(prepared.models[0].modelId).toBe('anthropic::claude-opus')
     expect(mocks.runtimeBeginTurn).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'anthropic::claude-opus' }))
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
-      headless: false
+      useAgentDefaultModel: false
     })
   })
 
@@ -577,6 +593,53 @@ describe('AgentChatContextProvider', () => {
     }
   )
 
+  it.each([
+    ['anthropic::claude-opus', 'anthropic::claude-sonnet', 'anthropic::claude-opus'],
+    ['anthropic::claude-opus', null, 'anthropic::claude-opus'],
+    [null, 'anthropic::claude-sonnet', 'anthropic::claude-sonnet']
+  ])('uses session model %s or Agent default %s for a delivery', async (sessionModel, agentModel, expected) => {
+    mocks.getSession.mockReturnValue({ id: 'session-1', agentId: 'agent-1', model: sessionModel })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', name: 'My Agent', type: 'claude-code', model: agentModel })
+    const timestamp = '2026-01-01T00:00:00.000Z'
+
+    const validated = await provider.validateDispatch(
+      openReq({
+        headless: true,
+        agentDeliveryMessage: {
+          id: 'delivery-1',
+          sessionId: 'session-1',
+          role: 'user',
+          data: { parts: [{ type: 'text', text: 'Delivered task' }] },
+          status: 'success',
+          modelId: null,
+          messageSnapshot: null,
+          stats: null,
+          searchableText: 'Delivered task',
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          delivery: {
+            version: 1,
+            sender: { agentId: 'agent-1', sessionId: 'source-session' },
+            receiver: { agentId: 'agent-1', sessionId: 'session-1' },
+            replyPolicy: 'none',
+            sourceMessageId: null,
+            outcome: null,
+            error: null,
+            statusAt: timestamp,
+            status: 'accepted',
+            inReplyTo: null,
+            turnRef: null
+          }
+        }
+      })
+    )
+
+    expect(validated).toMatchObject({ uniqueModelId: expected, headless: true, autoApproveHeadlessTools: true })
+    expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
+      useAgentDefaultModel: false
+    })
+  })
+
   it('keeps headless scheduled runs on the agent default model', async () => {
     mocks.getSession.mockReturnValue({
       id: 'session-1',
@@ -592,7 +655,7 @@ describe('AgentChatContextProvider', () => {
       expect.objectContaining({ modelId: 'anthropic::claude-sonnet' })
     )
     expect(mocks.runtimeValidateSession).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), {
-      headless: true
+      useAgentDefaultModel: true
     })
   })
 

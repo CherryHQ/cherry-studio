@@ -52,7 +52,7 @@ its separate runtime naming contract.
 
 ## Built-in tools
 
-`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **eleven**
+`src/main/ai/tools/adapters/aiSdk/builtin/` currently registers **fourteen**
 entries:
 
 | Namespace | Tools | Current gate |
@@ -61,8 +61,10 @@ entries:
 | `kb` | `kb_list`, `kb_search`, `kb_read`, `kb_manage` | At least one in-scope knowledge base |
 | `file` | `read_file` | First-party conversation attachments exist |
 | `fs` | `fs_read` | Persisted/offloaded tool output can be read back |
+| `automation` | `automation_repl`, `automation_repl_reset` | The request enables the built-in browser or Computer Use |
 | `mcp_resource` | `mcp_resource_list`, `mcp_resource_read` | An in-scope MCP resource server exists |
 | `image` | `generate_image` | Assistant opt-in plus a configured painting model |
+| `ui` | `render_ui` | The Inline UI switch is on in a conversation; never deferred |
 
 Registration happens in `builtin/registerBuiltinTools.ts` (`registerBuiltinTools`). Each
 tool's `applies` predicate gates it on the current request scope; the gate is

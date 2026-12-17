@@ -1,7 +1,15 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import ts from 'typescript'
+import { type Node, ScriptKind, SyntaxKind } from '@typescript/native/ast'
+import {
+  isCallExpression,
+  isExportDeclaration,
+  isIdentifier,
+  isImportDeclaration,
+  isStringLiteral
+} from '@typescript/native/ast/is'
+import { API, ModuleKind, ScriptTarget } from '@typescript/native/sync'
 import { describe, expect, it } from 'vitest'
 
 const read = (relative: string) => readFileSync(fileURLToPath(new URL(relative, import.meta.url)), 'utf8')
@@ -42,6 +50,7 @@ describe('package boundary', () => {
   })
 
   it('has no external executable dependency after TypeScript erases type imports', () => {
+    using api = new API()
     const root = new URL('../../src/', import.meta.url)
     const pending = [new URL('index.ts', root), new URL('testing.ts', root)]
     const seen = new Set<string>()
@@ -50,27 +59,27 @@ describe('package boundary', () => {
       if (seen.has(file.href)) continue
       seen.add(file.href)
       expect(file.href.startsWith(root.href), file.href).toBe(true)
-      const emitted = ts.transpileModule(readFileSync(file, 'utf8'), {
-        compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, verbatimModuleSyntax: true }
+      const emitted = api.transpileModule(readFileSync(file, 'utf8'), {
+        compilerOptions: { target: ScriptTarget.ES2022, module: ModuleKind.ESNext, verbatimModuleSyntax: true }
       }).outputText
-      const parsed = ts.createSourceFile(file.pathname, emitted, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS)
-      const visit = (node: ts.Node) => {
-        let specifier: ts.Node | undefined
-        if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) specifier = node.moduleSpecifier
+      using parsed = api.createSourceFile(file.pathname, emitted, { scriptKind: ScriptKind.JS })
+      const visit = (node: Node) => {
+        let specifier: Node | undefined
+        if (isImportDeclaration(node) || isExportDeclaration(node)) specifier = node.moduleSpecifier
         if (
-          ts.isCallExpression(node) &&
-          (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-            (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+          isCallExpression(node) &&
+          (node.expression.kind === SyntaxKind.ImportKeyword ||
+            (isIdentifier(node.expression) && node.expression.text === 'require'))
         )
           specifier = node.arguments[0]
         if (specifier) {
-          if (!ts.isStringLiteral(specifier)) throw new Error(`Dynamic dependency in ${file.pathname}`)
+          if (!isStringLiteral(specifier)) throw new Error(`Dynamic dependency in ${file.pathname}`)
           expect(specifier.text.startsWith('.'), `${file.pathname}: ${specifier.text}`).toBe(true)
           pending.push(new URL(`${specifier.text}.ts`, file))
         }
-        ts.forEachChild(node, visit)
+        node.forEachChild(visit)
       }
-      visit(parsed)
+      visit(parsed.sourceFile)
     }
     expect(seen.size).toBeGreaterThan(1)
   })

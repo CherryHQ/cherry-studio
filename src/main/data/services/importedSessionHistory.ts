@@ -45,6 +45,15 @@ export function messageProvenanceSql() {
   )
 }
 
+export function isCodexSetupMessageSql(): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM app_state
+    WHERE key = ${messagePrefix} || ${agentSessionMessageTable.sessionId} || ':' || ${agentSessionMessageTable.id}
+      AND json_extract(value, '$.source') = 'codex'
+      AND json_extract(value, '$.isSetup') = 1
+  )`
+}
+
 export function findImportedSessionTx(tx: DbOrTx, source: string, originalSessionId: string) {
   return tx
     .select({ session: agentSessionTable })

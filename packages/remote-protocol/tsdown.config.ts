@@ -8,7 +8,10 @@ export default defineConfig({
     failure: 'src/failure.ts'
   },
   format: ['esm'],
-  dts: true,
+  dts: {
+    generator: 'tsgo',
+    tsgo: { moduleUrl: import.meta.resolve('@typescript/native') }
+  },
   clean: true,
   platform: 'neutral'
 })

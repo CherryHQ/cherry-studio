@@ -1,0 +1,28 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "types": ["vite/client"],
+    "strict": true,
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "paths": {
+      "@cherrystudio/plugin-sdk": ["../../packages/plugin-sdk/src/shared/index.ts"],
+      "@cherrystudio/plugin-sdk/server": ["../../packages/plugin-sdk/src/server/index.ts"],
+      "@cherrystudio/plugin-sdk/ui": ["../../packages/plugin-sdk/src/ui/index.ts"],
+      "@cherrystudio/plugin-sdk/ui/agent": ["../../packages/plugin-sdk/src/ui/agent/index.ts"],
+      "@cherrystudio/ui": ["../../packages/ui/src/index.ts"],
+      "@cherrystudio/ui/*": ["../../packages/ui/src/*"]
+    }
+  },
+  "include": ["src/ui/**/*.ts", "src/ui/**/*.tsx"],
+  "exclude": ["src/ui/**/__tests__/**"]
+}

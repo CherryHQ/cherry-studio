@@ -14,6 +14,7 @@ import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/c
 import { getAppLanguage } from '@main/i18n'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import { parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
 import type { DoctorReport, DoctorScopeKey } from '@shared/types/doctor'
@@ -37,7 +38,6 @@ import {
   doctorStateCacheKey,
   projectDoctorReport
 } from '@shared/utils/doctor'
-import { isGatewayRoutableModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('DoctorAgentService')
 
@@ -281,7 +281,7 @@ export class DoctorAgentService extends BaseService {
       const { providerId, modelId: rawModelId } = parseUniqueModelId(modelId)
       const provider = providerService.getByProviderId(providerId)
       const model = modelService.getByKey(providerId, rawModelId)
-      return provider.isEnabled && model.isEnabled && isGatewayRoutableModel(model)
+      return provider.isEnabled && model.isEnabled && isPiCompatibleModel(provider, model)
     } catch {
       return false
     }
@@ -291,6 +291,7 @@ export class DoctorAgentService extends BaseService {
     return [
       `Analyze this System Doctor report. Scope: ${scope}. Reply in the language "${getAppLanguage()}".`,
       'Nobody will answer questions in this turn. Investigate with the available tools, then write the final analysis.',
+      'Use tool_search to load the named diagnostic tools before calling them.',
       '',
       '```json',
       JSON.stringify(projectDoctorReport(report, 'upload')),

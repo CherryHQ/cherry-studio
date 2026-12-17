@@ -22,7 +22,8 @@ vi.mock('../agentTaskJobHandler', () => ({
     async execute() {
       return {}
     }
-  }
+  },
+  runManualFire: (_scheduleId: string, trigger: () => Promise<unknown>) => trigger()
 }))
 vi.mock('@main/i18n', () => ({ t: () => 'Heartbeat' }))
 

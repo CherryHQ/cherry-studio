@@ -484,6 +484,54 @@ describe('agent thread ownership cutover, handoff, scoped autoGC, and post-upgra
     expect(existsSync(ccFile)).toBe(false)
   })
 
+  it('reclaims a Durable store file and row once permanent deletion drops its last context', async () => {
+    const seedDurableSession = (sessionId: string, orderKey: string) => {
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: sessionId, agentId: 'ag-dur', workspaceId: 'ws-1', name: sessionId, orderKey })
+        .run()
+      const rootId = application.get('DbService').withWriteTx((tx) => ensureAgentSessionRootTx(tx, sessionId))
+      const context = contexts.activateContext(prepareDurableBranch(sessionId, rootId).id, '1', {
+        supersedeSession: false
+      }).activated
+      const storeId = context.durableStoreId!
+      const file = join(durableDir, contexts.durableStore(storeId).fileName)
+      writeFileSync(file, 'sqlite-dummy')
+      return { sessionId, context, storeId, file }
+    }
+    const storeRow = (storeId: string) =>
+      dbh.db.select().from(agentDurableStoreTable).where(eq(agentDurableStoreTable.id, storeId)).get()
+
+    const purged = seedDurableSession('s-purged', 'a0')
+    const purgedMidRecovery = seedDurableSession('s-purged-recovery', 'a1')
+    const live = seedDurableSession('s-live', 'a2')
+    const superseded = seedDurableSession('s-superseded', 'a3')
+    dbh.db
+      .update(agentDurableStoreTable)
+      .set({ needsRecoveryCheck: true })
+      .where(eq(agentDurableStoreTable.id, purgedMidRecovery.storeId))
+      .run()
+    application.get('DbService').withWriteTx((tx) => contexts.markReclaimableTx(tx, superseded.context.id))
+
+    for (const { sessionId } of [purged, purgedMidRecovery]) {
+      sessions.delete(sessionId)
+      sessions.delete(sessionId, { permanent: true })
+    }
+
+    const report = await sweepAgentOrphans()
+
+    expect(report.removed).toEqual(expect.arrayContaining([purged.file, purgedMidRecovery.file, superseded.file]))
+    for (const { file, storeId } of [purged, purgedMidRecovery]) {
+      expect(existsSync(file)).toBe(false)
+      expect(storeRow(storeId)).toBeUndefined()
+    }
+    expect(existsSync(live.file)).toBe(true)
+    expect(storeRow(live.storeId)).toBeDefined()
+    // The reclaimable context row outlives its file, so its store row has to stay.
+    expect(existsSync(superseded.file)).toBe(false)
+    expect(storeRow(superseded.storeId)).toBeDefined()
+  })
+
   it('executes post-upgrade reads, handoffs, and new checkpoint saves cleanly across v2.1.6 and v2.2.4 migrations (AC9)', async () => {
     for (const baseline of ['0026_clammy_the_renegades', '0043_agent_session_head_recovery'] as const) {
       const subDir = join(tempRoot, `upg-${baseline}`)
