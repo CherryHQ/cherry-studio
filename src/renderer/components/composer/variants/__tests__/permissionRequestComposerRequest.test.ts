@@ -140,6 +140,44 @@ describe('findNextPendingPermissionRequest', () => {
     expect(result?.title).toBe('Run focused composer tests')
   })
 
+  // Catch a shell approval that hides the call's purpose behind the bare tool name.
+  it('uses the shell description as the request title for a canonical shell call', () => {
+    const input = { command: 'pnpm test', description: '运行组合器测试' }
+    const result = findNextPendingPermissionRequest({
+      'message-1': [
+        makePart({
+          type: 'tool-Bash',
+          toolName: 'Bash',
+          input,
+          callProviderMetadata: {
+            cherry: {
+              canonicalTool: { kind: 'shell', rawName: 'Bash', command: 'pnpm test', description: '运行组合器测试' }
+            }
+          }
+        })
+      ]
+    })
+
+    expect(result?.title).toBe('运行组合器测试')
+  })
+
+  it('falls back to the shell tool name when a canonical shell call has no description', () => {
+    const result = findNextPendingPermissionRequest({
+      'message-1': [
+        makePart({
+          type: 'tool-Bash',
+          toolName: 'Bash',
+          input: { command: 'pnpm test' },
+          callProviderMetadata: {
+            cherry: { canonicalTool: { kind: 'shell', rawName: 'Bash', command: 'pnpm test' } }
+          }
+        })
+      ]
+    })
+
+    expect(result?.title).toBe('Bash')
+  })
+
   it('shows the target path for Pi file-tool approvals', () => {
     const result = findNextPendingPermissionRequest({
       'message-1': [makePart({ input: { path: '/managed-skills/find-skills/SKILL.md' } })]

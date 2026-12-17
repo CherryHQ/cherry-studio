@@ -13,7 +13,7 @@ vi.mock('@application', () => ({
   }
 }))
 
-const { getEffectiveAgentLanguage } = await import('../agentLanguage')
+const { getEffectiveAgentLanguage, getToolPurposeLanguage } = await import('../agentLanguage')
 
 function agentWithLanguage(language: unknown): AgentEntity {
   return { configuration: { language } } as unknown as AgentEntity
@@ -84,5 +84,24 @@ describe('getEffectiveAgentLanguage', () => {
     })
 
     expect(() => getEffectiveAgentLanguage(agentWithLanguage(undefined))).toThrow('service not ready')
+  })
+})
+
+describe('getToolPurposeLanguage', () => {
+  beforeEach(() => {
+    preferenceGet.mockReset()
+  })
+
+  it('names the chosen UI language in English for the model', () => {
+    preferenceGet.mockImplementation((key: string) => (key === 'app.language' ? 'zh-CN' : null))
+    expect(getToolPurposeLanguage()).toBe('Chinese (Simplified)')
+
+    preferenceGet.mockImplementation((key: string) => (key === 'app.language' ? 'de-DE' : null))
+    expect(getToolPurposeLanguage()).toBe('German')
+  })
+
+  it('falls back to the system locale when no UI language is chosen', () => {
+    preferenceGet.mockReturnValue(null)
+    expect(getToolPurposeLanguage()).toBe('English')
   })
 })

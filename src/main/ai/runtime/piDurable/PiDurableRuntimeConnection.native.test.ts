@@ -304,6 +304,7 @@ describe('desktop Pi Durable connection', () => {
       mcpServerSnapshots: new Map(),
       linkedChannel: null,
       effectiveLanguage: null,
+      toolPurposeLanguage: 'English',
       signature: 'frozen'
     }
     mocks.capture.mockImplementation(async () => snapshot)

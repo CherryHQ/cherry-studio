@@ -26,6 +26,8 @@ interface DurablePromptOptions {
   cwd: string
   agentDataPath: string
   effectiveLanguage: string | null
+  /** Materialized tool-call description language; when omitted the UI language is read live. */
+  toolPurposeLanguage?: string
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
   modelName?: string | null
   channelLinked: boolean
@@ -49,6 +51,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     agentDataPath,
     agent,
     effectiveLanguage: options.effectiveLanguage,
+    toolPurposeLanguage: options.toolPurposeLanguage,
     modelName: options.modelName,
     instructionsSlot: options.instructionsSlot,
     channelLinked: options.channelLinked,

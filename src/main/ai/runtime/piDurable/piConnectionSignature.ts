@@ -16,7 +16,7 @@ import {
 } from '@main/ai/runtime/agentMcpServers'
 import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
-import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
+import { getEffectiveAgentLanguage, getToolPurposeLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -45,6 +45,8 @@ export interface PiConnectionSnapshot {
   mcpServerSnapshots: McpServerSnapshotMap
   linkedChannel: NotifyChannel | null
   effectiveLanguage: string | null
+  /** Read once with the signature so the prompt and the rebuild check see the same UI language. */
+  toolPurposeLanguage: string
   mcpInstructions?: string
   compactionPercent?: number
   /** A task run session checks its final answer against the run result schema. */
@@ -103,6 +105,7 @@ export async function capturePiConnectionSnapshot(
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
+  const toolPurposeLanguage = getToolPurposeLanguage()
   const compactionPercent = taskCompactionPercent(session)
   const taskRunResult = agentTaskRunService.isRunSession(session.id)
   const signature = createHash('sha256')
@@ -134,6 +137,7 @@ export async function capturePiConnectionSnapshot(
           genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
           knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
           effectiveLanguage,
+          toolPurposeLanguage,
           modelTransport: 'gateway-objects'
         })
       )
@@ -148,6 +152,7 @@ export async function capturePiConnectionSnapshot(
     provider,
     model,
     effectiveLanguage,
+    toolPurposeLanguage,
     mcpInstructions,
     additionalSkillPaths: [
       ...enabledSkills.map((skill) => skillService.getInstalledSkillDirectory(skill)),
