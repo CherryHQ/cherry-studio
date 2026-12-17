@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-17-nutstore-webdav-sso.md
+2026-12-17-nutstore-webdav-sso.md: 50ac4d01519d38205c99bd66cef0830710cc3ace
+2026-12-17-nutstore-webdav-sso.zh.md: 68c42695209d0b90218f2e0d7308e50844400fa1
