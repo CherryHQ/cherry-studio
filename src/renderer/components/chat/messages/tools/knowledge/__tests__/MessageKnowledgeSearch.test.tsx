@@ -7,17 +7,21 @@ import { projectToolCall } from '../../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 import { MessageKnowledgeSearchToolTitle } from '../MessageKnowledgeSearch'
 
-vi.mock('@renderer/i18n/resolver', () => ({
-  default: {
-    t: (key: string, params?: Record<string, number>) => {
-      if (key === 'message.searching') return 'Searching'
-      if (key === 'message.tools.error') return 'Failed'
-      if (key === 'local_agents.tool_result_unknown') return 'Result unknown'
-      if (key === 'message.websearch.fetch_complete') return `${params?.count} search results`
-      return key
+vi.mock('@renderer/i18n/resolver', async () => {
+  const { default: zhCN } = await import('@renderer/i18n/locales/zh-cn.json')
+  return {
+    default: {
+      t: (key: string, params?: Record<string, number>) => {
+        if (key === 'message.websearch.fetch_empty') return zhCN[key]
+        if (key === 'message.searching') return 'Searching'
+        if (key === 'message.tools.error') return 'Failed'
+        if (key === 'local_agents.tool_result_unknown') return 'Result unknown'
+        if (key === 'message.websearch.fetch_complete') return `${params?.count} search results`
+        return key
+      }
     }
   }
-}))
+})
 
 vi.mock('lucide-react', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -133,8 +137,22 @@ describe('MessageKnowledgeSearchToolTitle', () => {
     expect(await screen.findByText('Vector store unavailable')).toBeInTheDocument()
   })
 
-  it('keeps empty-match explanation text inspectable when expanded', async () => {
-    const emptyNote = 'No matches in the requested knowledge bases.'
+  it.each(['direct', 'ACP'])('localizes %s empty results without revealing model instructions', async (source) => {
+    const note =
+      'No matches in the requested knowledge bases. If you are not sure which bases to search, call kb_list first to inspect available bases and their sample sources, then retry kb_search with refined baseIds or query.'
+    const raw = source === 'direct' ? note : [{ type: 'content', content: { type: 'text', text: note } }]
+    const view = createKnowledgeView({
+      execution: { phase: 'done', output: { storage: 'inline', raw, isError: false } }
+    })
+    render(<MessageKnowledgeSearchToolTitle view={view} />)
+    expect(screen.getByText('0 search results')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button'))
+    expect(await screen.findByText('未找到搜索结果')).toBeInTheDocument()
+    expect(screen.queryByText(/kb_list/)).not.toBeInTheDocument()
+  })
+
+  it('keeps unrelated tool text inspectable when expanded', async () => {
+    const emptyNote = 'No matches in the requested knowledge bases. Source still indexing.'
     render(
       <MessageKnowledgeSearchToolTitle
         view={createKnowledgeView({

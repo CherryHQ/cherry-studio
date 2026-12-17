@@ -1,6 +1,11 @@
 import { Spinner } from '@cherrystudio/ui'
 import i18n from '@renderer/i18n/resolver'
-import { kbSearchInputSchema, type KbSearchOutputItem, kbSearchOutputSchema } from '@shared/ai/builtinTools'
+import {
+  KB_SEARCH_EMPTY_NOTE,
+  kbSearchInputSchema,
+  type KbSearchOutputItem,
+  kbSearchOutputSchema
+} from '@shared/ai/builtinTools'
 import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 
 import { ToolRowFrame } from '../frame/ToolRowFrame'
@@ -17,6 +22,7 @@ type ParsedKnowledgeSearchOutput =
 function classifyKnowledgeText(text: string): ParsedKnowledgeSearchOutput {
   const trimmed = text.trim()
   if (!trimmed) return { kind: 'empty' }
+  if (trimmed === KB_SEARCH_EMPTY_NOTE) return { kind: 'text', message: i18n.t('message.websearch.fetch_empty') }
   try {
     const parsedJson: unknown = JSON.parse(trimmed)
     const arrayParse = kbSearchOutputSchema.safeParse(parsedJson)
