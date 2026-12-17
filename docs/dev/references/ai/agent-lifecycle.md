@@ -290,11 +290,14 @@ Plugins contribute an `AgentWorkspaceProvisioner` through
 `agentWorkspaceProvisionerToken` (`@cherrystudio/plugin-sdk/server/agent`); the
 host never interprets the directory.
 
-`WorkspaceEnvironmentService` owns creation, binding, and release behind the
-`agent.workspace.environment.*` IPC routes:
+`WorkspaceEnvironmentService` owns creation, binding, and release. Renderer
+callers use the `agent.workspace.environment.*` IPC routes and receive progress
+through `agent.workspace.environment.progress`. Trusted server plugins call
+`ctx.api.agent.sessions.create` with a provisioner. The host delivers progress
+directly to the caller and cancels pending creation when that plugin is disabled.
 
 - **Create** validates the provisioner options, runs `provision` outside any
-  transaction (progress goes out as `agent.workspace.environment.progress`), then
+  transaction, then
   inserts the `agent_workspace_environment` row with `provisioner_state_json`,
   creates or binds the Session (`workspaceId` stays on the logical workspace while
   `environmentId` points to the environment), and applies optional `entityWrites`
