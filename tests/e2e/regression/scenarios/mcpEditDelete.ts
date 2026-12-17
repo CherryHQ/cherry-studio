@@ -16,7 +16,7 @@ import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/scre
 import { startMockChatServer } from '../../../helpers/http/mockChatServer'
 import { sendChatMarker } from '../helpers/chat'
 import { selectSidebarApp } from '../helpers/navigation'
-import { closeSettings, openSettingsSection } from '../helpers/settings'
+import { openMcpServers } from '../helpers/settings'
 import type { RegressionApp } from '../RegressionApp'
 
 // Only external servers are fixtures; configuration, reconnection and deletion use the real application.
@@ -214,7 +214,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
       expect.arrayContaining([expect.stringContaining('__editedEcho_'), expect.stringContaining('__survivorEcho_')])
     )
 
-    await openSettingsSection(page, 'MCP')
+    await openMcpServers(page)
     await page.getByText(name, { exact: true }).first().click()
     await page.getByLabel('Headers', { exact: true }).fill('X-MP136=edited-value')
     await page.getByLabel('Timeout', { exact: true }).fill('75')
@@ -262,7 +262,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
     expect((await readServer(serverIds[1])).data).toEqual(survivorBefore.data)
     await expect(page.getByText(name, { exact: true })).toHaveCount(0)
     await expect(page.getByText(survivorName, { exact: true })).toBeVisible()
-    await closeSettings(page)
+    await selectSidebarApp(page, 'Chat')
     const mcpButton = page
       .locator('[data-ui~="chat.composer"]:visible')
       .getByRole('button', { name: 'MCP', exact: true })
@@ -284,7 +284,7 @@ export async function mcpEditDelete(app: RegressionApp, page: Page, testInfo: Te
     const after = await offeredTools('MP136 after deletion')
     expect(after.some((tool) => tool.includes('__editedEcho_'))).toBe(false)
     expect(after.some((tool) => tool.includes('__survivorEcho_'))).toBe(true)
-    await openSettingsSection(page, 'MCP')
+    await openMcpServers(page)
     await page.getByText(survivorName, { exact: true }).click()
     await expect(page.getByText('Connected', { exact: true })).toBeVisible()
     await page.getByRole('radio', { name: /Tools/ }).click()

@@ -13,7 +13,7 @@ interface InspectorTarget {
 
 const MAIN_WINDOW_PATH = '/windows/main/index.html'
 
-const OWNED_APPLICATION_EXPRESSION = `(() => {
+export const OWNED_APPLICATION_EXPRESSION = `(() => {
   const modules = Object.values(process.mainModule.require('node:module')._cache)
   const isApplication = candidate =>
     typeof candidate?.getPath === 'function' && typeof candidate?.get === 'function'

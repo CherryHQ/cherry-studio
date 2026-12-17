@@ -6,7 +6,7 @@ import { LATEST_PRIVACY_POLICY_VERSION } from '@shared/utils/constants'
 
 import { evaluateCdpExpression } from '../../../../scripts/e2e/regression/cdpClient'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
-import { ownedMainInspectorUrl } from '../../../../scripts/e2e/regression/debugBridge'
+import { OWNED_APPLICATION_EXPRESSION, ownedMainInspectorUrl } from '../../../../scripts/e2e/regression/debugBridge'
 import { assertOwnedProcess } from '../../../../scripts/e2e/regression/process'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
 import en from '../../../../src/renderer/i18n/locales/en-us.json'
@@ -42,8 +42,7 @@ const SENTRY_SESSION = 'sentry-electron'
 
 // Evaluated in the owned main process through its verified inspector endpoint.
 const FIND_APPLICATION = `
-  const application = Object.values(process.mainModule.require('node:module')._cache)
-    .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+  const application = ${OWNED_APPLICATION_EXPRESSION}
   if (!application) throw new Error('UNCOVERED: the owned application container is unavailable')`
 
 export async function privacyDataCollection(app: RegressionApp, mainWindow: Page, testInfo: TestInfo): Promise<void> {

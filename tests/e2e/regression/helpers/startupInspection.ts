@@ -1,5 +1,6 @@
 import WebSocket from 'ws'
 
+import { OWNED_APPLICATION_EXPRESSION } from '../../../../scripts/e2e/regression/debugBridge'
 import { assertOwnedProcess, findListeningPid, MAIN_INSPECTOR_PORT } from '../../../../scripts/e2e/regression/process'
 import type { RegressionApp } from '../RegressionApp'
 
@@ -62,8 +63,7 @@ export async function inspectStartup(
   try {
     const trays = await request('Runtime.evaluate', {
       expression: `(() => {
-          const application = Object.values(process.mainModule.require('node:module')._cache)
-            .map(module => module.exports?.application).find(candidate => candidate?.getPath)
+          const application = ${OWNED_APPLICATION_EXPRESSION}
           const service = application.get('TrayService')
           const tray = service.tray
           if (${JSON.stringify(action)} === 'tray-menu') {
