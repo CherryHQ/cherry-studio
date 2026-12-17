@@ -47,7 +47,7 @@ export const AppShell = () => (
 
 const AppShellContent = () => {
   const { t } = useTranslation()
-  const [connectedTabs] = usePreference('ui.tabs.connected')
+  const [isTabStyleConnected] = usePreference('ui.tabs.connected')
   const isMacTransparentWindow = useMacTransparentWindow()
   const openFilePreviewTab = useOpenFilePreviewTab()
 
@@ -262,6 +262,7 @@ const AppShellContent = () => {
       tabs={tabBarTabs}
       shortcutHints={tabShortcutHints}
       activeTabId={activeTabId}
+      isTabStyleConnected={isTabStyleConnected}
       isFullscreen={isFullscreen}
       isFocusedTab={isSettingsTabActive}
       hasWorkspaceNavigation={showWorkspaceNavigation}
@@ -321,7 +322,7 @@ const AppShellContent = () => {
   return (
     <div
       data-ui="app.shell"
-      data-connected-tabs={connectedTabs || undefined}
+      data-connected-tabs={isTabStyleConnected || undefined}
       data-workspace-navigation={showWorkspaceNavigation || undefined}
       className={cn(
         'relative flex h-screen w-screen flex-row overflow-hidden text-foreground',

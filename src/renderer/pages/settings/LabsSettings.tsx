@@ -17,7 +17,7 @@ import { settingsFlatDividerClassName, settingsFlatGroupClassName } from './sett
 
 export function LabsSettings() {
   const { t } = useTranslation()
-  const [connectedTabs, setConnectedTabs] = usePreference('ui.tabs.connected')
+  const [isTabStyleConnected, setIsTabStyleConnected] = usePreference('ui.tabs.connected')
 
   return (
     <SettingsContentColumn>
@@ -30,13 +30,13 @@ export function LabsSettings() {
             aria-labelledby="tab-style-label"
             size="sm"
             className="ml-auto shrink-0"
-            value={connectedTabs ? 'connected' : 'floating'}
+            value={isTabStyleConnected ? 'connected' : 'floating'}
             options={[
               { value: 'floating', label: t('settings.labs.tab_style.floating') },
               { value: 'connected', label: t('settings.labs.tab_style.connected') }
             ]}
             onValueChange={(value) =>
-              void setConnectedTabs(value === 'connected').catch(() => toast.error(t('common.save_failed')))
+              void setIsTabStyleConnected(value === 'connected').catch(() => toast.error(t('common.save_failed')))
             }
           />
         </SettingRow>

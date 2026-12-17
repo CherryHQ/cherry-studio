@@ -84,6 +84,9 @@ vi.mock('react-i18next', () => ({
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.labs.title': zhCN['settings.labs.title'],
+        'settings.labs.tab_style': zhCN['settings.labs.tab_style'],
+        'settings.labs.tab_style.floating': zhCN['settings.labs.tab_style.floating'],
+        'settings.labs.tab_style.connected': zhCN['settings.labs.tab_style.connected'],
         'settings.menuGroups.automation': '效率',
         'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
         'settings.menuGroups.capabilities': '扩展',
@@ -122,9 +125,9 @@ describe('SettingsPage', () => {
     const key = 'ui.tabs.connected'
     MockUsePreferenceUtils.setPreferenceValue(key, getDefaultValue(key))
     const { rerender } = render(<LabsSettings />)
-    const styles = within(screen.getByRole('radiogroup', { name: 'settings.labs.tab_style' }))
-    const floating = styles.getByRole('radio', { name: 'settings.labs.tab_style.floating' })
-    const connected = styles.getByRole('radio', { name: 'settings.labs.tab_style.connected' })
+    const styles = within(screen.getByRole('radiogroup', { name: '标签页样式' }))
+    const floating = styles.getByRole('radio', { name: '悬浮式' })
+    const connected = styles.getByRole('radio', { name: '一体式' })
     expect(floating).toBeChecked()
 
     await user.click(connected)
