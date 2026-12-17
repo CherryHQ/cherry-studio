@@ -1060,7 +1060,7 @@ describe('EnvironmentDependencies', () => {
       uv: {
         name: 'uv',
         availability: { source: 'none' },
-        operation: { status: 'installing', action: 'install', seq: 2 }
+        operation: { status: 'installing' }
       }
     })
     await act(async () => {
