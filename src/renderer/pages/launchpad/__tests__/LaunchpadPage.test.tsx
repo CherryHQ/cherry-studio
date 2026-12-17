@@ -180,6 +180,7 @@ vi.mock('react-i18next', () => ({
   })
 }))
 
+import { LaunchpadContent } from '../LaunchpadContent'
 import LaunchpadPage from '../LaunchpadPage'
 
 const shortcut = (providerId: string, resourceId: string): SidebarShortcutItem => {
@@ -405,6 +406,17 @@ describe('LaunchpadPage', () => {
       )
 
     expect(appLabels.slice(0, 3)).toEqual(['Translate', 'Chat', 'Agent'])
+  })
+
+  it('keeps hidden app positions when sorting the compact launchpad', () => {
+    mocks.appOrder = ['agents', 'translate', 'assistants', 'knowledge', 'notes']
+    render(<LaunchpadContent compact onOpen={vi.fn()} onDismiss={vi.fn()} />)
+    const apps = mocks.sortableCalls.find((call) => call.itemKey === 'id')
+    act(() => {
+      apps.onSortEnd({ oldIndex: 0, newIndex: 2 })
+    })
+    const [order] = mocks.setAppOrder.mock.calls.at(-1) as unknown as [SidebarAppId[]]
+    expect(order.slice(0, 5)).toEqual(['agents', 'knowledge', 'assistants', 'notes', 'translate'])
   })
 
   it('sorts every app tile and persists to the launchpad app order, not the sidebar favorites', () => {
