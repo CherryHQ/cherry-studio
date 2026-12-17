@@ -1,7 +1,7 @@
 import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
-import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -11,7 +11,8 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  Tooltip
 } from '@cherrystudio/ui'
 import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
@@ -142,6 +143,18 @@ function TaskRunRow({
   const status = presentRun(run, t)
   const Icon = status.icon
   const detail = presentRunDetail(run, t)
+  const [truncated, setTruncated] = useState(false)
+  const detailRef = useCallback(
+    (node: HTMLSpanElement | null) => {
+      if (!node || !detail) return
+      const measure = () => setTruncated(node.scrollHeight > node.clientHeight + 1)
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(node)
+      return () => observer.disconnect()
+    },
+    [detail]
+  )
   const conversationId = runConversationId(run, task)
   const ref = useRef<HTMLDivElement>(null)
   const [flash, setFlash] = useState(focused)
@@ -182,7 +195,11 @@ function TaskRunRow({
             <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
           )}
         </span>
-        {detail && <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</span>}
+        {detail && (
+          <span ref={detailRef} className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+            {detail}
+          </span>
+        )}
       </span>
       {run.unread && (
         <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
@@ -193,19 +210,35 @@ function TaskRunRow({
     </>
   )
 
+  const showDetail = !!detail && truncated
+  const row = open ? (
+    <Button
+      variant="ghost"
+      className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
+      onClick={open.run}>
+      {content}
+    </Button>
+  ) : (
+    <div className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 focus-visible:bg-resource-list-row-hover">
+      {content}
+    </div>
+  )
+
   return (
     <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
-      {open ? (
-        <RovingFocusGroup.Item asChild focusable>
-          <Button
-            variant="ghost"
-            className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
-            onClick={open.run}>
-            {content}
-          </Button>
-        </RovingFocusGroup.Item>
+      {open || showDetail ? (
+        <Tooltip
+          asChild
+          content={detail}
+          isDisabled={!showDetail}
+          placement="bottom-start"
+          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
+          <RovingFocusGroup.Item asChild focusable>
+            {row}
+          </RovingFocusGroup.Item>
+        </Tooltip>
       ) : (
-        <div className="flex items-start gap-2.5 px-2.5 py-2">{content}</div>
+        row
       )}
     </div>
   )
