@@ -561,6 +561,23 @@ function replaceAgentSessionMessageFileRefsTx(
   }
 }
 
+/** Every completion, including a deleted target's reply, keeps the request's privacy boundary. */
+function completionEnvelope(
+  request: AgentSessionDeliveryEnvelope,
+  terminal: Pick<AgentSessionDeliveryEnvelope, 'sourceMessageId' | 'outcome' | 'error' | 'statusAt'>
+): AgentSessionDeliveryEnvelope {
+  return {
+    version: 1,
+    ...(request.coordinated && { coordinated: true }),
+    sender: request.receiver,
+    receiver: request.sender,
+    senderSnapshot: request.receiverSnapshot,
+    receiverSnapshot: request.senderSnapshot,
+    replyPolicy: 'none',
+    ...terminal
+  }
+}
+
 function terminalResultData(
   message: SessionMessage | null,
   outcome: AgentSessionDeliveryOutcome,
@@ -4680,19 +4697,12 @@ export class AgentSessionMessageService {
             .run()
           return { requestId: request.id, result: null, scheduledRun: null }
         }
-        const resultEnvelope: AgentSessionDeliveryEnvelope = {
-          version: 1,
-          ...(request.delivery.coordinated && { coordinated: true as const }),
-          sender: request.delivery.receiver,
-          receiver: request.delivery.sender,
-          senderSnapshot: request.delivery.receiverSnapshot,
-          receiverSnapshot: request.delivery.senderSnapshot,
-          replyPolicy: 'none',
+        const resultEnvelope: AgentSessionDeliveryEnvelope = completionEnvelope(request.delivery, {
           sourceMessageId: assistant.id,
           outcome,
           error,
           statusAt: new Date().toISOString()
-        }
+        })
         result = this.saveMessageTx(tx, {
           sessionId: request.delivery.sender.sessionId,
           parentId: request.data.deliveryReplyAnchor
@@ -4790,19 +4800,12 @@ export class AgentSessionMessageService {
                   data: request.delivery.coordinated
                     ? terminalResultData(null, error.code === 'CANCELLED' ? 'interrupted' : 'failed')
                     : terminalResultData(null, 'failed', error),
-                  delivery: {
-                    version: 1,
-                    ...(request.delivery.coordinated && { coordinated: true as const }),
-                    sender: request.delivery.receiver,
-                    receiver: request.delivery.sender,
-                    senderSnapshot: request.delivery.receiverSnapshot,
-                    receiverSnapshot: request.delivery.senderSnapshot,
-                    replyPolicy: 'none',
+                  delivery: completionEnvelope(request.delivery, {
                     sourceMessageId: null,
                     outcome: 'failed',
                     error,
                     statusAt: now
-                  },
+                  }),
                   deliveryStatus: 'accepted',
                   deliveryInReplyTo: request.id,
                   deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4900,18 +4903,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Session was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: completionEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'failed',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4986,18 +4983,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Agent was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: completionEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'interrupted',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId
