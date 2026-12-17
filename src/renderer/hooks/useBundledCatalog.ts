@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR, { unstable_serialize, useSWRConfig } from 'swr'
 
@@ -32,13 +32,22 @@ export function useBundledCatalog<TItem>({ catalog, enabled = true, load }: UseB
   }, [catalog, enabled, resourcesPath])
 
   const catalogKey = resourcesPath ? (['bundled-catalog', catalog, resourcesPath, language] as const) : null
+  const serializedCatalogKey = catalogKey ? unstable_serialize(catalogKey) : null
+  const [subscribedKey, setSubscribedKey] = useState<string | null>(() => (enabled ? serializedCatalogKey : null))
+  // Keep receiving in-flight results while hidden, but never start a new catalog until enabled.
+  const activeKey = enabled || subscribedKey === serializedCatalogKey ? serializedCatalogKey : null
+  if (activeKey !== subscribedKey) {
+    setSubscribedKey(activeKey)
+  }
+
+  const swrKey = activeKey ? catalogKey : null
   const {
     data,
     error,
     isLoading: swrIsLoading,
     mutate
   } = useSWR<TItem[], Error>(
-    enabled ? catalogKey : null,
+    swrKey,
     async ([, nextCatalog, nextResourcesPath, nextLanguage]: readonly [string, string, string, string]) => {
       try {
         return await loadRef.current(nextResourcesPath, nextLanguage)
@@ -59,10 +68,10 @@ export function useBundledCatalog<TItem>({ catalog, enabled = true, load }: UseB
     void mutate()
   }, [mutate])
 
-  // Preserve already-cached items when a caller temporarily toggles enabled=false (e.g. tab switches).
+  // A disabled mount can still reuse a catalog loaded by another subscriber.
   const cachedItems =
-    !enabled && catalogKey ? (cache.get(unstable_serialize(catalogKey))?.data as TItem[] | undefined) : undefined
-  const resolvedItems = enabled ? data : cachedItems
+    !swrKey && serializedCatalogKey ? (cache.get(serializedCatalogKey)?.data as TItem[] | undefined) : undefined
+  const resolvedItems = swrKey ? data : cachedItems
 
   return {
     error: error ?? null,

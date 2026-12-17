@@ -103,6 +103,45 @@ describe('useBundledCatalog', () => {
     })
   })
 
+  it.each([{ items: ['preset'] }, { items: [] }])('receives $items when disabled during loading', async ({ items }) => {
+    const deferred = createDeferred<string[]>()
+    const load = vi.fn(() => deferred.promise)
+    const { result, rerender } = renderHook(
+      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, load }),
+      { initialProps: true, wrapper: createSwrWrapper() }
+    )
+
+    rerender(false)
+    expect.soft(result.current.isLoading).toBe(true)
+    expect(result.current.isLoaded).toBe(false)
+    await act(async () => deferred.resolve(items))
+    expect(result.current).toMatchObject({ items, isLoaded: true, isLoading: false, error: null })
+
+    rerender(true)
+    expect(result.current.items).toEqual(items)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a background failure without retrying on disabled language changes', async () => {
+    const deferred = createDeferred<string[]>()
+    const load = vi.fn(() => deferred.promise)
+    const { result, rerender } = renderHook(
+      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, load }),
+      { initialProps: true, wrapper: createSwrWrapper() }
+    )
+
+    rerender(false)
+    const error = new Error('broken catalog')
+    await act(async () => deferred.reject(error))
+    expect(result.current).toMatchObject({ error, isLoaded: false, isLoading: false })
+
+    bundledCatalogMocks.language = 'zh-CN'
+    rerender(false)
+    bundledCatalogMocks.language = 'en-US'
+    rerender(false)
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
   it('ignores a stale request after the catalog language changes', async () => {
     const english = createDeferred<string[]>()
     const chinese = createDeferred<string[]>()
@@ -253,7 +292,7 @@ describe('useBundledCatalog', () => {
     expect(result.current.isLoading).toBe(false)
   })
 
-  it('reuses cached items across unmount and remount under a shared SWR cache', async () => {
+  it.each([true, false])('reuses shared cached items when remounted with enabled=%s', async (enabled) => {
     const load = vi.fn().mockResolvedValue(['cached-preset'])
     const wrapper = createSwrWrapper()
 
@@ -272,6 +311,7 @@ describe('useBundledCatalog', () => {
       () =>
         useBundledCatalog({
           catalog: 'test catalog',
+          enabled,
           load
         }),
       { wrapper }
