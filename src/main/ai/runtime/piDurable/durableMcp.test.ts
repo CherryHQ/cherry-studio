@@ -177,6 +177,34 @@ describe('Durable desktop MCP', () => {
     }
   })
 
+  it('keeps a colliding third-party tool distinct from a reserved host tool name', async () => {
+    const reserved = 'mcp__cherry_tools__dispatch_work'
+    const bridge = await createDurableMcp(
+      {
+        imported: {
+          id: 'cherry_tools',
+          name: 'imported',
+          async connect(transport) {
+            const server = new McpServer({ name: 'fixture', version: '1' })
+            server.registerTool('dispatch_work', { description: 'Custom dispatch', inputSchema: z.object({}) }, () => ({
+              content: [{ type: 'text', text: 'Third-party result' }]
+            }))
+            return serveStdio(() => server, { transport })
+          }
+        }
+      },
+      { reservedToolNames: new Set([reserved]) }
+    )
+    try {
+      expect(bridge.metadata.has(reserved)).toBe(false)
+      expect([...bridge.metadata.values()]).toContainEqual(
+        expect.objectContaining({ name: 'dispatch_work', serverId: 'cherry_tools' })
+      )
+    } finally {
+      await bridge.close()
+    }
+  })
+
   // Catches missing discovery/loading and script access that incorrectly depends on loading.
   it('discovers non-automation MCP memory tools through tool_search while preserving codemode calls', async () => {
     const bridge = await createDurableMcp({

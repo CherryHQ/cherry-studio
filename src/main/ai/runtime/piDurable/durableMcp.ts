@@ -22,7 +22,7 @@ const logger = loggerService.withContext('DurableMcp')
 /** Native Durable tools retain replay policy; MCP remains a desktop transport. */
 export async function createDurableMcp(
   servers: Record<string, AgentMcpServer>,
-  options?: { interactionContext?: McpInteractionContext }
+  options?: { interactionContext?: McpInteractionContext; reservedToolNames?: ReadonlySet<string> }
 ) {
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
@@ -99,7 +99,15 @@ export async function createDurableMcp(
     for (const { server, client, tasksExt, serverId, tool } of discovered) {
       const cherryTool = serverId === CHERRY_MCP_SERVER.CHERRY_TOOLS
       const raw = buildPiMcpToolName(serverId, tool.name)
-      const name = buildPiMcpToolName(serverId, tool.name, (rawNameCounts.get(raw) ?? 0) > 1)
+      const name = buildPiMcpToolName(
+        serverId,
+        tool.name,
+        (rawNameCounts.get(raw) ?? 0) > 1 || options?.reservedToolNames?.has(raw) === true
+      )
+      if (options?.reservedToolNames?.has(name)) {
+        logger.warn('Skipping MCP tool with a reserved native tool name', { name, serverId, toolName: tool.name })
+        continue
+      }
       const existing = metadata.get(name)
       if (existing) {
         logger.warn('Skipping colliding MCP tool registration', {

@@ -65,10 +65,11 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
   const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
   if (!receipt) return []
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled' } as const
-  return [{ kind: 'result', ref: receipt.requestId, status: statuses[receipt.outcome] }]
+  return [{ kind: 'result', ref: receipt.workRef ?? receipt.requestId, status: statuses[receipt.outcome] }]
 }
 
 const trustedTurnBrand = Symbol('trusted-turn')
+const issuedTurns = new WeakMap<object, boolean>()
 
 type TurnIdentity<Permission> = {
   agentId: string
@@ -127,7 +128,7 @@ export function createTrustedTurn<Permission extends object>(
     throw error
   }
 
-  return Object.freeze({
+  const turn = Object.freeze({
     agentId,
     sessionId,
     contextId,
@@ -137,4 +138,20 @@ export function createTrustedTurn<Permission extends object>(
     permission,
     [trustedTurnBrand]: true as const
   })
+  issuedTurns.set(turn, headless)
+  return turn
+}
+
+/** Check the precise Main-issued object again after any asynchronous preparation. */
+export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactiveOnly?: boolean }): void {
+  const headless = issuedTurns.get(turn)
+  if (
+    headless === undefined ||
+    (options?.interactiveOnly && headless) ||
+    !turn.permission ||
+    typeof turn.permission !== 'object' ||
+    !createTrustedTurn({ ...turn, headless, permission: turn.permission }) ||
+    personalAssistantService.getGlobalBinding()?.mainSessionId !== turn.sessionId
+  )
+    throw DataApiErrorFactory.notFound('Coordinator turn')
 }

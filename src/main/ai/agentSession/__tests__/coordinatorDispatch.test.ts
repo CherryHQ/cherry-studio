@@ -1,0 +1,293 @@
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable } from '@data/db/schemas/agentWorkspaceEnvironment'
+import { jobScheduleTable } from '@data/db/schemas/job'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { buildAgentUserContent } from '@main/ai/runtime/agentUserContent'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
+import { readCoordinatorFacts } from '../paAccess'
+import { recoverSessionDeliveries } from '../recoverSessionDeliveries'
+
+describe('coordinator work dispatch', () => {
+  const dbh = setupTestDatabase()
+  let host: ReturnType<typeof seedCoordinatorTurn>
+
+  beforeEach(() => {
+    host = seedCoordinatorTurn(dbh.db)
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'assistant',
+        type: 'pi-durable',
+        configuration: { builtin_role: 'assistant' },
+        name: 'Cherry Assistant',
+        instructions: '',
+        orderKey: 'a2'
+      })
+      .run()
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values(
+        ['A', 'B'].map((id, index) => ({ id, name: id, path: '/tmp/' + id, type: 'user', orderKey: 'b' + index }))
+      )
+      .run()
+    sessions.create({ agentId: 'assistant', name: 'Recent', workspace: { type: 'user', workspaceId: 'B' } })
+  })
+  afterEach(() => {
+    MockApplicationUtils.resetServices()
+    runtimeDriverRegistry.clearForTest()
+  })
+
+  const rows = () => dbh.db.select().from(assistantWorkTable).all()
+  function finish(receipt: WorkReceipt) {
+    const { sessionId, deliveryId } = receipt
+    const reply = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Report ready' }] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], reply.id)
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, reply.id))
+    const result = messages.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: deliveryId,
+      assistantMessageId: reply.id,
+      outcome: 'success'
+    })
+    return { result: result!, reply }
+  }
+  it('uses the selected workspace and worktree instead of the sender or the target’s latest session', async () => {
+    dbh.db
+      .insert(agentWorkspaceEnvironmentTable)
+      .values({
+        id: 'tree',
+        name: 'Checkout',
+        path: '/tmp/sprint',
+        workspaceId: 'A',
+        pluginId: 'git',
+        provisionerId: 'test'
+      })
+      .run()
+    const turn = host.next('request')
+    const args = { message: 'Write the report', workspace_id: 'A', environment: 'tree' }
+    const [first, replayed] = await Promise.all([dispatchWork(turn, args), dispatchWork(turn, args)])
+    expect(replayed).toEqual(first)
+    expect(rows()).toHaveLength(1)
+    const created = sessions.getById(first.sessionId)
+    expect(created.agentId).toBe('assistant')
+    expect(created.workspaceId).toBe('A')
+    expect(created.environment?.path).toBe('/tmp/sprint')
+    expect(pa.getPurpose(first.sessionId)).toBe('worker')
+    expect(() => sessions.getById(first.sessionId, { ordinaryOnly: true })).toThrow()
+    expect(host.kick.mock.calls).toEqual([[first.sessionId]])
+    const request = messages.getSessionMessage(first.sessionId, first.deliveryId)
+    expect(request.delivery).toMatchObject({ status: 'accepted', replyPolicy: 'completion', coordinated: true })
+    const content = buildAgentUserContent(request)
+    expect(content).toContain('Write the report')
+    for (const value of [host.sessionId, host.agentId, first.deliveryId, first.sessionId])
+      expect(content).not.toContain(value)
+    await expect(dispatchWork(turn, { ...args, workspace_id: 'B', environment: undefined })).rejects.toThrow()
+    dbh.db.update(agentWorkspaceEnvironmentTable).set({ releasedAt: Date.now() }).run()
+    expect(() => pa.assertWorkDeliveryTx(dbh.db, first.sessionId, first.deliveryId)).toThrow()
+    await expect(
+      dispatchWork(host.next('later'), { message: 'revise', workRef: first.workRef, expectedRevision: 1 })
+    ).rejects.toThrow()
+    expect(rows()).toHaveLength(1)
+  })
+  it('keeps the owner and original branch for a revision and refuses a second writer or re-target', async () => {
+    const first = await dispatchWork(host.next('first'), { message: 'Write report' })
+    const { result, reply } = finish(first)
+    expect(readCoordinatorFacts(host.sessionId, result.id)).toEqual([
+      { kind: 'result', ref: first.workRef, status: 'completed' }
+    ])
+    const separate = messages.saveMessage({
+      sessionId: first.sessionId,
+      parentId: seedSessionRoot(dbh.db, first.sessionId),
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'other' }] } }
+    })
+    dbh.db
+      .update(agentSessionTable)
+      .set({ activeNodeId: separate.id })
+      .where(eq(agentSessionTable.id, first.sessionId))
+      .run()
+    const turn = host.next('second', 'Translate')
+    const edit = { workRef: first.workRef, expectedRevision: first.revision, message: 'Translate to English' }
+    await expect(dispatchWork(turn, { ...edit, workspace_id: 'A' })).rejects.toThrow()
+    const second = await dispatchWork(turn, edit)
+    expect(second).toMatchObject({ sessionId: first.sessionId, workRef: first.workRef, revision: 2 })
+    expect(second.deliveryId).not.toEqual(first.deliveryId)
+    const row = dbh.db
+      .select()
+      .from(agentSessionMessageTable)
+      .where(eq(agentSessionMessageTable.id, second.deliveryId))
+      .get()
+    expect(row?.parentId).toEqual(reply.id)
+    expect(row?.delivery?.replyPolicy).toBe('completion')
+    expect(readCoordinatorFacts(host.sessionId, result.id)).toEqual([])
+    await expect(dispatchWork(host.next('third'), edit)).rejects.toThrow()
+    expect(rows()).toHaveLength(2)
+  })
+  it('allows linking only after all task bindings end, even when a report remains linked', () => {
+    const session = sessions.create({ agentId: 'assistant', name: 'Personal', workspace: { type: 'system' } })
+    for (const id of ['a', 'b']) {
+      dbh.db
+        .insert(jobScheduleTable)
+        .values({
+          id,
+          type: 'agent.task',
+          name: id,
+          trigger: { kind: 'interval', ms: 60_000 },
+          jobInputTemplate: {},
+          catchUpPolicy: { kind: 'skip-missed' }
+        })
+        .run()
+      expect(
+        sessions.bindTaskScheduleTx(dbh.db, { taskScheduleId: id, sessionId: session.id, expectedAgentId: 'assistant' })
+      ).toBe(true)
+    }
+    agentTaskConversationService.linkTx(dbh.db, 'a', session.id)
+    expect(() => pa.setLinkedSession(session.id, true)).toThrow()
+    sessions.clearTaskScheduleTx(dbh.db, 'a')
+    expect(() => pa.setLinkedSession(session.id, true)).toThrow()
+    sessions.clearTaskScheduleTx(dbh.db, 'b')
+    expect(agentTaskConversationService.listTaskIdsForSessionsTx(dbh.db, [session.id])).toEqual(['a'])
+    expect(() => pa.setLinkedSession(session.id, true)).not.toThrow()
+  })
+  it('checks the current ordinary grant on dispatch, claim, and receipt without changing the original entry', async () => {
+    const session = sessions.create({ agentId: 'assistant', name: 'Personal', workspace: { type: 'system' } })
+    const origin = host.next('first')
+    const args = { message: 'Write report', target_session_id: session.id }
+    await expect(dispatchWork(origin, args)).rejects.toThrow()
+    pa.setLinkedSession(session.id, true)
+    const work = await dispatchWork(origin, args)
+    expect(() => pa.assertWorkDeliveryTx(dbh.db, session.id, work.deliveryId)).not.toThrow()
+    const { result } = finish(work)
+    expect(pa.readCoordinatorReceipt(host.sessionId, result.id)?.requestId).toBe(work.deliveryId)
+    pa.setLinkedSession(session.id, false)
+    expect(pa.readCoordinatorReceipt(host.sessionId, result.id)).toBeUndefined()
+    expect(sessions.getById(session.id, { ordinaryOnly: true }).id).toBe(session.id)
+    pa.setLinkedSession(session.id, true)
+    await expect(dispatchWork(origin, args)).rejects.toThrow()
+    expect(listWorkTargets(origin).visible.work).toHaveLength(0)
+    expect(pa.readCoordinatorReceipt(host.sessionId, result.id)).toBeUndefined()
+  })
+  it('separates independent jobs and rejects a disabled, unregistered or protected executor without partial writes', async () => {
+    const origin = host.next('first')
+    dbh.db
+      .insert(agentTable)
+      .values([
+        { id: 'disabled', type: 'local', name: 'Disabled', orderKey: 'c1', instructions: '' },
+        { id: 'explicit', type: 'pi-durable', name: 'Editor', orderKey: 'c2', instructions: '' }
+      ])
+      .run()
+    const before = dbh.db.select().from(agentSessionTable).all().length
+    for (const target of ['disabled', host.agentId, 'unknown']) {
+      await expect(dispatchWork(origin, { message: 'write', target_agent_id: target })).rejects.toThrow()
+    }
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(before)
+    const one = await dispatchWork(origin, { message: 'a', item: 1 })
+    const two = await dispatchWork(origin, { message: 'b', item: 2, target_agent_id: 'explicit' })
+    expect(sessions.getById(two.sessionId).agentId).toBe('explicit')
+    expect(sessions.getById(two.sessionId).workspaceId).not.toBe(sessions.getById(one.sessionId).workspaceId)
+    expect(rows()).toHaveLength(2)
+  })
+  it('rolls back the new session, first delivery and work metadata together on persistence failure', async () => {
+    const origin = host.next('first')
+    const count = () =>
+      [agentSessionTable, agentSessionMessageTable, agentWorkspaceTable, assistantWorkTable].map(
+        (table) => dbh.db.select().from(table).all().length
+      )
+    const before = count()
+    dbh.sqlite.exec(
+      "CREATE TEMP TRIGGER reject_work BEFORE INSERT ON assistant_work BEGIN SELECT RAISE(ABORT, 'rollback proof'); END"
+    )
+    try {
+      await expect(dispatchWork(origin, { message: 'write' })).rejects.toThrow()
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER reject_work')
+    }
+    expect(count()).toEqual(before)
+    expect(host.kick).not.toHaveBeenCalled()
+  })
+  it('keeps cancellation scoped to the owned delivery and preserves a newer live turn', async () => {
+    const origin = host.next('first')
+    const one = await dispatchWork(origin, { message: 'write' })
+    const two = await dispatchWork(origin, { message: 'read', item: 2 })
+    await cancelWork(origin, one.deliveryId)
+    await cancelWork(origin, one.deliveryId)
+    const results = messages.listAcceptedSessionDeliveries(host.sessionId)
+    expect(results).toHaveLength(1)
+    expect(readCoordinatorFacts(host.sessionId, results[0].id)[0]).toMatchObject({ status: 'cancelled' })
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, two.sessionId, two.deliveryId, 'old-reply'))
+    host.setWorkerTurn('user-reply')
+    await expect(cancelWork(origin, two.deliveryId)).rejects.toThrow()
+    expect(host.abort).not.toHaveBeenCalled()
+    host.setWorkerTurn('old-reply')
+    await cancelWork(origin, two.deliveryId)
+    expect(host.abort.mock.calls).toEqual([[two.sessionId, 'old-reply']])
+  })
+  it('reconstructs one missing completion on restart and ignores a late failure for the original request', async () => {
+    const first = await dispatchWork(host.next('first'), { message: 'Write report' })
+    const { sessionId, deliveryId } = first
+    const stale = messages.getSessionMessage(sessionId, deliveryId)
+    const done = messages.saveMessage({
+      sessionId,
+      parentId: deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Done' }] } }
+    })
+    messages.linkReply(sessionId, [deliveryId], done.id)
+    dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, done.id))
+    recoverSessionDeliveries()
+    recoverSessionDeliveries()
+    messages.failSessionDelivery(stale, { code: 'CANCELLED', message: 'late failure' })
+    const results = messages.listAcceptedSessionDeliveries(host.sessionId)
+    expect(results).toHaveLength(1)
+    expect(readCoordinatorFacts(host.sessionId, results[0].id)).toEqual([
+      { kind: 'result', ref: first.workRef, status: 'completed' }
+    ])
+    expect(messages.getSessionMessage(sessionId, deliveryId).delivery?.status).toBe('consumed')
+    expect(host.kick).toHaveBeenCalledOnce()
+  })
+  it('replays an acknowledged tool revision once even after its short reference was superseded', async () => {
+    const first = await dispatchWork(host.next('first'), { message: 'Write report' })
+    finish(first)
+    const origin = host.next('second')
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const signal = new AbortController().signal
+    const args = { title: 'Weekly', message: 'Translate', work: listWorkTargets(origin).visible.work[0].ref, item: 1 }
+    const original = await tool.execute(origin, args, signal)
+    expect(await tool.execute(origin, args, signal)).toEqual(original)
+    await expect(tool.execute(origin, { ...args, message: 'Send' }, signal)).rejects.toThrow()
+    expect(rows().map((r) => r.revision)).toEqual([1, 2])
+  })
+  it('rejects copied credentials, a stale turn, fabricated inputs and short references from another turn', async () => {
+    const origin = host.next('first')
+    await expect(dispatchWork({ ...origin }, { message: 'forged' })).rejects.toThrow()
+    const tool = createCoordinatorTools().find((t) => t.name === 'dispatch_work')!
+    const signal = new AbortController().signal
+    const args = { title: 'Report', message: 'Draft', item: 1 }
+    expect(await tool.execute(origin, { ...args, target_session_id: 'raw' }, signal)).toMatchObject({ isError: true })
+    const accepted = JSON.parse((await tool.execute(origin, args, signal)).output)
+    expect(accepted).toMatchObject({ accepted: true, work: expect.any(String) })
+    expect(JSON.stringify(listWorkTargets(origin).visible)).not.toContain(rows()[0].sessionId)
+    const next = host.next('second')
+    expect(() => listWorkTargets(next).work(accepted.work)).toThrow()
+    await expect(dispatchWork(origin, { item: 2, message: 'late' })).rejects.toThrow()
+    expect(rows()).toHaveLength(1)
+  })
+})
