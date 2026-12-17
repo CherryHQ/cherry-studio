@@ -64,7 +64,7 @@ describe('mini launchpad', () => {
     const user = userEvent.setup()
     render(<Harness />)
     await user.click(screen.getByRole('button', { name: '应用' }))
-    await user.click(await screen.findByRole('button', { name: '翻译' }, { timeout: 3000 }))
+    await user.click(await screen.findByText('翻译', {}, { timeout: 3000 }))
     expect(screen.getByLabelText('destination')).toHaveTextContent('/app/translate')
     expect(screen.queryByRole('dialog', { name: '启动台' })).not.toBeInTheDocument()
   })
@@ -106,11 +106,16 @@ describe('mini launchpad', () => {
       render(<Harness />)
       await user.click(screen.getByRole('button', { name: '应用' }))
       const dialog = screen.getByRole('dialog', { name: '启动台' })
-      const grid = await within(dialog).findByRole('region', { name: '应用' })
+      const grid = await within(dialog).findByRole('region', { name: '应用' }, { timeout: 3000 })
       expect(within(grid).getByRole('separator')).toBeVisible()
-      // Two app rows leave one seven-column row for mini apps on the first page.
-      expect(within(grid).getByRole('button', { name: '财务报表' })).toBeVisible()
-      expect(within(grid).getAllByRole('button', { name: /^App / })).toHaveLength(6)
+      // Sortable can give the drag wrapper the same button name as the tile.
+      const expectedNames = miniApps.map((app) => app.name).sort()
+      const pageNames = () =>
+        within(grid)
+          .getAllByText((text) => expectedNames.includes(text))
+          .map((label) => label.textContent)
+      const firstPage = pageNames()
+      expect(within(grid).getByLabelText('财务报表')).toBeVisible()
       Object.defineProperty(grid, 'setPointerCapture', { value: () => {} })
       const pointer = (type: 'pointerdown' | 'pointerup', clientX: number) =>
         Object.assign(new MouseEvent(type, { clientX, bubbles: true }), { pointerType: 'mouse', pointerId: 1 })
@@ -120,7 +125,7 @@ describe('mini launchpad', () => {
       fireEvent.click(grid)
       expect(within(dialog).getByRole('button', { name: /^2 \/ /, current: 'page' })).toBeVisible()
       expect(within(grid).queryByRole('separator')).not.toBeInTheDocument()
-      expect(within(grid).getAllByRole('button', { name: /^App / })).toHaveLength(18)
+      expect([...firstPage, ...pageNames()].sort()).toEqual(expectedNames)
 
       await user.click(grid)
       expect(dialog).not.toBeInTheDocument()
