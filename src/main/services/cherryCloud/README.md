@@ -58,6 +58,8 @@ Sign-in goes through accounts-portal with `@cherryinternal/accounts-portal`
 (`portalSignIn.ts`). The SDK asks Config Service for the `community_desktop`
 registration, and the login page may offer to continue in the other region.
 The loopback callback completes whichever region the browser returns from.
+A browser already signed in at accounts-portal is asked only to confirm the
+account or switch to another one.
 The desktop sends the identity tokens only to that region's Cloud API, and only
 if it is a trusted Cloud origin; `enterCloud` (`POST /accounts-portal/v1/enter`)
 exchanges them for a Cherry Cloud session bound to the device key and machine
