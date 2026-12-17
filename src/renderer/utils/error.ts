@@ -222,10 +222,17 @@ export const serializeError = (error: AiSdkErrorUnion): SerializedError => {
  * 格式化 Zod 验证错误信息为可读的字符串
  * @param error - Zod 验证错误对象
  * @param title - 可选的错误标题，会作为前缀添加到错误信息中
+ * @param formatIssueMessage - 可选的单条错误消息格式化函数
  * @returns 格式化后的错误信息字符串。
  */
-export const formatZodError = (error: z.ZodError, title?: string) => {
-  const readableErrors = error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+export const formatZodError = (
+  error: z.ZodError,
+  title?: string,
+  formatIssueMessage?: (issue: z.ZodIssue) => string
+) => {
+  const readableErrors = error.issues.map(
+    (issue) => `${issue.path.join('.')}: ${formatIssueMessage?.(issue) ?? issue.message}`
+  )
   const errorMessage = readableErrors.join('\n')
   return title ? `${title}: \n${errorMessage}` : errorMessage
 }

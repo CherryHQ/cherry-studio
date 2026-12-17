@@ -32,9 +32,8 @@ import { ipcApi } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
-import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
+import { formatMcpConfigValidationError, mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -159,7 +158,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
     const { data: validConfig, error } = safeValidateMcpConfig(parsedJson)
     if (error) {
       logger.error('Failed to validate json.', { parsedJson, error })
-      return { serversToAdd: null, error: formatZodError(error, t('settings.mcp.addServer.importFrom.invalid')) }
+      return { serversToAdd: null, error: formatMcpConfigValidationError(error, t) }
     }
 
     const serversToAdd = objectKeys(validConfig.mcpServers).map((key) => {

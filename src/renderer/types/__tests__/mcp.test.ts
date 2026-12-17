@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { safeValidateMcpConfig } from '../mcp'
+import { MCP_CONFIG_VALIDATION_ERRORS, safeValidateMcpConfig } from '../mcp'
 
 describe('safeValidateMcpConfig', () => {
   it.each(['@cherry/kling', '@cherry/kling-cn'])('reports the required HTTP transport for %s', (name) => {
@@ -10,6 +10,11 @@ describe('safeValidateMcpConfig', () => {
     expect(result.error?.issues).toMatchObject([
       {
         path: ['mcpServers', name],
+        code: 'custom',
+        params: {
+          code: MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_TRANSPORT_REQUIRED,
+          transport: 'HTTP (streamableHttp)'
+        },
         message: expect.stringContaining(
           'built-in MCP preset that only supports the HTTP (streamableHttp) transport type'
         )
@@ -23,6 +28,10 @@ describe('safeValidateMcpConfig', () => {
     const result = safeValidateMcpConfig({ mcpServers: { [name]: { name, type: 'inMemory' } } })
 
     expect(result.success).toBe(false)
+    expect(result.error?.issues[0]).toMatchObject({
+      code: 'custom',
+      params: { code: MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_NOT_BUILTIN }
+    })
     expect(result.error?.issues[0].message).toContain('not a builtin MCP server')
   })
 
