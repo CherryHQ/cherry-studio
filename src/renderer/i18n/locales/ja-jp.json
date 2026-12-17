@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "支払額を入力してください。Cherry Studio を離れる前に正確な請求額を確認できます。",
   "settings.provider.oauth.topupDiscount": "割引",
   "settings.provider.oauth.topupGoPay": "CherryIN で支払う",
+  "settings.provider.oauth.topupInvalidAmount": "有効な金額を入力してください。",
   "settings.provider.oauth.topupLoadingOptions": "チャージオプションを読み込み中…",
   "settings.provider.oauth.topupMinAmount": "最低 {{amount}}。",
   "settings.provider.oauth.topupOptionsError": "CherryIN のチャージオプションを読み込めませんでした。",

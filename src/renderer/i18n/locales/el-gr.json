@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "Εισαγάγετε το ποσό που θέλετε να πληρώσετε. Θα δείτε την ακριβή χρέωση πριν φύγετε από το Cherry Studio.",
   "settings.provider.oauth.topupDiscount": "Έκπτωση",
   "settings.provider.oauth.topupGoPay": "Μετάβαση στην πληρωμή CherryIN",
+  "settings.provider.oauth.topupInvalidAmount": "Εισαγάγετε ένα έγκυρο ποσό.",
   "settings.provider.oauth.topupLoadingOptions": "Φόρτωση επιλογών αναφόρτισης…",
   "settings.provider.oauth.topupMinAmount": "Ελάχιστο {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "Δεν ήταν δυνατή η φόρτωση των επιλογών αναφόρτισης CherryIN.",

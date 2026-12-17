@@ -29,12 +29,31 @@ const BalanceResponseSchema = z.object({
   data: BalanceDataSchema
 })
 
+/**
+ * `min_topup` arrives as a number for epay methods but as a string
+ * (`strconv.Itoa`) for the server-added Stripe method; the web client
+ * converts it with `Number()`. Accept validated numeric strings, and
+ * degrade an invalid value to "absent" (channel fallback) instead of
+ * rejecting the whole method list or options response.
+ */
+const MinTopupSchema = z
+  .union([
+    z.number().finite(),
+    z
+      .string()
+      .trim()
+      .regex(/^-?\d+(?:\.\d+)?$/, 'min_topup must be numeric')
+      .transform((value) => Number(value))
+  ])
+  .optional()
+  .catch(undefined)
+
 /** Shapes mirrored from CherryIN's web top-up page (`/api/user/topup/info`). */
 const TopupPayMethodSchema = z
   .object({
     name: z.string().optional(),
     type: z.string().optional(),
-    min_topup: z.number().optional()
+    min_topup: MinTopupSchema
   })
   .passthrough()
 
@@ -45,8 +64,8 @@ const TopupInfoDataSchema = z
     pay_methods: z.union([z.string(), z.array(TopupPayMethodSchema)]).optional(),
     enable_online_topup: z.boolean().optional(),
     enable_stripe_topup: z.boolean().optional(),
-    min_topup: z.number().optional(),
-    stripe_min_topup: z.number().optional()
+    min_topup: MinTopupSchema,
+    stripe_min_topup: MinTopupSchema
   })
   .passthrough()
 
@@ -94,10 +113,16 @@ const AmountResponseSchema = z
 
 type TopupInfoData = z.infer<typeof TopupInfoDataSchema>
 
-/** Settlement currency per CherryIN pay-method type; unknown types (Waffo, Creem) are excluded. */
+/**
+ * Settlement currency per CherryIN pay-method type; unknown types (Waffo, Creem) are excluded.
+ * Stripe settles in CNY on CherryIN: the web page formats the Stripe amount
+ * result with the same CNY formatter as epay, and the published
+ * `stripe_unit_price` equals the CNY `price`. Upstream checkout charges via
+ * an operator-configured Stripe Price ID, whose currency is independent of
+ * the method name, so Stripe must not be inferred as USD.
+ */
 function topupCurrencyForMethodType(type: string): CherryInTopupCurrency | null {
-  if (type === 'alipay' || type === 'wxpay') return 'CNY'
-  if (type === 'stripe') return 'USD'
+  if (type === 'alipay' || type === 'wxpay' || type === 'stripe') return 'CNY'
   return null
 }
 
@@ -354,23 +379,27 @@ export class CherryInOAuthService {
     return amount
   }
 
-  /** Published per-credit prices; nulls when the public status endpoint is unreachable. */
-  private getTopupUnitPrices = async (apiHost: string): Promise<{ cny: number | null; usd: number | null }> => {
+  /**
+   * Published per-credit prices; nulls when the public status endpoint is
+   * unreachable. `stripe` is per-credit charge for Stripe checkout, which
+   * CherryIN publishes in CNY (see `topupCurrencyForMethodType`).
+   */
+  private getTopupUnitPrices = async (apiHost: string): Promise<{ cny: number | null; stripe: number | null }> => {
     try {
       const response = await net.fetch(`${apiHost}/api/status`)
-      if (!response.ok) return { cny: null, usd: null }
+      if (!response.ok) return { cny: null, stripe: null }
       const parsed = StatusConfigSchema.parse(await response.json())
       return {
         cny: parsed.data?.price ?? null,
-        usd: parsed.data?.stripe_unit_price ?? null
+        stripe: parsed.data?.stripe_unit_price ?? null
       }
     } catch (error) {
       logger.debug('Failed to read CherryIN top-up unit prices:', error as Error)
-      return { cny: null, usd: null }
+      return { cny: null, stripe: null }
     }
   }
 
-  private buildTopupMethods = (info: TopupInfoData, unitPrices: { cny: number | null; usd: number | null }) => {
+  private buildTopupMethods = (info: TopupInfoData, unitPrices: { cny: number | null; stripe: number | null }) => {
     let rawMethods: z.infer<typeof TopupPayMethodSchema>[] = []
     if (typeof info.pay_methods === 'string') {
       try {
@@ -388,6 +417,11 @@ export class CherryInOAuthService {
       if (!type) continue
       const currency = topupCurrencyForMethodType(type)
       if (!currency) continue
+      // A listed method whose channel is disabled cannot check out (the web
+      // page disables it), even though the amount endpoint would still
+      // compute a total for it. Undefined flags (older payloads) keep the
+      // listed method.
+      if (type === 'stripe' ? info.enable_stripe_topup === false : info.enable_online_topup === false) continue
       const fallbackMin = type === 'stripe' ? info.stripe_min_topup : info.min_topup
       const minCredit = raw.min_topup && raw.min_topup > 0 ? raw.min_topup : (fallbackMin ?? 0)
       methods.push({
@@ -395,7 +429,7 @@ export class CherryInOAuthService {
         type,
         currency,
         minCredit,
-        unitPrice: currency === 'CNY' ? unitPrices.cny : unitPrices.usd
+        unitPrice: type === 'stripe' ? unitPrices.stripe : unitPrices.cny
       })
     }
 
@@ -405,9 +439,9 @@ export class CherryInOAuthService {
       methods.push({
         name: 'Stripe',
         type: 'stripe',
-        currency: 'USD',
+        currency: 'CNY',
         minCredit: info.stripe_min_topup ?? info.min_topup ?? 0,
-        unitPrice: unitPrices.usd
+        unitPrice: unitPrices.stripe
       })
     }
 
@@ -439,6 +473,12 @@ export class CherryInOAuthService {
   ): Promise<CherryInTopupQuote> => {
     this.validateApiHost(apiHost)
     const { creditAmount, paymentMethodType } = input
+    // Checkout binds the amount as an integer (`Amount int64` upstream and
+    // `parseInt` in the web page), so a fractional credit quantity cannot
+    // be purchased; reject it here rather than quoting an unpayable total.
+    if (!Number.isInteger(creditAmount) || creditAmount <= 0) {
+      throw new CherryInOAuthServiceError('CherryIN top-up credit amount must be a positive whole number')
+    }
     const unsupported = (
       reason: CherryInTopupQuote['unsupportedReason'],
       extra: Partial<CherryInTopupQuote> = {}

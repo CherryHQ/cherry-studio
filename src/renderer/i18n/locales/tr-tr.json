@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "Ödemek istediğiniz tutarı girin. Cherry Studio’dan ayrılmadan önce kesin tutarı göreceksiniz.",
   "settings.provider.oauth.topupDiscount": "İndirim",
   "settings.provider.oauth.topupGoPay": "CherryIN ödemesine git",
+  "settings.provider.oauth.topupInvalidAmount": "Geçerli bir tutar girin.",
   "settings.provider.oauth.topupLoadingOptions": "Yükleme seçenekleri yükleniyor…",
   "settings.provider.oauth.topupMinAmount": "Minimum {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "CherryIN yükleme seçenekleri yüklenemedi.",

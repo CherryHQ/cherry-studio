@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "Introduce cuánto quieres pagar. Revisarás el cargo exacto antes de salir de Cherry Studio.",
   "settings.provider.oauth.topupDiscount": "Descuento",
   "settings.provider.oauth.topupGoPay": "Ir a pagar en CherryIN",
+  "settings.provider.oauth.topupInvalidAmount": "Introduce un importe válido.",
   "settings.provider.oauth.topupLoadingOptions": "Cargando opciones de recarga…",
   "settings.provider.oauth.topupMinAmount": "Mínimo {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "No se pudieron cargar las opciones de recarga de CherryIN.",

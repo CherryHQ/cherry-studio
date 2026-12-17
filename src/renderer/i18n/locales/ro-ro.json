@@ -6818,6 +6818,7 @@
   "settings.provider.oauth.topupDescription": "Introduceți suma pe care doriți să o plătiți. Veți vedea suma exactă înainte de a părăsi Cherry Studio.",
   "settings.provider.oauth.topupDiscount": "Reducere",
   "settings.provider.oauth.topupGoPay": "Mergeți la plata CherryIN",
+  "settings.provider.oauth.topupInvalidAmount": "Introduceți o sumă validă.",
   "settings.provider.oauth.topupLoadingOptions": "Se încarcă opțiunile de reîncărcare…",
   "settings.provider.oauth.topupMinAmount": "Minim {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "Nu s-au putut încărca opțiunile de reîncărcare CherryIN.",

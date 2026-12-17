@@ -6923,6 +6923,7 @@
   "settings.provider.oauth.topupDescription": "Введите сумму оплаты. Точная сумма будет показана до выхода из Cherry Studio.",
   "settings.provider.oauth.topupDiscount": "Скидка",
   "settings.provider.oauth.topupGoPay": "Перейти к оплате в CherryIN",
+  "settings.provider.oauth.topupInvalidAmount": "Введите корректную сумму.",
   "settings.provider.oauth.topupLoadingOptions": "Загрузка вариантов пополнения…",
   "settings.provider.oauth.topupMinAmount": "Минимум {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "Не удалось загрузить варианты пополнения CherryIN.",

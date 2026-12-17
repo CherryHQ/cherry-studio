@@ -52,6 +52,38 @@ function formatCredit(amount: number): string {
   return `$${amount.toFixed(2)}`
 }
 
+/**
+ * Parses a typed/pasted monetary amount. A single comma is a decimal
+ * separator (`67,80` is 67.80, never 6780 — stripping it would silently
+ * multiply the requested amount); when both separators are present the
+ * last one is decimal and the other is a group separator. Repeated
+ * same-kind separators are ambiguous and rejected (`NaN`) so the input
+ * can visibly flag them instead of guessing.
+ */
+function parseLocalizedPayAmount(raw: string): number {
+  const cleaned = raw.trim()
+  if (!/^[0-9.,]+$/.test(cleaned)) return Number.NaN
+  const lastDot = cleaned.lastIndexOf('.')
+  const lastComma = cleaned.lastIndexOf(',')
+  let normalized: string
+  if (lastDot >= 0 && lastComma >= 0) {
+    const decimalSeparator = lastDot > lastComma ? '.' : ','
+    const groupSeparator = decimalSeparator === '.' ? ',' : '.'
+    normalized = cleaned.split(groupSeparator).join('')
+    if (normalized.split(decimalSeparator).length > 2) return Number.NaN
+    normalized = normalized.replace(decimalSeparator, '.')
+  } else if (lastComma >= 0) {
+    if (cleaned.split(',').length > 2) return Number.NaN
+    normalized = cleaned.replace(',', '.')
+  } else if (lastDot >= 0) {
+    if (cleaned.split('.').length > 2) return Number.NaN
+    normalized = cleaned
+  } else {
+    normalized = cleaned
+  }
+  return Number.parseFloat(normalized)
+}
+
 export const CherryInTopupDialog: FC<CherryInTopupDialogProps> = ({ open, onOpenChange, onConfirmTopup }) => (
   <Dialog open={open} onOpenChange={onOpenChange}>
     {open ? <CherryInTopupDialogContent onConfirmTopup={onConfirmTopup} /> : null}
@@ -101,13 +133,18 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   const selectedMethod: CherryInTopupMethod | null =
     methodsForCurrency.find((method) => method.type === methodType) ?? methodsForCurrency[0] ?? null
 
-  const payAmount = Number.parseFloat(payInput)
+  const payAmount = parseLocalizedPayAmount(payInput)
+  const invalidPayAmount = payInput.trim() !== '' && !Number.isFinite(payAmount)
   const hasPayAmount = Number.isFinite(payAmount) && payAmount > 0
   const unitPrice = selectedMethod?.unitPrice ?? null
   // The pay amount is the primary input; credit is derived from the server-published
   // unit price, while the exact total charge always comes from the server quote.
+  // Checkout submits an integer credit amount, so only whole credits can be
+  // quoted: floor the derived credit (never quote more credit than the
+  // entered amount pays for) and let the server total for that integer
+  // credit be reviewed before confirming.
   const derivedCredit =
-    hasPayAmount && unitPrice !== null && unitPrice > 0 ? Math.round((payAmount / unitPrice) * 100) / 100 : null
+    hasPayAmount && unitPrice !== null && unitPrice > 0 ? Math.floor(payAmount / unitPrice + 1e-9) : null
   const belowMinimum =
     derivedCredit !== null && selectedMethod !== null && derivedCredit < selectedMethod.minCredit - 1e-9
   const minPayAmount = selectedMethod !== null && unitPrice !== null ? selectedMethod.minCredit * unitPrice : null
@@ -154,13 +191,24 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   }
 
   const selectCurrency = (next: CherryInTopupCurrency) => {
+    // Reselecting the active currency changes no effective request
+    // parameter; keep the valid quote instead of clearing it.
+    if (next === currency) return
     setCurrency(next)
     const first = (options?.methods ?? []).find((method) => method.currency === next)
     setMethodType(first?.type ?? null)
     setQuote(null)
   }
 
-  const showFallbackContinue = optionsError || currencyUnavailable || quoteError
+  const quoteUnavailable =
+    quote?.supported === false && quote.unsupportedReason !== null && quote.unsupportedReason !== 'amount_below_minimum'
+  // Preflight is best-effort: whenever it cannot produce a quote (no
+  // recognized methods, missing unit prices, unavailable method), the
+  // browser top-up page must remain reachable instead of a dead end.
+  const preflightUnavailable =
+    options !== null && (options.methods.length === 0 || selectedMethod === null || unitPrice === null)
+  const showFallbackContinue =
+    optionsError || currencyUnavailable || quoteError || quoteUnavailable || preflightUnavailable
   const canConfirm = quote?.supported === true && !quoteLoading && !confirmingRef.current
 
   return (
@@ -202,10 +250,7 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
           {currencyUnavailable && fallbackCurrency ? (
             <div className="space-y-3">
               <p role="alert" className="text-sm text-muted-foreground">
-                {t('settings.provider.oauth.topupCurrencyUnavailable', {
-                  currency,
-                  fallback: fallbackCurrency
-                })}
+                {t('settings.provider.oauth.topupCurrencyUnavailable', { currency })}
               </p>
               <Button type="button" size="sm" variant="outline" onClick={() => selectCurrency(fallbackCurrency)}>
                 {t('settings.provider.oauth.topupUseFallback', { currency: fallbackCurrency })}
@@ -254,10 +299,21 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
                   autoComplete="off"
                   value={payInput}
                   placeholder={minPayAmount !== null ? formatMoney(minPayAmount, currency) : undefined}
-                  aria-invalid={belowMinimum || undefined}
-                  aria-describedby={belowMinimum ? 'cherryin-topup-amount-error' : undefined}
-                  onChange={(event) => setPayInput(event.target.value.replace(/[^0-9.]/g, ''))}
+                  aria-invalid={invalidPayAmount || belowMinimum || undefined}
+                  aria-describedby={
+                    invalidPayAmount
+                      ? 'cherryin-topup-amount-invalid'
+                      : belowMinimum
+                        ? 'cherryin-topup-amount-error'
+                        : undefined
+                  }
+                  onChange={(event) => setPayInput(event.target.value.replace(/[^0-9.,]/g, ''))}
                 />
+                {invalidPayAmount ? (
+                  <p id="cherryin-topup-amount-invalid" role="alert" className="text-sm text-error">
+                    {t('settings.provider.oauth.topupInvalidAmount')}
+                  </p>
+                ) : null}
                 {belowMinimum && selectedMethod ? (
                   <p id="cherryin-topup-amount-error" role="alert" className="text-sm text-error">
                     {t('settings.provider.oauth.topupBelowMinimum')}
@@ -321,6 +377,10 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
               ) : quote?.supported === false && quote.unsupportedReason === 'amount_below_minimum' ? (
                 <p role="alert" className="text-sm text-error">
                   {t('settings.provider.oauth.topupBelowMinimum')}
+                </p>
+              ) : quoteUnavailable ? (
+                <p role="alert" className="text-sm text-error">
+                  {t('settings.provider.oauth.topupQuoteError')}
                 </p>
               ) : null}
             </>

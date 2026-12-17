@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "輸入您要支付的金額。離開 Cherry Studio 前，您可以確認確切的收費金額。",
   "settings.provider.oauth.topupDiscount": "折扣",
   "settings.provider.oauth.topupGoPay": "前往 CherryIN 付款",
+  "settings.provider.oauth.topupInvalidAmount": "請輸入有效的金額。",
   "settings.provider.oauth.topupLoadingOptions": "正在載入儲值選項…",
   "settings.provider.oauth.topupMinAmount": "最低 {{amount}}。",
   "settings.provider.oauth.topupOptionsError": "無法載入 CherryIN 儲值選項。",

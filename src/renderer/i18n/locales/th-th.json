@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "ป้อนจำนวนที่คุณต้องการชำระ คุณจะเห็นยอดเรียกเก็บที่แน่นอนก่อนออกจาก Cherry Studio",
   "settings.provider.oauth.topupDiscount": "ส่วนลด",
   "settings.provider.oauth.topupGoPay": "ไปชำระเงินที่ CherryIN",
+  "settings.provider.oauth.topupInvalidAmount": "ป้อนจำนวนเงินที่ถูกต้อง",
   "settings.provider.oauth.topupLoadingOptions": "กำลังโหลดตัวเลือกเติมเงิน…",
   "settings.provider.oauth.topupMinAmount": "ขั้นต่ำ {{amount}}",
   "settings.provider.oauth.topupOptionsError": "ไม่สามารถโหลดตัวเลือกเติมเงิน CherryIN ได้",

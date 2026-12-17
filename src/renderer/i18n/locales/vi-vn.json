@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "Nhập số tiền bạn muốn thanh toán. Bạn sẽ xem phí chính xác trước khi rời Cherry Studio.",
   "settings.provider.oauth.topupDiscount": "Giảm giá",
   "settings.provider.oauth.topupGoPay": "Đến CherryIN để thanh toán",
+  "settings.provider.oauth.topupInvalidAmount": "Nhập số tiền hợp lệ.",
   "settings.provider.oauth.topupLoadingOptions": "Đang tải tùy chọn nạp tiền…",
   "settings.provider.oauth.topupMinAmount": "Tối thiểu {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "Không tải được tùy chọn nạp tiền CherryIN.",

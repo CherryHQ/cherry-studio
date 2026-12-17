@@ -6818,6 +6818,7 @@
   "settings.provider.oauth.topupDescription": "Zadejte částku, kterou chcete zaplatit. Přesnou částku uvidíte před opuštěním Cherry Studio.",
   "settings.provider.oauth.topupDiscount": "Sleva",
   "settings.provider.oauth.topupGoPay": "Přejít k platbě na CherryIN",
+  "settings.provider.oauth.topupInvalidAmount": "Zadejte platnou částku.",
   "settings.provider.oauth.topupLoadingOptions": "Načítání možností dobití…",
   "settings.provider.oauth.topupMinAmount": "Minimum {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "Nepodařilo se načíst možnosti dobití CherryIN.",

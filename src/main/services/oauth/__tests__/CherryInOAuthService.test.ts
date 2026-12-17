@@ -190,7 +190,9 @@ describe('CherryInOAuthService', () => {
                 { name: 'Alipay', type: 'alipay', min_topup: 10 },
                 { name: 'WeChat Pay', type: 'wxpay' },
                 { name: 'Waffo', type: 'waffo', min_topup: 10 },
-                { name: 'Stripe', type: 'stripe', min_topup: 0 }
+                // Upstream emits the Stripe minimum as a string (strconv.Itoa);
+                // it must normalize instead of discarding the whole list.
+                { name: 'Stripe', type: 'stripe', min_topup: '8' }
               ]),
               enable_online_topup: true,
               enable_stripe_topup: true,
@@ -215,11 +217,12 @@ describe('CherryInOAuthService', () => {
 
     expect(result.amountOptions).toEqual([10, 50, 100])
     // Waffo is excluded like the web page does; missing per-method minimums
-    // fall back to the channel minimums from the same payload.
+    // fall back to the channel minimums from the same payload. Stripe
+    // settles in CNY on CherryIN (see service) at `stripe_unit_price`.
     expect(result.methods).toEqual([
       { name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: 6.78 },
       { name: 'WeChat Pay', type: 'wxpay', currency: 'CNY', minCredit: 10, unitPrice: 6.78 },
-      { name: 'Stripe', type: 'stripe', currency: 'USD', minCredit: 5, unitPrice: 7 }
+      { name: 'Stripe', type: 'stripe', currency: 'CNY', minCredit: 8, unitPrice: 7 }
     ])
     expect(fetchedUrls).toContain('https://open.cherryin.ai/api/user/topup/info')
     expect(fetchedUrls).toContain('https://open.cherryin.ai/api/status')
@@ -279,12 +282,15 @@ describe('CherryInOAuthService', () => {
       }
       if (url.includes('/api/user/amount')) {
         amountBodies.push(init?.body ?? '')
-        // The amount endpoint reports status in `message` and the payable as data.
+        // The amount endpoint reports status in `message` and the payable as
+        // data. 121.50 differs from both the nominal multiplication
+        // (20 x 6.78 = 135.60) and the discount-applied one (122.04), so the
+        // assertion below proves the server total is passed through as-is.
         return {
           ok: true,
           status: 200,
           statusText: 'OK',
-          json: async () => ({ message: 'success', data: '135.60' })
+          json: async () => ({ message: 'success', data: '121.50' })
         }
       }
       throw new Error(`Unexpected fetch: ${url}`)
@@ -302,12 +308,125 @@ describe('CherryInOAuthService', () => {
       paymentMethodType: 'alipay',
       paymentMethodName: 'Alipay',
       payCurrency: 'CNY',
-      totalCharge: 135.6,
+      totalCharge: 121.5,
       creditAmount: 20,
       conversionRate: 6.78,
       minCredit: 10,
       discount: 0.9
     })
+  })
+
+  it('returns the server-computed Stripe total in CNY for a custom credit amount', async () => {
+    const amountBodies: string[] = []
+    netMocks.fetch.mockImplementation(async (url: string, init?: { body?: string }) => {
+      if (url.includes('/api/user/topup/info')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            success: true,
+            data: {
+              // Real upstream shape: the server-added Stripe entry carries a
+              // string minimum; epay methods are absent here.
+              pay_methods: [{ name: 'Stripe', type: 'stripe', min_topup: '5' }],
+              enable_stripe_topup: true,
+              stripe_min_topup: 5
+            }
+          })
+        }
+      }
+      if (url.includes('/api/status')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ success: true, data: { price: 6.78, stripe_unit_price: 6.78 } })
+        }
+      }
+      if (url.includes('/api/user/stripe/amount')) {
+        amountBodies.push(init?.body ?? '')
+        // 30.51 differs from the nominal multiplication (5 x 6.78 = 33.90).
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({ message: 'success', data: '30.51' })
+        }
+      }
+      throw new Error(`Unexpected fetch: ${url}`)
+    })
+
+    const result = await cherryInOAuthService.getTopupQuote('https://open.cherryin.ai', {
+      creditAmount: 5,
+      paymentMethodType: 'stripe'
+    })
+
+    expect(amountBodies).toEqual(['{"amount":5}'])
+    expect(result).toEqual({
+      supported: true,
+      unsupportedReason: null,
+      paymentMethodType: 'stripe',
+      paymentMethodName: 'Stripe',
+      payCurrency: 'CNY',
+      totalCharge: 30.51,
+      creditAmount: 5,
+      conversionRate: 6.78,
+      minCredit: 5,
+      discount: null
+    })
+  })
+
+  it('excludes listed methods whose payment channel is disabled', async () => {
+    netMocks.fetch.mockImplementation(async (url: string) => {
+      if (url.includes('/api/user/topup/info')) {
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            success: true,
+            data: {
+              pay_methods: [
+                { name: 'Alipay', type: 'alipay', min_topup: 10 },
+                { name: 'Stripe', type: 'stripe', min_topup: 5 }
+              ],
+              enable_online_topup: false,
+              enable_stripe_topup: false,
+              min_topup: 10,
+              stripe_min_topup: 5
+            }
+          })
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ success: true, data: { price: 6.78, stripe_unit_price: 6.78 } })
+      }
+    })
+
+    const result = await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')
+
+    expect(result.methods).toEqual([])
+
+    await expect(
+      cherryInOAuthService.getTopupQuote('https://open.cherryin.ai', {
+        creditAmount: 20,
+        paymentMethodType: 'alipay'
+      })
+    ).resolves.toMatchObject({ supported: false, unsupportedReason: 'payment_method_unavailable' })
+  })
+
+  it('rejects fractional credit amounts that checkout cannot submit', async () => {
+    await expect(
+      cherryInOAuthService.getTopupQuote('https://open.cherryin.ai', {
+        creditAmount: 10.5,
+        paymentMethodType: 'alipay'
+      })
+    ).rejects.toThrow('positive whole number')
+    expect(netMocks.fetch).not.toHaveBeenCalled()
   })
 
   it('rejects a custom amount below the method minimum without quoting', async () => {

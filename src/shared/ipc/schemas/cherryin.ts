@@ -27,7 +27,7 @@ const cherryInBalanceSchema = z.object({
 export const cherryInTopupCurrencySchema = z.enum(['CNY', 'USD'])
 export type CherryInTopupCurrency = z.infer<typeof cherryInTopupCurrencySchema>
 
-/** One server-reported top-up payment method (Alipay/WeChat in CNY, Stripe in USD). */
+/** One server-reported top-up payment method (Alipay/WeChat/Stripe settle in CNY on CherryIN). */
 const cherryInTopupMethodSchema = z.object({
   name: z.string(),
   type: z.string(),
@@ -88,7 +88,8 @@ export const cherryinRequestSchemas = {
   'cherryin.get_topup_quote': defineRoute({
     input: z.object({
       apiHost: z.string(),
-      creditAmount: z.number().positive(),
+      // Checkout binds the amount as an integer; fractional credits are unpayable.
+      creditAmount: z.number().int().positive(),
       paymentMethodType: z.string().min(1)
     }),
     output: cherryInTopupQuoteSchema

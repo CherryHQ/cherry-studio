@@ -6813,6 +6813,7 @@
   "settings.provider.oauth.topupDescription": "지불할 금액을 입력하세요. Cherry Studio를 떠나기 전에 정확한 청구 금액을 확인할 수 있습니다.",
   "settings.provider.oauth.topupDiscount": "할인",
   "settings.provider.oauth.topupGoPay": "CherryIN으로 결제하기",
+  "settings.provider.oauth.topupInvalidAmount": "유효한 금액을 입력하세요.",
   "settings.provider.oauth.topupLoadingOptions": "충전 옵션을 불러오는 중…",
   "settings.provider.oauth.topupMinAmount": "최소 {{amount}}.",
   "settings.provider.oauth.topupOptionsError": "CherryIN 충전 옵션을 불러올 수 없습니다.",
