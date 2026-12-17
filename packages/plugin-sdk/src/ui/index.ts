@@ -368,8 +368,13 @@ export function useOptionalPluginUiHostBridge(): PluginUiHostBridge | null {
   return use(PluginUiHostContext)
 }
 
+/** A missing activation inside a plugin scope must never fall back to host authority. */
+export function usePluginScopeId(): string | null {
+  return use(PluginIdScopeContext)
+}
+
 export function useCurrentPluginId(explicitPluginId?: string): string {
-  const scoped = use(PluginIdScopeContext)
+  const scoped = usePluginScopeId()
   if (scoped && explicitPluginId && scoped !== explicitPluginId) throw new Error('Plugin ID does not match scope')
   const resolved = explicitPluginId ?? scoped
   if (!resolved) {
@@ -391,7 +396,7 @@ export function createPluginRpcClient<TContract extends AnyContractRouter>(
 
 export function usePluginApi(): PluginApi | null {
   const bridge = use(PluginUiHostContext)
-  const id = use(PluginIdScopeContext)
+  const id = usePluginScopeId()
   return id ? (bridge?.getApi?.(id) ?? null) : null
 }
 

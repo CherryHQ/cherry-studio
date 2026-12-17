@@ -1,11 +1,11 @@
 import { createFileRoute, Outlet } from '@tanstack/react-router'
 
-import { CherryAgentClientProvider } from '@renderer/pages/agents/CherryAgentClientProvider'
+import { CherryAgentSurfaceProvider } from '@renderer/pages/agents/CherryAgentSurfaceProvider'
 
 export const Route = createFileRoute('/app')({
   component: () => (
-    <CherryAgentClientProvider>
+    <CherryAgentSurfaceProvider>
       <Outlet />
-    </CherryAgentClientProvider>
+    </CherryAgentSurfaceProvider>
   )
 })

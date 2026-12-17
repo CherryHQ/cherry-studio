@@ -4,9 +4,21 @@ import { dataApiService } from '@data/DataApiService'
 import { loggerService } from '@logger'
 import { cacheService } from '@renderer/data/CacheService'
 import { ipcApi } from '@renderer/ipc'
-import { createPluginCommands } from '@shared/ai/pluginCommands'
+import { resolveSessionStream } from '@shared/ai/agentSessionStreamTopic'
+import {
+  sessionInput,
+  provisionInput,
+  readSessionSummary,
+  summarizeAgents,
+  summarizeWorkspaces,
+  toSessionSummary,
+  toWorkspaceSummary,
+  submissionRequest
+} from '@shared/ai/pluginAgent'
+import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
+import { RegisterAgentWorkspaceSchema } from '@shared/data/api/schemas/agentWorkspaces'
 
-const logger = loggerService.withContext('AgentClient')
+const logger = loggerService.withContext('PluginApiService')
 
 interface WindowBindings extends AgentSessionInteractions {
   invalidate(keys: string | string[]): Promise<void>
@@ -35,67 +47,73 @@ class PluginApiService {
 
   host(lifetime = new AbortController().signal): PluginApi {
     const invalidate = (keys: string | string[]) => this.window?.invalidate(keys)
-    const commands = createPluginCommands({
-      async listAgents(limit) {
-        return (await dataApiService.get('/agents', { query: { limit } })).items ?? []
-      },
-      getSession: (id) => dataApiService.get(`/agent-sessions/${id}`),
-      async createSession(body) {
-        const created = await dataApiService.post('/agent-sessions', { body })
-        await invalidate('/agent-sessions')
-        return created
-      },
-      provision(input, progress) {
-        const off = ipcApi.on('agent.workspace.environment.progress', (event) => {
-          if (event.operationId === input.operationId) progress(event.progress)
-        })
-        let listening = true
-        const detach = () => {
-          if (!listening) return false
-          listening = false
-          off()
-          return true
-        }
-        async function provision() {
-          try {
-            return await ipcApi.request('agent.workspace.environment.create_session', input)
-          } finally {
-            detach()
+    return createPluginApi(
+      {
+        async listAgents() {
+          const page = await dataApiService.get('/agents', { query: { limit: AGENTS_MAX_LIMIT } })
+          return summarizeAgents(page.items ?? [])
+        },
+        getSession: (id) => readSessionSummary(() => dataApiService.get(`/agent-sessions/${id}`)),
+        async createSession(input) {
+          const created = await dataApiService.post('/agent-sessions', { body: sessionInput(input) })
+          await invalidate('/agent-sessions')
+          return toSessionSummary(created)
+        },
+        provision(request, progress) {
+          const input = provisionInput(request)
+          const off = ipcApi.on('agent.workspace.environment.progress', (event) => {
+            if (event.operationId === input.operationId) progress(event.progress)
+          })
+          let listening = true
+          const detach = () => {
+            if (!listening) return false
+            listening = false
+            off()
+            return true
           }
-        }
-        const result = provision().then(async (created) => {
-          await invalidate(['/agent-sessions', '/agent-workspaces'])
-          return created
-        })
-        return {
-          result,
-          cancel() {
-            if (!detach()) return
-            void ipcApi
-              .request('agent.workspace.environment.cancel', { operationId: input.operationId })
-              .catch((error) => logger.warn('Unable to cancel workspace creation', { error }))
+          async function provision() {
+            try {
+              return await ipcApi.request('agent.workspace.environment.create_session', input)
+            } finally {
+              detach()
+            }
           }
+          const result = provision().then(async (created) => {
+            await invalidate(['/agent-sessions', '/agent-workspaces'])
+            return toSessionSummary(created)
+          })
+          return {
+            result,
+            cancel() {
+              if (!detach()) return
+              void ipcApi
+                .request('agent.workspace.environment.cancel', { operationId: input.operationId })
+                .catch((error) => logger.warn('Unable to cancel workspace creation', { error }))
+            }
+          }
+        },
+        listWorkspaces: async () => summarizeWorkspaces(await dataApiService.get('/agent-workspaces')),
+        async registerWorkspace(path, name) {
+          const input = RegisterAgentWorkspaceSchema.parse({ path, name })
+          const created = await ipcApi.request('ai.agent.workspace.register', input)
+          await invalidate('/agent-workspaces')
+          return toWorkspaceSummary(created)
+        },
+        submit: (id, text, context) => ipcApi.request('ai.stream.open', submissionRequest(id, text, context)),
+        async cancel(id) {
+          const topicId = resolveSessionStream(id, (key) => cacheService.getShared(key))
+          await ipcApi.request('ai.stream.abort', { topicId })
         }
       },
-      listWorkspaces: () => dataApiService.get('/agent-workspaces'),
-      async registerWorkspace(input) {
-        const created = await ipcApi.request('ai.agent.workspace.register', input)
-        await invalidate('/agent-workspaces')
-        return created
-      },
-      streamTopic: (key) => cacheService.getShared(key),
-      submit: (_, request) => ipcApi.request('ai.stream.open', request),
-      async cancel(_, topicId) {
-        await ipcApi.request('ai.stream.abort', { topicId })
+      lifetime,
+      {
+        sessions: {
+          open: (id) => this.requireWindow().open(id),
+          requestDeletion: async (id) => this.requireWindow().requestDeletion(id)
+        },
+        files: { pickDirectory: () => ipcApi.request('file.select_folder', {}) }
       }
-    })
-    return createPluginApi(commands, lifetime, {
-      sessions: {
-        open: (id) => this.requireWindow().open(id),
-        requestDeletion: async (id) => this.requireWindow().requestDeletion(id)
-      },
-      files: { pickDirectory: () => ipcApi.request('file.select_folder', {}) }
-    })
+    )
   }
 }
 

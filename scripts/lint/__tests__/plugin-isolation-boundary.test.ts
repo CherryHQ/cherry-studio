@@ -187,3 +187,24 @@ it('keeps host client contracts independent of React and host implementations', 
       .sort()
   ).toEqual(['bridge', 'component', 'inline', 'private', 'server'].map((file) => `${dir}/${file}.ts`))
 })
+
+it('reserves domain client implementations for the SDK API and rejects legacy client exports', () => {
+  const files = {
+    'src/shared/ai/commands.ts': 'export function buildCommands(){return {agent:{sessions:{},turns:{}},workspace:{}}}',
+    'src/renderer/services/plugins/client.ts': 'export const createPluginCommands = () => ({})',
+    'src/main/services/plugins/adapter.ts': 'export const connect = (host, signal) => createPluginApi(host, signal)',
+    'packages/plugin-sdk/src/api/index.ts':
+      'export function createPluginApi(){return {agent:{sessions:{},turns:{}},workspace:{}}}',
+    'packages/plugin-sdk/src/ui/agent/index.ts': 'export { useAgent as useAgentClient } from ".."',
+    'packages/plugin-sdk/src/api/legacy.ts': 'export interface AgentClient { sessions: unknown }',
+    'src/shared/ai/summary.ts': 'export const toSummary = ({id,name}) => ({id,name})',
+    'src/shared/ai/transport.ts': 'export interface PluginCommandTransport { getSession(id:string):unknown }'
+  }
+  const { diagnostics } = lintSources(files)
+  expect(
+    diagnostics
+      .filter((d) => d.code.includes('client-owner'))
+      .map((d) => d.filename)
+      .sort()
+  ).toEqual([0, 1, 4, 5, 7].map((i) => Object.keys(files)[i]).sort())
+})

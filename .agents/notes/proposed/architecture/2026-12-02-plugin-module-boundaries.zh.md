@@ -78,7 +78,7 @@ plugins/vcs/src/{contract,server,ui}/
 plugins/github/src/{server,ui}/
 ```
 
-宿主和 SDK 通过类型导入共享 `protocol` 中的值结构。会话导航和删除请求归 Agent，目录选择归 Files。两端共用业务实现，适配器负责本地调用或 IPC。React 组件、绑定和可视扩展点放在 `ui/`。客户端契约不能导入组件、宿主私有服务或 Electron IPC。
+宿主和 SDK 通过类型导入共享 `protocol` 中的值结构。会话导航和删除请求归 Agent，目录选择归 Files。两端共用 `plugin-sdk/src/api` 中的客户端。宿主适配器将协议值转换为本地调用或 IPC 请求。React 组件、绑定和可视扩展点放在 `ui/`。客户端契约不能导入组件、宿主私有服务或 Electron IPC。
 
 新增同类插件只需注册实现，新增消费页面只需组合现有能力。只有宿主提供了可独立复用的新行为，才扩充 SDK。详见[客户端和边界验收](2026-12-17-agent-plugin-client.md)与 [Git 和 GitHub 协作](../feature/2026-12-03-git-github-plugins.md)。
 

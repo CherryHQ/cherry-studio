@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { type AgentChatSlotProps, useAgentClient } from '@cherrystudio/plugin-sdk/ui/agent'
+import { useAgent, usePluginScopeId } from '@cherrystudio/plugin-sdk/ui'
+import type { AgentChatSlotProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { Button } from '@cherrystudio/ui'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
+import { pluginApiService } from '@renderer/services/plugins/PluginApiService'
 import { toast } from '@renderer/services/toast'
 
 import AgentConversation from './AgentConversation'
@@ -16,12 +18,15 @@ export default function AgentChatSlot({
   className,
   toolbar
 }: AgentChatSlotProps) {
-  const client = useAgentClient()
+  const scopedAgent = useAgent()
+  const scope = usePluginScopeId()
   const { t } = useTranslation()
   const [created, setCreated] = useState<string>()
   const [pending, setPending] = useState(false)
   const current = sessionId ?? created
-  const { agents, isLoading } = useAgents({ enabled: !current })
+  const unavailable = scope !== null && !scopedAgent
+  const { agents, isLoading } = useAgents({ enabled: !current && !unavailable })
+  if (unavailable) return null
   if (current)
     return (
       <AgentConversation
@@ -33,10 +38,10 @@ export default function AgentChatSlot({
       />
     )
   async function start(agentId: string) {
-    if (!client) return
     setPending(true)
     try {
-      const session = await client.sessions.create({ agentId, name })
+      const agent = scopedAgent ?? pluginApiService.host().agent
+      const session = await agent.sessions.create({ agentId, name })
       setCreated(session.id)
       onSessionCreated?.(session)
     } catch {
