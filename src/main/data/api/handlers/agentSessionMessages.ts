@@ -85,5 +85,15 @@ export const agentSessionMessageHandlers: HandlersFor<AgentSessionMessageSchemas
       agentSessionMessageService.deleteSessionMessage(params.sessionId, params.messageId)
       return undefined
     }
+  },
+
+  '/agent-sessions/:sessionId/deliveries/:requestId': {
+    GET: async ({ params }) => {
+      // Focused delivery projection: no message parts, follows the retry
+      // chain. `null` is an explicit miss (deleted row), not an error.
+      // Retry orchestration itself stays in the lifecycle service (`ai.agent.delivery.retry`).
+      agentSessionService.getConversationById(params.sessionId)
+      return agentSessionMessageService.getDeliveryProjection(params.sessionId, params.requestId)
+    }
   }
 }

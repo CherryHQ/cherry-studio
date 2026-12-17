@@ -7,8 +7,9 @@ import { SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import type { ResolvedAgentToolPresentation, ToolInput, ToolOutput } from '../shared/agentToolTypes'
 import type { ToolStatus } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
-import { getSessionDeliveryStatus } from './sessionDeliveryStatus'
+import { getSessionDeliveryFailureReason, getSessionDeliveryStatus } from './sessionDeliveryStatus'
 import { parseSessionSendResult } from './sessionToolResult'
+import { useLiveSessionDelivery } from './useLiveSessionDelivery'
 
 interface SessionSendInput {
   message?: string
@@ -37,6 +38,11 @@ interface SessionSendProps {
 function SessionSendHeader({ output, hasError = false, isStreaming = false, status }: SessionSendProps) {
   const { t } = useTranslation()
   const result = parseSessionSendResult(output)
+  const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
+  const requestId = result?.requestId
+  const { live } = useLiveSessionDelivery(originSessionId, requestId)
+  const liveDelivery = live?.delivery
+  const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
     : undefined
@@ -46,7 +52,7 @@ function SessionSendHeader({ output, hasError = false, isStreaming = false, stat
     ? t('message.tools.sessionSend.sending')
     : status === 'cancelled'
       ? t('message.tools.cancelled')
-      : hasError || status === 'error'
+      : hasError || status === 'error' || isLiveFailed
         ? t('message.tools.error')
         : t('message.tools.sessionSend.sent')
 
@@ -69,14 +75,26 @@ function SessionSendBody({ input, output, hasError = false }: SessionSendProps) 
   const { t } = useTranslation()
   const sessionInput = getInput(input)
   const result = parseSessionSendResult(output)
+  const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
+  const requestId = result?.requestId
+  const { live } = useLiveSessionDelivery(originSessionId, requestId)
+  const liveDelivery = live?.delivery
+  // A failed outcome outranks the row status: a consumed row reporting the
+  // target's failure is still a failure, not a completed send.
+  const liveStatus = liveDelivery?.outcome === 'failed' ? 'failed' : (liveDelivery?.status ?? result?.status)
+  const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
   const targetSessionName = result
     ? result.delivery?.receiverSnapshot?.sessionName?.trim() || t('message.tools.sessionCreate.untitled')
     : undefined
   const targetAgentName = result?.delivery?.receiverSnapshot?.agentName?.trim()
   const targetLabel = [targetAgentName, targetSessionName].filter(Boolean).join(' / ')
   const message = sessionInput.message?.trim()
-  const errorText = hasError ? extractToolErrorText(output) : undefined
-  const deliveryStatus = result?.status ? getSessionDeliveryStatus(result.status, t) : undefined
+  const toolErrorText = hasError ? extractToolErrorText(output) : undefined
+  // Fall back to the mapped failure copy when the row carries no error text so
+  // a failed delivery never renders its badge with an empty explanation.
+  const liveErrorText = isLiveFailed ? getSessionDeliveryFailureReason(liveDelivery, t) : undefined
+  const errorText = toolErrorText ?? liveErrorText
+  const deliveryStatus = liveStatus ? getSessionDeliveryStatus(liveStatus, t) : undefined
 
   return (
     <div className="min-w-0">

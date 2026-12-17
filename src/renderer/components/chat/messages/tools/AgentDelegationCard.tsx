@@ -7,12 +7,14 @@ import AskUserQuestionComposer from '@renderer/components/composer/variants/AskU
 import { findLatestPendingAskUserQuestionRequest } from '@renderer/components/composer/variants/askUserQuestionComposerRequest'
 import PermissionRequestComposer from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { findNextPendingPermissionRequest } from '@renderer/components/composer/variants/permissionRequestComposerRequest'
+import { useDataChange } from '@renderer/data/hooks/useDataApi'
 import { ipcApi } from '@renderer/ipc'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
 import type { MessageToolApprovalInput } from '../types'
+import { shouldPollSessionDelivery } from './agent/sessionDeliveryStatus'
 import { parseSessionCreateResult } from './agent/sessionToolResult'
 
 export function AgentDelegationCard({ output }: { output: unknown }) {
@@ -25,9 +27,31 @@ export function AgentDelegationCard({ output }: { output: unknown }) {
   const requestId = receipt?.requestId
   const { data, error, mutate } = useSWR(
     originSessionId && requestId ? ['agent-delegation', originSessionId, requestId] : null,
+    // Delegation reads stay on IpcApi (not DataApi): the snapshot mixes SQLite
+    // delivery data with live transient approvals from the lifecycle registry.
+    // Pure SQLite delivery projections use DataApi (`useLiveSessionDelivery`);
+    // retry orchestration stays in the lifecycle service for both.
     () => ipcApi.request('ai.agent.delegation.read', { originSessionId: originSessionId!, requestId: requestId! }),
-    { refreshInterval: (snapshot) => (snapshot?.terminal ? 0 : 1000), shouldRetryOnError: false }
+    // The read resolves the live retry through the original receipt, so a
+    // retryable failure keeps polling: a retry from a detached target window
+    // then un-stales this mounted card without refocus or remount. Permanent
+    // failures the service refuses to retry stop polling instead.
+    {
+      refreshInterval: (snapshot) => (shouldPollSessionDelivery(snapshot?.delivery) ? 1000 : 0),
+      shouldRetryOnError: false
+    }
   )
+  // Targeted revalidation: delivery mutations publish messages effects.
+  useDataChange('/agent-sessions/:sessionId/messages', (effects) => {
+    if (!originSessionId || !requestId) return
+    if (data === null) return
+    const liveSessionId = (data as { sessionId?: string } | undefined)?.sessionId
+    const relevant = effects.some((effect) => {
+      const sid = effect.routeParams?.sessionId
+      return sid === originSessionId || (liveSessionId && sid === liveSessionId)
+    })
+    if (relevant) void mutate()
+  })
   if (!originSessionId || !requestId) return null
 
   const parts: CherryMessagePart[] = (data?.approvals ?? []).map((approval) => ({

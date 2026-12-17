@@ -35,6 +35,7 @@ import {
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
 import { getScheduledRunReport } from '../utils/scheduledRunReport'
+import { AgentSessionDeliveryFailureNotice } from './AgentSessionDeliveryFailureNotice'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -531,6 +532,7 @@ const DeliveredAgentMessage = ({
         footer={
           <>
             <UserMessageNotice message={message} />
+            <AgentSessionDeliveryFailureNotice message={message} />
             {showFooterActions && (
               <div className="MessageFooter relative mt-1 flex min-h-6.5 max-w-full shrink-0 items-center text-xs leading-none text-foreground-tertiary">
                 <div className={USER_MESSAGE_FOOTER_ACTIONS_CLASS}>
@@ -645,6 +647,7 @@ const UserBubbleMessage = ({
           </MessageErrorBoundary>
         </div>
         <UserMessageNotice message={message} />
+        {message.delivery ? <AgentSessionDeliveryFailureNotice message={message} /> : null}
       </MessageUserLayout>
       {!isEditing && (
         <div className="MessageFooter relative mt-1 mr-[30px] flex min-h-6.5 w-[calc(100%-30px)] max-w-full items-center justify-end text-xs leading-none text-foreground-tertiary">

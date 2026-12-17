@@ -8,7 +8,9 @@ import { stripCherryBuiltinPrefixes } from '@shared/ai/tools/cherryToolIdentity'
 import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
-import { getSessionToolTargets, type SessionToolTarget } from './agent/sessionToolResult'
+import { getSessionDeliveryFailureReason, getSessionDeliveryStatus } from './agent/sessionDeliveryStatus'
+import { getSessionToolTargets, parseSessionSendResult, type SessionToolTarget } from './agent/sessionToolResult'
+import { useLiveSessionDelivery } from './agent/useLiveSessionDelivery'
 import { AgentDelegationCard } from './AgentDelegationCard'
 import { getToolCallRawOutput, type ToolCallView } from './model/toolCallView'
 import { useToolCallPreview } from './useToolCallPreview'
@@ -45,6 +47,9 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
   return (
     <>
       {targets.map((target) => {
+        if (target.kind === 'send') {
+          return <SessionSendResultCard key={target.renderKey} view={view} target={target} />
+        }
         const label = t(KIND_LABEL_KEYS[target.kind])
         const openLabel = t('message.tools.sessionCreate.open')
         const sessionName = target.sessionName || t('message.tools.sessionCreate.untitled')
@@ -84,5 +89,72 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
         )
       })}
     </>
+  )
+}
+
+function SessionSendResultCard({ view, target }: { view: ToolCallView; target: SessionToolTarget }) {
+  const { t } = useTranslation()
+  const actions = useOptionalMessageListActions()
+  // The tool output is frozen at accept time, so read the live delivery
+  // projection (DataApi) like the expanded tool card. Without this the
+  // persistent card keeps saying "Sent to" after an admission failure when
+  // tool history is collapsed.
+  const result = parseSessionSendResult(getToolCallRawOutput(view))
+  const originSessionId = result?.originSessionId ?? result?.delivery?.sender?.sessionId
+  const requestId = result?.requestId
+  const { live } = useLiveSessionDelivery(originSessionId, requestId)
+  const liveDelivery = live?.delivery
+  const isLiveFailed = liveDelivery?.status === 'failed' || liveDelivery?.outcome === 'failed'
+  // A failed outcome outranks the row status: a consumed row reporting the
+  // target's failure is still a failure, not a completed send.
+  const displayStatus = liveDelivery?.outcome === 'failed' ? 'failed' : liveDelivery?.status
+  const label = isLiveFailed
+    ? displayStatus
+      ? getSessionDeliveryStatus(displayStatus, t).label
+      : t('message.tools.error')
+    : t(KIND_LABEL_KEYS.send)
+  // Fall back to the mapped failure copy when the row carries no error text so
+  // a failed delivery never renders its label with an empty explanation.
+  const errorText = isLiveFailed ? getSessionDeliveryFailureReason(liveDelivery, t) : undefined
+  const openLabel = t('message.tools.sessionCreate.open')
+  const sessionName = target.sessionName || t('message.tools.sessionCreate.untitled')
+  const targetLabel = [target.agentName, sessionName].filter(Boolean).join(' / ')
+  const route = CONVERSATION_ROUTES[target.conversationType]
+
+  return (
+    <div className="flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg border border-border bg-background px-3 py-2.5">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background-subtle text-muted-foreground">
+        <MousePointerClick aria-hidden="true" size={16} strokeWidth={1.8} />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="shrink-0 text-muted-foreground text-sm">{label}</span>
+          <Tooltip content={targetLabel} classNames={{ placeholder: 'min-w-0' }}>
+            <span className="block truncate font-medium text-foreground text-sm">{targetLabel}</span>
+          </Tooltip>
+        </div>
+        {errorText ? (
+          <span className="truncate text-error-subtle-foreground text-xs" title={errorText}>
+            {errorText}
+          </span>
+        ) : null}
+      </div>
+      {actions?.navigateToRoute ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          aria-label={`${openLabel}: ${targetLabel}`}
+          onClick={() =>
+            void actions.navigateToRoute?.({
+              path: route.path,
+              query: { [route.keyParam]: target.sessionId }
+            })
+          }>
+          {openLabel}
+        </Button>
+      ) : null}
+    </div>
   )
 }
