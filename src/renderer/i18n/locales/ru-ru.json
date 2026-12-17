@@ -3261,6 +3261,7 @@
   "marketplace.category.web_development": "Веб-разработка",
   "marketplace.configure": "Настроить",
   "marketplace.copy_description": "Скопировать описание",
+  "marketplace.copy_instructions": "Копировать инструкции",
   "marketplace.curated": "Выбор",
   "marketplace.downloads": "Загрузки",
   "marketplace.included_skills": "Включённые навыки ({{total}})",

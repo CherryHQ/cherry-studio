@@ -3227,6 +3227,7 @@
   "marketplace.category.web_development": "Ανάπτυξη ιστοσελίδων",
   "marketplace.configure": "Ρύθμιση",
   "marketplace.copy_description": "Αντιγραφή περιγραφής",
+  "marketplace.copy_instructions": "Αντιγραφή οδηγιών",
   "marketplace.curated": "Επιλογές",
   "marketplace.downloads": "Λήψεις",
   "marketplace.included_skills": "Περιλαμβανόμενες δεξιότητες ({{total}})",
