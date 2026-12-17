@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next'
 import type { PermissionModeCard } from '@renderer/types/agent'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { LOCAL_AGENT_PRESETS, type LocalAgentPreset } from '@shared/ai/localAgent'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentConfiguration, AgentType } from '@shared/data/types/agent'
 import type { ModelSnapshot } from '@shared/data/types/message'
@@ -20,6 +20,15 @@ export function getAgentAvatarFromConfiguration(
   avatarSrc?: string
 ) {
   return avatarSrc || getAgentAvatar(configuration?.avatar)
+}
+
+export function getLocalAgentDisplayName(preset: LocalAgentPreset | undefined, savedName?: string) {
+  if (!preset) return savedName ?? ''
+  if ((preset.id === 'qoder' || preset.id === 'qoder-global') && (savedName === 'Qoder' || savedName === 'Qoder CN'))
+    return preset.name
+  if (preset.id === 'codebuddy-code' && (savedName === 'Codebuddy Code' || savedName === 'CodeBuddy Code'))
+    return preset.name
+  return savedName ?? preset.name
 }
 
 export function getAgentDescriptionForDisplay(

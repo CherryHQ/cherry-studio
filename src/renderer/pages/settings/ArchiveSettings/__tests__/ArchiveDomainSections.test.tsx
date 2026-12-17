@@ -272,6 +272,26 @@ describe('Archive domain batch adapters', () => {
     )
   })
 
+  it.each([
+    ['codebuddy-code', 'Codebuddy Code', 'WorkBuddy Code'],
+    ['codebuddy-code', 'CodeBuddy Code', 'WorkBuddy Code'],
+    ['codebuddy-code', 'My coding assistant', 'My coding assistant'],
+    [undefined, 'Codebuddy Code', 'Codebuddy Code']
+  ] as const)('shows the archived display name for preset %s saved as %s', (presetId, name, expected) => {
+    mocks.paginatedItemsByPath.set('/agents', [
+      { id: 'agent-1', name, localRuntime: presetId ? { presetId } : undefined, deletedAt: '2026-08-01T00:00:00.000Z' }
+    ])
+    render(
+      <AgentArchiveSection
+        retentionDays={30}
+        isBatchMode={false}
+        isPermanentDeleting={false}
+        onRequestDelete={vi.fn()}
+      />
+    )
+    expect(screen.getByText(expected)).toBeVisible()
+  })
+
   it('restores an Agent through lifecycle IPC and refreshes its resources', async () => {
     const user = userEvent.setup()
     mocks.paginatedItemsByPath.set('/agents', [

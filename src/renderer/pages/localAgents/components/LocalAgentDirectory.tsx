@@ -56,6 +56,7 @@ import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsiteFromLink } from '@renderer/services/website'
+import { getLocalAgentDisplayName } from '@renderer/utils/agent'
 import { classifyLocalAgentError } from '@renderer/utils/agent/localAgentError'
 import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversationEntry'
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
@@ -147,14 +148,6 @@ const DEFAULT_AGENT_ORDER = new Map(
 const LOCAL_AGENTS_FEEDBACK_ISSUE_URL = 'https://github.com/CherryHQ/cherry-studio/issues/24976'
 
 const logger = loggerService.withContext('LocalAgentDirectory')
-
-function presetDisplayName(preset: LocalAgentPreset, savedName?: string) {
-  if ((preset.id === 'qoder' || preset.id === 'qoder-global') && (savedName === 'Qoder' || savedName === 'Qoder CN'))
-    return preset.name
-  if (preset.id === 'codebuddy-code' && (savedName === 'Codebuddy Code' || savedName === 'CodeBuddy Code'))
-    return preset.name
-  return savedName ?? preset.name
-}
 
 function missingChatExecutable(detection?: LocalAgentDetection, config?: LocalAgentConfiguration) {
   if (config?.executableOverride || Object.keys(config?.env ?? {}).some((key) => key.toUpperCase() === 'PATH'))
@@ -282,7 +275,7 @@ export function LocalAgentDirectory({
   const entries = [
     ...LOCAL_AGENT_PRESETS.filter((preset) => !preset.retired).map((preset) => {
       const agent = localAgents.find((a) => a.localRuntime?.presetId === preset.id)
-      return { id: preset.id, name: presetDisplayName(preset, agent?.name), preset, agent }
+      return { id: preset.id, name: getLocalAgentDisplayName(preset, agent?.name), preset, agent }
     }),
     ...localAgents
       .filter((a) => !a.localRuntime?.presetId)
@@ -655,7 +648,7 @@ export function LocalAgentDetails({
   const currentTabId = useCurrentTabId()
   const isDetached = useWindowFrame().mode === 'window'
   const archived = !!agent?.deletedAt
-  const displayName = preset ? presetDisplayName(preset, agent?.name) : (agent?.name ?? t('local_agents.custom'))
+  const displayName = preset ? getLocalAgentDisplayName(preset, agent?.name) : (agent?.name ?? t('local_agents.custom'))
   const initial: LocalAgentConfiguration = agent?.localRuntime
     ? {
         ...LocalAgentConfigurationSchema.strip().parse(agent.localRuntime),
