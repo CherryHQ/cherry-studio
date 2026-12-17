@@ -269,6 +269,47 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock.mock.calls.map(([, , patch]) => patch.pricing.input.perMillionTokens)).toEqual([2, 2])
   })
 
+  it.each([
+    ['{ArrowUp}', '3'],
+    ['{ArrowDown}', '2']
+  ])('ignores %s on underflow but still steps a saved token rate to %s', async (arrow, expected) => {
+    const user = userEvent.setup()
+    const model = {
+      ...modelWithFullPricing,
+      pricing: { ...basePricing, input: { ...basePricing.input, perMillionTokens: 2.75 } }
+    }
+    render(<EditModelDrawer providerId="openai" open onClose={vi.fn()} model={model} />)
+    const input = screen.getByRole('spinbutton', { name: 'models.price.input' })
+
+    await user.tripleClick(input)
+    await user.paste('1e-324')
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('2.75')
+
+    await user.clear(input)
+    await user.type(input, '1e-324')
+    await user.keyboard(arrow)
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('2.75')
+
+    await user.tripleClick(input)
+    await user.paste('-1e-324')
+    await user.keyboard(arrow)
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('2.75')
+
+    await user.click(input)
+    await user.keyboard(arrow)
+    expect(input).toHaveValue(expected)
+    await user.clear(input)
+    await user.type(input, '0')
+    await user.tab()
+    expect(updateModelMock.mock.lastCall?.[2].pricing.input.perMillionTokens).toBe(0)
+  })
+
   it('keeps an unset token rate unknown on underflow and saves an explicit zero', async () => {
     const user = userEvent.setup()
     render(
@@ -287,6 +328,12 @@ describe('EditModelDrawer', () => {
     expect(updateModelMock).not.toHaveBeenCalled()
 
     await user.type(input, '-1e-324')
+    await user.tab()
+    expect(updateModelMock).not.toHaveBeenCalled()
+    expect(input).toHaveValue('')
+
+    await user.type(input, '1e-324')
+    await user.keyboard('{ArrowUp}')
     await user.tab()
     expect(updateModelMock).not.toHaveBeenCalled()
     expect(input).toHaveValue('')

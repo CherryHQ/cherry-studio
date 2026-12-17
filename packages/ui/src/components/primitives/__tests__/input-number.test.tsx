@@ -334,6 +334,7 @@ describe('InputNumber', () => {
   // `min`, and an off-grid value moves to the next grid point in the direction of
   // travel rather than carrying its remainder along.
   it.each([
+    ['0e-324', 1, 0, undefined, '1', '0'],
     ['3.7', 1, undefined, undefined, '4', '3'],
     ['3.7', 1, 1, undefined, '4', '3'],
     ['4', 1, 1, undefined, '5', '3'],
@@ -355,6 +356,32 @@ describe('InputNumber', () => {
       expect(input).toHaveValue(expected)
       view.unmount()
     }
+  })
+
+  it.each([
+    ['1e-324', 2.75, { min: 0 }, '{ArrowUp}{ArrowUp}', '{Tab}'],
+    ['-1e-324', 2.75, { min: 0, clampOnBlur: false }, '{ArrowDown}{ArrowDown}', '{Enter}'],
+    ['1e-324', null, { min: 0 }, '{ArrowDown}', '{Tab}'],
+    ['-1e-324', null, { min: 0 }, '{ArrowUp}', '{Tab}'],
+    ['-', 2.75, { max: 10 }, '{ArrowDown}', '{Tab}'],
+    ['1e-', 2.75, {}, '{ArrowUp}', '{Tab}'],
+    ['1e309', 2.75, {}, '{ArrowDown}', '{Tab}']
+  ])('leaves invalid draft %s over %s untouched with %j and %s', async (draft, value, props, arrows, commit) => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    const onBlur = vi.fn()
+    render(<InputNumber aria-label="amount" value={value} {...props} onValueChange={onValueChange} onBlur={onBlur} />)
+    const input = screen.getByRole('spinbutton', { name: 'amount' })
+
+    await user.tripleClick(input)
+    await user.paste(draft)
+    await user.keyboard(arrows)
+    expect(onValueChange).not.toHaveBeenCalled()
+    expect(input).toHaveValue(draft)
+
+    await user.keyboard(commit)
+    expect(onBlur).toHaveBeenCalledExactlyOnceWith(value)
+    expect(input).toHaveValue(String(value ?? ''))
   })
 
   // An empty field has no base, and a base outside the range must not be dragged
