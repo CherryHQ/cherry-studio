@@ -50,6 +50,8 @@ export interface AgentFormState {
   permissionMode: string
   /** Raw multi-line `KEY=VALUE` text; parsed at save time. */
   envVarsText: string
+  /** `configuration.stream_output`; absent means on. */
+  streamOutput: boolean
   /** Tri-state driver for `configuration.language`: inherit (undefined), off (null), custom (string). */
   languageMode: AgentLanguageMode
   /** Draft label; only meaningful when `languageMode` is custom. */
@@ -121,6 +123,7 @@ export function buildInitialAgentFormState(agent?: AgentEntity | null, skillIds:
     avatar: asString(cfg.avatar),
     permissionMode: asString(cfg.permission_mode),
     envVarsText: envVarsToText(cfg.env_vars),
+    streamOutput: cfg.stream_output !== false,
     ...initialLanguageFields(cfg.language),
     claudeCodeNativePromptEnabled: cfg.claude_code_native_prompt_enabled !== false,
     promptOverrides: { ...cfg.prompt_overrides }
@@ -236,6 +239,10 @@ export function diffAgentUpdate(baseline: AgentFormState, next: AgentFormState):
   }
   if (baseline.envVarsText !== next.envVarsText) {
     cfgPatch.env_vars = envVarsFromText(next.envVarsText)
+    cfgDirty = true
+  }
+  if (baseline.streamOutput !== next.streamOutput) {
+    cfgPatch.stream_output = next.streamOutput
     cfgDirty = true
   }
   if (baseline.claudeCodeNativePromptEnabled !== next.claudeCodeNativePromptEnabled) {

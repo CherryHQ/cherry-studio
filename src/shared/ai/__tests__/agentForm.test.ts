@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { AgentConfigurationSchema, type AgentEntity } from '@shared/data/api/schemas/agents'
 
 import {
   type AgentFormState,
@@ -137,6 +137,17 @@ describe('diffAgentSaveIntent', () => {
 })
 
 describe('diffAgentUpdate', () => {
+  it('round-trips the stream output toggle, defaulting to on', () => {
+    const baseline = buildInitialAgentFormState(createAgent())
+    expect(baseline.streamOutput).toBe(true)
+    const update = diffAgentUpdate(baseline, applyAgentFormPatch(baseline, { streamOutput: false }))
+    expect(update?.dto).toEqual({ configuration: { stream_output: false } })
+    const saved = buildInitialAgentFormState(
+      createAgent({ configuration: AgentConfigurationSchema.parse(update?.dto.configuration) })
+    )
+    expect(saved.streamOutput).toBe(false)
+  })
+
   it('returns null when nothing changed', () => {
     const agent = createAgent()
     const baseline = buildInitialAgentFormState(agent)
