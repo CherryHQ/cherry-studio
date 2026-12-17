@@ -17,10 +17,10 @@ import {
 } from '@shared/ai/localAgent'
 
 import {
+  inspectTurnBranchTx,
   planSessionTransitionTx,
   resolveBranchContextAllocationTx,
-  resolveBranchOwnershipTx,
-  resolvePreTurnBranchHeadTx
+  resolveBranchOwnershipTx
 } from './threadOwnership'
 
 export type LocalLaunchTarget = {
@@ -43,9 +43,12 @@ export type LocalLaunchTarget = {
 function resolveLocalOwnershipTx(tx: DbOrTx, sessionId: string, head?: string) {
   const anchor = head ?? getAgentSessionHead(tx, sessionId)
   if (!anchor) return undefined
-  const branchHead = resolvePreTurnBranchHeadTx(tx, sessionId, anchor)
-  const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHead, 'local')
-  return { branchHead, branchContext, hasVisibleHistory }
+  const view = inspectTurnBranchTx(tx, sessionId, anchor, 'local')
+  return {
+    branchHead: view.settledHead,
+    branchContext: view.branchContext,
+    hasVisibleHistory: view.hasVisibleHistory
+  }
 }
 
 export function resolveLocalContext(sessionId: string, head?: string) {

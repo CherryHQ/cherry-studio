@@ -11,7 +11,7 @@ import type ConversationShell from '@renderer/components/chat/shell/Conversation
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
-import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
@@ -38,7 +38,7 @@ beforeAll(async () => {
 afterEach(() => vi.restoreAllMocks())
 
 const statuses = ['active', 'paused', 'completed', 'missed'] as const
-function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTaskListItem {
+function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTaskDetail {
   return {
     id: `${status}-${index}`,
     agentId: `${status}-owner-${index}`,
@@ -53,7 +53,8 @@ function task(status: ScheduledTaskListItem['status'], index = 0): ScheduledTask
     status,
     createdAt: '2026-01-01T00:00:00Z',
     updatedAt: '2026-01-01T00:00:00Z',
-    runSummary: null
+    runSummary: null,
+    recentOutcomes: { completed: 0, failed: 0, missed: 0 }
   }
 }
 
@@ -85,13 +86,15 @@ async function openPage({
   tasksPerStatus = 2,
   taskReadFails = false,
   running = [],
-  unread = []
+  unread = [],
+  recentOutcomes
 }: {
   withHistory?: boolean
   tasksPerStatus?: number
   taskReadFails?: boolean
   running?: string[]
   unread?: string[]
+  recentOutcomes?: ScheduledTaskDetail['recentOutcomes']
 } = {}) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
   HTMLElement.prototype.scrollIntoView = () => {}
@@ -120,7 +123,8 @@ async function openPage({
     }
     if (path.startsWith('/agent-tasks/')) {
       if (taskReadFails) throw new Error('transport timeout')
-      return tasks.find((item) => path.endsWith('/' + item.id)) as never
+      const found = tasks.find((item) => path.endsWith('/' + item.id))
+      return (found && recentOutcomes ? { ...found, recentOutcomes } : found) as never
     }
     if (path === '/agents')
       return { items: query?.ids?.slice(0, query.limit).map((id) => ({ id, name: `Owner ${id}` })) ?? [] } as never
@@ -236,6 +240,14 @@ it('shows the stored result or failure of runs whose conversations are gone, as 
     'failure sentinel\n<script>plain text</script>'
   )
   expect(main.querySelector('script')).toBeNull()
+})
+
+// Counting the loaded runs instead would report 1 completed and 1 failed here.
+it('summarizes the outcomes of the last 7 days from the task read, not from the loaded runs', async () => {
+  const { router } = await openPage({ recentOutcomes: { completed: 12, failed: 0, missed: 3 } })
+  await act(async () => router.navigate({ to: '/app/scheduled-tasks', search: { taskId: 'completed-0' } }))
+  const main = screen.getByRole('main')
+  expect(await within(main).findByText('Last 7 days: 12 completed · 3 missed')).toBeVisible()
 })
 
 it('keeps unexpected failures in the error and retry path', async () => {

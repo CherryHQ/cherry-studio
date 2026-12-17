@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "เส้นทางเวิร์กสเปซของระบบอยู่นอกโฟลเดอร์รากของเวิร์กสเปซที่ระบบจัดการ: {{path}}",
   "agent.session.workspace_status.relocation_pending": "การย้ายเวิร์กสเปซของระบบต้องได้รับการกู้คืน: {{path}}",
   "agent.session.workspace_status.unsupported_type": "ไม่รองรับประเภทเวิร์กสเปซ: {{type}}",
-  "agent.task.converted_heartbeat_name": "Heartbeat · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Heartbeat ของ {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "ไม่รองรับ to_markdown บน Windows ARM64 เนื่องจากตัวแปลงเอกสารที่มาพร้อมแอปไม่มีบิลด์แบบเนทีฟสำหรับแพลตฟอร์มนี้ การติดตั้งส่วนที่ต้องพึ่งพาใหม่จะไม่แก้ไขข้อจำกัดนี้",
   "ai.tool_schema.skipped_message": "Gemini ไม่สามารถใช้การอ้างอิงสคีมาของเครื่องมือเหล่านี้: {{tools}} การสนทนาจะดำเนินต่อโดยไม่ใช้เครื่องมือเหล่านี้",
   "ai.tool_schema.skipped_title": "เครื่องมือบางรายการไม่พร้อมใช้งาน",

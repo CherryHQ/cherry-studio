@@ -12,7 +12,8 @@ const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataCha
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 vi.mock('@data/services/AgentChannelService', () => ({
   agentChannelService: {
-    getSubscribedChannels: vi.fn()
+    getSubscribedChannels: vi.fn(),
+    getSubscribedChannelIdsByTaskIds: vi.fn()
   }
 }))
 vi.mock('@data/services/AgentSessionService', () => ({
@@ -82,6 +83,8 @@ describe('AgentTaskService (read side)', () => {
     notifyDataApiDataChangeMock.mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReset()
     vi.mocked(agentChannelService.getSubscribedChannels).mockReturnValue([])
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReset()
+    vi.mocked(agentChannelService.getSubscribedChannelIdsByTaskIds).mockReturnValue(new Map())
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReset()
     vi.mocked(agentSessionService.getByTaskScheduleId).mockReturnValue(null)
     vi.mocked(agentSessionService.getTaskSessionIdsByScheduleIds).mockReset()
@@ -107,6 +110,7 @@ describe('AgentTaskService (read side)', () => {
       { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [TASK_ID] },
       { endpoint: '/agent-tasks/:taskId', entityIds: [TASK_ID] },
       { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [TASK_ID] },
+      { endpoint: '/agent-task-conversations', kind: 'membership' },
       { endpoint: '/agent-task-runs', kind: 'projection' },
       { endpoint: '/agent-task-runs/attention' },
       { endpoint: '/agent-workspaces', kind: 'membership' }
@@ -125,6 +129,7 @@ describe('AgentTaskService (read side)', () => {
         { endpoint: '/agents/:agentId/tasks', kind: 'projection', entityIds: [TASK_ID] },
         { endpoint: '/agent-tasks/:taskId', entityIds: [TASK_ID] },
         { endpoint: '/agents/:agentId/tasks/:taskId', entityIds: [TASK_ID] },
+        { endpoint: '/agent-task-conversations', kind: 'membership' },
         {
           endpoint: '/agents/:agentId/tasks/:taskId/logs',
           kind,

@@ -302,7 +302,13 @@ describe('KnowledgeItemRow', () => {
     expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
   })
 
-  it('updates the same failed OCR row and tooltip when switching languages both ways', async () => {
+  it.each([
+    ['error code', 'local_ocr_model_not_downloaded'],
+    [
+      'Portuguese reindex failure',
+      'Não foi possível agendar a reindexação após a reposição: O modelo de OCR local ainda não foi transferido. Transfira-o em Configurações → Modelos Locais → OCR Local e, em seguida, selecione «Reindexar». As definições de idioma do OCR do sistema não afetam a análise local de documentos, que utiliza o modelo PaddleOCR.'
+    ]
+  ])('updates the same failed OCR row and tooltip when switching languages both ways (%s)', async (_, error) => {
     const { useTranslation: useRealTranslation } = await vi.importActual<{ useTranslation: typeof useTranslation }>(
       'react-i18next'
     )
@@ -316,7 +322,7 @@ describe('KnowledgeItemRow', () => {
     const item = {
       ...createFileItem({ id: 'file-1' }),
       status: 'failed' as const,
-      error: 'local_ocr_model_not_downloaded'
+      error
     }
     await vi.mocked(useTranslation).withImplementation(
       () => useRealTranslation(undefined, { i18n }),
@@ -335,7 +341,7 @@ describe('KnowledgeItemRow', () => {
             await i18n.changeLanguage(language)
           })
           expect(row.getByText(expected)).toBeVisible()
-          expect(screen.getByRole('tooltip')).toHaveTextContent(expected)
+          expect(screen.getByRole('tooltip').textContent).toBe(expected)
         }
       }
     )

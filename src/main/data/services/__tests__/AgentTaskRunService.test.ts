@@ -3,14 +3,17 @@ import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { notificationRecordTable } from '@data/db/schemas/notificationRecord'
 import {
+  RETAINED_RUN_SESSION_MS,
   agentTaskRunFactsFromJob,
   agentTaskRunOutcomeFromJob,
-  agentTaskRunService
+  agentTaskRunService,
+  runSessionClearsAt
 } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
@@ -532,7 +535,7 @@ describe('AgentTaskRunService', () => {
         { id: 'orphan-fresh', type: 'background' as const, taskId, createdAt: cutoff + 5_000, deletedAt: null },
         { id: 'orphan-trashed', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: now },
         { id: 'linked-bg', type: 'background' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
-        { id: 'conv-unlinked', type: 'conversation' as const, taskId, createdAt: cutoff - 10_000, deletedAt: null },
+        { id: 'conv-linked', type: 'conversation' as const, taskId: null, createdAt: cutoff - 10_000, deletedAt: null },
         { id: 'no-task-bg', type: 'background' as const, taskId: null, createdAt: cutoff - 10_000, deletedAt: null }
       ]
       for (const spec of specs) {
@@ -543,6 +546,10 @@ describe('AgentTaskRunService', () => {
           .where(eq(agentSessionTable.id, spec.id))
           .run()
       }
+      dbh.db
+        .insert(agentTaskConversationTable)
+        .values({ taskId, sessionId: 'conv-linked', isBound: true, createdAt: now, updatedAt: now })
+        .run()
       seedRun('run-linked', taskId, { runSessionId: 'linked-bg' })
 
       expect(agentTaskRunService.listOrphanedRunSessions(cutoff, { limit: 10 })).toEqual(['orphan-a', 'orphan-b'])
@@ -589,6 +596,48 @@ describe('AgentTaskRunService', () => {
     )
   })
 
+  it('pages delayed runs by actual start and unstarted runs by planned time', () => {
+    const taskId = seedTask()
+    const day = Date.UTC(2026, 11, 16)
+    const base = { taskId, agentId: 'agent-1', trigger: 'schedule', status: 'completed' } as const
+    const regular = Array.from({ length: 51 }, (_, i) => ({
+      ...base,
+      id: `regular-${i}`,
+      scheduledAt: day + i,
+      startedAt: day + i
+    }))
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        ...regular,
+        { ...base, id: 'delayed', scheduledAt: Date.UTC(2026, 11, 14), startedAt: day + 50 },
+        { ...base, id: 'queued', status: 'queued', scheduledAt: day + 51 },
+        { ...base, id: 'missed', status: 'missed', trigger: 'missed', scheduledAt: day },
+        {
+          ...base,
+          id: 'coalesced',
+          taskId: seedTask('Other'),
+          status: 'coalesced',
+          scheduledAt: Date.UTC(2026, 11, 15)
+        }
+      ])
+      .run()
+
+    const ids = (options: Parameters<typeof agentTaskRunService.listAll>[0]) =>
+      agentTaskRunService.listAll(options).runs.map((run) => run.id)
+    const first = ids({ limit: 50 })
+    expect(first.slice(0, 4)).toEqual(['queued', 'regular-50', 'delayed', 'regular-49'])
+    const next = ids({ limit: 50, offset: 50 })
+    expect(next).toEqual(['regular-2', 'regular-1', 'regular-0', 'missed', 'coalesced'])
+    expect(ids({ limit: 100 })).toEqual([...first, ...next])
+    expect(ids({ taskId, limit: 2, filter: 'completed', includeRunId: 'regular-0' })).toEqual([
+      'regular-50',
+      'delayed',
+      'regular-0'
+    ])
+    expect(ids({ taskId, limit: 50, filter: 'problems', includeRunId: 'delayed' })).toEqual(['missed'])
+  })
+
   // Catches the page's filters drifting from the report state and problem statuses they promise.
   it('lists runs of every task newest first, filtered by report or problem', () => {
     const first = seedTask('Inbox check')
@@ -612,7 +661,7 @@ describe('AgentTaskRunService', () => {
     seed('missed', second, { scheduledAt: 2000, status: 'missed', trigger: 'missed', missedCount: 1 })
     seed('undelivered', second, { scheduledAt: 1000, report: 'undelivered' })
 
-    const list = (filter?: 'reported' | 'problems') => agentTaskRunService.listAll({ filter, limit: 10 })
+    const list = (filter?: 'completed' | 'problems') => agentTaskRunService.listAll({ filter, limit: 10 })
     expect(list().runs.map((run) => [run.id, run.taskName])).toEqual([
       ['reported', 'Inbox check'],
       ['silent', 'Reading pick'],
@@ -620,7 +669,8 @@ describe('AgentTaskRunService', () => {
       ['missed', 'Reading pick'],
       ['undelivered', 'Reading pick']
     ])
-    expect(list('reported').runs.map((run) => run.id)).toEqual(['reported', 'undelivered'])
+    // A completed run is a success whether or not it sent a message.
+    expect(list('completed').runs.map((run) => run.id)).toEqual(['reported', 'silent', 'undelivered'])
     expect(list('problems').runs.map((run) => run.id)).toEqual(['failed', 'missed'])
     expect(agentTaskRunService.listAll({ limit: 2, offset: 2 })).toMatchObject({
       total: 5,
@@ -665,7 +715,7 @@ describe('AgentTaskRunService', () => {
     seed('in-a', { scheduledAt: 4000, report: 'relayed', reportSessionId: 'conv-a' })
     seed('in-b', { scheduledAt: 3000, report: 'relayed', reportSessionId: 'conv-b' })
     seed('quiet', { scheduledAt: 2000 })
-    seed('live', { scheduledAt: 1000, status: 'running', runSessionId: 'run-session' })
+    seed('live', { scheduledAt: 1000, startedAt: 1500, status: 'running', runSessionId: 'run-session' })
     const unread = () =>
       agentTaskRunService
         .listAll({ limit: 10 })
@@ -675,7 +725,7 @@ describe('AgentTaskRunService', () => {
     expect(unread()).toEqual(['in-a', 'in-b'])
     expect(agentTaskRunService.attention()).toEqual({
       unread: [{ taskId, count: 2 }],
-      running: [{ taskId }]
+      running: [{ taskId, startedAt: new Date(1500).toISOString() }]
     })
 
     notificationRecordService.markConversationRead({ conversationType: 'agent', conversationId: 'conv-a' })
@@ -768,9 +818,122 @@ describe('AgentTaskRunService', () => {
       .map((row) => String((row as { detail: string }).detail))
     expect(details.some((d) => /SCAN .*agent_task_run/.test(d))).toBe(false)
     expect(details.some((d) => /CORRELATED/i.test(d))).toBe(false)
-    expect(details.some((d) => /notification_record_time_idx/.test(d))).toBe(true)
+    expect(details.some((d) => /notification_record_(?:unread_kind_time|unread_time|time)_idx/.test(d))).toBe(true)
     expect(
       details.some((d) => /SEARCH .*agent_task_run USING.*PRIMARY KEY|sqlite_autoindex_agent_task_run/.test(d))
     ).toBe(true)
+  })
+
+  // Catches a queued retry masking an active running run when attention().running is ordered by scheduledAt alone.
+  it('orders active running runs ahead of newer queued runs in attention()', () => {
+    const taskId = seedTask('Concurrent task')
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values([
+        {
+          id: 'active-run',
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'running',
+          scheduledAt: 1000,
+          startedAt: 1100
+        },
+        {
+          id: 'queued-newer',
+          taskId,
+          agentId: 'agent-1',
+          trigger: 'schedule',
+          status: 'queued',
+          scheduledAt: 2000,
+          startedAt: null
+        }
+      ])
+      .run()
+
+    expect(agentTaskRunService.attention().running).toEqual([
+      { taskId, startedAt: new Date(1100).toISOString() },
+      { taskId, startedAt: null }
+    ])
+  })
+
+  // A count bound to loaded pages changed with paging; the window must count every settled run it covers.
+  // A missed record covers several fires, and the run list shows that number, so the count must match it.
+  it('counts the settled runs fired since a time by outcome, with interrupted runs as failed', () => {
+    const taskId = seedTask()
+    const otherId = seedTask('other')
+    const since = 10_000
+    const runs: Array<[string, string, typeof agentTaskRunTable.$inferInsert.status, number, number?]> = [
+      ['done-1', taskId, 'completed', since],
+      ['done-2', taskId, 'completed', since + 1],
+      ['failed', taskId, 'failed', since + 2],
+      ['interrupted', taskId, 'interrupted', since + 3],
+      // The task fires every minute: 8 misses noticed 10 minutes into the window all fall inside it.
+      ['missed-overnight', taskId, 'missed', since + 10 * 60_000, 8],
+      ['missed-legacy', taskId, 'missed', since + 4],
+      ['running', taskId, 'running', since + 5],
+      ['cancelled', taskId, 'cancelled', since + 6],
+      ['too-old', taskId, 'completed', since - 1],
+      ['other-task', otherId, 'failed', since + 7]
+    ]
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values(
+        runs.map(([id, task, status, scheduledAt, missedCount]) => ({
+          id,
+          taskId: task,
+          agentId: 'agent-1',
+          trigger: 'schedule' as const,
+          status,
+          scheduledAt,
+          missedCount
+        }))
+      )
+      .run()
+
+    expect(agentTaskRunService.countOutcomesSince(taskId, since)).toEqual({ completed: 2, failed: 2, missed: 9 })
+  })
+
+  // Catches a long offline stretch, noticed inside the window, counting fires that were due before it.
+  it.each([
+    ['interval', { kind: 'interval', ms: 24 * 60 * 60_000 }],
+    ['cron', { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' }]
+  ] as const)('counts only the missed %s fires that fall in the window', (_kind, trigger) => {
+    const taskId = jobScheduleService.create({
+      type: 'agent.task',
+      name: 'daily',
+      trigger,
+      jobInputTemplate: { agentId: 'agent-1', prompt: 'Do it' },
+      catchUpPolicy: { kind: 'skip-missed' }
+    }).id
+    const since = Date.UTC(2026, 11, 1)
+    // 30 days offline, noticed on the window's 7th day at 23:00.
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        taskId,
+        agentId: 'agent-1',
+        trigger: 'missed',
+        status: 'missed',
+        missedCount: 30,
+        scheduledAt: since + 7 * 24 * 60 * 60_000 - 60 * 60_000
+      })
+      .run()
+
+    expect(agentTaskRunService.countOutcomesSince(taskId, since).missed).toBe(7)
+  })
+
+  it('reports clearsAt only for runs whose sessions are retained rather than released immediately', () => {
+    const scheduledAt = 1_000
+    const finishedAt = 5_000
+    expect(runSessionClearsAt({ status: 'running', report: 'none', finishedAt: null, scheduledAt })).toBeNull()
+    expect(runSessionClearsAt({ status: 'completed', report: 'none', finishedAt, scheduledAt })).toBeNull()
+    expect(runSessionClearsAt({ status: 'completed', report: 'relayed', finishedAt, scheduledAt })).toBeNull()
+    expect(runSessionClearsAt({ status: 'completed', report: 'undelivered', finishedAt, scheduledAt })).toBe(
+      finishedAt + RETAINED_RUN_SESSION_MS
+    )
+    expect(runSessionClearsAt({ status: 'failed', report: 'none', finishedAt, scheduledAt })).toBe(
+      finishedAt + RETAINED_RUN_SESSION_MS
+    )
   })
 })

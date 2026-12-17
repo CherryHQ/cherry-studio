@@ -8,11 +8,7 @@ import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
-import {
-  resolveBranchContextAllocationTx,
-  resolveBranchOwnershipTx,
-  resolvePreTurnBranchHeadTx
-} from '@main/ai/agentSession/threadOwnership'
+import { resolveBranchContextAllocationTx, resolveBranchOwnershipTx } from '@main/ai/agentSession/threadOwnership'
 
 export function allocateDurableBackendTx(tx: DbOrTx) {
   return contexts.createDurableStoreTx(tx, `${uuid()}.sqlite`, 'creating')
@@ -89,19 +85,18 @@ export function prepareDurableBranch(sessionId: string, messageId?: string, miss
   let detached: AgentSessionContextRow | undefined
   const reserved = application.get('DbService').withWriteTx((tx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const branchHead = resolvePreTurnBranchHeadTx(
+    const allocation = resolveBranchContextAllocationTx(
       tx,
       sessionId,
-      messageId ?? getAgentSessionHead(tx, sessionId) ?? root
+      { kind: 'pi-durable' },
+      messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
+      { replaceContextId: missingContextId }
     )
-    const allocation = resolveBranchContextAllocationTx(tx, sessionId, { kind: 'pi-durable' }, branchHead, {
-      replaceContextId: missingContextId
-    })
     detached = allocation.detached
     if (allocation.kind === 'reuse') {
       return allocation.context
     }
-    const cutoff = allocation.cutoffMessageId ?? (allocation.hasVisibleHistory ? branchHead : null)
+    const cutoff = allocation.cutoffMessageId
     const store = allocateDurableBackendTx(tx)
     return contexts.reserveBranchTx(tx, {
       sessionId,

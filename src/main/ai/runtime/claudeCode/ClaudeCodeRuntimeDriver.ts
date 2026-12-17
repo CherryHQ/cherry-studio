@@ -3,7 +3,6 @@ import { validate as isUuid } from 'uuid'
 
 import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
-import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { loggerService } from '@logger'
@@ -30,7 +29,7 @@ import {
   toolPolicyFactsEqual
 } from './agentSessionWarmup'
 import { createClaudeCodeProcessDiagnostics, createSpawnClaudeCodeProcess } from './ClaudeCodeProcessManager'
-import { claudeBranchQueryIdentity, resolveClaudeResumeToken } from './claudeContext'
+import { claudeBranchQueryIdentity, rebuildClaudeBranch, resolveClaudeResumeToken } from './claudeContext'
 import { forkClaudeSession } from './claudeFork'
 import { ClaudeSdkConnection } from './ClaudeSdkConnection'
 import { classifyClaudeFailure } from './failureFacts'
@@ -296,7 +295,7 @@ export class ClaudeCodeRuntimeDriver implements AgentSessionRuntimeDriver {
       const opened = await connection.start()
       if (!('status' in opened)) return opened
       await connection.close()
-      contexts.rebuildFileBranch(opened.context)
+      rebuildClaudeBranch(opened.context, input.branchHead)
       logger.warn('Rebuilding Claude context from session messages', {
         sessionId: input.sessionId,
         reason: opened.reason

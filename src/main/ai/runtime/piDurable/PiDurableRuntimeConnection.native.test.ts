@@ -2938,7 +2938,7 @@ describe('desktop Pi Durable connection', () => {
               isError: true,
               content: [
                 expect.objectContaining({
-                  text: expect.stringContaining('cannot create, update, or remove scheduled tasks')
+                  text: expect.stringContaining('cannot create, update, pause, resume, or remove scheduled tasks')
                 })
               ]
             })

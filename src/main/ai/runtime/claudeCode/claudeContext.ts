@@ -9,10 +9,10 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import {
+  inspectTurnBranchTx,
   planSessionTransition,
   resolveBranchContextAllocationTx,
-  resolveBranchOwnershipTx,
-  resolvePreTurnBranchHeadTx
+  resolveBranchOwnershipTx
 } from '@main/ai/agentSession/threadOwnership'
 
 export function resolveClaudeResumeToken(
@@ -39,13 +39,12 @@ export function prepareClaudeBranch(
   agentSessionService.assertIndependentSession(sessionId)
   const reserve = (tx: DbOrTx) => {
     const root = ensureAgentSessionRootTx(tx, sessionId)
-    const anchor = resolvePreTurnBranchHeadTx(tx, sessionId, messageId ?? getAgentSessionHead(tx, sessionId) ?? root)
     const normalizedConfigDir = configDir || null
     const allocation = resolveBranchContextAllocationTx(
       tx,
       sessionId,
       { kind: 'claude-code', claudeConfigDir: normalizedConfigDir },
-      anchor,
+      messageId ?? getAgentSessionHead(tx, sessionId) ?? root,
       { canReuse: (row) => opening || !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
     )
     if (allocation.kind === 'reuse') {
@@ -55,7 +54,7 @@ export function prepareClaudeBranch(
       allocation.cutoffMessageId && (Boolean(allocation.branchContext) || !nativeId || opening)
         ? allocation.cutoffMessageId
         : opening && !nativeId && allocation.hasVisibleHistory
-          ? anchor
+          ? allocation.preTurnBranchHead
           : null
     const boundImmediately = Boolean(db && nativeId)
     return contexts.reserveBranchTx(tx, {
@@ -70,6 +69,17 @@ export function prepareClaudeBranch(
     })
   }
   return db ? reserve(db) : application.get('DbService').withWriteTx(reserve)
+}
+
+export function rebuildClaudeBranch(context: AgentSessionContextRow, messageId?: string): AgentSessionContextRow {
+  const { reserved, detached } = application.get('DbService').withWriteTx((tx) => {
+    const anchor = messageId ?? getAgentSessionHead(tx, context.sessionId)
+    const view = anchor ? inspectTurnBranchTx(tx, context.sessionId, anchor, 'claude-code') : undefined
+    const cutoff = view?.hasVisibleHistory ? view.settledHead : null
+    return contexts.rebuildFileBranchTx(tx, context, cutoff)
+  })
+  if (detached) contexts.notifyReclaimable([detached])
+  return reserved
 }
 
 export function claudeBranchQueryIdentity(context: AgentSessionContextRow, requestedResume?: string) {

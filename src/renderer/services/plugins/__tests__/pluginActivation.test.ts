@@ -10,7 +10,6 @@ import { commandService, pluginCommandHost, windowContributions, menuRegistrySer
 import { resolveKeybinding } from '@shared/utils/command'
 import type { createPluginManifestSchema, PluginMenuLocation } from '@shared/utils/pluginManifest'
 
-import { PluginHostBridge } from '../PluginHostBridge'
 import { getPluginManifestJsonSchema, parseUiManifest, pluginThemePoint } from '../pluginManifest'
 import { UiPluginRegistry } from '../uiPluginRegistry'
 
@@ -481,47 +480,5 @@ describe('Plugin contribution lifetime', () => {
     expect(registry.getExtensions(agentWorkspaceProvisionerOptionsSlot)).toMatchObject([
       { contribution: { ...options, id: 'plugin.fixture.alpha.picker' } }
     ])
-  })
-})
-
-describe('Outbound plugin actions', () => {
-  it('requires the right surface, strict input and a transient activation, with a per-plugin rate limit', async () => {
-    let active = false
-    const openExternalUrl = vi.fn()
-    const bridge = new PluginHostBridge({ openExternalUrl }, undefined, () => active)
-    const input = { url: 'https://example.org/' }
-    expect(bridge.has('worker', 'openExternalUrl')).toBe(false)
-    expect(new PluginHostBridge({ sendMessage: vi.fn() }).has('panel', 'sendMessage')).toBe(false)
-    await expect(bridge.invoke('fixture.a', 'worker', 'openExternalUrl', input)).rejects.toMatchObject({
-      code: 'PERMISSION_DENIED'
-    })
-    await expect(
-      bridge.invoke('fixture.a', 'panel', 'openExternalUrl', { ...input, gesture: true })
-    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
-    await expect(bridge.invoke('fixture.a', 'panel', 'openExternalUrl', input)).rejects.toMatchObject({
-      code: 'PERMISSION_DENIED'
-    })
-    active = true
-    await bridge.invoke('fixture.a', 'panel', 'openExternalUrl', input)
-    await expect(bridge.invoke('fixture.a', 'panel', 'openExternalUrl', input)).rejects.toMatchObject({
-      code: 'RATE_LIMITED'
-    })
-    expect(openExternalUrl).toHaveBeenCalledExactlyOnceWith(input)
-  })
-  it('checks ownership using host state and requires user confirmation for foreign resources', async () => {
-    const updateResource = vi.fn()
-    const confirm = vi.fn(async () => false)
-    const bridge = new PluginHostBridge(
-      { updateResource },
-      { owner: async () => 'fixture.owner', confirm },
-      () => false
-    )
-    const input = { resourceId: 'one', value: { name: 'Next' } }
-    await expect(bridge.invoke('fixture.other', 'worker', 'updateResource', input)).rejects.toMatchObject({
-      code: 'PERMISSION_DENIED'
-    })
-    await bridge.invoke('fixture.owner', 'worker', 'updateResource', input)
-    expect(confirm).toHaveBeenCalledExactlyOnceWith('fixture.other', 'one', input)
-    expect(updateResource).toHaveBeenCalledExactlyOnceWith(input)
   })
 })

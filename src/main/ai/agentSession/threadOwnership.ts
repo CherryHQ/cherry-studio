@@ -1,8 +1,8 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray, ne } from 'drizzle-orm'
 
 import { application } from '@application'
 import type { AgentDurableStoreRow } from '@data/db/schemas/agentDurableStore'
-import type { AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
+import { agentSessionContextTable, type AgentSessionContextRow } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionContextService, type BranchContextRow } from '@data/services/AgentSessionContextService'
@@ -236,11 +236,40 @@ export interface BranchOwnershipResolution {
   readonly hasVisibleHistory: boolean
 }
 
+export type TurnBranchView =
+  | {
+      readonly kind: 'settled'
+      readonly settledHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext: ResolvedBranchContext | undefined
+    }
+  | {
+      readonly kind: 'unclaimed_pending'
+      readonly pendingAssistantId: ProductMessageId
+      readonly pendingUserId: ProductMessageId
+      readonly settledHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext: ResolvedBranchContext | undefined
+    }
+  | {
+      readonly kind: 'reserved_pending'
+      readonly pendingAssistantId: ProductMessageId
+      readonly pendingUserId: ProductMessageId
+      readonly settledHead: ProductMessageId
+      readonly hasVisibleHistory: boolean
+      readonly branchContext: ResolvedBranchContext
+    }
+
 /**
- * Step back past a newly dispatched unsubmitted turn (pending assistant reply over an unbound user
- * input) so branch ownership and handoff cutoff inspect pre-turn settled history only.
+ * Inspect `branchHeadId` into a structured pre-turn view separating the current turn's live
+ * context reservation (e.g. an edit-and-resend branch) from pre-turn settled history (`settledHead`).
  */
-export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branchHeadId: string): string {
+export function inspectTurnBranchTx(
+  tx: DbOrTx,
+  sessionId: string,
+  branchHeadId: string,
+  preferredKind?: RuntimeKind
+): TurnBranchView {
   const head = tx
     .select({
       role: agentSessionMessageTable.role,
@@ -252,8 +281,9 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     .where(and(eq(agentSessionMessageTable.sessionId, sessionId), eq(agentSessionMessageTable.id, branchHeadId)))
     .limit(1)
     .get()
-  if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null || head.contextId !== null) {
-    return branchHeadId
+  if (head?.role !== 'assistant' || head.status !== 'pending' || head.parentId === null) {
+    const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHeadId, preferredKind)
+    return { kind: 'settled', settledHead: asProductMessageId(branchHeadId), hasVisibleHistory, branchContext }
   }
   const parent = tx
     .select({
@@ -270,14 +300,58 @@ export function resolvePreTurnBranchHeadTx(tx: DbOrTx, sessionId: string, branch
     .get()
   if (
     parent?.role !== 'user' ||
-    parent.contextId !== null ||
     parent.inputContextId !== null ||
     parent.nativeInputId !== null ||
     parent.pos !== null
   ) {
-    return branchHeadId
+    const { branchContext, hasVisibleHistory } = resolveBranchOwnershipTx(tx, sessionId, branchHeadId, preferredKind)
+    return { kind: 'settled', settledHead: asProductMessageId(branchHeadId), hasVisibleHistory, branchContext }
   }
-  return parent.parentId ?? branchHeadId
+  const settledHeadId = parent.parentId ?? branchHeadId
+  const settled = resolveBranchOwnershipTx(tx, sessionId, settledHeadId, preferredKind)
+  const stampedContextIds = [...new Set([head.contextId, parent.contextId].filter((id): id is string => id !== null))]
+  if (stampedContextIds.length > 0) {
+    const rows = tx
+      .select()
+      .from(agentSessionContextTable)
+      .where(
+        and(
+          eq(agentSessionContextTable.sessionId, sessionId),
+          inArray(agentSessionContextTable.id, stampedContextIds),
+          ne(agentSessionContextTable.status, 'reclaimable')
+        )
+      )
+      .all()
+    const row = [head.contextId, parent.contextId]
+      .map((id) => (id ? rows.find((candidate) => candidate.id === id) : undefined))
+      .find((candidate): candidate is AgentSessionContextRow => candidate !== undefined)
+    if (row) {
+      const durableStore = row.durableStoreId
+        ? agentSessionContextService.durableStoreTx(tx, row.durableStoreId)
+        : undefined
+      const reservedContext: ResolvedBranchContext = {
+        row,
+        context: toHarnessContext(row),
+        ...(durableStore ? { durableStore } : {})
+      }
+      return {
+        kind: 'reserved_pending',
+        pendingAssistantId: asProductMessageId(branchHeadId),
+        pendingUserId: asProductMessageId(head.parentId),
+        settledHead: asProductMessageId(settledHeadId),
+        hasVisibleHistory: settled.hasVisibleHistory,
+        branchContext: reservedContext
+      }
+    }
+  }
+  return {
+    kind: 'unclaimed_pending',
+    pendingAssistantId: asProductMessageId(branchHeadId),
+    pendingUserId: asProductMessageId(head.parentId),
+    settledHead: asProductMessageId(settledHeadId),
+    hasVisibleHistory: settled.hasVisibleHistory,
+    branchContext: settled.branchContext
+  }
 }
 
 /** Resolve and narrow a branch's persisted harness context into an AI-domain lifecycle state. */
@@ -317,6 +391,7 @@ export interface ExecutionTransitionInput {
   readonly branchContext: ResolvedBranchContext | undefined
   readonly branchHead: ProductMessageId
   readonly hasVisibleHistory: boolean
+  readonly unavailableContextId?: HarnessContextId
 }
 
 export interface SessionTransitionPlanResult {
@@ -354,7 +429,8 @@ export function planSessionTransitionTx(
   branchHeadId?: string
 ): SessionTransitionPlanResult {
   const rawHead = branchHeadId ?? getAgentSessionHead(tx, sessionId) ?? ensureAgentSessionRootTx(tx, sessionId)
-  const preTurnBranchHead = asProductMessageId(resolvePreTurnBranchHeadTx(tx, sessionId, rawHead))
+  const view = inspectTurnBranchTx(tx, sessionId, rawHead, target.kind)
+  const preTurnBranchHead = view.settledHead
   const resolution = agentSessionContextService.resolveBranchContextsTx(tx, sessionId, preTurnBranchHead, {
     runtimeKind: target.kind,
     localProviderId: target.localProviderId ?? null,
@@ -363,6 +439,21 @@ export function planSessionTransitionTx(
   const latestContext = toResolvedBranchContext(resolution.latestContext)
   const matchingActive = toResolvedBranchContext(resolution.matchingActiveContext)
   const activeMatch = matchingActive?.context.status === 'active' ? matchingActive.context : undefined
+
+  if (
+    view.kind === 'reserved_pending' &&
+    view.branchContext.context.status === 'active' &&
+    !view.branchContext.row.projectionState?.nativePrefixDiverged &&
+    matchesTargetRuntime(view.branchContext.context, target)
+  ) {
+    return {
+      plan: { [executionPlanProof]: true, kind: 'reuse', target, context: view.branchContext.context },
+      latestContext: view.branchContext,
+      hasVisibleHistory: view.hasVisibleHistory,
+      lastCommittedAgent: resolution.lastCommittedAgent,
+      preTurnBranchHead
+    }
+  }
 
   let plan: ExecutionPlan
   if (!resolution.hasVisibleHistory) {
@@ -448,12 +539,20 @@ export function resolveBranchContextAllocationTx(
     canReuse?: (row: AgentSessionContextRow) => boolean
   }
 ): BranchContextAllocation {
-  const resolution = resolveBranchOwnershipTx(tx, sessionId, branchHeadId, target.kind)
-  const existing = resolution.branchContext?.row
+  const view = inspectTurnBranchTx(tx, sessionId, branchHeadId, target.kind)
+  const existing = view.branchContext?.row
   let detached: AgentSessionContextRow | undefined
   if (existing) {
     if (existing.id === options?.replaceContextId) {
       detached = agentSessionContextService.detachBranchTx(tx, existing.id)
+      return {
+        kind: 'create_fresh',
+        cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+        preTurnBranchHead: view.settledHead,
+        hasVisibleHistory: view.hasVisibleHistory,
+        branchContext: view.branchContext,
+        detached
+      }
     } else if (
       existing.status !== 'reclaimable' &&
       !existing.projectionState?.nativePrefixDiverged &&
@@ -464,13 +563,21 @@ export function resolveBranchContextAllocationTx(
     }
   }
 
-  let transition = planSessionTransitionTx(tx, sessionId, target, branchHeadId)
+  const transition = planSessionTransitionTx(tx, sessionId, target, view.settledHead)
   if (
     (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') &&
     transition.plan.context.id === options?.replaceContextId
   ) {
     detached = agentSessionContextService.detachBranchTx(tx, options.replaceContextId)
-    transition = planSessionTransitionTx(tx, sessionId, target, branchHeadId)
+    return {
+      kind: 'create_fresh',
+      cutoffMessageId: view.hasVisibleHistory ? view.settledHead : null,
+      preTurnBranchHead: view.settledHead,
+      hasVisibleHistory: view.hasVisibleHistory,
+      ...(view.branchContext ? { branchContext: view.branchContext } : {}),
+      ...(transition.latestContext ? { latestContext: transition.latestContext } : {}),
+      detached
+    }
   }
   if (transition.plan.kind === 'reuse' || transition.plan.kind === 'resume_with_delta') {
     const matched = agentSessionContextService.contextTx(tx, transition.plan.context.id)
@@ -488,7 +595,7 @@ export function resolveBranchContextAllocationTx(
     cutoffMessageId: transition.plan.kind === 'create_fresh' ? transition.plan.handoffCutoffMessageId : null,
     preTurnBranchHead: transition.preTurnBranchHead,
     hasVisibleHistory: transition.hasVisibleHistory,
-    ...(resolution.branchContext ? { branchContext: resolution.branchContext } : {}),
+    ...(view.branchContext ? { branchContext: view.branchContext } : {}),
     ...(transition.latestContext ? { latestContext: transition.latestContext } : {}),
     ...(detached ? { detached } : {})
   }
@@ -496,10 +603,14 @@ export function resolveBranchContextAllocationTx(
 
 /** Pure transition policy deciding reuse vs. fresh-context handoff across all runtimes. */
 export function resolveExecutionTransition(input: ExecutionTransitionInput): ExecutionPlan {
-  const { target, branchContext, branchHead, hasVisibleHistory } = input
+  const { target, branchContext, branchHead, hasVisibleHistory, unavailableContextId } = input
   const cutoff = hasVisibleHistory ? branchHead : null
 
-  if (!branchContext || branchContext.context.status !== 'active') {
+  if (
+    !branchContext ||
+    branchContext.context.status !== 'active' ||
+    (unavailableContextId !== undefined && branchContext.context.id === unavailableContextId)
+  ) {
     return {
       [executionPlanProof]: true,
       kind: 'create_fresh',

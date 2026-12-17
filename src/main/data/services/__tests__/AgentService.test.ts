@@ -13,6 +13,7 @@ import { agentChannelTable } from '@data/db/schemas/agentChannel'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentSkillTable } from '@data/db/schemas/agentSkill'
+import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentKnowledgeBaseTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
@@ -25,6 +26,7 @@ import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -1834,20 +1836,27 @@ describe('AgentService', () => {
         agentId: id,
         name: '',
         workspaceId: 'workspace-default-detach',
-        taskId: task.id,
-        isTaskReuseTarget: true,
         orderKey: 'a0'
       })
+      dbh.db.transaction((tx) => agentTaskConversationService.bindTx(tx, task.id, 'session-default-detach'))
       agentService.deleteAgent(id)
       notifyDataApiDataChangeMock.mockClear()
 
       expect(agentService.deleteAgent(id, { permanent: true })).toMatchObject({ deleted: true })
 
       const [session] = await dbh.db
-        .select({ agentId: agentSessionTable.agentId, isTaskReuseTarget: agentSessionTable.isTaskReuseTarget })
+        .select({ agentId: agentSessionTable.agentId })
         .from(agentSessionTable)
         .where(eq(agentSessionTable.id, 'session-default-detach'))
-      expect(session).toEqual({ agentId: null, isTaskReuseTarget: false })
+      expect(session).toEqual({ agentId: null })
+      expect(
+        dbh.db
+          .select({ isBound: agentTaskConversationTable.isBound })
+          .from(agentTaskConversationTable)
+          .where(eq(agentTaskConversationTable.sessionId, 'session-default-detach'))
+          .all()
+          .some((link) => link.isBound)
+      ).toBe(false)
       expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
         { endpoint: '/agent-sessions', kind: 'projection', entityIds: ['session-default-detach'] },
         {
