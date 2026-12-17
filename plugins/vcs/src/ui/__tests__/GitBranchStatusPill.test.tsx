@@ -31,6 +31,8 @@ vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
 
 describe('GitBranchStatusPill', () => {
   beforeEach(() => {
+    // jsdom has no layout, so give the virtualizer the popover viewport height.
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
     mockGetCurrentBranch.mockReset()
     mockGetCachedRefs.mockReset().mockResolvedValue(null)
     mockListRefs.mockReset()
@@ -41,6 +43,7 @@ describe('GitBranchStatusPill', () => {
 
   afterEach(() => {
     cleanup()
+    vi.restoreAllMocks()
   })
 
   it('requests a preload and replaces the cached branch with a live read without opening the menu', async () => {
@@ -108,7 +111,11 @@ describe('GitBranchStatusPill', () => {
       isWorktree: false
     }
     mockGetCurrentBranch.mockResolvedValue({ branch: 'main' })
-    mockListRefs.mockResolvedValue({ items: [item], totalCount: 1, currentBranch: 'main' })
+    mockListRefs.mockResolvedValue({
+      items: [{ name: item.name, local: item, remotes: [] }],
+      totalCount: 1,
+      currentBranch: 'main'
+    })
     mockRpcClient.branch.inspectSwitch
       .mockResolvedValueOnce({ isCurrent: true, dirtyCount: 1, targetBranchName: 'main' })
       .mockResolvedValueOnce({ isCurrent: false, dirtyCount: 0, targetBranchName: 'main' })
@@ -138,12 +145,16 @@ describe('GitBranchStatusPill', () => {
     mockListRefs.mockRejectedValueOnce(new Error('transient listRefs failure')).mockResolvedValueOnce({
       items: [
         {
-          ref: 'refs/heads/feature/refreshed',
           name: 'feature/refreshed',
-          kind: 'local',
-          isCurrent: true,
-          isDefault: false,
-          isWorktree: false
+          remotes: [],
+          local: {
+            ref: 'refs/heads/feature/refreshed',
+            name: 'feature/refreshed',
+            kind: 'local',
+            isCurrent: true,
+            isDefault: false,
+            isWorktree: false
+          }
         }
       ],
       totalCount: 1,

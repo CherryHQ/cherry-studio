@@ -63,7 +63,7 @@
     },
     {
       "path": "docs/dev/references/ai/chat-attachments.md",
-      "sources": ["src/main/ai/messages/attachmentBudget.ts","src/main/ai/messages/attachmentInlineBudget.ts","src/main/ai/messages/attachmentRouting.ts","src/main/ai/messages/attachmentTextExtraction.ts","src/main/ai/messages/attachmentWorkerClient.ts","src/main/ai/messages/fileProcessor.ts","src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts","src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts","src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts","src/renderer/utils/file.ts","src/shared/utils/file/fileExtensions.ts"]
+      "sources": ["src/main/ai/messages/attachmentBudget.ts","src/main/ai/messages/attachmentInlineBudget.ts","src/main/ai/messages/attachmentRouting.ts","src/main/ai/messages/attachmentTextExtraction.ts","src/main/ai/messages/attachmentWorkerClient.ts","src/main/ai/messages/fileProcessor.ts","src/main/ai/runtime/aiSdk/params/features/cherryInImageCompression.ts","src/main/ai/runtime/aiSdk/params/features/openaiVideo.ts","src/main/ai/runtime/aiSdk/params/nativeFileSupport.ts","src/main/ai/tools/adapters/aiSdk/builtin/ReadFileTool.ts","src/renderer/utils/file.ts","src/shared/utils/file/fileExtensions.ts"]
     },
     {
       "path": "docs/dev/references/ai/core-architecture.md",
@@ -504,6 +504,10 @@
     {
       "path": "docs/dev/references/mini-app/theming.md",
       "sources": ["packages/ui/scripts/build-theme-css.ts","packages/ui/scripts/theme-contract.ts","src/main/features/miniApp/runtime/protocol.ts"]
+    },
+    {
+      "path": "docs/dev/references/plugin/README.md",
+      "sources": ["packages/plugin-sdk/src/ui/scope.ts","packages/ui/src/components/primitives/portal-container.tsx","plugins/github/package.json","plugins/vcs/package.json","src/main/features/plugins/PluginManagerService.ts","src/main/services/plugins/registerBuiltinPlugins.ts","src/renderer/services/plugins/registerBuiltinUiPlugins.ts"]
     },
     {
       "path": "docs/dev/references/process-manager/README.md",

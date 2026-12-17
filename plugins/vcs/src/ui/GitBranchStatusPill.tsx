@@ -145,7 +145,8 @@ function WorkspaceBranchPill({ workspacePath, isIsolated }: AgentWorkspaceInline
         <GitRefPickerPopover
           parentPath={workspacePath}
           activeRef={toQualifiedLocalRef(branch)}
-          currentBranch={branch}
+          side="top"
+          loadInitialBranch={false}
           triggerText={branch}
           triggerTestId="git-branch-switcher-trigger"
           triggerClassName="h-7 max-w-56 gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"

@@ -97,6 +97,7 @@ function LaunchpadTile({
   icon,
   onClick,
   draggable,
+  dragHandleRef,
   suppressTooltip
 }: {
   resourceId: string
@@ -105,6 +106,7 @@ function LaunchpadTile({
   icon: ReactNode
   onClick: () => void
   draggable?: boolean
+  dragHandleRef?: (element: Element | null) => void
   suppressTooltip?: boolean
 }) {
   const { labelRef, isOverflowing, remeasure } = useLabelOverflow(text)
@@ -120,6 +122,7 @@ function LaunchpadTile({
         contributions={menuItems}
         onOpenChange={setContextMenuOpen}>
         <button
+          ref={dragHandleRef}
           type="button"
           data-dnd-row-control={draggable ? '' : undefined}
           onPointerEnter={remeasure}
@@ -455,6 +458,7 @@ export default function LaunchpadPage() {
             <div className={LAUNCHPAD_GRID_CLASS}>
               <Sortable
                 items={appMenuItems}
+                dragHandle="button"
                 itemKey="id"
                 layout="grid"
                 listStyle={SORTABLE_CONTENTS_STYLE}
@@ -470,6 +474,7 @@ export default function LaunchpadPage() {
                     icon={<img src={item.iconSrc} alt="" className={APP_ICON_CLASS} draggable={false} />}
                     onClick={() => openLaunchpadItem(item.id)}
                     draggable
+                    dragHandleRef={state.dragHandleProps?.ref}
                     suppressTooltip={state.dragging || state.overlay}
                   />
                 )}

@@ -6,7 +6,8 @@ import {
   getWorkspaceCurrentBranch,
   inspectBranchSwitch,
   listCheckoutRefs,
-  listGitRefs,
+  branchPage,
+  listBranchPage,
   pickerBranchName,
   probeWorkspaceHead
 } from './refs'
@@ -17,7 +18,7 @@ import type {
   InspectSwitchInput,
   InspectSwitchResult,
   ListRefsInput,
-  RefListResult
+  BranchPage
 } from './rpcContract'
 
 const FRESH_LIST_MS = 5_000
@@ -26,6 +27,10 @@ const PICKER_INDEX = 'ref-picker'
 
 function workspaceKey(cwd: string) {
   return `${PICKER_INDEX}:${cwd}`
+}
+
+function needsPinnedRow(activeRef: string | undefined, branch: string | null | undefined) {
+  return Boolean(activeRef && (!branch || activeRef !== `refs/heads/${branch}`))
 }
 
 function checkoutConflict() {
@@ -40,8 +45,8 @@ interface WorkspaceRefState {
   probe?: ReturnType<typeof probeWorkspaceHead>
   list?: {
     limit: number
-    snapshot?: { refs: RefListResult; freshUntil: number }
-    request?: Promise<RefListResult>
+    snapshot?: { refs: BranchPage; freshUntil: number }
+    request?: Promise<BranchPage>
   }
 }
 
@@ -57,7 +62,7 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
   invalidate()
 
   // Eviction can come from a different repository. Verify the caller's own checkout without repopulating the cache.
-  async function retryUncached<T extends RefListResult | { branch: string | null }>(
+  async function retryUncached<T extends BranchPage | { branch: string | null }>(
     cwd: string,
     callerSignal: AbortSignal | undefined,
     read: (signal: AbortSignal) => Promise<T>
@@ -112,16 +117,16 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
     if (entry.list?.snapshot) entry.list.snapshot.freshUntil = 0
   }
 
-  async function loadRows(entry: WorkspaceRefState, limit: number, query?: string, readSignal = signal) {
+  async function loadRows(entry: WorkspaceRefState, limit: number, readSignal = signal) {
     const { isInWorktree, head } = probe(entry)
     // A detached HEAD is still a valid checkout for choosing a worktree base.
     const rows = isInWorktree.then((isValid) =>
       isValid
-        ? listCheckoutRefs(git, entry.cwd, { limit, query }, head, readSignal)
+        ? listCheckoutRefs(git, entry.cwd, { limit: Number.MAX_SAFE_INTEGER, forPicker: true }, head, readSignal)
         : { items: [], totalCount: 0, currentBranch: null }
     )
     const [, result] = await Promise.all([head, rows])
-    return result
+    return branchPage(result, limit)
   }
 
   function scan(entry: WorkspaceRefState, limit: number) {
@@ -141,21 +146,15 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
     return list.request
   }
 
-  async function readList(
-    initial: WorkspaceRefState,
-    limit: number,
-    caller?: { query?: string; signal?: AbortSignal }
-  ) {
+  async function readList(initial: WorkspaceRefState, limit: number, caller?: { signal?: AbortSignal }) {
     const key = workspaceKey(initial.cwd)
-    const query = caller?.query
     let entry = initial
     for (let attempt = 0; attempt < 2; attempt++) {
       caller?.signal?.throwIfAborted()
       // A preload may have completed between getCachedRefs and this call.
-      const hit = query ? null : snapshot(entry, limit)
+      const hit = snapshot(entry, limit)
       if (hit && !hit.shouldRevalidate) return hit
-      // Search observes the same HEAD, but its filtered rows never replace the complete list.
-      const result = await (query ? loadRows(entry, limit, query, caller.signal) : scan(entry, limit))
+      const result = await scan(entry, limit)
       // A newer HEAD probe can start while this caller waits for a shared scan.
       if (entry.probe) await entry.probe.head
       const current = cache.get<WorkspaceRefState>(key)
@@ -194,16 +193,22 @@ export function createGitRefReader(git: Git, cache: PluginCacheHandle, signal: A
         getWorkspaceCurrentBranch(git, workspacePath, request)
       )
     },
-    getCachedRefs({ parentPath, limit }: CachedRefsInput) {
-      return snapshot(workspace(parentPath), limit)
+    getCachedRefs({ parentPath, limit, activeRef }: CachedRefsInput) {
+      const page = snapshot(workspace(parentPath), limit)
+      return needsPinnedRow(activeRef, page?.currentBranch) ? null : page
     },
-    async listRefs({ parentPath, limit, query }: ListRefsInput, callerSignal?: AbortSignal) {
-      if (!limit) return listGitRefs(git, parentPath, { query, limit }, callerSignal)
-      const result = await readList(workspace(parentPath), limit, { query, signal: callerSignal })
+    async listRefs(input: ListRefsInput, callerSignal?: AbortSignal) {
+      const { parentPath, limit, query, activeRef, offset } = input
+      if (!limit || offset || query) return listBranchPage(git, input, callerSignal)
+      const entry = workspace(parentPath)
+      // Preloading uses the default order. An explicit non-current base can pin a different row.
+      if (!entry.probe && needsPinnedRow(activeRef, entry.branch)) return listBranchPage(git, input, callerSignal)
+      const result = await readList(entry, limit, { signal: callerSignal })
+      if (needsPinnedRow(activeRef, result?.currentBranch)) return listBranchPage(git, input, callerSignal)
       if (result) return result
       return retryUncached(parentPath, callerSignal, (request) => {
         const probe = probeWorkspaceHead(git, parentPath, request)
-        return loadRows({ cwd: parentPath, probe }, limit, query, request)
+        return loadRows({ cwd: parentPath, probe }, limit, request)
       })
     },
     async inspectSwitch({ workspacePath, targetRef, targetKind }: InspectSwitchInput, callerSignal?: AbortSignal) {

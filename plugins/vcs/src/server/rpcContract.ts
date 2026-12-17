@@ -10,6 +10,7 @@ export const GitRefItemSchema = z.object({
   kind: z.enum(['local', 'remote']),
   isCurrent: z.boolean(),
   isDefault: z.boolean(),
+  upstream: z.object({ remote: z.string(), ref: z.string() }).optional(),
   isWorktree: z.boolean()
 })
 export type GitRefItem = z.infer<typeof GitRefItemSchema>
@@ -121,9 +122,10 @@ export type VcsFileDiffDto = z.infer<typeof VcsFileDiffSchema>
 
 const WorkspacePathInput = z.object({ workspacePath: z.string().min(1) })
 const RefLimit = z.number().int().min(1).max(REF_LIST_LIMIT)
-const CachedRefsInput = z.object({ parentPath: z.string().min(1), limit: RefLimit })
+const CachedRefsInput = z.object({ parentPath: z.string().min(1), activeRef: z.string().optional(), limit: RefLimit })
 const ListRefsInput = CachedRefsInput.extend({
   query: z.string().optional(),
+  offset: z.number().int().nonnegative().optional(),
   limit: RefLimit.optional()
 })
 const RefListResult = z.object({
@@ -131,7 +133,15 @@ const RefListResult = z.object({
   totalCount: z.number().int().nonnegative(),
   currentBranch: z.string().nullable()
 })
-const CachedRefsResult = RefListResult.extend({ shouldRevalidate: z.literal(true).optional() }).nullable()
+const BranchRowSchema = z.object({
+  name: z.string(),
+  local: GitRefItemSchema.optional(),
+  remotes: z.array(GitRefItemSchema)
+})
+export type BranchRow = z.infer<typeof BranchRowSchema>
+const BranchPage = RefListResult.extend({ items: z.array(BranchRowSchema) })
+export type BranchPage = z.infer<typeof BranchPage>
+const CachedRefsResult = BranchPage.extend({ shouldRevalidate: z.literal(true).optional() }).nullable()
 const CurrentBranchInput = WorkspacePathInput.extend({
   readMode: z.enum(['prefer-cache', 'refresh']).optional(),
   preloadLimit: RefLimit.optional()
@@ -170,7 +180,7 @@ export const vcsRpcContract = {
   },
   worktree: {
     getCachedRefs: oc.input(CachedRefsInput).output(CachedRefsResult),
-    listRefs: oc.input(ListRefsInput).output(RefListResult),
+    listRefs: oc.input(ListRefsInput).output(BranchPage),
     getCurrentBranch: oc
       .input(CurrentBranchInput)
       .output(z.object({ branch: z.string().nullable(), shouldRevalidate: z.literal(true).optional() }))

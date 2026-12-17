@@ -237,6 +237,12 @@
 | [Sandbox](./references/mini-app/sandbox.md) | What a mini app cannot do — blocked Web Storage, default-deny network, CORS on own files, navigation and popups — and what to use instead |
 | [Theming](./references/mini-app/theming.md) | Matching Cherry's look from a mini app — the served /__cherry/theme.css, the stable CSS variable contract, dark mode, fonts and Tailwind mapping |
 
+### Plugin
+
+| Document | Description |
+|----------|-------------|
+| [Plugin dependencies](./references/plugin/README.md) | How VCS and GitHub declare host-provided modules, plugin dependencies, and development tools |
+
 ### Process Manager
 
 | Document | Description |

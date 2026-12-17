@@ -203,6 +203,18 @@ function TaskRunRow({
   )
 }
 
+function groupRunsByDay(runs: AgentTaskRunListItem[], t: TFunction) {
+  const entries = runs.map((run) => ({ run, timestamp: Date.parse(run.startedAt) }))
+  const days = Map.groupBy(entries, ({ timestamp }) =>
+    Number.isFinite(timestamp) ? startOfDay(new Date(timestamp)) : Number.NEGATIVE_INFINITY
+  )
+  return Array.from(days, ([dayStart, items]) => ({
+    dayStart,
+    label: formatDay(items[0].run.startedAt, t),
+    runs: items.sort((a, b) => b.timestamp - a.timestamp).map(({ run }) => run)
+  })).sort((a, b) => b.dayStart - a.dayStart)
+}
+
 /** Runs grouped by day, newest first. */
 export function TaskRunList({
   runs,
@@ -249,18 +261,13 @@ export function TaskRunList({
       </p>
     )
   }
-  const days: Array<{ label: string; runs: AgentTaskRunListItem[] }> = []
-  for (const run of runs) {
-    const label = formatDay(run.startedAt, t)
-    if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run)
-    else days.push({ label, runs: [run] })
-  }
+  const days = groupRunsByDay(runs, t)
   // One tab stop for the whole list: arrow keys move between the runs that open something.
   return (
     <div className="flex flex-col gap-1">
       <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
         {days.map((day) => (
-          <section key={day.label} aria-label={day.label}>
+          <section key={day.dayStart} aria-label={day.label}>
             <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
             {day.runs.map((run, index) => (
               <TaskRunRow

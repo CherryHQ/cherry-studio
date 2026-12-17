@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePluginRpcClient } from '@cherrystudio/plugin-sdk/ui'
 
 import type { CurrentBranchInput, VcsRpcContract } from '../server/rpcContract'
-import { REF_LIST_LIMIT } from '../shared/refList'
+import { REF_PAGE_SIZE } from '../shared/refList'
 
 export type PickerReadMode = NonNullable<CurrentBranchInput['readMode']>
 
@@ -35,7 +35,7 @@ export function useWorkspaceBranch(workspacePath: string, shouldPreload: boolean
       signal,
       (readMode) =>
         rpc.worktree.getCurrentBranch(
-          { workspacePath, readMode, preloadLimit: shouldPreload ? REF_LIST_LIMIT : undefined },
+          { workspacePath, readMode, preloadLimit: shouldPreload ? REF_PAGE_SIZE : undefined },
           { signal }
         ),
       (result) => setBranch(result.branch)
