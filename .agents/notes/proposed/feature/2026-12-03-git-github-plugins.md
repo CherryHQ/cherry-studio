@@ -22,12 +22,12 @@ First-party built-in plugins live in physically isolated workspace packages unde
 
 ```text
 packages/
-  plugin-sdk/          # Pure host platform SDK: ., /server, /server/agent, /ui, /ui/agent
+  plugin-sdk/          # Host SDK entries: ., /api, /server, /server/agent, /ui, /ui/agent
 
 plugins/
   vcs/                 # @cherrystudio/plugin-vcs (exports: ./contract, ./server, ./ui)
-    src/contract/      # Pure VcsProvider SPI types & vcsProviderToken (zero Node/React/runtime deps)
-    src/shared/        # Pure DTOs & oRPC router contracts (no Node or React)
+    src/contract/      # VCS types, provider token and Git worktree request builder
+    src/server/rpcContract.ts  # IPC-free oRPC schemas, imported by UI for types only
     src/server/        # Main entry: defineServerPlugin — built-in Git adapter, worktree/snapshot hooks, oRPC router, prompt context
     src/ui/            # Renderer entry: defineUiPlugin — VCS diff source (agentDiffSourcePoint), Worktree/TargetBranch UI, VCS settings
   github/              # @cherrystudio/plugin-github (exports: ./server, ./ui)
@@ -55,7 +55,7 @@ Because isolated `plugins/*` UI packages cannot import `@renderer/*`, a bare `Sl
 | Typed UI slots (`agentRightPanelSlot`, `agentDiffSourcePoint`, `agentSessionHeaderSlot`, `agentSessionSidebarBadgeSlot`, `agentWorkspaceProvisionerOptionsSlot`, `settingsPage`) | Renderer (boot setup) | Domain-owned `SlotToken` (`@cherrystudio/plugin-sdk/ui/agent`) via `ctx.slots.register(token, contribution)` (all wrapped in host `ErrorBoundary`) | [RightPanel.tsx](../../../../src/renderer/components/chat/panes/Shell/RightPanel.tsx), `DiffReviewPanel.tsx`, [SettingsPage.tsx](../../../../src/renderer/pages/settings/SettingsPage.tsx), `AgentChat` |
 | UI Context Keys (auto-scoped `plugin.<pluginId>.<key>`, e.g., `plugin.builtin.vcs.isRepo`, `plugin.builtin.github.hasPr`) | Renderer (component render) | `usePluginContextKey(pluginId, key, value)` stacked registration (auto-scoped and auto-released on unmount/disable) | [CommandContextKeyProvider.tsx](../../../../src/renderer/components/command/CommandContextKeyProvider.tsx) |
 | Commands, QuickPanel entries & plugin i18n | Renderer (boot setup) | `ctx.commands.register(...)`, `ctx.i18n.registerLoaders(...)` / `registerResources(...)` into isolated `plugin:<pluginId>` namespace (`plugins/*/src/locales/*.json` auto-synced/checked by `i18n:sync` & `i18n:check`) | `CommandProvider`, `QuickPanel`, `i18next` |
-| Session state, host UI actions, oRPC client, events, persist Cache, i18n | Renderer (component render) | React hooks: `useSessionContext`, `useHostActions` (`toast`, `confirm`, `openExternal`, `submitAgentTurn`, `rightPanel`), `usePluginRpcClient`, `usePluginEvent`, `usePersistCache`, `usePluginTranslation` | Host `PluginUiHostProvider` |
+| Session and UI bindings | Renderer (component render) | `usePluginApi` for domain commands, `useAgentSessionScope` for the mounted workbench, `useAgent` for turn submission, `useWindow` for UI notifications/external URLs, `usePluginRpcClient`, `usePluginEvent`, `usePersistCache`, `usePluginTranslation` for plugin services | `PluginUiHostProvider` and `AgentSessionPluginProvider` |
 
 **Two-tier Settings slots (`Settings > Plugins`)**:
 
@@ -133,7 +133,7 @@ As first-party built-in domain plugins, `plugins/vcs` and `plugins/github` suppo
    - **Review tab**: groups review threads by file with diff hunk context, supports inline reply, `Resolve` / `Unresolve`, and **Address with Agent** per thread (or batch unresolved threads).
    - **Timeline tab**: chronological stream of commits, comments, review decisions, force-pushes, and state changes, with a comment composer.
 4. **Agent handoff (`Autofix`, `Resolve Conflict`, `Address with Agent`)**:
-   - All three actions build a bounded structured prompt (failing check names + trimmed tail logs; conflicting files + `targetBranch` sync/merge instructions; or review thread file/line/body) and dispatch a normal turn into the active Agent session via `useHostActions().submitAgentTurn(...)` (bridged to Cherry's standard runtime admission). They never bypass tool approval or mutate files silently outside an Agent turn.
+   - All three actions build a bounded structured prompt (failing check names + trimmed tail logs; conflicting files + `targetBranch` sync/merge instructions; or review thread file/line/body) and dispatch a normal turn into the active Agent session via `useAgent()?.turns.submit(...)` (confirmed and bridged to Cherry's standard runtime admission). They never bypass tool approval or mutate files silently outside an Agent turn.
    - Non-Git workspaces or non-GitHub remotes degrade cleanly (empty/unsupported state, zero background polling).
 
 ### 7. How Git and GitHub cooperate
@@ -143,9 +143,11 @@ As first-party built-in domain plugins, `plugins/vcs` and `plugins/github` suppo
 | Step | Owner | Failure behavior |
 |---|---|---|
 | Select implementation | GitHub queries `vcsProviderToken` and matches `gitProviderId` | Disable Git-dependent actions when Git is unavailable. Never select a substitute by registration order |
-| Identify review | GitHub supplies the PR number, remote and `refs/pull/<number>/head` | Ask for a repository when none is associated |
-| Prepare worktree | Git encapsulates provisioner identity and options in `gitReviewWorktree` and handles fetch and branch fallback | GitHub must never copy private options and the host must never bypass type checks with casts |
+| Identify review | GitHub checks host, owner, repository and PR number, then resolves the selected workspace’s remote and `refs/pull/<number>/head` | If no remote matches or lookup fails, block isolated creation and offer folder selection or cloning |
+| Prepare worktree | Git owns the provisioner identity, options, branch naming and fallback through `gitReviewWorktree` | Bind the fetched commit to this operation. If another fetch replaces `FETCH_HEAD`, check out the original commit or stop creation |
 | Create session | The [host client](../architecture/2026-12-17-agent-plugin-client.md) coordinates the environment, progress and session commit | The provisioner rolls back on cancellation or commit failure |
+
+Scope drawer state to the account, host, repository and PR number. After a tab switch, a late result may update only the original PR binding. Remove a restored binding only when `sessions.get` returns `null`. Allow retry on transient read errors. A regular session can use a workspace chosen by the user. An isolated review also requires a verified remote.
 
 GitHub owns sign-in, inbox, review threads, CI, prompts and layout. Extract a public contract for repository association, change request identity or review data when another plugin actually needs it. Defer turning the entire adapter into a `CodeHostingProvider`.
 
@@ -192,7 +194,7 @@ To keep `packages/plugin-sdk`, `plugins/vcs`, `plugins/github`, and Cherry's hos
 
 Verification owners below are module responsibilities, not assigned people. All criteria are pending until implementation PRs land.
 
-- AC1 — `packages/plugin-sdk` stays strictly host-owned (`.`, `./server`, `./server/agent`, `./ui`, `./ui/agent`; open `PluginErrorCode`, `define*Hook`, `defineSlot`, `defineProvider` + `ctx.getProviders`, `defineServerPlugin`, `defineUiPlugin`, and host-bridged `/ui` slots/hooks); `plugins/vcs` exposes `./contract` and `plugins/github` consumes it. Both packages live under `plugins/*` with standalone `tsconfig`, sealed `exports`, `oxlint.config.mts` boundary enforcement (zero host/deep imports, cross-plugin imports restricted strictly to `@cherrystudio/plugin-*/contract`, no `exec`/`execSync`, only the two bootstrap allowlist files importing concrete plugins), and boundary + Second-Plugin leak-guard tests, communicating solely via the oRPC-backed `plugin.rpc.*`/`plugin.event` funnel with zero Zod runtime in Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
+- AC1 — `packages/plugin-sdk` stays strictly host-owned (`.`, `./api`, `./server`, `./server/agent`, `./ui`, `./ui/agent`; open `PluginErrorCode`, `define*Hook`, `defineSlot`, `defineProvider` + `ctx.getProviders`, `defineServerPlugin`, `defineUiPlugin`, and host-bridged `/ui` slots/hooks); `plugins/vcs` exposes `./contract` and `plugins/github` consumes it. Both packages live under `plugins/*` with standalone `tsconfig`, sealed `exports`, `oxlint.config.mts` boundary enforcement (zero host/deep imports, cross-plugin imports restricted strictly to `@cherrystudio/plugin-*/contract`, no `exec`/`execSync`, only the two bootstrap allowlist files importing concrete plugins), and boundary + Second-Plugin leak-guard tests, communicating solely via the oRPC-backed `plugin.rpc.*`/`plugin.event` funnel with zero Zod runtime in Renderer (verification: unit, oxlint, boundary, and renderer tests; owner: plugin host and UI SDK)
 - AC2 — Starting an Agent session in a new or existing managed Git worktree environment validates repository identity canonically, binds the session's execution directory to the `agent_workspace_environment` worktree root while keeping `workspace_id` on the repository workspace, persists managed worktree provisioning/identity state (`repoRoot`, `commonDir`, `branch`, `baseRef`, `branchCreatedByCherry`, `managedRoot`) on `agent_workspace_environment.provisioner_state_json` (surviving `plugin.clear_data`) and user-selected `targetBranch` overrides and non-worktree Git bindings on session-scoped `ctx.storage.entity` (`(sessionId, repoKey)`), handles detached HEAD and external deletion explicitly, and never deletes worktrees when trashing a session (externally created linked worktrees opened as folders run as ordinary `type: 'user'` workspaces via Current Checkout while still validating repo identity canonically) (verification: real Git fixture, database migration, and Electron tests; owner: VCS service and workspace)
 - AC3 — Starting and finishing an Agent turn captures `beforeTreeOid` and `afterTreeOid` per `(sessionId, assistantMessageId, repoKey)` in Main persist `Cache` via `agent.turn.before`/`after` and a temporary `GIT_INDEX_FILE` without mutating `.git/index`, reflog, or commits (including across mid-turn commits), degrading to `skipped-large` or `failed` on timeout/oversize without blocking the turn (verification: real Git fixture and runtime hook tests; owner: VCS turn snapshot)
 - AC4 — `plugins/vcs` exposes `unstaged`, `staged`, `all working`, `vs targetBranch` (merge-base three-dot), individual `commit`, and `per turn` diff scopes and actions through `agentDiffSourcePoint` (zero direct `@pierre/diffs` imports), rendering inside the host `Changes` panel with accurate file filtering and diff display (verification: renderer and Electron tests; owner: VCS diff source and host Changes panel)

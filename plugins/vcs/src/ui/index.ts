@@ -8,6 +8,7 @@ import {
   agentWorkspaceProvisionerOptionsSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { gitProviderId, gitWorktreeId } from '../contract'
 import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
 import { GitChangesSection } from './GitChangesSection'
@@ -22,7 +23,7 @@ const localeLoaders = Object.fromEntries(
 )
 
 export const vcsUiPlugin = defineUiPlugin({
-  id: 'builtin.vcs',
+  id: gitProviderId,
   icon: GitBranch,
   svgIcon: vcsPluginSvg,
   i18n: {
@@ -82,7 +83,7 @@ export const vcsUiPlugin = defineUiPlugin({
   setup(ctx) {
     ctx.slots.register(agentWorkspaceProvisionerOptionsSlot, {
       id: 'worktree-options',
-      provisionerId: 'worktree',
+      provisionerId: gitWorktreeId,
       component: WorktreeBaseRefPicker
     })
     ctx.slots.register(agentWorkspaceInlineStatusSlot, {

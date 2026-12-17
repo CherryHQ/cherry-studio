@@ -1,3 +1,6 @@
+import { mkdir } from 'node:fs/promises'
+import path from 'node:path'
+
 import { PluginError, PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { PluginCacheHandle } from '@cherrystudio/plugin-sdk/server'
 import type { VcsProvider, VcsPushTarget, VcsRemoteInfo } from '@cherrystudio/plugin-vcs/contract'
@@ -257,6 +260,17 @@ export interface GitHubAdapter {
     viewed: boolean,
     signal?: AbortSignal
   ): Promise<void>
+  matchLocalWorkspaces(
+    owner: string,
+    repo: string,
+    workspacePaths: readonly string[],
+    signal?: AbortSignal
+  ): Promise<Array<{ readonly path: string; readonly remoteName: string }>>
+  cloneRepo(
+    owner: string,
+    repo: string,
+    signal?: AbortSignal
+  ): Promise<{ readonly path: string; readonly reused: boolean }>
   getCheckLog(
     workspacePath: string,
     runId: string,
@@ -1076,7 +1090,14 @@ const MAX_INBOX_DIFF_BYTES = 512 * 1024
 const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/
 
 function assertValidOwnerRepo(owner: string, repo: string): void {
-  if (!REPO_SEGMENT_RE.test(owner) || owner === '..' || !REPO_SEGMENT_RE.test(repo) || repo === '..') {
+  if (
+    !REPO_SEGMENT_RE.test(owner) ||
+    owner === '.' ||
+    owner === '..' ||
+    !REPO_SEGMENT_RE.test(repo) ||
+    repo === '.' ||
+    repo === '..'
+  ) {
     throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid repository identifier: "${owner}/${repo}"`, {
       outcome: 'response-received'
     })
@@ -2181,6 +2202,8 @@ export function createGhCliGitHubAdapter(
     readonly getVcsProvider: () => VcsProvider | null
     readonly getSettings?: () => Promise<GitHubPluginSettings>
     readonly memoryCache?: PluginCacheHandle
+    readonly dataDir?: string
+    readonly reposDir?: string
   }
 ): GitHubAdapter {
   const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
@@ -4809,6 +4832,82 @@ export function createGhCliGitHubAdapter(
         prInboxCache.clear()
         prDetailCache.delete(`${host}:${owner}/${repo}#${number}`)
       }
+    },
+
+    async matchLocalWorkspaces(owner, repo, workspacePaths, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const vcs = opts.getVcsProvider()
+      if (!vcs || workspacePaths.length === 0) return []
+      const settings = await getSettings()
+      const targetHost = normalizeGitHubHost(settings.githubHost)
+      const targetOwner = owner.toLowerCase()
+      const targetRepo = repo.toLowerCase()
+
+      const results = await Promise.all(
+        workspacePaths.map(async (workspacePath) => {
+          const detected = await vcs.detectRepository(workspacePath, { signal }).catch((err) => {
+            if (signal?.aborted) throw err
+            return null
+          })
+          if (!detected || detected.remotes.length === 0) return null
+          const origin = detected.remotes.find((r) => r.name === 'origin')
+          const ordered = origin ? [origin, ...detected.remotes.filter((r) => r.name !== 'origin')] : detected.remotes
+          for (const remote of ordered) {
+            const parsed = parseGitHubRemoteUrl(remote.url, targetHost)
+            if (
+              parsed &&
+              parsed.host.toLowerCase() === targetHost &&
+              parsed.owner.toLowerCase() === targetOwner &&
+              parsed.repo.toLowerCase() === targetRepo
+            ) {
+              return { path: workspacePath, remoteName: remote.name }
+            }
+          }
+          return null
+        })
+      )
+      return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
+    },
+
+    async cloneRepo(owner, repo, signal) {
+      assertValidOwnerRepo(owner, repo)
+      const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
+      if (!reposRoot) {
+        throw new PluginError(
+          'GITHUB_DATA_DIR_UNAVAILABLE',
+          'Plugin data directory is unavailable for repository clone',
+          {
+            outcome: 'not-dispatched'
+          }
+        )
+      }
+      const settings = await getSettings()
+      const targetHost = normalizeGitHubHost(settings.githubHost)
+      if (!/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/.test(targetHost) || targetHost.includes('..')) {
+        throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, `Invalid GitHub host: "${settings.githubHost}"`, {
+          outcome: 'not-dispatched'
+        })
+      }
+      const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
+      const targetDir = isDefaultHost
+        ? path.join(reposRoot, owner, repo)
+        : path.join(reposRoot, targetHost.replace(/:/g, '_'), owner, repo)
+      const existing = await this.matchLocalWorkspaces(owner, repo, [targetDir], signal)
+      if (existing.length > 0) {
+        return { path: targetDir, reused: true }
+      }
+      await mkdir(path.dirname(targetDir), { recursive: true })
+      const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
+      try {
+        await cli.runGh(['repo', 'clone', repoSpec, targetDir], {
+          host: targetHost,
+          signal,
+          timeoutMs: 180_000
+        })
+      } catch (err) {
+        mapAdapterError(err, `Failed to clone ${repoSpec}`)
+      }
+      return { path: targetDir, reused: false }
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {

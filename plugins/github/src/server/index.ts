@@ -1,6 +1,6 @@
 import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/plugin-sdk/server'
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
-import { vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
+import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
@@ -20,9 +20,12 @@ export const githubServerPlugin = defineServerPlugin({
       getSettings
     })
     const adapter = createGhCliGitHubAdapter(cli, {
-      getVcsProvider: () => ctx.getProviders(vcsProviderToken)[0] ?? null,
+      getVcsProvider: () =>
+        ctx.getProviders(vcsProviderToken).find((provider) => provider.id === gitProviderId) ?? null,
       getSettings,
-      memoryCache: ctx.memoryCache
+      memoryCache: ctx.memoryCache,
+      dataDir: ctx.paths.data,
+      reposDir: ctx.paths.userAssets
     })
 
     const os = implement(githubRpcContract).$context<CallContext>()
@@ -234,7 +237,13 @@ export const githubServerPlugin = defineServerPlugin({
             context.signal
           )
           return { ok: true }
-        })
+        }),
+        matchLocalWorkspaces: os.inbox.matchLocalWorkspaces.handler(async ({ input, context }) => ({
+          matches: await adapter.matchLocalWorkspaces(input.owner, input.repo, input.workspacePaths, context.signal)
+        })),
+        cloneRepo: os.inbox.cloneRepo.handler(({ input, context }) =>
+          adapter.cloneRepo(input.owner, input.repo, context.signal)
+        )
       },
       issues: {
         list: os.issues.list.handler(({ input, context }) => adapter.listAccountIssues(input, context.signal)),

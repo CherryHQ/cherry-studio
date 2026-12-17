@@ -73,6 +73,7 @@ export interface GitExecOptions {
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
   readonly env?: Readonly<Record<string, string>>
+  readonly skipHooks?: boolean
 }
 
 export interface Git {
@@ -126,6 +127,7 @@ export function createGit(system: System, platform: NodeJS.Platform = process.pl
     options.signal?.throwIfAborted()
     if (!override) resolved ??= executable
     const finalArgs = platform === 'win32' ? ['-c', 'core.longpaths=true', ...args] : [...args]
+    if (options.skipHooks) finalArgs.unshift('-c', `core.hooksPath=${platform === 'win32' ? 'NUL' : '/dev/null'}`)
     const baseEnv = sanitizeGitEnv(shellEnv)
     return { executable, finalArgs, env: options.env ? { ...baseEnv, ...options.env } : baseEnv }
   }

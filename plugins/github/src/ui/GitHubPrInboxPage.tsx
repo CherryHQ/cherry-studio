@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowDownUp,
   ArrowLeft,
+  Bot,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,9 +11,7 @@ import {
   Copy,
   ExternalLink,
   GitBranch,
-  GitMerge,
   GitPullRequest,
-  GitPullRequestClosed,
   LayoutList,
   Loader2,
   RefreshCw,
@@ -26,7 +25,13 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { usePersistCache, usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
+import {
+  useAgent,
+  usePersistCache,
+  usePluginRpcClient,
+  usePluginTranslation,
+  useWindow
+} from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
   Button,
@@ -43,7 +48,8 @@ import {
   Tabs,
   TabsContent,
   TabsList,
-  TabsTrigger
+  TabsTrigger,
+  Tooltip
 } from '@cherrystudio/ui'
 
 import type {
@@ -75,15 +81,16 @@ import {
 } from './githubDataCache'
 import { PrDetailGhost } from './GitHubDetailGhosts'
 import { GitHubPrActionsMenu } from './GitHubPrActionsMenu'
+import { GitHubPrAgentDrawer } from './GitHubPrAgentDrawer'
 import { GitHubPrChecksPill, GitHubPrChecksSection } from './GitHubPrChecksPopover'
 import { GitHubPrCodeTab } from './GitHubPrCodeTab'
 import { GitHubPrCommentBox, GitHubPrReviewPopover } from './GitHubPrComposer'
-import { GitHubPrConversation } from './GitHubPrConversation'
+import { GitHubPrConversation, ReviewStateBadge } from './GitHubPrConversation'
 import { GitHubPrFiltersMenu } from './GitHubPrFiltersMenu'
 import { GitHubPrPrimaryAction, GitHubPrUpdateBranch } from './GitHubPrHeaderControls'
 import { EditButton, InlineMarkdownEditor, InlineTitleEditor } from './GitHubPrInlineEditors'
 import { GitHubPrLabelPicker, GitHubPrReviewerPicker } from './GitHubPrMetaPickers'
-import { formatRelativeTime, GitHubLabelBadge, SmallAvatar } from './githubVisuals'
+import { formatRelativeTime, GitHubLabelBadge, MERGED_TEXT_CLASS, PrStateIcon, SmallAvatar } from './githubVisuals'
 import { IssueMarkdownBody } from './IssueMarkdownBody'
 import { DEFAULT_PR_CLIENT_FILTERS, extractPrFilterFacets, filterPrItems, type PrClientFilters } from './prFilterLogic'
 import type { PendingReviewComment } from './prReviewDraftStore'
@@ -105,19 +112,6 @@ interface PrTabRef {
 
 function prTabKey(identityKey: string, owner: string, repo: string, number: number): string {
   return prDetailCacheKey(identityKey, owner, repo, number)
-}
-
-function PrStateGlyph({
-  state,
-  isDraft
-}: {
-  readonly state: AccountPullRequestItem['state']
-  readonly isDraft: boolean
-}) {
-  if (state === 'MERGED') return <GitMerge className="size-3.5 shrink-0 text-purple-600 dark:text-purple-400" />
-  if (state === 'CLOSED') return <GitPullRequestClosed className="size-3.5 shrink-0 text-error" />
-  if (isDraft) return <GitPullRequest className="size-3.5 shrink-0 text-muted-foreground" />
-  return <GitPullRequest className="size-3.5 shrink-0 text-success" />
 }
 
 function ChecksGlyph({
@@ -253,6 +247,10 @@ export function GitHubPrInboxPage() {
   const [submitting, setSubmitting] = useState(false)
 
   // Review / Comment / Merge / Inline editing controls
+  const agentApi = useAgent()
+  const [agentDrawerOpen, setAgentDrawerOpen] = useState(false)
+  const [prAgentSessions] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
+  const activePrLinkedSessionCount = activeKey ? (prAgentSessions[activeKey]?.length ?? 0) : 0
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false)
   const [editingTitle, setEditingTitle] = useState(false)
   const [editingBody, setEditingBody] = useState(false)
@@ -1406,7 +1404,7 @@ export function GitHubPrInboxPage() {
       <div className="flex h-full items-center justify-center p-6" data-testid="github-pr-inbox-page">
         <div className="w-full max-w-md rounded-xl border border-border bg-card p-5">
           <div className="flex items-start gap-3">
-            <Terminal className="mt-0.5 size-5 shrink-0 text-amber-500" />
+            <Terminal className="mt-0.5 size-5 shrink-0 text-warning" />
             <div className="space-y-2">
               <h2 className="text-sm font-semibold text-foreground">
                 {auth.installed ? t('setup.login_title') : t('setup.install_title')}
@@ -1457,14 +1455,14 @@ export function GitHubPrInboxPage() {
         onMouseEnter={() => prefetchPr.schedule(item)}
         onFocus={() => prefetchPr.schedule(item)}
         onMouseLeave={prefetchPr.cancel}
-        className={`flex w-full flex-col gap-1.5 rounded-lg border px-3 py-2.5 text-left transition-colors ${
+        className={`flex w-full flex-col gap-1.5 rounded-lg px-3 py-2.5 text-left transition-colors ${
           isSelected
-            ? 'border-border bg-accent/75 text-foreground shadow-2xs'
-            : 'border-transparent text-foreground hover:bg-accent/45'
+            ? 'bg-resource-list-row-selected text-resource-list-row-selected-foreground'
+            : 'text-foreground hover:bg-resource-list-row-hover'
         }`}>
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <PrStateGlyph state={item.state} isDraft={item.isDraft} />
+            <PrStateIcon state={item.state} isDraft={item.isDraft} />
             <span className="shrink-0 font-mono text-xs text-muted-foreground">#{item.number}</span>
             <span className="truncate text-xs font-medium text-foreground">{item.title}</span>
           </div>
@@ -1600,7 +1598,7 @@ export function GitHubPrInboxPage() {
             </div>
 
             {inbox?.totalCount !== undefined && (
-              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+              <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-background-subtle px-3 py-1.5 text-[11px] text-muted-foreground">
                 <span className="tabular-nums">
                   {t('inbox.loaded_summary', {
                     loaded: filteredItems.length,
@@ -1610,7 +1608,7 @@ export function GitHubPrInboxPage() {
                 <button
                   type="button"
                   onClick={() => setViewMode((v) => (v === 'grouped' ? 'flat' : 'grouped'))}
-                  className="font-medium text-primary hover:underline">
+                  className="font-medium text-link hover:underline">
                   {viewMode === 'grouped' ? t('inbox.view.flat_label') : t('inbox.view.grouped_label')}
                 </button>
               </div>
@@ -1645,7 +1643,7 @@ export function GitHubPrInboxPage() {
                 )}
 
                 {listError && (inbox?.items.length ?? 0) > 0 && (
-                  <div className="flex items-start justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  <div className="flex items-start justify-between gap-2 rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
                     <div className="flex min-w-0 items-start gap-2">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                       <span className="break-words">{listError}</span>
@@ -1691,12 +1689,19 @@ export function GitHubPrInboxPage() {
                         <button
                           type="button"
                           onClick={() => setCollapsedGroups((prev) => ({ ...prev, [section.category]: !collapsed }))}
-                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
-                          {collapsed ? <ChevronRight className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                          aria-expanded={!collapsed}
+                          className="flex w-full items-center gap-1.5 px-2 py-1 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">
+                          <ChevronRight
+                            className={`size-3.5 motion-safe:transition-transform motion-safe:duration-200 ${collapsed ? '' : 'rotate-90'}`}
+                          />
                           <span>{t(CATEGORY_LABEL_KEYS[section.category])}</span>
                           <span className="tabular-nums text-[11px]">{section.items.length}</span>
                         </button>
-                        {!collapsed && <div className="space-y-0.5">{section.items.map(renderPrCard)}</div>}
+                        {!collapsed && (
+                          <div className="space-y-0.5 motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-1 motion-safe:duration-200">
+                            {section.items.map(renderPrCard)}
+                          </div>
+                        )}
                       </div>
                     )
                   })
@@ -1727,7 +1732,7 @@ export function GitHubPrInboxPage() {
           {/* Right pane: Multi-tab PR details */}
           <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
             {openTabs.length > 0 && (
-              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle/50 px-3">
+              <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-border-subtle bg-background-subtle px-3">
                 {openTabs.map((tab) => {
                   const isCurrent = tab.key === activeKey
                   const tabDetail = detailsByKey[tab.key]
@@ -1737,19 +1742,23 @@ export function GitHubPrInboxPage() {
                       className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                         isCurrent
                           ? 'border-border bg-background font-medium text-foreground shadow-2xs'
-                          : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+                          : 'border-transparent text-muted-foreground hover:bg-accent hover:text-foreground'
                       }`}>
                       <button type="button" onClick={() => setActiveKey(tab.key)} className="flex items-center gap-1.5">
-                        <PrStateGlyph state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
+                        <PrStateIcon state={tabDetail?.state ?? 'OPEN'} isDraft={tabDetail?.isDraft ?? false} />
                         <span className="font-mono">#{tab.number}</span>
                       </button>
-                      <button
-                        type="button"
-                        aria-label={t('common.cancel')}
-                        onClick={() => closePrTab(tab.key)}
-                        className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                        <X className="size-3" />
-                      </button>
+                      <Tooltip content={t('inbox.close_tab')} asChild>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={t('inbox.close_tab')}
+                          onClick={() => closePrTab(tab.key)}
+                          className="size-4 rounded-sm text-muted-foreground hover:text-foreground">
+                          <X className="size-3" />
+                        </Button>
+                      </Tooltip>
                     </div>
                   )
                 })}
@@ -1758,7 +1767,7 @@ export function GitHubPrInboxPage() {
 
             {!activeTab ? (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
-                <GitPullRequest className="size-8 text-muted-foreground/50" />
+                <GitPullRequest className="size-8 text-foreground-tertiary" />
                 <p>{t('inbox.select_pr_hint')}</p>
               </div>
             ) : !activeDetail && loadingDetailKey === activeTab.key ? (
@@ -1768,386 +1777,436 @@ export function GitHubPrInboxPage() {
                 {t('inbox.detail_unavailable')}
               </div>
             ) : (
-              <div className="relative flex min-h-0 flex-1 flex-col">
-                {/* PR Header */}
-                <div className="space-y-2.5 border-b border-border-subtle px-6 py-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openExternalUrl(activeDetail.url)}
-                      className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
-                      <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
-                      <span
-                        className={`inline-flex items-center gap-1 font-mono ${
-                          activeDetail.state === 'MERGED'
-                            ? 'text-purple-600 dark:text-purple-400'
-                            : activeDetail.state === 'CLOSED'
-                              ? 'text-error'
-                              : 'text-success'
-                        }`}>
-                        <span>#{activeDetail.number}</span>
-                        <ExternalLink className="size-3" />
-                      </span>
-                    </button>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <GitHubPrReviewPopover
-                        prKey={activeTab.key}
-                        headRefOid={activeDetail.headRefOid}
-                        open={reviewPopoverOpen}
-                        onOpenChange={setReviewPopoverOpen}
-                        submitting={submitting}
-                        onSubmitReview={handleSubmitReview}
-                        t={t}
-                      />
-                      <GitHubPrPrimaryAction
-                        detail={activeDetail}
-                        mergeMethod={effectiveMergeMethod}
-                        mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
-                        mergeBlockReason={mergeBlockReason}
-                        submitting={submitting}
-                        onReady={() => void handleSetDraft(false)}
-                        onMerge={(method) => void handleMerge(method)}
-                        onEnableAutoMerge={(method) => {
-                          const targetTab = activeTab
-                          if (!targetTab) return
-                          void runMutation(
-                            targetTab,
-                            () =>
-                              client.inbox
-                                .setAutoMerge({
-                                  owner: targetTab.owner,
-                                  repo: targetTab.repo,
-                                  number: targetTab.number,
-                                  enabled: true,
-                                  method
-                                })
-                                .then(() => undefined),
-                            { successKey: 'pr.primary.auto_merge_enabled_toast' }
-                          )
-                        }}
-                        t={t}
-                      />
-
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
-                            <GitBranch className="size-3.5" />
-                            <span>{t('inbox.checkout')}</span>
-                            <ChevronDown className="size-3" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => void copyText(`gh pr checkout ${activeDetail.number}`)}>
-                            {t('inbox.copy_checkout_cmd')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => void copyText(activeDetail.url)}>
-                            {t('inbox.copy_pr_url')}
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => openExternalUrl(activeDetail.url)}>
-                            {t('pr.open_in_browser')}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-
-                      <GitHubPrActionsMenu
-                        detail={activeDetail}
-                        refreshing={loadingDetailKey === activeTab.key}
-                        submitting={submitting}
-                        mergeMethod={effectiveMergeMethod}
-                        deleteBranchOnMerge={deleteBranchOnMerge}
-                        onMergeMethodChange={updateMergeMethod}
-                        onDeleteBranchChange={setDeleteBranchOnMerge}
-                        onRefresh={() => void loadDetail(activeTab, true)}
-                        onSetDraft={(draft) => void handleSetDraft(draft)}
-                        onSetState={(state) => void handleSetState(state)}
-                        onSetAutoMerge={handleSetAutoMerge}
-                        onRevert={handleRevert}
-                        onDeleteBranch={handleDeleteBranch}
-                        onOpenExternal={() => openExternalUrl(activeDetail.url)}
-                        onCopyText={(value) => void copyText(value)}
-                        t={t}
-                      />
-                    </div>
-                  </div>
-
-                  {editingTitle ? (
-                    <InlineTitleEditor
-                      value={activeDetail.title}
-                      saving={submitting}
-                      ariaLabel={t('pr.edit.title')}
-                      onSave={(title) => void handleUpdatePr({ title }).then((ok) => ok && setEditingTitle(false))}
-                      onCancel={() => setEditingTitle(false)}
-                      t={t}
-                    />
-                  ) : (
-                    <div className="group flex items-start gap-1.5">
-                      <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
-                        {activeDetail.title}
-                      </h2>
-                      {activeDetail.viewerCanUpdate && (
-                        <EditButton label={t('pr.edit.title')} onClick={() => setEditingTitle(true)} />
-                      )}
-                    </div>
-                  )}
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                    <div className="flex items-center gap-2">
-                      <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
-                      <span className="font-medium text-foreground">{activeDetail.author}</span>
-                      <span>{t('inbox.updated_at', { time: formatRelativeTime(activeDetail.updatedAt, t) })}</span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground">
-                      <span>gh pr checkout {activeDetail.number}</span>
-                      {copiedCheckout ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <div className="flex items-center gap-1.5 text-muted-foreground">
-                      <Badge variant="outline" className="font-mono text-[11px]">
-                        {activeDetail.baseRefName}
-                      </Badge>
-                      {activeDetail.state === 'OPEN' &&
-                        activeDetail.mergeStateStatus === 'BEHIND' &&
-                        activeDetail.viewerCanUpdateBranch && (
-                          <GitHubPrUpdateBranch
-                            baseRefName={activeDetail.baseRefName}
-                            submitting={submitting}
-                            onUpdate={handleUpdateBranch}
-                            t={t}
-                          />
-                        )}
-                      {mergeBlockReason && activeDetail.mergeStateStatus !== 'BEHIND' && (
-                        <AlertTriangle className="size-3 text-warning" />
-                      )}
-                      <ArrowLeft className="size-3" />
-                      <Badge variant="outline" className="font-mono text-[11px]">
-                        {activeDetail.headRefName}
-                      </Badge>
-                      {mergeBlockReason && <span className="ml-1 text-[11px] text-warning">{mergeBlockReason}</span>}
-                    </div>
-
-                    <div className="flex items-center gap-2 text-xs tabular-nums">
-                      <span className="text-muted-foreground">
-                        {t('pr.changed_files', { count: activeDetail.changedFiles })}
-                      </span>
-                      <span className="font-mono text-success">+{activeDetail.additions}</span>
-                      <span className="font-mono text-error">−{activeDetail.deletions}</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* 3 Tabs: Overview / Activity / Code */}
-                <Tabs
-                  value={detailTab}
-                  onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code')}
-                  className="flex min-h-0 flex-1 flex-col">
-                  <div className="flex items-center justify-between border-b border-border px-6 py-2">
-                    <TabsList className="grid w-fit grid-cols-3">
-                      <TabsTrigger value="overview" className="px-3 text-xs">
-                        {t('pr.tabs.overview')}
-                      </TabsTrigger>
-                      <TabsTrigger value="activity" className="gap-1 px-3 text-xs">
-                        <span>{t('inbox.tabs.activity')}</span>
-                        <span className="text-[10px] text-muted-foreground">
-                          ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+              <ResizablePanelGroup direction="horizontal" className="min-h-0 flex-1">
+                <ResizablePanel
+                  id="github-pr-detail-content"
+                  minSize="42%"
+                  className="relative flex min-h-0 min-w-0 flex-col">
+                  {/* PR Header */}
+                  <div className="space-y-2.5 border-b border-border-subtle px-6 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openExternalUrl(activeDetail.url)}
+                        className="inline-flex items-center gap-1 text-xs font-medium hover:underline">
+                        <span className="text-muted-foreground">{activeDetail.nameWithOwner}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-mono ${
+                            activeDetail.state === 'MERGED'
+                              ? MERGED_TEXT_CLASS
+                              : activeDetail.state === 'CLOSED'
+                                ? 'text-error'
+                                : 'text-success'
+                          }`}>
+                          <span>#{activeDetail.number}</span>
+                          <ExternalLink className="size-3" />
                         </span>
-                      </TabsTrigger>
-                      <TabsTrigger value="code" className="gap-1 px-3 text-xs">
-                        <span>{t('inbox.tabs.code')}</span>
-                        <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
-                      </TabsTrigger>
-                    </TabsList>
+                      </button>
 
-                    <GitHubPrChecksPill
-                      checks={activeDetail.checks}
-                      checksSummary={activeDetail.checksSummary}
-                      onOpenUrl={openExternalUrl}
-                      t={t}
-                    />
+                      <div className="flex flex-wrap items-center gap-2">
+                        {agentApi && (
+                          <Button
+                            type="button"
+                            variant={agentDrawerOpen ? 'secondary' : 'outline'}
+                            size="sm"
+                            aria-pressed={agentDrawerOpen}
+                            data-testid="github-pr-agent-toggle"
+                            onClick={() => setAgentDrawerOpen((open) => !open)}
+                            className="h-7 gap-1.5 text-xs">
+                            <Bot className="size-3.5" />
+                            <span>{t('pr.agent.button')}</span>
+                            {activePrLinkedSessionCount > 0 && (
+                              <span
+                                data-testid="github-pr-agent-session-count"
+                                className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-secondary px-1 text-[10px] font-medium tabular-nums text-secondary-foreground">
+                                {activePrLinkedSessionCount}
+                              </span>
+                            )}
+                          </Button>
+                        )}
+                        <GitHubPrReviewPopover
+                          prKey={activeTab.key}
+                          headRefOid={activeDetail.headRefOid}
+                          open={reviewPopoverOpen}
+                          onOpenChange={setReviewPopoverOpen}
+                          submitting={submitting}
+                          onSubmitReview={handleSubmitReview}
+                          t={t}
+                        />
+                        <GitHubPrPrimaryAction
+                          detail={activeDetail}
+                          mergeMethod={effectiveMergeMethod}
+                          mergeMethodLabel={t(MERGE_METHOD_LABEL_KEYS[effectiveMergeMethod])}
+                          mergeBlockReason={mergeBlockReason}
+                          submitting={submitting}
+                          onReady={() => void handleSetDraft(false)}
+                          onMerge={(method) => void handleMerge(method)}
+                          onEnableAutoMerge={(method) => {
+                            const targetTab = activeTab
+                            if (!targetTab) return
+                            void runMutation(
+                              targetTab,
+                              () =>
+                                client.inbox
+                                  .setAutoMerge({
+                                    owner: targetTab.owner,
+                                    repo: targetTab.repo,
+                                    number: targetTab.number,
+                                    enabled: true,
+                                    method
+                                  })
+                                  .then(() => undefined),
+                              { successKey: 'pr.primary.auto_merge_enabled_toast' }
+                            )
+                          }}
+                          t={t}
+                        />
+
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+                              <GitBranch className="size-3.5" />
+                              <span>{t('inbox.checkout')}</span>
+                              <ChevronDown className="size-3" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => void copyText(`gh pr checkout ${activeDetail.number}`)}>
+                              {t('inbox.copy_checkout_cmd')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => void copyText(activeDetail.url)}>
+                              {t('inbox.copy_pr_url')}
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={() => openExternalUrl(activeDetail.url)}>
+                              {t('pr.open_in_browser')}
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+
+                        <GitHubPrActionsMenu
+                          detail={activeDetail}
+                          refreshing={loadingDetailKey === activeTab.key}
+                          submitting={submitting}
+                          mergeMethod={effectiveMergeMethod}
+                          deleteBranchOnMerge={deleteBranchOnMerge}
+                          onMergeMethodChange={updateMergeMethod}
+                          onDeleteBranchChange={setDeleteBranchOnMerge}
+                          onRefresh={() => void loadDetail(activeTab, true)}
+                          onSetDraft={(draft) => void handleSetDraft(draft)}
+                          onSetState={(state) => void handleSetState(state)}
+                          onSetAutoMerge={handleSetAutoMerge}
+                          onRevert={handleRevert}
+                          onDeleteBranch={handleDeleteBranch}
+                          onOpenExternal={() => openExternalUrl(activeDetail.url)}
+                          onCopyText={(value) => void copyText(value)}
+                          t={t}
+                        />
+                      </div>
+                    </div>
+
+                    {editingTitle ? (
+                      <InlineTitleEditor
+                        value={activeDetail.title}
+                        saving={submitting}
+                        ariaLabel={t('pr.edit.title')}
+                        onSave={(title) => void handleUpdatePr({ title }).then((ok) => ok && setEditingTitle(false))}
+                        onCancel={() => setEditingTitle(false)}
+                        t={t}
+                      />
+                    ) : (
+                      <div className="group flex items-start gap-1.5">
+                        <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug text-foreground">
+                          {activeDetail.title}
+                        </h2>
+                        {activeDetail.viewerCanUpdate && (
+                          <EditButton label={t('pr.edit.title')} onClick={() => setEditingTitle(true)} />
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <div className="flex items-center gap-2">
+                        <SmallAvatar login={activeDetail.author} avatarUrl={activeDetail.authorAvatarUrl} size={18} />
+                        <span className="font-medium text-foreground">{activeDetail.author}</span>
+                        <span>{t('inbox.updated_at', { time: formatRelativeTime(activeDetail.updatedAt, t) })}</span>
+                      </div>
+
+                      <button
+                        type="button"
+                        aria-label={t('inbox.copy_checkout_cmd')}
+                        onClick={() => void copyText(`gh pr checkout ${activeDetail.number}`)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground">
+                        <span>gh pr checkout {activeDetail.number}</span>
+                        {copiedCheckout ? (
+                          <Check className="size-3 text-success motion-safe:animate-in motion-safe:zoom-in-50 motion-safe:fade-in-0 motion-safe:duration-200" />
+                        ) : (
+                          <Copy className="size-3" />
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-1.5 text-muted-foreground">
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          {activeDetail.baseRefName}
+                        </Badge>
+                        {activeDetail.state === 'OPEN' &&
+                          activeDetail.mergeStateStatus === 'BEHIND' &&
+                          activeDetail.viewerCanUpdateBranch && (
+                            <GitHubPrUpdateBranch
+                              baseRefName={activeDetail.baseRefName}
+                              submitting={submitting}
+                              onUpdate={handleUpdateBranch}
+                              t={t}
+                            />
+                          )}
+                        {mergeBlockReason && activeDetail.mergeStateStatus !== 'BEHIND' && (
+                          <AlertTriangle className="size-3 text-warning" />
+                        )}
+                        <ArrowLeft className="size-3" />
+                        <Badge variant="outline" className="font-mono text-[11px]">
+                          {activeDetail.headRefName}
+                        </Badge>
+                        {mergeBlockReason && <span className="ml-1 text-[11px] text-warning">{mergeBlockReason}</span>}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-xs tabular-nums">
+                        <span className="text-muted-foreground">
+                          {t('pr.changed_files', { count: activeDetail.changedFiles })}
+                        </span>
+                        <span className="font-mono text-success">+{activeDetail.additions}</span>
+                        <span className="font-mono text-error">−{activeDetail.deletions}</span>
+                      </div>
+                    </div>
                   </div>
 
-                  {detailTab === 'code' ? (
-                    <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
-                      <GitHubPrCodeTab
-                        prKey={activeTab.key}
-                        detail={activeDetail}
-                        diffData={activeDiff}
-                        loadingDiff={loadingDiffKey === activeDiffKey}
-                        selectedCommitOid={activeCommitOid}
-                        onSelectCommit={(oid) => {
-                          if (!activeTab) return
-                          setSelectedCommitByKey((prev) => ({ ...prev, [activeTab.key]: oid }))
-                        }}
-                        replyDrafts={replyDrafts}
-                        onReplyDraftChange={(threadId, value) =>
-                          setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
-                        }
-                        onReplyThread={handleReplyThread}
-                        onResolveThread={handleResolveThread}
-                        onEditComment={handleEditComment}
-                        onReact={handleReact}
-                        onSetFileViewed={handleSetFileViewed}
-                        onOpenReviewComposer={() => setReviewPopoverOpen(true)}
+                  {/* 3 Tabs: Overview / Activity / Code */}
+                  <Tabs
+                    value={detailTab}
+                    onValueChange={(v) => setDetailTab(v as 'overview' | 'activity' | 'code')}
+                    className="flex min-h-0 flex-1 flex-col">
+                    <div className="flex items-center justify-between border-b border-border px-6 py-2">
+                      <TabsList className="grid w-fit grid-cols-3">
+                        <TabsTrigger value="overview" className="px-3 text-xs">
+                          {t('pr.tabs.overview')}
+                        </TabsTrigger>
+                        <TabsTrigger value="activity" className="gap-1 px-3 text-xs">
+                          <span>{t('inbox.tabs.activity')}</span>
+                          <span className="text-[10px] text-muted-foreground">
+                            ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+                          </span>
+                        </TabsTrigger>
+                        <TabsTrigger value="code" className="gap-1 px-3 text-xs">
+                          <span>{t('inbox.tabs.code')}</span>
+                          <span className="text-[10px] text-muted-foreground">({activeDetail.changedFiles})</span>
+                        </TabsTrigger>
+                      </TabsList>
+
+                      <GitHubPrChecksPill
+                        checks={activeDetail.checks}
+                        checksSummary={activeDetail.checksSummary}
                         onOpenUrl={openExternalUrl}
-                        submitting={submitting}
-                        onCopyText={(text) => void copyText(text)}
+                        t={t}
                       />
-                    </TabsContent>
-                  ) : (
-                    <ScrollArea className="min-h-0 flex-1">
-                      <div className="p-6">
-                        <TabsContent value="overview" className="m-0 space-y-5">
-                          {/* Metadata grid */}
-                          <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
-                            <span className="inline-flex min-h-6 items-center text-muted-foreground">
-                              {t('pr.overview.reviews_heading')}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-2">
-                              {activeDetail.reviewers.length === 0 ? (
-                                <span className="text-muted-foreground">{t('inbox.none')}</span>
-                              ) : (
-                                activeDetail.reviewers.map((rev) => {
-                                  const stateCls =
-                                    rev.state === 'APPROVED'
-                                      ? 'bg-success-subtle text-success-subtle-foreground'
-                                      : rev.state === 'CHANGES_REQUESTED'
-                                        ? 'bg-error-subtle text-error-subtle-foreground'
-                                        : 'bg-info-subtle text-info-subtle-foreground'
-                                  return (
+                    </div>
+
+                    {detailTab === 'code' ? (
+                      <TabsContent value="code" className="m-0 flex min-h-0 flex-1 flex-col overflow-hidden">
+                        <GitHubPrCodeTab
+                          prKey={activeTab.key}
+                          detail={activeDetail}
+                          diffData={activeDiff}
+                          loadingDiff={loadingDiffKey === activeDiffKey}
+                          selectedCommitOid={activeCommitOid}
+                          onSelectCommit={(oid) => {
+                            if (!activeTab) return
+                            setSelectedCommitByKey((prev) => ({ ...prev, [activeTab.key]: oid }))
+                          }}
+                          replyDrafts={replyDrafts}
+                          onReplyDraftChange={(threadId, value) =>
+                            setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                          }
+                          onReplyThread={handleReplyThread}
+                          onResolveThread={handleResolveThread}
+                          onEditComment={handleEditComment}
+                          onReact={handleReact}
+                          onSetFileViewed={handleSetFileViewed}
+                          onOpenReviewComposer={() => setReviewPopoverOpen(true)}
+                          onOpenUrl={openExternalUrl}
+                          submitting={submitting}
+                          onCopyText={(text) => void copyText(text)}
+                        />
+                      </TabsContent>
+                    ) : (
+                      <ScrollArea className="min-h-0 flex-1">
+                        <div className="p-6">
+                          <TabsContent value="overview" className="m-0 space-y-5">
+                            {/* Metadata grid */}
+                            <div className="grid grid-cols-[96px_1fr] items-start gap-x-2 gap-y-2.5 text-xs">
+                              <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                                {t('pr.overview.reviews_heading')}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {activeDetail.reviewers.length === 0 ? (
+                                  <span className="text-muted-foreground">{t('inbox.none')}</span>
+                                ) : (
+                                  activeDetail.reviewers.map((rev) => (
                                     <span
                                       key={rev.login}
                                       className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2 py-0.5 text-xs">
                                       <SmallAvatar login={rev.login} avatarUrl={rev.avatarUrl} size={16} />
                                       <span>{rev.login}</span>
-                                      {rev.state && (
-                                        <span className={`rounded px-1 py-0.5 text-[10px] font-medium ${stateCls}`}>
-                                          {rev.state}
-                                        </span>
-                                      )}
+                                      {rev.state && <ReviewStateBadge state={rev.state} t={t} />}
                                     </span>
-                                  )
-                                })
-                              )}
-                              {activeDetail.viewerCanWrite && (
-                                <GitHubPrReviewerPicker
-                                  owner={activeTab.owner}
-                                  repo={activeTab.repo}
-                                  selected={activeDetail.requestedReviewers.map((r) => r.login)}
-                                  disabled={submitting}
-                                  onToggle={handleSetReviewer}
-                                  t={t}
-                                />
-                              )}
-                            </div>
-
-                            <span className="inline-flex min-h-6 items-center text-muted-foreground">
-                              {t('inbox.labels')}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {activeDetail.labels.length === 0 ? (
-                                <span className="text-muted-foreground">{t('inbox.none')}</span>
-                              ) : (
-                                activeDetail.labels.map((label) => (
-                                  <GitHubLabelBadge key={label.name} name={label.name} color={label.color} size="sm" />
-                                ))
-                              )}
-                              {activeDetail.viewerCanWrite && (
-                                <GitHubPrLabelPicker
-                                  owner={activeTab.owner}
-                                  repo={activeTab.repo}
-                                  selected={activeDetail.labels.map((l) => l.name)}
-                                  disabled={submitting}
-                                  onToggle={handleSetLabel}
-                                  t={t}
-                                />
-                              )}
-                            </div>
-                          </div>
-
-                          <Separator />
-
-                          {/* PR Description */}
-                          <div className="group rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
-                            {editingBody ? (
-                              <InlineMarkdownEditor
-                                allowEmpty
-                                value={activeDetail.body}
-                                saving={submitting}
-                                ariaLabel={t('pr.edit.description')}
-                                placeholder={t('pr.overview.empty_body')}
-                                onSave={(body) =>
-                                  void handleUpdatePr({ body }).then((ok) => ok && setEditingBody(false))
-                                }
-                                onCancel={() => setEditingBody(false)}
-                                t={t}
-                              />
-                            ) : (
-                              <div className="flex items-start gap-1.5">
-                                <div className="min-w-0 flex-1">
-                                  {activeDetail.body.trim() ? (
-                                    <IssueMarkdownBody
-                                      content={activeDetail.body}
-                                      onOpenUrl={openExternalUrl}
-                                      onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
-                                    />
-                                  ) : (
-                                    <div className="text-xs italic text-muted-foreground">
-                                      {t('pr.overview.empty_body')}
-                                    </div>
-                                  )}
-                                </div>
-                                {activeDetail.viewerCanUpdate && (
-                                  <EditButton label={t('pr.edit.description')} onClick={() => setEditingBody(true)} />
+                                  ))
+                                )}
+                                {activeDetail.viewerCanWrite && (
+                                  <GitHubPrReviewerPicker
+                                    owner={activeTab.owner}
+                                    repo={activeTab.repo}
+                                    selected={activeDetail.requestedReviewers.map((r) => r.login)}
+                                    disabled={submitting}
+                                    onToggle={handleSetReviewer}
+                                    t={t}
+                                  />
                                 )}
                               </div>
-                            )}
-                          </div>
 
-                          {/* Collapsible Checks Summary (folded by default) */}
-                          <GitHubPrChecksSection
-                            checks={activeDetail.checks}
-                            checksSummary={activeDetail.checksSummary}
-                            onOpenUrl={openExternalUrl}
-                            t={t}
-                          />
-                        </TabsContent>
+                              <span className="inline-flex min-h-6 items-center text-muted-foreground">
+                                {t('inbox.labels')}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {activeDetail.labels.length === 0 ? (
+                                  <span className="text-muted-foreground">{t('inbox.none')}</span>
+                                ) : (
+                                  activeDetail.labels.map((label) => (
+                                    <GitHubLabelBadge
+                                      key={label.name}
+                                      name={label.name}
+                                      color={label.color}
+                                      size="sm"
+                                    />
+                                  ))
+                                )}
+                                {activeDetail.viewerCanWrite && (
+                                  <GitHubPrLabelPicker
+                                    owner={activeTab.owner}
+                                    repo={activeTab.repo}
+                                    selected={activeDetail.labels.map((l) => l.name)}
+                                    disabled={submitting}
+                                    onToggle={handleSetLabel}
+                                    t={t}
+                                  />
+                                )}
+                              </div>
+                            </div>
 
-                        <TabsContent value="activity" className="m-0 space-y-5">
-                          <GitHubPrConversation
-                            detail={activeDetail}
-                            submitting={submitting}
-                            replyDrafts={replyDrafts}
-                            onReplyDraftChange={(threadId, value) =>
-                              setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
-                            }
-                            onReplyThread={handleReplyThread}
-                            onResolveThread={handleResolveThread}
-                            onEditComment={handleEditComment}
-                            onReact={handleReact}
-                            onOpenUrl={openExternalUrl}
-                            t={t}
-                          />
-                          <GitHubPrCommentBox
-                            detail={activeDetail}
-                            value={commentDraftsByKey[activeTab.key] ?? ''}
-                            onChange={(value) => setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))}
-                            submitting={submitting}
-                            onAddComment={handleAddComment}
-                            onSetStateWithComment={handleSetState}
-                            t={t}
-                          />
-                        </TabsContent>
+                            <Separator />
+
+                            {/* PR Description */}
+                            <div className="group rounded-xl border border-border-subtle bg-card p-4 shadow-2xs">
+                              {editingBody ? (
+                                <InlineMarkdownEditor
+                                  allowEmpty
+                                  value={activeDetail.body}
+                                  saving={submitting}
+                                  ariaLabel={t('pr.edit.description')}
+                                  placeholder={t('pr.overview.empty_body')}
+                                  onSave={(body) =>
+                                    void handleUpdatePr({ body }).then((ok) => ok && setEditingBody(false))
+                                  }
+                                  onCancel={() => setEditingBody(false)}
+                                  t={t}
+                                />
+                              ) : (
+                                <div className="flex items-start gap-1.5">
+                                  <div className="min-w-0 flex-1">
+                                    {activeDetail.body.trim() ? (
+                                      <IssueMarkdownBody
+                                        content={activeDetail.body}
+                                        onOpenUrl={openExternalUrl}
+                                        onToggleTask={activeDetail.viewerCanUpdate ? handleToggleTask : undefined}
+                                      />
+                                    ) : (
+                                      <div className="text-xs italic text-muted-foreground">
+                                        {t('pr.overview.empty_body')}
+                                      </div>
+                                    )}
+                                  </div>
+                                  {activeDetail.viewerCanUpdate && (
+                                    <EditButton label={t('pr.edit.description')} onClick={() => setEditingBody(true)} />
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Collapsible Checks Summary (folded by default) */}
+                            <GitHubPrChecksSection
+                              checks={activeDetail.checks}
+                              checksSummary={activeDetail.checksSummary}
+                              onOpenUrl={openExternalUrl}
+                              t={t}
+                            />
+                          </TabsContent>
+
+                          <TabsContent value="activity" className="m-0 space-y-5">
+                            <GitHubPrConversation
+                              detail={activeDetail}
+                              submitting={submitting}
+                              replyDrafts={replyDrafts}
+                              onReplyDraftChange={(threadId, value) =>
+                                setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                              }
+                              onReplyThread={handleReplyThread}
+                              onResolveThread={handleResolveThread}
+                              onEditComment={handleEditComment}
+                              onReact={handleReact}
+                              onOpenUrl={openExternalUrl}
+                              t={t}
+                            />
+                            <GitHubPrCommentBox
+                              detail={activeDetail}
+                              value={commentDraftsByKey[activeTab.key] ?? ''}
+                              onChange={(value) =>
+                                setCommentDraftsByKey((prev) => ({ ...prev, [activeTab.key]: value }))
+                              }
+                              submitting={submitting}
+                              onAddComment={handleAddComment}
+                              onSetStateWithComment={handleSetState}
+                              t={t}
+                            />
+                          </TabsContent>
+                        </div>
+                      </ScrollArea>
+                    )}
+                  </Tabs>
+                </ResizablePanel>
+
+                {agentDrawerOpen && agentApi && (
+                  <>
+                    <ResizableHandle className="cursor-col-resize" />
+                    <ResizablePanel
+                      id="github-pr-agent-panel"
+                      defaultSize="420px"
+                      minSize="320px"
+                      maxSize="58%"
+                      groupResizeBehavior="preserve-pixel-size"
+                      className="flex min-h-0 min-w-0 flex-col border-l border-border-subtle">
+                      <div className="flex min-h-0 flex-1 flex-col motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-right-4 motion-safe:duration-200 motion-safe:ease-out">
+                        <GitHubPrAgentDrawer
+                          key={activeTab.key}
+                          prKey={activeTab.key}
+                          owner={activeTab.owner}
+                          repo={activeTab.repo}
+                          detail={activeDetail}
+                          onRefreshDetail={() => loadDetail(activeTab, true)}
+                          onClose={() => setAgentDrawerOpen(false)}
+                        />
                       </div>
-                    </ScrollArea>
-                  )}
-                </Tabs>
-              </div>
+                    </ResizablePanel>
+                  </>
+                )}
+              </ResizablePanelGroup>
             )}
           </main>
         </ResizablePanel>
