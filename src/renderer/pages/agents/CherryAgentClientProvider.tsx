@@ -29,7 +29,7 @@ export function CherryAgentClientProvider({ children }: { readonly children: Rea
     () =>
       pluginApiService.attach({
         invalidate,
-        async confirmSessionDeletion(sessionId) {
+        async requestDeletion(sessionId) {
           const session = await dataApiService.get(`/agent-sessions/${sessionId}`)
           return permanentDeletePopup.show({
             kind: 'conversation',
@@ -46,7 +46,7 @@ export function CherryAgentClientProvider({ children }: { readonly children: Rea
             }
           })
         },
-        openSession(sessionId: string) {
+        open(sessionId: string) {
           void router?.navigate({ to: '/app/agents', search: { sessionId } })
         }
       }),

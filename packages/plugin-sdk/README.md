@@ -15,7 +15,9 @@ Contract-only host platform SDK defining Cherry Studio's plugin runtime boundari
 
 ## Call the host from a trusted plugin
 
-The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. Both `defineServerPlugin` and `defineUiPlugin` receive `api.agent` and `api.workspace`. Only renderer plugins receive `api.ui` for directory selection, navigation and deletion confirmation.
+The host injects a [scoped API](src/api/index.ts) into synchronous `setup`. Start asynchronous work from a command or another event handler. Both `defineServerPlugin` and `defineUiPlugin` receive `api.agent` and `api.workspace`. Renderer plugins also receive `api.files.pickDirectory()`, `api.agent.sessions.open(id)` and `api.agent.sessions.requestDeletion(id)`. Directory selection returns a path or `null`. The host asks for confirmation and completes permanent deletion before returning `true`. Server plugins have no window methods.
+
+Both adapters use the same domain commands for validation, session summaries, provisioning and turn submission. The server invokes local services. The renderer uses DataApi and IPC and refreshes its window cache. Captured commands reject with `UNAVAILABLE` after disposal.
 
 A trusted server plugin can call `api.agent.sessions.create({ agentId, name })` and then `api.agent.turns.submit(session.id, text)` without an open window. Submission reports acceptance. The session owns an accepted turn until completion or explicit cancellation. Disabling the plugin revokes captured methods and cancels pending workspace provisioning. Isolated plugins have no direct access.
 

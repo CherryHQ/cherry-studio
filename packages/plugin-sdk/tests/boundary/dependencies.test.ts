@@ -97,7 +97,11 @@ describe('@cherrystudio/plugin-sdk package boundary', () => {
   })
 
   it('keeps the callable host API independent of external runtime imports', () => {
-    for (const file of apiFiles) expect(collectRuntimeImports(file), file).toEqual([])
+    for (const file of apiFiles)
+      expect(
+        collectRuntimeImports(file).filter((spec) => spec !== '../shared'),
+        file
+      ).toEqual([])
   })
 
   it('keeps src/shared free of runtime external dependencies after type erasure', () => {

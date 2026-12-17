@@ -126,7 +126,9 @@ describe('WorkspaceEnvironmentService', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
-    expect(api).not.toHaveProperty('ui')
+    expect(api).not.toHaveProperty('files')
+    expect(api.agent.sessions).not.toHaveProperty('open')
+    expect(api.agent.sessions).not.toHaveProperty('requestDeletion')
     expect(await api.agent.list()).toContainEqual(expect.objectContaining({ id: 'agent-1' }))
     expect(await api.workspace.list()).toContainEqual(expect.objectContaining({ id: workspaceId }))
     const session = await api.agent.sessions.create({ agentId: 'agent-1', workspaceId, name: 'Review' })
@@ -145,7 +147,7 @@ describe('WorkspaceEnvironmentService', () => {
     expect(abortAndDrain).toHaveBeenCalledWith('agent-session:' + session.id, 'user-requested')
     const submit = api.agent.turns.submit
     await registry.deactivatePlugin('fixture.caller')
-    await expect(submit(session.id, 'late')).rejects.toThrow()
+    await expect(submit(session.id, 'late')).rejects.toMatchObject({ code: 'UNAVAILABLE' })
     expect(dispatchCommand).toHaveBeenCalledTimes(1)
   })
 

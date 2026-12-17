@@ -85,7 +85,7 @@ describe('Renderer plugin host bridges', () => {
       const agent = useAgent()
       if (!api || agent !== fromSetup.agent || workspace !== fromSetup.workspace) return null
       return (
-        <button type="button" onClick={() => void api.ui.pickDirectory()}>
+        <button type="button" onClick={() => void api.files.pickDirectory()}>
           Pick
         </button>
       )
