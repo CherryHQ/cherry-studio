@@ -15,9 +15,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   type PluginSettingsComponentProps,
-  useHostActions,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
@@ -32,7 +32,7 @@ const TONE = {
 
 export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
-  const { openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const [loading, setLoading] = useState(enabled)
   const [pluginDisabled, setPluginDisabled] = useState(!enabled)
@@ -137,7 +137,7 @@ export function GitHubSettingsCard({ enabled = true, settingsRevision = 0 }: Plu
               size="icon-sm"
               className="text-muted-foreground hover:text-foreground"
               aria-label={t('setup.open_docs')}
-              onClick={() => void openExternalUrl('https://cli.github.com/')}>
+              onClick={() => void windowApi?.openExternalUrl('https://cli.github.com/').catch(() => {})}>
               <ExternalLink className="size-3.5" />
             </Button>
           </Tooltip>

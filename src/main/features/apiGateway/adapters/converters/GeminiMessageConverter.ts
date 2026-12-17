@@ -195,25 +195,6 @@ function functionResponseToConversion(
   return { output: [base, ...lines].filter(Boolean).join('\n'), relocatedParts }
 }
 
-/** Function responses grouped for pairing: by explicit id, and per-name FIFO queues for id-less payloads. */
-interface CollectedToolResponses {
-  byId: Map<string, FunctionResponseConversion>
-  queuesByName: Map<string, FunctionResponseConversion[]>
-}
-
-/**
- * Resolve — and consume — the tool output for a Gemini `functionCall`. Prefers the
- * explicit id (unique per Gemini 3); for id-less payloads (Gemini 1.5/2.0/2.5)
- * falls back to a per-name FIFO queue so parallel same-name calls each take their
- * own response in document order instead of every one reading the last response.
- * Returns `undefined` when no matching response exists yet (call awaiting result).
- */
-function takeToolOutput(call: GeminiFunctionCall, responses: CollectedToolResponses): string | undefined {
-  if (call.id !== undefined) return responses.byId.get(call.id)?.output
-  if (call.name !== undefined) return responses.queuesByName.get(call.name)?.shift()?.output
-  return undefined
-}
-
 /**
  * Recursively lower-case a Gemini `Schema`'s UPPERCASE `type` enums (`STRING`,
  * `OBJECT`, …) into the JSON Schema vocabulary the SDK expects. Modern
@@ -271,22 +252,33 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
     const contents = Array.isArray(params.contents) ? params.contents : []
 
-    // Match function responses back to their calls. Responses with an explicit id
-    // are keyed by it; id-less responses (older Gemini payloads) are queued per
-    // name in document order so same-name parallel calls consume them FIFO instead
-    // of colliding on a single name key (later response overwriting the earlier).
-    const toolResponses: CollectedToolResponses = { byId: new Map(), queuesByName: new Map() }
+    // Pair responses against already-seen pending calls in document order so a later explicit id
+    // cannot steal an earlier client-backfilled response, while avoiding synthetic toolCallId collisions.
+    const pendingCallsById = new Map<string, string[]>()
+    const pendingIdlessCallsByName = new Map<string, string[]>()
+    const explicitCallIds = new Set<string>()
+    const matchedOutputs = new Map<string, string>()
     const responseConversions = new WeakMap<GeminiFunctionResponse, FunctionResponseConversion>()
     const responseSequenceByName = new Map<string, number>()
-    // Some clients id the response but not the id-less call it answers; pair those by name.
-    const callIds = new Set(
-      contents.flatMap((content) =>
-        Array.isArray(content.parts) ? content.parts.flatMap((part) => part.functionCall?.id ?? []) : []
-      )
-    )
-    for (const content of contents) {
+    const enqueueCall = (map: Map<string, string[]>, key: string, partKey: string) => {
+      const queue = map.get(key)
+      if (queue) queue.push(partKey)
+      else map.set(key, [partKey])
+    }
+
+    for (const [contentIndex, content] of contents.entries()) {
       if (!Array.isArray(content.parts)) continue
-      for (const part of content.parts) {
+      for (const [partIndex, part] of content.parts.entries()) {
+        const functionCall = part.functionCall
+        if (functionCall) {
+          const partKey = `${contentIndex}:${partIndex}`
+          if (functionCall.id !== undefined) {
+            explicitCallIds.add(functionCall.id)
+            enqueueCall(pendingCallsById, functionCall.id, partKey)
+          } else if (functionCall.name !== undefined) {
+            enqueueCall(pendingIdlessCallsByName, functionCall.name, partKey)
+          }
+        }
         const functionResponse = part.functionResponse
         if (!functionResponse) continue
         const name = functionResponse.name ?? 'unknown'
@@ -298,23 +290,22 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
             : `call_name=${JSON.stringify(name)} response_index=${responseIndex}`
         const conversion = functionResponseToConversion(functionResponse, association)
         responseConversions.set(functionResponse, conversion)
-        if (functionResponse.id !== undefined && callIds.has(functionResponse.id)) {
-          toolResponses.byId.set(functionResponse.id, conversion)
-        } else if (functionResponse.name !== undefined) {
-          const queue = toolResponses.queuesByName.get(functionResponse.name)
-          if (queue) queue.push(conversion)
-          else toolResponses.queuesByName.set(functionResponse.name, [conversion])
-        }
+        const matchedPartKey =
+          (functionResponse.id !== undefined ? pendingCallsById.get(functionResponse.id)?.shift() : undefined) ??
+          (functionResponse.name !== undefined
+            ? pendingIdlessCallsByName.get(functionResponse.name)?.shift()
+            : undefined)
+        if (matchedPartKey !== undefined) matchedOutputs.set(matchedPartKey, conversion.output)
       }
     }
 
     let toolCallSeq = 0
-    for (const content of contents) {
+    for (const [contentIndex, content] of contents.entries()) {
       const role = content.role === 'model' ? 'assistant' : 'user'
       if (!Array.isArray(content.parts)) continue
 
       const parts: CherryUIMessage['parts'] = []
-      for (const part of content.parts) {
+      for (const [partIndex, part] of content.parts.entries()) {
         // Gemini 3 attaches an opaque `thoughtSignature` to the model's thought /
         // text / functionCall parts and requires it echoed back verbatim on the next
         // turn (missing it → HTTP 400). Carry it through AI SDK provider metadata so
@@ -349,8 +340,13 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
           parts.push(file)
         } else if (part.functionCall) {
           const toolName = part.functionCall.name ?? 'unknown'
-          const toolCallId = part.functionCall.id ?? `${toolName}-${toolCallSeq++}`
-          const output = takeToolOutput(part.functionCall, toolResponses)
+          let toolCallId = part.functionCall.id
+          if (toolCallId === undefined) {
+            do {
+              toolCallId = `${toolName}-${toolCallSeq++}`
+            } while (explicitCallIds.has(toolCallId))
+          }
+          const output = matchedOutputs.get(`${contentIndex}:${partIndex}`)
           const base = {
             type: 'dynamic-tool' as const,
             toolName,

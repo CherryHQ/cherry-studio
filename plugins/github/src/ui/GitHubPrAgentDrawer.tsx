@@ -20,11 +20,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentSessionSummary, AgentSummary, WorkspaceSummary } from '@cherrystudio/plugin-sdk/api'
 import {
-  useHostActions,
   usePersistCache,
   usePluginApi,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import { AgentConversation } from '@cherrystudio/plugin-sdk/ui/agent'
 import { gitReviewWorktree, gitWorktreeHeadMoved } from '@cherrystudio/plugin-vcs/contract'
@@ -148,7 +148,17 @@ export function GitHubPrAgentDrawer({
 }) {
   const api = usePluginApi()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const host = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
   const { t } = usePluginTranslation()
 
   const [sessionsByPr, setSessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
@@ -496,7 +506,7 @@ export function GitHubPrAgentDrawer({
       if (!isCurrentPr(targetPrKey)) return
       const msg = err instanceof Error ? err.message : String(err)
       setErrorMsg(msg)
-      host.notify({ level: 'error', title: t('pr.agent.workspace_error'), description: msg })
+      notify({ level: 'error', title: t('pr.agent.workspace_error'), description: msg })
     }
   }
 
@@ -512,7 +522,7 @@ export function GitHubPrAgentDrawer({
       if (!isCurrentPr(targetPrKey)) return
       await refreshWorkspacesAndMatches(registered.id)
       if (!isCurrentPr(targetPrKey)) return
-      host.notify({
+      notify({
         level: 'success',
         title: t('pr.agent.clone_success', { repo: `${owner}/${repo}` })
       })
@@ -520,7 +530,7 @@ export function GitHubPrAgentDrawer({
       if (!isCurrentPr(targetPrKey)) return
       const msg = err instanceof Error ? err.message : String(err)
       setErrorMsg(msg)
-      host.notify({ level: 'error', title: t('pr.agent.clone_failed'), description: msg })
+      notify({ level: 'error', title: t('pr.agent.clone_failed'), description: msg })
     } finally {
       if (isCurrentPr(targetPrKey)) setCloning(false)
     }
@@ -579,7 +589,7 @@ export function GitHubPrAgentDrawer({
           })
           const msg = t('pr.agent.worktree_remote_mismatch', { repo: `${owner}/${repo}` })
           setErrorMsg(msg)
-          host.notify({ level: 'error', title: t('pr.agent.create_failed'), description: msg })
+          notify({ level: 'error', title: t('pr.agent.create_failed'), description: msg })
           return
         }
         verifiedRemote = verifiedMatch.remoteName
@@ -631,7 +641,7 @@ export function GitHubPrAgentDrawer({
       const displayMsg = moved ? t('pr.agent.head_moved') : rawMsg
       setHeadMovedError(moved)
       setErrorMsg(displayMsg)
-      host.notify({ level: 'error', title: t('pr.agent.create_failed'), description: displayMsg })
+      notify({ level: 'error', title: t('pr.agent.create_failed'), description: displayMsg })
     } finally {
       if (isCurrentPr(targetPrKey)) {
         setCreating(false)
@@ -667,10 +677,10 @@ export function GitHubPrAgentDrawer({
       if (remaining.length === 0) {
         setViewMode('setup')
       }
-      host.notify({ level: 'success', title: t('pr.agent.cleanup_success') })
+      notify({ level: 'success', title: t('pr.agent.cleanup_success') })
     } catch (err) {
       if (!isCurrentPr(targetPrKey)) return
-      host.notify({
+      notify({
         level: 'error',
         title: t('pr.agent.cleanup_failed'),
         description: err instanceof Error ? err.message : String(err)
@@ -678,7 +688,7 @@ export function GitHubPrAgentDrawer({
     } finally {
       if (isCurrentPr(targetPrKey)) setCleaningUp(false)
     }
-  }, [activeSession, api, cleaningUp, host, isCurrentPr, prKey, setSessionsByPr, t])
+  }, [activeSession, api, cleaningUp, isCurrentPr, notify, prKey, setSessionsByPr, t])
 
   const selectedWorkspace = workspaces.find((w) => w.id === selectedWorkspaceId) ?? null
   const isSelectedMatched = Boolean(selectedWorkspace && remoteByWorkspaceId[selectedWorkspace.id])

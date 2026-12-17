@@ -17,10 +17,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   PluginDiffView,
-  useHostActions,
   usePluginEvent,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
@@ -119,7 +119,17 @@ export function GitDiffPanel({
   readonly scope: AgentSessionScope
 }) {
   const { t } = usePluginTranslation()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
   const rpc = usePluginRpcClient<VcsRpcContract>()
   const workspacePath = scope.workspacePath
 

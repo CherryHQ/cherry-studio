@@ -161,8 +161,12 @@ Recovery can reconcile a completed Job whose post-settlement update was interrup
 This does not strengthen the harness's existing at-least-once execution contract.
 
 Deleting a task first purges its run Sessions, the background Sessions its runs used,
-aborting any work still running in them. It then moves the task's other Sessions to the
-Recycle Bin and deletes the schedule in one transaction, and the run audit rows cascade.
+aborting any work still running in them. It then deletes the schedule in one
+transaction, and the run audit rows and conversation links cascade. By default the
+task's conversations are neither closed nor archived; they stay as they are, no longer
+linked to the task. With `deleteConversations`, the same transaction first moves the
+conversations the task links, the ones it bound or reported into
+(`AgentTaskService.listRelatedConversationIds`), to the Recycle Bin.
 Run retention deletes run Sessions through `deleteRunSessionsPermanently`, which
 refuses a busy Session instead of aborting it. Unlike a user's permanent deletion, it
 asks nobody about workspace environments, so like the trash purge it releases the

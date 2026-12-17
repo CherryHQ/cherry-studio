@@ -11,12 +11,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
-import {
-  useHostActions,
-  useOptionalPluginUiHostBridge,
-  usePluginRpcClient,
-  usePluginTranslation
-} from '@cherrystudio/plugin-sdk/ui'
+import { usePluginRpcClient, usePluginTranslation, useWindow } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 import {
   Badge,
@@ -35,11 +30,7 @@ import {
 } from '@cherrystudio/ui'
 
 import type { GitHubRpcContract, WorkspaceGitHubStatus } from '../server/rpcContract'
-import {
-  dispatchGitHubWorkspaceRefresh,
-  subscribeGitHubWorkspaceRefresh,
-  subscribeVcsTargetBranchChanged
-} from './events'
+import { dispatchGitHubWorkspaceRefresh, subscribeGitHubWorkspaceRefresh, useVcsTargetBranchChanged } from './events'
 import {
   computeOverviewGitActions,
   type GitActionKind,
@@ -61,9 +52,18 @@ function getPrStatusDotClass(status: WorkspaceGitHubStatus): string {
 
 export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
-  const bridge = useOptionalPluginUiHostBridge()
   const client = usePluginRpcClient<GitHubRpcContract>()
-  const { notify } = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
   const sessionActions = useAgentSessionActions()
 
   const workspacePath = scope.workspacePath
@@ -186,14 +186,10 @@ export function GitHubHeaderControl({ scope }: { readonly scope: AgentSessionSco
     })
   }, [refreshStatus, workspacePath])
 
-  useEffect(
-    () =>
-      subscribeVcsTargetBranchChanged(bridge, workspacePath, scope.sessionId, () => {
-        if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
-        void refreshStatus()
-      }),
-    [bridge, refreshStatus, scope.sessionId, workspacePath]
-  )
+  useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
+    if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
+    void refreshStatus()
+  })
 
   useEffect(() => {
     if (typeof window === 'undefined' || !workspacePath) return

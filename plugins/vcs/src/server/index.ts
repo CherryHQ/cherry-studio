@@ -8,12 +8,7 @@ import {
   agentTurnBeforeHook
 } from '@cherrystudio/plugin-sdk/server/agent'
 
-import {
-  gitProviderId,
-  VCS_TARGET_BRANCH_CHANGED_EVENT,
-  type VcsTargetBranchChangedPayload,
-  vcsProviderToken
-} from '../contract'
+import { gitProviderId, vcsProviderToken, vcsTargetBranchChangedEvent } from '../contract'
 import { VCS_TURN_SNAPSHOTS_UPDATED_EVENT } from '../events'
 import { createGitContextProvider } from './agentContext'
 import { createGit } from './git'
@@ -111,8 +106,8 @@ export const vcsServerPlugin = defineServerPlugin({
                 signal: context.signal
               }
             )
-            ctx.events.emit<VcsTargetBranchChangedPayload>(
-              VCS_TARGET_BRANCH_CHANGED_EVENT,
+            ctx.events.emit(
+              vcsTargetBranchChangedEvent,
               {
                 workspacePath: input.workspacePath,
                 sessionId: input.sessionId,

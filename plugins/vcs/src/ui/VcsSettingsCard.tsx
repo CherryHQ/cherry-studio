@@ -15,9 +15,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import {
   type PluginSettingsComponentProps,
-  useHostActions,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import { Button, Tooltip } from '@cherrystudio/ui'
 
@@ -32,7 +32,7 @@ const TONE = {
 
 export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: PluginSettingsComponentProps) {
   const { t } = usePluginTranslation()
-  const { openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
   const client = usePluginRpcClient<VcsRpcContract>()
   const [loading, setLoading] = useState(enabled)
   const [pluginDisabled, setPluginDisabled] = useState(!enabled)
@@ -129,7 +129,7 @@ export function VcsSettingsCard({ enabled = true, settingsRevision = 0 }: Plugin
               size="icon-sm"
               className="text-muted-foreground hover:text-foreground"
               aria-label={t('settings.status.install_docs')}
-              onClick={() => void openExternalUrl('https://git-scm.com/downloads')}>
+              onClick={() => void windowApi?.openExternalUrl('https://git-scm.com/downloads').catch(() => {})}>
               <ExternalLink className="size-3.5" />
             </Button>
           </Tooltip>

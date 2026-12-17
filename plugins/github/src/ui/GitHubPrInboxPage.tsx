@@ -28,10 +28,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   useAgent,
-  useHostActions,
   usePersistCache,
   usePluginRpcClient,
-  usePluginTranslation
+  usePluginTranslation,
+  useWindow
 } from '@cherrystudio/plugin-sdk/ui'
 import {
   Badge,
@@ -207,7 +207,23 @@ const MERGE_METHOD_LABEL_KEYS: Record<PrMergeMethod, string> = {
 
 export function GitHubPrInboxPage() {
   const { t } = usePluginTranslation()
-  const { notify, openExternalUrl } = useHostActions()
+  const windowApi = useWindow()
+  const notify = useCallback(
+    (input: Parameters<NonNullable<typeof windowApi>['notify']>[0]) => {
+      try {
+        windowApi?.notify(input)
+      } catch {
+        /* ignore when deactivating */
+      }
+    },
+    [windowApi]
+  )
+  const openExternalUrl = useCallback(
+    (url: string) => {
+      void windowApi?.openExternalUrl(url).catch(() => {})
+    },
+    [windowApi]
+  )
   const client = usePluginRpcClient<GitHubRpcContract>()
 
   const [auth, setAuth] = useState<GhAuthStatus | null>(null)
@@ -751,7 +767,7 @@ export function GitHubPrInboxPage() {
     const hostSep = identityKey.indexOf('::')
     const activeHost = hostSep > 0 ? identityKey.slice(0, hostSep).trim().toLowerCase() : ''
     if (item.host && activeHost && item.host.trim().toLowerCase() !== activeHost) {
-      void openExternalUrl(`https://${item.host}/${item.owner}/${item.repo}/pull/${item.number}`)
+      openExternalUrl(`https://${item.host}/${item.owner}/${item.repo}/pull/${item.number}`)
       return
     }
     const key = prTabKey(identityKey, item.owner, item.repo, item.number)
@@ -2032,7 +2048,7 @@ export function GitHubPrInboxPage() {
                           onSetAutoMerge={handleSetAutoMerge}
                           onRevert={handleRevert}
                           onDeleteBranch={handleDeleteBranch}
-                          onOpenExternal={() => void openExternalUrl(activeDetail.url)}
+                          onOpenExternal={() => openExternalUrl(activeDetail.url)}
                           onCopyText={(value) => void copyText(value)}
                           t={t}
                         />

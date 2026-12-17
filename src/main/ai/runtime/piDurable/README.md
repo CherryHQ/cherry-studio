@@ -36,12 +36,10 @@ for direct model calls. Scripts can discover and call them through native codemo
 and after loading. `automation` stays offered upfront, and nested calls still pass the shared approval gate. Replay safety follows the server's explicit
 read-only annotation; other MCP operations use native unsafe replay semantics.
 
-Every later turn replays tool images, so their size is bounded twice. The gateway binding registers each model with
-`inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1.5 MiB of base64, 2000 px edges), which `read` fits file images to
+Every later turn replays tool images, so their size is bounded across layers. The gateway binding registers each model with
+`inputLimits.images.resize` (`PI_TOOL_IMAGE_RESIZE`: 1 MiB raw bytes / ~1.33 MiB base64, 2000 px edges), which `read` fits file images to
 before they enter the transcript. MCP and computer-use screenshots are not refitted: their click coordinates refer to the
-captured pixels, so the native `fit-images` extension is deliberately not installed. The gateway then omits the oldest
-replayed images from a request once they exceed its image budget (`apiGateway/utils/imageHistoryBudget.ts`); the
-transcript itself keeps them.
+captured pixels, so the native `fit-images` extension is deliberately not installed. Instead, `cherry.media` and `cherry.image_offload` (`durableMediaExtension.ts`) use `outboundMediaBudget.ts` to project switched-model non-vision downgrades, apply two-zone compression, and commit immutable `ContextEdit` replacements for oldest historical images over budget while preserving original transcript entries and UI views; `apiGateway/utils/imageHistoryBudget.ts` remains as a stateless body-limit fallback for external CLIs.
 
 Approvals, questions, model selection, summaries and large output storage use existing
 host services. Host calls resolve the native ownership tree to a product root. Model options and trace, usage, approvals, questions and attendance stay root-scoped. Each root selects its own named extensions, MCP transports, skills and execution environment. Host resources remain backend-owned while retained work can still use them. Each root stores its non-secret request selection in a native conversation document. Before shared recovery starts, roots with unfinished tasks acquire their Main connection and projection consumer; sibling opening cannot silently resume them with default parameters or without a transcript writer. No additional interaction table or AI SDK model port is introduced.

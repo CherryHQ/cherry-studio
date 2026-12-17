@@ -82,7 +82,7 @@ const mockApi = {
 vi.mock('@cherrystudio/plugin-sdk/ui', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   usePluginApi: () => mockApi,
-  useHostActions: () => ({ notify: mockNotify }),
+  useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePersistCache: <T,>(key: string, initialValue: T) => {
     const [, bump] = useState(0)
     useEffect(() => {

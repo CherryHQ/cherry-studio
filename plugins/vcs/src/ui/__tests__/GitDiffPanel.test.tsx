@@ -45,7 +45,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui', async () => {
     PluginDiffView: ({ source }: { source: { filePath: string; patch: string } }) => (
       <div data-testid={`diff-view:${source.filePath}`}>{source.patch}</div>
     ),
-    useHostActions: () => ({ notify: mockNotify }),
+    useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
     usePluginRpcClient: () => mockRpcClient,
     usePluginTranslation: () => ({
       t: (key: string, vars?: Record<string, unknown>) => (vars && 'n' in vars ? `${key}:${String(vars.n)}` : key)

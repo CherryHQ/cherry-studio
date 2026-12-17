@@ -4,6 +4,7 @@ import type { RefObject } from 'react'
 export interface AgentSessionDetailsState {
   available: boolean
   popupOpen: boolean
+  indicator?: 'warning' | 'active' | null
   triggerRef: RefObject<HTMLButtonElement | null>
   suppressCloseFocusRef: RefObject<boolean>
   setOpen: (open: boolean) => void

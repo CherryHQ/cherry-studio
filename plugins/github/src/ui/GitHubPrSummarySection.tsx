@@ -1,12 +1,7 @@
 import { GitPullRequest } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import {
-  useOptionalPluginUiHostBridge,
-  usePersistCache,
-  usePluginRpcClient,
-  usePluginTranslation
-} from '@cherrystudio/plugin-sdk/ui'
+import { usePersistCache, usePluginRpcClient, usePluginTranslation } from '@cherrystudio/plugin-sdk/ui'
 import { type AgentSessionScope, useAgentSessionActions } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import type { GitHubRpcContract } from '../server/rpcContract'
@@ -14,7 +9,7 @@ import {
   getSessionBoundPrs,
   setSelectedGitHubPr,
   subscribeGitHubWorkspaceRefresh,
-  subscribeVcsTargetBranchChanged
+  useVcsTargetBranchChanged
 } from './events'
 import {
   dedupeSessionOverviewPrEntries,
@@ -45,7 +40,6 @@ function getPrIconColor(entry: SessionOverviewPrEntry): string {
  */
 export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSessionScope }) {
   const { t } = usePluginTranslation()
-  const bridge = useOptionalPluginUiHostBridge()
   const client = usePluginRpcClient<GitHubRpcContract>()
   const { openRightPanel } = useAgentSessionActions()
   const [sessionsByPr] = usePersistCache<Record<string, readonly string[]>>('pr_agent_sessions', {})
@@ -168,15 +162,11 @@ export function GitHubPrSummarySection({ scope }: { readonly scope: AgentSession
 
   useEffect(() => subscribeGitHubWorkspaceRefresh(workspacePath, () => void load(true)), [load, workspacePath])
 
-  useEffect(
-    () =>
-      subscribeVcsTargetBranchChanged(bridge, workspacePath, scope.sessionId, () => {
-        if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
-        sessionPrListCache.delete(cacheKey)
-        void load(true)
-      }),
-    [bridge, cacheKey, load, scope.sessionId, workspacePath]
-  )
+  useVcsTargetBranchChanged(workspacePath, scope.sessionId, () => {
+    if (workspacePath) workspaceStatusCache.delete(workspaceStatusCacheKey(workspacePath, scope.sessionId))
+    sessionPrListCache.delete(cacheKey)
+    void load(true)
+  })
 
   if (entries.length === 0) return null
 

@@ -31,7 +31,7 @@ const mockRpc = {
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
   PluginDiffView: () => <div data-testid="mock-diff-view" />,
-  useHostActions: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
+  useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginEvent: () => {},
   usePluginRpcClient: () => mockRpc,
   usePluginTranslation: () => ({ t: (key: string) => key })

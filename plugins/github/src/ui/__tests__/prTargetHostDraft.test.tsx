@@ -43,18 +43,6 @@ const mockOpenRightPanel = vi.fn()
 let mockSessionsByPr: Record<string, readonly string[]> = {}
 const eventListeners = new Set<(pluginId: string, event: string, payload: unknown) => void>()
 
-const mockBridge = {
-  subscribeEvent: <TPayload,>(pluginId: string, event: string, listener: (payload: TPayload) => void) => {
-    const wrapped = (pId: string, ev: string, payload: unknown) => {
-      if (pId === pluginId && ev === event) listener(payload as TPayload)
-    }
-    eventListeners.add(wrapped)
-    return () => {
-      eventListeners.delete(wrapped)
-    }
-  }
-}
-
 function emitPluginEvent(pluginId: string, event: string, payload: unknown) {
   for (const listener of [...eventListeners]) listener(pluginId, event, payload)
 }
@@ -97,21 +85,39 @@ vi.mock('@cherrystudio/plugin-sdk', async (importOriginal) => {
   }
 })
 
-vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
-  useHostActions: () => ({ notify: mockNotify, openExternalUrl: vi.fn() }),
-  useOptionalPluginUiHostBridge: () => mockBridge,
-  usePersistCache: <T,>(key: string, initial: T) =>
-    [key === 'pr_agent_sessions' ? (mockSessionsByPr as unknown as T) : initial, vi.fn()] as const,
-  usePluginRpcClient: () => mockRpcClient,
-  usePluginTranslation: () => ({ t: (key: string) => key })
-}))
+vi.mock('@cherrystudio/plugin-sdk/ui', async () => {
+  const react = await import('react')
+  return {
+    useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
+    useAgent: () => ({ turns: { submit: vi.fn(async () => true) } }),
+    usePluginEvent: (
+      event: string | { readonly pluginId: string; readonly event: string },
+      handler: (payload: unknown) => void
+    ) => {
+      react.useEffect(() => {
+        const pluginId = typeof event === 'string' ? gitProviderId : event.pluginId
+        const eventName = typeof event === 'string' ? event : event.event
+        const wrapped = (pId: string, ev: string, payload: unknown) => {
+          if (pId === pluginId && ev === eventName) handler(payload)
+        }
+        eventListeners.add(wrapped)
+        return () => {
+          eventListeners.delete(wrapped)
+        }
+      }, [event, handler])
+    },
+    usePersistCache: <T,>(key: string, initial: T) =>
+      [key === 'pr_agent_sessions' ? (mockSessionsByPr as unknown as T) : initial, vi.fn()] as const,
+    usePluginRpcClient: () => mockRpcClient,
+    usePluginTranslation: () => ({ t: (key: string) => key })
+  }
+})
 
 vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
   useAgentSessionActions: () => ({
     openRightPanel: mockOpenRightPanel,
     openDiffReview: vi.fn(),
-    openFileInEditor: vi.fn(),
-    sendAgentPrompt: vi.fn()
+    openFileInEditor: vi.fn()
   })
 }))
 

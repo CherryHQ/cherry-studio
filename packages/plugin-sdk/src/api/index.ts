@@ -9,6 +9,7 @@ import {
 } from './agent'
 import type { HostApiTransport } from './contract'
 import { createFilesApi, type FilesApi } from './files'
+import { createWindowApi, type WindowApi } from './window'
 import { createWorkspaceApi, type WorkspaceApi, type WorkspaceHostContract } from './workspace'
 
 export type {
@@ -37,6 +38,7 @@ export type {
   RendererAgentApi
 } from './agent'
 export type { FilesApi } from './files'
+export type { PluginNotificationInput, WindowApi } from './window'
 export type {
   WorkspaceApi,
   WorkspaceEnvironmentProgress,
@@ -58,11 +60,13 @@ export interface ServerPluginApi {
 export interface PluginApi extends ServerPluginApi {
   readonly agent: RendererAgentApi
   readonly files: FilesApi
+  readonly window: WindowApi
 }
 
 export interface PluginWindowCommands {
   readonly agent: AgentWindowCommands
   readonly files: FilesApi
+  readonly window: WindowApi
 }
 
 /** The window adapter grants domain interaction commands only to renderer activations. */
@@ -86,6 +90,7 @@ export function createPluginApi(
   return {
     agent: createAgentApi(transport, activation, window.agent),
     workspace,
-    files: createFilesApi(window.files, activation)
+    files: createFilesApi(window.files, activation),
+    window: createWindowApi(window.window, activation)
   }
 }

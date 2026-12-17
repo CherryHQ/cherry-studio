@@ -1,13 +1,11 @@
-import type { PluginUiHostBridge } from '@cherrystudio/plugin-sdk/ui'
-import {
-  gitProviderId,
-  VCS_TARGET_BRANCH_CHANGED_EVENT,
-  type VcsTargetBranchChangedPayload
-} from '@cherrystudio/plugin-vcs/contract'
+import { useCallback, useRef } from 'react'
+
+import { usePluginEvent } from '@cherrystudio/plugin-sdk/ui'
+import { vcsTargetBranchChangedEvent, type VcsTargetBranchChangedPayload } from '@cherrystudio/plugin-vcs/contract'
 
 import type { WorkspaceGitHubStatus } from '../server/rpcContract'
 
-const GITHUB_REFRESH_EVENT = 'cherry:plugin-github:refresh'
+const workspaceRefreshListeners = new Set<(workspacePath: string) => void>()
 
 export interface SelectedGitHubPr {
   readonly workspacePath?: string
@@ -142,40 +140,42 @@ export function isSelectedPrDifferentFromWorkspacePr(
   return false
 }
 
-export function subscribeVcsTargetBranchChanged(
-  bridge: PluginUiHostBridge | null | undefined,
+export function useVcsTargetBranchChanged(
   workspacePath: string | null | undefined,
   sessionId: string | null | undefined,
   onChanged: (payload: VcsTargetBranchChangedPayload) => void
-): () => void {
-  if (!bridge || !workspacePath) return () => {}
-  return bridge.subscribeEvent<VcsTargetBranchChangedPayload>(
-    gitProviderId,
-    VCS_TARGET_BRANCH_CHANGED_EVENT,
-    (payload) => {
-      if (!payload || payload.workspacePath !== workspacePath) return
+): void {
+  const onChangedRef = useRef(onChanged)
+  onChangedRef.current = onChanged
+  const handleEvent = useCallback(
+    (payload: VcsTargetBranchChangedPayload) => {
+      if (!workspacePath || !payload || payload.workspacePath !== workspacePath) return
       if (sessionId && payload.sessionId && payload.sessionId !== sessionId) return
-      onChanged(payload)
-    }
+      onChangedRef.current(payload)
+    },
+    [sessionId, workspacePath]
   )
+  usePluginEvent(vcsTargetBranchChangedEvent, handleEvent)
 }
 
 export function dispatchGitHubWorkspaceRefresh(workspacePath: string): void {
-  if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent<{ workspacePath: string }>(GITHUB_REFRESH_EVENT, { detail: { workspacePath } }))
+  for (const listener of [...workspaceRefreshListeners]) {
+    listener(workspacePath)
+  }
 }
 
 export function subscribeGitHubWorkspaceRefresh(
   workspacePath: string | null | undefined,
   onRefresh: () => void
 ): () => void {
-  if (typeof window === 'undefined' || !workspacePath) return () => {}
-  const handler = (event: Event) => {
-    const detail = (event as CustomEvent<{ workspacePath?: string }>).detail
-    if (!detail?.workspacePath || detail.workspacePath === workspacePath) {
+  if (!workspacePath) return () => {}
+  const handler = (changedPath: string) => {
+    if (!changedPath || changedPath === workspacePath) {
       onRefresh()
     }
   }
-  window.addEventListener(GITHUB_REFRESH_EVENT, handler)
-  return () => window.removeEventListener(GITHUB_REFRESH_EVENT, handler)
+  workspaceRefreshListeners.add(handler)
+  return () => {
+    workspaceRefreshListeners.delete(handler)
+  }
 }

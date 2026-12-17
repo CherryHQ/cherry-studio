@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "O caminho do espaço de trabalho do sistema está fora da raiz gerida dos espaços de trabalho: {{path}}",
   "agent.session.workspace_status.relocation_pending": "A relocalização do espaço de trabalho do sistema requer recuperação: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Tipo de espaço de trabalho não suportado: {{type}}",
-  "agent.task.converted_heartbeat_name": "Pulsação · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Pulsação de {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "to_markdown não é suportado no Windows ARM64 porque o conversor de documentos incluído não tem uma versão nativa para esta plataforma. Reinstalar as dependências não resolve esta limitação.",
   "ai.tool_schema.skipped_message": "O Gemini não pode utilizar as referências de esquema destas ferramentas: {{tools}}. A conversa continuará sem elas.",
   "ai.tool_schema.skipped_title": "Algumas ferramentas estão indisponíveis",

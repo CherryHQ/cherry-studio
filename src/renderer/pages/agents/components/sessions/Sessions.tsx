@@ -37,11 +37,14 @@ import {
   ResourceEditDialogHost,
   type ResourceEditDialogTarget
 } from '@renderer/components/resourceCatalog/dialogs/edit'
+import { boundConversationArchivePopup } from '@renderer/components/ScheduledTask/BoundConversationDelete'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useInvalidateCache, useMutation, useQuery } from '@renderer/data/hooks/useDataApi'
 import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
+import { useBoundTasks } from '@renderer/hooks/agent/useTaskRuns'
+import { useDeleteTask } from '@renderer/hooks/agent/useTasks'
 import { useResolvedCommand } from '@renderer/hooks/command'
 import type { AgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs } from '@renderer/hooks/tab'
@@ -110,6 +113,7 @@ import {
 } from '@renderer/utils/sidebar'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
+import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import type { TopicTabPosition } from '@shared/data/preference/preferenceTypes'
@@ -241,6 +245,8 @@ const Sessions = ({
     togglePin
   } = agentSessionsSource
   const { agents, error: agentsError, isLoading: isAgentsLoading, refetch: refetchAgents } = useAgents()
+  const { deleteTask } = useDeleteTask()
+  const boundTasks = useBoundTasks()
   const {
     groups: sessionGroups,
     isLoading: isSessionGroupsLoading,
@@ -663,6 +669,16 @@ const Sessions = ({
 
   const handleDeleteSession = useCallback(
     async (id: string) => {
+      const tasks = boundTasks.get(id) ?? []
+      let tasksToDelete: readonly ScheduledTaskEntity[] = []
+      if (tasks.length > 0) {
+        const choice = await boundConversationArchivePopup.show({
+          conversationName: sessionItemsRef.current.find((session) => session.id === id)?.name || t('common.unnamed'),
+          taskNames: tasks.map((task) => task.name)
+        })
+        if (!choice) return
+        if (choice.deleteTask) tasksToDelete = tasks
+      }
       const { deletedSession, replacement, wasActive, preservesFileWorkspace } = planSessionRemoval(id)
 
       const performDelete = async () => {
@@ -686,6 +702,7 @@ const Sessions = ({
               refresh: reload
             })
         })
+        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
       }
 
       // Switch away from the URL-bound session before deletion so its invalidation cannot trigger
@@ -706,7 +723,9 @@ const Sessions = ({
       await performDelete()
     },
     [
+      boundTasks,
       deleteSession,
+      deleteTask,
       planSessionRemoval,
       reload,
       requestFileNavigation,
@@ -718,7 +737,7 @@ const Sessions = ({
   )
 
   const runPermanentDelete = useCallback(
-    async (id: string) => {
+    async (id: string, tasksToDelete: readonly ScheduledTaskEntity[] = []) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
       if (!latest) {
         await reload().catch(() => undefined)
@@ -741,6 +760,7 @@ const Sessions = ({
           await reload().catch(() => undefined)
           throw new Error(t('recycle_bin.delete.stale'))
         }
+        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
         // Tabs close inside deleteSessionWithOutcome only when this id was actually deleted.
         // Invalidation can clear the current id while the user is still on the deleted session.
         const current = activeSessionIdRef.current
@@ -756,6 +776,7 @@ const Sessions = ({
     },
     [
       deleteSessionWithOutcome,
+      deleteTask,
       onLocalPermanentDeletePendingChange,
       planSessionRemoval,
       reload,
@@ -771,25 +792,27 @@ const Sessions = ({
       setDeletingSessionId(id)
       const current = sessionItemsRef.current.find((session) => session.id === id)
       try {
+        const tasks = boundTasks.get(id) ?? []
         await permanentDeletePopup.show({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
           environment: current?.environment,
           sessionId: id,
+          boundTaskNames: tasks.map((task) => task.name),
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')
               : current.name
             : t('common.unnamed'),
-          action: () => runPermanentDelete(id)
+          action: (deleteBoundTask) => runPermanentDelete(id, deleteBoundTask ? tasks : [])
         })
       } finally {
         permanentDeleteLockRef.current = false
         setDeletingSessionId((currentId) => (currentId === id ? null : currentId))
       }
     },
-    [runPermanentDelete, t]
+    [boundTasks, runPermanentDelete, t]
   )
 
   const {

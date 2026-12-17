@@ -1,4 +1,4 @@
-import { type CallOptions, defineProvider } from '@cherrystudio/plugin-sdk'
+import { type CallOptions, defineEvent, defineProvider } from '@cherrystudio/plugin-sdk'
 
 export interface VcsRemoteInfo {
   readonly name: string
@@ -239,8 +239,6 @@ export function parseTargetBranchRef(
   return { ref, branchName: ref, kind: 'other', remoteName: null }
 }
 
-export const VCS_TARGET_BRANCH_CHANGED_EVENT = 'vcs.targetBranch.changed' as const
-
 export interface VcsTargetBranchChangedPayload {
   readonly workspacePath: string
   readonly sessionId: string
@@ -284,6 +282,12 @@ export const vcsProviderToken = defineProvider<VcsProvider>('vcs.repository')
 
 // The Git implementation owns its provisioner identity and branch collision policy.
 export const gitProviderId = 'builtin.vcs'
+export const vcsTargetBranchChangedEvent = defineEvent<VcsTargetBranchChangedPayload>(
+  gitProviderId,
+  'vcs.targetBranch.changed',
+  { visibility: 'public' }
+)
+export const VCS_TARGET_BRANCH_CHANGED_EVENT = vcsTargetBranchChangedEvent.event
 export const gitWorktreeId = 'worktree'
 export const gitWorktreeHeadMoved = 'GIT_WORKTREE_HEAD_MOVED'
 
