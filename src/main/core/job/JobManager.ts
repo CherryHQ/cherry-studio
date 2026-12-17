@@ -13,6 +13,7 @@ import {
   SERVICE_STOP_TIMEOUT_MS,
   ServicePhase
 } from '@main/core/lifecycle'
+import { MAX_TIMER_DELAY_MS } from '@main/core/scheduler/SchedulerService'
 import type { JobScheduleSnapshot, RetryPolicy, Trigger, UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
 import { type JobError, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isTerminalStatus, JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
@@ -281,7 +282,7 @@ export class JobManager extends BaseService {
    * from BaseService's lifecycle `isPaused` (LifecycleState.Paused) — the
    * quiesce never changes the service's lifecycle state.
    */
-  private get isQuiesced(): boolean {
+  get isQuiesced(): boolean {
     return this.pauseHolds.size > 0
   }
 
@@ -820,7 +821,7 @@ export class JobManager extends BaseService {
     const scheduler = application.get('SchedulerService')
     for (const id of this.scheduleDisposables.keys()) {
       const snapshot = jobScheduleService.getById(id)
-      if (snapshot?.trigger.kind !== 'cron') continue
+      if (snapshot?.trigger.kind !== 'cron' || this.handlers.get(snapshot.type)?.ownsScheduleFires?.(snapshot)) continue
       scheduler.pause(`schedule:${id}`)
       this.pausedCronScheduleIds.add(id)
     }
@@ -945,7 +946,12 @@ export class JobManager extends BaseService {
     for (const id of this.scheduleDisposables.keys()) {
       try {
         const snapshot = jobScheduleService.getById(id)
-        if (!snapshot?.enabled || snapshot.trigger.kind === 'once') continue
+        if (
+          !snapshot?.enabled ||
+          snapshot.trigger.kind === 'once' ||
+          this.handlers.get(snapshot.type)?.ownsScheduleFires?.(snapshot)
+        )
+          continue
         const nextRun = scheduler.getNextRun(`schedule:${id}`)?.getTime() ?? null
         const persistedNextRun = snapshot.nextRun === null ? null : Date.parse(snapshot.nextRun)
         if (nextRun !== persistedNextRun) jobScheduleService.setNextRun(id, nextRun)
@@ -1530,7 +1536,13 @@ export class JobManager extends BaseService {
    */
   async triggerJobScheduleNowById(id: string): Promise<boolean> {
     const schedule = jobScheduleService.getById(id)
-    if (!schedule || schedule.trigger.kind === 'external' || isSpentOnce(schedule)) return false
+    if (
+      !schedule ||
+      schedule.trigger.kind === 'external' ||
+      isSpentOnce(schedule) ||
+      this.handlers.get(schedule.type)?.ownsScheduleFires?.(schedule)
+    )
+      return false
     // While paused, force the fallback: croner's .trigger() bypasses its own
     // pause AND the armed callback's gate suppresses the enqueue — the cron
     // path would return true having persisted nothing, silently dropping an
@@ -2254,6 +2266,11 @@ export class JobManager extends BaseService {
       this.scheduleDisposables.get(schedule.id)?.dispose()
       this.scheduleDisposables.delete(schedule.id)
     }
+    const handler = this.handlers.get(schedule.type)
+    if (handler?.ownsScheduleFires?.(schedule)) {
+      this.armOwnedSchedule(schedule, handler)
+      return
+    }
     // A once trigger whose natural fire already happened is spent — re-arming
     // it (startup recovery, re-enable, no-op update) would replay the job on
     // every restart, since scheduleOnce fires a past `at` immediately. Compare
@@ -2296,6 +2313,7 @@ export class JobManager extends BaseService {
       if (!currentSchedule?.enabled || isSpentOnce(currentSchedule)) return
 
       const firedAt = Date.now()
+      if (this.handlers.get(currentSchedule.type)?.tryRegisterFire?.(currentSchedule, firedAt)) return
       try {
         this.enqueue(currentSchedule.type as JobType, currentSchedule.jobInputTemplate as never, {
           scheduleId: currentSchedule.id
@@ -2350,6 +2368,70 @@ export class JobManager extends BaseService {
     } else {
       this.pausedCronScheduleIds.delete(schedule.id)
     }
+  }
+
+  /** Recheck the due fire for one schedule already armed by this JobManager. */
+  tryRegisterOwnedScheduleFireById(id: string, now = Date.now()): boolean {
+    if (this._isShuttingDown || this.isAutonomySuspended || !this.scheduleDisposables.has(id)) return false
+    const snapshot = jobScheduleService.getById(id)
+    if (!snapshot?.enabled || snapshot.trigger.kind === 'external' || snapshot.nextRun === null) return false
+    if (Date.parse(snapshot.nextRun) > now) return false
+    const handler = this.handlers.get(snapshot.type)
+    if (!handler?.ownsScheduleFires?.(snapshot) || !handler.tryRegisterFire?.(snapshot, now)) return false
+    if (jobScheduleService.getById(id)?.nextRun !== snapshot.nextRun) this.syncJobScheduleTimerById(id)
+    return true
+  }
+
+  private armOwnedSchedule(initial: JobScheduleSnapshot, handler: JobHandler): void {
+    const now = Date.now()
+    const schedule = this.recoverOwnedSchedule(initial, handler, now)
+    if (this._isShuttingDown || !schedule?.enabled || schedule.trigger.kind === 'external' || schedule.nextRun === null)
+      return
+    const at = Date.parse(schedule.nextRun)
+    if (!Number.isFinite(at)) return
+    if (at < now) {
+      if (this.isAutonomySuspended) this.suppressedOnceScheduleIds.add(schedule.id)
+      return
+    }
+
+    const scheduler = application.get('SchedulerService')
+    const fire = () => {
+      if (this._isShuttingDown) return
+      if (this.isAutonomySuspended) {
+        this.suppressedOnceScheduleIds.add(schedule.id)
+        return
+      }
+      const current = jobScheduleService.getById(schedule.id)
+      if (!current?.enabled || !handler.ownsScheduleFires?.(current)) return
+      const now = Date.now()
+      if (current.nextRun !== schedule.nextRun || now < at) {
+        this.armSchedule(current)
+        return
+      }
+      this.tryRegisterOwnedScheduleFireById(schedule.id, now)
+    }
+
+    // Distant calendar occurrences must stay under Node's timeout limit.
+    const timer = scheduler.registerSchedule(
+      `schedule:${schedule.id}`,
+      { kind: 'once', at: Math.min(at, now + MAX_TIMER_DELAY_MS) },
+      fire
+    )
+    this.scheduleDisposables.set(schedule.id, timer)
+  }
+
+  private recoverOwnedSchedule(
+    snapshot: JobScheduleSnapshot,
+    handler: JobHandler,
+    now: number
+  ): JobScheduleSnapshot | null {
+    if (this._isShuttingDown || this.isAutonomySuspended) return snapshot
+    const current = jobScheduleService.getById(snapshot.id)
+    if (current?.enabled && current.nextRun !== null && Date.parse(current.nextRun) < now) {
+      handler.recoverSchedule?.(current, now)
+      return jobScheduleService.getById(snapshot.id)
+    }
+    return current
   }
 
   /**
@@ -2453,6 +2535,10 @@ export class JobManager extends BaseService {
       if (this._isShuttingDown || this.isQuiesced) return i
       const handler = this.handlers.get(schedule.type)
       if (!handler) continue
+      if (handler.ownsScheduleFires?.(schedule)) {
+        this.recoverOwnedSchedule(schedule, handler, nowMs)
+        continue
+      }
       const action = computeCatchUpAction(schedule, handler, nowMs)
       if (action.missEvent && handler.onMissed) {
         try {

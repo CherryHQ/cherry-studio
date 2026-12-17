@@ -21,14 +21,15 @@ export const jobHandlers: HandlersFor<JobSchemas> = {
         scheduleId: parsed.scheduleId,
         parentId: parsed.parentId,
         limit: parsed.limit,
-        offset: parsed.offset
+        offset: parsed.offset,
+        ordinaryOnly: true
       })
     }
   },
 
   '/jobs/:id': {
     GET: async ({ params }) => {
-      const snapshot = jobService.getById(params.id)
+      const snapshot = jobService.getById(params.id, true)
       if (!snapshot) throw DataApiErrorFactory.notFound('Job', params.id)
       return snapshot
     }

@@ -33,6 +33,7 @@ import { isOutsidePath, lstat, openReadableFileSnapshot, realpath } from '@main/
 import type { DeliveryPayload } from '@shared/ai/agentSessionDelivery'
 import type { ReportArtifactsInput } from '@shared/ai/builtinTools'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { PaPlanSource } from '@shared/data/api/schemas/paSchedules'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { CherryMessagePart, FileUIPart, TextUIPart } from '@shared/data/types/message'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
@@ -247,6 +248,35 @@ export function describeSelectedMaterials(origin: TrustedTurn, input: MaterialSe
       readCherryMeta(filePart)?.fileEntryId ?? workspacePartPath(filePart)
     ])
   }
+}
+
+export function readPaPlanSourceTx(
+  tx: DbOrTx,
+  sessionId: string,
+  sourceRef: string,
+  ref: string,
+  workspaceId?: string
+): PaPlanSource {
+  const body = readMaterialSourcePartsTx(tx, { sessionId, sourceRef })
+  const {
+    selected: [{ filePart }]
+  } = selectMaterials(body, { attachments: [ref] })
+  const source = { ref, name: filePart.filename ?? 'file', sessionId, sourceRef }
+  const fileEntryId = readCherryMeta(filePart)?.fileEntryId
+  if (fileEntryId) {
+    if (!stillUploaded(tx, sourceRef, filePart, fileEntryId)) throw unavailableMaterial()
+    return { ...source, fileEntryId }
+  }
+  const workspacePath = workspacePartPath(filePart)
+  if (
+    !workspacePath ||
+    !workspaceId ||
+    personalAssistantService.getCoordinatorBindingTx(tx, sessionId)?.workspaceId !== workspaceId
+  )
+    throw unavailableMaterial()
+  const relative = path.relative(readMaterialWorkspaceTx(tx, sessionId), workspacePath)
+  if (!relative || isOutsidePath(relative)) throw unavailableMaterial()
+  return { ...source, workspacePath }
 }
 
 export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelection): Promise<PreparedMaterial[]> {

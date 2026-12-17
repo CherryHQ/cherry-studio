@@ -1,0 +1,154 @@
+import * as z from 'zod'
+
+import { TimeTriggerSchema } from './jobs'
+
+const ReferenceSchema = z.string().min(1).max(256)
+const PlanOwnerSchema = z.enum(['global', 'project', 'work'])
+const PlanExecutionSchema = z.enum(['remind', 'work', 'coordinate'])
+const PlanAwarenessSchema = z.enum(['lookup', 'next_turn', 'wake'])
+const PlanDeliverySchema = z.enum(['always', 'conditional', 'silent'])
+const PlanTargetSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('work'), ref: ReferenceSchema }),
+  z.strictObject({ kind: z.literal('session'), ref: ReferenceSchema }),
+  z.strictObject({ kind: z.literal('coordinator'), workspaceId: ReferenceSchema.optional() })
+])
+
+export const PlanInputSchema = z
+  .strictObject({
+    id: ReferenceSchema.optional(),
+    expectedRevision: z.int().positive().optional(),
+    item: z.int().min(1).max(64).optional(),
+    owner: PlanOwnerSchema,
+    workspaceId: ReferenceSchema.optional(),
+    ownerWorkRef: ReferenceSchema.optional(),
+    execution: PlanExecutionSchema,
+    target: PlanTargetSchema.optional(),
+    awareness: PlanAwarenessSchema,
+    delivery: PlanDeliverySchema,
+    condition: z.string().min(1).max(10_000).optional(),
+    instruction: z.string().min(1).max(10_000),
+    attachments: z.array(ReferenceSchema).max(32).optional(),
+    timezone: z.string().min(1).max(120),
+    trigger: TimeTriggerSchema,
+    observeOnCreate: z.boolean().optional(),
+    hasDependencies: z.boolean().optional(),
+    deadline: z.boolean().optional()
+  })
+  .superRefine((plan, ctx) => {
+    const invalid = (field: keyof typeof plan, message: string) =>
+      ctx.addIssue({ code: 'custom', path: [field], message })
+    if ((plan.id === undefined) !== (plan.expectedRevision === undefined))
+      invalid('expectedRevision', 'Provide a plan ID and revision together.')
+    if ((plan.owner === 'work') !== Boolean(plan.ownerWorkRef))
+      invalid('ownerWorkRef', 'A work-owned plan requires an existing work reference.')
+    if ((plan.owner === 'global' && plan.workspaceId) || (plan.owner === 'project' && !plan.workspaceId))
+      invalid('workspaceId', 'Select a workspace for a project plan.')
+    if (
+      (plan.execution === 'work' && plan.target?.kind !== 'work' && plan.target?.kind !== 'session') ||
+      (plan.execution === 'coordinate' && plan.target && plan.target.kind !== 'coordinator') ||
+      (plan.execution === 'remind' && plan.target)
+    )
+      invalid('target', 'Select a target that matches the execution mode.')
+    if (
+      (plan.delivery === 'conditional' && !plan.condition?.trim()) ||
+      (plan.delivery !== 'conditional' && plan.condition !== undefined)
+    )
+      invalid('condition', 'Conditional delivery requires the user’s condition.')
+    if ((plan.hasDependencies || plan.deadline) && plan.awareness !== 'wake')
+      invalid('awareness', 'Plans with dependencies or a deadline must wake their owner.')
+    if (plan.execution === 'remind' && plan.delivery === 'conditional')
+      invalid('execution', 'Select work or a coordinator to evaluate a delivery condition.')
+    if (plan.observeOnCreate && plan.execution === 'remind')
+      invalid('observeOnCreate', 'Reminders use the scheduled time.')
+    if (!plan.instruction.trim()) invalid('instruction', 'Provide an instruction.')
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: plan.timezone })
+    } catch {
+      invalid('timezone', 'Select a valid time zone.')
+    }
+    if (plan.trigger.kind === 'cron' && plan.trigger.timezone && plan.trigger.timezone !== plan.timezone)
+      invalid('timezone', 'Use the same time zone in the plan and its trigger.')
+  })
+
+export type PlanInput = z.infer<typeof PlanInputSchema>
+
+export type PlanReference = { ref: string; name: string }
+
+const PaPlanSourceSchema = z.strictObject({
+  ref: ReferenceSchema,
+  name: z.string(),
+  sessionId: ReferenceSchema,
+  sourceRef: ReferenceSchema,
+  fileEntryId: ReferenceSchema.optional(),
+  workspacePath: z.string().optional()
+})
+
+const PaPlanSchema = z.object({
+  revision: z.int().positive(),
+  operationKey: ReferenceSchema,
+  intentDigest: ReferenceSchema,
+  originSessionId: ReferenceSchema,
+  originSourceRef: ReferenceSchema,
+  targetAuthoritySessionId: ReferenceSchema,
+  owner: PlanOwnerSchema,
+  ownerSessionId: ReferenceSchema,
+  ownerWorkRef: ReferenceSchema.optional(),
+  reportSessionId: ReferenceSchema,
+  workspaceId: ReferenceSchema.optional(),
+  execution: PlanExecutionSchema,
+  targetSessionId: ReferenceSchema.optional(),
+  targetWorkspaceId: ReferenceSchema.optional(),
+  targetAgentId: ReferenceSchema.optional(),
+  targetBranch: ReferenceSchema.optional(),
+  targetEnvironmentId: ReferenceSchema.optional(),
+  targetCheckoutIdentity: ReferenceSchema.optional(),
+  targetGrantId: ReferenceSchema.optional(),
+  targetWorkRef: ReferenceSchema.optional(),
+  awareness: PlanAwarenessSchema,
+  delivery: PlanDeliverySchema,
+  condition: z.string().optional(),
+  instruction: z.string().min(1),
+  sources: z.array(PaPlanSourceSchema),
+  timezone: z.string().min(1),
+  observeOnCreate: z.boolean(),
+  hasDependencies: z.boolean().optional(),
+  deadline: z.boolean().optional(),
+  removed: z.boolean().optional()
+})
+
+export type PaPlan = z.infer<typeof PaPlanSchema>
+export type PaPlanSource = z.infer<typeof PaPlanSourceSchema>
+
+export const PA_PLAN_METADATA_KEY = 'paPlan'
+
+/** Malformed managed rows remain private and are rejected at execution. */
+export function isPaPlanMetadata(metadata: unknown): boolean {
+  return typeof metadata === 'object' && metadata !== null && Object.hasOwn(metadata, PA_PLAN_METADATA_KEY)
+}
+
+export function readPaPlan(metadata: Record<string, unknown>): PaPlan | null {
+  const parsed = PaPlanSchema.safeParse(metadata[PA_PLAN_METADATA_KEY])
+  return parsed.success ? parsed.data : null
+}
+
+export type PlanCardData = Pick<
+  PaPlan,
+  | 'revision'
+  | 'owner'
+  | 'workspaceId'
+  | 'execution'
+  | 'timezone'
+  | 'awareness'
+  | 'delivery'
+  | 'condition'
+  | 'instruction'
+> & {
+  id: string
+  target?: PlanReference
+  sources: PlanReference[]
+  trigger: z.infer<typeof TimeTriggerSchema>
+  nextRun: string | null
+  firstObservedAt?: number
+  state: 'active' | 'paused' | 'completed' | 'blocked' | 'missed'
+  blocker?: 'unavailable' | 'binding' | 'observation'
+}

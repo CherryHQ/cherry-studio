@@ -91,6 +91,14 @@ Anti-pattern: `while (true)` (cannot be cancelled), `await sleep(N)` without sig
 
 Generic metadata is not a substitute for a domain relationship. A stable reference to an entity owned by another domain must be maintained through lifecycle APIs owned by that entity's service, with database constraints when the relationship topology permits. When constraints would create circular foreign keys, follow the application-level [soft-reference pattern](../data/database-patterns.md#circular-foreign-key-references) instead. For example, the non-circular `agent.task` sticky-session relationship uses the constrained `agent_session.taskId` ownership relation and `isTaskReuseTarget` selection maintained by `AgentSessionService`, not a session id in schedule metadata.
 
+## Handler-owned fires
+
+Use the ordinary JobManager path unless a domain must commit its own receipt and next occurrence atomically. To opt in, implement `ownsScheduleFires` and `tryRegisterFire` for the same subset. Return `true` when the handler owns the event, including a replay or a blocked attempt. This prevents a fallback enqueue with a different input.
+
+For Personal Assistant plans, `registerRunTx` rechecks the current plan, target and branch. A synchronous write transaction inserts the job, records the run and conditionally advances the persisted occurrence. A rollback removes all three effects. A replay resolves the previous run ID even after job cleanup. Dispatch starts after commit. Generic run-now and catch-up commands leave these plans to their owner.
+
+Use the handler's `recoverSchedule` hook to reconcile overdue occurrences. Long calendar waits use bounded timer steps and re-read the current occurrence before registration.
+
 ## Enqueue observer (`onEnqueued`)
 
 `onEnqueued?(snapshot: Readonly<JobSnapshot>): void` is a synchronous observer

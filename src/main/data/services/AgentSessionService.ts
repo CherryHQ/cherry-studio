@@ -53,6 +53,7 @@ import {
 import { agentWorkspaceService, rowToAgentWorkspace } from '@data/services/AgentWorkspaceService'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { groupService } from '@data/services/GroupService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
@@ -899,6 +900,7 @@ export class AgentSessionService {
       .all()
     if (!session) throw DataApiErrorFactory.notFound('Session', params.sessionId)
     if (session.agentId !== params.expectedAgentId || session.type !== 'conversation') return false
+    if (jobScheduleService.isPaTargetReservedTx(tx, params.sessionId)) return false
     if (this.getTaskSessionIdsByScheduleIdsTx(tx, [params.taskScheduleId]).size > 0) return false
     agentTaskConversationService.bindTx(tx, params.taskScheduleId, params.sessionId)
     return true
