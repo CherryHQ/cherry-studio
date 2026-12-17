@@ -181,6 +181,29 @@ export function openAssignmentsTx(tx: DbOrTx, filters: { project?: string; sessi
     .all()
 }
 
+export function activeAssignmentDeliveryTx(tx: DbOrTx, work: AssistantWorkRow) {
+  const assignment = readAssignmentTx(tx, work.deliveryId)
+  if (!assignment) return
+  return tx
+    .select({ id: messages.id, turnRef: messages.deliveryTurnRef })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.sessionId, work.sessionId),
+        eq(messages.deliveryStatus, 'delivering'),
+        or(
+          eq(messages.id, work.deliveryId),
+          assignment.reviewDeliveryId ? eq(messages.id, assignment.reviewDeliveryId) : undefined,
+          inArray(
+            messages.deliveryInReplyTo,
+            tx.select({ id: works.deliveryId }).from(works).where(eq(works.parentDeliveryId, work.deliveryId))
+          )
+        )
+      )
+    )
+    .get()
+}
+
 /** Pausing preserves queued inputs. An active plan cannot inherit edited instructions. */
 export function advanceProjectAssignmentsTx(tx: DbOrTx, current: AssistantProjectRow, patch: UpdateProject) {
   const open = openAssignmentsTx(tx, { project: current.workspaceId })
@@ -189,26 +212,13 @@ export function advanceProjectAssignmentsTx(tx: DbOrTx, current: AssistantProjec
     throw DataApiErrorFactory.resourceLocked('Project', current.workspaceId, 'open project assignments')
   const changed = patch.instructions !== undefined && patch.instructions !== current.instructions
   for (const { work, assignment } of open) {
-    if (assignment.projectRevision !== current.revision || assignment.needsReview) continue
-    const active = tx
-      .select({ id: messages.id })
-      .from(messages)
-      .where(
-        and(
-          eq(messages.sessionId, work.sessionId),
-          eq(messages.deliveryStatus, 'delivering'),
-          or(
-            eq(messages.id, work.deliveryId),
-            assignment.reviewDeliveryId ? eq(messages.id, assignment.reviewDeliveryId) : undefined,
-            inArray(
-              messages.deliveryInReplyTo,
-              tx.select({ id: works.deliveryId }).from(works).where(eq(works.parentDeliveryId, work.deliveryId))
-            )
-          )
-        )
-      )
-      .get()
-    const obsolete = changed || (active && patch.state === 'paused')
+    const resumingHeld =
+      current.state === 'paused' && patch.state === 'active' && assignment.projectRevision + 1 === current.revision
+    if ((!resumingHeld && assignment.projectRevision !== current.revision) || assignment.needsReview) continue
+    const active = activeAssignmentDeliveryTx(tx, work)
+    // An already-running turn may settle during pause but cannot gain new dispatch authority.
+    if (!changed && active && patch.state === 'paused') continue
+    const obsolete = changed || !!(active && assignment.projectRevision !== current.revision)
     tx.update(assignments)
       .set(obsolete ? { needsReview: true } : { projectRevision: current.revision + 1 })
       .where(eq(assignments.deliveryId, work.deliveryId))

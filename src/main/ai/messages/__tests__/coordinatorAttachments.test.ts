@@ -32,7 +32,12 @@ import { assistantPublicationService as publications } from '@data/services/Assi
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
-import { describeDispatchWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import {
+  cancelWork,
+  describeDispatchWork,
+  dispatchWork,
+  listWorkTargets
+} from '@main/ai/agentSession/coordinatorDispatch'
 import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import { replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
@@ -571,6 +576,95 @@ describe('coordinator attachment delivery', () => {
       )
     }
   )
+
+  it('publishes artifacts from all current joint members once and never includes an unrelated result', async () => {
+    const complete = async (origin: TrustedTurn, item: number, name: string, group?: { items: string[] }) => {
+      const receipt = await dispatchWork(origin, {
+        item,
+        message: 'Combine these reports.',
+        workspace_id: 'target',
+        title: name,
+        group
+      })
+      targetId = receipt.sessionId
+      const turnRef = claim(receipt.deliveryId, [{ type: 'text', text: 'Report ready.' }])
+      const file = path.join(target, name)
+      await writeFile(file, name)
+      const registered = await registerCoordinatorArtifacts(
+        { sessionId: targetId, agentId: 'worker-agent' },
+        { artifacts: [{ path: file }] },
+        new AbortController().signal,
+        { deliveryId: receipt.deliveryId, isCurrent: () => true }
+      )
+      const result = messages.finalizeSessionDelivery({
+        requestSessionId: targetId,
+        requestMessageId: receipt.deliveryId,
+        assistantMessageId: turnRef,
+        outcome: 'success'
+      })!
+      return { receipt, id: registered![0], result }
+    }
+    const other = host.next('different', 'Combine these reports.')
+    await complete(other, 1, 'private.csv')
+    const origin = host.next('joint-files', 'Combine these reports.')
+    publications.recordInputTx(db.db, origin.sessionId, origin.sourceRef)
+    const group = { items: ['Alpha', 'Beta'] }
+    const a = await complete(origin, 1, 'alpha.csv', group)
+    const b = await complete(origin, 2, 'beta.csv', group)
+    const event = host.receive(b.result.id)
+    const listed = listWorkTargets(event).visible.work
+    const find = (name: string) => listed.find((row) => row.results?.some((result) => result.name === name))!
+    const ref = (name: string) => find(name).results![0].ref
+    const message = {
+      work: find('beta.csv').ref,
+      message: 'Both reports',
+      attachments: [ref('alpha.csv'), ref('beta.csv')]
+    }
+    await expect(
+      publishToUser(event, { ...message, attachments: [...message.attachments, ref('private.csv')] })
+    ).rejects.toThrow()
+    const sent = await publishToUser(event, message)
+    expect(await publishToUser(event, message)).toEqual(sent)
+    const visible = () =>
+      publications
+        .conversation()
+        .entries.find((row) => row.id === sent.messageId)!
+        .attachments.map((file) => file.fileEntryId)
+    expect(visible()).toEqual([a.id, b.id])
+    const later = host.receive(a.result.id)
+    await expect(publishToUser(later, { kind: 'notice', message: 'Another announcement' })).rejects.toThrow()
+    const update = host.next('edit-one', 'Revise the first report.')
+    await dispatchWork(update, { message: 'Revise the first report.', workRef: a.receipt.workRef, expectedRevision: 1 })
+    expect(visible()).toEqual([b.id])
+  })
+
+  it('revokes project files while a cancelled child cannot be interrupted', async () => {
+    pa.enableProject({ workspaceId: 'target' })
+    const wording = 'Check the figures.'
+    const global = host.next('project-cancelled', wording)
+    const selected = await managed('figures', 'uploaded numbers')
+    const id = readCherryMeta(selected)!.fileEntryId!
+    setSource(global, [{ type: 'text', text: wording }, selected], [id])
+    const a = await coordinateProject(global, {
+      project: 'target',
+      message: wording,
+      acceptance: wording,
+      attachments: ['f1']
+    })
+    const owner = seedCoordinatorTurn(db.db, 'target')
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: wording, attachments: ['f1'] })
+    targetId = child.sessionId
+    const turnRef = claim(child.deliveryId)
+    owner.setWorkerTurn(turnRef)
+    const scope = { sessionId: targetId, deliveryId: child.deliveryId, isCurrent: () => true }
+    const read = () =>
+      runWithCoordinatorToolScope(scope, () => readLiveCoordinatorMaterial(targetId, files.getPhysicalPath(id)))
+    expect(await read()).toBeDefined()
+    vi.spyOn(application.get('AgentSessionRuntimeService'), 'interruptDelivery').mockResolvedValue(false)
+    await cancelWork(global, a.deliveryId)
+    expect(await read()).toBeUndefined()
+  })
 
   it('publishes only registered managed outputs and reopens the fixed bytes from persisted state', async () => {
     const unrelated = await managed('forged', 'private outside source')

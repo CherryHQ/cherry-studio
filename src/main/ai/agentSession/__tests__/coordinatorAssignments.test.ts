@@ -123,6 +123,7 @@ describe('project assignment admission', () => {
     publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
     const first = await dispatchWork(origin, { item: 1, message: text, group })
     await expect(publishToUser(origin, { message: 'Done' })).rejects.toThrow()
+    await expect(publishToUser(origin, { message: 'Done', kind: 'notice' })).rejects.toThrow()
     const second = await dispatchWork(origin, { item: 2, message: text, group })
     const a = finish(first)!
     const b = finish(second)!

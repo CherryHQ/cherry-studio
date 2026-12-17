@@ -12,6 +12,7 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import {
+  activeAssignmentDeliveryTx,
   currentChildWorkTx,
   MAX_WORK_ITEMS,
   readAssignmentTx,
@@ -446,8 +447,9 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
       closeCancelledAssignment(origin, work)
       if (readAssignmentTx(db, deliveryId)?.outcome !== 'cancelled') return
       stopChildren = true
-      if (delivery?.status === 'delivering' && delivery.turnRef)
-        await application.get('AgentSessionRuntimeService').interruptDelivery(sessionId, delivery.turnRef)
+      const active = activeAssignmentDeliveryTx(db, work)
+      if (active?.turnRef)
+        await application.get('AgentSessionRuntimeService').interruptDelivery(sessionId, active.turnRef)
       if (delivery?.status === 'accepted')
         messages.failSessionDelivery(request, {
           code: 'CANCELLED',
@@ -621,7 +623,12 @@ export function listWorkTargets(origin: TrustedTurn) {
     },
     file: (ref: string, work: AssistantWorkRow) => {
       const file = files.get(ref)
-      if (!file || file.deliveryId !== work.deliveryId) throw DataApiErrorFactory.notFound('Work file')
+      if (!file) throw DataApiErrorFactory.notFound('Work file')
+      if (file.deliveryId !== work.deliveryId) {
+        const joint = readJointWorkTx(db, work.deliveryId)
+        if (!joint?.ready || !joint.members.some((member) => member.deliveryId === file.deliveryId))
+          throw DataApiErrorFactory.notFound('Work file')
+      }
       return file.fileEntryId
     },
     agent: (ref?: string) => resolve(agents, ref),

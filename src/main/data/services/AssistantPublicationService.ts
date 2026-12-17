@@ -267,32 +267,35 @@ class AssistantPublicationService {
   publishTx(tx: DbOrTx, sessionId: string, sourceId: string, response: Response) {
     const target = this.recipientTx(tx, sessionId, sourceId)
     if (!target || !response.text.trim() || (target.progress && response.kind !== 'progress')) unavailable()
-    const work = target.work ?? response.work
-    if (work) {
-      if (response.work && response.work.deliveryId !== work.deliveryId) unavailable()
-      if (!target.work && target.input.workRef) {
-        const { workRef, revision } = target.input
-        const ownRevision = work.sourceId === sourceId && revision !== null && work.revision === revision + 1
-        if (workRef !== work.workRef || (revision !== work.revision && !ownRevision)) unavailable()
-      }
-      works.verifyTx(tx, work, sessionId, work.sessionId)
+    const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, target.work)
+    if (joint && !joint.ready) unavailable()
+    const selected = target.work ?? response.work
+    const members = joint
+      ? joint.members.map((member) => {
+          const row = member.deliveryId && works.byDeliveryTx(tx, member.deliveryId)
+          if (!row) unavailable()
+          return row
+        })
+      : selected
+        ? [selected]
+        : []
+    const allowed = (row: AssistantWorkRow) => members.some((member) => member.deliveryId === row.deliveryId)
+    if ((response.work && !allowed(response.work)) || (target.work && !allowed(target.work))) unavailable()
+    if (selected && !target.work && target.input.workRef) {
+      const { workRef, revision } = target.input
+      const ownRevision = selected.sourceId === sourceId && revision !== null && selected.revision === revision + 1
+      if (workRef !== selected.workRef || (revision !== selected.revision && !ownRevision)) unavailable()
     }
-    const joint = response.kind === 'answer' ? jointResponseTx(tx, sessionId, sourceId, target.work) : undefined
-    if (joint) {
-      if (!joint.ready) unavailable()
-      for (const member of joint.members) {
-        const row = member.deliveryId && works.byDeliveryTx(tx, member.deliveryId)
-        if (!row) unavailable()
-        works.verifyTx(tx, row, sessionId, row.sessionId)
-      }
-      sourceId = joint.sourceId
-    }
+    for (const row of members) works.verifyTx(tx, row, sessionId, row.sessionId)
+    // Anchor a joint response to the same first item regardless of receipt order.
+    const work = members[0]
+    if (joint) sourceId = joint.sourceId
     const files: string[] = []
     if (response.attachments?.length) {
       if (!work) unavailable()
-      const card = currentCardTx(tx, work)
+      const artifacts = members.flatMap((row) => currentCardTx(tx, row).artifacts)
       for (const label of response.attachments) {
-        const file = card.artifacts.find((artifact) => artifact.fileEntryId === label)
+        const file = artifacts.find((artifact) => artifact.fileEntryId === label)
         if (!file || files.includes(file.fileEntryId)) unavailable()
         files.push(file.fileEntryId)
       }
@@ -352,13 +355,24 @@ class AssistantPublicationService {
     for (const { row, replyId, status, data } of rows) {
       if (row.kind === 'correction') continue
       const { id, kind, text, createdAt, workRef, revision, sourceId } = row
+      const sources =
+        row.files.length && row.intent.startsWith('joint:')
+          ? row.intent
+              .slice('joint:'.length)
+              .split(',')
+              .flatMap((id) => {
+                const member = works.byDeliveryTx(tx, id)
+                return member?.ownerSessionId === sessionId ? [member] : []
+              })
+          : [{ workRef, revision }]
       const attachments = row.files.flatMap((id, index) => {
         if (kind === 'input' && !hasMaterialFileRefTx(tx, sourceId, id)) return []
         if (
           kind !== 'input' &&
           !work.some(
             (card) =>
-              card.workRef === workRef && card.revision === revision && card.artifacts.some((a) => a.fileEntryId === id)
+              sources.some((member) => member.workRef === card.workRef && member.revision === card.revision) &&
+              card.artifacts.some((artifact) => artifact.fileEntryId === id)
           )
         )
           return []

@@ -356,19 +356,32 @@ class PersonalAssistantService {
     })
   }
 
-  readProjectHandoffTx(tx: DbOrTx, sessionId: string, inputId: string) {
+  projectTurnTx(tx: DbOrTx, sessionId: string, inputId: string, turnRef?: string) {
     const receipt = this.readCoordinatorReceipt(sessionId, inputId, tx)
-    if (receipt?.status !== 'delivering') return
+    if (receipt?.status !== 'delivering' || (turnRef && receipt.turnRef !== turnRef)) return
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work) return
     const parent = work.parentDeliveryId ? works.byDeliveryTx(tx, work.parentDeliveryId) : work
     if (!parent || parent.sessionId !== sessionId) return
     const assignment = readAssignmentTx(tx, parent.deliveryId)
-    if (!assignment || assignment.outcome || assignment.needsReview || assignment.deadlineAt <= Date.now()) return
-    const current = readProjectTx(tx, parent.workspaceId)
-    if (current.state !== 'active' || current.revision !== assignment.projectRevision) return
+    if (!assignment) return
     works.verifyTx(tx, parent, parent.ownerSessionId, sessionId)
-    return parent
+    const project = readProjectTx(tx, parent.workspaceId)
+    if (assignment.finalDeliveryId) {
+      const final = readDelivery(tx, parent.ownerSessionId, assignment.finalDeliveryId)
+      if (final?.replyAnchor !== receipt.turnRef || final?.envelope.projectEvent?.sourceId !== inputId) return
+      return { parent, project, mode: 'replay' as const }
+    }
+    if (assignment.needsReview || assignment.deadlineAt <= Date.now()) return
+    if (project.state === 'paused' && project.revision === assignment.projectRevision + 1)
+      return { parent, project, mode: 'settle' as const }
+    if (project.state !== 'active' || project.revision !== assignment.projectRevision) return
+    return { parent, project, mode: 'active' as const }
+  }
+
+  readProjectHandoffTx(tx: DbOrTx, sessionId: string, inputId: string) {
+    const active = this.projectTurnTx(tx, sessionId, inputId)
+    return active?.mode === 'active' ? active.parent : undefined
   }
 
   assertWorkDeliveryTx(tx: DbOrTx, sessionId: string, id: string) {

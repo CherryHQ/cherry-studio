@@ -156,6 +156,11 @@ export function createTrustedTurn<Permission extends object>(
       if (headless) {
         const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef)
         if (receipt?.status !== 'delivering' || receipt.turnRef !== turnRef) return undefined
+        if (
+          binding.workspaceId &&
+          !personalAssistantService.projectTurnTx(application.get('DbService').getDb(), sessionId, sourceRef, turnRef)
+        )
+          return undefined
       } else if (binding.workspaceId || source.envelope || source.status !== null || source.inReplyTo !== null) {
         return undefined
       }

@@ -47,7 +47,8 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
   const binding = pa.getCoordinatorBindingTx(tx, origin.sessionId)
   if (!binding?.workspaceId) return []
   const global = pa.getGlobalBindingTx(tx)
-  if (!global) return []
+  const source = pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
+  if (!global || !source) return []
   return tx
     .select({ work: works, obligation: assignments })
     .from(assignments)
@@ -67,6 +68,15 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
     .orderBy(works.createdAt, works.deliveryId)
     .all()
     .flatMap(({ work, obligation }) => {
+      const same = source.parent.deliveryId === work.deliveryId
+      if (source.mode !== 'active' && !same) return []
+      if (
+        !obligation.outcome &&
+        (obligation.needsReview ||
+          obligation.deadlineAt <= Date.now() ||
+          (obligation.projectRevision !== source.project.revision && source.mode !== 'settle'))
+      )
+        return []
       try {
         const start = workService.verifyTx(tx, work, global.mainSessionId, origin.sessionId)
         if (start.envelope.sender.agentId !== global.agentId) return []
@@ -238,6 +248,12 @@ export async function replyToParent(origin: TrustedTurn, input: ParentReply): Pr
     if (!input.assignment && choices.length > 1) throw new AssignmentChoiceRequired(choices.map((c) => c.choice))
     const match = input.assignment ? available.find((c) => c.choice.ref === input.assignment) : (replay ?? choices[0])
     if (!match || match.status === 'accepted') unavailable()
+    if (
+      !match.obligation.outcome &&
+      pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)?.mode === 'settle' &&
+      !input.final
+    )
+      unavailable()
     return reportTx(tx, match.work, match.obligation, origin.sourceRef, origin.turnRef, input, origin)
   })
   return publish(report)

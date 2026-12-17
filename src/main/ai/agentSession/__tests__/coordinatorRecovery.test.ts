@@ -23,9 +23,9 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
 import { coordinateProject } from '../coordinatorAssignments'
 import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
-import { replyToParent } from '../coordinatorReply'
+import { listParentAssignments, replyToParent } from '../coordinatorReply'
 import { coordinatorService } from '../CoordinatorService'
-import { assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
+import { coordinatorRef, assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
 
 describe('coordinator responsibility recovery', () => {
   const dbh = setupTestDatabase()
@@ -230,6 +230,72 @@ describe('coordinator responsibility recovery', () => {
     expect(accepted.map((row) => row.id)).toEqual([first.deliveryId, later.deliveryId])
     expect(coordinatorService.nextReceipt(owner.sessionId, accepted)?.id).toBe(later.deliveryId)
     expect(messages.getSessionMessage(owner.sessionId, first.deliveryId).delivery?.status).toBe('accepted')
+  })
+
+  it.each(['review', 'receipt', 'unconfirmed receipt'] as const)(
+    'keeps the other assignment open after cancellation during a %s',
+    async (kind) => {
+      const origin = begin()
+      const a = await coordinateProject(origin, reserve())
+      const b = await coordinateProject(origin, reserve(2))
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      const initial = owner.receive(a.deliveryId)
+      const worker = kind !== 'review' ? await dispatchWork(initial, { message: text }) : null
+      settle(initial)
+      settle(owner.receive(b.deliveryId))
+      let next: string
+      if (worker) {
+        const child = messages.getSessionMessage(worker.sessionId, worker.deliveryId)
+        next = messages.failSessionDelivery(child, { code: 'TARGET_UNAVAILABLE', message: 'Needs a decision' })!.id
+      } else {
+        await reconcileAssignments()
+        next = state(a.deliveryId)!.reviewDeliveryId!
+      }
+      const active = owner.receive(next)
+      const confirmed = kind !== 'unconfirmed receipt'
+      owner.setWorkerTurn(confirmed ? active.turnRef : 'different-turn')
+      await cancelWork(origin, a.deliveryId)
+      await expect(replyToParent(active, done)).rejects.toThrow()
+      expect(state(a.deliveryId)?.outcome).toBe('cancelled')
+      expect(state(b.deliveryId)?.outcome).toBeNull()
+      if (confirmed) expect(owner.abort).toHaveBeenCalledExactlyOnceWith(owner.sessionId, active.turnRef)
+      else expect(owner.abort).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['expired', 'changed', 'flagged'] as const)(
+    'keeps a %s obligation out of new project turns',
+    async (reason) => {
+      const a = await coordinateProject(begin(), reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      settle(owner.receive(a.deliveryId))
+      if (reason === 'changed')
+        pa.updateProject(project, { expectedRevision: 1, instructions: 'Revised project instructions' })
+      else
+        dbh.db
+          .update(assignments)
+          .set(reason === 'expired' ? { deadlineAt: 1 } : { needsReview: true })
+          .where(eq(assignments.deliveryId, a.deliveryId))
+          .run()
+      const b = await coordinateProject(host.next('next', text), reserve())
+      const active = owner.receive(b.deliveryId)
+      const forged = coordinatorRef('d', owner.sessionId, active.sourceRef, a.assignmentRef, a.revision)
+      expect(listParentAssignments(active).map((choice) => choice.ref)).not.toContain(forged)
+      await expect(replyToParent(active, { ...done, assignment: forged })).rejects.toThrow()
+      expect(state(a.deliveryId)?.outcome).toBeNull()
+      await replyToParent(active, done)
+      expect(state(b.deliveryId)?.outcome).toBe('success')
+    }
+  )
+
+  it('allows a confirmed terminal settlement during pause without authorizing another dispatch', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const active = owner.receive(a.deliveryId)
+    pa.updateProject(project, { expectedRevision: 1, state: 'paused' })
+    await expect(dispatchWork(active, { message: text })).rejects.toThrow()
+    await replyToParent(active, done)
+    expect(state(a.deliveryId)?.outcome).toBe('success')
   })
 
   it('holds a damaged branch for review without recreating either side', async () => {
