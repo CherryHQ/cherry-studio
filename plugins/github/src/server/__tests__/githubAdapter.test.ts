@@ -4058,15 +4058,22 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     const reposDir = path.join(tempDir, 'repos')
     try {
       let graphqlCalls = 0
+      const observedQueries: string[] = []
+      const observedCursors: Array<string | undefined> = []
+      const observedLimits: Array<string | undefined> = []
       const { runner } = createMockGh((args) => {
         if (args[0] === 'api' && args.includes('graphql')) {
           graphqlCalls += 1
+          observedQueries.push(getGraphqlField(args, 'query') ?? '')
+          observedCursors.push(getGraphqlField(args, 'cursor'))
+          observedLimits.push(getGraphqlField(args, 'limit'))
           return {
             stdout: JSON.stringify({
               data: {
                 viewer: {
                   login: 'octocat',
                   repositories: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
                     nodes: [
                       {
                         name: 'cherry-studio',
@@ -4153,6 +4160,154 @@ describe('PR review regressions — adapter & inbox contracts', () => {
       // Force reload bypasses the cache.
       await adapter.listAccountRepos({ limit: 50, force: true })
       expect(graphqlCalls).toBe(2)
+
+      // Default limit is 50, query omits defaultBranchRef for speed and requests endCursor, and cursor uses -f string flag.
+      await adapter.listAccountRepos({ cursor: 'cursor-page-2' })
+      expect(graphqlCalls).toBe(3)
+      expect(observedLimits[0]).toBe('50')
+      expect(observedLimits[2]).toBe('50')
+      expect(observedQueries[0]).not.toContain('defaultBranchRef')
+      expect(observedQueries[0]).toContain('endCursor')
+      expect(observedCursors).toEqual([undefined, undefined, 'cursor-page-2'])
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('serves persisted repo snapshot as stale-while-revalidate across restarts and purges it on logout or account switch', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repos-swr-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: persistCache, store: persistStore } = createMemoryCache()
+      let currentUser = 'octocat'
+      let repoSuffix = 'v1'
+      let graphqlCalls = 0
+
+      const { runner } = createMockGh((args) => {
+        if (args[0] === 'api' && args.includes('graphql')) {
+          graphqlCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: currentUser,
+                  repositories: {
+                    pageInfo: { hasNextPage: true, endCursor: `cursor-${repoSuffix}` },
+                    nodes: [
+                      {
+                        name: `app-${repoSuffix}`,
+                        nameWithOwner: `${currentUser}/app-${repoSuffix}`,
+                        description: 'Cached workspace',
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: `https://github.com/${currentUser}/app-${repoSuffix}`,
+                        owner: { login: currentUser, avatarUrl: null }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: '' }
+      })
+
+      const { provider } = createMockVcs()
+
+      // First session populates persistCache and returns fresh result (stale omitted/falsy).
+      const session1 = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache
+      })
+      const first = await session1.listAccountRepos({})
+      expect(graphqlCalls).toBe(1)
+      expect(first.stale).toBeFalsy()
+      expect(first.endCursor).toBe('cursor-v1')
+      expect(persistStore.size).toBe(1)
+
+      // Simulated app restart (empty memoryCache, shared persistCache): returns stale=true with live isCloned without spawning gh.
+      await mkdir(path.join(reposDir, 'octocat', 'app-v1', '.git'), { recursive: true })
+      const session2 = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache
+      })
+      const staleHit = await session2.listAccountRepos({})
+      expect(graphqlCalls).toBe(1)
+      expect(staleHit.stale).toBe(true)
+      expect(staleHit.hasMore).toBe(true)
+      expect(staleHit.endCursor).toBe('cursor-v1')
+      expect(staleHit.items[0]).toMatchObject({
+        nameWithOwner: 'octocat/app-v1',
+        isCloned: true
+      })
+
+      // Background force refresh fetches fresh data from GitHub and updates persistCache.
+      repoSuffix = 'v2'
+      const refreshed = await session2.listAccountRepos({ force: true })
+      expect(graphqlCalls).toBe(2)
+      expect(refreshed.stale).toBeFalsy()
+      expect(refreshed.endCursor).toBe('cursor-v2')
+      expect(refreshed.items[0]?.nameWithOwner).toBe('octocat/app-v2')
+
+      // Memory cache hit stays fresh without hitting gh again.
+      const warm = await session2.listAccountRepos({})
+      expect(graphqlCalls).toBe(2)
+      expect(warm.stale).toBeFalsy()
+      expect(warm.items[0]?.nameWithOwner).toBe('octocat/app-v2')
+
+      // Account switch triggers syncAuthIdentity() -> purges old persisted entries before saving new user's list.
+      currentUser = 'bob'
+      repoSuffix = 'bob-1'
+      const switched = await session2.listAccountRepos({ force: true })
+      expect(switched.viewerLogin).toBe('bob')
+      expect(switched.items[0]?.nameWithOwner).toBe('bob/app-bob-1')
+
+      // Logout / GH_UNAUTHENTICATED purges persisted cache cleanly so restarting after logout doesn't leak repos.
+      const unauthAdapter = createGhCliGitHubAdapter(
+        createMockGh(
+          () =>
+            new CliCommandError('gh', ['api'], 1, '', 'You are not logged into any GitHub hosts. Run gh auth login.')
+        ).runner,
+        {
+          getVcsProvider: () => provider,
+          reposDir,
+          memoryCache: createMemoryCache().handle,
+          persistCache
+        }
+      )
+      await expect(unauthAdapter.listAccountRepos({ force: true })).rejects.toMatchObject({
+        code: 'GH_UNAUTHENTICATED'
+      })
+      expect(persistStore.size).toBe(0)
+
+      // GH_NOT_INSTALLED also deletes the persisted entry when present.
+      persistCache.set(`repoList:v1:github.com:${reposDir}:50`, {
+        viewerLogin: 'bob',
+        host: 'github.com',
+        reposRoot: reposDir,
+        items: [],
+        hasMore: false,
+        endCursor: null
+      })
+      const missingGhAdapter = createGhCliGitHubAdapter(
+        createMockGh(() => new CliBinaryUnavailableError('gh', 'gh missing', 'GH_NOT_INSTALLED')).runner,
+        {
+          getVcsProvider: () => provider,
+          reposDir,
+          memoryCache: createMemoryCache().handle,
+          persistCache
+        }
+      )
+      await expect(missingGhAdapter.listAccountRepos({ force: true })).rejects.toMatchObject({
+        code: 'GH_NOT_INSTALLED'
+      })
+      expect(persistStore.size).toBe(0)
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }

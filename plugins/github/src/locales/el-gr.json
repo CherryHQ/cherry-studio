@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "Δεν βρέθηκαν αποθετήρια GitHub για αυτόν τον λογαριασμό.",
   "workspace.source.github_repo.empty_search": "Δεν βρέθηκαν αντίστοιχα αποθετήρια.",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Φόρτωση περισσότερων",
   "workspace.source.github_repo.private": "Ιδιωτικό",
   "workspace.source.github_repo.search_placeholder": "Αναζήτηση στα αποθετήρια GitHub σας",
   "workspace.source.github_repo.select_required": "Επιλέξτε πρώτα ένα αποθετήριο GitHub.",

@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "Bu hesap için GitHub deposu bulunamadı.",
   "workspace.source.github_repo.empty_search": "Eşleşen depo bulunamadı.",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Daha fazla yükle",
   "workspace.source.github_repo.private": "Özel",
   "workspace.source.github_repo.search_placeholder": "GitHub depolarınızda arayın",
   "workspace.source.github_repo.select_required": "Önce bir GitHub deposu seçin.",

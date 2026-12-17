@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "No GitHub repositories found for this account.",
   "workspace.source.github_repo.empty_search": "No matching repositories found.",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Load more",
   "workspace.source.github_repo.private": "Private",
   "workspace.source.github_repo.search_placeholder": "Search your GitHub repositories",
   "workspace.source.github_repo.select_required": "Select a GitHub repository first.",

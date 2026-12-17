@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "이 계정에서 GitHub 저장소를 찾을 수 없습니다.",
   "workspace.source.github_repo.empty_search": "일치하는 저장소가 없습니다.",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "더 불러오기",
   "workspace.source.github_repo.private": "비공개",
   "workspace.source.github_repo.search_placeholder": "내 GitHub 저장소 검색",
   "workspace.source.github_repo.select_required": "먼저 GitHub 저장소를 선택하세요.",

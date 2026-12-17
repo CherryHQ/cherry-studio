@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "このアカウントの GitHub リポジトリが見つかりません。",
   "workspace.source.github_repo.empty_search": "一致するリポジトリが見つかりません。",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "さらに読み込む",
   "workspace.source.github_repo.private": "プライベート",
   "workspace.source.github_repo.search_placeholder": "アカウントの GitHub リポジトリを検索",
   "workspace.source.github_repo.select_required": "先に GitHub リポジトリを選択してください。",

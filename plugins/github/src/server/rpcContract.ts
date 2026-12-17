@@ -460,7 +460,9 @@ export const AccountRepoListSchema = z.object({
   host: z.string(),
   reposRoot: z.string(),
   items: z.array(AccountRepoItemSchema),
-  hasMore: z.boolean().optional()
+  hasMore: z.boolean().optional(),
+  endCursor: z.string().nullable().optional(),
+  stale: z.boolean().optional()
 })
 export type AccountRepoList = z.infer<typeof AccountRepoListSchema>
 
@@ -893,6 +895,7 @@ export const githubRpcContract = {
         z.object({
           query: z.string().optional(),
           limit: z.number().int().min(1).max(100).optional(),
+          cursor: z.string().min(1).optional(),
           force: z.boolean().optional()
         })
       )

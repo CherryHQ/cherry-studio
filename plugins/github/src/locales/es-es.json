@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "No se encontraron repositorios de GitHub en esta cuenta.",
   "workspace.source.github_repo.empty_search": "No se encontraron repositorios coincidentes.",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Cargar más",
   "workspace.source.github_repo.private": "Privado",
   "workspace.source.github_repo.search_placeholder": "Buscar tus repositorios de GitHub",
   "workspace.source.github_repo.select_required": "Selecciona primero un repositorio de GitHub.",

@@ -331,7 +331,7 @@ export interface GitHubAdapter {
     options?: { readonly onProgress?: (update: CloneProgressUpdate) => void }
   ): Promise<{ readonly path: string; readonly reused: boolean }>
   listAccountRepos(
-    input: { readonly query?: string; readonly limit?: number; readonly force?: boolean },
+    input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
     signal?: AbortSignal
   ): Promise<AccountRepoList>
   getCheckLog(
@@ -1441,13 +1441,19 @@ function normalizeCloneDirKey(targetDir: string): string {
   return path.resolve(targetDir).toLowerCase()
 }
 
+const DEFAULT_ACCOUNT_REPOS_LIMIT = 50
+const REPO_LIST_MEMORY_TTL_MS = 300_000
+const REPO_LIST_PERSIST_TTL_MS = 86_400_000
+const PERSIST_REPO_LIST_KEY_PREFIX = 'repoList:v1:'
+
 const ACCOUNT_REPOS_QUERY = `
-query($limit: Int!) {
+query($limit: Int!, $cursor: String) {
   viewer {
     login
-    repositories(first: $limit, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
+    repositories(first: $limit, after: $cursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: { field: PUSHED_AT, direction: DESC }) {
       pageInfo {
         hasNextPage
+        endCursor
       }
       nodes {
         name
@@ -1458,7 +1464,6 @@ query($limit: Int!) {
         pushedAt
         url
         owner { login avatarUrl(size: 64) }
-        defaultBranchRef { name }
       }
     }
   }
@@ -2573,6 +2578,7 @@ export function createGhCliGitHubAdapter(
     readonly getVcsProvider: () => VcsProvider | null
     readonly getSettings?: () => Promise<GitHubPluginSettings>
     readonly memoryCache?: PluginCacheHandle
+    readonly persistCache?: PluginCacheHandle
     readonly dataDir?: string
     readonly reposDir?: string
   }
@@ -2743,14 +2749,94 @@ export function createGhCliGitHubAdapter(
     readonly commitOid?: string
   }>('prDiff', 30)
   const issueListCache = createManagedCacheNamespace<AccountIssueList>('issueList', 20)
-  const repoListCache = createManagedCacheNamespace<{
+  interface CachedRepoListEntry {
     readonly viewerLogin: string | null
     readonly host: string
     readonly reposRoot: string
     readonly items: readonly Omit<AccountRepoItem, 'isCloned'>[]
     readonly hasMore: boolean
-  }>('repoList', 10)
+    readonly endCursor: string | null
+  }
+
+  const repoListCache = createManagedCacheNamespace<CachedRepoListEntry>('repoList', 10)
   const issueDetailCache = createManagedCacheNamespace<AccountIssueDetail | null>('issueDetail', 50)
+
+  const isValidPersistedRepoItem = (item: unknown): item is Omit<AccountRepoItem, 'isCloned'> => {
+    if (!item || typeof item !== 'object') return false
+    const candidate = item as Record<string, unknown>
+    return (
+      typeof candidate.owner === 'string' &&
+      typeof candidate.repo === 'string' &&
+      typeof candidate.nameWithOwner === 'string' &&
+      (candidate.ownerAvatarUrl === undefined ||
+        candidate.ownerAvatarUrl === null ||
+        typeof candidate.ownerAvatarUrl === 'string') &&
+      (candidate.description === null || typeof candidate.description === 'string') &&
+      typeof candidate.isPrivate === 'boolean' &&
+      typeof candidate.isArchived === 'boolean' &&
+      (candidate.defaultBranch === null || typeof candidate.defaultBranch === 'string') &&
+      (candidate.pushedAt === null || typeof candidate.pushedAt === 'string') &&
+      typeof candidate.url === 'string' &&
+      typeof candidate.localPath === 'string'
+    )
+  }
+
+  const isValidPersistedRepoListSnapshot = (
+    raw: unknown,
+    expectedHost: string,
+    expectedReposRoot: string
+  ): raw is CachedRepoListEntry => {
+    if (!raw || typeof raw !== 'object') return false
+    const candidate = raw as Record<string, unknown>
+    if (
+      (candidate.viewerLogin !== null && typeof candidate.viewerLogin !== 'string') ||
+      candidate.host !== expectedHost ||
+      candidate.reposRoot !== expectedReposRoot ||
+      typeof candidate.hasMore !== 'boolean' ||
+      (candidate.endCursor !== null && typeof candidate.endCursor !== 'string') ||
+      !Array.isArray(candidate.items)
+    ) {
+      return false
+    }
+    return candidate.items.every((item) => isValidPersistedRepoItem(item))
+  }
+
+  const readPersistedRepoList = (
+    persistKey: string,
+    expectedHost: string,
+    expectedReposRoot: string
+  ): CachedRepoListEntry | undefined => {
+    try {
+      const raw = opts.persistCache?.get<unknown>(persistKey)
+      return isValidPersistedRepoListSnapshot(raw, expectedHost, expectedReposRoot) ? raw : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  const writePersistedRepoList = (persistKey: string, entry: CachedRepoListEntry): void => {
+    try {
+      opts.persistCache?.set(persistKey, entry, { ttlMs: REPO_LIST_PERSIST_TTL_MS })
+    } catch {
+      // Persisted cache writes are best-effort; memory cache still holds fresh results.
+    }
+  }
+
+  const deletePersistedRepoList = (persistKey: string): void => {
+    try {
+      opts.persistCache?.delete(persistKey)
+    } catch {
+      // Ignore persist cache deletion failures.
+    }
+  }
+
+  const clearPersistedRepoLists = (): void => {
+    try {
+      opts.persistCache?.clear()
+    } catch {
+      // Ignore persist cache clear failures.
+    }
+  }
 
   const resolveReposTargetRoot = (): string => {
     const reposRoot = opts.reposDir ?? (opts.dataDir ? path.join(opts.dataDir, 'repos') : null)
@@ -2776,6 +2862,9 @@ export function createGhCliGitHubAdapter(
     if (prevIdentity !== undefined && prevIdentity !== nextIdentity) {
       invalidateCaches()
       getCacheEpoch()
+    }
+    if (!authenticated || (prevIdentity !== undefined && prevIdentity !== nextIdentity)) {
+      clearPersistedRepoLists()
     }
     lastAuthIdentityByHost.set(normalizedHost, nextIdentity)
   }
@@ -5665,103 +5754,152 @@ export function createGhCliGitHubAdapter(
     },
 
     async listAccountRepos(input, signal): Promise<AccountRepoList> {
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const reposRoot = resolveReposTargetRoot()
       const settings = await getSettings()
+      if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
-      const limit = Math.min(Math.max(input.limit ?? 100, 1), 100)
-      const cacheKey = JSON.stringify([targetHost, reposRoot, limit])
+      const limit = Math.min(Math.max(input.limit ?? DEFAULT_ACCOUNT_REPOS_LIMIT, 1), 100)
+      const cursor = input.cursor?.trim() || undefined
+      const cacheKey = JSON.stringify([targetHost, reposRoot, limit, cursor ?? null])
+      const persistKey = `${PERSIST_REPO_LIST_KEY_PREFIX}${targetHost}:${reposRoot}:${limit}`
 
-      const cached = await repoListCache.read(cacheKey, 30_000, input.force, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`],
-            {
+      const formatRepoListResponse = (entry: CachedRepoListEntry, stale: boolean): AccountRepoList => {
+        const q = input.query?.trim().toLowerCase() ?? ''
+        const filteredItems = (
+          q
+            ? entry.items.filter(
+                (item) =>
+                  item.nameWithOwner.toLowerCase().includes(q) || (item.description?.toLowerCase().includes(q) ?? false)
+              )
+            : entry.items
+        ).map((item) => ({
+          ...item,
+          isCloned: existsSync(path.join(item.localPath, '.git'))
+        }))
+
+        return {
+          viewerLogin: entry.viewerLogin,
+          host: entry.host,
+          reposRoot: entry.reposRoot,
+          items: filteredItems,
+          ...(entry.hasMore ? { hasMore: true } : {}),
+          ...(entry.endCursor ? { endCursor: entry.endCursor } : {}),
+          ...(stale ? { stale: true } : {})
+        }
+      }
+
+      if (!cursor && !input.force) {
+        const memoryHit = repoListCache.getEntry(cacheKey)
+        if (memoryHit) {
+          return formatRepoListResponse(memoryHit, false)
+        }
+        const persistedHit = readPersistedRepoList(persistKey, targetHost, reposRoot)
+        if (persistedHit) {
+          if (!lastAuthIdentityByHost.has(targetHost) && persistedHit.viewerLogin) {
+            syncAuthIdentity(targetHost, persistedHit.viewerLogin, true)
+          }
+          return formatRepoListResponse(persistedHit, true)
+        }
+      }
+
+      const cached = await repoListCache.read(
+        cacheKey,
+        REPO_LIST_MEMORY_TTL_MS,
+        input.force,
+        signal,
+        async (loadSignal) => {
+          try {
+            const ghArgs = ['api', 'graphql', '-f', `query=${ACCOUNT_REPOS_QUERY}`, '-F', `limit=${limit}`]
+            if (cursor) {
+              ghArgs.push('-f', `cursor=${cursor}`)
+            }
+            const res = await runGhWithRetry(ghArgs, {
               host: targetHost,
               signal: loadSignal,
               timeoutMs: 30_000
-            }
-          )
-          const payload = JSON.parse(res.stdout) as {
-            data?: {
-              viewer?: {
-                login?: string
-                repositories?: {
-                  pageInfo?: { hasNextPage?: boolean } | null
-                  nodes?: Array<{
-                    name?: string
-                    nameWithOwner?: string
-                    description?: string | null
-                    isPrivate?: boolean
-                    isArchived?: boolean
-                    pushedAt?: string | null
-                    url?: string
-                    owner?: { login?: string; avatarUrl?: string | null } | null
-                    defaultBranchRef?: { name?: string } | null
-                  }>
-                }
-              } | null
-            }
-          }
-          const viewer = payload.data?.viewer
-          const viewerLogin = viewer?.login?.trim() || null
-          if (viewerLogin) {
-            syncAuthIdentity(targetHost, viewerLogin, true)
-          }
-
-          const items: Array<Omit<AccountRepoItem, 'isCloned'>> = []
-          for (const node of viewer?.repositories?.nodes ?? []) {
-            if (!node) continue
-            const owner = node.owner?.login?.trim()
-            const repo = node.name?.trim()
-            if (!owner || !repo || !isValidRepoSegment(owner) || !isValidRepoSegment(repo)) continue
-            const localPath = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
-            items.push({
-              owner,
-              repo,
-              nameWithOwner: node.nameWithOwner?.trim() || `${owner}/${repo}`,
-              ownerAvatarUrl: node.owner?.avatarUrl?.trim() || null,
-              description: node.description ?? null,
-              isPrivate: Boolean(node.isPrivate),
-              isArchived: Boolean(node.isArchived),
-              defaultBranch: node.defaultBranchRef?.name ?? null,
-              pushedAt: node.pushedAt ?? null,
-              url: node.url ?? '',
-              localPath
             })
-          }
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: {
+                  login?: string
+                  repositories?: {
+                    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } | null
+                    nodes?: Array<{
+                      name?: string
+                      nameWithOwner?: string
+                      description?: string | null
+                      isPrivate?: boolean
+                      isArchived?: boolean
+                      pushedAt?: string | null
+                      url?: string
+                      owner?: { login?: string; avatarUrl?: string | null } | null
+                    }>
+                  }
+                } | null
+              }
+            }
+            const viewer = payload.data?.viewer
+            const viewerLogin = viewer?.login?.trim() || null
+            if (viewerLogin) {
+              syncAuthIdentity(targetHost, viewerLogin, true)
+            }
 
-          return {
-            viewerLogin,
-            host: targetHost,
-            reposRoot,
-            items,
-            hasMore: Boolean(viewer?.repositories?.pageInfo?.hasNextPage)
+            const items: Array<Omit<AccountRepoItem, 'isCloned'>> = []
+            for (const node of viewer?.repositories?.nodes ?? []) {
+              if (!node) continue
+              const owner = node.owner?.login?.trim()
+              const repo = node.name?.trim()
+              if (!owner || !repo || !isValidRepoSegment(owner) || !isValidRepoSegment(repo)) continue
+              const localPath = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
+              items.push({
+                owner,
+                repo,
+                nameWithOwner: node.nameWithOwner?.trim() || `${owner}/${repo}`,
+                ownerAvatarUrl: node.owner?.avatarUrl?.trim() || null,
+                description: node.description ?? null,
+                isPrivate: Boolean(node.isPrivate),
+                isArchived: Boolean(node.isArchived),
+                defaultBranch: null,
+                pushedAt: node.pushedAt ?? null,
+                url: node.url ?? '',
+                localPath
+              })
+            }
+
+            const entry: CachedRepoListEntry = {
+              viewerLogin,
+              host: targetHost,
+              reposRoot,
+              items,
+              hasMore: Boolean(viewer?.repositories?.pageInfo?.hasNextPage),
+              endCursor: viewer?.repositories?.pageInfo?.endCursor?.trim() || null
+            }
+
+            if (!cursor) {
+              writePersistedRepoList(persistKey, entry)
+            }
+
+            return entry
+          } catch (err) {
+            try {
+              mapAdapterError(err, 'Failed to load GitHub repositories')
+            } catch (mapped) {
+              const code = mapped instanceof PluginError ? mapped.code : undefined
+              if (code === 'GH_NOT_INSTALLED' || code === 'GH_UNAUTHENTICATED') {
+                deletePersistedRepoList(persistKey)
+                repoListCache.delete(cacheKey)
+                if (code === 'GH_UNAUTHENTICATED') {
+                  syncAuthIdentity(targetHost, null, false)
+                }
+              }
+              throw mapped
+            }
           }
-        } catch (err) {
-          mapAdapterError(err, 'Failed to load GitHub repositories')
         }
-      })
+      )
 
-      const q = input.query?.trim().toLowerCase() ?? ''
-      const filteredItems = (
-        q
-          ? cached.items.filter(
-              (item) =>
-                item.nameWithOwner.toLowerCase().includes(q) || (item.description?.toLowerCase().includes(q) ?? false)
-            )
-          : cached.items
-      ).map((item) => ({
-        ...item,
-        isCloned: existsSync(path.join(item.localPath, '.git'))
-      }))
-
-      return {
-        viewerLogin: cached.viewerLogin,
-        host: cached.host,
-        reposRoot: cached.reposRoot,
-        items: filteredItems,
-        ...(cached.hasMore ? { hasMore: true } : {})
-      }
+      return formatRepoListResponse(cached, false)
     },
 
     async listAccountIssues(input, signal): Promise<AccountIssueList> {

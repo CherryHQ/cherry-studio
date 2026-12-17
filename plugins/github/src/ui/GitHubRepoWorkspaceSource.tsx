@@ -22,7 +22,18 @@ import type { AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agen
 import { Badge, Button, Input, ScrollArea } from '@cherrystudio/ui'
 
 import { GITHUB_CLONE_PROGRESS_EVENT, type GitHubCloneProgressPayload } from '../events'
-import type { AccountRepoItem, GhAuthStatus, GitHubRpcContract } from '../server/rpcContract'
+import type { AccountRepoItem, AccountRepoList, GitHubRpcContract } from '../server/rpcContract'
+
+const REPO_PAGE_SIZE = 50
+
+type SetupState = 'not_installed' | 'unauthenticated' | null
+
+function classifyAuthSetupError(err: unknown): SetupState {
+  const code = (err as { readonly code?: unknown })?.code
+  if (code === 'GH_NOT_INSTALLED') return 'not_installed'
+  if (code === 'GH_UNAUTHENTICATED') return 'unauthenticated'
+  return null
+}
 
 function parseInitialNameWithOwner(initialState: unknown): string | null {
   if (!initialState || typeof initialState !== 'object') return null
@@ -71,9 +82,11 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
 
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [auth, setAuth] = useState<GhAuthStatus | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [setupState, setSetupState] = useState<SetupState>(null)
   const [items, setItems] = useState<readonly AccountRepoItem[]>([])
   const [hasMore, setHasMore] = useState(false)
+  const [endCursor, setEndCursor] = useState<string | null>(null)
   const [reposRoot, setReposRoot] = useState<string>('~/.cherrystudio/repos')
   const [existingWorkspacePaths, setExistingWorkspacePaths] = useState<ReadonlySet<string>>(() => new Set())
   const [searchQuery, setSearchQuery] = useState('')
@@ -81,10 +94,37 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
     parseInitialNameWithOwner(initialState)
   )
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null)
 
   const requestSeqRef = useRef(0)
   const activeAbortRef = useRef<AbortController | null>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const applyRepoList = useCallback(
+    (repoResult: AccountRepoList, registeredWorkspaces: readonly { readonly path: string }[]) => {
+      setErrorMessage(null)
+      setSetupState(null)
+      setItems(repoResult.items)
+      setHasMore(Boolean(repoResult.hasMore))
+      setEndCursor(repoResult.endCursor ?? null)
+      setReposRoot(repoResult.reposRoot)
+      setExistingWorkspacePaths(new Set(registeredWorkspaces.map((ws) => normalizeLocalPathForMatch(ws.path))))
+      setSelectedNameWithOwner((prev) =>
+        prev && repoResult.items.some((item) => item.nameWithOwner === prev) ? prev : null
+      )
+    },
+    []
+  )
+
+  const resetToSetupState = useCallback((nextSetup: Exclude<SetupState, null>) => {
+    setSetupState(nextSetup)
+    setErrorMessage(null)
+    setLoadMoreError(null)
+    setItems([])
+    setHasMore(false)
+    setEndCursor(null)
+    setSelectedNameWithOwner(null)
+  }, [])
 
   const loadRepos = useCallback(
     async (force = false) => {
@@ -92,6 +132,8 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
       const controller = new AbortController()
       activeAbortRef.current = controller
       const seq = ++requestSeqRef.current
+      setLoadingMore(false)
+      setLoadMoreError(null)
 
       if (force) {
         setRefreshing(true)
@@ -101,34 +143,41 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
       }
 
       try {
-        const authStatus = await client.auth.status({ force }, { signal: controller.signal })
-        if (controller.signal.aborted || seq !== requestSeqRef.current) return
-        setAuth(authStatus)
-
-        if (!authStatus.installed || !authStatus.authenticated) {
-          setErrorMessage(null)
-          setItems([])
-          setHasMore(false)
-          return
-        }
-
         const [repoResult, registeredWorkspaces] = await Promise.all([
-          client.repos.list({ limit: 100, force }, { signal: controller.signal }),
+          client.repos.list({ limit: REPO_PAGE_SIZE, force }, { signal: controller.signal }),
           workspaceApiRef.current?.list().catch(() => []) ?? Promise.resolve([])
         ])
         if (controller.signal.aborted || seq !== requestSeqRef.current) return
 
-        setErrorMessage(null)
-        setItems(repoResult.items)
-        setHasMore(Boolean(repoResult.hasMore))
-        setReposRoot(repoResult.reposRoot)
-        setExistingWorkspacePaths(new Set(registeredWorkspaces.map((ws) => normalizeLocalPathForMatch(ws.path))))
-        setSelectedNameWithOwner((prev) =>
-          prev && repoResult.items.some((item) => item.nameWithOwner === prev) ? prev : null
-        )
+        applyRepoList(repoResult, registeredWorkspaces)
+
+        if (!force && repoResult.stale) {
+          // Render persisted repos right away while quietly revalidating fresh data from GitHub.
+          setLoading(false)
+          setRefreshing(true)
+          try {
+            const [freshResult, freshWorkspaces] = await Promise.all([
+              client.repos.list({ limit: REPO_PAGE_SIZE, force: true }, { signal: controller.signal }),
+              workspaceApiRef.current?.list().catch(() => []) ?? Promise.resolve([])
+            ])
+            if (controller.signal.aborted || seq !== requestSeqRef.current) return
+            applyRepoList(freshResult, freshWorkspaces)
+          } catch (bgErr) {
+            if (controller.signal.aborted || seq !== requestSeqRef.current) return
+            const authSetup = classifyAuthSetupError(bgErr)
+            if (authSetup) {
+              resetToSetupState(authSetup)
+            }
+          }
+        }
       } catch (err) {
         if (controller.signal.aborted || seq !== requestSeqRef.current) return
-        setErrorMessage(err instanceof Error ? err.message : String(err))
+        const authSetup = classifyAuthSetupError(err)
+        if (authSetup) {
+          resetToSetupState(authSetup)
+        } else {
+          setErrorMessage(err instanceof Error ? err.message : String(err))
+        }
       } finally {
         if (!controller.signal.aborted && seq === requestSeqRef.current) {
           setLoading(false)
@@ -136,8 +185,47 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
         }
       }
     },
-    [client]
+    [applyRepoList, client, resetToSetupState]
   )
+
+  const loadMore = useCallback(async () => {
+    if (!hasMore || !endCursor || loadingMore || disabled) return
+    activeAbortRef.current?.abort()
+    const controller = new AbortController()
+    activeAbortRef.current = controller
+    const seq = ++requestSeqRef.current
+    setRefreshing(false)
+    setLoadingMore(true)
+    setLoadMoreError(null)
+
+    try {
+      const nextPage = await client.repos.list(
+        { limit: REPO_PAGE_SIZE, cursor: endCursor },
+        { signal: controller.signal }
+      )
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return
+      setItems((prev) => {
+        const seen = new Set(prev.map((item) => item.nameWithOwner))
+        const appended = nextPage.items.filter((item) => !seen.has(item.nameWithOwner))
+        return appended.length > 0 ? [...prev, ...appended] : prev
+      })
+      setHasMore(Boolean(nextPage.hasMore))
+      setEndCursor(nextPage.endCursor ?? null)
+      setReposRoot(nextPage.reposRoot)
+    } catch (err) {
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return
+      const authSetup = classifyAuthSetupError(err)
+      if (authSetup) {
+        resetToSetupState(authSetup)
+      } else {
+        setLoadMoreError(err instanceof Error ? err.message : String(err))
+      }
+    } finally {
+      if (!controller.signal.aborted && seq === requestSeqRef.current) {
+        setLoadingMore(false)
+      }
+    }
+  }, [client, disabled, endCursor, hasMore, loadingMore, resetToSetupState])
 
   useEffect(() => {
     void loadRepos(false)
@@ -187,7 +275,7 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
   }
 
   useEffect(() => {
-    if (!selectedItem || errorMessage || !auth?.installed || !auth?.authenticated) {
+    if (!selectedItem || errorMessage || setupState !== null) {
       onDraftChange({
         canSubmit: false,
         executionMode: 'background',
@@ -251,7 +339,7 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
         }
       }
     })
-  }, [auth?.authenticated, auth?.installed, client, errorMessage, onDraftChange, selectedItem, subscribeEvent])
+  }, [client, errorMessage, onDraftChange, selectedItem, setupState, subscribeEvent])
 
   if (errorMessage) {
     return (
@@ -276,7 +364,7 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
     )
   }
 
-  if (loading || !auth) {
+  if (loading) {
     return (
       <div className="flex min-h-60 items-center justify-center gap-2 rounded-lg border border-border-subtle bg-background-subtle px-4 py-6 text-muted-foreground text-xs">
         <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -285,18 +373,19 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
     )
   }
 
-  if (!auth.installed || !auth.authenticated) {
+  if (setupState !== null) {
+    const isInstalled = setupState === 'unauthenticated'
     return (
       <div className="flex min-h-60 flex-col justify-between gap-3 rounded-lg border border-border-subtle bg-background-subtle p-3.5 text-xs">
         <div className="flex items-start gap-2.5">
           <Terminal className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
           <div className="min-w-0 space-y-1.5">
             <p className="font-medium text-foreground">
-              {auth.installed ? t('setup.login_title') : t('setup.install_title')}
+              {isInstalled ? t('setup.login_title') : t('setup.install_title')}
             </p>
-            <p className="text-muted-foreground">{auth.installed ? t('setup.login_hint') : t('setup.install_hint')}</p>
+            <p className="text-muted-foreground">{isInstalled ? t('setup.login_hint') : t('setup.install_hint')}</p>
             <pre className="overflow-x-auto rounded-md bg-muted px-2.5 py-1.5 font-mono text-[11px] text-foreground">
-              {auth.installed ? 'gh auth login' : 'brew install gh\ngh auth login'}
+              {isInstalled ? 'gh auth login' : 'brew install gh\ngh auth login'}
             </pre>
           </div>
         </div>
@@ -314,6 +403,8 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
       </div>
     )
   }
+
+  const isEmptySearch = filteredItems.length === 0 && Boolean(searchQuery.trim())
 
   return (
     <div className="flex min-h-60 flex-col gap-2.5">
@@ -345,16 +436,30 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
 
       <ScrollArea className="h-52 rounded-lg border border-border-subtle bg-background-subtle">
         {filteredItems.length === 0 ? (
-          <div className="flex h-48 flex-col items-center justify-center gap-1 px-4 text-center text-muted-foreground text-xs">
+          <div className="flex h-48 flex-col items-center justify-center gap-1.5 px-4 text-center text-muted-foreground text-xs">
             <span>
               {searchQuery.trim()
                 ? t('workspace.source.github_repo.empty_search')
                 : t('workspace.source.github_repo.empty')}
             </span>
             {searchQuery.trim() && hasMore ? (
-              <span className="text-[11px]">
-                {t('workspace.source.github_repo.truncated_hint', { count: items.length })}
-              </span>
+              <>
+                <span className="text-[11px]">
+                  {t('workspace.source.github_repo.truncated_hint', { count: items.length })}
+                </span>
+                {endCursor ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    loading={loadingMore}
+                    disabled={disabled || loadingMore}
+                    onClick={() => void loadMore()}
+                    className="mt-0.5 h-6 min-h-6 px-2.5 text-[11px]">
+                    {t('workspace.source.github_repo.load_more')}
+                  </Button>
+                ) : null}
+              </>
             ) : null}
           </div>
         ) : (
@@ -433,11 +538,27 @@ export function GitHubRepoWorkspaceSource({ disabled, initialState, onDraftChang
         )}
       </ScrollArea>
 
-      {hasMore ? (
-        <p className="px-0.5 text-[11px] text-muted-foreground">
-          {t('workspace.source.github_repo.truncated_hint', { count: items.length })}
-        </p>
+      {hasMore && !isEmptySearch ? (
+        <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] text-muted-foreground">
+          <span className="min-w-0 truncate">
+            {t('workspace.source.github_repo.truncated_hint', { count: items.length })}
+          </span>
+          {endCursor ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              loading={loadingMore}
+              disabled={disabled || loadingMore}
+              onClick={() => void loadMore()}
+              className="h-6 min-h-6 shrink-0 px-2 text-[11px]">
+              {t('workspace.source.github_repo.load_more')}
+            </Button>
+          ) : null}
+        </div>
       ) : null}
+
+      {loadMoreError ? <p className="px-0.5 text-[11px] text-error-subtle-foreground">{loadMoreError}</p> : null}
 
       <div className="flex items-center gap-1.5 px-0.5 text-muted-foreground text-xs">
         <FolderGit2 className="size-3.5 shrink-0" aria-hidden="true" />

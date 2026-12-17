@@ -26,6 +26,7 @@ export const githubServerPlugin = defineServerPlugin({
         ctx.getProviders(vcsProviderToken).find((provider) => provider.id === gitProviderId) ?? null,
       getSettings,
       memoryCache: ctx.memoryCache,
+      persistCache: ctx.persistCache,
       dataDir: ctx.paths.data,
       reposDir: ctx.paths.userAssets
     })

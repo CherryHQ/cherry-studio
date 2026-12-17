@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "目前帳號下找不到 GitHub 倉庫。",
   "workspace.source.github_repo.empty_search": "找不到符合的倉庫。",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "載入更多",
   "workspace.source.github_repo.private": "私人",
   "workspace.source.github_repo.search_placeholder": "搜尋此帳號下的 GitHub 倉庫",
   "workspace.source.github_repo.select_required": "請先選擇一個 GitHub 倉庫。",

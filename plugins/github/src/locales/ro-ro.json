@@ -440,6 +440,7 @@
   "workspace.source.github_repo.empty": "Nu s-au găsit depozite GitHub pentru acest cont.",
   "workspace.source.github_repo.empty_search": "Nu s-au găsit depozite potrivite.",
   "workspace.source.github_repo.label": "GitHub",
+  "workspace.source.github_repo.load_more": "Încarcă mai multe",
   "workspace.source.github_repo.private": "Privat",
   "workspace.source.github_repo.search_placeholder": "Căutați depozitele dvs. GitHub",
   "workspace.source.github_repo.select_required": "Selectați mai întâi un depozit GitHub.",

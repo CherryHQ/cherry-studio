@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { PluginError } from '@cherrystudio/plugin-sdk'
 import type { AgentWorkspaceSourceDraft } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { GITHUB_CLONE_PROGRESS_EVENT, type GitHubCloneProgressPayload } from '../../events'
@@ -133,22 +134,30 @@ describe('GitHubRepoWorkspaceSource', () => {
     vi.clearAllMocks()
   })
 
-  it('guides the user when gh CLI is missing or unauthenticated and reloads on recheck', async () => {
-    mockAuthStatus
-      .mockResolvedValueOnce({ installed: false, authenticated: false, host: 'github.com', username: null })
-      .mockResolvedValueOnce({ installed: true, authenticated: false, host: 'github.com', username: null })
-      .mockResolvedValueOnce({ installed: true, authenticated: true, host: 'github.com', username: 'octocat' })
+  it('guides the user when gh CLI is missing or unauthenticated via repos.list and reloads on recheck without calling auth.status', async () => {
+    mockReposList
+      .mockRejectedValueOnce(new PluginError('GH_NOT_INSTALLED', 'gh not installed'))
+      .mockRejectedValueOnce(new PluginError('GH_UNAUTHENTICATED', 'not logged in'))
+      .mockResolvedValueOnce({
+        viewerLogin: 'octocat',
+        host: 'github.com',
+        reposRoot: '/Users/jd/.cherrystudio/repos',
+        items: REPO_ITEMS
+      })
 
     render(<GitHubRepoWorkspaceSource disabled={false} onDraftChange={() => {}} />)
 
     expect(await screen.findByText('setup.install_title')).toBeTruthy()
+    expect(mockAuthStatus).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'common.recheck' }))
 
     expect(await screen.findByText('setup.login_title')).toBeTruthy()
+    expect(mockAuthStatus).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'common.recheck' }))
 
     expect(await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })).toBeTruthy()
-    expect(mockAuthStatus).toHaveBeenLastCalledWith({ force: true }, { signal: expect.any(AbortSignal) })
+    expect(mockAuthStatus).not.toHaveBeenCalled()
+    expect(mockReposList).toHaveBeenLastCalledWith({ limit: 50, force: true }, { signal: expect.any(AbortSignal) })
   })
 
   it('renders repo status badges, filters the list, refreshes with force, and clones the selected repo', async () => {
@@ -226,8 +235,190 @@ describe('GitHubRepoWorkspaceSource', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'common.refresh' }))
     await waitFor(() =>
-      expect(mockReposList).toHaveBeenLastCalledWith({ limit: 100, force: true }, { signal: expect.any(AbortSignal) })
+      expect(mockReposList).toHaveBeenLastCalledWith({ limit: 50, force: true }, { signal: expect.any(AbortSignal) })
     )
+  })
+
+  it('renders stale persisted items immediately while revalidating in background and handles transient vs auth errors', async () => {
+    const draftRef: { current: AgentWorkspaceSourceDraft | null } = { current: null }
+    let resolveBg!: (value: {
+      viewerLogin: string
+      host: string
+      reposRoot: string
+      items: readonly AccountRepoItem[]
+      hasMore?: boolean
+      endCursor?: string | null
+    }) => void
+    mockReposList
+      .mockResolvedValueOnce({
+        viewerLogin: 'octocat',
+        host: 'github.com',
+        reposRoot: '/Users/jd/.cherrystudio/repos',
+        items: [REPO_ITEMS[0]],
+        hasMore: true,
+        endCursor: 'cursor-1',
+        stale: true
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveBg = resolve
+          })
+      )
+
+    render(
+      <GitHubRepoWorkspaceSource
+        disabled={false}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+
+    // Stale cache renders immediately and kicks off background force: true revalidation.
+    const cachedOption = await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })
+    expect(screen.queryByText('common.loading')).toBeNull()
+    await waitFor(() => expect(resolveBg).toBeDefined())
+    expect(mockReposList).toHaveBeenNthCalledWith(1, { limit: 50, force: false }, { signal: expect.any(AbortSignal) })
+    expect(mockReposList).toHaveBeenNthCalledWith(2, { limit: 50, force: true }, { signal: expect.any(AbortSignal) })
+
+    // Selecting from the stale cache works immediately while background refresh runs.
+    fireEvent.click(cachedOption)
+    expect(draftRef.current?.canSubmit).toBe(true)
+
+    resolveBg({
+      viewerLogin: 'octocat',
+      host: 'github.com',
+      reposRoot: '/Users/jd/.cherrystudio/repos',
+      items: REPO_ITEMS,
+      hasMore: false,
+      endCursor: null
+    })
+    expect(await screen.findByRole('option', { name: /octocat\/secret-notes/ })).toBeTruthy()
+    expect(draftRef.current?.canSubmit).toBe(true)
+
+    // Transient background SWR failure keeps cached items visible and selectable.
+    cleanup()
+    vi.clearAllMocks()
+    let rejectTransient!: (err: Error) => void
+    mockReposList
+      .mockResolvedValueOnce({
+        viewerLogin: 'octocat',
+        host: 'github.com',
+        reposRoot: '/Users/jd/.cherrystudio/repos',
+        items: [REPO_ITEMS[0]],
+        stale: true
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectTransient = reject
+          })
+      )
+    render(
+      <GitHubRepoWorkspaceSource
+        disabled={false}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+    fireEvent.click(await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ }))
+    await waitFor(() => expect(rejectTransient).toBeDefined())
+    rejectTransient(new Error('Temporary upstream timeout'))
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'common.refresh' }).disabled).toBe(false)
+    )
+    expect(screen.getByRole('option', { name: /CherryHQ\/cherry-studio/ })).toBeTruthy()
+    expect(screen.queryByText('Temporary upstream timeout')).toBeNull()
+    expect(draftRef.current?.canSubmit).toBe(true)
+
+    // Auth failure during background SWR clears stale repos, disables canSubmit, and shows login card.
+    cleanup()
+    vi.clearAllMocks()
+    let rejectAuth!: (err: Error) => void
+    mockReposList
+      .mockResolvedValueOnce({
+        viewerLogin: 'octocat',
+        host: 'github.com',
+        reposRoot: '/Users/jd/.cherrystudio/repos',
+        items: [REPO_ITEMS[0]],
+        stale: true
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectAuth = reject
+          })
+      )
+    render(
+      <GitHubRepoWorkspaceSource
+        disabled={false}
+        onDraftChange={(draft) => {
+          draftRef.current = draft
+        }}
+      />
+    )
+    fireEvent.click(await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ }))
+    await waitFor(() => expect(rejectAuth).toBeDefined())
+    rejectAuth(new PluginError('GH_UNAUTHENTICATED', 'not logged in'))
+    expect(await screen.findByText('setup.login_title')).toBeTruthy()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(draftRef.current?.canSubmit).toBe(false)
+  })
+
+  it('loads additional pages with cursor pagination, deduplicates items, and hides load more when exhausted', async () => {
+    const page2Repo: AccountRepoItem = {
+      owner: 'octocat',
+      repo: 'archive-tool',
+      nameWithOwner: 'octocat/archive-tool',
+      description: 'Second page repo',
+      isPrivate: false,
+      isArchived: false,
+      defaultBranch: null,
+      pushedAt: '2026-12-01T00:00:00Z',
+      url: 'https://github.com/octocat/archive-tool',
+      localPath: '/Users/jd/.cherrystudio/repos/octocat/archive-tool',
+      isCloned: false
+    }
+
+    mockReposList
+      .mockResolvedValueOnce({
+        viewerLogin: 'octocat',
+        host: 'github.com',
+        reposRoot: '/Users/jd/.cherrystudio/repos',
+        items: REPO_ITEMS,
+        hasMore: true,
+        endCursor: 'cursor-page-1'
+      })
+      .mockRejectedValueOnce(new Error('Pagination timeout'))
+      .mockResolvedValueOnce({
+        viewerLogin: 'octocat',
+        host: 'github.com',
+        reposRoot: '/Users/jd/.cherrystudio/repos',
+        items: [REPO_ITEMS[1], page2Repo],
+        hasMore: false,
+        endCursor: null
+      })
+
+    render(<GitHubRepoWorkspaceSource disabled={false} onDraftChange={() => {}} />)
+
+    await screen.findByRole('option', { name: /CherryHQ\/cherry-studio/ })
+    const loadMoreBtn = screen.getByRole('button', { name: 'workspace.source.github_repo.load_more' })
+    fireEvent.click(loadMoreBtn)
+
+    expect(await screen.findByText('Pagination timeout')).toBeTruthy()
+    expect(mockReposList).toHaveBeenLastCalledWith(
+      { limit: 50, cursor: 'cursor-page-1' },
+      { signal: expect.any(AbortSignal) }
+    )
+
+    // Existing items stay visible and retrying Load more succeeds.
+    fireEvent.click(screen.getByRole('button', { name: 'workspace.source.github_repo.load_more' }))
+    expect(await screen.findByRole('option', { name: /octocat\/archive-tool/ })).toBeTruthy()
+    expect(screen.getAllByRole('option')).toHaveLength(3)
+    expect(screen.queryByRole('button', { name: 'workspace.source.github_repo.load_more' })).toBeNull()
+    expect(screen.queryByText('Pagination timeout')).toBeNull()
   })
 
   it('surfaces errors and retries loading account repositories without flashing the empty list', async () => {
