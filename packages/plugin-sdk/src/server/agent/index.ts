@@ -106,12 +106,15 @@ export const agentContextProviderHook = defineCollectorHook<AgentContextInput, A
 )
 /**
  * Input passed when an Agent session turn starts executing in a workspace.
+ * User prompt text is intentionally omitted so observer hooks do not receive
+ * raw user input by default.
  */
 export interface AgentTurnBeforeInput {
+  /** Runtime-initiated work may have edited the workspace before the host learned of the turn. */
+  timing: 'before-send' | 'already-running'
   sessionId: string
   workspacePath?: string
   assistantMessageId: string
-  promptExcerpt?: string
 }
 
 /**
@@ -125,7 +128,7 @@ export interface AgentTurnAfterInput {
 }
 
 /**
- * Observed when an Agent turn begins, before tool edits run in the workspace.
+ * Check `timing` before using this observation as a pre-edit baseline.
  */
 export const agentTurnBeforeHook = defineObserverHook<AgentTurnBeforeInput>('agent.turn.before')
 

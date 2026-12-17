@@ -600,6 +600,28 @@ export class AgentSessionService {
     if (!agent) throw DataApiErrorFactory.notFound('Agent', agentId)
   }
 
+  /** Batch-check that every id is a live conversation session (not missing, trashed, or background). */
+  assertConversationsAvailable(ids: readonly string[]): void {
+    const uniqueIds = [...new Set(ids)]
+    if (uniqueIds.length === 0) return
+    const db = application.get('DbService').getDb()
+    const found = new Set<string>()
+    for (let i = 0; i < uniqueIds.length; i += SQLITE_INARRAY_CHUNK) {
+      const chunk = uniqueIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+      const rows = db
+        .select({ id: sessionsTable.id })
+        .from(sessionsTable)
+        .where(and(inArray(sessionsTable.id, chunk), conversationFilter, isNull(sessionsTable.deletedAt)))
+        .all()
+      for (const row of rows) found.add(row.id)
+    }
+    for (const id of ids) {
+      if (!found.has(id)) {
+        throw DataApiErrorFactory.notFound('Session', id)
+      }
+    }
+  }
+
   getConversationById(id: string): AgentSessionEntity {
     return this.readById(id, conversationFilter)
   }
@@ -993,10 +1015,9 @@ export class AgentSessionService {
             )
           })()
 
-          const reusableRows = tx
+          const reusableQuery = tx
             .select({
               session: sessionsTable,
-              importMetadata: importedMetadataSql(sessionsTable.id),
               workspace: agentWorkspaceTable
             })
             .from(sessionsTable)
@@ -1021,7 +1042,9 @@ export class AgentSessionService {
               )
             )
             .orderBy(desc(sessionsTable.updatedAt), asc(sessionsTable.id))
-            .all()
+
+          const reusableRows =
+            dto.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM ? reusableQuery.all() : reusableQuery.limit(1).all()
 
           const reusable = reusableRows[0]
           if (reusable) {

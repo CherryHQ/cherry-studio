@@ -935,7 +935,7 @@ describe('permanent deletion confirmation', () => {
           kind: 'conversation',
           target: 'session',
           name: 'Inbox',
-          boundTaskName: 'Daily digest',
+          boundTaskNames: ['Daily digest'],
           action
         })
       })

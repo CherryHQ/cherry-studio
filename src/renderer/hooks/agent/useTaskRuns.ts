@@ -74,23 +74,23 @@ export type TaskConversation = {
   run?: AgentTaskRunAttention['running'][number]
 }
 
-/** The task bound to each conversation, keyed by conversation id. */
-export function useBoundTasks(enabled = true): ReadonlyMap<string, ScheduledTaskEntity> {
+/** The tasks bound to each conversation, keyed by conversation id; several tasks can bind one conversation. */
+export function useBoundTasks(enabled = true): ReadonlyMap<string, readonly ScheduledTaskEntity[]> {
   const { data, refetch } = useQuery('/agent-task-conversations', { enabled })
   useDataChange('/agent-task-conversations', () => {
     if (enabled) coalesceRefresh('/agent-task-conversations', () => void refetch())
   })
-  return useMemo(
-    () =>
-      new Map(
-        (Array.isArray(data) ? data : []).flatMap((task) => (task.reuseSessionId ? [[task.reuseSessionId, task]] : []))
-      ),
-    [data]
-  )
+  return useMemo(() => {
+    const bound = new Map<string, ScheduledTaskEntity[]>()
+    for (const task of Array.isArray(data) ? data : []) {
+      if (task.reuseSessionId) bound.set(task.reuseSessionId, [...(bound.get(task.reuseSessionId) ?? []), task])
+    }
+    return bound
+  }, [data])
 }
 
-/** The bound task of each conversation, keyed by conversation id. */
-export function useTaskConversations(enabled = true): ReadonlyMap<string, TaskConversation> {
+/** The bound tasks of each conversation with their runs in progress, keyed by conversation id. */
+export function useTaskConversations(enabled = true): ReadonlyMap<string, readonly TaskConversation[]> {
   const boundTasks = useBoundTasks(enabled)
   const attention = useTaskRunAttention(enabled)
   return useMemo(() => {
@@ -99,6 +99,8 @@ export function useTaskConversations(enabled = true): ReadonlyMap<string, TaskCo
       const existing = runs.get(run.taskId)
       if (!existing || (existing.startedAt === null && run.startedAt !== null)) runs.set(run.taskId, run)
     }
-    return new Map([...boundTasks].map(([sessionId, task]) => [sessionId, { task, run: runs.get(task.id) }]))
+    return new Map(
+      [...boundTasks].map(([sessionId, tasks]) => [sessionId, tasks.map((task) => ({ task, run: runs.get(task.id) }))])
+    )
   }, [attention, boundTasks])
 }

@@ -4,27 +4,51 @@ import { Trans, useTranslation } from 'react-i18next'
 import { Checkbox, ConfirmDialog, ControlRow, Label } from '@cherrystudio/ui'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
 
-/** Offers to delete a scheduled task together with the conversation it reports to. */
+const NAME_CLASS = 'mx-0.5 font-semibold'
+const listFormat = (language: string) => new Intl.ListFormat(language, { type: 'conjunction' })
+
+// Bolding the joined list also bolded its "and", so several tasks read as one name.
+function TaskNameList({ names }: { names: readonly string[] }) {
+  const { i18n } = useTranslation()
+  return listFormat(i18n.language)
+    .formatToParts(names)
+    .map((part, index) =>
+      part.type === 'element' ? (
+        <strong key={index} className={NAME_CLASS}>
+          {part.value}
+        </strong>
+      ) : (
+        part.value
+      )
+    )
+}
+
+/** Offers to delete the scheduled tasks bound to a conversation together with it. */
 export function BoundTaskDeleteOption({
-  taskName,
+  taskNames,
   checked,
   disabled,
   onCheckedChange
 }: {
-  taskName: string
+  taskNames: readonly string[]
   checked: boolean
   disabled?: boolean
   onCheckedChange: (checked: boolean) => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const checkboxId = useId()
+  const several = taskNames.length > 1
   return (
     <div className="space-y-2">
       <p className="text-muted-foreground text-xs">
         <Trans
-          i18nKey="scheduledTasks.conversation.delete.description"
-          values={{ name: taskName }}
-          components={{ name: <strong className="mx-0.5 font-semibold" /> }}
+          i18nKey={
+            several
+              ? 'scheduledTasks.conversation.delete.descriptionMultiple'
+              : 'scheduledTasks.conversation.delete.description'
+          }
+          values={{ name: several ? listFormat(i18n.language).format(taskNames) : taskNames[0] }}
+          components={{ name: several ? <TaskNameList names={taskNames} /> : <strong className={NAME_CLASS} /> }}
         />
       </p>
       <ControlRow
@@ -37,25 +61,29 @@ export function BoundTaskDeleteOption({
             onCheckedChange={(next) => onCheckedChange(next === true)}
           />
         }>
-        <Label htmlFor={checkboxId}>{t('scheduledTasks.conversation.delete.alsoTask')}</Label>
+        <Label htmlFor={checkboxId}>
+          {t(several ? 'scheduledTasks.conversation.delete.alsoTasks' : 'scheduledTasks.conversation.delete.alsoTask')}
+        </Label>
       </ControlRow>
       {checked && (
-        <p className="pl-6 text-muted-foreground text-xs">{t('scheduledTasks.conversation.delete.taskHint')}</p>
+        <p className="pl-6 text-muted-foreground text-xs">
+          {t(several ? 'scheduledTasks.conversation.delete.tasksHint' : 'scheduledTasks.conversation.delete.taskHint')}
+        </p>
       )}
     </div>
   )
 }
 
-type BoundConversationArchiveParams = { conversationName: string; taskName: string }
+type BoundConversationArchiveParams = { conversationName: string; taskNames: readonly string[] }
 
-/** The user's choice when archiving a bound conversation; null when they cancel. */
+/** The user's choice when archiving a bound conversation, `deleteTask` covering every bound task; null when they cancel. */
 export type BoundConversationArchiveChoice = { deleteTask: boolean } | null
 
 function BoundConversationArchiveDialog({
   open,
   resolve,
   conversationName,
-  taskName
+  taskNames
 }: BoundConversationArchiveParams & PopupInjectedProps<BoundConversationArchiveChoice>) {
   const { t } = useTranslation()
   const [deleteTask, setDeleteTask] = useState(false)
@@ -70,7 +98,7 @@ function BoundConversationArchiveDialog({
           components={{ name: <strong className="mx-0.5 font-semibold" /> }}
         />
       }
-      content={<BoundTaskDeleteOption taskName={taskName} checked={deleteTask} onCheckedChange={setDeleteTask} />}
+      content={<BoundTaskDeleteOption taskNames={taskNames} checked={deleteTask} onCheckedChange={setDeleteTask} />}
       confirmText={t('common.archive')}
       cancelText={t('common.cancel')}
       destructive={deleteTask}
@@ -84,7 +112,7 @@ function BoundConversationArchiveDialog({
   )
 }
 
-/** Asks before archiving a conversation a scheduled task reports to, and whether to delete the task too. */
+/** Asks before archiving a conversation scheduled tasks are bound to, and whether to delete them too. */
 export const boundConversationArchivePopup = createPopup<
   BoundConversationArchiveParams,
   BoundConversationArchiveChoice

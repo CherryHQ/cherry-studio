@@ -434,6 +434,13 @@
       "when": 1797507362871,
       "tag": "0061_agent_task_conversation",
       "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "6",
+      "when": 1797520329987,
+      "tag": "0062_slow_query_indexes",
+      "breakpoints": true
     }
   ],
   "version": "7"

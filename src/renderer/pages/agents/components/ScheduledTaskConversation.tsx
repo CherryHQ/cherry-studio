@@ -1,19 +1,33 @@
-import { AlarmClock, LoaderCircle } from 'lucide-react'
+import { AlarmClock, LoaderCircle, Pause } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
-import { cn } from '@renderer/utils/style'
+import { type TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 
 import { formatRunWhen } from './ScheduledTaskRuns'
 
-// Hides like the row's approval badge, so hover and focus reveal the row actions instead.
 const ROW_STATUS_CLASS =
   'pointer-events-none flex shrink-0 items-center gap-0.5 text-[11px] leading-4 tabular-nums group-hover:hidden group-has-[[data-slot=hover-card-trigger][data-state=open]]:hidden group-has-[[data-resource-list-item-actions]:focus-within]:hidden group-has-[[data-resource-list-item-actions][data-active=true]]:hidden no-hover:flex!'
 
-/** The end of a bound conversation's row: its task's run in progress, pause, end, or next run. */
-export function TaskConversationStatus({ binding, unread }: { binding: TaskConversation; unread?: boolean }) {
+const isPaused = ({ task }: TaskConversation) => task.status === 'paused' || task.status === 'missed'
+
+/** The task a row speaks for: one running, else the next to run, else a paused one, else an ended one. */
+function rowBinding(bindings: readonly TaskConversation[]): TaskConversation {
+  const scheduled = bindings
+    .filter((binding) => !isPaused(binding) && binding.task.status !== 'completed' && binding.task.nextRun)
+    .sort((a, b) => new Date(a.task.nextRun!).getTime() - new Date(b.task.nextRun!).getTime())
+  return bindings.find((binding) => binding.run) ?? scheduled[0] ?? bindings.find(isPaused) ?? bindings[0]
+}
+
+/** The end of a bound conversation's row: its tasks' run in progress, next run, pause, or end. */
+export function TaskConversationStatus({
+  bindings,
+  unread
+}: {
+  bindings: readonly TaskConversation[]
+  unread?: boolean
+}) {
   const { t } = useTranslation()
-  const { task, run } = binding
+  const { task, run } = rowBinding(bindings)
   const text = run
     ? t('agent.tasks.runSummary.running')
     : task.status === 'paused' || task.status === 'missed'
@@ -23,30 +37,26 @@ export function TaskConversationStatus({ binding, unread }: { binding: TaskConve
         : task.nextRun
           ? formatRunWhen(task.nextRun, t)
           : null
+  if (!text) return null
+  const icon = run ? (
+    <LoaderCircle aria-hidden className="size-3 shrink-0 text-info motion-safe:animate-spin" />
+  ) : task.status === 'paused' || task.status === 'missed' ? (
+    <Pause aria-hidden className="size-3 shrink-0" />
+  ) : !unread ? (
+    <AlarmClock aria-hidden className="size-3 shrink-0" />
+  ) : null
+
   return (
-    <span
-      data-testid="scheduled-task-conversation-status"
-      className={cn(ROW_STATUS_CLASS, run ? 'text-info' : 'text-foreground-tertiary')}>
-      {text}
-      {run && (
-        <span className="flex size-5 items-center justify-center">
-          <LoaderCircle aria-hidden className="size-3 motion-safe:animate-spin" />
-        </span>
+    <span data-testid="scheduled-task-conversation-status" className={ROW_STATUS_CLASS}>
+      {unread && (
+        <span
+          role="img"
+          aria-label={t('message.tools.status.done')}
+          className="mr-0.5 size-1.5 shrink-0 rounded-full bg-primary"
+        />
       )}
-      {/* An unread conversation keeps its dot beside a run in progress, and in place of the alarm clock. */}
-      {(unread || !run) && (
-        <span className="flex size-5 items-center justify-center">
-          {unread ? (
-            <span
-              role="img"
-              aria-label={t('message.tools.status.done')}
-              className="size-1.25 rounded-full bg-success"
-            />
-          ) : (
-            <AlarmClock aria-hidden className="size-3" />
-          )}
-        </span>
-      )}
+      {icon}
+      <span className="truncate text-foreground-tertiary">{text}</span>
     </span>
   )
 }

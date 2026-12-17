@@ -48,6 +48,40 @@ function run(id: string, values: Partial<AgentTaskRunListItem>): AgentTaskRunLis
   }
 }
 
+it.each([true, false])('groups delayed runs by local start day as history grows (showTask=%s)', (showTask) => {
+  const at = (id: string, day: number, hour: number) =>
+    run(id, { startedAt: new Date(2026, 11, day, hour).toISOString() })
+  const runs = [at('morning', 16, 0), at('previous', 15, 12), at('delayed', 16, 23)]
+  const list = (items: AgentTaskRunListItem[]) => (
+    <I18nextProvider i18n={i18n}>
+      <TaskRunList
+        runs={items}
+        showTask={showTask}
+        tasks={new Map()}
+        agentLabels={new Map()}
+        hasMore={false}
+        loading={false}
+        onRetry={vi.fn()}
+        onLoadMore={vi.fn()}
+        onViewConversation={vi.fn()}
+        onViewProcess={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+  const view = render(list(runs))
+  expect(screen.getAllByRole('heading')).toHaveLength(2)
+  const [latest, previous] = screen.getAllByRole('region')
+  expect(latest).toHaveTextContent(/delayed.*morning/)
+  expect(previous).toHaveTextContent('previous')
+
+  view.rerender(list([...runs, at('oldest', 14, 12), at('evening', 15, 20)]))
+  const days = screen.getAllByRole('region')
+  expect(days).toHaveLength(3)
+  expect(days[0]).toHaveTextContent(/delayed.*morning/)
+  expect(days[1]).toHaveTextContent(/evening.*previous/)
+  expect(days[2]).toHaveTextContent('oldest')
+})
+
 // A failed relay leaves the report in its conversation, so it must not read as never delivered.
 it('tells a report that never arrived from one its Agent could not reply to', () => {
   render(

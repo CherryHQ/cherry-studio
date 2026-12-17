@@ -180,7 +180,7 @@ describe('SessionItem', () => {
           <SessionItem
             session={session}
             sessionMenuActions={sessionMenuActions}
-            taskConversation={taskConversation}
+            taskConversations={[taskConversation]}
             onDelete={vi.fn()}
             onOpenRenameDialog={vi.fn()}
             onPress={vi.fn()}
