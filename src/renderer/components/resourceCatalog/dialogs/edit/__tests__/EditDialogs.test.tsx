@@ -136,6 +136,9 @@ vi.mock('@renderer/components/ModelSelector', () => ({
       <button type="button" onClick={() => onSelect('provider::old-model')}>
         Pick original model
       </button>
+      <button type="button" onClick={() => onSelect('claude-code::claude-sonnet-4-5')}>
+        Pick subscription model
+      </button>
       <button type="button" onClick={() => onSettingsNavigate?.(settingsNavigateMock)}>
         Open model settings
       </button>
@@ -665,6 +668,15 @@ beforeEach(() => {
           id,
           name: id === MODEL.id ? MODEL.name : 'Old Model'
         },
+        isLoading: false
+      }
+    }
+    if (path === '/providers') {
+      return {
+        data: [
+          { id: 'provider', name: 'Provider', authMethods: ['api-key'] },
+          { id: 'claude-code', name: 'Claude Code', authMethods: ['external-cli'] }
+        ],
         isLoading: false
       }
     }
@@ -1360,6 +1372,25 @@ describe('edit dialogs', () => {
     await waitFor(() => expect(updateAgentMock).toHaveBeenCalledWith({ body: { smallModel: null } }))
 
     await waitFor(() => expect(screen.getAllByText('Not set — follows primary model').length).toBeGreaterThanOrEqual(2))
+  })
+
+  it('clears a gateway tier when the primary switches to the subscription provider', async () => {
+    const user = userEvent.setup()
+    render(<AgentEditDialog open resource={{ ...AGENT, planModel: MODEL.id }} onOpenChange={vi.fn()} />)
+
+    // Suspend autosave, switch only the primary (first selector) across credential
+    // routes, then resume: the gateway Sonnet pin cannot be honored by a subscription
+    // primary, so the dialog must clear it in the same save.
+    const name = screen.getByLabelText('Name')
+    await user.clear(name)
+    await user.click(screen.getAllByRole('button', { name: 'Pick subscription model' })[0])
+    await user.type(name, 'Renamed Agent')
+
+    await waitFor(() =>
+      expect(updateAgentMock).toHaveBeenCalledWith({
+        body: { model: 'claude-code::claude-sonnet-4-5', name: 'Renamed Agent', planModel: null }
+      })
+    )
   })
 
   it("shows a Pi Durable Agent's full prompt and saves edits to its instructions and guidance", async () => {

@@ -170,6 +170,63 @@ describe('AgentService', () => {
       .onConflictDoNothing()
   }
 
+  // Subscription (external-CLI `claude-code` registry preset) and gateway providers for tier routing.
+  const SUBSCRIPTION_MODEL_ID = 'claude-code::claude-sonnet-4-5'
+  const SUBSCRIPTION_TIER_ID = 'claude-code::claude-haiku-4-5'
+  const GATEWAY_MODEL_ID = 'openai::gpt-5'
+
+  async function seedTierModels() {
+    await dbh.db
+      .insert(userProviderTable)
+      .values([
+        {
+          providerId: 'claude-code',
+          presetProviderId: 'claude-code',
+          name: 'Claude Code',
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          providerId: 'openai',
+          presetProviderId: 'openai',
+          name: 'OpenAI',
+          orderKey: generateOrderKeyBetween(null, null)
+        }
+      ])
+      .onConflictDoNothing()
+    await dbh.db
+      .insert(userModelTable)
+      .values([
+        {
+          id: SUBSCRIPTION_MODEL_ID,
+          providerId: 'claude-code',
+          modelId: 'claude-sonnet-4-5',
+          name: 'Claude Sonnet 4.5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: SUBSCRIPTION_TIER_ID,
+          providerId: 'claude-code',
+          modelId: 'claude-haiku-4-5',
+          name: 'Claude Haiku 4.5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        },
+        {
+          id: GATEWAY_MODEL_ID,
+          providerId: 'openai',
+          modelId: 'gpt-5',
+          name: 'GPT-5',
+          capabilities: [],
+          supportsStreaming: true,
+          orderKey: generateOrderKeyBetween(null, null)
+        }
+      ])
+      .onConflictDoNothing()
+  }
+
   async function insertMcpServer(id: string, name?: string): Promise<void> {
     await dbh.db
       .insert(mcpServerTable)
@@ -411,6 +468,51 @@ describe('AgentService', () => {
       const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, created.id))
       expect(row.planModel).toBeNull()
       expect(row.smallModel).toBeNull()
+    })
+
+    // The composer agent-default switch PATCHes only model/modelSessionId; the service is
+    // the shared boundary that must drop tiers the new primary cannot route.
+    it('clears subscription tiers when a model-only update switches to a gateway primary', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: SUBSCRIPTION_TIER_ID,
+        smallModel: SUBSCRIPTION_TIER_ID
+      })
+
+      const updated = agentService.updateAgent(agent.id, { model: TEST_MODEL_ID })
+
+      expect(updated).toMatchObject({ model: TEST_MODEL_ID, planModel: undefined, smallModel: undefined })
+      const [row] = await dbh.db.select().from(agentTable).where(eq(agentTable.id, agent.id))
+      expect(row.planModel).toBeNull()
+      expect(row.smallModel).toBeNull()
+    })
+
+    it('clears off-provider gateway tiers when a model-only update switches to a subscription primary', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({
+        model: TEST_MODEL_ID,
+        planModel: SUBSCRIPTION_TIER_ID,
+        smallModel: TEST_MODEL_ID
+      })
+
+      const updated = agentService.updateAgent(agent.id, { model: SUBSCRIPTION_MODEL_ID })
+
+      // Same-provider subscription tier stays; the gateway tier cannot be pinned by it.
+      expect(updated).toMatchObject({
+        model: SUBSCRIPTION_MODEL_ID,
+        planModel: SUBSCRIPTION_TIER_ID,
+        smallModel: undefined
+      })
+    })
+
+    it('keeps gateway tiers across a gateway-to-gateway primary switch', async () => {
+      await seedTierModels()
+      const agent = await insertAgent({ model: TEST_MODEL_ID, planModel: TEST_MODEL_ID, smallModel: GATEWAY_MODEL_ID })
+
+      const updated = agentService.updateAgent(agent.id, { model: GATEWAY_MODEL_ID })
+
+      expect(updated).toMatchObject({ model: GATEWAY_MODEL_ID, planModel: TEST_MODEL_ID, smallModel: GATEWAY_MODEL_ID })
     })
 
     it('does not mislabel non-skill FK failures as stale selected skills', async () => {
