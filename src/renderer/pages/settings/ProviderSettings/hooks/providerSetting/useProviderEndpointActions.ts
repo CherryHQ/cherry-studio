@@ -40,6 +40,21 @@ function getEndpointActionErrorMessage(error: unknown, fallback: string): string
   return fallback
 }
 
+interface HostPersistOperation {
+  host: string
+  promise: Promise<boolean>
+  settled: Promise<void>
+  /** Whether the operation's PATCH landed; set when it settles. */
+  succeeded: boolean | undefined
+  /**
+   * Last persisted host before this operation, accounting for the
+   * predecessor's outcome (its host when it succeeded, otherwise its own
+   * fallback). Restoring a failed save's claim to this value never marks an
+   * unpersisted host as saved.
+   */
+  fallbackHost: string | undefined
+}
+
 interface UseProviderEndpointActionsParams {
   provider: Provider | undefined
   primaryEndpoint: string
@@ -73,8 +88,10 @@ export function useProviderEndpointActions({
   const lastPersistedApiHostRef = useRef(trim(providerApiHost))
   // Latest queued Host persist. Each new persist chains onto the previous
   // one's settlement at enqueue time, so overlapping saves serialize instead
-  // of racing on one captured in-flight promise.
-  const latestHostPersistRef = useRef<{ host: string; promise: Promise<boolean>; settled: Promise<void> } | null>(null)
+  // of racing on one captured in-flight promise. The latest operation is
+  // retained after it settles so the next save still rebuilds from a fresh
+  // row read instead of the (possibly not-yet-refreshed) provider prop.
+  const latestHostPersistRef = useRef<HostPersistOperation | null>(null)
   const hostPersistPendingRef = useRef(false)
 
   useEffect(() => {
@@ -95,54 +112,70 @@ export function useProviderEndpointActions({
     [primaryEndpoint, provider]
   )
 
-  // Enqueue a Host persist behind any pending one, registering synchronously
-  // so later saves chain onto this one. A queued save rebuilds its payload
-  // from a fresh row read after its predecessor settles; if that read fails
-  // the save aborts instead of falling back to the stale prop snapshot.
+  // Enqueue a Host persist behind any previous one, registering synchronously
+  // so later saves chain onto this one. A save with a predecessor (or a reset,
+  // via forceFreshRead) waits for it to settle, then rebuilds its payload from
+  // a fresh row read; if that read fails the save aborts instead of falling
+  // back to the stale prop snapshot. Only the first save of a mount uses the
+  // prop snapshot, which is server-fresh at mount.
   const enqueueHostPersist = useCallback(
-    (trimmedApiHost: string): Promise<boolean> => {
+    (trimmedApiHost: string, fallbackHost: string, options?: { forceFreshRead?: boolean }): HostPersistOperation => {
       const previous = latestHostPersistRef.current
-      const needsFreshRead = previous !== null && hostPersistPendingRef.current
+      const operation: HostPersistOperation = {
+        host: trimmedApiHost,
+        promise: Promise.resolve(false),
+        settled: Promise.resolve(),
+        succeeded: undefined,
+        fallbackHost
+      }
       const run = async (): Promise<boolean> => {
-        if (!needsFreshRead || !previous || !provider) {
-          const configs = buildNextApiEndpointConfigs(trimmedApiHost)
-          if (!configs) {
-            throw new Error(getEndpointActionErrorMessage(undefined, t('settings.provider.save_failed')))
+        if (previous || options?.forceFreshRead) {
+          if (previous) {
+            await previous.settled
+            operation.fallbackHost = previous.succeeded ? previous.host : (previous.fallbackHost ?? fallbackHost)
           }
-          await patchProvider({ endpointConfigs: configs })
+          if (!provider) {
+            throw new Error()
+          }
+          const fresh = await dataApiService.get(`/providers/${provider.id}`)
+          if (!fresh) {
+            throw new Error()
+          }
+          const snapshot = fresh.endpointConfigs
+          await patchProvider({
+            endpointConfigs: {
+              ...snapshot,
+              [primaryEndpoint]: { ...snapshot?.[primaryEndpoint], baseUrl: trimmedApiHost }
+            }
+          })
           return true
         }
-        await previous.settled
-        const fresh = await dataApiService.get(`/providers/${provider.id}`)
-        if (!fresh) {
-          throw new Error(getEndpointActionErrorMessage(undefined, t('settings.provider.save_failed')))
+        const configs = buildNextApiEndpointConfigs(trimmedApiHost)
+        if (!configs) {
+          throw new Error()
         }
-        const snapshot = fresh.endpointConfigs
-        await patchProvider({
-          endpointConfigs: {
-            ...snapshot,
-            [primaryEndpoint]: { ...snapshot?.[primaryEndpoint], baseUrl: trimmedApiHost }
-          }
-        })
+        await patchProvider({ endpointConfigs: configs })
         return true
       }
-      const promise = run()
-      const operation = { host: trimmedApiHost, promise, settled: Promise.resolve() }
-      operation.settled = promise.then(
-        () => undefined,
-        () => undefined
+      operation.promise = run()
+      operation.settled = operation.promise.then(
+        () => {
+          operation.succeeded = true
+        },
+        () => {
+          operation.succeeded = false
+        }
       )
       void operation.settled.then(() => {
         if (latestHostPersistRef.current === operation) {
-          latestHostPersistRef.current = null
           hostPersistPendingRef.current = false
         }
       })
       latestHostPersistRef.current = operation
       hostPersistPendingRef.current = true
-      return promise
+      return operation
     },
-    [buildNextApiEndpointConfigs, patchProvider, primaryEndpoint, provider, t]
+    [buildNextApiEndpointConfigs, patchProvider, primaryEndpoint, provider]
   )
 
   // Adopt a pending persist for the same host: await its outcome without
@@ -182,11 +215,12 @@ export function useProviderEndpointActions({
       }
       const previousPersistedApiHost = lastPersistedApiHostRef.current
       lastPersistedApiHostRef.current = trimmedApiHost
+      const operation = enqueueHostPersist(trimmedApiHost, previousPersistedApiHost)
       try {
-        await enqueueHostPersist(trimmedApiHost)
+        await operation.promise
       } catch (error) {
         if (lastPersistedApiHostRef.current === trimmedApiHost) {
-          lastPersistedApiHostRef.current = previousPersistedApiHost
+          lastPersistedApiHostRef.current = operation.fallbackHost ?? previousPersistedApiHost
         }
         throw error
       }
@@ -263,11 +297,12 @@ export function useProviderEndpointActions({
 
         const previousPersistedApiHost = lastPersistedApiHostRef.current
         lastPersistedApiHostRef.current = trimmedApiHost
+        const operation = enqueueHostPersist(trimmedApiHost, previousPersistedApiHost)
         try {
-          await enqueueHostPersist(trimmedApiHost)
+          await operation.promise
         } catch (error) {
           if (lastPersistedApiHostRef.current === trimmedApiHost) {
-            lastPersistedApiHostRef.current = previousPersistedApiHost
+            lastPersistedApiHostRef.current = operation.fallbackHost ?? previousPersistedApiHost
           }
           throw error
         }
@@ -369,33 +404,28 @@ export function useProviderEndpointActions({
       danger: true,
       action: async () => {
         debouncedPersistApiHost.cancel()
-        const fresh = await dataApiService.get(`/providers/${provider.id}`).catch((error: unknown) => {
-          throw new Error(getEndpointActionErrorMessage(error, t('settings.provider.save_failed')))
-        })
-        if (!fresh) {
-          throw new Error(getEndpointActionErrorMessage(undefined, t('settings.provider.save_failed')))
-        }
-        const nextEndpointConfigs = {
-          ...fresh.endpointConfigs,
-          [primaryEndpoint]: {
-            ...fresh.endpointConfigs?.[primaryEndpoint],
-            baseUrl: defaultApiHost
-          }
-        }
-
+        // Reset through the same queue as Host saves (with a forced fresh
+        // read) so a still-in-flight autosave cannot land after the reset
+        // and resurrect the superseded host, and a secondary endpoint saved
+        // while the confirmation was open survives.
         const previousPersistedApiHost = lastPersistedApiHostRef.current
         lastPersistedApiHostRef.current = trim(defaultApiHost)
         setApiHost(defaultApiHost)
+        const operation = enqueueHostPersist(trim(defaultApiHost), previousPersistedApiHost, {
+          forceFreshRead: true
+        })
         try {
-          await patchProvider({ endpointConfigs: nextEndpointConfigs })
+          await operation.promise
         } catch (error) {
-          lastPersistedApiHostRef.current = previousPersistedApiHost
+          if (lastPersistedApiHostRef.current === trim(defaultApiHost)) {
+            lastPersistedApiHostRef.current = operation.fallbackHost ?? previousPersistedApiHost
+          }
           logger.error('Failed to reset provider API host', { providerId: provider.id, error })
           throw new Error(getEndpointActionErrorMessage(error, t('settings.provider.save_failed')))
         }
       }
     })
-  }, [apiHost, debouncedPersistApiHost, defaultApiHost, patchProvider, primaryEndpoint, provider, setApiHost, t])
+  }, [apiHost, debouncedPersistApiHost, defaultApiHost, enqueueHostPersist, provider, setApiHost, t])
 
   return {
     commitApiHost,
