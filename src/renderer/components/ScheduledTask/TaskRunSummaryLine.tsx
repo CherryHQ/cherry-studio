@@ -11,7 +11,10 @@ export const TASK_RUN_STATUS_KEYS = {
   completed: 'agent.tasks.logs.completed',
   failed: 'agent.tasks.logs.failed',
   cancelled: 'agent.tasks.logs.cancelled',
-  skipped: 'agent.tasks.logs.skipped'
+  interrupted: 'agent.tasks.logs.interrupted',
+  skipped: 'agent.tasks.logs.skipped',
+  coalesced: 'agent.tasks.logs.coalesced',
+  missed: 'agent.tasks.logs.missed'
 } as const
 
 export function formatTaskCardTime(value: string) {

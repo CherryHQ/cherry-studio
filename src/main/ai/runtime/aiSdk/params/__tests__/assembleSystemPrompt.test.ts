@@ -78,6 +78,16 @@ describe('assembleSystemPrompt', () => {
     expect(out).toContain('fields and Buttons in a Card')
   })
 
+  // Catches picture guidance tied to the inline UI switch, or sent where the model has no way to look a picture up.
+  it('asks for pictures whenever the request can search the web, with or without render_ui', async () => {
+    const assistant = makeAssistant({ prompt: 'base' })
+    const tools = { render_ui: {} } as unknown as ToolSet
+
+    expect(await assembleSystemPrompt({ assistant, model, webSearchEnabled: true })).toContain('## Pictures')
+    expect(await assembleSystemPrompt({ assistant, model, webSearchEnabled: true, tools })).toContain('## Pictures')
+    expect(await assembleSystemPrompt({ assistant, model, tools })).not.toContain('## Pictures')
+  })
+
   describe('reply language', () => {
     const withLanguage = (replyLanguage?: AssistantReplyLanguage) =>
       makeAssistant({ prompt: 'base', settings: { ...makeAssistant().settings, replyLanguage } })

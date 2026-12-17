@@ -63,7 +63,7 @@ export const FileListHeader = memo(function FileListHeader({
   const { t } = useTranslation()
 
   return (
-    <div className={`${FILE_LIST_GRID} mx-3 mb-2 h-10 shrink-0 border-b border-border px-2.5`}>
+    <div className={`${FILE_LIST_GRID} mx-3 mb-2 h-10 shrink-0 border-b-[0.5px] border-border px-2.5`}>
       <div className="flex items-center self-stretch">
         <label className="flex size-full cursor-pointer items-center">
           <Checkbox

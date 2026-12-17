@@ -6,11 +6,9 @@ import * as z from 'zod'
 import { application } from '@application'
 import { decideApproval, type CallRef, type HostPorts, type BehaviorEvent } from '@cherrystudio/agent-behavior'
 import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
-import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
@@ -19,7 +17,7 @@ import { getRawModelId } from '@shared/utils/model'
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
-import { PI_TRANSPORT } from './PiMessageMetadata'
+import { PI_TRANSPORT, projectPiCanonicalToolCall } from './PiMessageMetadata'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
@@ -221,7 +219,7 @@ export function createPiInteractionPorts(
               cherry: {
                 transport: PI_TRANSPORT,
                 toolName: name,
-                canonicalTool: z.json().parse(projectBuiltinToolCall(name, args) ?? projectPiToolCall(name, args)),
+                canonicalTool: z.json().parse(projectPiCanonicalToolCall(name, args)),
                 ...(parentToolCallId ? { parentToolCallId } : {}),
                 ...(details === undefined ? {} : { commandPolicy: z.json().parse(details) })
               }

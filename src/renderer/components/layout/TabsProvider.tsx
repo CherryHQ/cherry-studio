@@ -12,6 +12,7 @@ import {
   CloseConversationTabsContext,
   findClosableConversationTabIds,
   type OpenTabOptions,
+  subscribeCloseConversationTabs,
   TabsContext,
   type TabsContextValue,
   useConversationNavigationOwner
@@ -724,6 +725,7 @@ export function TabsProvider({
   useIpcOn('tab.attached', (tabData) => attachTab(tabData))
 
   useConversationNavigationOwner({ tabs, activeTabId, openTab, setActiveTab })
+  useEffect(() => subscribeCloseConversationTabs(closeConversationTabs), [closeConversationTabs])
 
   /**
    * Get the currently active tab

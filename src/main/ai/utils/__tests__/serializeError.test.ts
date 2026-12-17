@@ -8,6 +8,62 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it('classifies a nested moderation code even when the vendor uses custom wording', () => {
+    const message = 'Request declined due to policy.'
+    const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message } })}\r\n\r\ndata: [DONE]`
+    const data = { message: 'Bad Request', error: { message: frame, code: 'bad_request' } }
+    const api = new APICallError({
+      message: data.message,
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify(data)
+    })
+
+    for (const error of [serializeError(api), serializeError({ ...data, status: 400 })]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'content', message })
+      expect(error).not.toHaveProperty('providerErrorCodeCategory')
+    }
+  })
+
+  it('retains structured recovery categories without exposing provider fields', () => {
+    const payload = { message: 'Bad Request', code: 'invalid_api_key', prompt: 'private prompt' }
+    const api = new APICallError({
+      message: payload.message,
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      data: payload
+    })
+    const retry = new RetryError({ message: 'Failed', reason: 'maxRetriesExceeded', errors: [api] })
+    for (const error of [
+      serializeError(api),
+      serializeError(retry).lastError,
+      serializeError({ ...payload, status: 400 })
+    ]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'auth', providerErrorCodeCategory: 'auth' })
+      expect(JSON.stringify(error)).not.toMatch(/invalid_api_key|private prompt/)
+    }
+  })
+
+  it.each([
+    [{ code: 400 }, 400, 'bad_request'],
+    [{ code: 429 }, 429, 'rate_limit'],
+    [{ status: 429 }, 429, 'rate_limit']
+  ] as const)('preserves inline image error priority for plain objects with %j', (status, statusCode, category) => {
+    const message = 'Too many requests (image/jpeg inlineData is not valid base64)'
+    const error = serializeError({ ...status, type: 'rate_limit_error', message })
+
+    expect(error).toStrictEqual({
+      name: null,
+      message,
+      stack: null,
+      statusCode,
+      providerErrorCategory: category,
+      providerErrorCodeCategory: 'rate_limit'
+    })
+  })
+
   it.each([false, true])('serializes a local SQLite query failure (wrapped=%s)', (wrapped) => {
     const cause = new Database.SqliteError('no such column: "created_at"', 'SQLITE_ERROR')
     const error = wrapped ? new Error('Failed query: private SQL and values', { cause }) : cause

@@ -232,12 +232,10 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
           handleCancel()
         }
       }}>
-      <DialogContent className="gap-5 rounded-2xl border-border-subtle bg-popover p-5 sm:max-w-md">
-        <DialogHeader className="gap-1.5 pr-6">
-          <DialogTitle className="text-sm leading-5 text-foreground">
-            {t('settings.models.provider_key_confirm_title', { provider: displayName })}
-          </DialogTitle>
-          <DialogDescription className="text-sm leading-5 text-muted-foreground">{confirmMessage}</DialogDescription>
+      <DialogContent size="compact">
+        <DialogHeader>
+          <DialogTitle>{t('settings.models.provider_key_confirm_title', { provider: displayName })}</DialogTitle>
+          <DialogDescription>{confirmMessage}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
           <div className="overflow-hidden rounded-xl border border-border-subtle bg-transparent">
@@ -326,7 +324,7 @@ const PopupContainer = ({ id, apiKey: newApiKey, baseUrl, type, name, open, reso
           <Button variant="outline" onClick={handleCancel}>
             {t('common.cancel')}
           </Button>
-          <Button disabled={okDisabled} onClick={handleOk}>
+          <Button variant="emphasis" disabled={okDisabled} onClick={handleOk}>
             {okText}
           </Button>
         </DialogFooter>

@@ -9,7 +9,10 @@ const SEARCH_SNIPPET_MAX_LINE_FRAGMENTS = 3
 const EMAIL_AUTOLINK_REGEX =
   /<([0-9][\w.#$%&'*+/=?^`{|}~-]*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*)>/gi
 
+const MARKDOWN_SYNTAX_CHAR_REGEX = /[`[*#<]/
+
 export function stripMarkdownFormatting(text: string) {
+  if (!MARKDOWN_SYNTAX_CHAR_REGEX.test(text)) return text
   return text
     .replace(/```(?:[^\n]*\n)?([\s\S]*?)```/g, '$1')
     .replace(/!\[(.*?)\]\((.*?)\)/g, '$1')

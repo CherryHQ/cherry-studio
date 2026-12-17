@@ -115,7 +115,7 @@ export const mcpLaunchCommands = defineDoctorCheck({
         variant: errors.length ? 'query_failed' : 'unresolved',
         params: { count: errors.length || failed.length }
       },
-      actions: [{ kind: 'navigate', target: '/settings/mcp' }],
+      actions: [{ kind: 'navigate', target: '/app/marketplace/mcp' }],
       devMessage: `${failed.length} enabled stdio MCP command(s) could not be resolved`,
       evidence: [
         ...errors,

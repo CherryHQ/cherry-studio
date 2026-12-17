@@ -168,7 +168,10 @@ continues to require developer mode.
 
 The provider HTTP Trace keeps request and response bodies in memory for failed
 executions. They remain available until the same message is retried, local
-traces are cleared, or the app restarts. After the user
+traces are cleared, the app restarts, or the retention budget evicts them.
+Failed and approval-paused executions share a budget of 32 executions and
+64 MiB of captured bodies, evicting the earliest failure first. An execution
+that alone exceeds the budget keeps only its newest exchanges. After the user
 opts in, `DiagnosticBundleService` reads the failed message's HTTP Trace spans
 through `TraceStorageService` using an execution reference recorded on the error.
 This preserves approval continuations and prevents an older report from reading

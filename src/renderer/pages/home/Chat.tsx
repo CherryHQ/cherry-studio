@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import { usePreference } from '@data/hooks/usePreference'
 import { ChatLayoutModeProvider } from '@renderer/components/chat/layout/ChatLayoutModeContext'
-import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import {
   ResourcePaneCountButton,
   type ResourcePaneCountButtonProps,
@@ -49,20 +48,22 @@ const NOOP_MULTI_SELECT_MODE_CHANGE: ChatConversationControlsSnapshot['onMention
   undefined
 const NOOP_MODEL_SELECTOR_RESTORE: ChatConversationControlsSnapshot['onMentionedModelSelectorRestore'] = () => undefined
 
-type ChatTopBarControlsProps = Omit<ChatConversationControlsProps, 'iconOnly' | 'side'>
+type ChatTopBarControlsProps = Omit<ChatConversationControlsProps, 'iconOnly' | 'side'> & {
+  topicTitle?: string
+}
 
-function ChatTopBarControls(props: ChatTopBarControlsProps) {
+function ChatTopBarControls({ topicTitle, ...props }: ChatTopBarControlsProps) {
   const { iconOnly } = useConversationTopBarPortalLayout()
-  const profilePane = useProfilePaneToggle()
 
   return (
-    <ChatConversationControls
-      {...props}
-      side="bottom"
-      iconOnly={iconOnly}
-      onAvatarClick={profilePane?.toggle}
-      avatarActive={profilePane?.active}
-    />
+    <>
+      <ChatConversationControls {...props} side="bottom" iconOnly={iconOnly} />
+      {topicTitle && (
+        <span className="min-w-0 truncate text-xs font-medium text-foreground" title={topicTitle}>
+          {topicTitle}
+        </span>
+      )}
+    </>
   )
 }
 
@@ -111,6 +112,7 @@ const Chat: FC<Props> = (props) => {
   const showConversation = Boolean(activeTopic && !centerSurface)
   const isActiveTab = useIsActiveTab()
   const showConversationChrome = !centerSurface
+  const assistantTriggerAction = topicDisplayMode !== 'assistant' ? 'select' : props.sidebarOpen ? 'hidden' : 'edit'
   const activeTopicId = activeTopic?.id
   const citationPanelCitations =
     citationPanelState && citationPanelState.topicId === activeTopicId ? citationPanelState.citations : null
@@ -291,6 +293,9 @@ const Chat: FC<Props> = (props) => {
             conversationControls={
               activeTopic ? (
                 <ChatTopBarControls
+                  topicTitle={
+                    topicDisplayMode === 'assistant' ? activeTopic.name.trim() || t('chat.conversation.new') : undefined
+                  }
                   assistantId={assistantContext.assistant?.id ?? null}
                   assistantName={
                     assistantContext.assistant?.name ??
@@ -316,7 +321,7 @@ const Chat: FC<Props> = (props) => {
                   useMentionedModelSelector
                   showModelControl={false}
                   shouldAutoSelectCreatedAssistant={false}
-                  assistantTriggerAction={topicDisplayMode === 'assistant' ? 'edit' : 'select'}
+                  assistantTriggerAction={assistantTriggerAction}
                   onDialogCloseAutoFocus={handleRestoreComposerFocus}
                   onAssistantChange={handleAssistantChange}
                   onModelSelect={activeConversationControlsSnapshot?.onModelSelect ?? NOOP_MODEL_SELECT}

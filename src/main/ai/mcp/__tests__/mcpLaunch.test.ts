@@ -350,4 +350,88 @@ describe('resolveLaunchCommand', () => {
     await expect(resolve('   ')).rejects.toThrow(/MCP stdio command cannot be empty/)
     expect(commandMock.findCommandInShellEnv).not.toHaveBeenCalled()
   })
+
+  it('evicts a failed runner lookup from resolutionCache so a subsequent call retries and succeeds', async () => {
+    const resolutionCache: LaunchResolutionCache = new Map()
+    const options = {
+      command: 'npx',
+      args: ['-y', 'example-mcp'],
+      loginShellEnv: { PATH: '/usr/bin' },
+      logger,
+      resolutionCache
+    }
+    const transientError = new Error('Transient PATH lookup failure')
+    commandMock.findExecutableInEnv.mockRejectedValueOnce(transientError)
+
+    await expect(resolveLaunchCommand(options)).rejects.toBe(transientError)
+    expect(resolutionCache.size).toBe(0)
+
+    commandMock.findExecutableInEnv.mockResolvedValueOnce('/usr/local/bin/npx')
+    const recovered = await resolveLaunchCommand(options)
+    expect(recovered).toMatchObject({
+      command: '/usr/local/bin/npx',
+      args: ['-y', 'example-mcp'],
+      resolution: 'system'
+    })
+    expect(commandMock.findExecutableInEnv).toHaveBeenCalledTimes(2)
+  })
+
+  it('evicts an aborted lookup from resolutionCache so a subsequent unaborted call succeeds', async () => {
+    const resolutionCache: LaunchResolutionCache = new Map()
+    const options = { command: 'my-server', args: [], loginShellEnv: { PATH: '/usr/bin' }, logger, resolutionCache }
+    const controller = new AbortController()
+    const abortError = new Error('Lookup cancelled')
+    const lookup = deferred<string | null>()
+    commandMock.findCommandInShellEnv.mockReturnValueOnce(lookup.promise)
+
+    const abortedCall = resolveLaunchCommand({ ...options, signal: controller.signal })
+    const assertion = expect(abortedCall).rejects.toBe(abortError)
+    controller.abort(abortError)
+    lookup.reject(abortError)
+    await assertion
+    expect(resolutionCache.size).toBe(0)
+
+    commandMock.findCommandInShellEnv.mockResolvedValueOnce('/opt/tools/my-server')
+    const next = await resolveLaunchCommand(options)
+    expect(next).toEqual({
+      command: '/opt/tools/my-server',
+      args: [],
+      env: {},
+      resolution: 'system'
+    })
+    expect(commandMock.findCommandInShellEnv).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves a replacement cache entry when a runner lookup rejects', async () => {
+    const resolutionCache: LaunchResolutionCache = new Map()
+    const options = { command: 'npx', args: [], loginShellEnv: { PATH: '/usr/bin' }, logger, resolutionCache }
+    const lookup = deferred<string | null>()
+    commandMock.findExecutableInEnv.mockReturnValueOnce(lookup.promise)
+
+    const failed = resolveLaunchCommand(options)
+    const [key, pending] = [...resolutionCache.entries()][0]
+    const replacement = deferred<Awaited<typeof pending>>()
+    resolutionCache.set(key, replacement.promise)
+
+    const error = new Error('Old runner lookup failed')
+    lookup.reject(error)
+    await expect(failed).rejects.toBe(error)
+    expect(resolutionCache.get(key)).toBe(replacement.promise)
+  })
+
+  it.each(['toString', 'constructor', 'valueOf'])(
+    'treats Object.prototype property name %s as a normal non-runner command',
+    async (command) => {
+      const launch = await resolve(command, ['--stdio'])
+
+      expect(commandMock.findCommandInShellEnv).toHaveBeenCalledWith(command, { PATH: '/usr/bin' }, undefined)
+      expect(commandMock.findExecutableInEnv).not.toHaveBeenCalled()
+      expect(launch).toEqual({
+        command,
+        args: ['--stdio'],
+        env: {},
+        resolution: 'unresolved'
+      })
+    }
+  )
 })

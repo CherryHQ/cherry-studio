@@ -9,6 +9,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { Emitter } from '@main/core/lifecycle'
+import type { AutomationAccess } from '@main/services/automation'
 
 import { createAutomationReplServer } from '../automationRepl'
 
@@ -18,7 +19,10 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
   let server: McpServer
   let handle: StdioServerHandle
   let output: CallToolResult
-  let terminal: Emitter<never>
+  let terminal: Emitter<{ sessionId: string; boundary: string }>
+  let live: string
+  let trace: AutomationAccess['traceOperation']
+  const recordComputerOperation = vi.fn()
   let idle: Emitter<never>
 
   beforeEach(async () => {
@@ -34,19 +38,28 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
       .insert(agentSessionTable)
       .values({ id: 'session', agentId: 'agent', workspaceId: 'workspace', name: 'Task', orderKey: 'a0' })
       .run()
+    live = 'message'
+    trace = undefined
+    recordComputerOperation.mockClear()
     terminal = new Emitter()
     idle = new Emitter()
     const get = application.getContainer().get.bind(application.getContainer())
     vi.spyOn(application, 'get').mockImplementation(((name: string) => {
+      if (name === 'PreferenceService')
+        return { get: (key: string) => key === 'app.computer_use.agent_control.enabled' }
+      if (name === 'AiStreamManager') return { recordComputerOperation }
       if (name === 'AutomationReplService')
         return {
-          beginRun: () => ({ execute: async () => output, reset: async () => output, finish: async () => {} }),
+          beginRun: (_owner: unknown, _id: string, access: () => AutomationAccess) => {
+            trace = access().traceOperation
+            return { execute: async () => output, reset: async () => output, finish: async () => {} }
+          },
           close: async () => {}
         }
       if (name === 'AgentSessionRuntimeService')
         return {
           getMcpInteractionHost: () => ({ windowId: 'window' }),
-          getLiveAssistantMessageId: () => 'message',
+          getLiveAssistantMessageId: () => live,
           onTurnTerminal: terminal.event,
           onRuntimeIdle: idle.event
         }
@@ -69,6 +82,30 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     terminal?.dispose()
     idle?.dispose()
     vi.restoreAllMocks()
+  })
+
+  it('routes retained operations to the new reply after a row roll and drops late events after finish', async () => {
+    output = { content: [] }
+    await client.callTool({ name: 'js', arguments: { code: '1' } })
+    const retained = trace!
+    terminal.fire({ sessionId: 'session', boundary: 'row-roll' })
+    live = 'successor'
+    const fields = { operation: 'getAXState', status: 'completed' }
+    retained('message', fields)
+    expect(recordComputerOperation).toHaveBeenCalledWith('agent-session:session', 'successor', fields)
+
+    terminal.fire({ sessionId: 'session', boundary: 'turn' })
+    live = 'unrelated'
+    await client.callTool({ name: 'js', arguments: { code: '2' } })
+    retained('message', fields)
+    expect(recordComputerOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('advertises only the enabled surface over MCP before the first tool call', async () => {
+    const tools = await client.listTools()
+    const description = tools.tools.find((tool) => tool.name === 'js')?.description
+    expect(description).toContain('cherry-computer')
+    expect(description).not.toContain('cherry-browser')
   })
 
   it.each([false, true])(

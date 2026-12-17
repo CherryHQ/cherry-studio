@@ -36,6 +36,22 @@ it('uses the same glyph for the gateway tab and Launchpad tile', () => {
   expect(tabIcon.container.querySelector('svg path')).toHaveAttribute('d', tilePath)
 })
 
+it('uses the settings robot glyph for the Agents tab', () => {
+  const tab: Tab = { id: 'local-agents', type: 'route', url: '/app/local-agents?id=codex', title: 'Agents' }
+  const { container } = render(<TabIcon tab={tab} size={16} />)
+
+  expect(container.querySelector('svg.lucide-bot')).toBeInTheDocument()
+})
+
+it('uses the same Blocks glyph for the Extensions Center tab and sidebar entry', () => {
+  const tab: Tab = { id: 'ext', type: 'route', url: '/app/marketplace/plugins', title: 'Extensions' }
+  const tabIcon = render(<TabIcon tab={tab} size={16} />)
+  const sidebarIcon = render(<SidebarIcon icon="marketplace" size={16} />)
+
+  expect(tabIcon.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+  expect(sidebarIcon.container.querySelector('svg.lucide-blocks')).toBeInTheDocument()
+})
+
 it('shows the website favicon and falls back to a globe when it is missing or fails to load', () => {
   vi.stubGlobal('Image', TestImage)
   const tab: Tab = { id: 'browser', type: 'route', url: '/app/browser?url=https://example.com', title: 'Example' }
@@ -92,5 +108,5 @@ it('shows the saved assistant emoji when the chat tab avatar fails to load', () 
   render(<ChatTab />)
   fireEvent.error(screen.getByRole('presentation'))
   expect(screen.queryByRole('presentation')).not.toBeInTheDocument()
-  expect(screen.getAllByText('🦊').length).toBeGreaterThan(0)
+  expect(screen.getByText('🦊')).toHaveStyle({ fontSize: '16px' })
 })

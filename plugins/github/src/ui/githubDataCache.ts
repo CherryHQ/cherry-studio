@@ -1,0 +1,447 @@
+import { useCallback, useEffect, useRef } from 'react'
+
+import type {
+  AccountIssueDetail,
+  AccountIssueList,
+  AccountPullRequestDetail,
+  AccountPullRequestInbox,
+  GhAuthStatus,
+  PullRequestSummary,
+  WorkspaceGitHubStatus
+} from '../server/rpcContract'
+import { reviewDraftStore } from './prReviewDraftStore'
+
+interface MemoryEntry<T> {
+  value: T
+  updatedAt: number
+}
+
+export interface CachedSnapshot<T> {
+  readonly value: T
+  readonly updatedAt: number
+  readonly isStale: boolean
+  readonly source: 'memory'
+}
+
+export interface SwrCacheOptions {
+  readonly staleTimeMs: number
+  readonly maxMemory: number
+}
+
+export interface SwrCache<T> {
+  get(key: string): CachedSnapshot<T> | null
+  set(key: string, value: T): void
+  fetch(
+    key: string,
+    fetcher: () => Promise<T>,
+    opts?: { readonly force?: boolean; readonly shouldCache?: (value: T) => boolean }
+  ): Promise<T>
+  delete(key: string): void
+  deletePrefix(prefix: string): void
+  clear(): void
+}
+
+const LEGACY_STORAGE_KEYS = [
+  'cherry.plugin.github.prInbox.v1',
+  'cherry.plugin.github.prDetails.v2',
+  'cherry.plugin.github.issueList.v1',
+  'cherry.plugin.github.issueDetails.v1',
+  'cherry.plugin.github.reviewDrafts.v1',
+  'cherry.plugin.github.prMergeMethod.v1'
+] as const
+const LEGACY_VIEWED_PREFIX = 'cherry.github.pr.viewed.'
+
+/** Removes legacy un-managed localStorage entries left by earlier builds. */
+export function purgeLegacyGitHubLocalStorage(): void {
+  if (typeof window === 'undefined') return
+  let storage: Storage
+  try {
+    // oxlint-disable-next-line no-restricted-properties -- Purge legacy pre-migration localStorage entries.
+    storage = window.localStorage
+  } catch {
+    return
+  }
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) {
+      storage.removeItem(key)
+    }
+    const dynamicKeys: string[] = []
+    for (let i = 0; i < storage.length; i += 1) {
+      const k = storage.key(i)
+      if (k && k.startsWith(LEGACY_VIEWED_PREFIX)) dynamicKeys.push(k)
+    }
+    for (const k of dynamicKeys) {
+      storage.removeItem(k)
+    }
+  } catch {
+    // Ignore blocked storage.
+  }
+}
+
+purgeLegacyGitHubLocalStorage()
+
+/**
+ * In-memory LRU SWR cache with generation-fenced clears so host Clear Cache and account switches
+ * immediately purge remote projections and suppress pre-clear in-flight repopulation.
+ */
+export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
+  const memory = new Map<string, MemoryEntry<T>>()
+  const inFlight = new Map<string, Promise<T>>()
+  let generation = 0
+
+  const touchMemory = (key: string, entry: MemoryEntry<T>): void => {
+    memory.delete(key)
+    while (memory.size >= options.maxMemory) {
+      const oldest = memory.keys().next().value
+      if (oldest === undefined) break
+      memory.delete(oldest)
+    }
+    memory.set(key, entry)
+  }
+
+  return {
+    get(key) {
+      const mem = memory.get(key)
+      if (!mem) return null
+      touchMemory(key, mem)
+      return {
+        value: mem.value,
+        updatedAt: mem.updatedAt,
+        isStale: Date.now() - mem.updatedAt >= options.staleTimeMs,
+        source: 'memory'
+      }
+    },
+
+    set(key, value) {
+      touchMemory(key, { value, updatedAt: Date.now() })
+    },
+
+    async fetch(key, fetcher, opts) {
+      const force = opts?.force === true
+      if (!force) {
+        const mem = memory.get(key)
+        if (mem && Date.now() - mem.updatedAt < options.staleTimeMs) {
+          touchMemory(key, mem)
+          return mem.value
+        }
+        const existingFlight = inFlight.get(key)
+        if (existingFlight) return existingFlight
+      }
+
+      const flightGen = generation
+      const promise = fetcher()
+        .then((value) => {
+          if (generation === flightGen && (opts?.shouldCache?.(value) ?? true)) {
+            touchMemory(key, { value, updatedAt: Date.now() })
+          }
+          return value
+        })
+        .finally(() => {
+          if (inFlight.get(key) === promise) {
+            inFlight.delete(key)
+          }
+        })
+
+      if (!force) {
+        inFlight.set(key, promise)
+      }
+      return promise
+    },
+
+    delete(key) {
+      memory.delete(key)
+      inFlight.delete(key)
+    },
+
+    deletePrefix(prefix) {
+      for (const k of [...memory.keys()]) {
+        if (k.startsWith(prefix)) memory.delete(k)
+      }
+      for (const k of [...inFlight.keys()]) {
+        if (k.startsWith(prefix)) inFlight.delete(k)
+      }
+    },
+
+    clear() {
+      generation += 1
+      memory.clear()
+      inFlight.clear()
+    }
+  }
+}
+
+export interface SessionOverviewPrEntry {
+  readonly host?: string
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+  readonly title: string
+  readonly state: PullRequestSummary['state']
+  readonly isDraft: boolean
+  readonly checksFailed: number
+  readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
+export function sessionOverviewPrKey(entry: {
+  readonly host?: string
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+}): string {
+  const host = entry.host?.trim().toLowerCase()
+  if (entry.owner && entry.repo) {
+    const repoPart = `${entry.owner}/${entry.repo}#${entry.number}`
+    return host ? `${host}\0${repoPart}` : repoPart
+  }
+  return `#${entry.number}`
+}
+
+export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
+  const seen = new Set<string>()
+  const result: SessionOverviewPrEntry[] = []
+  for (const entry of entries) {
+    const key = sessionOverviewPrKey(entry).toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(entry)
+  }
+  return result
+}
+
+export const authStatusCache = createSwrCache<GhAuthStatus>({
+  staleTimeMs: 60_000,
+  maxMemory: 4
+})
+
+export const workspaceStatusCache = createSwrCache<WorkspaceGitHubStatus>({
+  staleTimeMs: 30_000,
+  maxMemory: 30
+})
+
+export const sessionPrListCache = createSwrCache<readonly SessionOverviewPrEntry[]>({
+  staleTimeMs: 30_000,
+  maxMemory: 50
+})
+
+export const prInboxCache = createSwrCache<AccountPullRequestInbox>({
+  staleTimeMs: 60_000,
+  maxMemory: 20
+})
+
+export const prDetailCache = createSwrCache<AccountPullRequestDetail>({
+  staleTimeMs: 60_000,
+  maxMemory: 50
+})
+
+export const prDiffCache = createSwrCache<{
+  readonly diff: string
+  readonly truncated: boolean
+  readonly commitOid?: string
+}>({
+  staleTimeMs: 120_000,
+  maxMemory: 30
+})
+
+export const issueListCache = createSwrCache<AccountIssueList>({
+  staleTimeMs: 30_000,
+  maxMemory: 20
+})
+
+export const issueDetailCache = createSwrCache<AccountIssueDetail>({
+  staleTimeMs: 30_000,
+  maxMemory: 50
+})
+
+const cacheClearListeners = new Set<() => void>()
+let lastActiveIdentityKey: string | null = null
+
+export function subscribeGitHubCacheCleared(listener: () => void): () => void {
+  cacheClearListeners.add(listener)
+  return () => {
+    cacheClearListeners.delete(listener)
+  }
+}
+
+export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean }): void {
+  if (!opts?.preserveAuth) {
+    authStatusCache.clear()
+    lastActiveIdentityKey = null
+  }
+  workspaceStatusCache.clear()
+  sessionPrListCache.clear()
+  prInboxCache.clear()
+  prDetailCache.clear()
+  prDiffCache.clear()
+  issueListCache.clear()
+  issueDetailCache.clear()
+  reviewDraftStore.clearAll()
+  purgeLegacyGitHubLocalStorage()
+  if (!opts?.preserveAuth) {
+    for (const listener of [...cacheClearListeners]) {
+      try {
+        listener()
+      } catch {
+        // Isolate subscriber errors.
+      }
+    }
+  }
+}
+
+export function getGitHubIdentityKey(
+  auth: Pick<GhAuthStatus, 'installed' | 'authenticated' | 'host' | 'username'> | null
+): string | null {
+  if (!auth?.installed || !auth.authenticated || !auth.username?.trim()) return null
+  return `${auth.host.trim().toLowerCase()}::${auth.username.trim().toLowerCase()}`
+}
+
+export function syncGitHubIdentity(
+  auth: Pick<GhAuthStatus, 'installed' | 'authenticated' | 'host' | 'username'> | null
+): string | null {
+  const next = getGitHubIdentityKey(auth)
+  if (lastActiveIdentityKey !== null && next !== lastActiveIdentityKey) {
+    clearAllGitHubUiCaches({ preserveAuth: true })
+  }
+  lastActiveIdentityKey = next
+  return next
+}
+
+export function prInboxCacheKey(params: {
+  readonly identityKey: string
+  readonly query: string
+  readonly filter: string
+  readonly state: string
+  readonly sort: string
+  readonly repo?: string
+  readonly author?: string
+  readonly labels?: readonly string[]
+  readonly draft?: string
+  readonly review?: string
+  readonly checks?: string
+  readonly limit: number
+}): string {
+  return JSON.stringify([
+    params.identityKey,
+    params.filter,
+    params.state,
+    params.sort,
+    params.repo ?? '',
+    params.author ?? '',
+    [...(params.labels ?? [])].sort(),
+    params.draft ?? 'all',
+    params.review ?? 'all',
+    params.checks ?? 'all',
+    params.limit,
+    params.query
+  ])
+}
+
+export function prDetailCacheKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return `${identityKey}\0${owner}/${repo}#${number}`
+}
+
+export function prDiffCacheKey(
+  identityKey: string,
+  owner: string,
+  repo: string,
+  number: number,
+  revision: string
+): string {
+  return `${identityKey}\0${owner}/${repo}#${number}@${revision}`
+}
+
+export function issueListCacheKey(params: {
+  readonly identityKey: string
+  readonly query: string
+  readonly scope: string
+  readonly repo: string | null
+  readonly label: string | null
+  readonly state: string
+  readonly sort: string
+  readonly limit: number
+}): string {
+  return JSON.stringify([
+    params.identityKey,
+    params.scope,
+    params.repo ?? '',
+    params.label ?? '',
+    params.state,
+    params.sort,
+    params.limit,
+    params.query
+  ])
+}
+
+export function issueDetailCacheKey(identityKey: string, owner: string, repo: string, number: number): string {
+  return `${identityKey}\0${owner}/${repo}#${number}`
+}
+
+export function workspaceStatusCacheKey(workspacePath: string, sessionId?: string | null): string {
+  return `${workspacePath}\0${sessionId ?? ''}`
+}
+
+export function sessionPrListCacheKey(
+  sessionId: string | null | undefined,
+  workspacePath: string | null | undefined
+): string {
+  return `${sessionId ?? ''}\0${workspacePath ?? ''}`
+}
+
+export function invalidatePrCaches(detailKey?: string): void {
+  workspaceStatusCache.clear()
+  sessionPrListCache.clear()
+  prInboxCache.clear()
+  if (detailKey) {
+    prDetailCache.delete(detailKey)
+    prDiffCache.deletePrefix(`${detailKey}@`)
+  } else {
+    prDetailCache.clear()
+    prDiffCache.clear()
+  }
+}
+
+export function invalidateIssueCaches(detailKey?: string): void {
+  issueListCache.clear()
+  if (detailKey) {
+    issueDetailCache.delete(detailKey)
+  } else {
+    issueDetailCache.clear()
+  }
+}
+
+/**
+ * Debounced hover/focus intent prefetcher matching T3 Code's 150ms dwell heuristic so moving
+ * across rows avoids wasted requests while resting on a row preloads its detail before click.
+ */
+export function useIntentPrefetch<T>(
+  onPrefetch: (target: T) => void,
+  delayMs = 150
+): {
+  readonly schedule: (target: T) => void
+  readonly cancel: () => void
+} {
+  const timerRef = useRef<number | null>(null)
+  const callbackRef = useRef(onPrefetch)
+  callbackRef.current = onPrefetch
+
+  const cancel = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  const schedule = useCallback(
+    (target: T) => {
+      cancel()
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null
+        callbackRef.current(target)
+      }, delayMs)
+    },
+    [cancel, delayMs]
+  )
+
+  useEffect(() => cancel, [cancel])
+
+  return { schedule, cancel }
+}

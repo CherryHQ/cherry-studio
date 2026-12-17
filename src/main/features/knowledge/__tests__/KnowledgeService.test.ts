@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path, { basename, resolve as resolvePath } from 'node:path'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as LifecycleModule from '@main/core/lifecycle'
@@ -12,6 +13,7 @@ import type {
   StartedFileProcessingTask
 } from '@main/features/fileProcessing'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+import { FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED } from '@shared/data/types/fileProcessing'
 import {
   KNOWLEDGE_BASE_ERROR_MISSING_EMBEDDING_MODEL,
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
@@ -414,6 +416,7 @@ describe('KnowledgeService', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    MockMainPreferenceServiceUtils.resetMocks()
     createdItemBaseIds.clear()
     knowledgeBaseCreateMock.mockReturnValue(createBase())
     knowledgeBaseDeleteMock.mockReturnValue(undefined)
@@ -1117,6 +1120,31 @@ describe('KnowledgeService', () => {
     expect(knowledgeItemSetSubtreeStatusTxMock).toHaveBeenCalledWith(expect.anything(), 'kb-1', ['note-1'], 'deleting')
   })
 
+  it('stores a language-independent missing OCR failure and propagates other scheduling errors', async () => {
+    const service = new KnowledgeService()
+    knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'local-document' }))
+    knowledgeItemGetByIdMock.mockReturnValue(
+      createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+    )
+    const schedule = () => ingestionOf(service).scheduleItem('kb-1', 'file-1')
+    const error = Object.assign(new Error('Missing OCR model'), {
+      code: FILE_PROCESSING_ERROR_LOCAL_OCR_MODEL_NOT_DOWNLOADED
+    })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(error)
+    await schedule()
+    expect(knowledgeItemUpdateStatusMock).toHaveBeenCalledWith('file-1', 'failed', {
+      error: 'local_ocr_model_not_downloaded'
+    })
+
+    const other = new Error(error.message)
+    fileProcessingStartTaskMock.mockRejectedValueOnce(other)
+    await expect(schedule()).rejects.toBe(other)
+
+    const unknown = Object.assign(new Error(error.message), { code: 'unknown' })
+    fileProcessingStartTaskMock.mockRejectedValueOnce(unknown)
+    await expect(schedule()).rejects.toBe(unknown)
+  })
+
   it("checks a copied document's file-processing result once its task settles, without polling", async () => {
     const service = new KnowledgeService()
     const processingFile = createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
@@ -1383,6 +1411,40 @@ describe('KnowledgeService', () => {
       }),
       { awaitingCopy: true }
     )
+  })
+
+  describe.each([
+    ['zh-CN', '知识库文件已存在：'],
+    ['en-US', 'Knowledge file already exists: ']
+  ] as const)('processed file conflicts in %s', (language, prefix) => {
+    beforeEach(() => {
+      MockMainPreferenceServiceUtils.setPreferenceValue('app.language', language)
+      knowledgeBaseGetByIdMock.mockReturnValue(createBase({ fileProcessorId: 'doc2x' }))
+      knowledgeItemGetByIdMock.mockReturnValueOnce(
+        createFileItem('file-1', 'kb-1', resolvePath('/docs/source.pdf'), 'processing')
+      )
+    })
+
+    it('reports the relative path reserved by another item', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([
+        createFileItem('file-2', 'kb-1', resolvePath('/docs/source.md'), 'completed')
+      ])
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + 'source.md'
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('reports the full path of an existing file on disk', async () => {
+      knowledgeItemGetItemsByBaseIdMock.mockReturnValue([])
+      fsLstatMock.mockResolvedValueOnce({})
+
+      await expect(ingestionOf(new KnowledgeService()).scheduleItem('kb-1', 'file-1')).rejects.toMatchObject({
+        message: prefix + knowledgeDataPath('kb-1', 'raw', 'source.md')
+      })
+      expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
+    })
   })
 
   it('throws when a file’s processed-markdown name collides with an existing note snapshot', async () => {

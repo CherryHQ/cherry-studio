@@ -9,7 +9,8 @@ import {
   Globe,
   type LucideIcon,
   MessageSquareText,
-  Rss
+  Rss,
+  Scale
 } from 'lucide-react'
 import type { FC } from 'react'
 import { useEffect, useId, useRef, useState } from 'react'
@@ -107,6 +108,14 @@ const AboutSettings: FC = () => {
   const showEnterprise = async () => {
     onOpenWebsite(
       i18n.language.startsWith('zh') ? 'https://enterprise.cherry-ai.com' : 'https://enterprise.cherryai.com/'
+    )
+  }
+
+  const showEditionsComparison = async () => {
+    onOpenWebsite(
+      i18n.language.startsWith('zh')
+        ? 'https://cherryai.com.cn/docs/zh-cn/contact-us/editions-comparison/'
+        : 'https://cherryai.com/docs/en/contact-us/editions-comparison/'
     )
   }
 
@@ -352,6 +361,7 @@ const AboutSettings: FC = () => {
           onAction={() => onOpenWebsite('https://github.com/CherryHQ/cherry-studio')}
         />
         <AboutLinkRow icon={Building2} title={t('settings.about.enterprise.title')} onAction={showEnterprise} />
+        <AboutLinkRow icon={Scale} title={t('settings.about.editions.title')} onAction={showEditionsComparison} />
         <AboutActionRow
           icon={MessageSquareText}
           title={t('settings.about.feedback.title')}

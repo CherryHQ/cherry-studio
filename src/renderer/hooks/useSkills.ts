@@ -323,7 +323,7 @@ export function useSystemSkills(enabled = true) {
     [discover, invalidate]
   )
 
-  return { skills, loading, error, importSkill, importing }
+  return { skills, loading, error, importSkill, importing, refresh: discover }
 }
 
 /**

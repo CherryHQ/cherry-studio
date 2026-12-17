@@ -195,6 +195,14 @@ export const LMStudioModelsResponseSchema = z.object({
   models: z.array(
     z.looseObject({
       key: z.string(),
+      loaded_instances: z
+        .array(
+          z.looseObject({
+            id: z.string(),
+            config: z.looseObject({ context_length: z.number().int().positive().nullish() }).nullish()
+          })
+        )
+        .nullish(),
       display_name: z.string().nullish(),
       capabilities: z
         .looseObject({ vision: z.boolean().nullish(), trained_for_tool_use: z.boolean().nullish() })

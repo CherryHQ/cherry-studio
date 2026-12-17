@@ -1,7 +1,7 @@
 import { application } from '@application'
 import { resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 
 import { isAutomationSkillAvailable } from './automationSkills'
 import { skillService } from './SkillService'
@@ -13,7 +13,7 @@ export async function listPiSessionSkillSources(
 ) {
   const [skills, workspaceSkillPaths] = await Promise.all([
     skillService.list({ agentId: agent.id }),
-    skillService.listLocalSkillPaths(session.workspace.path)
+    skillService.listLocalSkillPaths(getSessionWorkingDirectory(session))
   ])
   const access = resolveAutomationAccess(agent, {
     channelLinked,

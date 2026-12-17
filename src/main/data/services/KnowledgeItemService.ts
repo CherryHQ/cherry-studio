@@ -59,6 +59,7 @@ type SortedKnowledgeItemCursor = {
   sortBy: NonNullable<ListKnowledgeItemsQuery['sortBy']>
   sortOrder: 'asc' | 'desc'
   key: string | number
+  blockedIds?: string[]
   id: string
 }
 
@@ -73,6 +74,8 @@ function decodeSortedKnowledgeItemCursor(
     if (
       value.sortBy !== sortBy ||
       value.sortOrder !== sortOrder ||
+      (value.blockedIds !== undefined &&
+        (!Array.isArray(value.blockedIds) || !value.blockedIds.every((id) => typeof id === 'string'))) ||
       !value.id ||
       typeof value.id !== 'string' ||
       (sortBy === 'name' ? typeof value.key !== 'string' : typeof value.key !== 'number' || !Number.isFinite(value.key))
@@ -140,10 +143,34 @@ function decodeKnowledgeItemListCursor(raw: string | undefined): KnowledgeItemLi
   }
 }
 
+// Bind a whole selection as one parameter to stay within SQLite's variable limit.
+function itemIdSubquery(ids: string[]): SQL {
+  return sql`SELECT value FROM json_each(${JSON.stringify(ids)})`
+}
+
 export class KnowledgeItemService {
   private get db() {
     const dbService = application.get('DbService')
     return dbService.getDb()
+  }
+
+  private blockedDirectoryIds(filters: SQL[]) {
+    const cache = application.get('CacheService')
+    return this.db
+      .select({ id: knowledgeItemTable.id })
+      .from(knowledgeItemTable)
+      .where(and(...filters, eq(knowledgeItemTable.type, 'directory')))
+      .all()
+      .filter(({ id }) => cache.getShared(`knowledge.item.reindex_blocked.${id}`))
+      .map(({ id }) => id)
+  }
+
+  private statusSortColumn(blockedIds: string[]) {
+    // Match the temporary Error badge without changing the indexed item's stored status.
+    const status = blockedIds.length
+      ? sql`case when ${knowledgeItemTable.id} in (select value from json_each(${JSON.stringify(blockedIds)})) then 'failed' else ${knowledgeItemTable.status} end`
+      : knowledgeItemTable.status
+    return sql<number>`case ${status} when 'idle' then 0 when 'preparing' then 1 when 'processing' then 2 when 'reading' then 3 when 'embedding' then 4 when 'completed' then 5 else 6 end`
   }
 
   list(baseId: string, query: ListKnowledgeItemsQuery): KnowledgeItemListResponse {
@@ -167,16 +194,19 @@ export class KnowledgeItemService {
     // pagination cannot surface a later-page directory after an earlier-page file.
     const directoryRank = sql<number>`case when ${knowledgeItemTable.type} = 'directory' then 0 else 1 end`
     const conditions = [...filterConditions]
+    const sortedCursor = sortBy ? decodeSortedKnowledgeItemCursor(query.cursor, sortBy, sortOrder) : null
+    // Freeze temporary blocks across pages so a cache change cannot move a row across the cursor.
+    const blockedIds =
+      sortBy === 'status' ? (sortedCursor?.blockedIds ?? this.blockedDirectoryIds(filterConditions)) : undefined
     const sortColumn =
       sortBy === 'name'
         ? sql<string>`knowledge_item_name(${knowledgeItemTable.type}, ${knowledgeItemTable.data})`
         : sortBy === 'type'
           ? sql<number>`case ${knowledgeItemTable.type} when 'directory' then 0 when 'file' then 1 when 'note' then 2 else 3 end`
-          : sortBy === 'status'
-            ? sql<number>`case ${knowledgeItemTable.status} when 'idle' then 0 when 'preparing' then 1 when 'processing' then 2 when 'reading' then 3 when 'embedding' then 4 when 'completed' then 5 else 6 end`
+          : blockedIds
+            ? this.statusSortColumn(blockedIds)
             : knowledgeItemTable.updatedAt
     const ordering = keysetOrdering(sortColumn, knowledgeItemTable.id, { major: sortOrder, tie: 'asc' })
-    const sortedCursor = sortBy ? decodeSortedKnowledgeItemCursor(query.cursor, sortBy, sortOrder) : null
     if (sortedCursor) conditions.push(ordering.where(sortedCursor))
     const cursor = sortBy ? null : decodeKnowledgeItemListCursor(query.cursor)
     if (cursor) {
@@ -221,6 +251,7 @@ export class KnowledgeItemService {
             ? encodeKnowledgeItemListCursor({
                 sortBy,
                 sortOrder,
+                blockedIds,
                 key: pageRows[pageRows.length - 1].sortValue,
                 id: pageRows[pageRows.length - 1].item.id
               })
@@ -268,11 +299,12 @@ export class KnowledgeItemService {
       return []
     }
 
+    const selected = itemIdSubquery(selectedIds)
     const baseIdByItemId = new Map(
       this.db
         .select({ id: knowledgeItemTable.id, baseId: knowledgeItemTable.baseId })
         .from(knowledgeItemTable)
-        .where(inArray(knowledgeItemTable.id, selectedIds))
+        .where(sql`${knowledgeItemTable.id} IN (${selected})`)
         .all()
         .map((row) => [row.id, row.baseId])
     )
@@ -292,10 +324,7 @@ export class KnowledgeItemService {
       WITH RECURSIVE ancestor(selected_id, id) AS (
         SELECT id, group_id
         FROM knowledge_item
-        WHERE id IN (${sql.join(
-          selectedIds.map((id) => sql`${id}`),
-          sql`, `
-        )})
+        WHERE id IN (${selected})
 
         UNION
 
@@ -322,7 +351,8 @@ export class KnowledgeItemService {
       LEFT JOIN knowledge_item parent
         ON parent.base_id = child.base_id
        AND parent.id = child.group_id
-      WHERE child.status = 'deleting'
+      WHERE child.status != 'completed'
+        AND child.status = 'deleting'
         AND (
           child.group_id IS NULL
           OR parent.id IS NULL
@@ -368,7 +398,12 @@ export class KnowledgeItemService {
     const updatedRows = db
       .update(knowledgeItemTable)
       .set({ status: 'failed', error: reason })
-      .where(inArray(knowledgeItemTable.status, [...KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES]))
+      .where(
+        and(
+          sql`${knowledgeItemTable.status} != 'completed'`,
+          inArray(knowledgeItemTable.status, [...KNOWLEDGE_ITEM_IN_FLIGHT_STATUSES])
+        )
+      )
       .returning({ id: knowledgeItemTable.id })
       .all()
 
@@ -617,14 +652,12 @@ export class KnowledgeItemService {
 
     const dbService = application.get('DbService')
     const rowsAffected = dbService.withWriteTx((tx) => {
-      const targetRows = tx
-        .select({ groupId: knowledgeItemTable.groupId })
-        .from(knowledgeItemTable)
-        .where(and(eq(knowledgeItemTable.baseId, baseId), inArray(knowledgeItemTable.id, uniqueItemIds)))
-        .all()
-      tx.delete(knowledgeItemTable)
-        .where(and(eq(knowledgeItemTable.baseId, baseId), inArray(knowledgeItemTable.id, uniqueItemIds)))
-        .run()
+      const target = and(
+        eq(knowledgeItemTable.baseId, baseId),
+        sql`${knowledgeItemTable.id} IN (${itemIdSubquery(uniqueItemIds)})`
+      )
+      const targetRows = tx.select({ groupId: knowledgeItemTable.groupId }).from(knowledgeItemTable).where(target).all()
+      tx.delete(knowledgeItemTable).where(target).run()
       this.reconcileContainersTx(
         tx,
         baseId,
@@ -642,14 +675,9 @@ export class KnowledgeItemService {
       return []
     }
 
+    const roots = itemIdSubquery(uniqueRootIds)
     const leafFilter = options.leafOnly ? sql`AND item.type IN ('file', 'url', 'note')` : sql``
-    const rootFilter =
-      options.includeRoots === true
-        ? sql``
-        : sql`AND item.id NOT IN (${sql.join(
-            uniqueRootIds.map((id) => sql`${id}`),
-            sql`, `
-          )})`
+    const rootFilter = options.includeRoots === true ? sql`` : sql`AND item.id NOT IN (${roots})`
 
     // CROSS JOIN pins both joins to subtree-first index lookups; without ANALYZE stats
     // SQLite otherwise scans the whole base per recursive step.
@@ -658,10 +686,7 @@ export class KnowledgeItemService {
         SELECT id, type
         FROM knowledge_item
         WHERE base_id = ${baseId}
-          AND id IN (${sql.join(
-            uniqueRootIds.map((id) => sql`${id}`),
-            sql`, `
-          )})
+          AND id IN (${roots})
 
         UNION ALL
 
@@ -874,7 +899,13 @@ export class KnowledgeItemService {
       visited.add(containerId)
 
       const [containerRow] = tx
-        .select()
+        .select({
+          id: knowledgeItemTable.id,
+          type: knowledgeItemTable.type,
+          status: knowledgeItemTable.status,
+          error: knowledgeItemTable.error,
+          groupId: knowledgeItemTable.groupId
+        })
         .from(knowledgeItemTable)
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
         .limit(1)
@@ -904,21 +935,16 @@ export class KnowledgeItemService {
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.groupId, containerId)))
         .all()
 
-      if (Number(stats?.activeCount ?? 0) > 0) {
-        tx.update(knowledgeItemTable)
-          .set({ status: 'processing', error: null })
-          .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
-          .run()
+      const nextStatus: KnowledgeItemStatus =
+        Number(stats?.activeCount ?? 0) > 0
+          ? 'processing'
+          : Number(stats?.failedCount ?? 0) > 0
+            ? 'failed'
+            : 'completed'
+      const nextError = nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null
 
-        if (containerRow.groupId) {
-          queue.push(containerRow.groupId)
-        }
-        continue
-      }
-
-      const nextStatus: KnowledgeItemStatus = Number(stats?.failedCount ?? 0) > 0 ? 'failed' : 'completed'
       tx.update(knowledgeItemTable)
-        .set({ status: nextStatus, error: nextStatus === 'failed' ? CONTAINER_CHILD_FAILURE_ERROR : null })
+        .set({ status: nextStatus, error: nextError })
         .where(and(eq(knowledgeItemTable.baseId, baseId), eq(knowledgeItemTable.id, containerId)))
         .run()
 

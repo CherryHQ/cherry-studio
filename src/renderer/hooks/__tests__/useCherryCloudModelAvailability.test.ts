@@ -111,6 +111,7 @@ function snapshot(overrides: Partial<CherryCloudModelSyncResult> = {}): CherryCl
   return {
     entitledModelIds: [],
     freeModelIds: [],
+    defaultModelId: null,
     availableModelIds: { agent: [], general: [] },
     quotaExhaustedModelIds: [],
     amdActivationRequiredModels: [],

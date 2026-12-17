@@ -1,6 +1,13 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from './navigation'
+import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from './navigation'
+
+export async function openUsage(page: Page): Promise<void> {
+  await openLaunchpad(page)
+  const usage = page.locator('[data-ui~="app.content"]').getByRole('button', { name: 'Usage', exact: true }).last()
+  if (await usage.isVisible()) await usage.click()
+  else await openSettingsSection(page, 'Usage')
+}
 
 export async function openMcpServers(page: Page): Promise<void> {
   await openLaunchpadApp(page, 'Marketplace')

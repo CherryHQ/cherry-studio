@@ -3,10 +3,16 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { mockUseDataChange, mockUseInvalidateCache, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { act, type ReactNode } from 'react'
 import { getI18n } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { RightPanelProvider } from '@renderer/components/chat/panes/Shell'
+import {
+  ConversationTopBarPortalHost,
+  ConversationTopBarPortalProvider
+} from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type * as ToolApprovalOverridesModule from '@renderer/components/composer/useToolApprovalComposerOverrides'
 import type { useTopicCompletion } from '@renderer/hooks/useTopicCompletion'
 import type * as RendererIpc from '@renderer/ipc'
@@ -668,6 +674,41 @@ describe('ChatContent', () => {
     fireEvent.error(greeting.querySelector('img')!)
     expect(within(greeting).getAllByText('🦊').length).toBeGreaterThan(0)
     expect(within(greeting).queryAllByText('🤖')).toHaveLength(0)
+  })
+
+  it('keeps the assistant profile accessible after the only reply is deleted', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const assistantContext = {
+      assistant: { id: topic.assistantId, name: 'Fox', emoji: '🦊', settings: {} }
+    } as NonNullable<Parameters<typeof ChatContent>[0]['assistantContext']>
+    const view = () => (
+      <RightPanelProvider
+        scope={{}}
+        capabilities={[
+          {
+            component: () => null,
+            resolve: () => ({ id: 'profile', instanceKey: 'profile', title: 'Profile', readiness: 'ready' })
+          }
+        ]}
+        onOpenChange={onOpenChange}>
+        <ConversationTopBarPortalProvider>
+          <ConversationTopBarPortalHost />
+          <ChatContent topic={topic} assistantContext={assistantContext} />
+        </ConversationTopBarPortalProvider>
+      </RightPanelProvider>
+    )
+    const { rerender } = render(view())
+    mockUseTopicMessages.mockReturnValue({
+      ...mockUseTopicMessages(),
+      uiMessages: [createUiMessage('history-user', 'user')],
+      activeNodeId: 'history-user'
+    })
+    rerender(view())
+
+    expect(screen.queryByText(getI18n().t('chat.home.welcome_title'))).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: getI18n().t('chat.profile_pane.open', { name: 'Fox' }) }))
+    expect(onOpenChange).toHaveBeenCalledWith(true)
   })
 
   it('keeps the composer visible while topic history is loading', () => {

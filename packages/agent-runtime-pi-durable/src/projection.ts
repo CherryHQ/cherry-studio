@@ -23,7 +23,7 @@ import {
   type Thread
 } from '@cherrystudio/agent-runtime'
 
-import { ContentProjection, entryMessageId, messagePart, previewToolOutput } from './content'
+import { ContentProjection, entryMessageId, messagePart, previewToolOutput, withTask } from './content'
 import type { PreviewTextAppend } from './previewTextAppends'
 
 type AnswerPosition = { readonly inputId: InputId; readonly entryId: string }
@@ -295,7 +295,7 @@ export class DurableProjection {
         type: 'message.tool-output',
         ref: { session: this.ref, id: runtimeId(tool.id) },
         part: tool.index,
-        tool: previewToolOutput(tool.part, slot.output)
+        tool: previewToolOutput(withTask(tool.part, slot.taskId), slot.output)
       })
     }
     for (const change of changes) this.feed.publishPart(change)
@@ -311,7 +311,7 @@ export class DurableProjection {
     if (result.nestedCalls?.calls.length) return false
     const slot = (view.docs['pi.live'] as LiveState | undefined)?.tools?.[slotIndex]
     if (slot?.entry !== entry.id || slot.callId !== result.toolCallId) return false
-    const tool = committed.content.result(result)
+    const tool = committed.content.result(result, slot.taskId ?? entry.byTaskId)
     if (!tool) return false
     committed.content.seal()
     this.committed = { entries: view.entries, content: committed.content }

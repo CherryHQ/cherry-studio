@@ -459,6 +459,25 @@ export class LoggerService {
   }
 
   /**
+   * Check whether a log level will actually be emitted by either Winston or dev console.
+   */
+  public isLevelEnabled(level: LogLevel): boolean {
+    if (this.logger.isLevelEnabled(level)) {
+      return true
+    }
+    if (!DEV_LOGGING) {
+      return false
+    }
+    if (this.envLevel !== LEVEL.NONE && LEVEL_MAP[level] < LEVEL_MAP[this.envLevel]) {
+      return false
+    }
+    if (this.module && this.envShowModules.length > 0 && !this.envShowModules.includes(this.module)) {
+      return false
+    }
+    return true
+  }
+
+  /**
    * Reset log level to environment default
    */
   public resetLevel(): void {

@@ -94,28 +94,42 @@ function Root({
 }
 
 interface HeaderProps {
+  id?: string
   className?: string
   children: React.ReactNode
 }
 
-function Header({ className, children }: HeaderProps) {
-  return <div className={cn('flex max-w-full items-center gap-1.5', className)}>{children}</div>
+function Header({ id, className, children }: HeaderProps) {
+  return (
+    <div id={id} className={cn('flex max-w-full items-center gap-1.5', className)}>
+      {children}
+    </div>
+  )
 }
 
 interface TriggerProps {
   className?: string
+  'aria-labelledby'?: string
   'data-testid'?: string
   chevron?: 'always' | 'hover' | 'none'
   expandable?: boolean
   children: React.ReactNode
 }
 
-function Trigger({ className, 'data-testid': testId, chevron = 'always', expandable = true, children }: TriggerProps) {
+function Trigger({
+  className,
+  'aria-labelledby': ariaLabelledBy,
+  'data-testid': testId,
+  chevron = 'always',
+  expandable = true,
+  children
+}: TriggerProps) {
   const { isExpanded, toggle, contentId } = useMessageDisclosure()
 
   return (
     <button
       type="button"
+      aria-labelledby={ariaLabelledBy}
       aria-expanded={expandable ? isExpanded : undefined}
       aria-controls={expandable ? contentId : undefined}
       data-state={expandable ? (isExpanded ? 'open' : 'closed') : undefined}

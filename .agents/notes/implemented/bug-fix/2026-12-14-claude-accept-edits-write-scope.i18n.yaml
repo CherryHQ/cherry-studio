@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-claude-accept-edits-write-scope.md
+2026-12-14-claude-accept-edits-write-scope.md: 0378e150ce1c22440af9e49653529df98e4ccd97
+2026-12-14-claude-accept-edits-write-scope.zh.md: f0d7ce6556ae8cfd5e6709637087e8807b73bf21

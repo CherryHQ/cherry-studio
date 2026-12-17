@@ -5,7 +5,9 @@ import { useTranslation } from 'react-i18next'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { useMessageDisclosureState } from '../hooks/useMessageDisclosureState'
-import type { ToolResponseLike } from '../tools/toolResponse'
+import { useOptionalIsAgentToolFlowActive } from '../MessageListProvider'
+import type { ToolCallView } from '../tools/model/toolCallView'
+import { toolPhaseToStatus } from '../tools/shared/GenericTools'
 import { MessageDisclosure } from './MessageDisclosure'
 import type { PartEntry } from './messagePartLayouts'
 import { SubagentStatusContext } from './SubagentStatusContext'
@@ -15,7 +17,7 @@ export interface SubtasksSectionProps {
   entries: readonly PartEntry[]
   title?: string
   isActiveTurnProcessing: boolean
-  getToolResponse: (part: CherryMessagePart, partId: string) => ToolResponseLike | undefined
+  getToolCall: (part: CherryMessagePart, partId: string) => ToolCallView | undefined
   isAgentToolFlowActive?: (toolCallId: string) => boolean
   renderEntry: (entry: PartEntry) => React.ReactNode
 }
@@ -25,23 +27,27 @@ export function SubtasksSection({
   entries,
   title,
   isActiveTurnProcessing,
-  getToolResponse,
+  getToolCall,
   isAgentToolFlowActive,
   renderEntry
 }: SubtasksSectionProps) {
   const { t } = useTranslation()
+  const contextIsAgentToolFlowActive = useOptionalIsAgentToolFlowActive()
+  const resolvedIsAgentToolFlowActive = isAgentToolFlowActive ?? contextIsAgentToolFlowActive
   const taskStatus = entries.length ? React.use(SubagentStatusContext) : undefined
   const subagentStatuses = entries.map(({ part, partId, index }) => {
-    const response = getToolResponse(part, partId ?? `${messageId}-part-${index}`)
-    return response ? (taskStatus?.(response.toolCallId, response.status) ?? response.status) : undefined
+    const view = getToolCall(part, partId ?? `${messageId}-part-${index}`)
+    if (!view) return undefined
+    const status = toolPhaseToStatus(view.execution.phase)
+    return taskStatus?.(view.identity.toolCallId, status) ?? status
   })
   const completedSubagents = subagentStatuses.filter((status) => status === 'done').length
   const failedSubagents = subagentStatuses.filter((status) => status === 'error').length
   const stoppedSubagents = subagentStatuses.filter((status) => status === 'cancelled').length
   const allSubagentsCompleted = entries.length > 0 && completedSubagents === entries.length
   const viewingSubagent = entries.some(({ part, partId, index }) => {
-    const response = getToolResponse(part, partId ?? `${messageId}-part-${index}`)
-    return response?.toolCallId && isAgentToolFlowActive?.(response.toolCallId)
+    const view = getToolCall(part, partId ?? `${messageId}-part-${index}`)
+    return view?.identity.toolCallId && resolvedIsAgentToolFlowActive?.(view.identity.toolCallId)
   })
   const [showSubagents, setSubagentsExpanded] = useMessageDisclosureState(
     'subtasks',

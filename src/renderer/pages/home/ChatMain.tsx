@@ -75,7 +75,7 @@ const ChatMain: FC<ChatMainProps> = ({
   })
   return (
     <MessageListProvider value={value}>
-      <MessageList enableSearch />
+      <MessageList enableSearch showAiDisclaimer />
     </MessageListProvider>
   )
 }

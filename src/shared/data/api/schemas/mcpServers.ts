@@ -58,6 +58,12 @@ const MCP_SERVER_MUTABLE_FIELDS = {
 export const CreateMcpServerSchema = McpServerSchema.pick(MCP_SERVER_MUTABLE_FIELDS).partial().required({ name: true })
 export type CreateMcpServerDto = z.infer<typeof CreateMcpServerSchema>
 
+export const ImportMcpServersSchema = z.strictObject({
+  servers: z.array(CreateMcpServerSchema).min(1),
+  idempotencyKey: z.string().min(1).max(128).optional()
+})
+export type ImportMcpServersDto = z.infer<typeof ImportMcpServersSchema>
+
 export const InstallMcpServerPresetSchema = z.strictObject({
   name: z.string().min(1),
   activate: z.boolean()
@@ -119,6 +125,13 @@ export type McpServerSchemas = {
     PATCH: {
       body: ReorderMcpServersBody
       response: void
+    }
+  }
+
+  '/mcp-servers/import': {
+    POST: {
+      body: ImportMcpServersDto
+      response: McpServer[]
     }
   }
 

@@ -1,4 +1,5 @@
 import { createOpenAI } from '@ai-sdk/openai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, generateText, type ModelMessage, wrapLanguageModel } from 'ai'
@@ -6,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { resolveLanguageModel } from '@cherrystudio/ai-core'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 import { routeToolResultMedia } from '../../../../messages/messageCapabilities'
 import { createCustomParamsFetch } from '../../params/customParamsFetch'
@@ -89,6 +91,96 @@ function budgetError(message: string, body: unknown, statusCode = 400, responseB
 }
 
 describe('createRetryableWrap', () => {
+  const toolChoiceMessage = '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set'
+  const toolRequest: LanguageModelV3CallOptions = {
+    prompt: [],
+    tools: [{ type: 'function', name: 'fs_read', inputSchema: { type: 'object' } }]
+  }
+  const rejection = new APICallError({
+    message: toolChoiceMessage,
+    url: 'https://api.test/v1/chat/completions?version=1',
+    statusCode: 400,
+    requestBodyValues: { tools: [{ type: 'function', function: { name: 'fs_read' } }] }
+  })
+
+  it('preserves an explicit auto choice injected by the fallback fetch', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const provider = createOpenAICompatible({
+      name: 'local',
+      baseURL: 'https://local.test/v1',
+      fetch: createCustomParamsFetch(
+        async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return Response.json({ error: { message: toolChoiceMessage } }, { status: 400 })
+        },
+        { tool_choice: 'auto' },
+        true
+      )
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [async () => ({ model: provider.chatModel('local'), repairUnsupportedAutoToolChoice: false })],
+      retryPolicy: policy(),
+      requestRepairRetries: 3,
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+    })!
+    const model = wrap(makeFakeLanguageModel('primary', vi.fn().mockRejectedValue(makeApiError(500))))
+    await expect(model.doGenerate(toolRequest)).rejects.toMatchObject({
+      lastError: { statusCode: 400, message: toolChoiceMessage }
+    })
+    expect(bodies).toHaveLength(1)
+    expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
+  })
+
+  it.each(['ineligible primary', 'repaired primary', 'replacement key'])(
+    'allows one tool repair after switching from %s',
+    async (scenario) => {
+      const key = scenario === 'replacement key'
+      const primary = vi.fn().mockRejectedValue(makeApiError(key ? 401 : 503))
+      if (scenario === 'repaired primary') primary.mockRejectedValueOnce(rejection)
+      const generate = vi.fn().mockRejectedValueOnce(rejection).mockResolvedValue(okResult)
+      const model = makeFakeLanguageModel(key ? 'primary' : 'fallback', generate)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: key ? [fallbackOf(model)] : [],
+        fallbacks: key
+          ? []
+          : [async () => ({ model, repairUnsupportedAutoToolChoice: true, options: { temperature: undefined } })],
+        retryPolicy: policy(),
+        shouldRetryError: () => false,
+        requestRepairRetries: 3,
+        primaryToolChoice: {
+          endpointType:
+            scenario === 'ineligible primary' ? ENDPOINT_TYPE.OPENAI_RESPONSES : ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          model: {}
+        }
+      })!
+      await expect(wrap(makeFakeLanguageModel('primary', primary)).doGenerate(toolRequest)).resolves.toMatchObject({
+        content: okResult.content
+      })
+      expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual([1, 0])
+    }
+  )
+
+  it.each([400, 503])('keeps the tool repair bounded after HTTP %i', async (status) => {
+    const generate = vi
+      .fn()
+      .mockRejectedValueOnce(rejection)
+      .mockRejectedValueOnce(status === 400 ? rejection : makeApiError(503))
+      .mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: policy({ maxAttempts: 3 }),
+      requestRepairRetries: 3,
+      primaryToolChoice: { endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, model: {} }
+    })!
+    const model = wrap(makeFakeLanguageModel('local', generate))
+    const result = model.doGenerate(toolRequest)
+    if (status === 400) await expect(result).rejects.toThrow('tool choice')
+    else await expect(result).resolves.toMatchObject({ content: okResult.content })
+    expect(generate.mock.calls.map(([params]) => params.tools?.length ?? 0)).toEqual(
+      status === 400 ? [1, 0] : [1, 0, 0]
+    )
+  })
+
   it('reports a terminal provider failure without starting retry status', async () => {
     const rejection = makeApiError(400)
     const onRetryEvent = vi.fn()
@@ -821,6 +913,56 @@ describe('createRetryableWrap', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it.each(['REQUEST_ALREADY_COMPLETED', 'REQUEST_OUTCOME_UNKNOWN', 'REQUEST_IN_PROGRESS'])(
+    'does not replay a Cloud generation after %s, including on a fallback model',
+    async (code) => {
+      const attempts: string[] = []
+      const provider = createOpenAICompatible({
+        name: 'cherryai-subscription',
+        baseURL: 'https://cloud.invalid/v1',
+        fetch: async (_, init) => {
+          attempts.push(JSON.parse(String(init?.body)).model)
+          return Response.json(
+            { type: 'error', error: { code, message: 'The idempotent request cannot be accepted.' } },
+            { status: 409, headers: { 'Cherry-Error-Code': code, 'Retry-After': '0.001' } }
+          )
+        }
+      })
+      const model = wrapLanguageModel({
+        model: provider.chatModel('qwen3.8-flash'),
+        middleware: providerErrorBoundaryMiddleware
+      })
+      const wrap = createRetryableWrap({
+        fallbacks: [fallbackOf(provider.chatModel('backup'))],
+        retryPolicy: policy({ maxAttempts: 3 })
+      })!
+      const conflict = { statusCode: 409, isRetryable: false, responseHeaders: { 'cherry-error-code': code } }
+      await expect(wrap(model).doStream({ prompt: [] })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+
+      attempts.length = 0
+      await expect(generateText({ model, prompt: 'Hello', maxRetries: 3 })).rejects.toMatchObject(conflict)
+      expect(attempts).toEqual(['qwen3.8-flash'])
+    }
+  )
+
+  it('keeps an ordinary HTTP conflict eligible for retry', async () => {
+    const conflict = new APICallError({
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      message: 'Conflict',
+      statusCode: 409,
+      responseHeaders: { 'retry-after': '0.001' }
+    })
+    const generate = vi.fn().mockRejectedValueOnce(conflict).mockResolvedValue(okResult)
+    const model = wrapLanguageModel({
+      model: makeFakeLanguageModel('chat', generate),
+      middleware: providerErrorBoundaryMiddleware
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy() })!
+    await expect(wrap(model).doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
   })
 
   it('surfaces context overflow even when the provider marks it retryable', async () => {

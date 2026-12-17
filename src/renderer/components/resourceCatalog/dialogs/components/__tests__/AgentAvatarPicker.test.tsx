@@ -130,6 +130,7 @@ describe('AgentAvatarPicker persistence', () => {
   it('saves a rolled emoji right away and stays open for another roll', async () => {
     render(<AgentAvatarPicker {...props} />)
     const user = await openPicker()
+    await user.click(screen.getByRole('tab', { name: 'library.config.dialogs.create.avatar_emoji_tab' }))
     await user.click(screen.getByRole('button', { name: 'Random avatar' }))
     expect(ipcApi.request).toHaveBeenCalledWith('agent.set_avatar', {
       agentId: 'agent-1',

@@ -105,7 +105,9 @@ export const cloudModelListSchema = z.looseObject({
       activation_endpoint: z.string().nullish(),
       /** Served by a server-side key outside any plan; `requires_login: false` also admits signed-out callers. */
       standalone: z.boolean().nullish(),
-      requires_login: z.boolean().nullish()
+      requires_login: z.boolean().nullish(),
+      /** The administrator-selected catalog default; at most one entry is true. */
+      is_default: z.boolean().nullish()
     })
   )
 })

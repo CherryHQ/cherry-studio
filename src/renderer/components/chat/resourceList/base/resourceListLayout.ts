@@ -1,14 +1,13 @@
-// 32px row surface + 4px breathing room, the same rhythm the settings sidebar uses (DESIGN.md puts
-// menu items at 32px). Keep the measured size and rendered class together: virtual-list estimates
-// must never drift from the row that they describe.
+// Keep the measured size and rendered class together so virtual-list estimates match every row.
 export const RESOURCE_LIST_DEFAULT_ROW_LAYOUT = {
-  className: 'h-9',
-  size: 36
+  className: 'h-10',
+  size: 40
 } as const
 
 export const estimateResourceListDefaultRowSize = () => RESOURCE_LIST_DEFAULT_ROW_LAYOUT.size
 
-export const RESOURCE_LIST_VISUAL_ROW_CLASS = 'h-8 rounded-lg'
+// Leave 4px above and below a 26px avatar without changing the virtual row height.
+export const RESOURCE_LIST_VISUAL_ROW_CLASS = 'h-8 rounded-lg has-[[data-slot=emoji-icon]]:h-8.5'
 
 export type ResourceListPresentation = 'left-panel' | 'right-panel'
 
@@ -60,14 +59,18 @@ export const RESOURCE_LIST_ACTIVE_ROW_CLASS =
 export const RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS =
   'group-data-[active-descendant=true]:text-resource-list-row-active-foreground group-data-[selected=true]:text-resource-list-row-selected-foreground'
 
-export const RESOURCE_LIST_TEXT_START_PADDING_CLASS = 'pl-9'
+// Match the 6px inset, 26px leading slot, and 8px label gap (6px row gap + 2px end margin).
+export const RESOURCE_LIST_TEXT_START_PADDING_CLASS = 'pl-10'
 
-export const RESOURCE_LIST_LEADING_SLOT_BASE_CLASS = 'flex size-6 shrink-0 items-center justify-center'
+// EmojiIcon sizes its glyph from the content box. Inset it by 2px to clear the corners of square emoji.
+// Cap image height as well as width so the slot cannot turn a round avatar into an oval.
+export const RESOURCE_LIST_LEADING_SLOT_BASE_CLASS =
+  'me-0.5 flex size-6.5 shrink-0 items-center justify-center [&>img]:max-h-full [&>img]:max-w-full [&_[data-slot=emoji-icon]]:size-full! [&_[data-slot=emoji-icon]]:rounded-full! [&_[data-slot=emoji-icon]]:p-0.5'
 
-export const RESOURCE_LIST_ITEM_LEADING_SLOT_CLASS = `rounded-lg text-muted-foreground ${RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS} [&_svg]:size-4 [&_svg]:shrink-0`
+export const RESOURCE_LIST_ITEM_LEADING_SLOT_CLASS = `rounded-lg text-muted-foreground ${RESOURCE_LIST_ROW_STATE_FOREGROUND_CLASS} [&_.lucide]:size-4 [&_.lucide]:shrink-0`
 
 export const RESOURCE_LIST_GROUP_HEADER_LEADING_SLOT_CLASS =
-  'rounded-lg text-inherit [&_svg]:size-4 [&_svg]:text-inherit'
+  'rounded-lg text-inherit [&_.lucide]:size-4 [&_.lucide]:text-inherit'
 
 export const RESOURCE_LIST_LEADING_ACTION_SLOT_CLASS = RESOURCE_LIST_LEADING_SLOT_BASE_CLASS
 
@@ -83,7 +86,7 @@ export const RESOURCE_LIST_SELECTED_ROW_CLASS =
  * a row does or doesn't have. The single exception is the selected row, which goes to
  * `font-medium` on top of its fill — the same way the settings submenu marks its active row.
  */
-export const RESOURCE_LIST_LABEL_CLASS = 'font-normal text-[13px] leading-5'
+export const RESOURCE_LIST_LABEL_CLASS = 'font-normal text-[13.5px] leading-5'
 
 /**
  * Fade-out title treatment for topic/session rows and group headers (agent /

@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   listResourceTemplates: vi.fn(),
   getPrompt: vi.fn(),
   callTool: vi.fn(),
-  getConnectedServerInstructions: vi.fn()
+  getConnectedServerInstructions: vi.fn(),
+  onCatalogChanged: vi.fn(),
+  onCatalogChangedDispose: vi.fn()
 }))
 
 vi.mock('@logger', () => ({
@@ -37,6 +39,9 @@ const { createMcpBridgeServer } = await import('../createMcpBridgeServer')
 /** Latest listener passed to the mocked `onToolsCacheUpdated` — the test's stand-in for
  *  `McpCatalogService._onToolsCacheUpdated.fire`. */
 let cacheUpdatedListener: ((event: { serverId: string }) => void) | undefined
+let catalogChangedListener:
+  | ((event: { serverId: string; kind: 'prompts' | 'resources' | 'events' }) => void)
+  | undefined
 
 function searchTool() {
   return {
@@ -66,6 +71,7 @@ describe('createMcpBridgeServer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     cacheUpdatedListener = undefined
+    catalogChangedListener = undefined
     mocks.findByIdOrName.mockReturnValue({ id: 'server-1', name: 'Docs MCP' })
     mocks.listTools.mockReturnValue([])
     mocks.onToolsCacheUpdated.mockImplementation((listener: (event: { serverId: string }) => void) => {
@@ -91,7 +97,12 @@ describe('createMcpBridgeServer', () => {
         return {
           getPrompt: mocks.getPrompt,
           callTool: mocks.callTool,
-          onCatalogChanged: () => ({ dispose: () => undefined }),
+          onCatalogChanged: (
+            listener: (event: { serverId: string; kind: 'prompts' | 'resources' | 'events' }) => void
+          ) => {
+            catalogChangedListener = listener
+            return { dispose: mocks.onCatalogChangedDispose }
+          },
           onResourceUpdated: () => ({ dispose: () => undefined }),
           getConnectedServerInstructions: mocks.getConnectedServerInstructions
         }
@@ -347,6 +358,32 @@ describe('createMcpBridgeServer', () => {
       })
       // Cached catalog entry remains unmodified for local validation.
       expect(cachedTool.inputSchema.properties.script.pattern).toBe('^[^\\uD800-\\uDFFF]*$')
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('does not forward notifications/resources/list_changed when catalog change kind is events', async () => {
+    const bridge = createMcpBridgeServer('server-1')
+    const client = await connectClient(bridge)
+    const resourceNotify = vi.fn(async () => {})
+    const promptNotify = vi.fn(async () => {})
+    client.setNotificationHandler('notifications/resources/list_changed', resourceNotify)
+    client.setNotificationHandler('notifications/prompts/list_changed', promptNotify)
+
+    try {
+      catalogChangedListener!({ serverId: 'server-1', kind: 'events' })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(resourceNotify).not.toHaveBeenCalled()
+      expect(promptNotify).not.toHaveBeenCalled()
+
+      catalogChangedListener!({ serverId: 'server-1', kind: 'resources' })
+      await vi.waitFor(() => expect(resourceNotify).toHaveBeenCalledTimes(1))
+      expect(promptNotify).not.toHaveBeenCalled()
+
+      catalogChangedListener!({ serverId: 'server-1', kind: 'prompts' })
+      await vi.waitFor(() => expect(promptNotify).toHaveBeenCalledTimes(1))
+      expect(resourceNotify).toHaveBeenCalledTimes(1)
     } finally {
       await client.close()
     }

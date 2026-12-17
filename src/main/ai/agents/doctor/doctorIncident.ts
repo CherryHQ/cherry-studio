@@ -240,28 +240,32 @@ export async function incidentLogs(incident: DoctorAgentIncident, limit: number)
   const logsDir = application.getPath('app.logs')
   const files = fs.existsSync(logsDir) ? incidentLogFiles(incident, logsDir) : []
   const matches: Record<string, unknown>[] = []
+  let skippedFileCount = 0
   for (const file of files) {
-    const lines = readline.createInterface({
-      input: fs.createReadStream(path.join(logsDir, file), 'utf-8'),
-      crlfDelay: Infinity
-    })
-    for await (const line of lines) {
-      if (!line.startsWith('{')) continue
-      let entry: Record<string, unknown>
-      try {
-        entry = JSON.parse(line)
-      } catch {
-        continue
+    const input = fs.createReadStream(path.join(logsDir, file), 'utf-8')
+    const lines = readline.createInterface({ input, crlfDelay: Infinity })
+    try {
+      for await (const line of lines) {
+        if (!line.startsWith('{')) continue
+        let entry: Record<string, unknown>
+        try {
+          entry = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
+          continue
+        matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
       }
-      if (![entry.topicId, entry.sessionId, entry.agentSessionId].some((id) => typeof id === 'string' && ids.has(id)))
-        continue
-      matches.push({ file, ...(truncateStrings(entry) as Record<string, unknown>) })
+    } catch (error) {
+      if (error !== input.errored) throw error
+      skippedFileCount += 1
     }
   }
   matches.sort((a, b) => String(a.timestamp ?? '').localeCompare(String(b.timestamp ?? '')))
   let entries = matches.slice(-limit)
   while (entries.length > 1 && JSON.stringify(entries).length > OUTPUT_LIMIT) entries = entries.slice(1)
-  return untrustedForModel({ count: matches.length, entries })
+  return untrustedForModel({ count: matches.length, entries, ...(skippedFileCount > 0 && { skippedFileCount }) })
 }
 
 function requestShape(body: unknown): unknown {

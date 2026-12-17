@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { toast } from '@renderer/services/toast'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
 const useProviderMock = vi.fn()
@@ -96,6 +97,26 @@ describe('ProviderCustomHeaderDrawer', () => {
     syncProviderModelsMock.mockResolvedValue([])
     useProviderMock.mockReturnValue({ provider, updateProvider: updateProviderMock })
   })
+
+  it.each(['https://openai.example.com', 'https://anthropic.example.com'])(
+    'keeps the drawer open without saving when replacing %s with a spaced hostname',
+    async (previousUrl) => {
+      const user = userEvent.setup()
+      const onClose = vi.fn()
+      render(<ProviderCustomHeaderDrawer providerId={provider.id} open onClose={onClose} />)
+
+      const input = screen.getByDisplayValue(previousUrl)
+      await user.clear(input)
+      await user.type(input, 'https://example .com/v1')
+      await user.click(screen.getByRole('button', { name: 'common.save' }))
+
+      expect(toast.error).toHaveBeenCalledWith('settings.provider.api_host_no_valid')
+      expect(toast.success).not.toHaveBeenCalled()
+      expect(updateProviderMock).not.toHaveBeenCalled()
+      expect(syncProviderModelsMock).not.toHaveBeenCalled()
+      expect(onClose).not.toHaveBeenCalled()
+    }
+  )
 
   it('persists a configured endpoint as the provider default', async () => {
     const user = userEvent.setup()

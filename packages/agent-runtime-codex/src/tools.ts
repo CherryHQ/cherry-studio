@@ -59,40 +59,103 @@ function mapCodexStatus(status: unknown, complete?: boolean, failed?: boolean): 
   return 'in_progress'
 }
 
-function codexFileChangeDiffContent(
-  diff: string,
+const CODEX_UNIFIED_DIFF_HUNK_LINE_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
+const CODEX_UNIFIED_DIFF_HEADER_RE = new RegExp(CODEX_UNIFIED_DIFF_HUNK_LINE_RE.source, 'm')
+
+type CodexParsedDiffHunk = {
+  oldText?: string
+  newText: string
+  oldStartLine?: number
+  newStartLine?: number
+}
+
+function buildCodexDiffHunk(
+  current: { oldLines: string[]; newLines: string[]; oldStartLine?: number; newStartLine?: number },
   kind: PatchChangeKind['type']
-): { oldText?: string; newText: string } {
-  if (/^@@ /m.test(diff)) {
-    const lines = diff.split(/\r?\n/)
-    const start = lines.findIndex((line) => line.startsWith('@@ '))
-    const oldLines: string[] = []
-    const newLines: string[] = []
-    for (let i = start; i < lines.length; i++) {
-      const line = lines[i]
-      if (line.startsWith('@@ ') || line === '\\ No newline at end of file') {
-        continue
+): CodexParsedDiffHunk {
+  const oldText = current.oldLines.join('\n')
+  return {
+    ...(oldText.length > 0 && { oldText }),
+    newText: kind === 'delete' ? '' : current.newLines.join('\n'),
+    ...(current.oldStartLine !== undefined && { oldStartLine: current.oldStartLine }),
+    ...(kind !== 'delete' && current.newStartLine !== undefined && { newStartLine: current.newStartLine })
+  }
+}
+
+function parseCodexUnifiedDiff(diffText: string, kind: PatchChangeKind['type']): CodexParsedDiffHunk[] | null {
+  if (!CODEX_UNIFIED_DIFF_HEADER_RE.test(diffText)) return null
+  const lines = diffText.split(/\r?\n/)
+  const hunks: CodexParsedDiffHunk[] = []
+  let current: {
+    oldLines: string[]
+    newLines: string[]
+    oldRemaining: number
+    newRemaining: number
+    oldStartLine?: number
+    newStartLine?: number
+  } | null = null
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const headerMatch = CODEX_UNIFIED_DIFF_HUNK_LINE_RE.exec(line)
+    if (headerMatch) {
+      if (current) hunks.push(buildCodexDiffHunk(current, kind))
+      const oldStart = Number.parseInt(headerMatch[1], 10)
+      const oldCount = headerMatch[2] !== undefined ? Number.parseInt(headerMatch[2], 10) : 1
+      const newStart = Number.parseInt(headerMatch[3], 10)
+      const newCount = headerMatch[4] !== undefined ? Number.parseInt(headerMatch[4], 10) : 1
+      current = {
+        oldLines: [],
+        newLines: [],
+        oldRemaining: oldCount,
+        newRemaining: newCount,
+        ...(oldStart >= 1 && { oldStartLine: oldStart }),
+        ...(newStart >= 1 && { newStartLine: newStart })
       }
-      if (line.startsWith('-')) {
-        oldLines.push(line.slice(1))
-      } else if (line.startsWith('+')) {
-        newLines.push(line.slice(1))
-      } else if (line.startsWith(' ')) {
-        const text = line.slice(1)
-        oldLines.push(text)
-        newLines.push(text)
-      } else {
-        oldLines.push(line)
-        newLines.push(line)
-      }
+      continue
     }
-    return {
-      ...(oldLines.length > 0 && { oldText: oldLines.join('\n') }),
-      newText: kind === 'delete' ? '' : newLines.join('\n')
+    if (!current) continue
+    if (i === lines.length - 1 && line === '') continue
+    if (line === '\\ No newline at end of file') continue
+    // End the active hunk at a new file header without dropping deleted `-- ` or added `++ ` lines inside a hunk.
+    if (
+      line.startsWith('diff --git ') ||
+      line.startsWith('Index: ') ||
+      (current.oldRemaining === 0 &&
+        current.newRemaining === 0 &&
+        line.startsWith('--- ') &&
+        lines[i + 1]?.startsWith('+++ ') &&
+        CODEX_UNIFIED_DIFF_HUNK_LINE_RE.test(lines[i + 2] ?? ''))
+    ) {
+      hunks.push(buildCodexDiffHunk(current, kind))
+      current = null
+      continue
+    }
+    if (line.startsWith('-')) {
+      current.oldLines.push(line.slice(1))
+      if (current.oldRemaining > 0) current.oldRemaining--
+    } else if (line.startsWith('+')) {
+      current.newLines.push(line.slice(1))
+      if (current.newRemaining > 0) current.newRemaining--
+    } else {
+      const text = line.startsWith(' ') ? line.slice(1) : line
+      current.oldLines.push(text)
+      current.newLines.push(text)
+      if (current.oldRemaining > 0) current.oldRemaining--
+      if (current.newRemaining > 0) current.newRemaining--
     }
   }
-  if (kind === 'delete') return { oldText: diff, newText: '' }
-  return { newText: diff }
+
+  if (current) hunks.push(buildCodexDiffHunk(current, kind))
+  return hunks.length > 0 ? hunks : null
+}
+
+function codexFileChangeDiffHunks(diff: string, kind: PatchChangeKind['type']): CodexParsedDiffHunk[] {
+  const parsed = parseCodexUnifiedDiff(diff, kind)
+  if (parsed) return parsed
+  if (kind === 'delete') return [{ oldText: diff, newText: '', oldStartLine: 1 }]
+  if (kind === 'add') return [{ newText: diff, newStartLine: 1 }]
+  return [{ newText: diff }]
 }
 
 function formatCommandExecution(
@@ -209,8 +272,7 @@ function formatFileChange(
   const parsedChanges: Array<{
     path: string
     kind: PatchChangeKind['type']
-    oldText?: string
-    newText: string
+    hunks: Array<{ oldText?: string; newText: string; oldStartLine?: number; newStartLine?: number }>
     hasDiff: boolean
   }> = []
 
@@ -218,8 +280,8 @@ function formatFileChange(
     const filePath = nonEmptyString(change.path)
     if (!filePath) continue
     const hasDiff = change.diff.length > 0
-    const diff = hasDiff ? codexFileChangeDiffContent(change.diff, change.kind.type) : { newText: '' }
-    parsedChanges.push({ path: filePath, kind: change.kind.type, ...diff, hasDiff })
+    const hunks = hasDiff ? codexFileChangeDiffHunks(change.diff, change.kind.type) : [{ newText: '' }]
+    parsedChanges.push({ path: filePath, kind: change.kind.type, hunks, hasDiff })
   }
 
   if (parsedChanges.length === 1) {
@@ -231,32 +293,54 @@ function formatFileChange(
         title: only.path,
         status,
         filePath: only.path,
-        ...(only.hasDiff && { content: only.newText })
+        ...(only.hasDiff && { content: only.hunks.map((h) => h.newText).join('\n') })
       }
     }
     if (only.kind === 'update' && only.hasDiff) {
+      if (only.hunks.length > 1) {
+        return {
+          kind: 'multi_edit',
+          rawName: 'fileChange',
+          title: only.path,
+          status,
+          filePath: only.path,
+          edits: only.hunks.map((h) => ({
+            oldString: h.oldText ?? '',
+            newString: h.newText,
+            ...(h.oldStartLine !== undefined && { oldStartLine: h.oldStartLine }),
+            ...(h.newStartLine !== undefined && { newStartLine: h.newStartLine })
+          }))
+        }
+      }
+      const single = only.hunks[0]
       return {
         kind: 'edit',
         rawName: 'fileChange',
         title: only.path,
         status,
         filePath: only.path,
-        oldString: only.oldText ?? '',
-        newString: only.newText
+        oldString: single?.oldText ?? '',
+        newString: single?.newText ?? '',
+        ...(single?.oldStartLine !== undefined && { oldStartLine: single.oldStartLine }),
+        ...(single?.newStartLine !== undefined && { newStartLine: single.newStartLine })
       }
     }
   }
 
-  const locations = parsedChanges.map((change) => ({ path: change.path }))
-  const writtenPaths = parsedChanges.filter((c) => c.kind !== 'delete').map((c) => c.path)
+  const locations = Array.from(new Set(parsedChanges.map((change) => change.path))).map((p) => ({ path: p }))
+  const writtenPaths = Array.from(new Set(parsedChanges.filter((c) => c.kind !== 'delete').map((c) => c.path)))
   const blocks: ToolContentBlock[] = parsedChanges
     .filter((change) => change.hasDiff)
-    .map((change) => ({
-      type: 'diff',
-      path: change.path,
-      ...(change.oldText !== undefined && { oldText: change.oldText }),
-      newText: change.newText
-    }))
+    .flatMap((change) =>
+      change.hunks.map((hunk) => ({
+        type: 'diff' as const,
+        path: change.path,
+        ...(hunk.oldText !== undefined && { oldText: hunk.oldText }),
+        newText: hunk.newText,
+        ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
+        ...(hunk.newStartLine !== undefined && { newStartLine: hunk.newStartLine })
+      }))
+    )
   const isDeleteOnly = parsedChanges.length > 0 && parsedChanges.every((c) => c.kind === 'delete')
 
   return {
@@ -338,6 +422,18 @@ function formatWebSearch(
       : undefined
   const status = mapCodexStatus(undefined, options.complete || Boolean(outputItem?.results?.length), options.failed)
   const results = outputItem?.results ?? item.results
+
+  if (item.action && (item.action.type === 'openPage' || item.action.type === 'findInPage') && actionUrl) {
+    return {
+      kind: 'web_fetch',
+      rawName: 'webSearch',
+      title: truncateText(actionUrl ?? query) ?? 'Web Fetch',
+      status,
+      url: actionUrl,
+      ...(query && { prompt: query }),
+      ...(results != null && { output: results })
+    }
+  }
 
   return {
     kind: 'web_search',

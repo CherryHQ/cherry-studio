@@ -13,7 +13,7 @@ import { CONVERSATION_ROUTES } from '@shared/utils/conversationRoute'
 
 import { useOptionalMessageListActions } from '../MessageListProvider'
 import type { MessageToolApprovalInput } from '../types'
-import { parseSessionCreateResult } from './agent'
+import { parseSessionCreateResult } from './agent/sessionToolResult'
 
 export function AgentDelegationCard({ output }: { output: unknown }) {
   const receipt = parseSessionCreateResult(output)

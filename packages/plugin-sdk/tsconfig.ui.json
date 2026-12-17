@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/shared/**/*.ts", "src/ui/**/*.ts", "src/ui/**/*.tsx"]
+  "include": ["src/shared/**/*.ts", "src/host/**/*.ts", "src/ui/**/*.ts", "src/ui/**/*.tsx"]
 }

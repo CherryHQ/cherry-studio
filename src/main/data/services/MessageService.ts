@@ -20,6 +20,7 @@ import { topicTable } from '@data/db/schemas/topic'
 import type { DbOrTx } from '@data/db/types'
 import { loggerService } from '@logger'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import { collectToolOutputMediaRefIds } from '@shared/ai/toolMediaRef'
 import { applyApprovalDecisions, type ApprovalDecision, blobRefsOf, isPersistedToolOutput } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type {
@@ -48,7 +49,7 @@ import {
   type TreeResponse
 } from '@shared/data/types/message'
 import type { UniqueModelId } from '@shared/data/types/model'
-import { hasClearContextPart, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
+import { CLEAR_CONTEXT_PART_TYPE, isBlankUserTurn, readCherryMeta } from '@shared/data/types/uiParts'
 
 import { aiUsageRecordService, mergeMessageRuntimeStats } from './AiUsageRecordService'
 import { getDataService, registerDataService } from './dataServiceRegistry'
@@ -207,42 +208,13 @@ function truncatePreview(text: string): string {
   return text.length > PREVIEW_LENGTH ? text.substring(0, PREVIEW_LENGTH) + '...' : text
 }
 
-function getStringField(value: unknown, key: string): string | undefined {
-  if (!value || typeof value !== 'object') return undefined
-
-  const field = (value as Record<string, unknown>)[key]
-  return typeof field === 'string' ? field : undefined
-}
-
-function getObjectField(value: unknown, key: string): Record<string, unknown> | undefined {
-  if (!value || typeof value !== 'object') return undefined
-
-  const field = (value as Record<string, unknown>)[key]
-  return field && typeof field === 'object' ? (field as Record<string, unknown>) : undefined
-}
-
-function extractPreview(message: Message): string {
-  const parts = message.data?.parts || []
-  for (const part of parts) {
-    const data = getObjectField(part, 'data')
-    const text =
-      part.type === 'text'
-        ? getStringField(part, 'text')
-        : ['data-code', 'data-translation'].includes(part.type)
-          ? getStringField(data, 'content')
-          : part.type === 'data-compact'
-            ? (getStringField(data, 'content') ?? getStringField(data, 'compactedContent'))
-            : part.type === 'data-error'
-              ? getStringField(data, 'message')
-              : undefined
-
-    const preview = text?.trim()
-    if (preview) {
-      return truncatePreview(preview)
-    }
-  }
-
-  return ''
+type TreeMessage = Pick<
+  Message,
+  'id' | 'parentId' | 'role' | 'status' | 'siblingsGroupId' | 'modelId' | 'createdAt'
+> & {
+  preview: string
+  isContextBoundary: boolean
+  isBlankUser: boolean
 }
 
 type ChatMessageFileRefEntry = { fileEntryId: string; role: (typeof chatMessageRoles)[number] }
@@ -263,8 +235,12 @@ function extractChatMessageFileRefs(
   for (const part of data?.parts ?? []) {
     if (part.type === 'file') {
       add(readCherryMeta(part)?.fileEntryId, 'attachment')
-    } else if (isToolUIPart(part) && part.state === 'output-available' && isPersistedToolOutput(part.output)) {
-      for (const blob of blobRefsOf(part.output.$persistedToolOutput)) add(blob.fileEntryId, 'tool_output')
+    } else if (isToolUIPart(part) && part.state === 'output-available') {
+      if (isPersistedToolOutput(part.output)) {
+        for (const blob of blobRefsOf(part.output.$persistedToolOutput)) add(blob.fileEntryId, 'tool_output')
+      } else {
+        for (const fileEntryId of collectToolOutputMediaRefIds(part.output)) add(fileEntryId, 'tool_output')
+      }
     }
   }
   add(snapshot?.avatarFileId, 'author_avatar')
@@ -325,7 +301,7 @@ function replaceChatMessageFileRefsTx(
 /**
  * Convert Message to TreeNode
  */
-function messageToTreeNode(message: Message, hasChildren: boolean): TreeNode {
+function messageToTreeNode(message: TreeMessage, hasChildren: boolean): TreeNode {
   if (message.parentId === null) {
     // The virtual root is the only parentId-null row and is never a tree node — tree
     // queries descend from its children — so a content tree node always has a parent.
@@ -338,12 +314,9 @@ function messageToTreeNode(message: Message, hasChildren: boolean): TreeNode {
     // Tree nodes carry content roles only; toContentRole narrows (the root never reaches
     // here — guarded above) and 'system' is surfaced as 'assistant' for display.
     role: message.role === 'system' ? 'assistant' : toContentRole(message.role),
-    isContextBoundary: hasClearContextPart(message.data.parts) || undefined,
-    isAwaitingInput:
-      isBlankUserTurn({ role: message.role, status: message.status, parts: message.data.parts }) && !hasChildren
-        ? true
-        : undefined,
-    preview: extractPreview(message),
+    isContextBoundary: message.isContextBoundary || undefined,
+    isAwaitingInput: message.isBlankUser && !hasChildren ? true : undefined,
+    preview: message.preview,
     modelId: message.modelId,
     status: message.status,
     createdAt: message.createdAt,
@@ -436,14 +409,68 @@ export class MessageService {
     const topic = this.getActiveTopicTx(db, topicId)
     const activeNodeId = topic.activeNodeId
 
+    // Project only truncated preview + booleans in SQL to avoid reading/JSON.parsing full `data` blobs for the whole topic.
+    // Match ECMAScript String.prototype.trim() whitespace characters in SQLite trim().
+    const jsWhitespaceSql = sql.raw(
+      'char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279)'
+    )
     const rows = db
-      .select()
+      .select({
+        id: messageTable.id,
+        parentId: messageTable.parentId,
+        role: messageTable.role,
+        status: messageTable.status,
+        siblingsGroupId: messageTable.siblingsGroupId,
+        modelId: messageTable.modelId,
+        createdAt: messageTable.createdAt,
+        previewRaw: sql<string | null>`CASE
+          WHEN ${messageTable.searchableText} = '' THEN ''
+          WHEN json_extract(${messageTable.data}, '$.parts[0].type') = 'text'
+            AND json_type(${messageTable.data}, '$.parts[0].text') = 'text'
+            AND trim(json_extract(${messageTable.data}, '$.parts[0].text'), ${jsWhitespaceSql}) != ''
+            THEN substr(trim(json_extract(${messageTable.data}, '$.parts[0].text'), ${jsWhitespaceSql}), 1, ${PREVIEW_LENGTH + 1})
+          ELSE (
+            SELECT substr(trim(part_text, ${jsWhitespaceSql}), 1, ${PREVIEW_LENGTH + 1})
+            FROM (
+              SELECT CASE
+                WHEN json_extract(value, '$.type') = 'text' AND json_type(value, '$.text') = 'text'
+                  THEN json_extract(value, '$.text')
+                WHEN json_extract(value, '$.type') IN ('data-code', 'data-translation')
+                  AND json_type(value, '$.data.content') = 'text'
+                  THEN json_extract(value, '$.data.content')
+                WHEN json_extract(value, '$.type') = 'data-compact' THEN
+                  CASE
+                    WHEN json_type(value, '$.data.content') = 'text' THEN json_extract(value, '$.data.content')
+                    WHEN json_type(value, '$.data.compactedContent') = 'text' THEN json_extract(value, '$.data.compactedContent')
+                  END
+                WHEN json_extract(value, '$.type') = 'data-error' AND json_type(value, '$.data.message') = 'text'
+                  THEN json_extract(value, '$.data.message')
+              END AS part_text
+              FROM json_each(json_extract(${messageTable.data}, '$.parts'))
+            )
+            WHERE part_text IS NOT NULL AND trim(part_text, ${jsWhitespaceSql}) != ''
+            LIMIT 1
+          )
+        END`.as('preview_raw'),
+        isContextBoundary: sql<number>`CASE
+          WHEN instr(${messageTable.data}, ${CLEAR_CONTEXT_PART_TYPE}) > 0 THEN EXISTS (
+            SELECT 1 FROM json_each(json_extract(${messageTable.data}, '$.parts'))
+            WHERE json_extract(value, '$.type') = ${CLEAR_CONTEXT_PART_TYPE}
+          )
+          ELSE 0
+        END`.as('is_context_boundary'),
+        partsCount: sql<number>`CASE
+          WHEN ${messageTable.role} = 'user' AND ${messageTable.status} = 'success'
+            THEN COALESCE(json_array_length(${messageTable.data}, '$.parts'), 0)
+          ELSE 1
+        END`.as('parts_count')
+      })
       .from(messageTable)
       .where(and(eq(messageTable.topicId, topicId), isNull(messageTable.deletedAt)))
       .orderBy(asc(messageTable.createdAt), asc(messageTable.id))
       .all()
 
-    const messagesById = new Map<string, Message>()
+    const messagesById = new Map<string, TreeMessage>()
     const childrenMap = new Map<string, string[]>()
     let virtualRootId: string | null = null
 
@@ -454,7 +481,18 @@ export class MessageService {
         virtualRootId = row.id
         continue
       }
-      const message = rowToMessage(row)
+      const message: TreeMessage = {
+        id: row.id,
+        parentId: row.parentId,
+        role: row.role as Message['role'],
+        status: row.status as Message['status'],
+        siblingsGroupId: row.siblingsGroupId,
+        modelId: row.modelId ?? null,
+        createdAt: timestampToISO(row.createdAt),
+        preview: row.previewRaw ? truncatePreview(row.previewRaw) : '',
+        isContextBoundary: Boolean(row.isContextBoundary),
+        isBlankUser: row.role === 'user' && row.status === 'success' && Number(row.partsCount) === 0
+      }
       messagesById.set(message.id, message)
 
       const siblings = childrenMap.get(row.parentId)
@@ -595,27 +633,26 @@ export class MessageService {
       return { items: [], nextCursor: undefined, activeNodeId: null, assistantId: topic.assistantId, rootId }
     }
 
-    const pathIds = this.getPathIdsToNodeTx(db, nodeId, { topicId })
-
-    // Apply pagination on ids; only the returned page loads full rows.
-    let startIndex = 0
-    let endIndex = pathIds.length
-
+    // Paginate on ids; only the returned page loads full rows.
+    let pageIds: string[]
+    let nextCursor: string | undefined
     if (cursor) {
+      const pathIds = this.getPathIdsToNodeTx(db, nodeId, { topicId })
       const cursorIndex = pathIds.indexOf(cursor)
       if (cursorIndex === -1) {
         throw DataApiErrorFactory.notFound('Message (cursor)', cursor)
       }
-      startIndex = Math.max(0, cursorIndex - limit)
-      endIndex = cursorIndex
+      const startIndex = Math.max(0, cursorIndex - limit)
+      pageIds = pathIds.slice(startIndex, cursorIndex)
+      nextCursor = startIndex > 0 ? pathIds[startIndex] : undefined
     } else {
-      startIndex = Math.max(0, pathIds.length - limit)
+      // Every refresh reads the newest page, so it walks only `limit + 1` levels, not the whole path.
+      const tail = this.getPathTailIdsTx(db, nodeId, topicId, limit)
+      pageIds = tail.ids
+      nextCursor = tail.hasMore ? tail.ids[0] : undefined
     }
 
-    const paginatedPath = this.getRowsInOrderTx(db, pathIds.slice(startIndex, endIndex))
-
-    // Calculate nextCursor: if there are more historical messages
-    const nextCursor = startIndex > 0 ? pathIds[startIndex] : undefined
+    const paginatedPath = this.getRowsInOrderTx(db, pageIds)
 
     // Build result with optional siblings
     const result: BranchMessage[] = []
@@ -641,22 +678,35 @@ export class MessageService {
       const siblingsMap = new Map<string, Message[]>()
 
       if (groupsToQuery.length > 0) {
-        const orConditions = groupsToQuery.map((g) =>
-          and(
-            eq(messageTable.topicId, topicId),
-            g.parentId === null ? isNull(messageTable.parentId) : eq(messageTable.parentId, g.parentId),
-            eq(messageTable.siblingsGroupId, g.siblingsGroupId)
-          )
+        const nonNullParentIds = [...new Set(groupsToQuery.flatMap((g) => (g.parentId !== null ? [g.parentId] : [])))]
+        const hasNullParent = groupsToQuery.some((g) => g.parentId === null)
+        const allowedGroupKeys = new Set(groupsToQuery.map((g) => groupKeyFor(g.parentId, g.siblingsGroupId)))
+
+        // Seek via (topic_id, parent_id) index, then filter exact (parent_id, siblings_group_id)
+        // in SQL with +parent_id so SQLite skips unrelated group bodies without MULTI-INDEX OR.
+        const parentFilter =
+          nonNullParentIds.length > 0 && hasNullParent
+            ? or(inArray(messageTable.parentId, nonNullParentIds), isNull(messageTable.parentId))
+            : nonNullParentIds.length > 0
+              ? inArray(messageTable.parentId, nonNullParentIds)
+              : isNull(messageTable.parentId)
+
+        const pairFilters = groupsToQuery.map((g) =>
+          g.parentId === null
+            ? and(sql`+${messageTable.parentId} IS NULL`, eq(messageTable.siblingsGroupId, g.siblingsGroupId))
+            : and(sql`+${messageTable.parentId} = ${g.parentId}`, eq(messageTable.siblingsGroupId, g.siblingsGroupId))
         )
+        const groupFilter = pairFilters.length === 1 ? pairFilters[0] : or(...pairFilters)
 
         const siblingsRows = db
           .select()
           .from(messageTable)
-          .where(and(isNull(messageTable.deletedAt), or(...orConditions)))
+          .where(and(eq(messageTable.topicId, topicId), parentFilter, groupFilter, isNull(messageTable.deletedAt)))
           .all()
 
         for (const row of siblingsRows) {
           const key = groupKeyFor(row.parentId, row.siblingsGroupId ?? 0)
+          if (!allowedGroupKeys.has(key)) continue
           if (!siblingsMap.has(key)) siblingsMap.set(key, [])
           siblingsMap.get(key)!.push(rowToMessage(row))
         }
@@ -797,9 +847,16 @@ export class MessageService {
       cursor: query.cursor,
       createdAtFrom: query.createdAtFrom,
       cursorConfig: MESSAGE_SEARCH_CURSOR_CONFIG,
-      fetchRows: ({ ftsConditions, cursor, createdAtFromMs, offset, chunkSize }: SearchFetchContext) => {
+      fetchRows: ({ hasIndexedFts, buildConditions, cursor, createdAtFromMs, chunkSize }: SearchFetchContext) => {
         const createdAtConditionForMessageAlias =
           createdAtFromMs !== undefined ? sql`message.created_at >= ${createdAtFromMs}` : sql`1 = 1`
+        const conditions = buildConditions(sql`message.searchable_text`, sql`fts.searchable_text`)
+        const ftsJoin = hasIndexedFts ? sql`JOIN message_fts fts ON message.fts_rowid = fts.rowid` : sql``
+        // Pin join order when streaming without FTS MATCH so SQLite walks message_created_at_id_idx and early-exits on LIMIT.
+        const topicJoin =
+          !hasIndexedFts && !query.topicId
+            ? sql`CROSS JOIN topic t ON t.id = message.topic_id`
+            : sql`JOIN topic t ON t.id = message.topic_id`
 
         return db.all<MessageSearchRow>(sql`
           SELECT
@@ -813,14 +870,14 @@ export class MessageService {
             message.searchable_text AS "searchableText",
             message.created_at AS "createdAt"
           FROM message
-          JOIN message_fts fts ON message.fts_rowid = fts.rowid
-          JOIN topic t ON t.id = message.topic_id
+          ${ftsJoin}
+          ${topicJoin}
           WHERE message.deleted_at IS NULL
             AND t.deleted_at IS NULL
             AND message.searchable_text != ''
             AND ${topicConditionForMessageAlias}
             AND ${createdAtConditionForMessageAlias}
-            AND ${sql.join(ftsConditions, sql` AND `)}
+            AND ${sql.join(conditions, sql` AND `)}
             AND ${
               cursor
                 ? sql`(message.created_at < ${cursor.createdAt} OR (message.created_at = ${cursor.createdAt} AND message.id < ${cursor.id}))`
@@ -828,9 +885,9 @@ export class MessageService {
             }
           ORDER BY message.created_at DESC, message.id DESC
           LIMIT ${chunkSize}
-          OFFSET ${offset}
         `)
       },
+      getRowCursor: (row) => ({ createdAt: Number(row.createdAt), id: row.id }),
       getSearchableText: (row) => row.searchableText,
       buildSnippet: buildSearchSnippet,
       mapRow: (row, { snippet }) => ({
@@ -1833,7 +1890,8 @@ export class MessageService {
               .from(messageTable)
               .where(
                 and(
-                  eq(messageTable.topicId, message.topicId),
+                  // Unary +topic_id pins SQLite to message_parent_id_idx instead of scanning the entire topic.
+                  sql`+${messageTable.topicId} = ${message.topicId}`,
                   eq(messageTable.parentId, message.parentId),
                   eq(messageTable.role, 'assistant'),
                   eq(messageTable.siblingsGroupId, message.siblingsGroupId),
@@ -1945,16 +2003,27 @@ export class MessageService {
         throw DataApiErrorFactory.invalidOperation('delete branch', 'select a branch that leads to a single path')
       }
 
-      let candidate = this.getRowsInOrderTx(tx, [leaves[0].id])[0]
-      while (candidate.parentId !== null) {
-        const parent = this.getRowsInOrderTx(tx, [candidate.parentId])[0]
-        const children = tx
-          .select({ id: messageTable.id })
-          .from(messageTable)
-          .where(and(eq(messageTable.parentId, parent.id), isNull(messageTable.deletedAt)))
-          .limit(2)
-          .all()
-        if (children.length > 1) break
+      // Walk ancestors in a single recursive CTE instead of loading full message rows in a JS while loop.
+      const ancestors = tx.all<{ id: string; parentId: string | null; childCount: number }>(sql`
+        WITH RECURSIVE chain(id, parent_id, depth) AS (
+          SELECT id, parent_id, 0 FROM message WHERE id = ${leaves[0].id} AND deleted_at IS NULL
+          UNION ALL
+          SELECT m.id, m.parent_id, c.depth + 1
+          FROM message m
+          INNER JOIN chain c ON m.id = c.parent_id
+          WHERE m.deleted_at IS NULL
+        )
+        SELECT
+          c.id,
+          c.parent_id AS "parentId",
+          (SELECT count(*) FROM (SELECT 1 FROM message ch WHERE ch.parent_id = c.id AND ch.deleted_at IS NULL LIMIT 2)) AS "childCount"
+        FROM chain c
+        ORDER BY c.depth ASC
+      `)
+      let candidate = ancestors[0]
+      for (let i = 1; i < ancestors.length; i++) {
+        const parent = ancestors[i]
+        if (parent.childCount > 1) break
         if (parent.parentId === null) {
           throw DataApiErrorFactory.invalidOperation(
             'delete branch',
@@ -2026,26 +2095,16 @@ export class MessageService {
   private clearContextAnchorsTx(tx: DbOrTx, messageIds: string[]): void {
     for (let offset = 0; offset < messageIds.length; offset += SQLITE_INARRAY_CHUNK) {
       const chunk = messageIds.slice(offset, offset + SQLITE_INARRAY_CHUNK)
-      const descendants = tx
-        .select({
-          id: messageTable.id,
-          stats: messageTable.stats,
+      tx.update(messageTable)
+        .set({
+          stats: sql`CASE
+            WHEN ${messageTable.stats} IS NOT NULL AND json_valid(${messageTable.stats}) AND json_extract(${messageTable.stats}, '$.contextTokens') IS NOT NULL
+              THEN json_remove(${messageTable.stats}, '$.contextTokens')
+            ELSE ${messageTable.stats}
+          END`,
+          compactionSummary: null,
           updatedAt: messageTable.updatedAt
         })
-        .from(messageTable)
-        .where(inArray(messageTable.id, chunk))
-        .all()
-      for (const descendant of descendants) {
-        if (descendant.stats?.contextTokens === undefined) continue
-        const descendantStats = { ...descendant.stats }
-        delete descendantStats.contextTokens
-        tx.update(messageTable)
-          .set({ stats: descendantStats, updatedAt: descendant.updatedAt })
-          .where(eq(messageTable.id, descendant.id))
-          .run()
-      }
-      tx.update(messageTable)
-        .set({ compactionSummary: null, updatedAt: messageTable.updatedAt })
         .where(inArray(messageTable.id, chunk))
         .run()
     }
@@ -2258,6 +2317,34 @@ export class MessageService {
       if (ancestorRows[i].parent_id !== null) ids.push(ancestorRows[i].id)
     }
     return ids
+  }
+
+  /** The newest `count` content ids of the topic-scoped root -> node path, oldest first. */
+  private getPathTailIdsTx(
+    tx: DbOrTx,
+    nodeId: string,
+    topicId: string,
+    count: number
+  ): { ids: string[]; hasMore: boolean } {
+    // Rows come back in node → root order; one level past `count` tells whether older history exists.
+    const ancestorRows = tx.all<{ id: string; parent_id: string | null }>(sql`
+      WITH RECURSIVE ancestors(id, parent_id, depth) AS (
+        SELECT id, parent_id, 1 FROM message
+        WHERE id = ${nodeId} AND topic_id = ${topicId} AND deleted_at IS NULL
+        UNION ALL
+        SELECT m.id, m.parent_id, a.depth + 1 FROM message m
+        INNER JOIN ancestors a ON m.id = a.parent_id
+        WHERE m.topic_id = ${topicId} AND m.deleted_at IS NULL AND a.depth <= ${count}
+      )
+      SELECT id, parent_id FROM ancestors
+    `)
+
+    if (ancestorRows.length === 0) {
+      throw DataApiErrorFactory.notFound('Message', nodeId)
+    }
+
+    const contentIds = ancestorRows.filter((row) => row.parent_id !== null).map((row) => row.id)
+    return { ids: contentIds.slice(0, count).reverse(), hasMore: contentIds.length > count }
   }
 
   /** Full rows for `ids`, returned in `ids` order. */

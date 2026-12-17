@@ -188,7 +188,6 @@ describe('local agent model persistence', () => {
         if (status === 'disconnected') {
           expect(screen.queryByRole('option', { name: 'Native model' })).not.toBeInTheDocument()
         } else {
-          await user.click(screen.getByRole('button', { name: '官方订阅' }))
           expect(await screen.findByRole('option', { name: 'Native model' })).not.toHaveAttribute(
             'aria-disabled',
             'true'
@@ -272,9 +271,7 @@ describe('local agent model persistence', () => {
       expect(trigger).toHaveTextContent(first.name)
       await user.click(trigger)
       expect(screen.getByRole('option', { name: first.name })).toHaveAttribute('aria-selected', 'true')
-      await user.click(screen.getByRole('button', { name: '官方订阅' }))
       expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toBeInTheDocument()
-      await user.click(screen.getByRole('button', { name: 'test' }))
       const [secondOption] = screen.getAllByRole('option', { name: second.name })
       expect(screen.getAllByRole('option', { name: second.name })).toHaveLength(1)
       expect(secondOption).not.toHaveAttribute('aria-disabled', 'true')
@@ -372,7 +369,6 @@ describe('local agent model persistence', () => {
       const trigger = screen.getByRole('button', { name: '选择模型' })
       expect(trigger).toHaveTextContent(gatewayModel.name)
       await user.click(trigger)
-      await user.click(screen.getByRole('button', { name: '官方订阅' }))
       await user.click(await screen.findByRole('option', { name: 'Second' }))
       await waitFor(() => expect(screen.queryByRole('option', { name: 'Second' })).not.toBeInTheDocument())
       expect(ipcApi.request).not.toHaveBeenCalledWith('ai.local_agents.select_session_model', expect.anything())

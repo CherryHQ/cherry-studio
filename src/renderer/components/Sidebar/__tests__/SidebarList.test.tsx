@@ -94,4 +94,36 @@ describe('Sidebar entry interaction', () => {
     await user.hover(screen.getByRole('button', { name: label }))
     expect(await screen.findByRole('tooltip')).toHaveTextContent(label)
   })
+
+  it.each(['icon', 'full'] as const)('forwards optional data-ui onto the row button in %s layout', (layout) => {
+    render(
+      <SidebarList
+        layout={layout}
+        entries={[
+          {
+            key: 'extensions',
+            dataUi: 'sidebar.extensions',
+            label: 'Extensions',
+            renderIcon: () => null,
+            isActive: false,
+            onOpen: vi.fn()
+          },
+          {
+            key: 'other',
+            label: 'Other',
+            renderIcon: () => null,
+            isActive: false,
+            onOpen: vi.fn()
+          }
+        ]}
+      />
+    )
+
+    expect(screen.getByRole('button', { name: 'Extensions' }).getAttribute('data-ui')).toMatch(
+      /^sidebar\.extensions(\s|$)/
+    )
+    expect(screen.getByRole('button', { name: 'Other' }).getAttribute('data-ui') ?? '').not.toContain(
+      'sidebar.extensions'
+    )
+  })
 })

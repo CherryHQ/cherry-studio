@@ -6,7 +6,6 @@ import {
   Badge,
   Button,
   ButtonGroup,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -14,6 +13,7 @@ import {
   Switch
 } from '@cherrystudio/ui'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskFormDialog } from '@renderer/components/ScheduledTask/TaskFormDialog'
 import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
@@ -28,6 +28,7 @@ import {
   useUpdateTask
 } from '@renderer/hooks/agent/useTasks'
 import { cn } from '@renderer/utils/style'
+import type { AgentType } from '@shared/data/api/schemas/agents'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 
 type Editing = { task?: ScheduledTaskEntity }
@@ -43,10 +44,12 @@ const ADD_BUTTON_CLASS =
 export function AgentTasksPage({
   agentId,
   agentName,
+  agentType,
   onCreateWithAgent
 }: {
   agentId: string
   agentName: string
+  agentType: AgentType
   onCreateWithAgent: () => void
 }) {
   const { t } = useTranslation()
@@ -62,7 +65,7 @@ export function AgentTasksPage({
   // Kept mounted after first use so the form can finish its exit animation.
   const [editing, setEditing] = useState<Editing>()
   const [formOpen, setFormOpen] = useState(false)
-  const agents = [{ id: agentId, name: agentName }]
+  const agents = [{ id: agentId, name: agentName, type: agentType }]
   const open = (next: Editing) => {
     setEditing(next)
     setFormOpen(true)
@@ -230,16 +233,12 @@ function TaskEditActions({ agentId, taskId, onDeleted }: { agentId: string; task
           {t('scheduledTasks.runNow')}
         </Button>
       ) : null}
-      <ConfirmDialog
+      <TaskDeleteConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={t('agent.tasks.delete.confirm')}
-        description={t('agent.tasks.delete.description')}
-        confirmText={t('agent.tasks.delete.label')}
-        cancelText={t('agent.tasks.cancel')}
-        destructive
-        onConfirm={async () => {
-          const deleted = await deleteTask(agentId, taskId)
+        taskId={taskId}
+        onConfirm={async ({ deleteConversations }) => {
+          const deleted = await deleteTask(agentId, taskId, { deleteConversations })
           if (deleted) onDeleted()
           return deleted
         }}

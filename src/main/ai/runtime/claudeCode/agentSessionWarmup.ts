@@ -6,12 +6,14 @@ import { application } from '@application'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { projectRuntimeReasoning, providerRegistryService } from '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
 import { loggerService } from '@logger'
+import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
 import {
   CHERRY_FAST_MODE_HEADER,
   CHERRY_REASONING_EFFORT_HEADER,
@@ -35,7 +37,7 @@ import {
 import { getProxyEnvironment } from '@main/services/proxy/proxyEnv'
 import { EDITABLE_PROMPT_SECTIONS } from '@shared/ai/agentPromptSections'
 import type { AgentEntity, AgentPermissionMode } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
 import { ENDPOINT_TYPE, parseUniqueModelId } from '@shared/data/types/model'
@@ -95,10 +97,11 @@ interface ClaudeCodeRouteFacts {
   }
   /**
    * Whether the primary model accepts dynamically-loaded tool declarations — the mechanism behind
-   * the SDK's ToolSearch, which Cherry force-enables via `ENABLE_TOOL_SEARCH=auto`
-   * (settingsBuilder). False means `mergeRuntimeSettings` must strip that env var, or providers
-   * that reject the injected blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every
-   * turn with `400 Invalid request: tokenization failed`. Computed from the effective connection
+   * the SDK's ToolSearch, which Cherry defaults to `ENABLE_TOOL_SEARCH=auto`
+   * (settingsBuilder). False means `mergeRuntimeSettings` must force that env var to `false`
+   * (deleting falls back to the CLI enabled default), or providers that reject the injected
+   * blocks (Moonshot's Anthropic endpoint on non-K3 models) fail every turn with
+   * `400 Invalid request: tokenization failed`. Computed from the effective connection
    * model in `deriveRouteFacts`, not `agent.model` — a per-turn connection can override it.
    */
   toolSearchCompatible: boolean
@@ -396,7 +399,7 @@ async function deriveConnectionConfigFromSnapshot(
   headless = false,
   useAgentDefaultModel = false
 ): Promise<ConnectionConfig> {
-  const cwd = session.workspace?.path
+  const cwd = getSessionWorkingDirectory(session)
   if (!cwd) throw new Error(`Agent session ${session.id} has no workspace path`)
   let contextWindow = materialized?.contextWindow ?? null
   let maxOutputTokens = materialized?.maxOutputTokens ?? null
@@ -456,6 +459,7 @@ async function deriveConnectionConfigFromSnapshot(
     // Persistent variable inputs rebuild the connection. Date/time variables intentionally remain
     // connection snapshots instead of invalidating this signature every turn.
     compactionPercent: materialized ? materialized.compactionPercent : taskCompactionPercent(session),
+    taskRunResult: agentTaskRunService.isRunSession(session.id),
     promptUserName: application.get('PreferenceService').get('app.user.name') || 'Unknown Username',
     promptModelName:
       materialized?.promptModelName !== undefined
@@ -665,7 +669,11 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   const options = createClaudeCodeQueryOptions({
     modelId: sdkModelId,
     settings,
-    effectiveResume: resumeSessionId ?? settings.resume
+    effectiveResume: resumeSessionId ?? settings.resume,
+    // A task run ends with a schema-checked result instead of free text.
+    ...(agentTaskRunService.isRunSession(session.id)
+      ? { responseFormat: { type: 'json', schema: TASK_RUN_RESULT_JSON_SCHEMA } as const }
+      : {})
   })
 
   options.promptSuggestions = !headless && application.get('PreferenceService').get('agent.input.suggestions.enabled')
@@ -970,13 +978,9 @@ function mergeRuntimeSettings(
   if (route.branch === 'gateway' && !env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL?.trim()) {
     env.CLAUDE_CODE_WORKFLOW_SUBAGENT_MODEL = route.modelIds.primary
   }
-  // `buildEnvironment` force-enables the SDK's ToolSearch via `ENABLE_TOOL_SEARCH=auto` before the
-  // per-turn model is known, and the var is in the blocked list so agents cannot override it. When
-  // the effective connection model rejects dynamically-loaded tool declarations (e.g. Kimi models
-  // other than K3 on Moonshot's Anthropic endpoint → `400 Invalid request: tokenization failed`),
-  // drop it here so the SDK falls back to loading every tool upfront.
+  // Incompatible models require upfront schemas; deleting the variable restores the CLI default.
   if (!route.toolSearchCompatible) {
-    delete env.ENABLE_TOOL_SEARCH
+    env.ENABLE_TOOL_SEARCH = 'false'
   }
   return {
     ...settings,

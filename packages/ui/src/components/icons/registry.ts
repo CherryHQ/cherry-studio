@@ -14,6 +14,7 @@ import type { IconMeta } from './types'
  * Order matters: more specific patterns must come before general ones.
  */
 const MODEL_ICON_PATTERNS: ReadonlyArray<[RegExp, string]> = [
+  [/gpt-6[.-]3-astra/i, 'gpt-6-3-astra'],
   [/gpt-6[.-]2-astra/i, 'gpt-6-2-astra'],
   [/gpt-6[.-]2-sol/i, 'gpt-6-2-sol'],
   [/gpt-6[.-]1-sol/i, 'gpt-6-1-sol'],
@@ -334,7 +335,9 @@ const PROVIDER_ID_ALIASES: Record<string, string> = {
   zai: 'z-ai',
   'minimax-global': 'minimax',
   'moonshot-global': 'moonshot',
-  cherryai: 'cherryin'
+  cherryai: 'cherryin',
+  // Cherry Cloud subscription models without their own artwork, such as Auto, show the official Cherry mark.
+  'cherryai-subscription': 'cherry'
 }
 
 /**

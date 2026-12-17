@@ -15,6 +15,7 @@ import { isAppRendererUrl } from '@main/core/security/validateSender'
 import { focusNativeWindow } from '@main/core/window/nativeWindow'
 import { getTitleBarOverlay, syncTitleBarOverlayWithTheme } from '@main/core/window/titleBarOverlay'
 import { WindowType } from '@main/core/window/types'
+import { MAIN_TITLE_BAR_HEIGHT } from '@main/core/window/windowRegistry'
 import { isMiniAppPartition } from '@main/features/miniApp/runtime/partition'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
@@ -45,8 +46,6 @@ const logger = loggerService.withContext('MainWindowService')
 
 // Create nativeImage for Linux window icon (required for Wayland)
 const linuxIcon = isLinux ? nativeImage.createFromPath(iconPath) : undefined
-// Matches the renderer's main tab bar height (AppShellTabBar `h-11`).
-const MAIN_TITLE_BAR_HEIGHT = 44
 
 type MainStartupState = InputFor<'window.main.report_startup_state'>
 

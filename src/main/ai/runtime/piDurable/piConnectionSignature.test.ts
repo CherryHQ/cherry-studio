@@ -23,7 +23,8 @@ const mocks = vi.hoisted(() => ({
   listTools: vi.fn(),
   getInstructions: vi.fn(),
   findBySessionId: vi.fn(),
-  getTurnTrustedNotifyChannels: vi.fn()
+  getTurnTrustedNotifyChannels: vi.fn(),
+  isRunSession: vi.fn(() => false)
 }))
 
 vi.mock('@application', async () => {
@@ -42,6 +43,9 @@ vi.mock('@application', async () => {
 })
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService: { getById: mocks.getSession } }))
 vi.mock('@data/services/AgentService', () => ({ agentService: { getAgent: mocks.getAgent } }))
+vi.mock('@data/services/AgentTaskRunService', () => ({
+  agentTaskRunService: { isRunSession: mocks.isRunSession }
+}))
 vi.mock('@data/services/ProviderService', () => ({
   providerService: { getByProviderId: mocks.getProvider, getApiKeys: mocks.getApiKeys }
 }))
@@ -91,6 +95,18 @@ beforeEach(() => {
 })
 
 describe('capturePiConnectionSnapshot', () => {
+  // AC6: the result check is part of the connection, so a session that becomes a run session rebuilds.
+  it('reports and signs whether the session is a task run session', async () => {
+    const conversation = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+    mocks.isRunSession.mockReturnValue(true)
+    const run = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
+
+    expect(mocks.isRunSession).toHaveBeenCalledWith('session-1')
+    expect([conversation.taskRunResult, run.taskRunResult]).toEqual([false, true])
+    expect(run.signature).not.toBe(conversation.signature)
+    mocks.isRunSession.mockReturnValue(false)
+  })
+
   it('rebuilds a warm connection when server instructions arrive or disappear', async () => {
     const cold = await capturePiConnectionSnapshot('session-1', agent.id, 'provider::model')
     mocks.getInstructions.mockReturnValue({

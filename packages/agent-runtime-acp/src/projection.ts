@@ -10,6 +10,7 @@ import type {
   ToolCallUpdate,
   UsageUpdate
 } from '@agentclientprotocol/sdk'
+import type { ProviderMetadata } from 'ai'
 
 import {
   applyMessageParts,
@@ -27,10 +28,12 @@ import {
   type Thread,
   type ThreadContextUsage
 } from '@cherrystudio/agent-runtime'
+import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 
 import { updateAcpCompactionSummary } from './compactionSummary'
 import type { AcpSessionControls } from './configuration'
 import { unavailable } from './result'
+import { projectAcpToolCall, type AcpToolCallState } from './tools'
 import type { AcpNativeMessage, AcpSessionState, AcpSubagentState } from './types'
 
 type Chunk = Parameters<RuntimeMessageStream['append']>[0][number]
@@ -102,6 +105,13 @@ function mergeDefinedFields<T extends Record<string, unknown>>(prev: T | undefin
   return next as T
 }
 
+function withoutCanonicalStatus(canonical: CanonicalToolCall): CanonicalToolCall {
+  if (!('status' in canonical) || canonical.status === undefined) return canonical
+  const next = { ...canonical }
+  delete next.status
+  return next
+}
+
 export class Projection {
   readonly feed: ThreadFeed
   revision = 0
@@ -111,7 +121,10 @@ export class Projection {
   private current?: { kind: string; id: string }
   private readonly messages = new Map<string, ContentSource>()
   private readonly tools = new Map<string, ToolCallUpdate>()
-  private readonly emittedToolInputs = new Map<string, { toolName: string; input: unknown }>()
+  private readonly emittedToolInputs = new Map<
+    string,
+    { toolName: string; input: unknown; canonicalFingerprint: CanonicalToolCall }
+  >()
   private readonly emittedToolOutputs = new Map<
     string,
     { status: 'completed'; output: unknown } | { status: 'failed'; errorText: string }
@@ -345,19 +358,37 @@ export class Projection {
       this.activeMessages.add(id)
       const toolName = tool.name ?? tool.title ?? 'ACP tool'
       const input = tool.rawInput ?? {}
+      const acpState: AcpToolCallState = {
+        title: tool.title ?? toolName,
+        ...(tool.name && { name: tool.name }),
+        ...(tool.kind !== undefined && { kind: tool.kind }),
+        ...(tool.status !== undefined && { status: tool.status }),
+        ...(tool.locations && { locations: tool.locations }),
+        ...(tool.content && { content: tool.content }),
+        ...(tool.rawInput !== undefined && { rawInput: tool.rawInput }),
+        ...(tool.rawOutput !== undefined && { rawOutput: tool.rawOutput }),
+        ...(tool._meta && { _meta: tool._meta })
+      }
       const previousInput = this.emittedToolInputs.get(update.toolCallId)
       const previousOutput = this.emittedToolOutputs.get(update.toolCallId)
+      const alreadyTerminal = previousOutput !== undefined
+      const inputCanonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState))
+      const canonicalFingerprint = withoutCanonicalStatus(inputCanonicalTool)
       const inputChanged =
-        !previousInput || previousInput.toolName !== toolName || !isDeepStrictEqual(previousInput.input, input)
+        !previousInput ||
+        previousInput.toolName !== toolName ||
+        !isDeepStrictEqual(previousInput.input, input) ||
+        (!alreadyTerminal && !isDeepStrictEqual(previousInput.canonicalFingerprint, canonicalFingerprint))
       const chunks: Chunk[] = []
       if (inputChanged) {
-        this.emittedToolInputs.set(update.toolCallId, { toolName, input })
+        this.emittedToolInputs.set(update.toolCallId, { toolName, input, canonicalFingerprint })
         chunks.push({
           type: 'tool-input-available',
           toolCallId: update.toolCallId,
           toolName,
           input,
-          dynamic: true
+          dynamic: true,
+          providerMetadata: { cherry: { canonicalTool: inputCanonicalTool } } as ProviderMetadata
         })
       }
       if (tool.status === 'completed') {
@@ -367,12 +398,14 @@ export class Projection {
             : (tool.rawOutput ?? tool.content ?? null)
         const terminal = { status: 'completed' as const, output }
         if (inputChanged || !isDeepStrictEqual(previousOutput, terminal)) {
+          const canonicalTool = stripCanonicalToolOutput(projectAcpToolCall(acpState, output))
           this.emittedToolOutputs.set(update.toolCallId, terminal)
           chunks.push({
             type: 'tool-output-available',
             toolCallId: update.toolCallId,
             output,
-            dynamic: true
+            dynamic: true,
+            providerMetadata: { cherry: { canonicalTool } } as ProviderMetadata
           })
         }
       }

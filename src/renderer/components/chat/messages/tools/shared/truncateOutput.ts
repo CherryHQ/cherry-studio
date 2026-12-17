@@ -1,4 +1,6 @@
-const MAX_OUTPUT_LENGTH = 50000
+import { DEFAULT_TOOL_TEXT_BUDGET } from '../model/textBudget'
+
+const MAX_OUTPUT_LENGTH = DEFAULT_TOOL_TEXT_BUDGET
 
 type TextOutputItem = { type: 'text'; text: string }
 

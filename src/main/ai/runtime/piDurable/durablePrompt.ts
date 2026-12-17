@@ -8,6 +8,7 @@ import {
   getBuiltinAgentPluginDirectory,
   loadBuiltinAgentDefinition
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
+import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -54,7 +55,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     genUiEnabled: options.genUiEnabled,
     toolSearchLoadsMcp: true,
     disabledTools: options.disabledTools,
-    knowledgeBaseScope: options.knowledgeBaseScope
+    knowledgeBaseScope: options.knowledgeBaseScope,
+    pluginContext: null
   })
   const agentDir = application.getPath('feature.agents.pi.root')
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
@@ -111,7 +113,13 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
       render: () =>
         options.mcpInstructions ? { text: options.mcpInstructions, source: { kind: 'mcp-instructions' } } : undefined
     },
-    { key: 'cwd', render: () => cwd.replaceAll('\\', '/') }
+    { key: 'cwd', render: () => cwd.replaceAll('\\', '/') },
+    {
+      key: 'plugin_context',
+      tag: false,
+      // Return empty string on open Agents so the section keeps its slot before `instructions` and absent↔present diffs patch only `plugin_context`.
+      render: async () => (sealed ? undefined : ((await collectAgentPluginContext(cwd)) ?? ''))
+    }
   ] satisfies PromptSection[]
 
   // An Agent's text replaces a section only when the section renders. It keeps the section's kind for Context

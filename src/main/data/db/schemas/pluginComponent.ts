@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { check, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
 import { pluginInstallationTable } from './pluginInstallation'
@@ -30,7 +30,6 @@ export const pluginComponentTable = sqliteTable(
   (t) => [
     uniqueIndex('plugin_component_plugin_kind_key_unique').on(t.pluginId, t.kind, t.componentKey),
     uniqueIndex('plugin_component_kind_target_unique').on(t.kind, t.targetId),
-    index('plugin_component_plugin_id_idx').on(t.pluginId),
     check('plugin_component_kind_check', sql`${t.kind} IN ('skill', 'mcp', 'mini_app')`)
   ]
 )

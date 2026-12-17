@@ -1015,9 +1015,7 @@ export function listSessions(query: AgentParams<'agent.sessions.list'>): {
     limit: query.limit ?? DEFAULT_PAGE
   }
   const page = notFound(() =>
-    query.taskId
-      ? agentTaskService.listTaskSessions(query.taskId, options)
-      : agentSessionService.listByCursor({ ...options, scope: 'all-conversations' })
+    query.taskId ? agentTaskService.listTaskSessions(query.taskId, options) : agentSessionService.listByCursor(options)
   )
   return {
     items: page.items,

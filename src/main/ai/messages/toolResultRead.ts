@@ -1,18 +1,20 @@
 import { application } from '@application'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { fileEntryService } from '@data/services/FileEntryService'
+import { hydrateToolOutputMedia } from '@main/ai/contextBuild/toolMediaStore'
 import { isToolOutputBlobEntry } from '@main/ai/contextBuild/toolOutputStore'
+import { projectToolResultMediaForRenderer } from '@main/utils/toolResultMediaProjection'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { hasPersistedToolMediaRef } from '@shared/ai/toolMediaRef'
 import {
+  type AiToolResultRequest,
+  type AiToolResultResponse,
   blobRefsOf,
   isPersistedToolOutput,
-  type PersistedToolOutput,
-  type AiToolResultRequest,
-  type AiToolResultResponse
+  type PersistedToolOutput
 } from '@shared/ai/transport'
 
 import { findPersistedToolOutput, resolvePersistedToolOutput, resolveToolResultRead } from './persistedToolOutput'
-import { projectToolResultImageResources } from './toolResultImageResources'
 
 export const TOOL_RESULT_PREVIEW_BYTES = 32 * 1024
 export const TOOL_RESULT_RANGE_BYTES = 256 * 1024
@@ -133,9 +135,12 @@ export async function readToolResult(request: AiToolResultRequest): Promise<AiTo
     if (request.purpose === 'text-range') return readPersistedRange(result.output, request.cursor ?? 0)
     result.output = await resolvePersistedToolOutput(result.output)
   }
-  if (request.purpose === 'full') return { status: 'ready', purpose: 'full', output: result.output }
+  if (request.purpose === 'full') {
+    const output = hasPersistedToolMediaRef(result.output) ? await hydrateToolOutputMedia(result.output) : result.output
+    return { status: 'ready', purpose: 'full', output }
+  }
   if (request.purpose === 'preview')
-    return toolResultPreview(projectToolResultImageResources(result.output, { ...request, messageId }))
+    return toolResultPreview(projectToolResultMediaForRenderer(result.output, { ...request, messageId }))
   const serialized = Buffer.from(JSON.stringify(result.output) ?? 'null')
   const cursor = request.cursor ?? 0
   if (cursor > serialized.length || (cursor < serialized.length && (serialized[cursor] & 0xc0) === 0x80))

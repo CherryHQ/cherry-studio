@@ -25,7 +25,7 @@ export function ConversationResourceView({
 }: ConversationResourceViewProps) {
   return (
     <ResourceCatalogView
-      className={cn('bg-background', className)}
+      className={cn('bg-transparent', className)}
       onOpenAssistantChat={onOpenAssistantChat}
       onOpenAgentChat={onOpenAgentChat}
       resourceType={kind}

@@ -8,6 +8,7 @@
 
 @source '../../../../packages/file-preview/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../packages/ui/src/**/*.{js,ts,jsx,tsx}';
+@source '../../../../plugins/*/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../node_modules/streamdown/dist/*.js';
 @source '../../../../node_modules/@streamdown/code/dist/*.js';
 @source '../../../../node_modules/@streamdown/cjk/dist/*.js';
@@ -15,6 +16,7 @@
 /* Test fixtures are not UI: strings like `[cite:[cite:1]]` become invalid arbitrary-property rules. */
 @source not '../../**/__tests__/**';
 @source not '../../../../packages/ui/src/**/__tests__/**';
+@source not '../../../../plugins/*/src/**/__tests__/**';
 @custom-variant dark (&:is(.dark *));
 @custom-variant no-hover (@media (hover: none));
 
@@ -38,6 +40,17 @@
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;
+  }
+}
+
+@layer components {
+  .agent-toolbar-group {
+    @apply inline-flex h-7 shrink-0 items-center rounded-xl border border-border/60 bg-card/80 backdrop-blur-md transition-colors;
+    corner-shape: superellipse(1.35);
+
+    &:has(button:enabled:hover, :focus-visible) {
+      @apply border-border-strong/60 bg-card/95;
+    }
   }
 }
 

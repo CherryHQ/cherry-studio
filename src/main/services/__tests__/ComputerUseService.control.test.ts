@@ -91,6 +91,37 @@ beforeEach(() => {
 })
 
 describe('desktop control ownership and user stop', () => {
+  it('serializes input across owners and drops a stopped app before its queued dispatch', async () => {
+    const entered = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const first = backend({
+      perform: async (input) => {
+        entered.resolve()
+        await resume.promise
+        return { status: 'completed', appSessionId: input.appSessionId }
+      }
+    })
+    const second = backend()
+    vi.mocked(ComputerUse.start).mockResolvedValueOnce(first.client).mockResolvedValueOnce(second.client)
+    const service = new TestService()
+    const a = service.createTask('first', 'First')
+    const b = service.createTask('other', 'Other')
+    const left = await service.openApp(a, 'editor')
+    const right = await service.openApp(b, 'mail')
+    const click = (appSessionId: string): Action => ({ type: 'click', elementId: 'ok', appSessionId, snapshotId: 's' })
+    const writing = service.perform(a, click(left.id))
+    await entered.promise
+    const queued = service.act(b, click(right.id))
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(second.events).toEqual(['open:mail'])
+    await service.stopApp('other', 'mail')
+    resume.resolve()
+    await writing
+    await expect(queued).rejects.toMatchObject({ code: 'UNKNOWN_APP_SESSION' })
+    expect(second.events).not.toContain('click:' + right.id)
+    await service.stop()
+  })
+
   it.each(['com.example.editor', '/Applications/Editor.app'])(
     'rejects a stopped app alias before launch: %s',
     async (query) => {

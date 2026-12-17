@@ -26,10 +26,16 @@ import { remoteCommandService } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { RemoteRelayState } from '@shared/data/cache/cacheSchemas'
+import type { InputFor } from '@shared/ipc/types'
 import { isOfficialRelayOrigin } from '@shared/utils/officialRelay'
 
 import { RemoteAgentHub } from './agentJournal'
-import { loadDesktopIdentity } from './deviceIdentity'
+import {
+  hasDesktopIdentityState,
+  hasPendingIdentityReset,
+  type IdentitySnapshot,
+  loadDesktopIdentity
+} from './deviceIdentity'
 import { clearLocalAgentModelCache } from './localAgentModels'
 import { answerP2p } from './p2pConnection'
 import { type OfficialRelayRoute, type RelayAdmissionFailure } from './relayAdmission'
@@ -137,6 +143,10 @@ const transportLog: ChannelOptions['logger'] = {
 ])
 export class RemoteAccessService extends BaseService {
   private identity?: Promise<Uint8Array>
+  private resetOffer?: { revision: string; snapshot: IdentitySnapshot }
+  private identityFailed = false
+  private recovering = false
+  private stopped = false
   private relayController?: AbortController
   private relayEndpoint: RelayEndpoint | null = null
   private relayReady = false
@@ -168,6 +178,9 @@ export class RemoteAccessService extends BaseService {
       preferences.subscribeChange('feature.remote_access.relay_origin', () => this.refreshRelay())
     )
     this.registerDisposable(preferences.subscribeChange('feature.remote_access.relay_mode', () => this.refreshRelay()))
+    if (hasPendingIdentityReset()) {
+      void this.getIdentity().catch(() => {})
+    }
     this.refreshRelay()
     remoteCommandService.interruptPending()
     this.registerDisposable(
@@ -192,6 +205,7 @@ export class RemoteAccessService extends BaseService {
   }
 
   protected onStop(): void {
+    this.stopped = true
     this.relayController?.abort()
     this.closeIngress()
     for (const [stream, entry] of this.connections) this.terminate(stream, entry, 1001, 'Service stopping')
@@ -221,10 +235,10 @@ export class RemoteAccessService extends BaseService {
         this.endpoint = { ...advertised, identity: deviceIdentityId(identity) }
         this.advertisement.update(this.endpoint.identity!, advertised.port, advertised.ipv6)
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (revision !== this.endpointRevision) return
         application.get('CacheService').setShared('feature.remote_access.discovery_status', 'unavailable')
-        logger.warn('Remote identity unavailable for discovery', error as Error)
+        logger.warn('Remote identity unavailable for discovery')
       })
   }
 
@@ -315,6 +329,7 @@ export class RemoteAccessService extends BaseService {
   }
 
   async createInvitation() {
+    if (this.recovering) throw new Error('Desktop identity recovery in progress')
     const identity = await this.getIdentity()
     if (this.endpoint && !this.endpoint.identity) {
       this.endpoint.identity = deviceIdentityId(identity)
@@ -327,6 +342,7 @@ export class RemoteAccessService extends BaseService {
     return this.pairing.pending()
   }
   decidePairing(claimId: string, capabilities: RemoteCapability[] | null): void {
+    if (this.recovering) throw new Error('Desktop identity recovery in progress')
     this.pairing.decide(claimId, capabilities)
     application.get('IpcApiService').broadcast('api_gateway.remote.pairing_changed', undefined)
   }
@@ -361,6 +377,11 @@ export class RemoteAccessService extends BaseService {
     socket?: RemoteSocket,
     upgrade?: P2pUpgrade
   ): void {
+    if (this.identityFailed || this.recovering || this.stopped) {
+      if (socket) socket.close(1013, 'Desktop identity unavailable')
+      else stream.abort(new Error('Desktop identity unavailable'))
+      return
+    }
     if (this.connections.size >= 32) {
       stream.abort(new Error('Too many remote connections'))
       return
@@ -478,12 +499,81 @@ export class RemoteAccessService extends BaseService {
     this.sweepTimer = undefined
   }
 
-  private getIdentity(): Promise<Uint8Array> {
-    this.identity ??= loadDesktopIdentity().catch((error: unknown) => {
-      this.identity = undefined
-      throw error
-    })
+  // The application holds the profile's single-instance lock. Share one in-flight load across all routes.
+  private getIdentity(confirmed?: IdentitySnapshot): Promise<Uint8Array> {
+    if (this.identity) return this.identity
+    let offer: IdentitySnapshot | undefined
+    this.identity = loadDesktopIdentity({
+      confirmed,
+      onResetAvailable: (value) => {
+        offer = value
+      }
+    }).then(
+      (identity) => {
+        this.resetOffer = undefined
+        if (this.identityFailed && !this.stopped) {
+          this.identityFailed = false
+          application.get('CacheService').setShared('feature.remote_access.identity_failure', null)
+          const endpoint = this.endpoint
+          if (endpoint) {
+            this.updateDirectEndpoint(undefined)
+            this.updateDirectEndpoint({ port: endpoint.port, ipv6: endpoint.ipv6 })
+          }
+          this.refreshRelay()
+        }
+        return identity
+      },
+      (error: unknown) => {
+        this.identity = undefined
+        this.identityFailed = true
+        this.resetOffer = offer && { revision: randomUUID(), snapshot: offer }
+        application
+          .get('CacheService')
+          .setShared(
+            'feature.remote_access.identity_failure',
+            this.resetOffer
+              ? { status: 'reset', revision: this.resetOffer.revision, devices: this.resetOffer.snapshot.devices }
+              : { status: 'retry' }
+          )
+        throw error
+      }
+    )
     return this.identity
+  }
+
+  async recoverIdentity(input: InputFor<'api_gateway.remote.recover_identity'>): Promise<boolean> {
+    if (this.recovering || this.stopped) return false
+    if (input.action === 'check') {
+      if (this.identityFailed) return false
+      // Opening settings must not provision an unused identity or prompt for a key store on first use.
+      if (!this.identity && !hasDesktopIdentityState()) return true
+      return this.getIdentity().then(
+        () => true,
+        () => false
+      )
+    }
+    if (!this.identityFailed || this.identity) return false
+    const confirmed = input.action === 'reset' ? this.resetOffer : undefined
+    if (input.action === 'reset' && confirmed?.revision !== input.revision) return false
+    this.recovering = true
+    try {
+      if (confirmed) {
+        this.relayController?.abort()
+        this.relayEndpoint = null
+        this.relayReady = false
+        this.endpointRevision++
+        this.advertisement.stop()
+        for (const [stream, entry] of this.connections) this.terminate(stream, entry, 1001, 'Desktop identity reset')
+        this.pairing.clear()
+        this.tokens.clear()
+      }
+      await this.getIdentity(confirmed?.snapshot)
+      return true
+    } catch {
+      return false
+    } finally {
+      this.recovering = false
+    }
   }
 
   private registerP2pParent(stream: MessageStream, entry: ConnectionEntry, remote: RemoteConnection): void {

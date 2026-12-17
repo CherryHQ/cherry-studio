@@ -7,7 +7,6 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
-import { actionsToCommandMenuExtraItems } from '@renderer/components/chat/actions/actionMenuItems'
 import type { TopicMoveAssistantTarget } from '@renderer/components/chat/actions/topicContextMenuActions'
 import {
   deleteConversationOwnerPopup,
@@ -121,11 +120,7 @@ import {
 } from '../../../messages/topicImageActionBus'
 import TopicImageCaptureHost from '../../../messages/TopicImageCaptureHost'
 import type { AddNewTopicPayload } from '../../../types'
-import {
-  type AssistantGroupActionContext,
-  executeAssistantGroupAction,
-  resolveAssistantGroupActions
-} from './assistantGroupActions'
+import { type AssistantGroupActionContext, assistantGroupMenu } from './assistantGroupActions'
 import { AssistantGroupMoreMenu } from './AssistantGroupMoreMenu'
 import { TopicListBody } from './TopicListBody'
 import { EMPTY_TOPIC_LIST_ITEM_RECONCILIATION, reconcileTopicListItems } from './topicListItemSharing'
@@ -1465,11 +1460,7 @@ export function Topics({
         sidebarPinned: sidebarAssistantFavoriteIdSet.has(assistantId),
         t
       }
-      const actions = resolveAssistantGroupActions(actionContext)
-
-      return actionsToCommandMenuExtraItems(actions, (action) => {
-        void executeAssistantGroupAction(action, actionContext)
-      })
+      return assistantGroupMenu(actionContext)
     },
     [
       assistantById,
@@ -1993,7 +1984,7 @@ export function Topics({
         groupLoadStep={Number.POSITIVE_INFINITY}
         getGroupHeaderAction={getGroupHeaderAction}
         hasGroupHeaderContextMenu={hasGroupHeaderContextMenu}
-        getGroupHeaderContextMenu={getGroupHeaderContextMenu}
+        getGroupHeaderMenu={getGroupHeaderContextMenu}
         getGroupHeaderIcon={getGroupHeaderIcon}
         getGroupHeaderTooltip={getGroupHeaderTooltip}
         isGroupHeaderIconVisible={isGroupHeaderIconVisible}

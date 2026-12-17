@@ -219,6 +219,25 @@ describe('InputNumber', () => {
     expect(onBlur).toHaveBeenCalledExactlyOnceWith(1e-6)
   })
 
+  it('restores the smallest representable value on underflow but accepts zero with an exponent', async () => {
+    const user = userEvent.setup()
+    const onValueChange = vi.fn()
+    const onBlur = vi.fn()
+    render(<InputNumber aria-label="amount" value={Number.MIN_VALUE} onValueChange={onValueChange} onBlur={onBlur} />)
+    const input = screen.getByRole('spinbutton', { name: 'amount' })
+
+    await user.tripleClick(input)
+    await user.paste('1E-324')
+    expect(onValueChange).not.toHaveBeenCalled()
+    await user.tab()
+    expect(onBlur).toHaveBeenCalledExactlyOnceWith(Number.MIN_VALUE)
+
+    await user.clear(input)
+    await user.type(input, '0e-324')
+    await user.tab()
+    expect(onBlur).toHaveBeenLastCalledWith(0)
+  })
+
   it('rejects a pasted value it cannot parse rather than filtering it', async () => {
     const user = userEvent.setup()
     const onValueChange = vi.fn()

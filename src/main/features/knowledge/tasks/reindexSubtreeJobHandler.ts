@@ -4,6 +4,7 @@ import { knowledgeBaseService } from '@data/services/KnowledgeBaseService'
 import { knowledgeItemService } from '@data/services/KnowledgeItemService'
 import { loggerService } from '@logger'
 import type { JobContext, JobHandler, JobSettledEvent } from '@main/core/job/types'
+import { t } from '@main/i18n'
 import { ACTIVE_JOB_STATUSES, type JobSnapshot } from '@shared/data/api/schemas/jobs'
 import {
   KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED,
@@ -225,7 +226,7 @@ export function createReindexSubtreeJobHandler(
           // scheduling failure keeps its diagnostic message.
           const failError = ctx.signal.aborted
             ? KNOWLEDGE_ITEM_ERROR_INDEXING_INTERRUPTED
-            : `Failed to schedule reindex after reset: ${message}`
+            : t('knowledge.reindex.schedule_failed', { message })
           knowledgeItemService.setSubtreeStatus(baseId, unscheduledRootIds, 'failed', {
             error: failError
           })

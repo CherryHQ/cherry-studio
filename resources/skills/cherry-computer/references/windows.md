@@ -1,0 +1,9 @@
+## Window operations
+
+Use these methods only when the current app exposes `getWindows`. Run `var inventory = await app.getWindows()`. Inspect `windows` (id, title and optional pointerActivity). If `complete` is false the list can omit windows. Choose a listed ID and bind `var win = await app.getWindow(id)`. The host keeps the most recent 32 window handles. Bind again after a new run. A closed or changed window requires a new observation.
+
+- `await win.pressKey(key)`, `await win.typeText(text)` and `await win.scroll(direction, pages)` obtain a fresh snapshot of this window. Verify the focused control before keyboard input and check the resulting state. A window change alone cannot establish success.
+- `await win.query({role, name}, {limit: 20, emit: false})` returns matches, matchCount, incomplete and optional nextCursor. Supply the same selector with `{cursor: nextCursor}` for the next page. Selector fields role, name, value, action, hasAncestor and hasDescendant are optional. Match observed values exactly. Query IDs are evidence only.
+- `var field = win.locator(selector)` resolves a unique control on each click(), setValue(value), selectText(text, {prefix, suffix, selection}) or performSecondaryAction(actionId). For selectText, optional selection is text, cursor_before or cursor_after. Await each operation. Read delivery and assessment when present. Verify separately before claiming submission.
+- `await field.verify({value: 'example'})` or `await field.waitFor({exists: true}, {timeoutMs: 3000, stableSamples: 2})`. For a window use `win.verify([{selector, expect}])` or `win.waitFor([{selector, expect}], options)`. Only satisfied establishes success.
+- `var view = await win.getAXState({emit: false})` returns a view bounded to 200 nodes and 200 characters per text field. Pass `{since: view.revision}` for changes. A full view replaces the baseline. Check reason and incomplete. Use locators for input.

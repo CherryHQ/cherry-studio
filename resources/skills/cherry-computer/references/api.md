@@ -29,7 +29,7 @@ interface AXState {
   page?: { offset: number; returned: number; total: number; nextCursor?: string }
 }
 interface App {
-  getAXState(options?: AXOptions | { cursor: string }): Promise<AXState>
+  getAXState(options?: (AXOptions | { cursor: string }) & { emit?: boolean }): Promise<AXState>
   getScreenshot(): Promise<{ id: string; target: string; inputChannel: AXState['inputChannel']; screenshot: object }>
   getAXStateAndScreenshot(options?: AXOptions): Promise<AXState & { screenshot: object }>
   click(ref: string): Promise<{ status: 'completed' }>
@@ -47,7 +47,9 @@ Every observation includes `inputChannel`, including screenshot observations and
 
 Observation methods automatically emit structured state and/or images, linked by an observation ID; do not print the same observation again. Use `tree.elements` for extraction and each element's complete `id` as its action ref. `parentId` may refer to a node on another page. `text` remains a human-readable outline in the JS return value, but is not a parsing format and is not emitted alongside the structured nodes. Do not regex, split or otherwise parse that outline; names/values can contain quotes, newlines and `actions=`. Do not invent `.data`, `.outline` or `.snapshotId` fields. A screenshot-only observation does not supply element refs. `screenshot.status` and `tree.status` describe availability independently; permission failure is not an empty application.
 
-AX defaults to 400 nodes, depth 64 and 200 characters per text value. Output is paged at complete node boundaries using a serialized UTF-8 byte budget. Initial binding reserves extra room for documentation. `page.offset` is zero-based, `returned` is this page's node count, and `total` counts nodes captured in this snapshot. A `page.nextCursor` means more captured nodes remain: call `getAXState({ cursor })` in the **next cell**, without other options. It reads the same captured snapshot, without observing the app again. Read one page per cell; do not loop over pages or print the full accumulated tree in one cell. Cursors are consumed once and expire after any action, fresh observation, rebind or new run. Page IDs and refs remain stable within the snapshot; continuation pages do not repeat its screenshot.
+For selective extraction, use `var page = await app.getAXState({emit: false})` and return the fields you need, for example `page.tree.elements.map(e => e.role)` after checking availability. This hides the automatic body and direct completion echo. Explicitly printed fields remain visible. Pagination, truncation, failures and action receipts remain visible. You can also pass `emit: false` with a cursor.
+
+AX defaults to 400 nodes, depth 64 and 200 characters per text value. Output is paged at complete node boundaries using a serialized UTF-8 byte budget. Initial binding reserves extra room for documentation. `page.offset` is zero-based, `returned` is this page's node count, and `total` counts nodes captured in this snapshot. A `page.nextCursor` means more captured nodes remain: call `getAXState({ cursor })` in the **next cell**, optionally with `emit: false`. It reads the same captured snapshot, without observing the app again. Read one page per cell; do not loop over pages or print the full accumulated tree in one cell. Cursors are consumed once and expire after any action, fresh observation, rebind or new run. Page IDs and refs remain stable within the snapshot; continuation pages do not repeat its screenshot.
 
 Pagination is separate from native truncation: reaching the last page does not clear `tree.truncated`. If it lists `nodes`, `depth` or `text`, the native capture is still incomplete. Inspect the relevant UI region or request a larger capture (up to 1200 nodes and 2000 characters per text value). If a single node exceeds a page's budget, the host returns an explicit error; retry with a smaller `textLimit` or use a screenshot.
 

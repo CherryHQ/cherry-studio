@@ -128,6 +128,19 @@ export function encodeGithubPath(directoryPath: string): string {
   return directoryPath.split('/').map(encodeURIComponent).join('/')
 }
 
+/** Rejects git ref strings with control chars, traversal sequences, or invalid path components. */
+export function isValidGitRef(ref: string): boolean {
+  if (!ref || ref.startsWith('-') || ref.startsWith('/') || ref.endsWith('/') || ref.endsWith('.')) return false
+  if (/[~^:?*[\\]/.test(ref) || ref.includes('..') || ref.includes('@{') || ref === '@') return false
+  for (let i = 0; i < ref.length; i++) {
+    const code = ref.charCodeAt(i)
+    if (code <= 0x20 || code === 0x7f) return false
+  }
+  return ref
+    .split('/')
+    .every((segment) => Boolean(segment) && segment !== '.' && !segment.startsWith('.') && !segment.endsWith('.lock'))
+}
+
 /**
  * Parse a GitHub URL pointing at one skill's SKILL.md file, e.g.
  * `https://github.com/{owner}/{repo}/blob/{ref}/{dir}/SKILL.md` (or the `raw.githubusercontent.com`

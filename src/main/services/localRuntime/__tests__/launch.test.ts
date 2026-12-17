@@ -893,15 +893,56 @@ agent_servers:
     await expect(resolveLocalAgentLaunch(selected)).rejects.toMatchObject({ code: 'LOCAL_AGENT_NOT_INSTALLED' })
   })
 
-  it('rejects Antigravity subscription usage without spawning the CLI', async () => {
+  it('reads Antigravity subscription usage through agy usage --json', async () => {
     installSystemCommands('agy')
-    vi.mocked(spawnLocalAgentStdio).mockClear()
+    vi.mocked(spawnLocalAgentStdio).mockImplementationOnce(({ executable, args, env }) => {
+      const stdout = new PassThrough()
+      const ok =
+        executable === '/user/bin/agy' &&
+        args.length === 2 &&
+        args[0] === 'usage' &&
+        args[1] === '--json' &&
+        env.HOME === '/user/home'
+      const closed: StdioProcess['closed'] = new Promise((resolve) => {
+        stdout.once('end', () => resolve({ kind: 'exited', code: ok ? 0 : 1, signal: null }))
+      })
+      stdout.end(
+        ok
+          ? JSON.stringify({
+              status: 'SUCCESS',
+              num_turns: 0,
+              command: {
+                name: 'usage',
+                data: {
+                  groups: [
+                    {
+                      name: 'Gemini Models',
+                      buckets: [
+                        { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 0.7 }
+                      ]
+                    }
+                  ]
+                }
+              }
+            })
+          : ''
+      )
+      return {
+        stdin: new PassThrough(),
+        stdout,
+        stderr: new PassThrough().end(),
+        closed,
+        closeAndJoin: async () => {}
+      }
+    })
     const account = bindAccount({ ...config, presetId: 'antigravity-acp' })
 
-    await expect(account.readSubscriptionUsage?.(new AbortController().signal)).resolves.toEqual({
-      status: 'unsupported'
+    const quota = await account.readSubscriptionUsage?.(new AbortController().signal)
+    expect(quota).toMatchObject({
+      status: 'available',
+      windows: [{ id: '0:gemini-5h', groupLabel: 'Gemini Models', label: 'Five Hour Limit', durationMinutes: 300 }]
     })
-    expect(spawnLocalAgentStdio).not.toHaveBeenCalled()
+    expect((quota as Extract<typeof quota, { status: 'available' }>).windows[0].usedRatio).toBeCloseTo(0.3)
   })
 
   it('reads Amp subscription usage without requiring the chat adapter', async () => {

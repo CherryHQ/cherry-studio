@@ -39,7 +39,7 @@ const mcpResourceListTool = tool({
   execute: async (_input, options) => {
     const { request } = getToolCallContext(options)
     const servers = resolveMcpResourceServers(request.assistant, request.mcpResourceServerIds)
-    const listing = await listScopedMcpResources(servers)
+    const listing = await listScopedMcpResources(servers, request.abortSignal)
     logger.debug('Listed MCP resources', { servers: servers.length, resources: listing.resources.length })
     return listing
   }

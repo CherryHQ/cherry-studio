@@ -52,6 +52,11 @@ export interface AcpCliOptions {
 
 export type AcpCliPreset<Target extends string = string> = CliPreset<'acp', Target> & AcpCliOptions
 
+export interface AcpModelSelectionContext {
+  required: boolean
+  unsupported: boolean
+}
+
 export interface AcpModelSelection {
   model?: string
   allowUnlisted?: true

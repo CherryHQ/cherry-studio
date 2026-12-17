@@ -94,7 +94,8 @@ export const skillHandlers: IpcHandlersFor<typeof skillRequestSchemas> = {
       () => application.get('PluginManagerService').installRemoteSkill({ installSource }),
       'Failed to install skill'
     ),
-  'skill.uninstall': ({ skillId }) => toSkillResult(() => skillService.uninstall(skillId), 'Failed to uninstall skill'),
+  'skill.uninstall': ({ skillId }) =>
+    toSkillResult(() => application.get('PluginManagerService').uninstallSkill(skillId), 'Failed to uninstall skill'),
   'skill.set_mirror_enabled': async ({ skillId, mirrorEnabled }) => {
     const updated = await skillService.setMirrorEnabled(skillId, mirrorEnabled)
     if (!updated) throw new Error(`Skill not found: ${skillId}`)

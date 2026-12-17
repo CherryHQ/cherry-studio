@@ -67,7 +67,8 @@ export const COLON_VARIANT_SUFFIXES = [
   ':thinking',
   ':exacto',
   ':latest',
-  ':cloud'
+  ':cloud',
+  ':tee'
 ]
 
 export const HYPHEN_VARIANT_SUFFIXES = [
@@ -260,6 +261,19 @@ export function stripVariantSuffixes(
 export function normalizeVersionSeparators(modelId: string): string {
   // `,` `.` `p` `_` between digits are all version separators: 3.5 / 3,5 / 3p5 / 3_5 → 3-5
   return modelId.replace(/(\d)[,._p](?=\d)/g, '$1-')
+}
+
+export function providerOfferCanonicalPriority({
+  apiModelId,
+  modelId
+}: {
+  apiModelId?: string
+  modelId: string
+}): number {
+  if (!apiModelId || apiModelId === modelId) return 3
+  const apiName = normalizeVersionSeparators(apiModelId.slice(apiModelId.lastIndexOf('/') + 1).toLowerCase())
+  if (apiName === modelId) return 2
+  return stripDateSnapshot(apiName) === modelId ? 1 : 0
 }
 
 export function stripQuantization(modelId: string): string {

@@ -7,15 +7,17 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type * as CherryUi from '@cherrystudio/ui'
 import { SubagentStatusProvider } from '@renderer/components/chat/messages/blocks/SubagentStatusContext'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import { isDeferredToolOutput } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { ToolBlockGroup } from '../../blocks/ToolBlockGroup'
-import { AgentExecutionTimeline, agentInlineResultPresentationRegistry, isValidAgentToolsType } from '../agent'
+import { AgentExecutionTimeline } from '../agent/AgentExecutionTimeline'
+import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { AskUserQuestionOptimisticInputProvider } from '../agent/AskUserQuestionOptimisticContext'
-import MessageTool from '../MessageTool'
-import MessageTools from '../MessageTools'
-import { buildToolResponseFromPart } from '../toolResponse'
+import { isValidAgentToolsType } from '../agent/toolRendererRegistry'
+import ToolPartRenderer from '../frame/ToolPartRenderer'
+import { projectToolCall } from '../model/projectToolCall'
+import type { ToolApprovalOutcome, ToolCallIdentity, ToolCallView, ToolExecutionState } from '../model/toolCallView'
 
 vi.mock('@renderer/services/AssistantService', () => ({
   getDefaultAssistant: vi.fn(() => ({
@@ -50,6 +52,8 @@ vi.mock('@renderer/components/chat/messages/blocks/MessagePartsContext', async (
 vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
   useOptionalMessageListActions: () => mockMessageListActions(),
   useOptionalMessageListUi: () => ({}),
+  useOptionalMessageListUiSelectors: () => ({}),
+  useOptionalIsAgentToolFlowActive: () => undefined,
   useOptionalMessageListTopicId: () => undefined
 }))
 
@@ -247,20 +251,89 @@ describe('AgentExecutionTimeline', () => {
     vi.clearAllMocks()
   })
 
-  // Helper to create tool response
-  const createToolResponse = (overrides: Partial<NormalToolResponse> = {}): NormalToolResponse => ({
-    id: 'test-tool-1',
-    tool: {
+  interface LegacyToolShape {
+    id?: string
+    name: string
+    description?: string
+    type?: 'provider' | 'builtin' | 'mcp'
+    serverId?: string
+    serverName?: string
+  }
+
+  interface TestToolViewOverrides {
+    id?: string
+    toolCallId?: string
+    tool?: LegacyToolShape
+    status?: 'streaming' | 'invoking' | 'pending' | 'done' | 'error' | 'cancelled'
+    arguments?: unknown
+    partialArguments?: string
+    response?: unknown
+    canonicalTool?: ToolCallView['canonical']
+    approval?: ToolApprovalOutcome
+  }
+
+  // Helper to create ToolCallView
+  const createToolResponse = (overrides: TestToolViewOverrides = {}): ToolCallView => {
+    const tool = overrides.tool ?? {
       id: 'Read',
       name: 'Read',
       description: 'Read a file',
-      type: 'provider'
-    },
-    arguments: undefined,
-    status: 'pending',
-    toolCallId: 'call-123',
-    ...overrides
-  })
+      type: 'provider' as const
+    }
+    const toolType = tool.type ?? 'provider'
+    const toolCallId = overrides.toolCallId ?? 'call-123'
+    const status = overrides.status ?? 'pending'
+    const response = overrides.response
+    const approval = overrides.approval
+    const partialArguments = overrides.partialArguments
+
+    const identity: ToolCallIdentity = {
+      toolCallId,
+      wireName: toolType === 'mcp' && tool.serverId ? `mcp__${tool.serverId}__${tool.name}` : tool.name,
+      displayName: tool.name,
+      toolType,
+      ...(toolType === 'mcp' && tool.serverId
+        ? {
+            mcp: {
+              serverId: tool.serverId,
+              serverName: tool.serverName ?? tool.serverId,
+              toolName: tool.name,
+              ...(tool.description ? { description: tool.description } : {})
+            }
+          }
+        : {})
+    }
+
+    const execution: ToolExecutionState =
+      status === 'streaming'
+        ? { phase: 'streaming-input', ...(partialArguments ? { partialInput: partialArguments } : {}) }
+        : status === 'invoking'
+          ? { phase: 'running' }
+          : status === 'done'
+            ? {
+                phase: 'done',
+                output: isDeferredToolOutput(response)
+                  ? { storage: 'deferred', ref: response }
+                  : { storage: 'inline', raw: response, isError: false }
+              }
+            : status === 'error'
+              ? { phase: 'error', output: { storage: 'inline', raw: response, isError: true } }
+              : status === 'cancelled'
+                ? approval?.approved === false
+                  ? { phase: 'denied', ...(approval.reason ? { reason: approval.reason } : {}) }
+                  : { phase: 'aborted' }
+                : { phase: 'awaiting-approval' }
+
+    return {
+      id: overrides.id ?? 'test-tool-1',
+      identity,
+      input: overrides.arguments,
+      execution,
+      ...(approval ? { approval } : {}),
+      ...(overrides.canonicalTool ? { canonical: overrides.canonicalTool } : {}),
+      turnEnded: false
+    }
+  }
 
   describe('isValidAgentToolsType', () => {
     it('should return true for valid tool types', () => {
@@ -286,7 +359,7 @@ describe('AgentExecutionTimeline', () => {
         partialArguments: '{"file_path": "/test.ts"'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       // Should render the DEDICATED ReadTool component, not StreamingToolContent
       // ReadTool uses a friendly activity label, not just the raw tool name
@@ -302,7 +375,7 @@ describe('AgentExecutionTimeline', () => {
         partialArguments: '{"file_path": "/path/to/myfile.ts", "offset": 10'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       // Should use dedicated ReadTool renderer
       expect(screen.getByText('Viewing')).toBeInTheDocument()
@@ -325,7 +398,7 @@ describe('AgentExecutionTimeline', () => {
         },
         response: { content: [{ type: 'text', text: 'written' }] }
       })
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       expect(screen.getByText('qa-permission.txt', { exact: true })).toBeVisible()
     })
 
@@ -338,7 +411,7 @@ describe('AgentExecutionTimeline', () => {
         response: { plan, isAgent: false }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       fireEvent.click(screen.getByRole('button'))
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
@@ -354,72 +427,11 @@ describe('AgentExecutionTimeline', () => {
         response: { plan: `  ${plan}\n`, isAgent: false }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       fireEvent.click(screen.getByRole('button'))
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
-    })
-
-    it('should render newly supported structured agent tools', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskCreate', name: 'TaskCreate', description: 'Create task', type: 'provider' },
-        status: 'done',
-        arguments: {
-          subject: 'Wire tool registry',
-          description: 'Register the new SDK task tools'
-        },
-        response: {
-          task: {
-            id: 'task-1',
-            subject: 'Wire tool registry'
-          }
-        }
-      })
-
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
-
-      expect(screen.getByText('Register the new SDK task tools')).toBeInTheDocument()
-    })
-
-    it('should render SDK TaskList rows with task text instead of ordinal ids', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TaskList', name: 'TaskList', description: 'List tasks', type: 'provider' },
-        status: 'done',
-        arguments: {},
-        response: {
-          tasks: [{ id: '1', subject: 'Build launch deck', status: 'completed', blockedBy: [] }]
-        }
-      })
-
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
-
-      expect(screen.getByTestId('collapse-content-TaskList')).toHaveTextContent('Build launch deck')
-      expect(screen.getByTestId('collapse-content-TaskList')).not.toHaveTextContent(/^1$/)
-    })
-
-    it('renders a dsh todo snapshot with its task states', () => {
-      const toolResponse = createToolResponse({
-        tool: { id: 'TodoWrite', name: 'TodoWrite', description: 'Update todos', type: 'provider' },
-        status: 'done',
-        arguments: {
-          todos: [
-            { content: 'Inspect the bridge', status: 'completed' },
-            { content: 'Wire the renderer', status: 'in_progress' }
-          ]
-        },
-        response: [{ type: 'text', text: 'Updated todo list' }]
-      })
-
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
-      const trigger = screen.getByRole('button')
-      expect(trigger).toHaveTextContent('Wire the renderer')
-      fireEvent.click(trigger)
-
-      const content = screen.getByTestId('collapse-content-TodoWrite')
-      expect(content).toHaveTextContent('Inspect the bridge')
-      expect(content).toHaveTextContent('Wire the renderer')
     })
 
     it('renders dsh skill names and text-block results through the Skill card', () => {
@@ -430,7 +442,7 @@ describe('AgentExecutionTimeline', () => {
         response: [{ type: 'text', text: 'Loaded design review instructions' }]
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       expect(screen.getByText('design-review')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button'))
 
@@ -439,7 +451,7 @@ describe('AgentExecutionTimeline', () => {
 
     it('shows Pi Durable read content when the file details are expanded', async () => {
       const user = userEvent.setup()
-      const toolResponse = buildToolResponseFromPart({
+      const toolResponse = projectToolCall({
         type: 'dynamic-tool',
         toolCallId: 'durable-read',
         toolName: 'read',
@@ -459,7 +471,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })!
 
-      render(<MessageTools toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
       expect(await screen.findByText('externalApp.cpp')).toBeVisible()
       await user.click(screen.getByRole('button', { expanded: false }))
@@ -479,7 +491,7 @@ describe('AgentExecutionTimeline', () => {
         response: { $deferredToolResult: { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'call-defer-1' } }
       })
 
-      render(<MessageTools toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
       expect(mockGetToolResult).not.toHaveBeenCalled()
       fireEvent.click(await screen.findByRole('button', { expanded: false }))
@@ -504,7 +516,7 @@ describe('AgentExecutionTimeline', () => {
         response: { $deferredToolResult: { topicId: 'topic-1', messageId: 'message-1', toolCallId: 'call-defer-2' } }
       })
 
-      render(<MessageTools toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
       fireEvent.click(await screen.findByRole('button'))
       expect(await screen.findByText('message.tools.noData')).toBeVisible()
@@ -519,9 +531,10 @@ describe('AgentExecutionTimeline', () => {
         response: ''
       })
 
-      render(<MessageTools toolResponse={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
+      render(<ToolPartRenderer view={toolResponse} />)
 
+      expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
       expect(mockGetToolResult).not.toHaveBeenCalled()
     })
 
@@ -535,7 +548,7 @@ describe('AgentExecutionTimeline', () => {
         response: { isError: true, content: [{ type: 'text', text: errorText }] }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       await user.click(screen.getByRole('button'))
       expect(await screen.findByText(errorText)).toBeVisible()
@@ -551,7 +564,7 @@ describe('AgentExecutionTimeline', () => {
         response: 'File written'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       const link = screen.getByRole('link', { name: 'game.html' })
       expect(link).toBeInTheDocument()
@@ -568,7 +581,7 @@ describe('AgentExecutionTimeline', () => {
         partialArguments: '{"file_path": "/tmp/game.html", "content": "<html>'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('game.html')).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'game.html' })).not.toBeInTheDocument()
@@ -585,7 +598,7 @@ describe('AgentExecutionTimeline', () => {
         response: { isError: true, content: [{ type: 'text', text: errorText }] }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('plane.html')).toBeInTheDocument()
       expect(screen.getAllByTestId('tooltip-content').some((element) => element.textContent === errorText)).toBe(true)
@@ -601,7 +614,7 @@ describe('AgentExecutionTimeline', () => {
         response: { isError: true, content: [{ type: 'text', text: 'EROFS: read-only file system' }] }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('plane.html')).toBeInTheDocument()
       expect(screen.queryByRole('link', { name: 'plane.html' })).not.toBeInTheDocument()
@@ -620,7 +633,7 @@ describe('AgentExecutionTimeline', () => {
         arguments: { responseMode: 'native-request', questions },
         response: { questions, answers: {}, interviewAction: 'skip-interview' }
       })
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       expect(screen.getByText('Skip interview and plan')).toBeVisible()
     })
 
@@ -641,10 +654,12 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
-      expect(screen.getByText('Choose logger')).toBeInTheDocument()
+      expect(screen.queryByText('Choose logger')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button'))
+      expect(screen.getByText('Choose logger')).toBeVisible()
     })
 
     it('shows the denied outcome instead of an unanswered AskUserQuestion card', () => {
@@ -665,7 +680,7 @@ describe('AgentExecutionTimeline', () => {
         approval: { approved: false, reason: 'Need more context first' }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('Denied')).toBeInTheDocument()
       expect(screen.getByText('Need more context first')).toBeInTheDocument()
@@ -693,9 +708,9 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('Winston')).not.toBeVisible()
+      expect(screen.queryByText('Winston')).not.toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeInTheDocument()
       expect(screen.getByText('Winston')).toBeVisible()
@@ -722,10 +737,10 @@ describe('AgentExecutionTimeline', () => {
           {
             type: 'tool-AskUserQuestion',
             toolName: 'AskUserQuestion',
-            toolCallId: toolResponse.toolCallId,
+            toolCallId: toolResponse.identity.toolCallId,
             state: 'approval-requested',
             approval: { id: 'approval-ask' },
-            input: toolResponse.arguments
+            input: toolResponse.input
           }
         ]
       })
@@ -738,17 +753,17 @@ describe('AgentExecutionTimeline', () => {
               answers: { 'Choose logger': 'Winston' }
             }
           }}>
-          <AgentExecutionTimeline toolResponse={toolResponse} />
+          <AgentExecutionTimeline view={toolResponse} />
         </AskUserQuestionOptimisticInputProvider>
       )
 
       expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
-      expect(screen.getByText('Winston')).not.toBeVisible()
+      expect(screen.queryByText('Winston')).not.toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeVisible()
     })
 
-    it('renders builtin AskUserQuestion tool names through MessageTool', () => {
+    it('renders builtin AskUserQuestion tool names through ToolPartRenderer', async () => {
       const questions = [
         {
           question: 'Choose logger',
@@ -769,9 +784,9 @@ describe('AgentExecutionTimeline', () => {
         arguments: { questions, answers: { 'Choose logger': 'Winston' } }
       })
 
-      render(<MessageTool toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
-      expect(screen.getByText('Questions from Agent')).toBeInTheDocument()
+      expect(await screen.findByText('Questions from Agent')).toBeInTheDocument()
       fireEvent.click(screen.getAllByRole('button')[0])
       expect(screen.getByText('Winston')).toBeVisible()
     })
@@ -784,7 +799,7 @@ describe('AgentExecutionTimeline', () => {
       approval: { approved: false, reason: 'use a copy instead' }
     })
 
-    render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+    render(<AgentExecutionTimeline view={toolResponse} />)
 
     expect(screen.getByText('Denied')).toBeInTheDocument()
     expect(screen.getByText('use a copy instead')).toBeInTheDocument()
@@ -795,23 +810,21 @@ describe('AgentExecutionTimeline', () => {
       serverId: string,
       name: string,
       response: unknown,
-      status: McpToolResponse['status'] = 'done'
-    ): McpToolResponse {
-      return {
+      status: 'done' | 'error' | 'invoking' = 'done'
+    ): ToolCallView {
+      return createToolResponse({
         id: `call-${name}`,
+        toolCallId: `call-${name}`,
         tool: {
           id: `${serverId}__${name}`,
           name,
           type: 'mcp',
           serverId,
-          serverName: serverId,
-          inputSchema: { type: 'object', properties: {}, required: [] }
+          serverName: serverId
         },
-        arguments: undefined,
         status,
-        response,
-        toolCallId: `call-${name}`
-      }
+        response
+      })
     }
     const structured = (output: Record<string, unknown>) => ({
       content: [{ type: 'text', text: JSON.stringify(output) }],
@@ -836,7 +849,7 @@ describe('AgentExecutionTimeline', () => {
     }
 
     it('shows a new Agent as an Agent, with its highlighted settings instead of the full summary', () => {
-      render(<MessageTools toolResponse={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
 
       const card = screen.getByTestId('resource-identity-card')
       expect(within(card).getByText('🧐')).toBeInTheDocument()
@@ -850,9 +863,7 @@ describe('AgentExecutionTimeline', () => {
 
     it('shows a new Assistant as an Assistant', () => {
       render(
-        <MessageTools
-          toolResponse={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))}
-        />
+        <ToolPartRenderer view={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))} />
       )
 
       const card = screen.getByTestId('resource-identity-card')
@@ -863,7 +874,7 @@ describe('AgentExecutionTimeline', () => {
     // A create result saved before the tools reported highlights must still show what was set.
     it('falls back to the first summary lines for a create result without highlights', () => {
       const legacy = { ...createdAgent, highlights: undefined }
-      render(<MessageTools toolResponse={configToolResponse('assistant', 'create_agent', structured(legacy))} />)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(legacy))} />)
 
       expect(screen.getByTestId('resource-identity-card')).toHaveTextContent('Model: Other Model')
     })
@@ -871,7 +882,7 @@ describe('AgentExecutionTimeline', () => {
     // `create_agent` returned only these fields before the tools reported a kind and an avatar.
     it('still shows an Agent created by the older create_agent result', () => {
       const older = { ok: true, agentId: 'agent-older', name: 'Older', model: 'wire::default-model' }
-      render(<MessageTools toolResponse={configToolResponse('assistant', 'create_agent', structured(older))} />)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(older))} />)
 
       const card = screen.getByTestId('resource-identity-card')
       expect(within(card).getByText('Older')).toBeInTheDocument()
@@ -889,7 +900,7 @@ describe('AgentExecutionTimeline', () => {
         avatarSrc: 'file:///avatars/reviewer.webp'
       } as never)
       const updated = { ...createdAgent, emoji: '✨', summary: ['Reply language: English → Chinese'] }
-      render(<MessageTools toolResponse={configToolResponse('cherry-tools', 'config_update', structured(updated))} />)
+      render(<ToolPartRenderer view={configToolResponse('cherry-tools', 'config_update', structured(updated))} />)
 
       const card = screen.getByTestId('resource-identity-card')
       expect(card.querySelector('img')).toHaveAttribute('src', 'file:///avatars/reviewer.webp')
@@ -906,7 +917,7 @@ describe('AgentExecutionTimeline', () => {
         highlights: undefined
       }
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      render(<MessageTools toolResponse={configToolResponse('assistant', 'update_agent', structured(updated))} />)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'update_agent', structured(updated))} />)
 
       const card = screen.getByTestId('resource-identity-card')
       expect(within(card).getByText('Updated')).toBeInTheDocument()
@@ -924,7 +935,7 @@ describe('AgentExecutionTimeline', () => {
       const user = userEvent.setup()
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      render(<MessageTools toolResponse={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
 
       await user.click(screen.getByText('Reviewer'))
       await user.click(screen.getByRole('button', { name: 'Start conversation: Reviewer' }))
@@ -939,7 +950,7 @@ describe('AgentExecutionTimeline', () => {
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
       const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false } as Selection)
-      render(<MessageTools toolResponse={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
+      render(<ToolPartRenderer view={configToolResponse('assistant', 'create_agent', structured(createdAgent))} />)
 
       await user.click(screen.getByText('Reviews pull requests'))
       selection.mockRestore()
@@ -961,9 +972,7 @@ describe('AgentExecutionTimeline', () => {
         created: true
       })
       render(
-        <MessageTools
-          toolResponse={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))}
-        />
+        <ToolPartRenderer view={configToolResponse('cherry-tools', 'assistant_create', structured(createdAssistant))} />
       )
 
       await user.click(screen.getByRole('button', { name: 'Start conversation: Translator' }))
@@ -978,9 +987,7 @@ describe('AgentExecutionTimeline', () => {
       const opened = vi.fn()
       const unsubscribe = EventEmitter.on(EVENT_NAMES.OPEN_RESOURCE_EDIT_DIALOG, opened)
       try {
-        render(
-          <MessageTools toolResponse={configToolResponse('assistant', 'update_agent', structured(createdAgent))} />
-        )
+        render(<ToolPartRenderer view={configToolResponse('assistant', 'update_agent', structured(createdAgent))} />)
 
         expect(screen.getByText('Updated')).toBeInTheDocument()
         await user.click(screen.getByRole('button', { name: 'Adjust settings: Reviewer' }))
@@ -994,9 +1001,7 @@ describe('AgentExecutionTimeline', () => {
 
     it("offers no conversation to open after the Agent changed its own settings, since that's this one", () => {
       mockMessageListActions.mockReturnValue({ navigateToRoute: vi.fn() })
-      render(
-        <MessageTools toolResponse={configToolResponse('cherry_tools', 'config_update', structured(createdAgent))} />
-      )
+      render(<ToolPartRenderer view={configToolResponse('cherry_tools', 'config_update', structured(createdAgent))} />)
 
       expect(screen.getByRole('button', { name: 'Adjust settings: Reviewer' })).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Start conversation: Reviewer' })).not.toBeInTheDocument()
@@ -1013,25 +1018,23 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('assistant prepare_diagnostic_report tool rendering', () => {
-    const preparedResponse: McpToolResponse = {
+    const preparedResponse: ToolCallView = createToolResponse({
       id: 'call-prepare-report',
+      toolCallId: 'call-prepare-report',
       tool: {
         id: 'assistant__mcp__assistant__prepare_diagnostic_report',
         name: 'prepare_diagnostic_report',
         description: 'Prepare diagnostic report',
         type: 'mcp',
         serverId: 'assistant',
-        serverName: 'assistant',
-        inputSchema: { type: 'object', properties: {}, required: [] }
+        serverName: 'assistant'
       },
-      arguments: undefined,
       status: 'done',
       response: {
         content: [{ type: 'text', text: 'Diagnostic report draft prepared.' }],
         structuredContent: { ok: true, description: 'Draft from this tool call' }
-      },
-      toolCallId: 'call-prepare-report'
-    }
+      }
+    })
 
     it('opens the report launcher with this tool call draft', async () => {
       const user = userEvent.setup()
@@ -1039,7 +1042,7 @@ describe('AgentExecutionTimeline', () => {
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute, openDiagnosticReport: openReport })
 
-      render(<MessageTools toolResponse={preparedResponse} />)
+      render(<ToolPartRenderer view={preparedResponse} />)
 
       expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
       await user.click(screen.getByRole('button', { name: 'Review diagnostic report' }))
@@ -1049,7 +1052,7 @@ describe('AgentExecutionTimeline', () => {
     })
 
     it('shows the prepared state without a dead action when no launcher is available', () => {
-      render(<MessageTools toolResponse={preparedResponse} />)
+      render(<ToolPartRenderer view={preparedResponse} />)
 
       expect(screen.getByText('Cherry Support prepared an editable description.')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Review diagnostic report' })).not.toBeInTheDocument()
@@ -1060,22 +1063,19 @@ describe('AgentExecutionTimeline', () => {
     it('routes navigate tool clicks through message list action', () => {
       const navigateToRoute = vi.fn()
       mockMessageListActions.mockReturnValue({ navigateToRoute })
-      const toolResponse = createToolResponse({
-        tool: {
-          id: 'mcp__assistant__navigate',
-          name: 'mcp__assistant__navigate',
-          description: 'Navigate',
-          type: 'provider'
-        },
-        status: 'done',
-        arguments: {
+      const view = projectToolCall({
+        type: 'dynamic-tool',
+        toolName: 'mcp__assistant__navigate',
+        toolCallId: 'nav-call-1',
+        state: 'output-available',
+        input: {
           path: '/app/agents',
           query: { sessionId: 'session-1' }
         },
-        response: 'Navigate link created: /app/agents'
-      })
+        output: 'Navigate link created: /app/agents'
+      } as unknown as CherryMessagePart)!
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={view} />)
 
       expect(screen.getByText(/Agents/)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button'))
@@ -1109,7 +1109,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<MessageTool toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
       fireEvent.click(screen.getByRole('button'))
       expect(await screen.findByText('tavily_search')).toBeInTheDocument()
@@ -1124,7 +1124,7 @@ describe('AgentExecutionTimeline', () => {
         response: { isError: true, content: [{ type: 'text', text: 'boom' }] }
       })
 
-      render(<MessageTool toolResponse={toolResponse} />)
+      render(<ToolPartRenderer view={toolResponse} />)
 
       // Outer header names the inner tool (raw mcp__ form).
 
@@ -1154,7 +1154,7 @@ describe('AgentExecutionTimeline', () => {
           response: 'ok'
         })
 
-        render(<ToolBlockGroup items={[{ id: 'agent-group', toolResponse }]} />)
+        render(<ToolBlockGroup items={[{ id: 'agent-group', view: toolResponse }]} />)
 
         const groupTrigger = screen.getByTestId('child-tool-group').querySelector('button')!
         fireEvent.click(groupTrigger)
@@ -1190,7 +1190,7 @@ describe('AgentExecutionTimeline', () => {
       } as CherryMessagePart
       const withParts = (parts: CherryMessagePart[]) => (
         <SubagentStatusProvider messageIds={['reply']} rows={{ reply: parts }}>
-          <AgentExecutionTimeline toolResponse={response} />
+          <AgentExecutionTimeline view={response} />
         </SubagentStatusProvider>
       )
       const { rerender } = render(withParts([started]))
@@ -1237,7 +1237,7 @@ describe('AgentExecutionTimeline', () => {
           {calls.map(({ id, title, model }) => (
             <AgentExecutionTimeline
               key={id}
-              toolResponse={createToolResponse({
+              view={createToolResponse({
                 id,
                 toolCallId: id,
                 tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
@@ -1264,7 +1264,7 @@ describe('AgentExecutionTimeline', () => {
         'OpenRouter Claude Sonnet 4.5 with a very long caller supplied model name that must remain fully readable'
       render(
         <AgentExecutionTimeline
-          toolResponse={createToolResponse({
+          view={createToolResponse({
             tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
             status,
             arguments: { description: 'Inspect renderer', model },
@@ -1291,7 +1291,7 @@ describe('AgentExecutionTimeline', () => {
       mockMessageListActions.mockReturnValue({ openAgentToolFlow: vi.fn() })
       render(
         <AgentExecutionTimeline
-          toolResponse={createToolResponse({
+          view={createToolResponse({
             tool: { id: 'Agent', name: 'Agent', description: 'Run subagent', type: 'provider' },
             status: 'done',
             arguments: arguments_
@@ -1313,7 +1313,7 @@ describe('AgentExecutionTimeline', () => {
         response: 'ok'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       fireEvent.click(screen.getByRole('button', { name: /Inspect renderer/ }))
       expect(openAgentToolFlow).toHaveBeenCalledWith({
@@ -1333,9 +1333,9 @@ describe('AgentExecutionTimeline', () => {
         response: 'ok'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
-      const toolHeader = screen.getByText('View').closest('[role="button"]')!
+      const toolHeader = screen.getByText('View').closest('button')!
 
       fireEvent.click(toolHeader)
       expect(openAgentToolFlow).not.toHaveBeenCalled()
@@ -1356,12 +1356,12 @@ describe('AgentExecutionTimeline', () => {
         response: '/workspace'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       await user.click(screen.getByRole('button'))
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(content).toHaveTextContent('Output')
-      expect(content).toHaveTextContent('/workspace')
+      await waitFor(() => expect(content).toHaveTextContent('/workspace'))
     })
 
     it('labels failed Bash execution details as an error instead of command output', async () => {
@@ -1375,30 +1375,32 @@ describe('AgentExecutionTimeline', () => {
         response: { isError: true, content: [{ type: 'text', text: errorText }] }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       await user.click(screen.getByRole('button'))
 
       const content = screen.getByTestId('collapse-content-Bash')
       expect(content).toHaveTextContent('Error')
-      expect(content).toHaveTextContent(errorText)
+      await waitFor(() => expect(content).toHaveTextContent(errorText))
       expect(content).not.toHaveTextContent('Output')
     })
   })
 
   describe('Bash streaming', () => {
-    it('should render Bash dedicated renderer with partial command during streaming', () => {
+    it('should render Bash dedicated renderer with partial command during streaming', async () => {
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
         status: 'streaming',
         partialArguments: '{"command": "npm install",'
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       expect(screen.getByText('Installing')).toBeInTheDocument()
-      // Command should be visible in the dedicated renderer (ANSI colorizer splits tokens across spans)
+      expect(screen.getByTestId('collapse-content-Bash')).toBeEmptyDOMElement()
+      fireEvent.click(screen.getByRole('button'))
+      // Command should be visible in the dedicated renderer once expanded (ANSI colorizer splits tokens across spans)
       const container = screen.getByTestId('collapse-content-Bash')
-      expect(container.textContent).toContain('npm install')
+      await waitFor(() => expect(container.textContent).toContain('npm install'))
     })
   })
 
@@ -1421,7 +1423,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       const button = screen.getByRole('button', { name: /Inspect module A/i })
       expect(button).toBeInTheDocument()
@@ -1447,7 +1449,7 @@ describe('AgentExecutionTimeline', () => {
 
       const { rerender } = render(
         <AgentExecutionTimeline
-          toolResponse={createToolResponse({
+          view={createToolResponse({
             tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
             status: 'invoking',
             canonicalTool: baseCanonical
@@ -1465,7 +1467,7 @@ describe('AgentExecutionTimeline', () => {
 
       rerender(
         <AgentExecutionTimeline
-          toolResponse={createToolResponse({
+          view={createToolResponse({
             tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
             status: 'cancelled',
             canonicalTool: baseCanonical
@@ -1479,7 +1481,7 @@ describe('AgentExecutionTimeline', () => {
 
       rerender(
         <AgentExecutionTimeline
-          toolResponse={createToolResponse({
+          view={createToolResponse({
             tool: { id: 'sub-run', name: 'Agent', description: '', type: 'provider' },
             status: 'done',
             canonicalTool: baseCanonical
@@ -1506,11 +1508,12 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<AgentExecutionTimeline toolResponse={waitLiveResponse} />)
+      render(<AgentExecutionTimeline view={waitLiveResponse} />)
       const waitLabel = screen.getByText('Wait for subagent')
       expect(waitLabel.className).toContain('animation-shimmer')
       expect(waitLabel.className).toContain('text-muted-foreground')
-      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-subagent_control:wait')).not.toBeInTheDocument()
     })
     it('renders subagent_control message card with inline jump button and no ack boilerplate', async () => {
       const openAgentToolFlow = vi.fn()
@@ -1531,7 +1534,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
 
       const jumpBtn = screen.getByRole('button', { name: 'Open subagent' })
       await user.click(jumpBtn)
@@ -1569,7 +1572,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      const { unmount } = render(<AgentExecutionTimeline toolResponse={waitResponse} />)
+      const { unmount } = render(<AgentExecutionTimeline view={waitResponse} />)
       const headerBtn = screen.getByRole('button', { name: /Wait for subagent/i })
       expect(headerBtn).toHaveTextContent('2 subagents')
       await user.click(headerBtn)
@@ -1595,10 +1598,10 @@ describe('AgentExecutionTimeline', () => {
           output: 'Stopped cleanly'
         }
       })
-      const { unmount: unmountStop } = render(<AgentExecutionTimeline toolResponse={stopResponse} />)
+      const { unmount: unmountStop } = render(<AgentExecutionTimeline view={stopResponse} />)
       expect(screen.getByText('Stop subagent')).toBeInTheDocument()
       expect(screen.getByText('child-1')).toBeInTheDocument()
-      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
       expect(screen.queryByTestId('collapse-content-subagent_control:stop')).not.toBeInTheDocument()
       expect(screen.queryByText('Stopped cleanly')).not.toBeInTheDocument()
       unmountStop()
@@ -1615,7 +1618,7 @@ describe('AgentExecutionTimeline', () => {
           status: 'failed'
         }
       })
-      render(<AgentExecutionTimeline toolResponse={failedStopResponse} />)
+      render(<AgentExecutionTimeline view={failedStopResponse} />)
       await user.click(screen.getByRole('button', { name: /Stop subagent/i }))
       expect(screen.getByTestId('collapse-content-subagent_control:stop')).toHaveTextContent('Failed to stop child-1')
     })
@@ -1639,7 +1642,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      render(<AgentExecutionTimeline toolResponse={toolResponse} />)
+      render(<AgentExecutionTimeline view={toolResponse} />)
       const btn = screen.getByRole('button', { name: /Workflow|Started workflow/i })
       await user.click(btn)
       const content = screen.getByTestId('collapse-content-Workflow')
@@ -1663,7 +1666,7 @@ describe('AgentExecutionTimeline', () => {
         }
       })
 
-      const { unmount } = render(<AgentExecutionTimeline toolResponse={plainOutputTool} />)
+      const { unmount } = render(<AgentExecutionTimeline view={plainOutputTool} />)
       const header = screen.getByRole('button', { name: /List dir/i })
       expect(header).toHaveTextContent('List dir')
       expect(header).toHaveTextContent('components')
@@ -1689,10 +1692,11 @@ describe('AgentExecutionTimeline', () => {
           output: { ok: true }
         }
       })
-      const { unmount: unmountStatus } = render(<AgentExecutionTimeline toolResponse={singleLineStatusTool} />)
+      const { unmount: unmountStatus } = render(<AgentExecutionTimeline view={singleLineStatusTool} />)
       expect(screen.getByText('Update focus')).toBeInTheDocument()
       expect(screen.getByText('Auditing adapters')).toBeInTheDocument()
-      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-generic:update_focus')).not.toBeInTheDocument()
       unmountStatus()
 
       const jsonOutputTool = createToolResponse({
@@ -1706,7 +1710,7 @@ describe('AgentExecutionTimeline', () => {
           output: { nested: { step: 2, ok: true } }
         }
       })
-      const { unmount: unmountJson } = render(<AgentExecutionTimeline toolResponse={jsonOutputTool} />)
+      const { unmount: unmountJson } = render(<AgentExecutionTimeline view={jsonOutputTool} />)
       await user.click(screen.getByRole('button', { name: /Update focus/i }))
       expect(screen.getByTestId('collapse-content-generic:update_focus')).toHaveTextContent('"step": 2')
       unmountJson()
@@ -1721,9 +1725,55 @@ describe('AgentExecutionTimeline', () => {
           category: 'other'
         }
       })
-      render(<AgentExecutionTimeline toolResponse={emptyTool} />)
+      render(<AgentExecutionTimeline view={emptyTool} />)
       expect(screen.getByText('Noop tool')).toBeInTheDocument()
-      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByTestId('collapse-content-generic:noop_tool')).not.toBeInTheDocument()
+    })
+
+    it('keeps collapsed inline tool body unmounted until expanded and unmounts it on close', async () => {
+      const user = userEvent.setup()
+      const toolResponse = createToolResponse({
+        tool: { id: 'read-1', name: 'Read', description: '', type: 'provider' },
+        arguments: { file_path: '/src/example.ts' },
+        status: 'done',
+        response: '1→export const lazyMarker = true'
+      })
+
+      render(<AgentExecutionTimeline view={toolResponse} />)
+
+      expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+      const trigger = screen.getByRole('button', { expanded: false })
+      await user.click(trigger)
+      expect(await screen.findByTestId('code-viewer')).toHaveTextContent('export const lazyMarker = true')
+
+      await user.click(trigger)
+      expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+    })
+
+    it('renders ToMarkdown from cherry:to_markdown and strips Cherry prefixes on displayName', () => {
+      const markdownPart = {
+        type: 'dynamic-tool',
+        toolCallId: 'to-md-1',
+        toolName: 'mcp__cherry_tools__to_markdown',
+        state: 'output-available',
+        input: { path: '/docs/spec.pdf' },
+        output: 'ok',
+        callProviderMetadata: {
+          cherry: {
+            canonicalTool: {
+              kind: 'custom',
+              customType: 'cherry:to_markdown',
+              payload: { toolName: 'mcp__cherry_tools__to_markdown', input: { path: '/docs/spec.pdf' } },
+              fallback: { kind: 'generic', name: 'to_markdown', title: '/docs/spec.pdf', category: 'file' }
+            }
+          }
+        }
+      } as unknown as CherryMessagePart
+
+      render(<AgentExecutionTimeline view={projectToolCall(markdownPart)!} />)
+      expect(screen.getByText('message.tools.labels.toMarkdown')).toBeInTheDocument()
+      expect(screen.getByText('spec.pdf')).toBeInTheDocument()
     })
   })
 })

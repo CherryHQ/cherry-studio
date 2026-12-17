@@ -55,6 +55,8 @@ const SERVICE_TIER_ORDER: readonly ServiceTierSelection[] = ['standard', 'auto',
 
 const WHEEL_STEP_THRESHOLD = 40
 const WHEEL_IDLE_RESET_MS = 120
+const SPEED_TRIGGER_CLASS =
+  'h-7 shrink-0 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground'
 
 export interface ModelSpeedControlProps {
   model: Model
@@ -1070,7 +1072,7 @@ export function ModelSpeedControl({
             variant="ghost"
             size="sm"
             data-testid="model-speed-trigger"
-            className="h-7 shrink-0 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            className={SPEED_TRIGGER_CLASS}
             aria-label={t('agent.speed.title')}>
             {!summary.supportsReasoning && !summary.supportsServiceTier && !summary.fastActive ? (
               <Zap size={12} aria-hidden className="shrink-0" />
@@ -1085,18 +1087,18 @@ export function ModelSpeedControl({
                 className="shrink-0 text-primary"
               />
             ) : null}
-            <ChevronDown size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+            <ChevronDown size={12} aria-hidden className="shrink-0" />
           </Button>
         ) : (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            className={cn(SPEED_TRIGGER_CLASS, 'dark:text-foreground')}
             aria-label={t('agent.speed.title')}>
             <Gauge size={14} className="shrink-0" />
             <span>{summary.label}</span>
-            <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+            <ChevronDown size={13} className="shrink-0" />
           </Button>
         )}
       </PopoverTrigger>
@@ -1249,21 +1251,21 @@ export function ReasoningEffortControl({
             variant="ghost"
             size="sm"
             data-testid="reasoning-effort-trigger"
-            className="h-7 shrink-0 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            className={SPEED_TRIGGER_CLASS}
             aria-label={t('agent.speed.title')}>
             <span>{effortLabel}</span>
-            <ChevronDown size={12} aria-hidden className="shrink-0 text-muted-foreground" />
+            <ChevronDown size={12} aria-hidden className="shrink-0" />
           </Button>
         ) : (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="h-7 gap-1 rounded-md px-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:text-foreground dark:text-foreground dark:hover:text-foreground dark:focus-visible:text-foreground"
+            className={SPEED_TRIGGER_CLASS}
             aria-label={t('agent.speed.title')}>
             <Gauge size={14} className="shrink-0" />
             <span>{effortLabel}</span>
-            <ChevronDown size={13} className="shrink-0 text-muted-foreground dark:text-current" />
+            <ChevronDown size={13} className="shrink-0" />
           </Button>
         )}
       </PopoverTrigger>

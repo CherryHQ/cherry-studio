@@ -17,7 +17,7 @@ export const pluginKvTable = sqliteTable(
     revision: integer().notNull().default(1),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.pluginId, t.key] }), index('plugin_kv_plugin_id_idx').on(t.pluginId)]
+  (t) => [primaryKey({ columns: [t.pluginId, t.key] })]
 )
 
 /**
@@ -42,8 +42,7 @@ export const pluginEntityStateTable = sqliteTable(
   (t) => [
     primaryKey({ columns: [t.pluginId, t.entityType, t.entityId, t.namespace, t.key] }),
     index('plugin_entity_state_entity_idx').on(t.entityType, t.entityId),
-    index('plugin_entity_state_plugin_entity_ns_idx').on(t.pluginId, t.entityType, t.namespace, t.entityId),
-    index('plugin_entity_state_plugin_id_idx').on(t.pluginId)
+    index('plugin_entity_state_plugin_entity_ns_idx').on(t.pluginId, t.entityType, t.namespace, t.entityId)
   ]
 )
 
@@ -61,7 +60,7 @@ export const pluginSecretTable = sqliteTable(
     secretValue: text().notNull(),
     ...createUpdateTimestamps
   },
-  (t) => [primaryKey({ columns: [t.pluginId, t.key] }), index('plugin_secret_plugin_id_idx').on(t.pluginId)]
+  (t) => [primaryKey({ columns: [t.pluginId, t.key] })]
 )
 
 export type InsertPluginKvRow = typeof pluginKvTable.$inferInsert

@@ -14,6 +14,7 @@ import {
   ensureAgentStorageDirectory
 } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
+import { workspaceEnvironmentService } from '@main/ai/agents/WorkspaceEnvironmentService'
 import { previewAgentSystemPrompt, resolveAgentPromptInstructions } from '@main/ai/runtime/agentPromptPreview'
 import { logFailure } from '@main/core/logger/logFailure'
 import { agentAvatarService } from '@main/services/AgentAvatarService'
@@ -249,5 +250,19 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
     if (errorMessage) throw new Error(`Failed to open agent memory folder: ${errorMessage}`)
   },
   'agent.system_prompt.preview': (draft) => previewAgentSystemPrompt(draft),
-  'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft)
+  'agent.system_prompt.resolve_instructions': (draft) => resolveAgentPromptInstructions(draft),
+  'agent.workspace.environment.list_provisioners': ({ workspaceId }) =>
+    workspaceEnvironmentService.listProvisioners(workspaceId),
+  'agent.workspace.environment.list_by_workspace': async ({ workspaceId }) =>
+    workspaceEnvironmentService.listByWorkspace(workspaceId),
+  'agent.workspace.environment.set_session_environment': async ({ sessionId, environmentId }) =>
+    workspaceEnvironmentService.setSessionEnvironment(sessionId, environmentId),
+  'agent.workspace.environment.create_session': (input) => workspaceEnvironmentService.createSession(input),
+  'agent.workspace.environment.cancel': async ({ operationId }) => ({
+    cancelled: workspaceEnvironmentService.cancel(operationId)
+  }),
+  'agent.workspace.environment.inspect_release': ({ environmentId, excludeSessionId }) =>
+    workspaceEnvironmentService.inspectRelease(environmentId, excludeSessionId),
+  'agent.workspace.environment.release': ({ environmentId, ...input }) =>
+    workspaceEnvironmentService.release(environmentId, input)
 }

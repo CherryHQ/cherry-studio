@@ -4,22 +4,18 @@ import * as z from 'zod'
 
 import { type LivePartInput } from '@cherrystudio/agent-runtime'
 import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
-import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
-import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { type CanonicalToolCall, stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { REPORT_ARTIFACTS_TOOL_NAME, reportArtifactsInputSchema } from '@shared/ai/builtinTools'
 import { PI_TOOL_CALL_TOOL_NAME, PI_TOOL_EXEC_TOOL_NAME, PI_TOOL_SEARCH_TOOL_NAME } from '@shared/ai/piBuiltinTools'
+import { normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 
 /** pi transport tag consumed by the renderer's tool-part routing (D8). */
 export const PI_TRANSPORT = AGENT_RUNTIME_CAPABILITIES['pi-durable'].transport
-
-const CHERRY_SERVER_NAMES = new Map<string, string>(
-  Object.values(CHERRY_MCP_SERVER).map((name) => [name.replaceAll('-', '_'), name])
-)
 
 const nestedCallsSchema = z.object({
   nestedCalls: z.object({
@@ -46,6 +42,16 @@ export function resolvePiMcpToolMetadata(
   }
 }
 
+/** Resolve canonical tool for Pi Durable without letting `META_TOOL_NAMES` shadow `pi:codemode`. */
+export function projectPiCanonicalToolCall(toolName: string, input: unknown, output?: unknown): CanonicalToolCall {
+  if (!toolName.startsWith('mcp__')) {
+    const piProjected = projectPiToolCall(toolName, input, output)
+    if (piProjected.kind !== 'generic') return piProjected
+    return projectBuiltinToolCall(toolName, input, output) ?? piProjected
+  }
+  return projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
+}
+
 function toolProviderMetadata(
   toolName: string,
   nativeTool?: ReturnType<typeof resolvePiMcpToolMetadata>,
@@ -53,8 +59,8 @@ function toolProviderMetadata(
   output?: unknown
 ) {
   const parsed = parseFunctionCallToolName(toolName)
-  const serverName = parsed ? (CHERRY_SERVER_NAMES.get(parsed.serverPart) ?? parsed.serverPart) : undefined
-  const rawCanonical = projectBuiltinToolCall(toolName, input, output) ?? projectPiToolCall(toolName, input, output)
+  const serverName = parsed ? normalizeCherryMcpServerId(parsed.serverPart) : undefined
+  const rawCanonical = projectPiCanonicalToolCall(toolName, input, output)
   const canonicalTool = output !== undefined ? stripCanonicalToolOutput(rawCanonical) : rawCanonical
   return {
     cherry: {

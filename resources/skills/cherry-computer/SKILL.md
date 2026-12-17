@@ -1,7 +1,7 @@
 ---
 name: cherry-computer
 description: 'Drive native apps via Computer Use: open, inspect, type, click, screenshot. Needs OS permissions; respect user stop.'
-version: 1.0.1
+version: 1.1.0
 ---
 
 # Cherry Computer
@@ -13,6 +13,24 @@ filesystem access, subprocesses, fetch or timers. A skill cannot grant permissio
 
 Exact methods, inputs, outputs and platform limits are defined in [API reference](references/api.md).
 The runtime emits this same reference on first binding and through `documentation()`.
+
+## Respect the task method
+
+When the user invokes this skill or explicitly requests Computer Use, keep operating
+the target application through Computer Use across turns. Preserve the method,
+unverified results and coverage in handoff summaries. Reading this skill yourself
+does not select a method. An unrelated task starts with its own instructions.
+
+Large lists and slow searches do not authorize switching to shell commands,
+osascript, app databases or a different source. Try a fresh observation and a
+supported UI alternative. Explain the limitation and ask before switching methods.
+Process already collected data with permitted tools. Respect any excluded methods.
+
+For a mailbox, verify the selected account, window and search before collecting.
+Keep a Map keyed by stable message identity across overlapping pages. Group unique
+messages by issue only after deduplication. Require a visible end or verified total.
+Report partial coverage if the list changes, the view is incomplete or no progress
+is possible. An empty page alone cannot establish a count.
 
 ## Bind, act, observe
 

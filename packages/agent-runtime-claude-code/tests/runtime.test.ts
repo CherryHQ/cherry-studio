@@ -10,6 +10,20 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 import { claudeThread } from '../src'
 import { readArchive } from '../src/archive'
 import { confirmed, fixture, inputId, observe, spawnChild, textOf } from './nativeFixture'
+import { wireFixture } from './wireFixture'
+
+it.each([{}, { mode: 'default' as const }])(
+  'does not confirm a live permission change with response %j',
+  async (modeResponse) => {
+    const test = await wireFixture({ modeResponse })
+    try {
+      const change = await test.root.claude.setPermissionMode('bypassPermissions')
+      expect(change.status).toBe('unknown')
+    } finally {
+      await test.close()
+    }
+  }
+)
 
 it('claims one prewarmed native process for commands, input and confirmed shutdown', async () => {
   const test = await fixture({ settingSources: ['project'] })

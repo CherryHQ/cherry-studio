@@ -26,15 +26,30 @@ Actions:
   for which fields express that.
 - **`update`** — edit an existing job by ID. Supply only changed fields; omitted fields
   keep their values. Use this to edit prompts instead of removing and re-creating jobs.
-- **`list`** — existing jobs owned by the current Agent.
+- **`list`** — existing jobs owned by the current Agent. A paused or missed job carries
+  `pauseReason`: `user`, `circuit-breaker` (repeated failures), `owner-unavailable` (the
+  Agent was archived) or `missed`.
 - **`remove`** — delete a job.
+- **`pause`** / **`resume`** — stop a job from firing and start it again, keeping its
+  prompt, schedule and bound conversation. Pause instead of removing when the user only
+  wants a job stopped for now; to start a job paused, `add` it and then `pause` it. A
+  completed one-time job or a missed job cannot resume.
+- **`runs`** — a job's run history, newest first, including missed, skipped, failed and
+  coalesced runs with their reason, summary, context source and report state. Filter
+  with `status` and page with `next_cursor`. Read a failed run's `runSessionId` with
+  `session_read` while it is retained.
 
-`reuse_session` on `add` / `update` controls whether executions continue in the same
-session. It defaults to false on add; omission on update preserves the setting.
+When the user asks why a job did not run or what it reported, check `runs` before
+guessing.
+
+`reuse_session` on `add` / `update` makes each run start from the context of one bound
+conversation instead of empty context. A run whose runtime cannot fork that conversation
+starts from empty context instead, so the prompt should not depend on earlier turns. It
+defaults to true on add; omission on update preserves the setting.
 For delivery, omitting `channel_ids` on update preserves recipients; `[]` clears them.
 
 Names are unique across all Agents, including disabled jobs. If a name conflict is
-not visible in `list`, choose a different name or inspect Settings > Scheduled Tasks.
+not visible in `list`, choose a different name or inspect the Scheduled Tasks page in the sidebar.
 Use `update` with an owned job ID when editing an existing task.
 
 Jobs can deliver their results to channels (see notify/config below), so scheduling a

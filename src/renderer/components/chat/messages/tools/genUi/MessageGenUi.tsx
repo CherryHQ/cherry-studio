@@ -5,26 +5,46 @@ import { Skeleton } from '@cherrystudio/ui'
 import { GenUiRenderer } from '@cherrystudio/ui/gen-ui'
 import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
+import ImageViewer from '@renderer/components/ImageViewer'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
+import { toFileUrl } from '@shared/utils/file'
 
 import { useMessagePartsScopeId } from '../../blocks/MessagePartsContext'
 import { useOptionalMessageListActions, useOptionalMessageListGenerating } from '../../MessageListProvider'
+import type { ToolCallView } from '../model/toolCallView'
 import { readGenUiInput } from './genUiToolParts'
 
 const logger = loggerService.withContext('MessageGenUi')
 
 interface Props {
-  toolResponse: McpToolResponse | NormalToolResponse
+  view: ToolCallView
+}
+
+function isStreaming({ execution }: ToolCallView): boolean {
+  return execution.phase === 'streaming-input' || execution.phase === 'running'
 }
 
 /** A `render_ui` call drawn as part of the reply. */
-export function MessageGenUi({ toolResponse }: Props) {
+export function MessageGenUi({ view }: Props) {
   const { t } = useTranslation()
-  const deferredResponse = useDeferredValue(toolResponse)
-  const input = useMemo(() => readGenUiInput(deferredResponse), [deferredResponse])
-  const streaming = toolResponse.status === 'pending' || toolResponse.status === 'streaming'
+  const deferredView = useDeferredValue(view)
+  const input = useMemo(() => readGenUiInput(deferredView), [deferredView])
 
-  const sendMessage = useOptionalMessageListActions()?.sendMessage
+  const actions = useOptionalMessageListActions()
+  const sendMessage = actions?.sendMessage
+  const resolvePath = actions?.resolvePath
+  const resolveImagePath = useMemo(
+    () =>
+      resolvePath &&
+      ((path: string) => {
+        try {
+          return toFileUrl(AbsoluteFilePathSchema.parse(resolvePath(path)))
+        } catch {
+          return undefined
+        }
+      }),
+    [resolvePath]
+  )
   const generating = useOptionalMessageListGenerating()
   const [sending, setSending] = useState(false)
   const onSend = useCallback(
@@ -40,7 +60,7 @@ export function MessageGenUi({ toolResponse }: Props) {
 
   // Some providers number tool calls per reply (call_0), so the message id keeps drafts apart.
   const messageId = useMessagePartsScopeId()
-  const draftKey = messageId ? (`chat.gen_ui.draft.${messageId}.${toolResponse.id}` as const) : undefined
+  const draftKey = messageId ? (`chat.gen_ui.draft.${messageId}.${view.id}` as const) : undefined
   const [initialValues] = useState(() => (draftKey ? (cacheService.get(draftKey) ?? undefined) : undefined))
   const saveDraft = useCallback(
     (values: Record<string, unknown>) => draftKey && cacheService.set(draftKey, values),
@@ -51,12 +71,16 @@ export function MessageGenUi({ toolResponse }: Props) {
     <GenUiRenderer
       className="my-2"
       input={input}
-      interactive={toolResponse.status === 'done' && !generating && !sending && sendMessage !== undefined}
+      interactive={view.execution.phase === 'done' && !generating && !sending && sendMessage !== undefined}
       missingFieldHint={t('chat.genUi.missingFieldHint')}
+      // The deferred response can still be a partial input after the call has finished.
+      streaming={isStreaming(deferredView)}
       onSend={onSend}
+      resolveImagePath={resolveImagePath}
+      imageComponent={ImageViewer}
       initialValues={initialValues}
       onValuesChange={saveDraft}
-      fallback={streaming ? <Skeleton className="my-2 h-24 w-full rounded-lg" /> : null}
+      fallback={isStreaming(deferredView) ? <Skeleton className="my-2 h-24 w-full rounded-lg" /> : null}
     />
   )
 }

@@ -317,35 +317,27 @@ class AgentSessionContextService {
       .select()
       .from(contexts)
       .where(
-        and(eq(contexts.sessionId, sessionId), isNull(contexts.parentContextId), ne(contexts.status, 'reclaimable'))
+        and(
+          eq(contexts.sessionId, sessionId),
+          isNull(contexts.parentContextId),
+          ne(contexts.status, 'reclaimable'),
+          sql`NOT EXISTS (
+            SELECT 1 FROM ${messages}
+            WHERE ${messages.sessionId} = ${sessionId} AND ${messages.contextId} = ${contexts.id}
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM ${messages}
+            WHERE ${messages.sessionId} = ${sessionId} AND ${messages.inputContextId} = ${contexts.id}
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM agent_session_context child
+            WHERE child.parent_context_id = ${contexts.id} AND child.status != 'reclaimable'
+          )`
+        )
       )
       .all()
-    const orphaned: AgentSessionContextRow[] = []
-    for (const candidate of candidates) {
-      const hasMessages = tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sessionId, sessionId), eq(messages.contextId, candidate.id)))
-        .limit(1)
-        .get()
-      if (hasMessages) continue
-      const hasInputs = tx
-        .select({ id: messages.id })
-        .from(messages)
-        .where(and(eq(messages.sessionId, sessionId), eq(messages.inputContextId, candidate.id)))
-        .limit(1)
-        .get()
-      if (hasInputs) continue
-      const hasActiveChild = tx
-        .select({ id: contexts.id })
-        .from(contexts)
-        .where(and(eq(contexts.parentContextId, candidate.id), ne(contexts.status, 'reclaimable')))
-        .limit(1)
-        .get()
-      if (hasActiveChild) continue
-      orphaned.push(this.markReclaimableTx(tx, candidate.id))
-    }
-    return orphaned
+    if (candidates.length === 0) return []
+    return candidates.map((candidate) => this.markReclaimableTx(tx, candidate.id))
   }
 
   isDurableStoreClaimed(durableStoreId: string): boolean {
@@ -540,6 +532,7 @@ class AgentSessionContextService {
   }
 
   removeRootMessagesTx(tx: DbOrTx, sessionId: string, messageIds: readonly string[]): void {
+    if (messageIds.length === 0) return
     const removedMessages = new Set(messageIds)
     for (const context of tx.select().from(contexts).where(eq(contexts.sessionId, sessionId)).all()) {
       const root = context.projectionState?.root
@@ -815,29 +808,36 @@ class AgentSessionContextService {
       .get()
   }
 
-  rebuildFileBranch(context: AgentSessionContextRow): AgentSessionContextRow {
-    let detached: AgentSessionContextRow | undefined
-    const reserved = application.get('DbService').withWriteTx((tx) => {
-      const head =
-        this.latestMessageIdForContextTx(tx, context.sessionId, context.id) ??
-        getAgentSessionHead(tx, context.sessionId)
-      const current = head ? this.resolveBranchContextTx(tx, context.sessionId, head).branchContext?.row : undefined
-      if (!current) throw new Error('The branch no longer exists')
-      if (current.id !== context.id) return current
-      const cutoff = head ?? null
-      detached = this.detachBranchTx(tx, context.id)
-      return this.reserveBranchTx(tx, {
-        sessionId: context.sessionId,
-        runtimeKind: context.runtimeKind,
-        durableStoreId: context.durableStoreId,
-        localProviderId: context.localProviderId,
-        runtimeMeta: context.runtimeMeta,
-        nativeThreadId: uuid(),
-        status: 'pending',
-        handoffCutoffMessageId: cutoff,
-        handoffStatus: cutoff ? 'pending' : 'none'
-      })
+  rebuildFileBranchTx(
+    tx: DbOrTx,
+    context: AgentSessionContextRow,
+    handoffCutoffMessageId?: string | null
+  ): { reserved: AgentSessionContextRow; detached?: AgentSessionContextRow } {
+    const head =
+      this.latestMessageIdForContextTx(tx, context.sessionId, context.id) ?? getAgentSessionHead(tx, context.sessionId)
+    const current = head ? this.resolveBranchContextTx(tx, context.sessionId, head).branchContext?.row : undefined
+    if (!current) throw new Error('The branch no longer exists')
+    if (current.id !== context.id) return { reserved: current }
+    const cutoff = handoffCutoffMessageId !== undefined ? handoffCutoffMessageId : (head ?? null)
+    const detached = this.detachBranchTx(tx, context.id)
+    const reserved = this.reserveBranchTx(tx, {
+      sessionId: context.sessionId,
+      runtimeKind: context.runtimeKind,
+      durableStoreId: context.durableStoreId,
+      localProviderId: context.localProviderId,
+      runtimeMeta: context.runtimeMeta,
+      nativeThreadId: uuid(),
+      status: 'pending',
+      handoffCutoffMessageId: cutoff,
+      handoffStatus: cutoff ? 'pending' : 'none'
     })
+    return { reserved, detached }
+  }
+
+  rebuildFileBranch(context: AgentSessionContextRow, handoffCutoffMessageId?: string | null): AgentSessionContextRow {
+    const { reserved, detached } = application
+      .get('DbService')
+      .withWriteTx((tx) => this.rebuildFileBranchTx(tx, context, handoffCutoffMessageId))
     if (detached) this.notifyReclaimable([detached])
     return reserved
   }
@@ -868,9 +868,21 @@ class AgentSessionContextService {
             .map((row) => row.id)
         )
       : new Set<string>()
+    const existingCheckpoints = validIds.size
+      ? new Map(
+          tx
+            .select({ messageId: contextCheckpoints.messageId, checkpoint: contextCheckpoints.checkpoint })
+            .from(contextCheckpoints)
+            .where(
+              and(eq(contextCheckpoints.contextId, context.id), inArray(contextCheckpoints.messageId, [...validIds]))
+            )
+            .all()
+            .map((row) => [row.messageId, row.checkpoint])
+        )
+      : new Map<string, unknown>()
     for (const [msgId, value] of Object.entries(checkpointMapping)) {
       if (!validIds.has(msgId)) continue
-      const existing = RuntimeForkAnchorSchema.safeParse(this.readCheckpointTx(tx, context.id, msgId))
+      const existing = RuntimeForkAnchorSchema.safeParse(existingCheckpoints.get(msgId))
       const payload =
         typeof value === 'object' && value !== null && 'checkpoint' in value
           ? value

@@ -60,6 +60,24 @@ export function extractProviderRequestStatus(text: string): 400 | undefined {
     : undefined
 }
 
+export function isIncompleteMaxOutputTokensError(error: unknown): error is { message: string } {
+  if (!error || typeof error !== 'object' || !('message' in error) || typeof error.message !== 'string') return false
+  const { status, statusCode, providerErrorCategory } = error as Record<string, unknown>
+  if (providerErrorCategory != null && providerErrorCategory !== 'unknown') return false
+  const hasStatus = [status, statusCode].some(
+    (value) => typeof value === 'number' || (typeof value === 'string' && /^\d+$/.test(value.trim()))
+  )
+  if (hasStatus) return false
+
+  const message = error.message.trim().replace(/^error:\s*/i, '')
+  return (
+    /^(?:response\s+)?incomplete\s*:\s*max_output_tokens\.?$/i.test(message) ||
+    /^(?:incomplete\s+response\s+returned|response\s+incomplete)\s*(?:[,:(]\s*)?reason\s*[:=]\s*max_output_tokens\)?\.?$/i.test(
+      message
+    )
+  )
+}
+
 // Groq's entitlement response links to billing; the host confines this exception
 // so other providers keep the existing billing classification.
 export function isGroqServiceTierPermissionErrorMessage(message: string): boolean {
@@ -187,6 +205,13 @@ export function isProxyErrorMessage(message: string): boolean {
     normalized.includes('proxy refused') ||
     normalized.includes('proxy rejected') ||
     normalized.includes('connection to proxies')
+  )
+}
+
+export function isDashScopeModerationError(msg: string): boolean {
+  return (
+    /\binput text data may contain inappropriate content\b/.test(msg) ||
+    /(?:^|"(?:code|type)\\?"\s*:\s*\\?")data_inspection_failed(?=$|\\?")/m.test(msg)
   )
 }
 
@@ -343,10 +368,12 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('prohibited_content') ||
     msg.includes('responsible_ai') ||
     msg.includes('output_blocked') ||
+    isDashScopeModerationError(msg) ||
     msg.includes('finishreason: safety') ||
     msg.includes('"safety"') ||
     msg.includes('recitation') ||
     msg.includes('blocked by safety') ||
+    msg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(msg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
@@ -375,6 +402,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('connection reset') ||
     msg.includes('err_connection_reset') ||
     msg.includes('err_connection_closed') ||
+    /err_http2_[a-z0-9_]+/.test(msg) ||
     msg.includes('stream interrupted') ||
     msg.includes('stream closed') ||
     msg.includes('stream aborted') ||

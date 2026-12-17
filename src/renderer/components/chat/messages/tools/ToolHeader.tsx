@@ -22,25 +22,28 @@ import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Flex, Tooltip } from '@cherrystudio/ui'
-import type { McpToolResponse, NormalToolResponse } from '@renderer/types/mcpTool'
-import type { McpTool } from '@renderer/types/tool'
 import { SESSION_CREATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { PROVIDER_WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
+import {
+  getAutomationReplToolKind,
+  isSubagentToolName,
+  stripCherryBuiltinPrefixes
+} from '@shared/ai/tools/cherryToolIdentity'
 
 import { PlaceholderShimmerText } from '../blocks/PlaceholderShimmerText'
-import { useOptionalMessageListUi } from '../MessageListProvider'
+import { useOptionalMessageListUiSelectors } from '../MessageListProvider'
+import { isToolCallError, type ToolCallIdentity, type ToolCallView } from './model/toolCallView'
 import { AgentToolsType, TO_MARKDOWN_RUNTIME_TOOL_NAME } from './shared/agentToolTypes'
-import { type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
+import { toolPhaseToStatus, type ToolStatus, ToolStatusIndicator, useIsStreaming } from './shared/GenericTools'
 
 type Translate = (key: string, options?: Record<string, string>) => string
-const SESSION_CREATE_RUNTIME_TOOL_NAME = `mcp__cherry-tools__${SESSION_CREATE_TOOL_NAME}`
 export interface ToolActivity {
   label: string
   description?: string
 }
 
 export interface ToolHeaderProps {
-  toolResponse?: McpToolResponse | NormalToolResponse
+  view?: ToolCallView
 
   label?: string
   toolName?: string
@@ -54,6 +57,7 @@ export interface ToolHeaderProps {
   hasError?: boolean
   showStatus?: boolean // default true
   shimmer?: boolean
+  hideDescription?: boolean
 
   // Style variant
   variant?: 'standalone' | 'collapse-label'
@@ -93,7 +97,10 @@ export const TOOL_HEADER_UI: Record<string, { icon: ReactNode; labelKey?: string
   [TO_MARKDOWN_RUNTIME_TOOL_NAME]: { icon: <FileType size={14} />, labelKey: 'message.tools.labels.toMarkdown' }
 }
 
-const getAgentToolIcon = (toolName: string): ReactNode => TOOL_HEADER_UI[toolName]?.icon ?? <Wrench size={14} />
+const DEFAULT_TOOL_ICON = <Wrench size={14} />
+const MCP_TOOL_ICON = <Wrench size={14} />
+
+const getAgentToolIcon = (toolName: string): ReactNode => TOOL_HEADER_UI[toolName]?.icon ?? DEFAULT_TOOL_ICON
 
 const getAgentToolLabel = (toolName: string, t: Translate): string => {
   const labelKey = TOOL_HEADER_UI[toolName]?.labelKey
@@ -381,33 +388,35 @@ export function getReadableToolActivity(
   active: boolean,
   t: Translate
 ): ToolActivity | undefined {
-  if (toolName === 'automation_repl' || toolName === 'mcp__automation__js') {
+  const automationKind = getAutomationReplToolKind(toolName)
+  if (automationKind === 'execute') {
     return { label: getStringArg(args, 'title') ?? t('message.tools.automation.execute') }
   }
-  if (toolName === 'automation_repl_reset' || toolName === 'mcp__automation__reset') {
+  if (automationKind === 'reset') {
     return { label: t('message.tools.automation.reset') }
   }
   const labels = getActivityLabels(active, t)
   const searchText = getStringInput(args) ?? getStringArg(args, 'pattern') ?? getStringArg(args, 'query')
 
+  if (isSubagentToolName(toolName)) {
+    return {
+      label: labels.handle,
+      description:
+        getStringArg(args, 'description') ?? getStringArg(args, 'prompt') ?? t('message.tools.activity.assistantTask')
+    }
+  }
+  if (stripCherryBuiltinPrefixes(toolName) === SESSION_CREATE_TOOL_NAME) {
+    return {
+      label: t(active ? 'message.tools.sessionCreate.creating' : 'message.tools.sessionCreate.created'),
+      description: getStringArg(args, 'title') ?? t('message.tools.sessionCreate.untitled')
+    }
+  }
+
   switch (toolName) {
-    case AgentToolsType.Agent:
-    case AgentToolsType.Task:
-      return {
-        label: labels.handle,
-        description:
-          getStringArg(args, 'description') ?? getStringArg(args, 'prompt') ?? t('message.tools.activity.assistantTask')
-      }
     case AgentToolsType.Workflow:
       return {
         label: active ? t('message.tools.workflow.orchestrating') : t('message.tools.workflow.started'),
         description: getStringArg(args, 'name') ?? t('message.tools.workflow.workflow')
-      }
-    case SESSION_CREATE_TOOL_NAME:
-    case SESSION_CREATE_RUNTIME_TOOL_NAME:
-      return {
-        label: t(active ? 'message.tools.sessionCreate.creating' : 'message.tools.sessionCreate.created'),
-        description: getStringArg(args, 'title') ?? t('message.tools.sessionCreate.untitled')
       }
     case AgentToolsType.TaskCreate:
       return {
@@ -591,7 +600,7 @@ function getToolIconClassName(isIconBreathing: boolean): string {
 // ============ MCP Tool sub-renderer ============
 
 interface McpToolHeaderProps {
-  tool: McpTool
+  identity: ToolCallIdentity
   description?: ReactNode
   stats?: ReactNode
   showStatus: boolean
@@ -602,8 +611,8 @@ interface McpToolHeaderProps {
   variant: ToolHeaderProps['variant']
 }
 
-const McpToolHeader: FC<McpToolHeaderProps> = ({
-  tool,
+const McpToolHeader: FC<McpToolHeaderProps> = memo(function McpToolHeader({
+  identity,
   description,
   stats,
   showStatus,
@@ -612,25 +621,29 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
   shimmer,
   Container,
   variant
-}) => {
+}) {
   const { t } = useTranslation()
-  const { isToolAutoApproved } = useOptionalMessageListUi() ?? {}
-  const autoApproved = isToolAutoApproved?.(tool) ?? false
+  const { isToolAutoApproved } = useOptionalMessageListUiSelectors() ?? {}
+  const mcp = identity.mcp!
+  const autoApproved =
+    isToolAutoApproved?.({
+      id: `${mcp.serverId}__${identity.wireName}`,
+      serverId: mcp.serverId,
+      name: mcp.toolName
+    }) ?? false
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
 
   return (
     <Container>
       <ToolName className={getToolNameClassName(variant)}>
-        <span className={getToolIconClassName(isIconBreathing)}>
-          <Wrench size={14} />
-        </span>
+        <span className={getToolIconClassName(isIconBreathing)}>{MCP_TOOL_ICON}</span>
         {shimmer ? (
           <PlaceholderShimmerText className="name min-w-0 max-w-full truncate">
-            {tool.serverName} : {tool.name}
+            {mcp.serverName} : {mcp.toolName}
           </PlaceholderShimmerText>
         ) : (
           <span className="name min-w-0 max-w-full truncate">
-            {tool.serverName} : {tool.name}
+            {mcp.serverName} : {mcp.toolName}
           </span>
         )}
         {autoApproved && (
@@ -648,12 +661,12 @@ const McpToolHeader: FC<McpToolHeaderProps> = ({
       )}
     </Container>
   )
-}
+})
 
 // ============ Main Component ============
 
 const ToolHeader: FC<ToolHeaderProps> = ({
-  toolResponse,
+  view,
   label: propLabel,
   toolName: propToolName,
   args: propArgs,
@@ -664,30 +677,30 @@ const ToolHeader: FC<ToolHeaderProps> = ({
   hasError: propHasError,
   showStatus = true,
   shimmer = false,
+  hideDescription = false,
   variant = 'standalone'
 }) => {
   const { t } = useTranslation()
   const isStreaming = useIsStreaming()
 
-  const tool = toolResponse?.tool
-
-  const toolName = propToolName || tool?.name || 'Tool'
-
-  const status = propStatus || toolResponse?.status
-  const hasError = propHasError ?? toolResponse?.response?.isError === true
-  const args = toolResponse?.arguments ?? propArgs
+  const toolName = propToolName || view?.identity.displayName || 'Tool'
+  const status = propStatus || (view ? toolPhaseToStatus(view.execution.phase) : undefined)
+  const hasError = propHasError ?? (view ? isToolCallError(view) : false)
+  const args = view?.input ?? propArgs
   const activity = getReadableToolActivity(toolName, args, isStreaming || isActiveStatus(status), t)
   const displayLabel = propLabel ?? activity?.label ?? getAgentToolLabel(toolName, t)
-  const description = params ?? activity?.description ?? getToolDescription(toolName, args, t)
+  const description = hideDescription
+    ? params
+    : (params ?? activity?.description ?? getToolDescription(toolName, args, t))
   const commandPreview = getCommandPreview(toolName, args)
   const isIconBreathing = variant === 'collapse-label' && isActiveStatus(status)
 
   const Container = variant === 'standalone' ? HeaderContainer : LabelContainer
 
-  if (tool?.type === 'mcp') {
+  if (view?.identity.mcp) {
     return (
       <McpToolHeader
-        tool={tool as McpTool}
+        identity={view.identity}
         description={description}
         stats={stats}
         showStatus={showStatus}

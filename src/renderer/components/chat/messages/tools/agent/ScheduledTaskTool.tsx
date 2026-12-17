@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 
 import {
   Button,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -13,6 +12,7 @@ import {
   NormalTooltip
 } from '@cherrystudio/ui'
 import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { TaskRunSummaryLine } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
@@ -22,7 +22,7 @@ import type { ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
-import type { ScheduledTaskResult } from './scheduledTaskResult'
+import type { ScheduledTaskResult } from '../model/scheduledTaskResult'
 
 // Loaded on first edit: the editor pulls in selectors and lists that most cards never open.
 const SelectableTaskFormDialog = lazy(async () => {
@@ -89,7 +89,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const agents = useMemo(() => [{ id: task.agentId, name: agent?.name ?? task.agentId }], [agent?.name, task])
+  const agents = useMemo(
+    () => [{ id: task.agentId, name: agent?.name ?? task.agentId, type: agent?.type }],
+    [agent?.name, agent?.type, task]
+  )
   const channelNames = (task.channelIds ?? []).map(
     (channelId) => channels.find((channel) => channel.id === channelId)?.name || channelId
   )
@@ -112,10 +115,10 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
       : getTriggerSummary(trigger, t)
   const nextRun = !isOnce && task.status === 'active' && task.nextRun ? formatNextRun(task.nextRun) : undefined
 
-  const runExclusive = async (operation: () => Promise<unknown>) => {
+  const runExclusive = async <T,>(operation: () => Promise<T>): Promise<T> => {
     setBusy(true)
     try {
-      await operation()
+      return await operation()
     } finally {
       setBusy(false)
     }
@@ -218,14 +221,14 @@ function ScheduledTaskCard({ task }: { task: ScheduledTaskListItem }) {
           />
         </Suspense>
       ) : null}
-      <ConfirmDialog
+      <TaskDeleteConfirmDialog
         open={deleteConfirmOpen}
         onOpenChange={setDeleteConfirmOpen}
-        title={t('agent.tasks.delete.confirm')}
-        confirmText={t('agent.tasks.delete.label')}
-        cancelText={t('agent.tasks.cancel')}
-        destructive
-        onConfirm={() => runExclusive(() => deleteTask(task.agentId, task.id))}
+        taskId={task.id}
+        busy={busy}
+        onConfirm={({ deleteConversations }) =>
+          runExclusive(() => deleteTask(task.agentId, task.id, { deleteConversations }))
+        }
       />
     </div>
   )

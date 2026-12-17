@@ -10,6 +10,7 @@ const {
   ipcApiServiceMock,
   mainWindowServiceMock,
   mcpServerServiceMock,
+  openRouteInMainWindowMock,
   openSettingsInMainWindowMock,
   profileMock,
   protocolHandlers,
@@ -48,6 +49,7 @@ const {
   const mcpServerServiceMock = {
     createMany: vi.fn()
   }
+  const openRouteInMainWindowMock = vi.fn()
   const openSettingsInMainWindowMock = vi.fn()
   const platformMock = {
     isMac: false,
@@ -67,6 +69,7 @@ const {
     ipcApiServiceMock,
     mainWindowServiceMock,
     mcpServerServiceMock,
+    openRouteInMainWindowMock,
     openSettingsInMainWindowMock,
     profileMock,
     protocolHandlers,
@@ -117,6 +120,7 @@ vi.mock('@main/core/lifecycle', () => {
 })
 
 vi.mock('@main/services/mainWindowNavigation', () => ({
+  openRouteInMainWindow: openRouteInMainWindowMock,
   openSettingsInMainWindow: openSettingsInMainWindowMock
 }))
 
@@ -323,8 +327,8 @@ describe('ProtocolService', () => {
 
       ;(service as any).handleProtocolUrl('cherrystudio://mcp/install?servers=secret')
 
-      const path = openSettingsInMainWindowMock.mock.calls[0][0] as string
-      expect(path).toMatch(/^\/settings\/mcp\/servers\?protocolInstallRequestId=[0-9a-f-]+$/)
+      const path = openRouteInMainWindowMock.mock.calls[0][0] as string
+      expect(path).toMatch(/^\/app\/marketplace\/mcp\?protocolInstallRequestId=[0-9a-f-]+$/)
       expect(path).not.toContain('Bearer')
       const [request] = service.listPendingMcpInstallRequests('main-1')
       expect(request).toEqual({ requestId: expect.any(String), servers })

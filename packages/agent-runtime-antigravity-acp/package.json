@@ -25,7 +25,8 @@
   },
   "dependencies": {
     "@cherrystudio/agent-runtime": "workspace:*",
-    "@cherrystudio/agent-runtime-acp": "workspace:*"
+    "@cherrystudio/agent-runtime-acp": "workspace:*",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/node": "^24.10.4",

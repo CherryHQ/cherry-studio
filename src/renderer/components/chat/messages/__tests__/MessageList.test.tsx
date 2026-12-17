@@ -195,9 +195,11 @@ vi.mock('../list/MessageGroup', async () => {
   }
   const MockMessageGroup = ({
     messages,
+    aiDisclaimer,
     registerMessageElement
   }: {
     messages: MessageListItem[]
+    aiDisclaimer?: string
     registerMessageElement?: (id: string, element: HTMLElement | null) => void
   }) => {
     const groupId = messages.map((message) => message.id).join(',')
@@ -260,6 +262,7 @@ vi.mock('../list/MessageGroup', async () => {
         ))}
         {messages.some((message) => message.id === 'artifact-source') && <ArtifactLifecycleControl />}
         {groupId}
+        {aiDisclaimer && <span>{aiDisclaimer}</span>}
       </div>
     )
   }
@@ -452,6 +455,43 @@ describe('MessageList', () => {
     renderMessageList([createMessage('assistant-1', 'assistant')])
 
     expect(messageOutlineModule.loaded).toBe(false)
+  })
+
+  it('shows one CN disclaimer in the latest reply group, ignoring later input and timeline markers', ({
+    onTestFinished
+  }) => {
+    const notice = i18n.t('chat.input.ai_disclaimer')
+    const first = createMessage('first', 'assistant')
+    const input = createMessage('question', 'user')
+    const replies = ['model-a', 'model-b'].map((id) => ({ ...createMessage(id, 'assistant'), parentId: input.id }))
+    const conversation = (messages: MessageListItem[], showAiDisclaimer = true) => (
+      <MessageListProvider value={createValue(messages)}>
+        <MessageList showAiDisclaimer={showAiDisclaimer} />
+      </MessageListProvider>
+    )
+    const { rerender } = render(conversation([first]))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    vi.stubGlobal('__APP_EDITION__', 'cn')
+    onTestFinished(() => {
+      vi.stubGlobal('__APP_EDITION__', 'global')
+    })
+    rerender(conversation([first], false))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+    rerender(conversation([input]))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    rerender(conversation([first, input]))
+    expect(screen.getByText('first')).toContainElement(screen.getByText(notice))
+
+    const streaming = { ...createMessage('streaming', 'assistant', 'pending'), isRunBoundary: false }
+    rerender(conversation([first, input, streaming]))
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    const marker = { ...createMessage('interrupted', 'assistant'), presentation: 'interrupted' as const }
+    const hidden = { ...createMessage('hidden', 'assistant'), isRunBoundary: false, showHeader: false }
+    rerender(conversation([first, input, ...replies, hidden, marker]))
+    expect(screen.getByText('model-a,model-b')).toContainElement(screen.getByText(notice))
   })
 
   it('does not show the removed navigation buttons for a saved buttons preference', () => {

@@ -1,63 +1,55 @@
-/**
- * Contract for the main-build chunk guard: reading a member the target chunk never
- * exports must fail the build, and both real export forms rolldown emits must pass.
- *
- * CI does not run `electron-vite build`, so without this the guard's regexes can rot
- * against a rolldown output change and every check still goes green.
- */
+import { build } from 'vite'
 import { describe, expect, it } from 'vitest'
 
 import { chunkExportGuardPlugin } from '../checkChunkExports'
 
-const FACADE = `const require_target = require("./target.js");
-exports.createOpenAI = require_target.createOpenAI;`
-
-/** What rolldown emitted for the merged facade chunk: only an unrelated `default`. */
-const TARGET_WITHOUT_EXPORT = `const require_main = require("./main.js");
-Object.defineProperty(exports, "default", {
-	enumerable: true,
-	get: function() {
-		return require_main.require_token_util();
-	}
-});`
-
-const run = (bundle: Record<string, string>) => {
-  const plugin = chunkExportGuardPlugin()
-  const hook = plugin.generateBundle as (
-    this: { error: (message: string) => never },
-    options: unknown,
-    bundle: unknown
-  ) => void
-  hook.call(
-    {
-      error: (message) => {
-        throw new Error(message)
+// Let Rolldown emit the actual importer. Replacing just the target models the
+// merged facade bug, where the emitted exports differed from the source module.
+const run = (minify: false | 'oxc', target?: string) =>
+  build({
+    configFile: false,
+    logLevel: 'silent',
+    plugins: [
+      {
+        name: 'facade-fixture',
+        resolveId(id) {
+          return id === 'facade.js' || id === 'target.js' ? id : null
+        },
+        load(id) {
+          if (id === 'facade.js') return 'export { createOpenAI } from "target.js"'
+          if (id === 'target.js') return 'export function createOpenAI() {}'
+          return null
+        },
+        renderChunk(_, chunk) {
+          return chunk.fileName === 'target.js' ? target : null
+        }
+      },
+      chunkExportGuardPlugin()
+    ],
+    build: {
+      write: false,
+      minify,
+      rolldownOptions: {
+        input: ['facade.js', 'target.js'],
+        preserveEntrySignatures: 'strict',
+        output: { format: 'cjs', entryFileNames: '[name].js' }
       }
-    },
-    {},
-    Object.fromEntries(Object.entries(bundle).map(([fileName, code]) => [fileName, { type: 'chunk', code }]))
-  )
-}
+    }
+  })
 
-describe('chunkExportGuardPlugin', () => {
-  it('fails when a chunk reads a member its target never exports', () => {
-    expect(() => run({ 'facade.js': FACADE, 'target.js': TARGET_WITHOUT_EXPORT })).toThrow(
+describe.each([false, 'oxc'] as const)('chunkExportGuardPlugin (minify: %s)', (minify) => {
+  it('rejects a facade that reads a missing export', async () => {
+    const target = 'Object.defineProperty(exports, "default", { get() { return null } });'
+    await expect(run(minify, target)).rejects.toThrow(
       'facade.js reads "createOpenAI" from target.js, which does not export it'
     )
   })
 
-  it('passes when the target assigns the member onto exports', () => {
-    expect(() =>
-      run({ 'facade.js': FACADE, 'target.js': 'function createOpenAI() {}\nexports.createOpenAI = createOpenAI;' })
-    ).not.toThrow()
+  it('accepts a direct export assignment', async () => {
+    await run(minify)
   })
 
-  it('passes when the target defines the member as an exports getter', () => {
-    expect(() =>
-      run({
-        'facade.js': FACADE,
-        'target.js': 'Object.defineProperty(exports, "createOpenAI", { get: function() { return null; } });'
-      })
-    ).not.toThrow()
+  it('accepts an export getter', async () => {
+    await run(minify, 'Object.defineProperty(exports, "createOpenAI", { get() { return null } });')
   })
 })

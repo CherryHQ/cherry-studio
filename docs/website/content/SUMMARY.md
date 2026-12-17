@@ -74,7 +74,7 @@
       * [连接百智云浏览器](advanced-basic/extensions/mcp/baizhi-cloud-browser.md)
   * [自动化与外部触达](advanced-basic/automation/README.md)
     * [频道](advanced-basic/automation/channels.md)
-    * [定时任务、心跳与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
+    * [定时任务与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
   * [智能体服务（Code CLI）](advanced-basic/developer-tools/code-cli.md)
 * **配置与数据**
   * [模型服务](pre-basic/providers/README.md)
@@ -126,6 +126,7 @@
         * [SearXNG 本地部署与配置](pre-basic/websearch/searxng.md)
       * [文档解析](pre-basic/settings/doc-process.md)
       * [OCR](pre-basic/settings/ocr.md)
+      * [本地工具](pre-basic/settings/env-dependencies.md)
     * **外观与效率**
       * [外观](pre-basic/settings/display.md)
         * [自定义 CSS](pre-basic/personalization-settings/custom-css.md)
@@ -137,7 +138,6 @@
       * [设备互联](pre-basic/settings/device-connections.md)
     * **系统**
       * [系统](pre-basic/settings/general.md)
-      * [环境依赖](pre-basic/settings/env-dependencies.md)
   * [数据设置](pre-basic/data-settings/README.md)
     * [WebDAV 备份](pre-basic/data-settings/webdav.md)
     * [S3 兼容存储备份](pre-basic/data-settings/s3-compatible.md)
@@ -180,6 +180,7 @@
   * [贡献代码](contribution/code.md)
   * [贡献文档](contribution/docs.md)
 * **关于**
+  * [社区版与企业版对比](contact-us/editions-comparison.md)
   * [商务合作](contact-us/questions.md)
 
 ## 移动版

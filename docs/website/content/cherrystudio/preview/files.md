@@ -10,7 +10,7 @@ icon: folder
 
 ## 进入文件页面
 
-顶部 Tab 的 `+` →【启动台】→ 点击【文件】。
+打开[启动台](launchpad.md)，再点击【文件】。
 
 <figure><img src="../../assets/656736765ace1408c4a10aff.png" alt=""><figcaption><p>文件页面：左侧按类型分类，右侧列表可排序、可勾选</p></figcaption></figure>
 

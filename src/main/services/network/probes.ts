@@ -1,4 +1,5 @@
 import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { connect as tlsConnect } from 'node:tls'
 
 import { net } from 'electron'
@@ -79,7 +80,14 @@ export function tlsHandshake(
 ): Promise<NetworkLayerResult<TlsPeerInfo>> {
   const started = performance.now()
   return new Promise((resolve) => {
-    const socket = tlsConnect({ host, port, servername: host, rejectUnauthorized: false })
+    const connectHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+    // RFC 6066 forbids IP literals in SNI; Node 26 rejects them with ERR_INVALID_ARG_VALUE.
+    const socket = tlsConnect({
+      host: connectHost,
+      port,
+      servername: isIP(connectHost) ? undefined : connectHost,
+      rejectUnauthorized: false
+    })
     const finish = (result: NetworkLayerResult<TlsPeerInfo>) => {
       signal.removeEventListener('abort', onAbort)
       socket.destroy()

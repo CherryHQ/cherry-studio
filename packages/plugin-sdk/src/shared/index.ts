@@ -5,6 +5,7 @@ export type { StandardJSONSchemaV1, StandardSchemaV1 }
 export const PLUGIN_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/
 export const MAX_PLUGIN_STORAGE_KEY_LENGTH = 512
 export const PLUGIN_SETTINGS_KEY_PREFIX = 'settings.'
+export const COMMAND_REPLACEMENT_SETTING = 'allowCommandReplacement'
 export const MAX_PLUGIN_SETTING_KEY_LENGTH = MAX_PLUGIN_STORAGE_KEY_LENGTH - PLUGIN_SETTINGS_KEY_PREFIX.length
 export const RESERVED_PLUGIN_SETTING_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
 
@@ -194,6 +195,39 @@ export function defineProvider<TProvider>(id: string): ProviderToken<TProvider> 
   return { id }
 }
 
+const REGISTERED_EVENTS = new WeakSet<object>()
+
+export type PluginEventVisibility = 'private' | 'public'
+
+export interface PluginEventToken<TPayload = unknown> {
+  readonly pluginId: string
+  readonly event: string
+  readonly visibility: PluginEventVisibility
+  readonly __payload?: TPayload
+}
+
+/** Creates an unforgeable event token scoped to `pluginId` for emission and subscription checks. */
+export function defineEvent<TPayload = unknown>(
+  pluginId: string,
+  event: string,
+  options?: { readonly visibility?: PluginEventVisibility }
+): PluginEventToken<TPayload> {
+  assertValidPluginId(pluginId)
+  if (typeof event !== 'string' || event.trim().length === 0) {
+    throw new PluginError(PluginErrorCode.INVALID_ARGUMENT, 'Plugin event name must be a non-empty string', {
+      outcome: 'not-dispatched'
+    })
+  }
+  const visibility: PluginEventVisibility = options?.visibility === 'public' ? 'public' : 'private'
+  const token: PluginEventToken<TPayload> = Object.freeze({ pluginId, event, visibility })
+  REGISTERED_EVENTS.add(token)
+  return token
+}
+
+export function isDefinedPluginEvent(value: unknown): value is PluginEventToken<unknown> {
+  return typeof value === 'object' && value !== null && REGISTERED_EVENTS.has(value)
+}
+
 export type PluginInstallState =
   | 'installed-enabled'
   | 'installed-disabled'
@@ -210,6 +244,8 @@ export interface PluginDescriptorSummary {
   readonly installState: PluginInstallState
   readonly runtimeState: PluginRuntimeState
   readonly generation: number
+  /** Main-process catalog order, independent of the lifetime of any one activation. */
+  readonly revision?: number
   readonly lastError?: string
 }
 
@@ -230,3 +266,6 @@ export interface PluginEventEnvelope {
   readonly payload: unknown
   readonly scope?: Readonly<Record<string, string>>
 }
+
+export type ExecutionProfile = 'data' | 'declarative' | 'sandboxed-ui' | 'trusted-worker'
+export type HookOnErrorMode = 'pass' | 'deny'

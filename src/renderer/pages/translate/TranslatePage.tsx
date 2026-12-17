@@ -4,7 +4,7 @@ import type { ClipboardEvent, DragEvent, FC } from 'react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Avatar, AvatarFallback, Button } from '@cherrystudio/ui'
+import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { useCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
@@ -15,12 +15,14 @@ import { ModelSpeedControl } from '@renderer/components/ModelSpeedControl'
 import { Navbar } from '@renderer/components/Navbar'
 import TranslateSettings from '@renderer/components/translate/TranslateSettings'
 import { useTranslateReasoningEffort } from '@renderer/components/translate/useTranslateReasoningEffort'
+import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
 import { detectLanguageOrUnknown, useDetectLang, useTranslate, useTranslateHistory } from '@renderer/hooks/translate'
 import { useDrag } from '@renderer/hooks/useDrag'
 import { useFileProcessingTask } from '@renderer/hooks/useFileProcessingTask'
 import { useFiles } from '@renderer/hooks/useFiles'
 import { useModels } from '@renderer/hooks/useModel'
 import { useNotesSettings } from '@renderer/hooks/useNotesSettings'
+import { useProviders } from '@renderer/hooks/useProvider'
 import { useSmoothStream } from '@renderer/hooks/useSmoothStream'
 import { useTemporaryValue } from '@renderer/hooks/useTemporaryValue'
 import { useTimer } from '@renderer/hooks/useTimer'
@@ -32,7 +34,6 @@ import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { getFileExtension, getFileMetadataByPath, isTextFile, readTextFile } from '@renderer/utils/file'
 import { getFilesFromDropEvent, getTextFromDropEvent } from '@renderer/utils/input'
 import { getModelLogoRef } from '@renderer/utils/model'
-import { cn } from '@renderer/utils/style'
 import {
   createInputScrollHandler,
   createOutputScrollHandler,
@@ -54,6 +55,7 @@ import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
 import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import { isAgentOnlyProvider } from '@shared/utils/provider'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
 import TranslateHistoryList from './components/TranslateHistory'
@@ -206,6 +208,11 @@ const TranslatePage: FC = () => {
   const { t } = useTranslation()
   const [translateModelId, setTranslateModelId] = usePreference('feature.translate.model_id')
   const { models } = useModels({ enabled: true })
+  const { providers: enabledProviders } = useProviders({ enabled: true })
+  const enabledProviderIds = useMemo(
+    () => new Set(enabledProviders.filter((provider) => !isAgentOnlyProvider(provider)).map((provider) => provider.id)),
+    [enabledProviders]
+  )
   const detectLanguage = useDetectLang()
   const { add: addHistory, update: updateHistory } = useTranslateHistory({
     update: { showErrorToast: false, rethrowError: false }
@@ -222,7 +229,9 @@ const TranslatePage: FC = () => {
   const [enableMarkdown] = usePreference('feature.translate.page.enable_markdown')
 
   const [translateInput, setTranslateInput] = useCache('translate.input')
-  const [translateOutput, setTranslateOutput] = useCache('translate.output')
+  const [cachedOutput, setCachedOutput] = useCache('translate.output')
+  const [translateOutput, setTranslateOutput] = useState(cachedOutput)
+  const receivedOutput = useRef(cachedOutput)
   const [isDetecting, setIsDetecting] = useCache('translate.detecting')
 
   const {
@@ -231,21 +240,39 @@ const TranslatePage: FC = () => {
     cancel
   } = useTranslate({
     loggerContext: 'TranslatePage',
-    onResponse: (text, isComplete) => smoothUpdate(text, isComplete)
+    onResponse: (text, isComplete) => {
+      receivedOutput.current = text
+      if (isComplete) setCachedOutput(text)
+      smoothUpdate(text, isComplete)
+    }
   })
 
-  const { reset: resetOutputStream, update: smoothUpdate } = useSmoothStream({
+  // Stop and unmount can interrupt a phrase without a final provider callback.
+  useEffect(() => {
+    if (!isTranslating) return
+    return () => setCachedOutput(receivedOutput.current)
+  }, [isTranslating, setCachedOutput])
+
+  const {
+    reset: resetOutputStream,
+    update: smoothUpdate,
+    pending: displayPending
+  } = useSmoothStream({
     onUpdate: setTranslateOutput,
     streamDone: !isTranslating,
-    initialText: translateOutput
+    initialText: translateOutput,
+    unit: 'phrase',
+    markdown: enableMarkdown
   })
   const [outputRevision, setOutputRevision] = useState(0)
   const smoothReset = useCallback(
     (text = '') => {
       setOutputRevision((revision) => revision + 1)
+      receivedOutput.current = text
+      setCachedOutput(text)
       resetOutputStream(text)
     },
-    [resetOutputStream]
+    [resetOutputStream, setCachedOutput]
   )
   const [inputCopied, setInputCopied] = useTemporaryValue(false, 2000)
   const [outputCopied, setOutputCopied] = useTemporaryValue(false, 2000)
@@ -283,7 +310,11 @@ const TranslatePage: FC = () => {
   )
 
   const modelsById = useMemo(() => new Map(models.map((model) => [model.id, model])), [models])
-  const selectedModel = selectedModelId ? modelsById.get(selectedModelId) : undefined
+  const candidateModel = selectedModelId ? modelsById.get(selectedModelId) : undefined
+  const selectedModel =
+    candidateModel && enabledProviderIds.has(candidateModel.providerId) && !isNonChatModel(candidateModel)
+      ? candidateModel
+      : undefined
   const isSelectedPdfModelRoutable = !!selectedModel && isGatewayRoutableModel(selectedModel)
   const selectedModelIcon = useIcon(selectedModel ? getModelLogoRef(selectedModel) : undefined)
 
@@ -350,16 +381,17 @@ const TranslatePage: FC = () => {
 
   const onCopyOutput = useCallback(async () => {
     try {
-      await navigator.clipboard.writeText(translateOutput)
+      await navigator.clipboard.writeText(receivedOutput.current)
       setOutputCopied(true)
     } catch (error) {
       logger.error('Failed to copy text to clipboard:', error as Error)
       toast.error(t('common.copy_failed'))
     }
-  }, [setOutputCopied, t, translateOutput])
+  }, [setOutputCopied, t])
 
   const onExportOutputToNotes = useCallback(() => {
-    const translationResult = translateOutput.trim()
+    if (isTranslating || displayPending) return
+    const translationResult = receivedOutput.current.trim()
     if (!translationResult) return
 
     void exportContentToNotes(getTitleFromTranslationResult(translationResult), translationResult, notesPath).catch(
@@ -367,7 +399,7 @@ const TranslatePage: FC = () => {
         logger.error('Failed to export output to notes:', error as Error)
       }
     )
-  }, [notesPath, translateOutput])
+  }, [notesPath, isTranslating, displayPending])
 
   const translate = useCallback(
     async (
@@ -431,7 +463,11 @@ const TranslatePage: FC = () => {
 
   const translateTextContent = useCallback(
     async (rawText: string, allowBidirectional: boolean, isCurrent?: () => boolean): Promise<void> => {
-      if (!rawText.trim() || !selectedModelId || isDetecting || isTranslating) return
+      if (!rawText.trim() || isDetecting || isTranslating) return
+      if (!selectedModel) {
+        toast.warning(t('translate.settings.model_placeholder'))
+        return
+      }
 
       if (allowBidirectional && !isBidirectional) {
         setDetectedLanguage(null)
@@ -481,7 +517,7 @@ const TranslatePage: FC = () => {
       isBidirectional,
       isDetecting,
       isTranslating,
-      selectedModelId,
+      selectedModel,
       setIsDetecting,
       sourceLanguage,
       t,
@@ -491,7 +527,7 @@ const TranslatePage: FC = () => {
   )
 
   const translatePdfText = useCallback(async (): Promise<void> => {
-    if (!pdfFile || !selectedModelId || isProcessing || isTranslating) return
+    if (!pdfFile || !selectedModel || isProcessing || isTranslating) return
 
     const requestId = ++pdfTextRequestIdRef.current
     pdfTextFallbackStartedRef.current = true
@@ -527,7 +563,7 @@ const TranslatePage: FC = () => {
         setIsProcessing(false)
       }
     }
-  }, [isProcessing, isTranslating, pdfFile, selectedModelId, smoothReset, t, translateTextContent])
+  }, [isProcessing, isTranslating, pdfFile, selectedModel, smoothReset, t, translateTextContent])
 
   const onTranslate = useCallback(async () => {
     if (pdfFile) {
@@ -737,7 +773,7 @@ const TranslatePage: FC = () => {
         pdfTextRequestIdRef.current += 1
         pdfTextCacheRef.current = null
         pdfTextFallbackStartedRef.current = false
-        prePdfOutputRef.current = translateOutput
+        prePdfOutputRef.current = receivedOutput.current
         setPdfTextFallbackActive(false)
         setPdfTextOcrRequired(false)
         setIsPdfTextExtracting(false)
@@ -752,7 +788,7 @@ const TranslatePage: FC = () => {
         await readFile(file)
       }
     },
-    [readFile, resetPdfMode, startOcr, t, translateOutput]
+    [readFile, resetPdfMode, startOcr, t]
   )
 
   const handleSelectFile = useCallback(async () => {
@@ -877,10 +913,12 @@ const TranslatePage: FC = () => {
 
   const handlePdfStatusChange = useCallback((status: PdfTranslationStatus) => setPdfStatus(status), [])
 
+  const needsModel =
+    !selectedModel || (isPdfMode && babelDoc.availability === 'available' && !isSelectedPdfModelRoutable)
   const pdfModelReady =
     babelDoc.availability === 'available'
       ? pdfHandleReady && isSelectedPdfModelRoutable
-      : babelDoc.availability === 'missing' && !!selectedModelId
+      : babelDoc.availability === 'missing' && !!selectedModel
   const couldTranslate = isPdfMode
     ? pdfModelReady &&
       !babelDoc.installing &&
@@ -888,7 +926,7 @@ const TranslatePage: FC = () => {
       !pdfStatus.running &&
       !isTranslating &&
       !isProcessing
-    : !isEmpty(translateInput) && !!selectedModelId && !isTranslating && !isDetecting && !isProcessing && !isOcrRunning
+    : !isEmpty(translateInput) && !!selectedModel && !isTranslating && !isDetecting && !isProcessing && !isOcrRunning
 
   return (
     <div
@@ -909,9 +947,9 @@ const TranslatePage: FC = () => {
       <Navbar />
 
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center gap-3 border-border-subtle border-b p-3">
+        <div className="flex min-h-(--navbar-height) min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-border border-b-[0.5px] px-3 py-1">
           <TranslateLanguageBar
-            className="px-0 py-0 lg:px-0"
+            className="max-w-full min-w-0 flex-wrap gap-2 px-0 py-0 lg:px-0"
             sourceLanguage={sourceLanguage}
             onSourceChange={(language) => void safePersist(setSourceLanguage(language), 'translate source language')}
             targetLanguage={targetLanguage}
@@ -922,34 +960,33 @@ const TranslatePage: FC = () => {
             bidirectionalPair={bidirectionalPair}
           />
           {isTranslationRunning ? (
-            <button
-              type="button"
-              onClick={onAbort}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-secondary px-3 text-secondary-foreground text-sm transition-all hover:bg-secondary-hover focus-visible:bg-secondary-hover">
+            <Button type="button" variant="secondary" onClick={onAbort}>
               <CirclePause size={14} className="lucide-custom" />
               <span>{t('common.stop')}</span>
-            </button>
+            </Button>
           ) : (
-            <button
-              type="button"
-              onClick={onTranslate}
-              disabled={!couldTranslate}
-              className={cn(
-                'flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-all',
-                couldTranslate
-                  ? 'bg-emerald-600 text-white hover:opacity-90'
-                  : 'cursor-not-allowed bg-muted text-foreground-disabled'
-              )}>
-              <Languages size={14} className="lucide-custom" />
-              <span>{t('translate.button.translate')}</span>
-            </button>
+            <Tooltip
+              content={needsModel ? t('translate.settings.model_placeholder') : undefined}
+              placement="bottom"
+              asChild>
+              <span className="inline-flex">
+                <Button
+                  type="button"
+                  variant="emphasis"
+                  onClick={onTranslate}
+                  disabled={!couldTranslate}
+                  className="disabled:bg-muted disabled:text-foreground-disabled disabled:opacity-100 dark:disabled:bg-muted dark:disabled:text-foreground-disabled">
+                  <Languages size={14} className="lucide-custom" />
+                  <span>{t('translate.button.translate')}</span>
+                </Button>
+              </span>
+            </Tooltip>
           )}
-          <span className="flex-1" />
-          <div className="flex items-center gap-1">
+          <div className="ml-auto flex items-center gap-1">
             <ModelSelector
               multiple={false}
               selectionType="id"
-              value={selectedModelId}
+              value={selectedModel?.id}
               onSelect={handleModelIdSelect}
               filter={modelSelectorFilter}
               forUtilityTask
@@ -983,7 +1020,7 @@ const TranslatePage: FC = () => {
                 </Button>
               }
             />
-            {translateReasoning.supportsReasoning && translateReasoning.model && (
+            {selectedModel && translateReasoning.supportsReasoning && translateReasoning.model && (
               <ModelSpeedControl
                 side="bottom"
                 model={translateReasoning.model}
@@ -993,8 +1030,8 @@ const TranslatePage: FC = () => {
             )}
             <Button
               variant="ghost"
-              size="icon-sm"
-              className={historyOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}
+              size="icon-navbar"
+              className={workspaceToolClassName}
               onClick={() =>
                 setHistoryOpen((open) => {
                   const next = !open
@@ -1008,8 +1045,8 @@ const TranslatePage: FC = () => {
             </Button>
             <Button
               variant="ghost"
-              size="icon-sm"
-              className={settingsOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}
+              size="icon-navbar"
+              className={workspaceToolClassName}
               onClick={() =>
                 setSettingsOpen((open) => {
                   const next = !open
@@ -1045,11 +1082,12 @@ const TranslatePage: FC = () => {
                       ocrRequired: pdfTextOcrRequired,
                       content: (
                         <TranslateOutputPane
+                          scrollGuard={isProgrammaticScroll}
                           key={outputRevision}
                           ref={outputTextRef}
                           translatedContent={translateOutput}
                           enableMarkdown={enableMarkdown}
-                          translating={isTranslating || isDetecting || isPdfTextExtracting}
+                          translating={displayPending || isTranslating || isDetecting || isPdfTextExtracting}
                           copied={outputCopied}
                           onCopy={onCopyOutput}
                           onExportToNotes={onExportOutputToNotes}
@@ -1091,13 +1129,14 @@ const TranslatePage: FC = () => {
                 selecting={selecting}
               />
             </section>
-            <section className="flex min-h-0 min-w-0 flex-col border-border-subtle border-l">
+            <section className="flex min-h-0 min-w-0 flex-col border-border border-l-[0.5px]">
               <TranslateOutputPane
+                scrollGuard={isProgrammaticScroll}
                 key={outputRevision}
                 ref={outputTextRef}
                 translatedContent={translateOutput}
                 enableMarkdown={enableMarkdown}
-                translating={isTranslating || isDetecting}
+                translating={displayPending || isTranslating || isDetecting}
                 copied={outputCopied}
                 onCopy={onCopyOutput}
                 onExportToNotes={onExportOutputToNotes}

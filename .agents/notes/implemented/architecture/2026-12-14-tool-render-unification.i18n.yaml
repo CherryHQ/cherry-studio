@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-12-14-tool-render-unification.md
+2026-12-14-tool-render-unification.md: 44112fb9ce21ff8298dca1516633eb87e5fcc930
+2026-12-14-tool-render-unification.zh.md: 2a23dca02ca4d92644630dabb11f8679f33681ac

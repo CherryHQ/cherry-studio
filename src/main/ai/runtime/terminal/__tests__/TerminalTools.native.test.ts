@@ -1,0 +1,248 @@
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, realpathSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
+import { BACKGROUND_CONTEXT, withAbortSignal } from '@earendil-works/chord/context'
+import type { ToolExecutionApi } from '@earendil-works/pi-durable'
+import { NodeExecutionEnv } from '@earendil-works/pi-durable/env/node'
+import { createBashTool } from '@earendil-works/pi-durable/tools'
+import { createTestTerminalService } from '@test-helpers/terminal'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+
+import { TerminalTools } from '../TerminalTools'
+
+describe.skipIf(process.platform === 'win32')('native terminal tool adapters', { tags: ['native/macos'] }, () => {
+  let root: string
+  let service: Awaited<ReturnType<typeof createTestTerminalService>>
+  let tools: TerminalTools
+  beforeEach(async () => {
+    root = realpathSync(mkdtempSync(path.join(tmpdir(), 'cherry-terminal-tools-')))
+    vi.mocked(application.getPath).mockImplementation((key, file) => {
+      const dir = path.join(root, key)
+      mkdirSync(dir, { recursive: true })
+      return file ? path.join(dir, file) : dir
+    })
+    service = await createTestTerminalService()
+    tools = new TerminalTools('product-conversation', root, { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: root })
+  })
+  afterEach(async () => {
+    await tools.close()
+    await service._doStop()
+    await application.get('AgentWorkspaceStorageService')._doStop()
+    vi.restoreAllMocks()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const bash = (id: string, command: string, signal?: AbortSignal, background = false) => {
+    let output = ''
+    const context = signal ? withAbortSignal(signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT
+    return tools
+      .durableExec(
+        command,
+        {
+          cwd: root,
+          onOutput: (text) => {
+            output += text
+          }
+        },
+        context,
+        { thread: 'native-root', id },
+        background
+      )
+      .then((result) => ({ result, output }))
+  }
+  it('keeps native Bash output, exit codes and fresh cwd/environment across calls', async () => {
+    const first = await bash('first', 'export CHERRY_TERMINAL_FRESH_TEST=leaked; cd /; echo FIRST:中文; exit 17')
+    expect(first).toMatchObject({ result: { ok: true, value: { exitCode: 17 } }, output: 'FIRST:中文\n' })
+    const second = await bash('second', 'echo "STATE:${CHERRY_TERMINAL_FRESH_TEST:-absent}"; pwd')
+    expect(second).toMatchObject({ result: { ok: true, value: { exitCode: 0 } }, output: `STATE:absent\n${root}\n` })
+  })
+  it('exposes a pending native Bash call for promotion before its result settles', async () => {
+    const abort = new AbortController()
+    let settled = false
+    const bashTool = tools.bindDurable(createBashTool({ background: tools.durableBackground() }))
+    const api = {
+      env: new NodeExecutionEnv({ cwd: root }),
+      conversationId: 'native-root',
+      taskId: 'native-task',
+      callId: 'live-bash',
+      output: vi.fn(),
+      retainedOutput: () => ({ text: '', truncated: false }),
+      diagnostic: vi.fn()
+    } as unknown as ToolExecutionApi
+    const result = bashTool.execute(
+      { command: 'printf LIVE; sleep 60' },
+      api,
+      withAbortSignal(abort.signal, BACKGROUND_CONTEXT)
+    )
+    void result.finally(() => {
+      settled = true
+    })
+    await vi.waitFor(() =>
+      expect(
+        service.listForView(tools.conversationId).resources.find((item) => item.toolCallId === 'live-bash')?.process
+          .kind
+      ).toBe('running')
+    )
+    expect(settled).toBe(false)
+    const resource = service.list(tools.conversationId)[0]
+    await service.mutate(
+      { host: resource.host, id: resource.id },
+      { kind: 'promote', id: resource.id, context: resource.context, cancelRevision: resource.cancelRevision }
+    )
+    expect(await result).toMatchObject({ structuredOutput: { status: 'running', executionId: resource.id } })
+    abort.abort()
+    expect(service.listForView(tools.conversationId).resources[0]).toMatchObject({
+      toolCallId: 'live-bash',
+      process: { kind: 'running' },
+      retention: { kind: 'session' }
+    })
+  })
+  it('returns a typed running receipt and survives cancellation of its former foreground signal', async () => {
+    const abort = new AbortController()
+    const { result } = await bash('background', 'printf BACKGROUND; sleep 1; printf FINISHED', abort.signal, true)
+    expect(result).toMatchObject({ ok: true, value: { status: 'running', executionId: expect.any(String) } })
+    abort.abort()
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.process.kind).toBe('exited'), {
+      timeout: 5000
+    })
+    const state = service.list(tools.conversationId)[0]
+    expect(state.retention).toEqual({ kind: 'session' })
+    expect(service.readText({ host: state.host, id: state.id }).output).toBe('BACKGROUNDFINISHED')
+  })
+  it('keeps argv literal and decodes split stdout separately from intervening stderr', async () => {
+    const stdout: string[] = []
+    const stderr: string[] = []
+    const literal = 'literal ; $(echo WRONG) "quoted"\nnext'
+    const result = await tools.durableExec(
+      [
+        process.execPath,
+        '-e',
+        'const b=Buffer.from("中文");process.stdout.write(b.subarray(0,1));setTimeout(()=>{process.stderr.write("ERROR");setTimeout(()=>{process.stdout.write(b.subarray(1));process.stdout.write(process.argv[1])},20)},20)',
+        literal
+      ],
+      {
+        cwd: root,
+        inheritEnv: false,
+        env: { PATH: '/usr/bin:/bin' },
+        onOutput: (text, _ctx, info) => (info.stream === 'stdout' ? stdout : stderr).push(text)
+      },
+      BACKGROUND_CONTEXT,
+      { thread: 'durable-root', id: 'literal-argv' }
+    )
+    expect(result).toMatchObject({ ok: true, value: { exitCode: 0 } })
+    expect(stdout.join('')).toBe('中文' + literal)
+    expect(stderr.join('')).toBe('ERROR')
+  })
+  it('preserves full output diagnostics when the native Durable tool requests spilling', async () => {
+    const output: string[] = []
+    const result = await tools.durableExec(
+      [process.execPath, '-e', 'process.stdout.write("FULL-OUTPUT-TAIL")'],
+      { cwd: root, spill: { afterBytes: 4, afterLines: 2 }, onOutput: (text) => output.push(text) },
+      BACKGROUND_CONTEXT,
+      { thread: 'durable-root', id: 'spill' }
+    )
+    expect(result.ok).toBe(true)
+    if (!result.ok || !('spillPath' in result.value) || !result.value.spillPath)
+      throw new Error('Missing full-output diagnostic')
+    expect(output.join('')).toBe('FULL-OUTPUT-TAIL')
+    expect(readFileSync(result.value.spillPath, 'utf8')).toBe('FULL-OUTPUT-TAIL')
+  })
+  it('allows only the replacement of the owning thread to read and stop a background task', async () => {
+    const call = { thread: 'durable-root', id: 'run' }
+    const result = await tools.durableExec('printf ready; sleep 30', { cwd: root }, BACKGROUND_CONTEXT, call, true)
+    if (!result.ok || !('executionId' in result.value)) throw new Error('No background task')
+    const execution_id = result.value.executionId
+    const previous = tools
+    await previous.close()
+    tools = new TerminalTools('product-conversation', root, previous.env)
+    const sibling = { thread: 'sibling', id: 'list' }
+    expect(await tools.execute('shell_task_list', {}, sibling)).toMatchObject({ tasks: [] })
+    await expect(tools.execute('shell_task_read', { execution_id }, sibling)).rejects.toThrow('unavailable')
+    const listed = await tools.execute('shell_task_list', {}, call)
+    if (!('tasks' in listed) || !listed.tasks?.length) throw new Error('Lost task on reconnect')
+    const task = listed.tasks[0]
+    expect(task.id).toBe(execution_id)
+    await vi.waitFor(async () =>
+      expect(await tools.execute('shell_task_read', { execution_id }, call)).toMatchObject({
+        output: expect.stringContaining('ready')
+      })
+    )
+    expect(
+      await tools.execute('shell_task_stop', { execution_id, control_revision: task.controlRevision }, call)
+    ).toMatchObject({ kind: 'resource' })
+  })
+
+  it('keeps a yielded persistent program alive and interrupts it without closing its shell', async () => {
+    const call = { thread: 'native-root', id: 'open' }
+    const opened = await tools.execute('terminal_open', {}, call)
+    if (!('kind' in opened) || opened.kind !== 'resource') throw new Error('Terminal did not open')
+    const terminal = opened.resource
+    if (terminal.shellFacts?.kind !== 'prompt') throw new Error('No verified prompt')
+    const sent = await tools.execute(
+      'terminal_send',
+      {
+        terminal_id: terminal.id,
+        control_revision: terminal.controlRevision,
+        prompt_revision: terminal.shellFacts.revision,
+        draft_revision: terminal.editor!.revision,
+        kind: 'command',
+        // Announce readiness from the foreground process so Ctrl-C cannot race the shell's job launch.
+        data: `printf from-%s server; read -r first; read -r second; sh -c 'printf "pair:%s:%s" "$1" "$2"; exec sleep 30' sh "$first" "$second"`,
+        yield_ms: 100
+      },
+      { thread: 'native-root', id: 'server' }
+    )
+    expect(sent).toMatchObject({ status: 'running', resource: { process: { kind: 'running' } } })
+    expect(sent).toMatchObject({ output: expect.stringContaining('from-server'), truncated: false })
+    if (!('output' in sent) || typeof sent.output !== 'string' || typeof sent.start !== 'number')
+      throw new Error('No command output')
+    expect(sent.next).toBe(sent.start + Buffer.byteLength(sent.output))
+    const sibling = { thread: 'other', id: 'list' }
+    expect(await tools.execute('terminal_list', {}, sibling)).toMatchObject({ terminals: [] })
+    await expect(tools.execute('terminal_read', { terminal_id: terminal.id }, sibling)).rejects.toThrow('unavailable')
+    await service.stopTurn(
+      {
+        conversationId: tools.conversationId,
+        context: terminal.context,
+        workspaceRevision: service.workspaceRevision(tools.conversationId)
+      },
+      'server'
+    )
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.shellFacts?.kind).toBe('program'))
+    const state = service.list(tools.conversationId)[0]
+    const facts = state.shellFacts
+    if (facts?.kind !== 'program') throw new Error('No foreground program')
+    const input = {
+      kind: 'input',
+      terminal_id: state.id,
+      control_revision: state.controlRevision,
+      command_id: facts.commandId,
+      program_revision: facts.programRevision
+    }
+    const send = (data: string, id: string) =>
+      tools.execute('terminal_send', { ...input, data }, { thread: call.thread, id })
+    expect(await send('a', 'partial')).toMatchObject({ kind: 'resource' })
+    expect(await send('a', 'partial')).toMatchObject({ kind: 'resource' })
+    expect(await send('b\n', 'first')).toMatchObject({ kind: 'resource' })
+    expect(await send('c\n', 'second')).toMatchObject({ kind: 'resource' })
+    await vi.waitFor(async () => {
+      const read = await tools.execute('terminal_read', { terminal_id: state.id }, { ...call, id: 'verify' })
+      expect(read).toMatchObject({ output: expect.stringContaining('pair:ab:c') })
+    })
+    await tools.execute(
+      'terminal_signal',
+      {
+        terminal_id: state.id,
+        control_revision: state.controlRevision,
+        command_id: facts.commandId,
+        program_revision: facts.programRevision
+      },
+      { thread: 'native-root', id: 'interrupt' }
+    )
+    await vi.waitFor(() => expect(service.list(tools.conversationId)[0]?.shellFacts?.kind).toBe('prompt'))
+    expect(await send('exit\n', 'late')).toMatchObject({ kind: 'rejected' })
+    expect(service.list(tools.conversationId)[0]?.process.kind).toBe('running')
+  })
+})

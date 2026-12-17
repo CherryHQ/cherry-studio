@@ -1,5 +1,7 @@
 /** Finalizes a pending assistant placeholder without writing usage/cost. */
 
+import { disposeRetentions } from '@main/ai/contextBuild/toolMediaStore'
+import type { Disposable } from '@main/core/lifecycle'
 import { messageService } from '@main/data/services/MessageService'
 import type { ContextSettingsOverride } from '@shared/data/types/contextSettings'
 import type { AssistantTurnOptions, CherryUIMessage } from '@shared/data/types/message'
@@ -29,19 +31,24 @@ export class MessageServiceBackend implements PersistenceBackend<'sqlite'> {
 
   async persistAssistant(input: PersistAssistantInput): Promise<{ messageId: string }> {
     const { finalMessage, status, runtimeStats } = input
-    // Offload oversized tool outputs BEFORE the synchronous finalize tx (the
-    // FileManager write is async); the tx then writes the envelope data and
-    // its tool_output file refs together.
-    const parts = await trimOversizedToolOutputs(finalMessage?.parts ?? [], this.opts.contextSettingsOverride)
-    const saved = messageService.finalizeAssistantMessage(this.opts.assistantMessageId, {
-      data: {
-        parts,
-        ...(this.opts.turnOptions ? { turnOptions: this.opts.turnOptions } : {})
-      },
-      status,
-      runtimeStats
-    })
-    return { messageId: saved.id }
+    // Hold temporary retentions across async media writes until the finalize tx commits chat_message_file_ref.
+    const retentions: Disposable[] = []
+    try {
+      const parts = await trimOversizedToolOutputs(finalMessage?.parts ?? [], this.opts.contextSettingsOverride, {
+        retentions
+      })
+      const saved = messageService.finalizeAssistantMessage(this.opts.assistantMessageId, {
+        data: {
+          parts,
+          ...(this.opts.turnOptions ? { turnOptions: this.opts.turnOptions } : {})
+        },
+        status,
+        runtimeStats
+      })
+      return { messageId: saved.id }
+    } finally {
+      disposeRetentions(retentions)
+    }
   }
 
   /** Best-effort: flip the placeholder to `error` so a failed persist doesn't leave a frozen `pending` row. */

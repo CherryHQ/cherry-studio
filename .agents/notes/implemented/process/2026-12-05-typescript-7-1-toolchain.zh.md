@@ -14,7 +14,7 @@ Oxlint 通过 `oxlint.config.mts` 执行类型感知 lint 和仓库架构检查�
 
 已迁移的编译器脚本与 watch 命令使用官方 TypeScript 7.1.1 RC API 和 CLI。`i18n:check` 用原生 API 扫描主进程翻译键。未使用翻译键扫描和硬编码字符串扫描使用 `ts-morph@27.0.2` 和它内置的 TypeScript 5.9.2。声明构建使用 tsdown 0.23.8 和 rolldown-plugin-dts 0.30.4 支持的原生生成器。包清单中的 ESM 和 CJS 导出指向实际产物。
 
-应用和 sandbox 的独立类型检查使用工作区的 tsrs。根目录的经典 TypeScript 5.9 为 lint 插件提供旧版 peer API，并作为编辑器 SDK。Oxlint 从 ESLint 插件加载兼容的规则实现。渲染进程的静态导入环由 Oxlint 检查。`import-x/no-cycle` 使用 TypeScript 解析器检测经过字面量动态导入的环。仓库 lint、自动修复、编辑器 lint 和提交前 lint 均使用 Oxlint。旧版系统同步工作流继续允许在维护分支调用 ESLint。
+应用和 sandbox 的独立类型检查使用工作区的 tsrs。根目录的经典 TypeScript 5.9 只为 lint 插件的旧版 peer API 和编辑器 SDK 保留：`eslint-plugin-unused-imports` 和 `@eslint-react` 插件直接或通过 `@typescript-eslint` 包加载它。工作区包声明 TypeScript 7.1.1 RC，包内的编译器测试使用 `@typescript/native/*`。工作区导入禁令禁止源码、脚本、包测试和插件导入 `typescript`。Oxlint 从 ESLint 插件加载兼容的规则实现。渲染进程的静态导入环由 Oxlint 检查。`import-x/no-cycle` 使用 `oxc-parser` 解析依赖，检测经过字面量动态导入的环。仓库 lint、自动修复、编辑器 lint 和提交前 lint 均使用 Oxlint。旧版系统同步工作流继续允许在维护分支调用 ESLint。
 
 ## 考虑过的替代方案
 
@@ -33,3 +33,4 @@ Oxlint 通过 `oxlint.config.mts` 执行类型感知 lint 和仓库架构检查�
 - AC2 — 固定的 CLI 报告版本 7.1.1-rc。运行时模块追踪确认 `i18n:check` 加载同一版本的编译器，通过了相同的 138,070 条翻译校验。Codex 协议锁定输入生成的 TypeScript 在格式化后完全一致。原生 AST 测试和 sandbox 类型检查通过。两个保留的扫描器导入 `ts-morph`，后者导出的编译器报告版本 5.9.2。
 - AC3 — 工作区库和智能体运行时构建通过。Provider Registry 和 Web Search 通过打包和消费者检查。迁移包在清单中显式声明的构建产物路径均可解析，UI 包入口经过 ESM 和 CJS 消费者验证。
 - AC4 — 冻结安装、应用 node、web、e2e 类型检查和文档检查均通过。保留的经典编译器为 lint 插件提供 peer 依赖，并作为编辑器 SDK。
+- AC5 — 移除 `@typescript-eslint/parser` 后，经过 TypeScript 模块的测试环报告路径 `./c:2`；把回边改为纯类型导入后，同一依赖图通过检查。在脚本、包测试和插件中导入 `typescript` 的测试用例均被 lint 拒绝。插件 SDK、协议包和 VCS 插件的边界测试在 `@typescript/native/*` 上通过。

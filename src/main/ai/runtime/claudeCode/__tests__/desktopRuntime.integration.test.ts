@@ -2555,6 +2555,75 @@ it.each([
   }
 )
 
+// Catches a task run that fails when structured-output retries run out; the run keeps its reply as the report.
+it('finishes the turn when Claude runs out of structured-output retries', async () => {
+  const wire = wireProcess()
+  const test = await desktop({ spawnClaudeCodeProcess: () => wire.process })
+  const connection = await test.connect()
+  const context = sessionContexts(test.sessionId).find((context) => context.nativeThreadId)!
+  await connection.send(test.input('Report as JSON'))
+  await expect.poll(() => wire.inputs.length).toBe(1)
+  wire.send({
+    type: 'result',
+    subtype: 'error_max_structured_output_retries',
+    uuid: randomUUID(),
+    session_id: context.nativeThreadId!,
+    user_message_uuid: wire.inputs[0].uuid,
+    duration_ms: 1,
+    duration_api_ms: 1,
+    is_error: true,
+    num_turns: 1,
+    stop_reason: null,
+    total_cost_usd: 0,
+    errors: ['Structured output retries exhausted'],
+    modelUsage: {},
+    permission_denials: [],
+    usage: {
+      input_tokens: 1,
+      output_tokens: 0,
+      output_tokens_details: { thinking_tokens: 0 },
+      fallback_credit: null,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 },
+      iterations: [],
+      server_tool_use: { web_search_requests: 0, web_fetch_requests: 0 },
+      service_tier: 'standard',
+      inference_geo: 'us',
+      speed: 'standard'
+    }
+  })
+  await test.wait('turn-complete')
+  expect(test.events.some((event) => event.type === 'error')).toBe(false)
+  wire.exit()
+})
+it.each(['auto', 'bypassPermissions'] as const)(
+  'rejects a managed fallback from %s before approving tools',
+  async (permissionMode) => {
+    const test = await desktop({
+      permissionMode,
+      managedSettings: { permissions: { disableAutoMode: 'disable', disableBypassPermissionsMode: 'disable' } }
+    })
+    const agentId = randomUUID()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', orderKey: 'a0' })
+      .run()
+    const snapshot = await createClaudeAgentToolPolicySnapshot(agentService.getAgent(agentId)!)
+    const built = await ports.build()
+    built.settings.toolPolicySnapshot = snapshot
+    built.connectionConfig.live.toolPolicy.permissionMode = permissionMode
+    const connection = await test.connect()
+    await connection.send(test.input('Inspect the workspace'))
+    await expect
+      .poll(() => test.events.find((event) => event.type === 'error'), { timeout: 15000 })
+      .toMatchObject({ error: expect.objectContaining({ message: expect.stringContaining('effective: default') }) })
+    expect(snapshot.getPermissionMode()).not.toBe(permissionMode)
+    expect(test.events.some((event) => event.type === 'turn-complete')).toBe(false)
+  },
+  30000
+)
+
 // Catches a mid-turn mode switch that only reaches the next turn: the real SDK subprocess would run
 // (or refuse) the turn's next tool call under the mode the user just left.
 it.each([

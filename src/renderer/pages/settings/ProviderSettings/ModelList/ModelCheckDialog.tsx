@@ -22,6 +22,7 @@ import {
   HelpTooltip
 } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
+import { cn } from '@cherrystudio/ui/lib/utils'
 import { showErrorDetailPopup } from '@renderer/components/ErrorDetailModal'
 import type { ModelCheckKeySelection } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { getModelHealthCheckSkipReason } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
@@ -343,16 +344,17 @@ export default function ModelCheckDialog() {
   return (
     <Dialog open={health.modelCheckOpen} onOpenChange={(open) => !open && health.closeModelCheck()}>
       <DialogContent
-        className={
-          view === 'single' ? 'gap-4 sm:max-w-[520px]' : 'flex max-h-[calc(100vh-2rem)] flex-col gap-4 sm:max-w-145'
-        }>
-        <DialogHeader className={view === 'all' ? 'shrink-0' : undefined}>
-          <DialogTitle className={view === 'single' ? 'text-base leading-5' : undefined}>
+        className={cn(
+          'flex max-h-[calc(100dvh-2rem)] flex-col',
+          view === 'single' ? 'sm:max-w-[520px]' : 'sm:max-w-145'
+        )}>
+        <DialogHeader>
+          <DialogTitle>
             {t(view === 'single' ? 'message.api.check.model.title' : 'settings.models.check.title')}
           </DialogTitle>
         </DialogHeader>
         {view === 'single' ? (
-          <div className="space-y-4">
+          <div className="-m-1 min-h-0 space-y-4 overflow-y-auto overscroll-contain p-1">
             <div className="space-y-3">
               <div>
                 <Label id={modelLabelId} className="mb-2.5 block text-[13px] text-foreground">

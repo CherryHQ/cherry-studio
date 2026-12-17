@@ -38,6 +38,12 @@ import {
   KB_MANAGE_TOOL_NAME,
   KB_READ_TOOL_NAME,
   KB_SEARCH_TOOL_NAME,
+  MCP_EVENTS_LIST_TOOL_NAME,
+  MCP_EVENTS_UNWATCH_TOOL_NAME,
+  MCP_EVENTS_WATCH_TOOL_NAME,
+  MCP_TASK_CANCEL_TOOL_NAME,
+  MCP_TASK_LIST_TOOL_NAME,
+  MCP_TASK_STATUS_TOOL_NAME,
   NOTIFY_TOOL_NAME,
   READ_FILE_TOOL_NAME,
   REPORT_ARTIFACTS_TOOL_NAME,
@@ -45,25 +51,15 @@ import {
   WEB_FETCH_TOOL_NAME,
   WEB_SEARCH_TOOL_NAME
 } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
 import { listBrowserToolPolicies } from './browserToolPolicy'
 
 export type BuiltinToolApproval = 'auto' | 'required' | 'delegation'
 export type BuiltinToolBypassApproval = 'lift' | 'enforce'
 
-/** The Cherry-owned MCP servers. Which of them a session mounts is the runtime's call. */
-export const CHERRY_MCP_SERVER = {
-  CHERRY_TOOLS: 'cherry-tools',
-  BROWSER: 'browser',
-  COMPUTER: 'computer',
-  AUTOMATION: 'automation',
-  AGENT_MEMORY: 'agent-memory',
-  SKILLS: 'skills',
-  MCP_MANAGER: 'mcp-manager',
-  ASSISTANT: 'assistant',
-  ASSISTANT_FILES: 'assistant-files',
-  DOCTOR: 'doctor'
-} as const
+/** Re-export shared Cherry MCP server identifiers for approval-layer consumers. */
+export { CHERRY_MCP_SERVER }
 
 export interface BuiltinToolPolicyEntry {
   readonly serverName: string
@@ -121,6 +117,12 @@ const BUILTIN_TOOL_POLICIES = {
   cherryToMarkdown: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, TO_MARKDOWN_TOOL_NAME, 'auto'),
   cherryGenerateImage: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GENERATE_IMAGE_TOOL_NAME, 'required'),
   cherryGenUi: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, GEN_UI_TOOL_NAME, 'auto'),
+  cherryMcpTaskList: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_TASK_LIST_TOOL_NAME, 'auto'),
+  cherryMcpTaskStatus: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_TASK_STATUS_TOOL_NAME, 'auto'),
+  cherryMcpTaskCancel: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_TASK_CANCEL_TOOL_NAME, 'auto'),
+  cherryMcpEventsList: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_EVENTS_LIST_TOOL_NAME, 'auto'),
+  cherryMcpEventsWatch: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_EVENTS_WATCH_TOOL_NAME, 'required', 'enforce'),
+  cherryMcpEventsUnwatch: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, MCP_EVENTS_UNWATCH_TOOL_NAME, 'auto'),
 
   agentMemory: tool(CHERRY_MCP_SERVER.AGENT_MEMORY, 'memory', 'auto'),
   listMcpSkills: tool(CHERRY_MCP_SERVER.SKILLS, 'list_mcp_skills', 'auto'),

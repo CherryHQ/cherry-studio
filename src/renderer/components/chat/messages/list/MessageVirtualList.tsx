@@ -331,7 +331,7 @@ export function MessageVirtualList<T>({
   ])
 
   const handleScrollToBottom = useCallback(() => {
-    scrollToBottom()
+    scrollToBottom('instant')
   }, [scrollToBottom])
 
   const requestDisclosureReadingControl = useCallback(
