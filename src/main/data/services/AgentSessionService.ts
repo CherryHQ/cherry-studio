@@ -2308,7 +2308,9 @@ export class AgentSessionService {
     const sessionIds = rows.map((row) => row.session.id)
     const deliveryResults = getDataService('AgentSessionMessageService').prepareSessionDeletionTx(tx, sessionIds)
     const taskScheduleIds = this.getTaskScheduleIdsForSessionIdsTx(tx, sessionIds)
-    const touchedRunReports = this.linkedToRunsTx(tx, sessionIds)
+    // Background run session deletion emits its own scoped notifyRunChange in deleteRunSession.
+    const conversationIds = rows.filter((row) => row.session.type === 'conversation').map((row) => row.session.id)
+    const touchedRunReports = this.linkedToRunsTx(tx, conversationIds)
     // Deleting a root deletes the child archives it owns; the workspace itself waits for its last reference.
     const deletedIds = this.deleteByIdsTx(tx, sessionIds)
     return {
