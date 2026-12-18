@@ -7,8 +7,16 @@ import { createKbSearchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/K
 import { createGenerateImageToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/PaintingTool'
 import { createWebFetchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/WebFetchTool'
 import { createWebSearchToolEntry } from '@main/ai/tools/adapters/aiSdk/builtin/WebSearchTool'
+import type { ToolApplyScope, ToolEntry } from '@main/ai/tools/adapters/aiSdk/types'
 
-import { builtinAgentPlugins } from '../builtinAgentPlugins'
+import {
+  builtinAgentPlugins,
+  allowsBuiltinComponent,
+  requiresPluginApproval,
+  isPluginToolEnabled,
+  browserPlugin,
+  computerUsePlugin
+} from '../builtinAgentPlugins'
 
 // Keep executable adapters out of catalog imports. Each request still evaluates the entry's applies predicate.
 const factories = {
@@ -26,5 +34,39 @@ const factories = {
 export function createBuiltinPluginTools() {
   const keys = builtinAgentPlugins.flatMap((plugin) => ('aiSdk' in plugin ? [...plugin.aiSdk] : []))
   // Browser and Computer Use share a single REPL.
-  return [...new Set(keys)].flatMap((key) => factories[key]())
+  return [...new Set(keys)].flatMap((key) => factories[key]()).map(withPreferences)
+}
+
+// Materialize the user's stricter approval policy per request, before deferred tools are selected.
+function withPreferences(entry: ToolEntry): ToolEntry {
+  const automation = entry.namespace === 'automation'
+  const server = automation ? 'automation' : 'cherry-tools'
+  const name = automation ? (entry.name === 'automation_repl_reset' ? 'reset' : 'js') : entry.name
+  const available = (scope: ToolApplyScope) => {
+    if (entry.applies && !entry.applies(scope)) return false
+    if (automation)
+      return Boolean(
+        (scope.browserEnabled && isPluginToolEnabled(browserPlugin, name)) ||
+        (scope.computerUseEnabled && isPluginToolEnabled(computerUsePlugin, name))
+      )
+    return allowsBuiltinComponent(server, name)
+  }
+  return {
+    ...entry,
+    applies: available,
+    buildTool(scope) {
+      const tool = { ...(entry.buildTool?.(scope) ?? entry.tool) }
+      if (requiresPluginApproval(server, name)) tool.needsApproval = true
+      const execute = tool.execute
+      if (execute) {
+        tool.execute = (input, options) => {
+          if (!available(scope) || (!tool.needsApproval && requiresPluginApproval(server, name))) {
+            throw new Error(name + ' disabled or requires new approval')
+          }
+          return execute(input, options)
+        }
+      }
+      return tool
+    }
+  }
 }

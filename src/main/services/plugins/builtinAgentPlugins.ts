@@ -1,4 +1,5 @@
 import { application } from '@application'
+import { builtinComponentPreference, builtinComponentKeys } from '@shared/ai/builtinPluginPreferences'
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
@@ -76,10 +77,9 @@ export function enabledServerPluginIds() {
 export const automationPlugins = [browserPlugin, computerUsePlugin] as const
 
 export function automationPreferences() {
-  const preferences = application.get('PreferenceService')
   return {
-    browserEnabled: preferences.get(browserPlugin.preference),
-    computerUseEnabled: preferences.get(computerUsePlugin.preference)
+    browserEnabled: isPluginToolEnabled(browserPlugin, 'js'),
+    computerUseEnabled: isPluginToolEnabled(computerUsePlugin, 'js')
   }
 }
 
@@ -133,7 +133,7 @@ export function builtinChatGuidance(
 ) {
   const sections = builtinMcpGuidance({
     ...context,
-    webSearchEnabled: context.webSearchEnabled && isBuiltinEnabled(webPlugin.id)
+    webSearchEnabled: context.webSearchEnabled && isPluginToolEnabled(webPlugin, 'web_search')
   }).map(([, , text]) => text)
   if (context.webSearchEnabled) sections.push(webPlugin.dateContext(now ?? new Date()))
   return sections
@@ -145,29 +145,81 @@ export function enabledRoleSkills(names: readonly string[] = []) {
     const owner = builtinAgentPlugins.find(
       (plugin) => 'roleSkills' in plugin && plugin.roleSkills.some((skill) => skill === name)
     )
-    return !owner || isBuiltinEnabled(owner.id)
+    return !owner || (isBuiltinEnabled(owner.id) && !isSkillDisabled(owner.id, name))
   })
 }
 
-const assistantOwners = new Map<string, string>()
+type BuiltinPlugin = (typeof builtinAgentPlugins)[number]
+type PluginWithMcp = Extract<BuiltinPlugin, { mcp: unknown }>
+const owners = new Map<string, PluginWithMcp[]>()
 for (const plugin of builtinAgentPlugins) {
   if (!('mcp' in plugin)) continue
   for (const endpoint of [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])]) {
-    if (endpoint.name !== CHERRY_MCP_SERVER.ASSISTANT) continue
-    for (const tool of endpoint.tools) assistantOwners.set(tool, plugin.id)
+    for (const tool of endpoint.tools) {
+      const key = endpoint.name + '/' + tool
+      owners.set(key, [...(owners.get(key) ?? []), plugin])
+    }
   }
 }
 
+export function disabledBuiltinComponents(): readonly string[] {
+  const value = application.get('PreferenceService').get(builtinComponentPreference)
+  return Array.isArray(value) ? value : []
+}
+
+export function isSkillDisabled(id: string, name: string) {
+  return disabledBuiltinComponents().includes(builtinComponentKeys(id).skill(name))
+}
+
+function allowsComponent(id: string, server: string, tool: string, disabled = disabledBuiltinComponents()) {
+  const keys = builtinComponentKeys(id)
+  return !disabled.includes(keys.server(server)) && !disabled.includes(keys.tool(server, tool))
+}
+
+export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {
+  return isBuiltinEnabled(plugin.id) && allowsComponent(plugin.id, plugin.mcp.name, tool)
+}
+
+export function requiresPluginApproval(server: string, tool: string) {
+  const disabled = disabledBuiltinComponents()
+  return (
+    owners
+      .get(server + '/' + tool)
+      ?.some(
+        ({ id }) =>
+          disabled.includes(builtinComponentKeys(id).approval(server, tool)) &&
+          allowsComponent(id, server, tool, disabled) &&
+          isBuiltinEnabled(id)
+      ) ?? false
+  )
+}
+
 export function isAssistantToolEnabled(name: string) {
-  const owner = assistantOwners.get(name)
-  return owner !== undefined && isBuiltinEnabled(owner)
+  const server = CHERRY_MCP_SERVER.ASSISTANT
+  return (
+    owners.get(server + '/' + name)?.some(({ id }) => isBuiltinEnabled(id) && allowsComponent(id, server, name)) ??
+    false
+  )
 }
 
 export function isCherryToolEnabled(name: string) {
-  const owners = [...cherryToolPlugins, ...sessionPlugins].filter((plugin) =>
-    plugin.mcp.tools.some((tool) => tool === name)
+  return (
+    owners
+      .get(CHERRY_MCP_SERVER.CHERRY_TOOLS + '/' + name)
+      ?.some(
+        (plugin) =>
+          (plugin === genUiPlugin || isBuiltinEnabled(plugin.id)) && allowsComponent(plugin.id, plugin.mcp.name, name)
+      ) ?? true
   )
-  return !owners.length || owners.some((owner) => owner === genUiPlugin || isBuiltinEnabled(owner.id))
+}
+
+// Other tools on shared servers (e.g. remote MCP skills) belong to the host.
+export function allowsBuiltinComponent(server: string, name: string) {
+  const candidates = owners.get(server + '/' + name)
+  if (!candidates) return true
+  return candidates.some(
+    (plugin) => (candidates.length === 1 || isBuiltinEnabled(plugin.id)) && allowsComponent(plugin.id, server, name)
+  )
 }
 
 export function assertPluginEnabled(plugin: (typeof builtinAgentPlugins)[number]) {
@@ -202,6 +254,8 @@ export function builtinSkillOwner(skill: { source: string; folderName: string; n
 type DisabledTools = readonly string[] | null | undefined
 
 export function allowsMcpTool(mcp: { name: string }, tool: string, disabled: DisabledTools) {
+  const owner = owners.get(mcp.name + '/' + tool)?.find((plugin) => plugin.mcp === mcp)
+  if (owner && !allowsComponent(owner.id, mcp.name, tool)) return false
   const server = `mcp__${mcp.name.replaceAll('-', '_')}`
   const rules = ['mcp__*', server, `${server}__*`, `${server}__${tool}`]
   // The knowledge search restriction covers the whole read group, including list and read.
@@ -215,6 +269,7 @@ export function allowsServerPlugin(plugin: (typeof serverPlugins)[number], disab
 
 export function allowsBuiltinSkill(skill: Parameters<typeof builtinSkillOwner>[0], disabled: DisabledTools) {
   const owner = builtinSkillOwner(skill)
+  if (owner && isSkillDisabled(owner.id, skill.folderName.toLowerCase())) return false
   // Office editing works independently of the document reader.
   if (!owner || owner === office || !('mcp' in owner)) return true
   if ('group' in owner) return !disabled?.includes(owner.group) && allowsMcpTool(owner.mcp, 'js', disabled)
@@ -246,7 +301,8 @@ export function sessionMcpInstructions(disabled?: DisabledTools, hasKnowledgeAcc
         if (!('instructions' in plugin.mcp)) return []
         const available = plugin.mcp.tools.filter((tool) => allowsMcpTool(plugin.mcp, tool, disabled))
         return [
-          available.length === plugin.mcp.tools.length
+          available.length === plugin.mcp.tools.length &&
+          !plugin.skills.some((skill) => isSkillDisabled(plugin.id, skill))
             ? plugin.mcp.instructions
             : `${plugin.displayName} tools available in this session: ${available.join(', ')}.`
         ]

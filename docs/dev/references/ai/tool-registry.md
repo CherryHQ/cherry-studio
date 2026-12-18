@@ -73,7 +73,10 @@ plugins through `src/main/services/plugins/builtin/aiSdk.ts`. Browser and
 Computer Use share one pair of entries. The host registers attachment reads,
 output paging and MCP resources directly. Each entry's `applies` predicate
 checks request scope when the request selects tools. Disabling a plugin
-therefore does not require rebuilding the process registry.
+therefore does not require rebuilding the process registry. A built-in tool
+that requires approval stays visible for review instead of being deferred.
+Before execution, the adapter checks for disabled components and newly
+required approvals so an earlier selection cannot bypass a settings change.
 
 ## MCP tools
 

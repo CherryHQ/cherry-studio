@@ -15,6 +15,7 @@ import { pluginInstallationService } from '@data/services/PluginInstallationServ
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
+import { BUILTIN_TOOL_POLICY_ENTRIES } from '@main/ai/toolApproval/builtinToolPolicyRegistry'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   codeMatePlugin,
@@ -292,6 +293,11 @@ function builtinCatalogItem(mod: ServerPluginModule): PluginCatalogItem {
         ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])].map((mcp) => ({
             key: mcp.tools[0],
             tools: [...mcp.tools],
+            autoApproveTools: mcp.tools.filter((tool) =>
+              BUILTIN_TOOL_POLICY_ENTRIES.some(
+                (policy) => policy.serverName === mcp.name && policy.toolName === tool && policy.approval === 'auto'
+              )
+            ),
             name: mcp.name,
             type: 'inMemory' as const,
             sourceFile: mod.id

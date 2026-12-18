@@ -36,10 +36,8 @@ const BYPASSABLE_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies({
 }).map(toMcpRuntimeName)
 const DELEGATION_RUNTIME_NAMES = listBuiltinToolPolicies({ approval: 'delegation' }).map(toMcpRuntimeName)
 const NON_HOST_MCP_SERVERS: ReadonlySet<string> = new Set(['cherry-tools', 'agent-memory', 'skills', 'mcp-manager'])
-const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies({
-  mountedServers: NON_HOST_MCP_SERVERS
-})
-  .filter(({ approval }) => approval !== 'auto')
+const NON_ASSISTANT_APPROVAL_REQUIRED_RUNTIME_NAMES = listBuiltinToolPolicies()
+  .filter(({ approval, serverName }) => NON_HOST_MCP_SERVERS.has(serverName) && approval !== 'auto')
   .map(toMcpRuntimeName)
 
 const mocks = vi.hoisted(() => ({

@@ -1,3 +1,4 @@
+import { requiresPluginApproval } from '@main/services/plugins/builtinAgentPlugins'
 import { buildCherryBuiltinMcpToolName, buildRawMcpToolName } from '@shared/ai/tools/cherryToolIdentity'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 
@@ -37,13 +38,19 @@ export interface BuiltinToolPolicyQuery {
   readonly mountedServers?: ReadonlySet<string>
 }
 
+function withPluginApproval(entry: BuiltinToolPolicyEntry): BuiltinToolPolicyEntry {
+  return entry.approval === 'auto' && requiresPluginApproval(entry.serverName, entry.toolName)
+    ? { ...entry, approval: 'required', bypassApproval: 'enforce' }
+    : entry
+}
+
 /** Query entries without exposing a mutable registry or a maintained name list. */
 export function listBuiltinToolPolicies(query: BuiltinToolPolicyQuery = {}): BuiltinToolPolicyEntry[] {
   const entries = [
     ...BUILTIN_TOOL_POLICY_ENTRIES,
     ...Array.from(query.mountedServers ?? []).flatMap((server) => MOUNTED_TOOL_POLICY_PROVIDERS.get(server)?.() ?? [])
   ]
-  return entries.filter(
+  return (query.mountedServers ? entries.map(withPluginApproval) : entries).filter(
     (entry) =>
       (query.approval === undefined || entry.approval === query.approval) &&
       (query.bypassApproval === undefined || entry.bypassApproval === query.bypassApproval) &&
@@ -60,7 +67,7 @@ export function findBuiltinToolPolicy(
   const entry = BUILTIN_TOOL_POLICY_BY_RUNTIME_NAME.get(runtimeName)
   if (entry && mountedServers.has(entry.serverName)) {
     // A bound remote skill has its own user configuration. Keep the static fallback for unbound calls.
-    return input && isRemoteSkill(runtimeName, input) ? undefined : entry
+    return input && isRemoteSkill(runtimeName, input) ? undefined : withPluginApproval(entry)
   }
   for (const server of mountedServers) {
     const policy = MOUNTED_TOOL_POLICY_PROVIDERS.get(server)?.().find(

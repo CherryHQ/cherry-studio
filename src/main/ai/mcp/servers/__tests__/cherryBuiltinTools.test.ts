@@ -779,6 +779,29 @@ describe('createCherryToolsServer tool registration', () => {
     await Promise.all(clients.splice(0).map((client) => client.close()))
   })
 
+  it('revokes one lookup on an existing connection and filters new guidance without removing sibling tools', async () => {
+    const disabled: string[] = []
+    getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_components' ? disabled : undefined))
+    try {
+      const old = await connectCherryTools()
+      disabled.push('builtin.web-search/mcp/cherry-tools/web_fetch')
+      const next = await connectCherryTools()
+      const names = (await next.listTools()).tools.map((t) => t.name)
+      expect(names).toContain('web_search')
+      expect(names).not.toContain('web_fetch')
+      expect(next.getInstructions()).not.toContain('web_fetch')
+      expect((await old.callTool({ name: 'web_fetch', arguments: { urls: ['https://example.org'] } })).isError).toBe(
+        true
+      )
+      disabled.push('builtin.web-search/mcp/cherry-tools')
+      expect((await next.listTools()).tools.some((t) => t.name === 'web_search')).toBe(false)
+      disabled.pop()
+      expect((await next.listTools()).tools.some((t) => t.name === 'web_fetch')).toBe(false)
+    } finally {
+      getPreference.mockReset()
+    }
+  })
+
   it('returns only the guidance applicable to the connected session during initialization', async () => {
     const connect = async (channelLinked: boolean) => {
       const client = await connectMcpTestClient(() =>
@@ -806,6 +829,23 @@ describe('createCherryToolsServer tool registration', () => {
     const linked = await connect(true)
     expect(linked).not.toContain('## Pictures')
     expect(linked).not.toContain('## Inline UI')
+  })
+
+  it('filters shared config actions by the owning component, even on stale calls', async () => {
+    const disabled: string[] = []
+    getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_components' ? disabled : undefined))
+    try {
+      const active = await connectCherryTools()
+      disabled.push('builtin.agent-management/mcp/cherry-tools/config')
+      const next = await connectCherryTools()
+      expect(
+        (await next.listTools()).tools.find((tool) => tool.name === 'config')?.inputSchema.properties?.action
+      ).toMatchObject({ enum: ['complete_bootstrap', 'reset_bootstrap'] })
+      expect((await active.callTool({ name: 'config', arguments: { action: 'status' } })).isError).toBe(true)
+      expect(next.getInstructions()).not.toContain('channel status')
+    } finally {
+      getPreference.mockReset()
+    }
   })
 
   it.each([

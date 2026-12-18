@@ -25,6 +25,7 @@ import {
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import {
   managementPlugin,
   isAssistantToolEnabled,
@@ -759,5 +760,5 @@ export function createAssistantServer(
     }
   )
   for (const name of names) ASSISTANT_TOOLS[name](server, defaultModel)
-  return server
+  return withComponentPreferences(server, 'assistant')
 }

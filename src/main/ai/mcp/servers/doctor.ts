@@ -3,6 +3,7 @@ import { type CallToolResult, fromJsonSchema, type JsonSchemaType, McpServer } f
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 const logger = loggerService.withContext('DoctorServer')
@@ -38,5 +39,5 @@ export function createDoctorServer(sessionId: string): McpServer {
       }
     )
   }
-  return server
+  return withComponentPreferences(server, doctorPlugin.mcp.name)
 }

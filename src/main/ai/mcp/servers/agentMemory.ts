@@ -11,6 +11,7 @@ import { loggerService } from '@logger'
 import { assertAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { withAgentMemoryFileLock } from '@main/ai/agents/agentMemoryFileLock'
 import { isWin } from '@main/core/platform'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, memoryPlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 const logger = loggerService.withContext('McpServer:AgentMemory')
@@ -230,5 +231,5 @@ export function createAgentMemoryServer(ctx: MemoryToolContext): McpServer {
       return { content: [{ type: 'text', text }] }
     }
   )
-  return server
+  return withComponentPreferences(server, memoryPlugin.mcp.name)
 }

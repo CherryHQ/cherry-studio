@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, mcpManagerPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
@@ -221,5 +222,5 @@ export function createMcpManagerServer(agentId: string): McpServer {
       }
     }
   )
-  return server
+  return withComponentPreferences(server, mcpManagerPlugin.mcp.name)
 }

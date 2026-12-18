@@ -5,7 +5,7 @@ import path from 'node:path'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import {
-  isBuiltinEnabled,
+  isPluginToolEnabled,
   memoryPlugin,
   onboardingPlugin,
   managementPlugin
@@ -137,14 +137,14 @@ export class PromptBuilder {
     // Bootstrap detection: inject bootstrap instructions if not completed
     const needsBootstrap =
       configTool !== null &&
-      isBuiltinEnabled(onboardingPlugin.id) &&
+      isPluginToolEnabled(onboardingPlugin, 'config') &&
       (await this.shouldRunBootstrap(agentDataPath, config))
     const bootstrap = needsBootstrap
       ? onboardingPlugin.mcp.bootstrap(
           hasUserInstructions,
           agentName,
           configTool,
-          isBuiltinEnabled(managementPlugin.id),
+          isPluginToolEnabled(managementPlugin, 'config'),
           agentDataPath
         )
       : undefined
@@ -154,7 +154,7 @@ export class PromptBuilder {
     }
 
     const memories =
-      memoryAvailable && isBuiltinEnabled(memoryPlugin.id) ? memoryPlugin.mcp.instructions(agentDataPath) : ''
+      memoryAvailable && isPluginToolEnabled(memoryPlugin, 'memory') ? memoryPlugin.mcp.instructions(agentDataPath) : ''
     if (memories) contextParts.push(memories)
 
     return { base, context: contextParts.join('\n\n'), bootstrap, memories }
@@ -175,7 +175,7 @@ export class PromptBuilder {
    * emitting an empty wrapper.
    */
   async buildFactsSection(agentDataPath: string): Promise<string | undefined> {
-    if (!isBuiltinEnabled(memoryPlugin.id)) return undefined
+    if (!isPluginToolEnabled(memoryPlugin, 'memory')) return undefined
     const memoryDir = path.join(agentDataPath, 'memory')
     if (!(await isRealDirectory(memoryDir))) return undefined
     const factPath = await resolveFile(memoryDir, 'FACT.md')
@@ -225,7 +225,7 @@ ${content}
   /** The snapshot without its `<agent_identity>` tag: Pi adds the tag to every prompt section itself. */
   async buildMemoriesContext(agentDataPath: string) {
     const memoryDir = path.join(agentDataPath, 'memory')
-    const memoryEnabled = isBuiltinEnabled(memoryPlugin.id)
+    const memoryEnabled = isPluginToolEnabled(memoryPlugin, 'memory')
     const hasRealMemoryDirectory = memoryEnabled && (await isRealDirectory(memoryDir))
 
     const [soulPath, userPath, factPath] = await Promise.all([

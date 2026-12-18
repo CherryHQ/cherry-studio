@@ -38,6 +38,7 @@ import {
   Switch,
   Tooltip
 } from '@cherrystudio/ui'
+import { usePreference } from '@data/hooks/usePreference'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { PluginIcon } from '@renderer/components/plugins/PluginIcon'
 import {
@@ -64,10 +65,12 @@ import {
 import { toast } from '@renderer/services/toast'
 import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
+import { builtinComponentKeys, builtinComponentPreference } from '@shared/ai/builtinPluginPreferences'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 
+import McpPermissionTable from '../mcp/McpPermissionTable'
 import { usePluginCatalogCacheActions } from './usePluginCatalog'
 
 const INITIAL_VISIBLE_SKILLS = 6
@@ -614,6 +617,23 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
     }
   }
 
+  const [disabledComponents, saveComponents] = usePreference(builtinComponentPreference, { optimistic: false })
+  const [savingComponent, setSavingComponent] = useState(false)
+  const keys = builtinComponentKeys(pluginId)
+  const enabled = (key: string) => !disabledComponents.includes(key)
+  const toggleComponent = async (key: string, next: boolean) => {
+    setSavingComponent(true)
+    try {
+      await saveComponents(
+        next ? disabledComponents.filter((item) => item !== key) : [...new Set([...disabledComponents, key])].sort()
+      )
+    } catch {
+      toast.error({ title: t('common.save_failed') })
+    } finally {
+      setSavingComponent(false)
+    }
+  }
+
   const display = catalogItem?.display
   const skills = catalogItem?.skills ?? []
   const visibleSkills = showAllSkills ? skills : skills.slice(0, INITIAL_VISIBLE_SKILLS)
@@ -621,6 +641,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
   const isExternalPackage = Boolean(catalogItem && !catalogItem.builtin)
   const isBusy = clearingCache || clearingData || uninstalling
   const isEnabled = catalogItem ? catalogItem.installState === 'installed-enabled' : registry.isEnabled(pluginId)
+  const componentLocked = !isEnabled || savingComponent || isBusy || toggling
   const subtitleText = display?.longDescription ?? display?.shortDescription ?? description
   const customCard = CustomComponent ? (
     <section className="mt-8 px-4 first:mt-6">
@@ -867,42 +888,58 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                 const targetSkillId = skill.installedSkillId
                 return (
                   <div key={skill.id}>
-                    <SettingRow
-                      role={targetSkillId ? 'button' : undefined}
-                      tabIndex={targetSkillId ? 0 : undefined}
-                      onClick={
-                        targetSkillId
-                          ? () =>
-                              void navigate({
-                                to: '/app/marketplace/skills/$skillId',
-                                params: { skillId: targetSkillId }
-                              })
-                          : undefined
-                      }
-                      onKeyDown={
-                        targetSkillId
-                          ? (event) => {
-                              if (event.key === 'Enter' || event.key === ' ') {
-                                event.preventDefault()
+                    <div className="flex items-center gap-3">
+                      <SettingRow
+                        role={targetSkillId ? 'button' : undefined}
+                        tabIndex={targetSkillId ? 0 : undefined}
+                        onClick={
+                          targetSkillId
+                            ? () =>
                                 void navigate({
                                   to: '/app/marketplace/skills/$skillId',
                                   params: { skillId: targetSkillId }
                                 })
+                            : undefined
+                        }
+                        onKeyDown={
+                          targetSkillId
+                            ? (event) => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  void navigate({
+                                    to: '/app/marketplace/skills/$skillId',
+                                    params: { skillId: targetSkillId }
+                                  })
+                                }
                               }
-                            }
-                          : undefined
-                      }
-                      className={cn('py-1.5', targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40')}>
-                      <div className="min-w-0 flex-1">
-                        <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
-                        {skill.description && (
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
-                            {skill.description}
-                          </p>
+                            : undefined
+                        }
+                        className={cn(
+                          'min-w-0 flex-1 py-1.5',
+                          targetSkillId && 'cursor-pointer rounded-md hover:bg-muted/40'
+                        )}>
+                        <div className="min-w-0 flex-1">
+                          <SettingRowTitle className="truncate font-medium">{skill.name}</SettingRowTitle>
+                          {skill.description && (
+                            <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+                              {skill.description}
+                            </p>
+                          )}
+                        </div>
+                        {targetSkillId && (
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
                         )}
-                      </div>
-                      {targetSkillId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                    </SettingRow>
+                      </SettingRow>
+                      {catalogItem?.builtin && (
+                        <Switch
+                          size="xs"
+                          aria-label={skill.name}
+                          checked={enabled(keys.skill(skill.id))}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) => void toggleComponent(keys.skill(skill.id), next)}
+                        />
+                      )}
+                    </div>
                     <SettingDivider className={settingsFlatDividerClassName} />
                   </div>
                 )
@@ -928,6 +965,47 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
               <SettingTitle>{t('settings.plugins.mcpServersSection', { count: mcpServers.length })}</SettingTitle>
               <SettingDivider className={settingsFlatDividerClassName} />
               {mcpServers.map((server) => {
+                if (catalogItem?.builtin && server.tools) {
+                  const serverKey = keys.server(server.name)
+                  const locked = componentLocked || !enabled(serverKey)
+                  return (
+                    <div key={server.name} className="pb-3">
+                      <SettingRow>
+                        <SettingRowTitle>
+                          {title} <span className="ml-2 font-mono text-xs text-muted-foreground">{server.name}</span>
+                        </SettingRowTitle>
+                        <Switch
+                          size="sm"
+                          aria-label={title + ' · ' + server.name}
+                          checked={enabled(serverKey)}
+                          disabled={componentLocked}
+                          onCheckedChange={(next) => void toggleComponent(serverKey, next)}
+                        />
+                      </SettingRow>
+                      <McpPermissionTable
+                        data={server.tools.map((name) => ({ id: keys.tool(server.name, name), name }))}
+                        nameLabel={t('settings.mcp.tools.availableTools')}
+                        enableLabel={t('settings.mcp.tools.enable')}
+                        isEnabled={(tool) => enabled(tool.id)}
+                        disabled={locked}
+                        onToggleEnabled={(tool, next) => void toggleComponent(tool.id, next)}
+                        renderAutoApprove={({ id, name }) => {
+                          const canApprove = server.autoApproveTools?.includes(name) === true
+                          const key = keys.approval(server.name, name)
+                          return (
+                            <Switch
+                              size="xs"
+                              aria-label={t('settings.mcp.tools.autoApprove.label') + ': ' + name}
+                              checked={canApprove && enabled(key)}
+                              disabled={locked || !enabled(id) || !canApprove}
+                              onCheckedChange={(next) => void toggleComponent(key, next)}
+                            />
+                          )
+                        }}
+                      />
+                    </div>
+                  )
+                }
                 const targetServerId = server.installedServerId
                 return (
                   <div key={server.key}>
@@ -962,14 +1040,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                       )}>
                       <div className="min-w-0 flex-1">
                         <SettingRowTitle className="truncate font-medium">{server.name}</SettingRowTitle>
-                        <p
-                          className={cn(
-                            'mt-0.5 font-mono text-xs leading-4 text-muted-foreground',
-                            server.tools ? 'break-words whitespace-normal' : 'truncate'
-                          )}>
-                          {server.tools?.join(' · ') ??
-                            server.baseUrl ??
-                            [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
+                        <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
+                          {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </p>
                       </div>
                       <Badge
