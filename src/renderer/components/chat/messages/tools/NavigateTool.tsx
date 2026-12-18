@@ -1,5 +1,5 @@
 import { Compass } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ComponentProps, isValidElement, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getNodeText } from '@renderer/utils/reactNodeText'
@@ -110,6 +110,34 @@ function getRouteInfo(path: string) {
   return { icon: '📍', labelKey: 'common.open' }
 }
 
+function inspectNavigationImages(children: ReactNode) {
+  let hasRenderableImage = false
+  const alts: string[] = []
+
+  function visit(child: ReactNode) {
+    if (Array.isArray(child)) {
+      child.forEach(visit)
+      return
+    }
+    if (!isValidElement<ComponentProps<'img'> & { node?: { tagName?: string } }>(child)) return
+
+    const props = child.props
+    if (props['aria-hidden'] === true || props['aria-hidden'] === 'true') return
+    // Standalone Markdown image components can omit the syntax tree node.
+    const standaloneImage =
+      typeof child.type === 'function' && !props.node && typeof props.src === 'string' && typeof props.alt === 'string'
+    if (child.type === 'img' || props.node?.tagName === 'img' || standaloneImage) {
+      if (typeof props.src === 'string' && props.src.trim()) hasRenderableImage = true
+      if (typeof props.alt === 'string' && props.alt.trim()) alts.push(props.alt.trim())
+      return
+    }
+    visit(props.children)
+  }
+
+  visit(children)
+  return { hasRenderableImage, imageAlt: alts.join(' ') }
+}
+
 /**
  * Inline navigate button rendered directly in message content.
  * Not a Collapse item — rendered as a simple clickable button.
@@ -146,7 +174,11 @@ export function NavigateToolInline({
   const { t } = useTranslation()
 
   const text = getNodeText(children).trim()
-  const label = text && text !== basePath && text !== fullPath ? children : t(routeInfo.labelKey)
+  const { hasRenderableImage, imageAlt } = inspectNavigationImages(children)
+  const labelText = text || imageAlt
+  const isPathOnlyText = labelText === basePath || labelText === fullPath
+  const content = hasRenderableImage || text ? children : imageAlt
+  const label = hasRenderableImage || (labelText && !isPathOnlyText) ? content : t(routeInfo.labelKey)
 
   const outputText =
     output && typeof output === 'string'
@@ -168,12 +200,20 @@ export function NavigateToolInline({
 
   return (
     <button
+      aria-label={hasRenderableImage && !labelText ? t(routeInfo.labelKey) : undefined}
+      // ImageViewer checks defaultPrevented before opening its preview.
+      onClickCapture={hasRenderableImage ? (event) => event.preventDefault() : undefined}
       onClick={handleClick}
       disabled={!basePath || !navigateToRoute}
       className="my-1 inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-solid border-border bg-muted px-3 py-1.5 text-sm text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-muted"
       type="button">
       <Compass className="h-3.5 w-3.5 opacity-60" />
-      <span>
+      <span
+        className={
+          hasRenderableImage
+            ? 'inline-flex items-center gap-1 [&_img]:my-0! [&_img]:inline-block! [&_img]:cursor-pointer'
+            : undefined
+        }>
         {routeInfo.icon} {label}
       </span>
       {isSuccess && <span className="text-success">✓</span>}

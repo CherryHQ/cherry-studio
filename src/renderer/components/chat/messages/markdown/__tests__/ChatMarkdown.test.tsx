@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
         resolvePath?: (path: string) => any
         isDirectory?: (path: string) => Promise<boolean>
         notifyError?: (message: string) => void
+        navigateToRoute?: (input: { path: string; query?: Record<string, string> }) => void
         openExternalUrl?: (url: string) => void | Promise<void>
       }
 }))
@@ -34,6 +35,36 @@ vi.mock('react-i18next', () => {
 describe('ChatMarkdown adapter', () => {
   beforeEach(() => {
     mocks.actions = undefined
+  })
+
+  it.each([
+    ['success', 'Voice badge'],
+    ['success', ''],
+    ['streaming', 'Voice badge'],
+    ['streaming', '']
+  ] as const)('keeps internal and external image-only links in %s Markdown with alt "%s"', async (status, alt) => {
+    const navigateToRoute = vi.fn()
+    const openExternalUrl = vi.fn()
+    mocks.actions = { navigateToRoute, openExternalUrl }
+    const src =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const image = `![${alt}](${src})`
+    const content = `[${image}](/settings/voice?tab=tts) [${image}](https://example.com)`
+    render(<ChatMarkdown block={{ id: 'image-links', content, status }} />)
+
+    const button = await screen.findByRole('button')
+    const internal = within(button).getByAltText(alt)
+    expect(internal).toHaveAttribute('src', src)
+    await userEvent.click(internal)
+    expect(navigateToRoute).toHaveBeenCalledWith({ path: '/settings/voice', query: { tab: 'tts' } })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(openExternalUrl).not.toHaveBeenCalled()
+
+    const link = screen.getByRole('link')
+    const external = within(link).getByAltText(alt)
+    expect(external).toHaveAttribute('src', src)
+    await userEvent.click(external)
+    expect(openExternalUrl).toHaveBeenCalledWith('https://example.com/')
   })
 
   it.each(['success', 'streaming'] as const)('passes line ranges from %s Markdown to the preview', async (status) => {
