@@ -405,7 +405,10 @@ export function useChatVirtualizerRuntime<T>({
       const el = scrollerRef.current
       const handle = vlistHandleRef.current
       if (!el || !handle) return
-      const trigger = preferredAnchor?.querySelector<HTMLElement>('[aria-expanded]')
+      // A user message grows above its bottom toggle. Only top disclosures reveal a row below.
+      const trigger = preferredAnchor?.hasAttribute('data-expands-down')
+        ? preferredAnchor.querySelector<HTMLElement>('[aria-expanded]')
+        : null
       const semantic = resolveSemanticAnchor(trigger ?? preferredAnchor)
       const visibleIndex = handle.findItemIndex(el.scrollTop)
       const fallbackIndex = Math.min(Math.max(visibleIndex, 0), itemsRef.current.length - 1)

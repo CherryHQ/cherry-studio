@@ -2261,7 +2261,7 @@ describe('useChatVirtualizerRuntime', () => {
 
       const item = document.createElement('div')
       item.dataset.messageKey = 'message-a'
-      const toggle = document.createElement('button')
+      const toggle = document.createElement('div')
       Object.defineProperty(toggle, 'getBoundingClientRect', {
         configurable: true,
         value: () => ({
@@ -2276,6 +2276,12 @@ describe('useChatVirtualizerRuntime', () => {
         })
       })
       setElementLayoutPresence(toggle)
+      const bottomButton = document.createElement('button')
+      bottomButton.setAttribute('aria-expanded', 'false')
+      let bottom = 190
+      bottomButton.getBoundingClientRect = () => new DOMRect(0, bottom, 80, 32)
+      setElementLayoutPresence(bottomButton)
+      toggle.append(bottomButton)
       item.append(toggle)
       runtime!.contentRef.current!.prepend(item)
 
@@ -2283,6 +2289,7 @@ describe('useChatVirtualizerRuntime', () => {
 
       // Content above the toggle reflows inside the same MessageGroup. The
       // virtual item's start offset is unchanged, but the interacted element moved.
+      bottom += 1000
       anchorTop = 170
       act(() => callbacks[0]?.([], {} as ResizeObserver))
       expect(scrollTop).toBe(550)

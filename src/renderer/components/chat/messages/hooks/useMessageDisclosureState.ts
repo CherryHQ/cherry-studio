@@ -18,6 +18,14 @@ import { useMessagePartsScopeId } from '../blocks/MessagePartsContext'
 
 export const DisclosureScopeContext = createContext('')
 
+// A tool may move between exploration folds or out of history altogether.
+// The path pins ancestors, but the last component identifies the choice.
+function choiceKey(choices: Record<string, boolean> | undefined, path: string): string {
+  if (!choices || choices[path] !== undefined) return path
+  const id = path.slice(path.lastIndexOf('\0') + 1)
+  return Object.keys(choices).find((key) => key === id || key.endsWith('\0' + id)) ?? path
+}
+
 function readExpanded(
   messageId: string | undefined,
   disclosureId: string | undefined,
@@ -25,7 +33,7 @@ function readExpanded(
 ): boolean {
   if (!messageId || !disclosureId) return defaultExpanded
   const choices = getCachedMessageUiState(messageId).disclosures
-  const explicit = choices?.[disclosureId]
+  const explicit = choices?.[choiceKey(choices, disclosureId)]
   if (explicit !== undefined || !choices || defaultExpanded) return explicit ?? defaultExpanded
   // Explicit descendants keep automatic parents open, even after the live projection is replaced.
   const prefix = disclosureId + '\0'
@@ -72,15 +80,12 @@ export function useMessageDisclosureState(
       }
 
       updateCachedMessageUiState(messageId, (current) => {
-        const previous = current.disclosures?.[disclosureId] ?? defaultExpanded
-        const expanded = typeof update === 'function' ? update(previous) : update
-        return {
-          ...current,
-          disclosures: {
-            ...current.disclosures,
-            [disclosureId]: expanded
-          }
-        }
+        const disclosures = { ...current.disclosures }
+        const previousKey = choiceKey(disclosures, disclosureId)
+        const previous = disclosures[previousKey] ?? defaultExpanded
+        if (previousKey !== disclosureId) delete disclosures[previousKey]
+        disclosures[disclosureId] = typeof update === 'function' ? update(previous) : update
+        return { ...current, disclosures }
       })
     },
     [defaultExpanded, disclosureId, messageId]

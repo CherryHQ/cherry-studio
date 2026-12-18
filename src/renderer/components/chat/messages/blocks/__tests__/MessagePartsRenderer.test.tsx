@@ -2889,6 +2889,19 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
     })
 
+    it('stops foreground motion for a pending inline user question', () => {
+      activateTurn('awaiting-approval')
+      renderParts(
+        [
+          toolPart('read'),
+          { ...toolPart('question', 'approval-requested', 'AskUserQuestion'), approval: { id: 'ask' } }
+        ] as CherryMessagePart[],
+        msg({ status: 'pending' })
+      )
+      expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'false')
+      expect(screen.getByTestId('process-header')).toHaveTextContent('chat.message.flow.status.awaiting_input')
+    })
+
     it('renders live reasoning after an earlier tool failure', () => {
       activateTurn('streaming')
       renderParts(
@@ -2901,6 +2914,8 @@ describe('MessagePartsRenderer', () => {
 
       expandCollapsedLiveToolGroups()
       expect(screen.getByTestId('mock-message-tools')).toHaveAttribute('data-status', 'error')
+      expect(screen.getByTestId('process-header')).toHaveTextContent('stream.thinking')
+      expect(screen.getByTestId('process-header')).toHaveTextContent('1 failed')
       expect(screen.getByTestId('mock-thinking-block')).toHaveTextContent('Recovering')
       expect(screen.getByTestId('mock-thinking-block')).toHaveAttribute('data-streaming', 'true')
       expect(screen.queryByTestId('mock-thinking-content')).toBeNull()
@@ -3176,6 +3191,33 @@ describe('MessagePartsRenderer', () => {
         }
       )
       expect(screen.getByTestId('completed-process-trigger')).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('resets a manual reasoning choice on preference changes without disturbing tool-only history', () => {
+      const parts = [
+        { type: 'reasoning', text: 'Check inputs', state: 'done' },
+        toolPart('read'),
+        { type: 'text', text: 'Progress' },
+        toolPart('edit')
+      ] as CherryMessagePart[]
+      const message = msg()
+      const show = (auto: boolean) =>
+        renderPartsTree(
+          parts,
+          message,
+          {},
+          { ...defaultMessageRenderConfig, keepIntermediateAssistantText: true, thoughtAutoCollapse: auto }
+        )
+      const { rerender } = render(show(true))
+      const [thought, tools] = screen.getAllByTestId('completed-process-trigger')
+      fireEvent.click(tools)
+      fireEvent.click(thought)
+      fireEvent.click(thought)
+      rerender(show(false))
+      expect(thought).toHaveAttribute('aria-expanded', 'true')
+      rerender(show(true))
+      expect(thought).toHaveAttribute('aria-expanded', 'false')
+      expect(tools).toHaveAttribute('aria-expanded', 'true')
     })
 
     it('expands a collapsed reasoning group when thinking auto-collapse is disabled while mounted', () => {

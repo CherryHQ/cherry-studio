@@ -144,6 +144,7 @@ const ThinkingBlock: React.FC<Props> = ({
 
   return (
     <div
+      data-expands-down
       ref={anchorRef}
       data-ui="part:message-reasoning"
       className="message-thought-container group/thought relative mb-0.5 max-w-full">

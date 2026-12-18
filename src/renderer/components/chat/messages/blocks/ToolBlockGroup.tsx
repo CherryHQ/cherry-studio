@@ -13,10 +13,39 @@ import { ToolPartScopeProvider, useMessagePartsScopeId } from './MessagePartsCon
 import { ProcessDisclosure } from './MessageProcessGroup'
 import { foldToolItems, formatExploreFoldTitle, getToolIntent, type ToolGroupDigest } from './toolGroupDigest'
 
+// A split or promotion can move the focused row between React parents in one commit.
+const movingFocus = new WeakMap<Document, { id: string; index: number }>()
+
+function useToolRowFocus(id: string) {
+  const messageId = useMessagePartsScopeId()
+  return React.useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node || !messageId) return
+      const doc = node.ownerDocument
+      const key = messageId + '\0' + id
+      const pending = movingFocus.get(doc)
+      const controls = () => node.querySelectorAll<HTMLElement>('button, a[href], [tabindex]')
+      if (pending?.id === key && doc.activeElement === doc.body) {
+        movingFocus.delete(doc)
+        controls()[pending.index]?.focus({ preventScroll: true })
+      }
+      return () => {
+        if (!node.contains(doc.activeElement)) return
+        const index = Array.from(controls()).findIndex((control) => control === doc.activeElement)
+        if (index < 0) return
+        movingFocus.set(doc, { id: key, index })
+        queueMicrotask(() => movingFocus.delete(doc))
+      }
+    },
+    [id, messageId]
+  )
+}
+
 export const ToolBlockGroupRow = React.memo(function ToolBlockGroupRow({ item }: { item: ToolRenderItem }) {
   const intent = getToolIntent(item.view.input)
   return (
     <div
+      ref={useToolRowFocus(item.id)}
       data-block-id={item.id}
       className="w-full motion-safe:in-[[data-live-rows]]:transition-opacity motion-safe:in-[[data-live-rows]]:duration-[140ms] motion-safe:starting:in-[[data-live-rows]]:opacity-0">
       {/* Read like the narration other models write between calls, above the call it explains. */}

@@ -17,6 +17,8 @@ import { useScrollAnchor } from './useScrollAnchor'
 interface Props {
   children: () => React.ReactNode
   digest?: ToolGroupDigest
+  waitingForInput?: boolean
+  syncReasoning?: boolean
   groupId?: string | number
   showElapsed?: boolean
   message: MessageListItem
@@ -94,15 +96,17 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
     active &&
     (showElapsed || !!running) &&
     !waiting &&
+    !props.waitingForInput &&
     !paused &&
-    (!!running || (!failed && !digest.cancelledCount && !digest.deniedCount))
+    (thinking || !!running || (!failed && !digest.cancelledCount && !digest.deniedCount))
   const timing = message.stats?.runtimeTiming
   const elapsed =
     timing?.completedAt !== undefined
       ? timing.completedAt - timing.startedAt - getApprovalWaitDurationMs(timing)
       : (message.stats?.timeCompletionMs ?? Date.parse(message.updatedAt ?? '') - Date.parse(message.createdAt))
   let label = t('message.tools.processed')
-  if (waiting) {
+  if (props.waitingForInput) label = t('chat.message.flow.status.awaiting_input')
+  else if (waiting) {
     if (waiting.canonical?.kind === 'ask_user_question' || waiting.identity.displayName === 'AskUserQuestion')
       label = t('chat.message.flow.status.awaiting_input')
     else
@@ -151,7 +155,7 @@ function ProcessHeader({ digest, expanded, props }: { digest: ToolGroupDigest; e
       ) : (
         <span className="truncate">{label}</span>
       )}
-      {showElapsed && !waiting && (
+      {showElapsed && !waiting && !props.waitingForInput && (
         <span className="shrink-0 tabular-nums">
           {active ? (
             <ActiveTime createdAt={message.createdAt} timing={timing} />
@@ -180,6 +184,7 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
       disclosureKey={disclosureKey}
       messageId={message.id}
       active={active}
+      syncReasoning={props.syncReasoning}
       defaultExpanded={props.defaultExpanded || failure}
       header={(expanded) => <ProcessHeader props={props} digest={effectiveDigest} expanded={expanded} />}
       collapsedContent={props.collapsedContent}>
@@ -192,6 +197,7 @@ export function ProcessDisclosure({
   disclosureKey,
   messageId,
   active,
+  syncReasoning,
   defaultExpanded,
   header,
   collapsedContent,
@@ -202,6 +208,7 @@ export function ProcessDisclosure({
   disclosureKey: string
   messageId?: string
   active?: boolean
+  syncReasoning?: boolean
   defaultExpanded?: boolean
   header: (expanded: boolean) => React.ReactNode
   collapsedContent?: React.ReactNode
@@ -219,6 +226,16 @@ export function ProcessDisclosure({
     !!defaultExpanded || focused || selecting,
     messageId
   )
+  const [previousPreference, setPreference] = useMessageDisclosureState(
+    syncReasoning === undefined ? undefined : `reasoning-preference:${disclosureKey}`,
+    syncReasoning,
+    messageId
+  )
+  useEffect(() => {
+    if (syncReasoning === undefined) return
+    if (previousPreference !== syncReasoning) setIsExpanded(syncReasoning)
+    setPreference(syncReasoning)
+  }, [previousPreference, setIsExpanded, setPreference, syncReasoning])
   const isExpanded = single || expanded
 
   useEffect(() => {
@@ -246,6 +263,7 @@ export function ProcessDisclosure({
 
   return (
     <div
+      data-expands-down={!single || undefined}
       ref={anchorRef}
       onFocus={() => setFocused(isExpanded)}
       onBlur={(event) => {

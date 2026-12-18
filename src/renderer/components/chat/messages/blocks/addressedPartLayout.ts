@@ -1,6 +1,8 @@
 import { concat, foldLayout, single, type Range } from '@renderer/utils/message/projectionRange'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { hasSessionHeaderTarget, isCherrySessionToolResponse } from '../tools/agent/sessionToolResult'
+import type { ToolCallView } from '../tools/model/toolCallView'
 import type { ToolRenderItem } from '../tools/toolResponse'
 import { joinRuns, type Runs } from './livePartRanges'
 import type { PlaceholderStatus } from './PlaceholderBlock'
@@ -42,6 +44,7 @@ export type HistorySection =
       runs: Runs<HistoryRun>
       hasUnsettledPart: boolean
       reasoningRuns: number
+      shortcuts?: Range<ToolCallView>
       digest?: ToolGroupDigest
       lastThinkingEntry?: AddressedEntry
     }
@@ -57,6 +60,7 @@ export interface PartLayout {
   side?: Range<AddressedEntry>
   pending?: Range<string>
   visible?: boolean
+  waitingForInput?: boolean
   status?: PlaceholderStatus
 }
 
@@ -121,6 +125,7 @@ const joinSections = (a?: Runs<HistorySection>, b?: Runs<HistorySection>) =>
       ...left,
       runs: joinRuns(left.runs, right.runs, joinHistory)!,
       reasoningRuns,
+      shortcuts: concat(left.shortcuts, right.shortcuts),
       hasUnsettledPart: left.hasUnsettledPart || right.hasUnsettledPart,
       digest: mergeOptionalDigest(left.digest, right.digest),
       lastThinkingEntry: right.lastThinkingEntry
@@ -149,7 +154,8 @@ export function joinPartLayout(left: PartLayout, right: PartLayout): PartLayout 
     side: concat(left.side, right.side),
     pending: concat(left.pending, right.pending),
     status: right.status ?? left.status,
-    visible: left.visible || right.visible
+    visible: left.visible || right.visible,
+    waitingForInput: left.waitingForInput || right.waitingForInput
   }
 }
 
@@ -185,6 +191,10 @@ export function layoutPart(
         kind: 'process',
         runs: { first: run },
         hasUnsettledPart,
+        shortcuts:
+          tool && isCherrySessionToolResponse(tool.view) && hasSessionHeaderTarget(tool.view)
+            ? single(key, tool.view)
+            : undefined,
         reasoningRuns: part.type === 'reasoning' ? 1 : 0,
         digest,
         lastThinkingEntry: part.type === 'reasoning' ? entry : undefined

@@ -83,7 +83,7 @@ function Root({
 
   return (
     <MessageDisclosureContext value={value}>
-      <div ref={anchorRef} className={cn('w-full max-w-full', className)} data-testid={testId}>
+      <div data-expands-down ref={anchorRef} className={cn('w-full max-w-full', className)} data-testid={testId}>
         {children}
       </div>
     </MessageDisclosureContext>
