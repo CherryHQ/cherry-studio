@@ -101,8 +101,8 @@ describe('web_search', () => {
 
     const result = (await callSearchExecute({ query: 'q' })) as Array<{ id: string }>
     expect(result).toEqual([
-      { id: expect.any(String), title: 'A', url: 'https://a.com', content: 'about A' },
-      { id: expect.any(String), title: 'B', url: 'https://b.com', content: 'about B' }
+      { id: expect.any(String), webProviderId: 'tavily', title: 'A', url: 'https://a.com', content: 'about A' },
+      { id: expect.any(String), webProviderId: 'tavily', title: 'B', url: 'https://b.com', content: 'about B' }
     ])
   })
 
@@ -291,14 +291,21 @@ describe('web_fetch', () => {
     })
   })
 
+  it('does not attribute a mixed batch to the last successful provider', async () => {
+    fetchUrls.mockResolvedValue({ ...response(), providerId: 'jina', providerIds: ['fetch', 'jina'] })
+    const results = await callFetchExecute({ urls: ['https://a.com', 'https://b.com'] })
+    expect(results).toHaveLength(2)
+    expect(results).not.toContainEqual(expect.objectContaining({ webProviderId: expect.any(String) }))
+  })
+
   it('maps WebSearchResponse to prefixed cite-id output items', async () => {
     fetchUrls.mockResolvedValue(response())
 
     const result = await callFetchExecute({ urls: ['https://a.com', 'https://b.com'] })
 
     expect(result).toEqual([
-      { id: expect.any(String), title: 'A', url: 'https://a.com', content: 'about A' },
-      { id: expect.any(String), title: 'B', url: 'https://b.com', content: 'about B' }
+      { id: expect.any(String), webProviderId: 'tavily', title: 'A', url: 'https://a.com', content: 'about A' },
+      { id: expect.any(String), webProviderId: 'tavily', title: 'B', url: 'https://b.com', content: 'about B' }
     ])
   })
 

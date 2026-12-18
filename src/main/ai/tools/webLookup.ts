@@ -173,6 +173,7 @@ function mapResponse(response: WebSearchResponse): WebSearchOutput {
   const prefix = newCitePrefix()
   return response.results.map((result, index) => ({
     id: citeId(prefix, index),
+    ...(response.providerId && !response.providerIds?.length && { webProviderId: response.providerId }),
     title: result.title,
     url: result.url,
     content: result.content

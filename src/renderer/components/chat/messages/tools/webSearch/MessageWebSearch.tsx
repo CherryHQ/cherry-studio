@@ -6,6 +6,7 @@ import { webSearchInputSchema, type WebSearchOutputItem, webSearchOutputSchema }
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { DEFAULT_TOOL_TEXT_BUDGET, truncateToolText } from '../model/textBudget'
 import { getToolCallRawOutput, isToolCallActive, isToolCallError, type ToolCallView } from '../model/toolCallView'
+import { WebProviderMark } from '../shared/ProviderMark'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { SourceLink } from '../webSearch/SourceLink'
 import { sourceUrl } from './sourceUrl'
@@ -155,7 +156,7 @@ const MessageWebSearchToolLabel = ({
   const status = error ? t('message.tools.error') : isToolCallActive(view) ? t('message.searching') : resultText
   return (
     <span className="flex min-w-0 items-center gap-1.5 py-0.5 text-[13px] leading-5 text-muted-foreground">
-      <Search size={14} aria-hidden className="shrink-0" />
+      <WebProviderMark output={rawOutput} fallback={<Search size={14} aria-hidden className="shrink-0" />} />
       {query && <span className="min-w-0 truncate">{sourceUrl(query)?.label ?? query}</span>}
       <span className={error ? 'text-destructive' : 'shrink-0 text-foreground-tertiary'}>{status}</span>
     </span>

@@ -44,6 +44,7 @@ const largeAgentWebSearch = {
   content: [
     {
       id: '70536f0b-1',
+      webProviderId: 'tavily',
       title: 'Entertainment news',
       url: 'https://example.com/news',
       content: 'x'.repeat(DEFER_TOOL_OUTPUT_BYTES + 1)
@@ -216,7 +217,7 @@ describe('message tool-output projection', () => {
       }
     }
 
-    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1' })
+    expect(projected.output.skeleton?.content[0]).toMatchObject({ id: '70536f0b-1', webProviderId: 'tavily' })
     expect(projected.output.skeleton?.content[0].content.length).toBeLessThan(
       largeAgentWebSearch.content[0].content.length
     )

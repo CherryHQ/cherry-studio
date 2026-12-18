@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { isPlainRecord } from '@shared/utils/type'
 
 import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
+import { WebProviderMark } from '../shared/ProviderMark'
 import { toOutputText } from '../shared/truncateOutput'
 import { SourceLink } from '../webSearch/SourceLink'
 import { sourceUrl } from '../webSearch/sourceUrl'
@@ -72,7 +73,7 @@ export function WebFetchTool({ input, output }: { input?: unknown; output?: unkn
   const pages = Array.from(urls, (url) => pageResult(url, results.get(url) ?? (single ? output : undefined)))
   return {
     key: AgentToolsType.WebFetch,
-    header: <FetchLabel count={pages.length} empty={empty} />,
+    header: <FetchLabel output={output} count={pages.length} empty={empty} />,
     headerLink: single ? <PageLink page={pages[0]} /> : undefined,
     renderBody: single
       ? pages[0].text
@@ -92,11 +93,11 @@ export function WebFetchTool({ input, output }: { input?: unknown; output?: unkn
   }
 }
 
-function FetchLabel({ count, empty }: { count: number; empty: boolean }) {
+function FetchLabel({ count, empty, output }: { output: unknown; count: number; empty: boolean }) {
   const { t } = useTranslation()
   return (
     <span className="flex items-center gap-1.5">
-      <Globe size={14} aria-hidden />
+      <WebProviderMark output={output} fallback={<Globe size={14} aria-hidden />} />
       <span className="sr-only">{t('message.tools.labels.webFetch')}</span>
       {count > 1 && count}
       {empty && <span className="text-muted-foreground text-xs">{t('message.tools.noData')}</span>}

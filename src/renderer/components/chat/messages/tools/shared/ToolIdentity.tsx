@@ -1,14 +1,13 @@
 import { Wrench } from 'lucide-react'
 
-import { McpLogo } from '@renderer/components/icons/SvgIcon'
-
 import type { ToolCallIdentity } from '../model/toolCallView'
 import { TOOL_HEADER_UI } from '../ToolHeader'
+import { McpMark } from './ProviderMark'
 
 export function ToolIdentity({ identity, label }: { identity: ToolCallIdentity; label?: string }) {
   const { mcp, displayName } = identity
   // Captured names and server IDs alone do not prove a first-party installation.
-  const icon = mcp ? <McpLogo width={14} height={14} /> : (TOOL_HEADER_UI[displayName]?.icon ?? <Wrench size={14} />)
+  const icon = mcp ? <McpMark connector={mcp.connector} /> : (TOOL_HEADER_UI[displayName]?.icon ?? <Wrench size={14} />)
   return (
     <>
       <span aria-hidden className="inline-flex shrink-0 items-center text-muted-foreground">

@@ -480,6 +480,7 @@ export const webSearchInputSchema = z.object({
 })
 
 export const webSearchOutputItemSchema = z.object({
+  webProviderId: z.string().optional(),
   // Citation id the model echoes back as `[cite:id]`. New results use a per-call
   // random-prefixed string ("3f2a1b9c-2") so ids stay unique across multiple lookup
   // calls in one message; number is kept so older persisted results still parse.

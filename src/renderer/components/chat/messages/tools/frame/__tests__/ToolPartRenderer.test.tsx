@@ -176,9 +176,10 @@ describe('ToolPartRenderer', () => {
       toolCallId: 'redirect',
       state: 'output-available',
       input: { url },
-      output: [{ url: 'https://target.org', title: url, content: 'Destination' }]
+      output: [{ url: 'https://target.org', title: url, content: 'Destination', webProviderId: 'firecrawl' }]
     })
-    render(<ToolPartRenderer view={view} />)
+    const { container } = render(<ToolPartRenderer view={view} />)
+    await waitFor(() => expect(container.querySelector('[data-provider-mark="firecrawl"]')).toBeInTheDocument())
     expect(await screen.findByRole('link', { name: 'target.org' })).toHaveAttribute('href', 'https://target.org')
     expect(screen.queryByText(/hidden/)).toBeNull()
   })
@@ -375,6 +376,45 @@ describe('ToolPartRenderer', () => {
       expect(within(alert).getByText(errorText)).toBeVisible()
       unmount()
     }
+  })
+
+  it('uses the recorded web service and drops the mark for mixed or legacy results', async () => {
+    const result = { id: 1, title: 'Exa', url: 'https://exa.ai', content: 'docs' }
+    const search = (output: unknown) => buildView({ ...FAMILY_PARTS[0].part, state: 'output-available', output })
+    const { container, rerender } = render(
+      <ToolPartRenderer view={search([{ ...result, webProviderId: 'exa-mcp' }])} />
+    )
+    await waitFor(() => expect(container.querySelector('[data-provider-mark="exa"]')).toBeInTheDocument())
+    for (const output of [
+      [result],
+      [
+        { ...result, webProviderId: 'exa' },
+        { ...result, id: 2, webProviderId: 'jina' }
+      ]
+    ]) {
+      rerender(<ToolPartRenderer view={search(output)} />)
+      expect(container.querySelector('[data-provider-mark]')).toBeNull()
+      expect(screen.getByText('cherry studio')).toBeVisible()
+    }
+  })
+
+  it('keeps a renamed MCP connector across execution states without branding a namesake', async () => {
+    const mcp = (state: string, serverName: string, connector?: string) =>
+      buildView({
+        ...FAMILY_PARTS[3].part,
+        state,
+        toolMetadata: { cherry: { tool: { type: 'mcp', serverId: 'server', name: 'lookup', serverName, connector } } },
+        output:
+          state === 'output-available'
+            ? { content: [], metadata: { type: 'mcp', serverName, name: 'lookup', connector: 'exa' } }
+            : undefined
+      })
+    const { container, rerender } = render(<ToolPartRenderer view={mcp('input-available', 'Research', 'tavily')} />)
+    await waitFor(() => expect(container.querySelector('[data-provider-mark="tavily"]')).toBeInTheDocument())
+    rerender(<ToolPartRenderer view={mcp('output-available', 'Research', 'tavily')} />)
+    expect(container.querySelector('[data-provider-mark="tavily"]')).toBeInTheDocument()
+    rerender(<ToolPartRenderer view={mcp('output-available', 'Tavily')} />)
+    expect(container.querySelector('[data-provider-mark]')).toBeNull()
   })
 
   it('dispatches completed web-search and mcp-fallback calls cleanly', () => {
