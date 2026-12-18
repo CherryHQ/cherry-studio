@@ -3317,7 +3317,6 @@
   "marketplace.search.agent": "Caută agenți",
   "marketplace.search.mcp": "Caută servere MCP",
   "marketplace.search.skill": "Caută abilități",
-  "marketplace.source": "Sursă",
   "marketplace.stars": "Stele GitHub",
   "marketplace.subscription.add": "Adaugă o sursă de abonament",
   "marketplace.subscription.description": "Lipiți un link Claude Code Marketplace (owner/repo sau marketplace.json), depozit GitHub, RSS sau JSON Feed. Cherry se va abona la actualizări.",

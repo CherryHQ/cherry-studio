@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "Αναζήτηση πρακτόρων",
   "marketplace.search.mcp": "Αναζήτηση διακομιστών MCP",
   "marketplace.search.skill": "Αναζήτηση δεξιοτήτων",
-  "marketplace.source": "Πηγή",
   "marketplace.stars": "Αστέρια GitHub",
   "marketplace.subscription.add": "Προσθήκη πηγής συνδρομής",
   "marketplace.subscription.description": "Επικολλήστε έναν σύνδεσμο Claude Code Marketplace (owner/repo ή marketplace.json), αποθετηρίου GitHub, RSS ή JSON Feed. Το Cherry θα εγγραφεί στις ενημερώσεις του.",

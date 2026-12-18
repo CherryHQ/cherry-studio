@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "ค้นหาเอเจนต์",
   "marketplace.search.mcp": "ค้นหาเซิร์ฟเวอร์ MCP",
   "marketplace.search.skill": "ค้นหาทักษะ",
-  "marketplace.source": "แหล่งที่มา",
   "marketplace.stars": "ดาว GitHub",
   "marketplace.subscription.add": "เพิ่มแหล่งสมัครรับข้อมูล",
   "marketplace.subscription.description": "วางลิงก์ Claude Code Marketplace (owner/repo หรือ marketplace.json), ที่เก็บ GitHub, RSS หรือ JSON Feed แล้ว Cherry จะติดตามการอัปเดตให้อัตโนมัติ",

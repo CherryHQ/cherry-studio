@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "Buscar agentes",
   "marketplace.search.mcp": "Buscar servidores MCP",
   "marketplace.search.skill": "Buscar habilidades",
-  "marketplace.source": "Fuente",
   "marketplace.stars": "Estrellas de GitHub",
   "marketplace.subscription.add": "Añadir fuente de suscripción",
   "marketplace.subscription.description": "Pega un enlace de Claude Code Marketplace (owner/repo o marketplace.json), repositorio de GitHub, RSS o JSON Feed. Cherry se suscribirá a sus actualizaciones.",

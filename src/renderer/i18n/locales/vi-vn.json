@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "Tìm agent",
   "marketplace.search.mcp": "Tìm máy chủ MCP",
   "marketplace.search.skill": "Tìm kỹ năng",
-  "marketplace.source": "Nguồn",
   "marketplace.stars": "Sao GitHub",
   "marketplace.subscription.add": "Thêm nguồn đăng ký",
   "marketplace.subscription.description": "Dán liên kết Claude Code Marketplace (owner/repo hoặc marketplace.json), kho lưu trữ GitHub, RSS hoặc JSON Feed. Cherry sẽ đăng ký nhận cập nhật.",

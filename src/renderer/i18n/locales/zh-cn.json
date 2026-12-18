@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "搜索智能体",
   "marketplace.search.mcp": "搜索 MCP 服务",
   "marketplace.search.skill": "搜索技能",
-  "marketplace.source": "来源",
   "marketplace.stars": "GitHub Stars",
   "marketplace.subscription.add": "添加订阅源",
   "marketplace.subscription.description": "粘贴 Claude Code Marketplace（owner/repo 或 marketplace.json）、GitHub 仓库、RSS 或 JSON Feed 链接，Cherry 会订阅其扩展更新。",

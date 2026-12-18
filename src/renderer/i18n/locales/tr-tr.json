@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "Ajan ara",
   "marketplace.search.mcp": "MCP sunucusu ara",
   "marketplace.search.skill": "Beceri ara",
-  "marketplace.source": "Kaynak",
   "marketplace.stars": "GitHub yıldızları",
   "marketplace.subscription.add": "Abonelik kaynağı ekle",
   "marketplace.subscription.description": "Bir Claude Code Marketplace (owner/repo veya marketplace.json), GitHub deposu, RSS veya JSON Feed bağlantısı yapıştırın. Cherry güncellemelerine abone olacaktır.",

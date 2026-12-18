@@ -3313,7 +3313,6 @@
   "marketplace.search.agent": "에이전트 검색",
   "marketplace.search.mcp": "MCP 서버 검색",
   "marketplace.search.skill": "스킬 검색",
-  "marketplace.source": "출처",
   "marketplace.stars": "GitHub Stars",
   "marketplace.subscription.add": "구독 소스 추가",
   "marketplace.subscription.description": "Claude Code Marketplace(owner/repo 또는 marketplace.json), GitHub 저장소, RSS 또는 JSON Feed 링크를 붙여넣으면 업데이트를 구독합니다.",

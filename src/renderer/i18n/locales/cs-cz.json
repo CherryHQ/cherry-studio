@@ -3317,7 +3317,6 @@
   "marketplace.search.agent": "Hledat agenty",
   "marketplace.search.mcp": "Hledat servery MCP",
   "marketplace.search.skill": "Hledat dovednosti",
-  "marketplace.source": "Zdroj",
   "marketplace.stars": "Hvězdy GitHub",
   "marketplace.subscription.add": "Přidat zdroj odběru",
   "marketplace.subscription.description": "Vložte odkaz na Claude Code Marketplace (owner/repo nebo marketplace.json), repozitář GitHub, RSS nebo JSON Feed. Cherry bude odebírat aktualizace.",
