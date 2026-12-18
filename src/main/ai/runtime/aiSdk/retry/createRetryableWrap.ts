@@ -33,7 +33,12 @@ import type { RetryPartData } from '@shared/data/types/uiParts'
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
-import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
+import {
+  canRepairAutoToolChoice,
+  chatAutoToolChoiceRetry,
+  resolveCustomMandatoryToolChoice,
+  type CustomToolChoiceConstraint
+} from './chatAutoToolChoiceRetry'
 import { chatStreamOptionsRetry } from './chatStreamOptionsRetry'
 import { chatTokenFieldRetry } from './chatTokenFieldRetry'
 import { insufficientCreditRetry } from './insufficientCreditRetry'
@@ -60,6 +65,7 @@ export interface RetryFallback {
   replayRouteId?: string
   requiresPlainReasoning?: boolean
   repairUnsupportedAutoToolChoice?: boolean
+  customToolChoice?: CustomToolChoiceConstraint
   options?: FallbackCallOptions
   repairToolCall?: ToolCallRepairFunction<ToolSet>
 }
@@ -86,6 +92,8 @@ export interface CreateRetryableWrapOptions {
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
   primaryToolChoice?: { endpointType: string | undefined; model: Pick<Model, 'customParameters'> }
+  /** Caller constraints protect mandatory tools without enabling Chat's auto-choice repair. */
+  callerToolChoice?: CreateRetryableWrapOptions['primaryToolChoice']
   hasPersistedOutputs?: () => boolean
   repairResponsesDeveloperRole?: boolean
   /** Stable request identifiers attached to retry diagnostics. */
@@ -140,6 +148,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const primaryToolChoice = options.primaryToolChoice
   const repairPrimary =
     primaryToolChoice && canRepairAutoToolChoice(primaryToolChoice.endpointType, primaryToolChoice.model)
+  const servingChoice = options.callerToolChoice ?? primaryToolChoice
+  const primaryConstraint = servingChoice
+    ? resolveCustomMandatoryToolChoice(servingChoice.endpointType, servingChoice.model)
+    : 'unknown-mandatory'
+  const constraints = new WeakMap<LanguageModel, CustomToolChoiceConstraint | undefined>()
   const autoToolChoiceEligible = new WeakSet<LanguageModel>()
   const requestRepairs = options.requestRepairRetries
     ? [
@@ -154,7 +167,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             ]
           : []),
         ...(options.repairResponsesDeveloperRole ? [responsesDeveloperRoleRetry] : []),
-        toolSchemaDepthRetry(options.requestRepairRetries),
+        toolSchemaDepthRetry(options.requestRepairRetries, constraints),
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
@@ -235,6 +248,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
               }
             })
           : model
+        constraints.set(isolatedModel, fallback.customToolChoice)
         if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(isolatedModel)
         return { model: isolatedModel, options: fallback.options }
       })
@@ -288,6 +302,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           const fallback = await resolve()
           if (fallback?.replayRouteId === route) {
             const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback))
+            constraints.set(model, fallback.customToolChoice)
             if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(model)
             return {
               model: requestRepairs.length ? wrapWithRetries(model, requestRepairs) : model,
@@ -305,6 +320,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           activeCredential = candidate
           options.onFallbackActivated?.(candidate.fallback)
         })
+        constraints.set(model, candidate.fallback.customToolChoice ?? primaryConstraint)
         if (repairPrimary) autoToolChoiceEligible.add(model)
         return sameModelRetries.length ? createRetryableModel({ model, retries: sameModelRetries, onRetry }) : model
       }
@@ -342,6 +358,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             onError: sameModelRetries.length || crossModelRetries.length ? undefined : events.reportError
           })
         : primary
+      constraints.set(keyPoolModel, primaryConstraint)
       if (repairPrimary) autoToolChoiceEligible.add(keyPoolModel)
 
       const retries: Retries<LanguageModel> = [

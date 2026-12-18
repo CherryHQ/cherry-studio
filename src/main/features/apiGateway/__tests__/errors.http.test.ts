@@ -19,6 +19,7 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { isDev } from '@main/core/platform'
 import { OAuthAuthenticationRequiredError } from '@main/services/oauth/errors'
 import { withIdleTimeout } from '@main/utils/withIdleTimeout'
+import { ProviderToolSchemaError } from '@shared/ai/providerError'
 import { DataApiError } from '@shared/data/api/errors'
 import type { SerializedError } from '@shared/types/error'
 
@@ -73,7 +74,26 @@ type Case = {
   quota?: boolean
 }
 const realInputs = new Map<string, unknown>()
-const cases: Case[] = []
+const publicSchemaMessage = 'Invalid request: tools[0].function.parameters nests deeper than the limit of 12 levels'
+const cases: Case[] = [
+  {
+    id: 'public-tool-schema',
+    origin: 'public provider boundary + serializeError',
+    input: () =>
+      serializeError(
+        normalizeProviderError(
+          new APICallError({
+            message: publicSchemaMessage,
+            statusCode: 400,
+            url: '',
+            requestBodyValues: { tools: [{ function: { name: 'mcp__11111111_2222_3333_4444_555555555555__probe' } }] }
+          })
+        )
+      ),
+    status: 400,
+    message: publicSchemaMessage
+  }
+]
 function add(id: string, value: unknown, status = 500, message = genericMessage, boundary = false) {
   cases.push({ id, origin: 'constructed boundary', input: () => value, status, message, boundary })
 }
@@ -1398,3 +1418,31 @@ describe('upstream proxy 413', () => {
     })
   })
 })
+
+it.each([null, 'schema_depth_exceeded'])(
+  'preserves internal schema error code %s and param in Work and SSE',
+  (code) => {
+    const message = 'Invalid request: tools[9].function.parameters nests deeper than the limit of 12 levels'
+    const body = {
+      request_id: 'trace',
+      error: { message, type: 'invalid_request_error', code, param: code ? 'tools[9]' : null }
+    }
+    const error = new ProviderToolSchemaError(
+      new APICallError({
+        url: '',
+        requestBodyValues: {},
+        statusCode: 400,
+        message,
+        responseBody: JSON.stringify(body)
+      }),
+      'search',
+      'docs'
+    )
+    const serialized = serializeError(error)
+    const expected = { ...body, error: { ...body.error, message: message + ' (docs / search)' } }
+    expect(objectGatewayError(error, serialized, 'openai')).toMatchObject({ status: 400, error: expected })
+    expect(JSON.parse(buildStreamErrorFrame('openai', internalGatewayError(error, serialized)).slice(6))).toMatchObject(
+      expected
+    )
+  }
+)

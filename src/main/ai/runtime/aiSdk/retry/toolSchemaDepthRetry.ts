@@ -4,19 +4,21 @@ import { isErrorAttempt, type LanguageModel, type Retryable } from 'ai-retry'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
 import { getTerminalModelError } from '@main/ai/utils/retryError'
 import { boundToolSchemaDepth, measureJsonContainerDepth } from '@main/ai/utils/toolSchema'
 import { t } from '@main/i18n'
 import { ProviderToolSchemaError } from '@shared/ai/providerError'
 
 import { rejectedToolName, toolRejectionText } from '../params/features/providerErrorBoundary'
+import { withoutInlineUi, type CustomToolChoiceConstraint } from './chatAutoToolChoiceRetry'
 
 const logger = loggerService.withContext('ToolSchemaDepthRetry')
 
 function parseToolSchemaDepthRejection(error: APICallError) {
   if (error.statusCode !== 400 && error.statusCode !== 422) return
   const text = toolRejectionText(error)
-  if (!/\btools?\b|functionDeclarations|input_schema|parameters/i.test(text)) return
+  if (!/\btools?\b|function_?declarations|input_schema|parameters/i.test(text)) return
   const match =
     /nests? deeper than (?:the )?(?:limit|max(?:imum)?) of (\d+)|exceeds? (?:the )?(?:max(?:imum)? )?(?:schema )?(?:nesting )?depth(?: limit)?(?: of)? (\d+)|(?:nesting|schema) depth[^\d\n]{0,40}(\d+)/i.exec(
       text
@@ -47,9 +49,14 @@ async function warnSkippedTool(error: APICallError, name: string) {
   }
 }
 
-function canSkip({ tools, prompt, toolChoice }: LanguageModelV3CallOptions, name: string) {
+function canSkip(
+  { tools, prompt, toolChoice }: LanguageModelV3CallOptions,
+  name: string,
+  custom: CustomToolChoiceConstraint | undefined
+) {
   if (!tools?.some((tool) => tool.type === 'function' && tool.name === name)) return false
-  if (tools.length === 1 && (toolChoice?.type === 'required' || toolChoice?.type === 'tool')) return false
+  if (custom === 'unknown-mandatory' || (typeof custom === 'object' && custom.name === name)) return false
+  if (tools.length === 1 && (custom || toolChoice?.type === 'required' || toolChoice?.type === 'tool')) return false
   return !prompt.some(
     (message) =>
       (message.role === 'assistant' || message.role === 'tool') &&
@@ -59,23 +66,28 @@ function canSkip({ tools, prompt, toolChoice }: LanguageModelV3CallOptions, name
   )
 }
 
-export function toolSchemaDepthRetry(maxRetries: number): Retryable<LanguageModel> {
-  const repairs = new WeakMap<LanguageModel, { base: LanguageModel; round: number; target: number }>()
+export function toolSchemaDepthRetry(
+  maxRetries: number,
+  constraints: WeakMap<LanguageModel, CustomToolChoiceConstraint | undefined>
+): Retryable<LanguageModel> {
+  const repairs = new WeakMap<
+    LanguageModel,
+    { base: LanguageModel; round: number; target: number; tools: NonNullable<LanguageModelV3CallOptions['tools']> }
+  >()
   return ({ current, attempts }) => {
     if (!isErrorAttempt(current) || current.options.abortSignal?.aborted || attempts.length > maxRetries) return
     const error = getTerminalModelError(current.error)
     if (!APICallError.isInstance(error)) return
     const limit = parseToolSchemaDepthRejection(error)
-    const { tools } = current.options
-    if (!limit || !tools?.length) return
     const previous = repairs.get(current.model)
+    const tools = previous?.tools ?? current.options.tools
+    if (!limit || !tools?.length) return
     const round = (previous?.round ?? 0) + 1
     if (round > 3) return
-    const skip = round === 3 ? rejectedToolName(error) : undefined
-    if (round === 3 && (!skip || !canSkip(current.options, skip))) return
+    const base = previous?.base ?? current.model
     let target: number
     if (previous) {
-      target = skip ? previous.target : Math.min(previous.target, Math.max(4, previous.target - 2))
+      target = Math.min(previous.target, Math.max(4, previous.target - 2))
     } else {
       const deepest = Math.max(
         ...tools.map((tool) => (tool.type === 'function' ? measureJsonContainerDepth(tool.inputSchema) : 0))
@@ -83,30 +95,37 @@ export function toolSchemaDepthRetry(maxRetries: number): Retryable<LanguageMode
       if (!deepest) return
       target = deepest > limit ? limit : Math.max(4, deepest - 2)
     }
-    const base = previous?.base ?? current.model
+    let changed = false
+    const repaired = tools.map((tool) => {
+      if (round === 3 || tool.type !== 'function') return tool
+      const { schema, collapsed } = boundToolSchemaDepth(tool.inputSchema, target)
+      if (!collapsed) return tool
+      changed = true
+      const updated = { ...tool, inputSchema: schema }
+      if (updated.strict) delete updated.strict
+      return updated
+    })
+    const skip = changed ? undefined : rejectedToolName(error)
+    if (!changed && (!skip || !constraints.has(base) || !canSkip(current.options, skip, constraints.get(base)))) return
     // ai-retry does not merge tools or toolChoice. Apply each repair to the original call at the model boundary.
     const model = wrapLanguageModel({
       model: base,
       middleware: {
         specificationVersion: 'v3',
         transformParams: async ({ params }) => {
-          const updated = params.tools
-            ?.filter((tool) => !skip || tool.name !== skip)
-            .map((tool) => {
-              if (tool.type !== 'function') return tool
-              const { schema, collapsed } = boundToolSchemaDepth(tool.inputSchema, target)
-              if (!collapsed) return tool
-              const repaired = { ...tool, inputSchema: schema }
-              if (repaired.strict) delete repaired.strict
-              return repaired
-            })
+          const updated = skip ? repaired.filter((tool) => tool.name !== skip) : repaired
           if (skip) await warnSkippedTool(error, skip)
           const reset = params.toolChoice?.type === 'tool' && params.toolChoice.toolName === skip
-          return { ...params, tools: updated, toolChoice: reset ? { type: 'auto' } : params.toolChoice }
+          return {
+            ...params,
+            prompt: skip === GEN_UI_TOOL_NAME ? withoutInlineUi(params.prompt) : params.prompt,
+            tools: updated,
+            toolChoice: reset ? { type: 'auto' } : params.toolChoice
+          }
         }
       }
     })
-    repairs.set(model, { base, round, target })
+    repairs.set(model, { base, round: skip ? 3 : round, target, tools: repaired })
     return { model, options: current.options, maxAttempts: maxRetries + 1 }
   }
 }

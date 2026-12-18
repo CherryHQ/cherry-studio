@@ -43,7 +43,11 @@ export class ProviderToolSchemaError extends APICallError {
     readonly mcpServerName?: string
   ) {
     const identity = mcpServerName ? mcpServerName + ' / ' + toolName : toolName
-    super({ ...error, cause: error.cause, message: getSafeProviderErrorMessage(error) + ' (' + identity + ')' })
+    const suffix = ' (' + (identity.length > 160 ? identity.slice(0, 159) + '…' : identity) + ')'
+    const base = getSafeProviderErrorMessage(error)
+    const limit = MAX_PROVIDER_ERROR_MESSAGE_LENGTH - suffix.length
+    const message = (base.length > limit ? base.slice(0, limit - 1) + '…' : base) + suffix
+    super({ ...error, cause: error.cause, message })
   }
 }
 

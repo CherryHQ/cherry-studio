@@ -10,7 +10,9 @@ A provider can reject an entire turn before selecting a tool because one input s
 
 ## Decision
 
-Use the rejected request to identify the tool and the provider's error to guide depth reduction. Apply the repair at the model boundary because `ai-retry` does not merge `tools` or `toolChoice`. Keep local validation intact. After two reductions, allow one omission with a warning only when the tool is unambiguous, absent from history and safe to remove under the current tool choice.
+Use the rejected request to identify the tool and the provider's error to guide depth reduction. Apply the repair at the model boundary because `ai-retry` does not merge `tools` or `toolChoice`. Keep local validation intact. Try up to two reductions. If a nested array would lose its typed items, decline that reduction so provider compatibility checks cannot silently discard the tool. When no safe reduction remains, allow one omission with a warning only when the tool is unambiguous, absent from history and safe to remove under both SDK and model-specific tool choices.
+
+Chat uses request-owned tool metadata. Only trusted internal Work calls can resolve MCP server names locally. Public requests keep the provider message without a catalog lookup. Internal errors retain the provider's structured fields alongside the tool identity.
 
 ## Alternatives considered
 
@@ -23,3 +25,4 @@ Recovery costs additional requests. The model loses some constraints on deep arg
 ## Verification
 
 - Regression — `anthropicAgent.integration.test.ts` and `toolSchemaDepthRetry.test.ts` verify Work recovery, preservation of shallow tools and refusal to omit a tool on ambiguous evidence.
+- Regression — `toolSchema.test.ts` checks valid MCP inputs and local references. Gateway tests cover mandatory choices, public MCP isolation and internal error fields.

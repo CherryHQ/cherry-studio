@@ -403,11 +403,17 @@ function pruneDefinitions(root: Record<string, unknown>) {
   for (const key of ['definitions', '$defs']) {
     const map = root[key]
     if (!isPlainObject(map)) continue
-    for (const name of Object.keys(map)) {
-      if (!used.has(key + '/' + name)) delete map[name]
-    }
-    if (!Object.keys(map).length) delete root[key]
+    const retained = Object.entries(map).filter(([name]) => used.has(key + '/' + name))
+    if (retained.length) root[key] = Object.fromEntries(retained)
+    else delete root[key]
   }
+}
+
+function isArraySchema(node: unknown): boolean {
+  return (
+    isPlainObject(node) &&
+    (node.type === 'array' || (Array.isArray(node.type) && node.type.includes('array')) || node.items !== undefined)
+  )
 }
 
 /** Relax only the outbound schema after a provider rejects its nesting depth. */
@@ -418,16 +424,27 @@ export function boundToolSchemaDepth(
   if (measureJsonContainerDepth(schema) <= maxDepth) return { schema, collapsed: false }
   const ancestors = new WeakSet<object>()
   const references: Record<string, unknown>[] = []
+  const unsafe = new Set<object>()
+  function containsUnsafeArray(value: unknown): boolean {
+    return !!value && typeof value === 'object' && (unsafe.has(value) || Object.values(value).some(containsUnsafeArray))
+  }
+
   function fold(node: unknown, remaining: number): unknown {
     if (!isPlainObject(node)) return node
-    if (ancestors.has(node)) return { type: simplifiedType(node) }
+    if (ancestors.has(node)) {
+      const leaf = { type: simplifiedType(node) }
+      if (leaf.type === 'array') unsafe.add(leaf)
+      return leaf
+    }
     ancestors.add(node)
     const result: Record<string, unknown> = { ...node }
     if (typeof node.$ref === 'string' && node.$ref.startsWith('#/')) references.push(result)
     const hints: string[] = []
     for (const [key, value] of Object.entries(node)) {
       if (!value || typeof value !== 'object') continue
-      if (remaining >= 3 && SCHEMA_MAPS.has(key) && isPlainObject(value)) {
+      // Fold the containing object when an array property has no room for typed items.
+      const foldParent = key === 'properties' && remaining === 3 && Object.values(value).some(isArraySchema)
+      if (!foldParent && remaining >= 3 && SCHEMA_MAPS.has(key) && isPlainObject(value)) {
         result[key] = Object.fromEntries(
           Object.entries(value).map(([name, child]) => [name, fold(child, remaining - 2)])
         )
@@ -435,14 +452,15 @@ export function boundToolSchemaDepth(
         result[key] = value.map((child) => fold(child, remaining - 2))
       } else if (remaining >= 2 && SCHEMA_VALUES.has(key) && isPlainObject(value)) {
         result[key] = fold(value, remaining - 1)
-      } else if (measureJsonContainerDepth(value) >= remaining) {
+      } else if (foldParent || measureJsonContainerDepth(value) >= remaining) {
         delete result[key]
         if (key === 'properties' || key === 'additionalProperties') {
           result.type = 'object'
           if (key === 'properties') hints.push('Fields: ' + Object.keys(value).slice(0, 12).join(', '))
         } else if (key === 'items') {
           result.type = 'array'
-          if (remaining >= 2) result.items = { type: simplifiedType(Array.isArray(value) ? (value[0] ?? {}) : value) }
+          const type = simplifiedType(Array.isArray(value) ? (value[0] ?? {}) : value)
+          if (remaining >= 2 && type !== 'array') result.items = { type }
         } else if (key === 'enum' && Array.isArray(value)) {
           hints.push('Allowed values: ' + value.filter((v) => v === null || typeof v !== 'object').join(', '))
         } else if (key === 'type' || SCHEMA_LISTS.has(key)) {
@@ -451,7 +469,21 @@ export function boundToolSchemaDepth(
         }
       }
     }
-    if (node.properties && !result.properties) delete result.required
+    if ((node.properties && !result.properties) || (node.patternProperties && !result.patternProperties)) {
+      for (const key of [
+        'required',
+        'additionalProperties',
+        'unevaluatedProperties',
+        'dependentRequired',
+        'dependencies',
+        'dependentSchemas',
+        'propertyNames'
+      ])
+        delete result[key]
+    } else if (node.additionalProperties && result.additionalProperties === undefined) {
+      delete result.unevaluatedProperties
+    }
+    if (isArraySchema(result) && (remaining < 2 || !isPlainObject(result.items))) unsafe.add(result)
     if (hints.length) result.description = [node.description, ...hints].filter(Boolean).join(' ')
     ancestors.delete(node)
     return result
@@ -462,11 +494,18 @@ export function boundToolSchemaDepth(
     const ref = node.$ref as string
     if (resolveLocalPointer(bounded, ref) !== undefined) continue
     const original = resolveLocalPointer(schema, ref)
+    if (typeof original === 'boolean') {
+      delete node.$ref
+      continue
+    }
     if (!isPlainObject(original)) continue
+    if (isArraySchema(original) && !node.items) unsafe.add(node)
     delete node.$ref
     node.type ??= simplifiedType(original)
     if (typeof original.description === 'string') node.description ??= original.description
   }
   pruneDefinitions(bounded)
+  // Unused definitions may contain arrays that never reach the provider.
+  if (unsafe.size && containsUnsafeArray(bounded)) return { schema, collapsed: false }
   return { schema: bounded, collapsed: true }
 }

@@ -2,6 +2,7 @@ import { APICallError, NoSuchToolError, RetryError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
 import { isSerializedAiSdkErrorUnion } from '@renderer/types/error'
+import { ProviderToolSchemaError } from '@shared/ai/providerError'
 import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -552,4 +553,14 @@ describe('error', () => {
       expect(providerErrorText(undefined)).toBe('')
     })
   })
+})
+
+it('keeps the tool identity visible when Chat truncates a long provider diagnostic', () => {
+  const error = new ProviderToolSchemaError(
+    new APICallError({ url: '', requestBodyValues: {}, statusCode: 400, message: 'Invalid schema ' + 'x'.repeat(600) }),
+    'search',
+    'docs'
+  )
+  expect(providerErrorText(serializeError(error))).toContain('(docs / search)')
+  expect(error.message.length).toBeLessThanOrEqual(500)
 })

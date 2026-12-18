@@ -220,6 +220,7 @@ function sourceSnapshotForAssistant(assistant: Assistant | undefined): SourceSna
 
 function createCallerRetryWrap(
   request: Pick<AiChatRequest, 'requestOptions' | 'repairRejectedRequest' | 'replayProviderState'>,
+  primaryToolChoice: Parameters<typeof createRetryableWrap>[0]['primaryToolChoice'],
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
   handlesTransportRetry?: boolean
 ): ReturnType<typeof createRetryableWrap> {
@@ -234,6 +235,7 @@ function createCallerRetryWrap(
   })
   return createRetryableWrap({
     ...policy,
+    callerToolChoice: primaryToolChoice,
     fallbacks: [],
     onRetryEvent,
     repairResponsesDeveloperRole: repairRejectedRequest && request.replayProviderState
@@ -982,6 +984,7 @@ export class AiService extends BaseService {
       request.contextOwner === 'caller'
         ? createCallerRetryWrap(
             request,
+            { endpointType, model },
             (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
             !!reportTransportFailure
           )
@@ -1223,7 +1226,8 @@ export class AiService extends BaseService {
       : undefined
 
     // An explicit per-request `maxRetries: 0` disables retry for this request.
-    let wrapModel = request.contextOwner === 'caller' ? createCallerRetryWrap(request) : undefined
+    let wrapModel =
+      request.contextOwner === 'caller' ? createCallerRetryWrap(request, { endpointType, model }) : undefined
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
     if (request.contextOwner !== 'caller' && request.requestOptions?.maxRetries !== 0) {
       const apiKeyFallbacks = buildApiKeyFallbackModels({

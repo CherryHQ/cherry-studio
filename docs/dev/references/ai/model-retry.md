@@ -51,9 +51,11 @@ Chat and trusted desktop Work can retry with shallower input schemas. The
 first repair uses the reported limit (default 12) or reduces the measured
 depth if it already fits. A second repair can lower the limit further.
 Only collapsed schemas lose strict mode. Local validation stays unchanged.
-Within the shared attempt budget, a third repair can omit one uniquely
-identified function and warn the user. It preserves tools used in the prompt
-history and the sole tool when a tool call is mandatory.
+After two reductions, or sooner if no safe reduction preserves typed array
+items, the repair can omit one uniquely identified function and warn the user
+within the shared attempt budget. It preserves tools used in the prompt
+history, tools named by custom choices and the sole tool when the SDK or
+model configuration requires a call.
 
 Authenticated Claude Code Responses requests can repair an explicit HTTP 400
 rejection of the `developer` role once on the same model and credential. See

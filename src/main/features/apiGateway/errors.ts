@@ -60,9 +60,7 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
   const api = APICallError.isInstance(error) ? error : undefined
   const nonJsonProxy413 = isNonJsonProxy413Error(api)
   let body: Record<string, unknown>
-  if (error instanceof ProviderToolSchemaError) {
-    body = { error: { message: error.message, type: 'invalid_request_error' } }
-  } else if (nonJsonProxy413) {
+  if (nonJsonProxy413) {
     body = { message: PROXY_413_ERROR_MESSAGE }
   } else {
     try {
@@ -70,6 +68,10 @@ export function internalGatewayError(error: unknown, fallback: SerializedError):
     } catch {
       body = record(api?.data) ?? (api?.responseBody ? { message: api.responseBody } : {})
     }
+  }
+  if (error instanceof ProviderToolSchemaError) {
+    const inner = record(body.error)
+    body = { ...body, error: { ...(inner ?? { type: 'invalid_request_error' }), message: error.message } }
   }
   const cause = !(error instanceof ProviderToolSchemaError) && error.cause instanceof Error ? error.cause : undefined
   const causeCode = record(cause)?.code

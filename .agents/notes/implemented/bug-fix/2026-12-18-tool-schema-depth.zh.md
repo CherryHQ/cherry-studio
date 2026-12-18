@@ -10,7 +10,9 @@ Status: implemented
 
 ## Decision
 
-根据被拒绝的请求定位工具，依据提供商的报错降低嵌套深度。由于 `ai-retry` 不会合并 `tools` 或 `toolChoice`，修复在调用模型时生效。本地校验保持不变。两轮降深后，只有在能唯一定位工具、历史中没有该工具的调用或结果、且当前工具选择允许移除时，才可跳过这一个工具并发出警告。
+根据被拒绝的请求定位工具，依据提供商的报错降低嵌套深度。由于 `ai-retry` 不会合并 `tools` 或 `toolChoice`，修复在调用模型时生效。本地校验保持不变。最多尝试两轮降深。如果降深会使嵌套数组丢失元素类型，就放弃这次降深，避免提供商兼容性检查静默移除工具。无法继续安全降深时，只有在能唯一定位工具、历史中没有该工具的调用或结果、且 SDK 和模型自定义的工具选择都允许移除时，才可跳过这一个工具并发出警告。
+
+Chat 使用本次请求的工具元数据。只有受信任的内部 Work 调用可以在本地查询 MCP 服务器名称。公网请求保留提供商的错误消息，不查询本地目录。内部错误在标明工具身份的同时保留提供商的结构化字段。
 
 ## Alternatives considered
 
@@ -23,3 +25,4 @@ Status: implemented
 ## Verification
 
 - Regression — `anthropicAgent.integration.test.ts` 和 `toolSchemaDepthRetry.test.ts` 验证 Work 恢复、浅层工具保持不变，以及归属不明确时不会跳过工具。
+- Regression — `toolSchema.test.ts` 检查有效的 MCP 输入和本地引用。网关测试覆盖强制工具选择、公网请求与本地 MCP 的隔离，以及内部错误字段。

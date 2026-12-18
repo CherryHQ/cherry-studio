@@ -19,7 +19,7 @@ const AMBIENT_CHAT_BUILTIN_TOOL_NAMES = new Set([
 ])
 const INLINE_UI_GUIDANCE = buildGenUiGuidance(`\`${GEN_UI_TOOL_NAME}\``)
 
-function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
+export function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
   const index = prompt.findIndex((message) => message.role === 'system')
   const system = prompt[index]
   if (system?.role !== 'system') return prompt
@@ -32,6 +32,30 @@ function withoutInlineUi(prompt: LanguageModelV3Prompt): LanguageModelV3Prompt {
   if (content) updated[index] = { ...system, content }
   else updated.splice(index, 1)
   return updated
+}
+
+export type CustomToolChoiceConstraint = 'required' | 'unknown-mandatory' | { name: string }
+
+export function resolveCustomMandatoryToolChoice(
+  endpointType: string | undefined,
+  model: Pick<Model, 'customParameters'>
+): CustomToolChoiceConstraint | undefined {
+  const params = getCustomParameters(model)
+  const choice = params.tool_choice
+  if (choice === 'required' || choice === 'any') return 'required'
+  if (isPlainObject(choice)) {
+    const name = isPlainObject(choice.function) ? choice.function.name : choice.name
+    return typeof name === 'string' && name ? { name } : 'unknown-mandatory'
+  }
+  if (choice !== undefined && choice !== 'auto' && choice !== 'none') return 'unknown-mandatory'
+  if (endpointType === ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT) {
+    const config = params.tool_config ?? params.toolConfig
+    if (isPlainObject(config)) {
+      const calling = config.function_calling_config ?? config.functionCallingConfig ?? config
+      if (isPlainObject(calling) && calling.mode === 'ANY') return 'required'
+    }
+  }
+  return undefined
 }
 
 export function canRepairAutoToolChoice(

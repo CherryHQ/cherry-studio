@@ -98,7 +98,7 @@ import { createCustomParamsFetch, selectCustomBodyParameters } from './customPar
 import type { RequestFeature } from './feature'
 import { hasAnchorRow } from './features/contextBuild'
 import { INTERNAL_FEATURES } from './features/internalFeatures'
-import { providerErrorBoundaryPlugin } from './features/providerErrorBoundary'
+import { createProviderErrorBoundaryPlugin } from './features/providerErrorBoundary'
 import { type NativeFileSupport, resolveNativeFileSupport } from './nativeFileSupport'
 import type { RequestScope, SdkConfig } from './scope'
 
@@ -464,7 +464,11 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
     plugins: [
       ...contributions.modelAdapters,
       ...(endpointType === ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS ? [observeChatBudgetPlugin] : []),
-      providerErrorBoundaryPlugin
+      createProviderErrorBoundaryPlugin(
+        request.contextOwner === 'caller'
+          ? { allowLocalMcpLookup: request.repairRejectedRequest === true }
+          : { trustedToolIdentities: toolIdentities(tools) }
+      )
     ],
     system,
     options,
@@ -750,6 +754,25 @@ function resolveHasAnyKnowledgeBase(): boolean {
     logger.warn('Failed to check for knowledge bases during tool resolution; treating as present', { error })
     return true
   }
+}
+
+function toolIdentities(tools: ToolSet | undefined) {
+  const identities = new Map<string, { toolName: string; mcpServerName?: string }>()
+  for (const [name, tool] of Object.entries(tools ?? {})) {
+    const cherry: unknown = tool.metadata?.cherry
+    const metadata = isPlainObject(cherry) ? cherry.tool : undefined
+    if (
+      isPlainObject(metadata) &&
+      metadata.type === 'mcp' &&
+      typeof metadata.name === 'string' &&
+      typeof metadata.serverName === 'string'
+    ) {
+      identities.set(name, { toolName: metadata.name, mcpServerName: metadata.serverName })
+    } else {
+      identities.set(name, { toolName: name })
+    }
+  }
+  return identities
 }
 
 /**

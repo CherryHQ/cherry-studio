@@ -11,6 +11,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { tempDir } from '@test-helpers/piGateway'
 import { createTestBehavior } from '@test-helpers/piTestSupport'
 import { eq } from 'drizzle-orm'
+import { Elysia } from 'elysia'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,8 +21,10 @@ import { createPiDurableRuntime } from '@cherrystudio/agent-runtime-pi-durable'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { aiUsageRecordTable } from '@data/db/schemas/aiUsageRecord'
+import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
+import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import '@data/services/ProviderRegistryService'
 import { providerService } from '@data/services/ProviderService'
@@ -32,14 +35,19 @@ import { createPiGatewayModelBinding } from '@main/ai/runtime/piDurable/gatewayM
 import { loadPiApiStreamSimple } from '@main/ai/runtime/piDurable/piSdk'
 import { wrapSteerReminder } from '@main/ai/steerReminder'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
+import { createMcpJsonSchemaValidator } from '@main/ai/tools/adapters/aiSdk/mcpSchema'
 import type * as CustomFetch from '@main/ai/utils/customFetch'
+import { resolveLocalPointer } from '@main/ai/utils/toolSchema'
 import { BaseService } from '@main/core/lifecycle'
+import { DataApiError } from '@shared/data/api/errors'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ProviderSettings } from '@shared/data/types/provider'
 
 import type { ApiGatewayService } from '../ApiGatewayService'
+import { buildStreamErrorFrame, gatewayErrorHandler } from '../errors'
 import { createGatewayObjectTransports } from '../objectStream'
 import { processMessage } from '../proxyStream'
+import { chatRoutes } from '../routes/chat'
 import { AGENT_CONTINUATION_TEXT } from '../utils/agentContinuation'
 
 const mocks = vi.hoisted(() => ({
@@ -493,12 +501,107 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     }
   })
 
+  const depthMessage = 'Invalid request: tools[0].function.parameters nests deeper than the limit of 12 levels'
+  function rejectDepth() {
+    mocks.transport.mockImplementation(async () =>
+      Response.json(
+        { error: { message: depthMessage, type: 'invalid_request_error', param: null, code: null } },
+        { status: 400 }
+      )
+    )
+  }
+
+  it.each([false, true])('isolates public chat errors from local MCP identities (stream=%s)', async (stream) => {
+    mocks.internal = false
+    const id = '11111111-2222-3333-4444-555555555555'
+    dbh.db
+      .insert(mcpServerTable)
+      .values({
+        id,
+        name: 'Corp Internal DB',
+        type: 'stdio',
+        command: 'fixture',
+        isActive: false,
+        installSource: 'manual'
+      })
+      .run()
+    const lookup = vi.spyOn(mcpServerService, 'getById')
+    rejectDepth()
+    const app = new Elysia({ prefix: '/v1' })
+      .error({ DATA_API: DataApiError })
+      .onError(gatewayErrorHandler)
+      .use(chatRoutes)
+    const body = {
+      model: 'wire:wire-model',
+      messages: [{ role: 'user', content: 'Hello' }],
+      tools: [
+        { type: 'function', function: { name: 'mcp__' + id.replaceAll('-', '_') + '__probe', parameters: toolSchema } }
+      ],
+      stream
+    }
+    const response = await app.handle(
+      new Request('http://localhost/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    )
+    const text = await response.text()
+    expect(response.status).toBe(400)
+    expect(text).not.toContain('Corp Internal DB')
+    expect(JSON.parse(text).error.message).toBe(depthMessage)
+    expect(lookup).not.toHaveBeenCalled()
+    expect(mocks.transport).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'any'],
+    [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'required']
+  ] as const)('retains the sole tool required by %s custom parameters', async (endpoint, choice) => {
+    addModel('mandatory', endpoint)
+    dbh.db
+      .update(userModelTable)
+      .set({ customParameters: [{ name: 'tool_choice', type: 'string', value: choice }] })
+      .where(eq(userModelTable.modelId, 'mandatory'))
+      .run()
+    let parameters: Record<string, unknown> = toolSchema
+    for (let i = 0; i < 7; i++) parameters = { type: 'object', properties: { child: parameters } }
+    rejectDepth()
+    const error = await processMessage({
+      params: {
+        model: 'wire:mandatory',
+        messages: [{ role: 'user', content: 'Hello' }],
+        tools: [{ type: 'function', function: { name: 'mcp__docs__search', parameters } }],
+        stream: true
+      },
+      inputFormat: 'openai',
+      outputFormat: 'openai',
+      requestHeaders: new Headers()
+    }).catch((cause: unknown) => cause)
+    const requests = mocks.transport.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))
+    expect(requests[0].tool_choice).toEqual(choice === 'any' ? { type: 'any' } : 'required')
+    expect(requests.map((body) => body.tools?.length)).toEqual([1, 1, 1])
+    expect(JSON.parse(buildStreamErrorFrame('openai', error).slice(6)).error).toMatchObject({
+      message: expect.stringContaining('docs / search'),
+      code: null,
+      param: null
+    })
+  })
+
   it('recovers a Work turn when the upstream rejects tools[9] beyond twelve levels', async () => {
     const model = 'depth-limited'
     addModel(model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
     const shallow = { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
-    let deep = shallow as Record<string, unknown>
-    for (let i = 0; i < 7; i++) deep = { type: 'object', properties: { child: deep } }
+    let deep: Record<string, unknown> = { ...shallow, additionalProperties: false, minProperties: 1 }
+    let input: unknown = { query: 'docs' }
+    for (let i = 0; i < 5; i++) {
+      deep = { type: 'object', properties: { child: deep }, required: ['child'] }
+      input = { child: input }
+    }
+    const target = '#/$defs/Tree' + '/properties/child'.repeat(5) + '/properties/flag'
+    let tree: unknown = { properties: { flag: true } }
+    for (let i = 0; i < 5; i++) tree = { properties: { child: tree } }
+    deep = { ...deep, properties: { ...(deep.properties as object), flag: { $ref: target } }, $defs: { Tree: tree } }
     const names = [
       ...Array.from({ length: 9 }, (_, i) => 'lookup' + i),
       'mcp__docs__search',
@@ -562,6 +665,17 @@ describe('internal Anthropic agent through the production gateway and SDK', () =
     expect(JSON.stringify(sent[1].slice(0, 9))).toBe(JSON.stringify(sent[0].slice(0, 9)))
     expect(sent[1][0].function.parameters).toEqual(shallow)
     for (const tool of sent[1]) expect(depth(tool.function.parameters)).toBeLessThanOrEqual(12)
+    for (const attempt of sent) {
+      const schema = attempt[9].function.parameters
+      function checkRefs(value: unknown) {
+        if (!value || typeof value !== 'object') return
+        if ('$ref' in value && typeof value.$ref === 'string')
+          expect(resolveLocalPointer(schema, value.$ref)).toBeDefined()
+        Object.values(value).forEach(checkRefs)
+      }
+      checkRefs(schema)
+      expect(createMcpJsonSchemaValidator(schema as never)(input).success).toBe(true)
+    }
   })
 
   it('streams a non-strict tool with an oversized maxLength through the CherryIN Chat Completions gateway', async () => {

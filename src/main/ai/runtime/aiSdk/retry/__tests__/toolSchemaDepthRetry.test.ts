@@ -1,13 +1,20 @@
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import type { JSONSchema7, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { mockNotificationService } from '@test-mocks/main/application'
-import { APICallError, wrapLanguageModel } from 'ai'
+import { APICallError, type LanguageModelMiddleware, wrapLanguageModel } from 'ai'
 import { expect, it } from 'vitest'
 
+import { buildGenUiGuidance } from '@main/ai/tools/genUi'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { objectGatewayError } from '@main/features/apiGateway/errors'
+import { ENDPOINT_TYPE } from '@shared/data/types/model'
 
-import { normalizeProviderError, providerErrorBoundaryMiddleware } from '../../params/features/providerErrorBoundary'
+import {
+  createProviderErrorBoundaryMiddleware,
+  normalizeProviderError
+} from '../../params/features/providerErrorBoundary'
+import { toolSchemaCompatibilityFeature } from '../../params/features/toolSchemaCompatibility'
 import { createRetryableWrap } from '../createRetryableWrap'
 
 const name = 'mcp__library__lookup_0123456789abcdef0123'
@@ -24,9 +31,10 @@ const options: LanguageModelV3CallOptions = {
   toolChoice: { type: 'tool', toolName: name }
 }
 
-function chat(retries: number, rejectUntil: number, rejection = message, status = 400) {
+function chat(retries: number, rejectUntil: number, rejection = message, status = 400, choice?: unknown) {
   const requests: Array<{
     tools: { function: { name: string; parameters: JSONSchema7; strict?: boolean } }[]
+    messages: { role: string; content: string }[]
     tool_choice: unknown
   }> = []
   const provider = createOpenAI({
@@ -46,10 +54,26 @@ function chat(retries: number, rejectUntil: number, rejection = message, status 
       })
     }
   })
-  const model = wrapLanguageModel({ model: provider.chat('test'), middleware: providerErrorBoundaryMiddleware })
+  const model = wrapLanguageModel({
+    model: provider.chat('test'),
+    middleware: createProviderErrorBoundaryMiddleware({
+      trustedToolIdentities: new Map([
+        [name, { toolName: 'lookup', mcpServerName: 'library' }],
+        ['read', { toolName: 'read' }],
+        ['render_ui', { toolName: 'render_ui' }]
+      ])
+    })
+  })
   const wrap = createRetryableWrap({
     fallbacks: [],
     retryPolicy: { enabled: false, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] },
+    primaryToolChoice: {
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      model: {
+        customParameters:
+          choice === undefined ? [] : [{ name: 'tool_choice', type: 'json', value: JSON.stringify(choice) }]
+      }
+    },
     requestRepairRetries: retries
   })
   return { model: wrap?.(model) ?? model, requests }
@@ -117,7 +141,8 @@ it.each([
       statusCode: 422,
       requestBodyValues: { tools: [tool] },
       responseBody: JSON.stringify({ error: { message: path + ' schema nested too deeply' } })
-    })
+    }),
+    { allowLocalMcpLookup: true }
   )
   expect(serializeError(error).message).toContain('render_ui')
 })
@@ -145,3 +170,123 @@ it('does not drop a tool when the rejection identifies multiple tools', async ()
   await expect(model.doGenerate(options)).rejects.toThrow('tools')
   expect(requests).toHaveLength(3)
 })
+
+const declarationPath = 'tools[0].function_declarations[10].parameters nests deeper than the limit of 12 levels'
+
+it('identifies the eleventh declaration in a native Gemini error', () => {
+  const functionDeclarations = Array.from({ length: 11 }, (_, i) => ({ name: 'lookup' + i }))
+  const error = normalizeProviderError(
+    new APICallError({
+      url: '',
+      message: declarationPath,
+      statusCode: 400,
+      requestBodyValues: { tools: [{ functionDeclarations }] }
+    }),
+    { allowLocalMcpLookup: true }
+  )
+  expect(serializeError(error).message).toContain('(lookup10)')
+})
+
+it.each([{ type: 'function', function: { name } }, { type: 'tool', name }, { type: 'unknown' }])(
+  'preserves the tool when custom choice %j prevents omission',
+  async (choice) => {
+    const { model, requests } = chat(3, 4, message, 400, choice)
+    await expect(model.doGenerate({ ...options, toolChoice: undefined })).rejects.toThrow('lookup')
+    expect(requests.map((r) => r.tools.length)).toEqual([2, 2, 2])
+  }
+)
+
+it('never blames a flat relay tool for a nested Gemini path', async () => {
+  const { model, requests } = chat(3, 4, declarationPath)
+  const error = await Promise.resolve(model.doGenerate(options)).catch((cause: unknown) => cause)
+  const diagnostic = serializeError(error).message
+  expect(diagnostic).toContain(declarationPath)
+  expect(diagnostic).not.toContain('(read)')
+  expect(requests.map((r) => r.tools[0].function.name)).toEqual(['read', 'read', 'read'])
+})
+
+it('removes inline UI guidance only when omitting render_ui', async () => {
+  const { model, requests } = chat(3, 3)
+  const guidance = buildGenUiGuidance('`render_ui`')
+  await model.doGenerate({
+    ...options,
+    toolChoice: undefined,
+    tools: [options.tools![0], { type: 'function', name: 'render_ui', inputSchema: deep }],
+    prompt: [{ role: 'system', content: 'Keep this\n\n' + guidance }, ...options.prompt]
+  })
+  expect(requests[0].messages[0].content).toContain(guidance)
+  expect(requests[3].messages[0].content).toBe('Keep this')
+})
+
+it.each(['mandatory', 'historical', 'optional', 'custom'])(
+  'guards a %s array tool before Gemini compatibility can silently drop it',
+  async (mode) => {
+    const endpointType = ENDPOINT_TYPE.GOOGLE_GENERATE_CONTENT
+    const [plugin] = toolSchemaCompatibilityFeature.contributeModelAdapters!({
+      endpointType,
+      sdkConfig: { providerId: 'google' },
+      model: { apiModelId: 'gemini-2.5-flash' }
+    } as never)
+    const context = { middlewares: [] as LanguageModelMiddleware[] }
+    await plugin.configureContext?.(context as never)
+    const sent: string[][] = []
+    const google = createGoogleGenerativeAI({
+      apiKey: 'fixture',
+      fetch: async (_url, init) => {
+        const body = JSON.parse(String(init?.body))
+        sent.push(body.tools?.[0]?.functionDeclarations.map((d: { name: string }) => d.name) ?? [])
+        return Response.json(
+          { error: { code: 400, status: 'INVALID_ARGUMENT', message: declarationPath.replace('[10]', '[0]') } },
+          { status: 400 }
+        )
+      }
+    })
+    const model = wrapLanguageModel({
+      model: google('gemini-2.5-flash'),
+      middleware: [...context.middlewares, createProviderErrorBoundaryMiddleware({ allowLocalMcpLookup: true })]
+    })
+    const wrap = createRetryableWrap({
+      fallbacks: [],
+      retryPolicy: { enabled: false, maxAttempts: 1, backoffEnabled: false, fallbackModelIds: [] },
+      primaryToolChoice: {
+        endpointType,
+        model: {
+          customParameters:
+            mode === 'custom'
+              ? [
+                  {
+                    name: 'toolConfig',
+                    type: 'json',
+                    value: JSON.stringify({ functionCallingConfig: { mode: 'ANY' } })
+                  }
+                ]
+              : []
+        }
+      },
+      requestRepairRetries: 3
+    })!
+    let arr: JSONSchema7 = { type: 'string' }
+    for (let i = 0; i < 10; i++) arr = { type: 'array', items: arr }
+    const params: LanguageModelV3CallOptions = {
+      prompt: [...options.prompt],
+      tools: [{ type: 'function', name: 'matrix', inputSchema: { type: 'object', properties: { arr } } }]
+    }
+    if (mode === 'mandatory') params.toolChoice = { type: 'required' }
+    if (mode === 'historical')
+      params.prompt.push(
+        {
+          role: 'assistant',
+          content: [{ type: 'tool-call', toolCallId: '1', toolName: 'matrix', input: { arr: [] } }]
+        },
+        {
+          role: 'tool',
+          content: [{ type: 'tool-result', toolCallId: '1', toolName: 'matrix', output: { type: 'text', value: 'ok' } }]
+        }
+      )
+    mockNotificationService.publish.mockClear()
+    const error = await Promise.resolve(wrap(model).doGenerate(params)).catch((cause: unknown) => cause)
+    expect(sent).toEqual(mode === 'optional' ? [['matrix'], []] : [['matrix']])
+    expect(mockNotificationService.publish).toHaveBeenCalledTimes(mode === 'optional' ? 1 : 0)
+    if (mode !== 'optional') expect(serializeError(error).message).toContain('(matrix)')
+  }
+)

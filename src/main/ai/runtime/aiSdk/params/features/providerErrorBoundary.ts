@@ -27,22 +27,33 @@ export function rejectedToolName(error: APICallError): string | undefined {
   const text = toolRejectionText(error)
   const indices = new Set(Array.from(text.matchAll(/tools\[(\d+)\]/gi), (match) => Number(match[1])))
   const declarations = new Set(
-    Array.from(text.matchAll(/functionDeclarations\[(\d+)\]/gi), (match) => Number(match[1]))
+    Array.from(text.matchAll(/function_?declarations\[(\d+)\]/gi), (match) => Number(match[1]))
   )
-  if (indices.size > 1 || declarations.size > 1 || (!indices.size && !declarations.size)) return
+  const nested = /function_?declarations/i.test(text)
+  if (indices.size > 1 || (nested ? declarations.size !== 1 : indices.size !== 1)) return
   const [index = 0] = indices
   const [declaration] = declarations
   const tool = body.tools[index]
-  const name =
-    declaration !== undefined ? tool?.functionDeclarations?.[declaration]?.name : (tool?.function?.name ?? tool?.name)
+  const list = tool?.functionDeclarations ?? tool?.function_declarations
+  if (nested !== Array.isArray(list)) return
+  const name = nested ? list[declaration]?.name : (tool?.function?.name ?? tool?.name)
   return typeof name === 'string' && /^[a-zA-Z0-9_.:-]{1,128}$/.test(name) ? name : undefined
 }
 
-function enrichToolSchemaError(error: APICallError) {
+interface BoundaryOptions {
+  trustedToolIdentities?: ReadonlyMap<string, { toolName: string; mcpServerName?: string }>
+  allowLocalMcpLookup?: boolean
+}
+
+function enrichToolSchemaError(error: APICallError, options?: BoundaryOptions) {
+  if (!options?.trustedToolIdentities && !options?.allowLocalMcpLookup) return error
   if (error instanceof ProviderToolSchemaError || !/(schema|parameters|depth|nest)/i.test(toolRejectionText(error)))
     return error
   const name = rejectedToolName(error)
   if (!name) return error
+  const identity = options.trustedToolIdentities?.get(name)
+  if (identity) return new ProviderToolSchemaError(error, identity.toolName, identity.mcpServerName)
+  if (!options.allowLocalMcpLookup) return error
   const parts = parseFunctionCallToolName(name)
   if (!parts) return new ProviderToolSchemaError(error, name)
   const toolName = parts.toolPart.replace(/_[0-9a-f]{20}$/, '')
@@ -62,13 +73,13 @@ function enrichToolSchemaError(error: APICallError) {
   return new ProviderToolSchemaError(error, toolName, server)
 }
 
-export function normalizeProviderError(error: unknown): unknown {
+export function normalizeProviderError(error: unknown, options?: BoundaryOptions): unknown {
   // The SDK retries 409 by default, but another generation could duplicate work already accepted.
   if (isCloudGenerationConflict(error)) {
     return new APICallError({ ...error, message: error.message, isRetryable: false })
   }
   if (APICallError.isInstance(error) && (error.statusCode === 400 || error.statusCode === 422)) {
-    const enriched = enrichToolSchemaError(error)
+    const enriched = enrichToolSchemaError(error, options)
     if (enriched instanceof ProviderToolSchemaError) return enriched
   }
   if (error instanceof ProviderContextOverflowError || !isContextOverflowError(error)) return error
@@ -96,37 +107,46 @@ export function normalizeProviderError(error: unknown): unknown {
   })
 }
 
-export const providerErrorBoundaryMiddleware: LanguageModelMiddleware = {
-  specificationVersion: 'v3',
-  async wrapGenerate({ doGenerate }) {
-    try {
-      return await doGenerate()
-    } catch (error) {
-      throw normalizeProviderError(error)
-    }
-  },
-  async wrapStream({ doStream }) {
-    try {
-      const result = await doStream()
-      const boundary = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
-        transform(part, controller) {
-          controller.enqueue(part.type === 'error' ? { ...part, error: normalizeProviderError(part.error) } : part)
-        }
-      })
-      void result.stream
-        .pipeTo(boundary.writable, { preventAbort: true })
-        .catch((error: unknown) => boundary.writable.abort(normalizeProviderError(error)).catch(() => {}))
-      return { ...result, stream: boundary.readable }
-    } catch (error) {
-      throw normalizeProviderError(error)
+export function createProviderErrorBoundaryMiddleware(options?: BoundaryOptions): LanguageModelMiddleware {
+  return {
+    specificationVersion: 'v3',
+    async wrapGenerate({ doGenerate }) {
+      try {
+        return await doGenerate()
+      } catch (error) {
+        throw normalizeProviderError(error, options)
+      }
+    },
+    async wrapStream({ doStream }) {
+      try {
+        const result = await doStream()
+        const boundary = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
+          transform(part, controller) {
+            controller.enqueue(
+              part.type === 'error' ? { ...part, error: normalizeProviderError(part.error, options) } : part
+            )
+          }
+        })
+        void result.stream
+          .pipeTo(boundary.writable, { preventAbort: true })
+          .catch((error: unknown) => boundary.writable.abort(normalizeProviderError(error, options)).catch(() => {}))
+        return { ...result, stream: boundary.readable }
+      } catch (error) {
+        throw normalizeProviderError(error, options)
+      }
     }
   }
 }
 
-export const providerErrorBoundaryPlugin = definePlugin({
-  name: 'provider-error-boundary',
-  configureContext: (context) => {
-    context.middlewares ??= []
-    context.middlewares.push(providerErrorBoundaryMiddleware)
-  }
-})
+export function createProviderErrorBoundaryPlugin(options?: BoundaryOptions) {
+  return definePlugin({
+    name: 'provider-error-boundary',
+    configureContext: (context) => {
+      context.middlewares ??= []
+      context.middlewares.push(createProviderErrorBoundaryMiddleware(options))
+    }
+  })
+}
+
+export const providerErrorBoundaryMiddleware = createProviderErrorBoundaryMiddleware()
+export const providerErrorBoundaryPlugin = createProviderErrorBoundaryPlugin()
