@@ -8,6 +8,7 @@ import type { ResolvedAgentToolPresentation, ToolInput, ToolOutput } from '../sh
 import type { ToolStatus } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
 import { getSessionDeliveryProblem, getSessionDeliveryStatus } from './sessionDeliveryStatus'
+import { SessionTargetLink } from './SessionTargetLink'
 import { parseSessionSendResult, type SessionSendResult } from './sessionToolResult'
 
 interface SessionSendProps {
@@ -37,7 +38,8 @@ function SessionSendHeader({
         : isStreaming
           ? t('message.tools.sessionSend.sending')
           : t('message.tools.sessionSend.to')
-  const delivery = !failed && status !== 'cancelled' ? result?.status : undefined
+  const available = !failed && status !== 'cancelled'
+  const delivery = available ? result?.status : undefined
   const problem = getSessionDeliveryProblem(delivery, result?.outcome, t)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
@@ -54,9 +56,7 @@ function SessionSendHeader({
         <span className="shrink-0">{action}</span>
       )}
       {target && (
-        <span className="truncate text-foreground" title={targetId ? target + ' · ' + targetId : target}>
-          {target}
-        </span>
+        <SessionTargetLink label={target} sessionId={available ? result?.delivery?.receiver?.sessionId : undefined} />
       )}
       {delivery && delivery !== 'failed' && (
         <span className="shrink-0 text-xs text-muted-foreground">{getSessionDeliveryStatus(delivery, t)}</span>
@@ -79,6 +79,7 @@ export function SessionSendTool({
   const targetId = result?.delivery?.receiver?.sessionId || nonEmptyString(args?.target_session_id)
   const error = hasError || status === 'error' ? extractToolErrorText(output) : undefined
   return {
+    interactiveHeader: true,
     key: SESSION_SEND_TOOL_NAME,
     header: (
       <SessionSendHeader

@@ -351,6 +351,36 @@ describe('AgentExecutionTimeline', () => {
     })
   })
 
+  it.each(['session_create', 'session_send'])('opens the %s receiver independently of its disclosure', async (name) => {
+    const user = userEvent.setup()
+    const navigateToRoute = vi.fn()
+    mockMessageListActions.mockReturnValue({ navigateToRoute })
+    const view = createToolResponse({
+      tool: { name, type: 'mcp', serverId: 'cherry-tools' },
+      status: 'done',
+      arguments: { title: 'Build', message: 'Run checks', target_session_id: 'requested' },
+      response:
+        name === 'session_create'
+          ? { ok: true, sessionId: 'created' }
+          : { ok: true, delivery: { receiver: { sessionId: 'receiver' }, receiverSnapshot: { sessionName: 'Build' } } }
+    })
+    render(<AgentExecutionTimeline view={view} />)
+    const link = screen.getByRole('link', { name: /Build/ })
+    const toggle = screen.getByRole('button', { expanded: false })
+    await user.click(link)
+    expect(navigateToRoute).toHaveBeenCalledWith({
+      path: '/app/agents',
+      query: { sessionId: name === 'session_create' ? 'created' : 'receiver' }
+    })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(toggle)
+    expect(await screen.findByText('Run checks')).toBeInTheDocument()
+    expect(navigateToRoute).toHaveBeenCalledTimes(1)
+    link.focus()
+    await user.keyboard('{Enter}')
+    expect(navigateToRoute).toHaveBeenCalledTimes(2)
+  })
+
   describe('streaming tool rendering', () => {
     it('should render dedicated tool renderer with partial arguments during streaming', () => {
       const toolResponse = createToolResponse({

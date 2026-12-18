@@ -34,6 +34,7 @@ export interface SessionToolTarget {
   conversationType: 'agent' | 'assistant'
   kind: 'create' | 'send' | 'search' | 'read'
   deliveryStatus?: string
+  outcome?: SessionSendResult['outcome']
   renderKey: string
   sessionId: string
   sessionName: string
@@ -69,6 +70,11 @@ export function isCherrySessionToolResponse(view: ToolCallView): boolean {
     isSessionReadToolName(wireName)
   if (!isSessionTool) return false
   return mcp === undefined || normalizeCherryMcpServerId(mcp.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS
+}
+
+export function hasSessionHeaderTarget(view: ToolCallView): boolean {
+  const name = stripCherryBuiltinPrefixes(view.identity.wireName)
+  return name === SESSION_CREATE_TOOL_NAME || name === SESSION_SEND_TOOL_NAME
 }
 
 export function isCherrySessionPart(part: Parameters<typeof projectToolCall>[0]): boolean {
@@ -268,6 +274,7 @@ export function getSessionToolTargets(view: ToolCallView): SessionToolTarget[] {
         conversationType: 'agent',
         kind: 'send',
         deliveryStatus: result.status,
+        outcome: result.outcome,
         renderKey,
         sessionId,
         sessionName: result.delivery?.receiverSnapshot?.sessionName?.trim() || ''

@@ -62,7 +62,7 @@ export function SubagentTaskRow({
         aria-pressed={isSelected}
         onClick={onOpenFlow}
         className={cn(
-          'h-8 w-full justify-start gap-2 rounded-md px-2 text-sm font-normal',
+          'h-8 w-full justify-start gap-1.5 rounded-md pr-2 pl-0 text-[13px] font-normal',
           (working || stopped) && 'text-muted-foreground',
           isSelected && 'bg-accent'
         )}>

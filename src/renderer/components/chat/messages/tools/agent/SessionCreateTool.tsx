@@ -10,6 +10,7 @@ import type { ResolvedAgentToolPresentation, ToolInput, ToolOutput } from '../sh
 import type { ToolStatus } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
 import { getSessionDeliveryStatus } from './sessionDeliveryStatus'
+import { SessionTargetLink } from './SessionTargetLink'
 import { getSessionCreateTargetAgentName, parseSessionCreateResult } from './sessionToolResult'
 
 interface SessionCreateInput {
@@ -45,6 +46,7 @@ function SessionCreateHeader({ input, output, hasError = false, isStreaming = fa
   const title = sessionInput.title?.trim() || t('message.tools.sessionCreate.untitled')
   const targetAgentName = getSessionCreateTargetAgentName(result)
   const targetLabel = [targetAgentName, title].filter(Boolean).join(' / ')
+  const available = !hasError && status !== 'cancelled' && status !== 'error'
   const actionLabel = isStreaming
     ? t('message.tools.sessionCreate.creating')
     : status === 'cancelled'
@@ -54,13 +56,11 @@ function SessionCreateHeader({ input, output, hasError = false, isStreaming = fa
         : t('message.tools.sessionCreate.created')
 
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-1.5">
       <GitBranchPlus aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="shrink-0">{actionLabel}</span>
-      <span className="truncate text-foreground" title={targetLabel}>
-        {targetLabel}
-      </span>
-      {result?.delivery?.status && !hasError && status !== 'cancelled' && status !== 'error' && (
+      <SessionTargetLink label={targetLabel} sessionId={available ? result?.sessionId : undefined} />
+      {result?.delivery?.status && available && (
         <span
           className={
             result.delivery.status === 'failed'
@@ -147,6 +147,7 @@ export function SessionCreateTool({
   status
 }: SessionCreateProps): ResolvedAgentToolPresentation {
   return {
+    interactiveHeader: true,
     key: SESSION_CREATE_TOOL_NAME,
     header: (
       <SessionCreateHeader

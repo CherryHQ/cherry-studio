@@ -342,6 +342,7 @@ export function AgentToolCallCard({
       headerClassName={presentation.headerClassName}
       bodyClassName={presentation.bodyClassName}
       actions={combinedActions}
+      interactiveHeader={presentation.interactiveHeader}
       headerLink={presentation.headerLink}
       headerTrailing={
         trailing || (presentation.headerLink && statusIndicator) ? (
