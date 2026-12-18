@@ -12,6 +12,7 @@ import { type ToolApprovalOutcome as ToolApprovalOutcomeValue, type ToolCallView
 import { MessageGenerateImageToolTitle } from '../painting/MessageGenerateImage'
 import { resolveToolRoute } from '../registry/resolveToolRoute'
 import { ToolApprovalOutcome } from '../shared/ToolApprovalOutcome'
+import { DeniedToolTarget } from '../ToolHeader'
 import { useToolCallPreview } from '../useToolCallPreview'
 import { MessageWebSearchToolTitle } from '../webSearch/MessageWebSearch'
 import { ToolRowFrame } from './ToolRowFrame'
@@ -91,6 +92,7 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
         header={
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate font-medium text-foreground">{view.identity.displayName}</span>
+            {route.kind === 'agent-tool' && <DeniedToolTarget view={view} />}
             <ToolStatusBadge phase="denied" />
           </div>
         }
