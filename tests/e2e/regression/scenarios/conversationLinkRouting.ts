@@ -328,7 +328,7 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
         }
       })
     const address = () => content.getByRole('combobox', { name: 'Web address', exact: true }).filter({ visible: true })
-    const scroller = () => chat.locator('[data-message-virtual-list-scroller]').first()
+    const scroller = () => chat.locator('[data-message-virtual-list-scroller]').filter({ visible: true }).first()
     const settle = () =>
       page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -360,9 +360,16 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       )
     // The runtime snaps programmatic offsets back to the bottom or the frozen anchor, so real wheel
     // input lands in the left padding: the right edge hosts the anchor rail's own scroll strip.
-    const wheelList = async (deltaY: number) => {
-      const box = await scroller().boundingBox()
-      if (!box) throw new Error('Message list scroller is not laid out')
+    const wheelList = async (deltaY: number, anchor?: Locator) => {
+      const box = anchor
+        ? await anchor.evaluate((element) => {
+            const list = element.closest<HTMLElement>('[data-message-virtual-list-scroller]')
+            if (!list) throw new Error('Message list scroller was not found')
+            const rect = list.getBoundingClientRect()
+            return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
+          })
+        : await scroller().boundingBox()
+      if (!box || box.width === 0 || box.height === 0) throw new Error('Message list scroller is not laid out')
       await page.mouse.move(box.x + 12, box.y + box.height / 2)
       await page.mouse.wheel(0, deltaY)
     }
@@ -389,7 +396,7 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       for (let attempt = 0; attempt < 8; attempt += 1) {
         const delta = await wheelDeltaToPark(anchor)
         if (Math.abs(delta) <= 1) break
-        await wheelList(delta)
+        await wheelList(delta, anchor)
         await waitReadingPositionIdle(anchor)
       }
       await expect(anchor).toBeInViewport()

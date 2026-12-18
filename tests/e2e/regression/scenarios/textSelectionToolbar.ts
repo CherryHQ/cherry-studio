@@ -439,11 +439,10 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     const secondReply = chat.locator(`[data-ui~="chat.message"][data-message-id="${secondReplyId}"]`)
     await expect(composer).toHaveText('')
 
-    const toolbar = page
+    const toolbarContents = page
       .locator('[data-slot="popover-content"]')
       .filter({ has: page.getByRole('button', { name: SAVE_TO_NOTES, exact: true }) })
-      .last()
-    const saveToNotesButtons = page.getByRole('button', { name: SAVE_TO_NOTES, exact: true })
+    const toolbar = toolbarContents.last()
     const settle = () =>
       page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -451,7 +450,7 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     const expectToolbarClosed = async () => {
       await settle()
       await page.waitForTimeout(400)
-      await expect(saveToNotesButtons).toHaveCount(0)
+      await expect(toolbarContents).toHaveCount(0)
     }
     const collapseSelection = async () => {
       const point = await blankPoint(page)

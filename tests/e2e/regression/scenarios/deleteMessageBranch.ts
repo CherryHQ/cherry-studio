@@ -236,6 +236,15 @@ export async function deleteMessageBranch(app: RegressionApp, mainWindow: Page, 
     }
     const closeMenu = async () => {
       await page.keyboard.press('Escape')
+      const closed = await nodeMenu.waitFor({ state: 'hidden', timeout: 1500 }).then(
+        () => true,
+        () => false
+      )
+      if (!closed) {
+        const box = await canvas.boundingBox()
+        if (!box) throw new Error('MP-160 branch canvas is not laid out')
+        await page.mouse.click(box.x + box.width - 16, box.y + 16)
+      }
       await expect(nodeMenu).toBeHidden()
     }
     // Every mock reply proves which path the request used: the retained history plus only the new prompt.

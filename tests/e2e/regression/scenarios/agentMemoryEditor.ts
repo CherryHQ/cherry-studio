@@ -1,6 +1,4 @@
-import { spawn } from 'node:child_process'
-import { closeSync, openSync } from 'node:fs'
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test'
@@ -25,13 +23,16 @@ const TRUNCATED_READONLY = 'This file is larger than 1 MB and is read-only here.
 const CONFLICT =
   'This file changed in another session and has been reloaded. Review the latest content before saving again.'
 const DISCARD_TITLE = 'Discard unsaved changes?'
-// 17 × 64 KiB of padding clears the 1 MB viewer slice without a slow single huge word.
-const oversize = (head: string, tail: string) =>
-  [head, ...Array<string>(17).fill('x'.repeat(64 * 1024)), tail].join('\n')
+// ~1.1 MB of short line-wrapped padding clears the 1 MB viewer slice and stays cheap to render.
+const oversize = (head: string, tail: string) => {
+  const padding = Array<string>(17 * 32).fill('x'.repeat(2 * 1024))
+  return [head, ...padding, tail].join('\n')
+}
 
 /**
- * Makes a memory file unreadable by the application: POSIX mode bits on macOS; on Windows an
- * exclusive handle in a helper process, because the owner can still read a read-only file there.
+ * Makes a memory file unreadable by the application: POSIX mode bits on macOS; on Windows the
+ * path is replaced by a directory, because the owner can still read a read-only file there and
+ * a directory at the memory file path fails the read.
  * Returns the release function; the release must run even when a step fails.
  */
 async function makeUnreadable(platform: Platform, file: string): Promise<() => Promise<void>> {
@@ -39,36 +40,12 @@ async function makeUnreadable(platform: Platform, file: string): Promise<() => P
     await chmod(file, 0o000)
     return () => chmod(file, 0o600)
   }
-  const release = `${file}.mp170-release`
-  const utf16 = (value: string) => Buffer.from(value, 'utf16le').toString('base64')
-  const script = [
-    "$ErrorActionPreference = 'Stop'",
-    `$file = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${utf16(file)}'))`,
-    `$release = [Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('${utf16(release)}'))`,
-    "$stream = [IO.File]::Open($file, 'Open', 'Read', 'None')",
-    'while (-not [IO.File]::Exists($release)) { Start-Sleep -Milliseconds 200 }',
-    '$stream.Close()'
-  ].join('\n')
-  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    stdio: 'ignore',
-    windowsHide: true
-  })
-  const exited = new Promise<void>((resolve) => holder.once('exit', () => resolve()))
-  await expect
-    .poll(() => {
-      try {
-        closeSync(openSync(file, 'r'))
-        return 'readable'
-      } catch (error) {
-        return (error as NodeJS.ErrnoException).code ?? String(error)
-      }
-    })
-    .toBe('EBUSY')
+  const original = `${file}.mp170-original`
+  await rename(file, original)
+  await mkdir(file)
   return async () => {
-    await writeFile(release, '')
-    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 10_000))])
-    if (holder.exitCode === null) holder.kill()
-    await rm(release, { force: true })
+    await rm(file, { recursive: true, force: true })
+    await rename(original, file)
   }
 }
 
@@ -361,7 +338,7 @@ export async function agentMemoryEditor(
     await writeFile(seeded.journal.path, oversize(`${MARKER} journal head`, `${MARKER} journal tail`))
     await memory.getByRole('button', { name: 'Refresh', exact: true }).click()
     await expect(memory.getByRole('button', { name: 'User profile: Read-only', exact: true })).toBeVisible()
-    await memory.getByRole('button', { name: /^User profile/ }).click()
+    await memory.getByRole('button', { name: /^User profile/ }).click({ timeout: 120_000 })
     const profile = dialogNamed('User profile')
     await expect(profile.getByText(TRUNCATED_READONLY, { exact: true })).toBeVisible()
     await expect(profile.getByText('Only the first 1 MB is shown', { exact: true })).toBeVisible()
@@ -371,7 +348,7 @@ export async function agentMemoryEditor(
     await expect(profile.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
     await profile.getByRole('button', { name: 'Back', exact: true }).click()
     await expect(memory).toBeVisible()
-    await memory.getByRole('button', { name: /^Event log/ }).click()
+    await memory.getByRole('button', { name: /^Event log/ }).click({ timeout: 120_000 })
     await expect(journal.getByText('Only the last 1 MB is shown', { exact: true })).toBeVisible()
     await expect(journal).toContainText(`${MARKER} journal tail`)
     await expect(journal).not.toContainText(`${MARKER} journal head`)

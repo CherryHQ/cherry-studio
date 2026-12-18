@@ -35,7 +35,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\
 
 /** The composer copies a line-comment chip as `<path>:<lines>`, a fenced excerpt and the comment. */
 function parseLineReference(text: string): LineReference {
-  const match = /^`(.+):(\d+)(?:-(\d+))?`\n(`{3,})\n([\s\S]*?)\n\3\n([\s\S]*)$/.exec(text)
+  const match = /^`(.+):(\d+)(?:-(\d+))?`\n(`{3,})\n([\s\S]*?)\n\4\n([\s\S]*)$/.exec(text)
   if (!match) throw new Error(`Composer does not carry a line reference: ${JSON.stringify(text)}`)
   return {
     path: match[1],
