@@ -112,6 +112,77 @@ it('defers both catalogs and keeps the combined Agent count after leaving the ta
   expect(agentTab).toHaveAccessibleName('Agent 2')
 })
 
+async function leavePendingAgentTab() {
+  const user = userEvent.setup()
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  const agents = Promise.withResolvers<string>()
+  const assistants = Promise.withResolvers<string>()
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  const readTextFile = vi
+    .spyOn(fileUtils, 'readTextFile')
+    .mockImplementation(async (path) =>
+      path.endsWith('/marketplace-agents.json') ? agents.promise : assistants.promise
+    )
+
+  await renderMarketplace()
+  const navigation = within(await screen.findByRole('navigation'))
+  const agentTab = navigation.getByRole('button', { name: 'Agent —' })
+  expect(readTextFile).not.toHaveBeenCalled()
+  await user.click(agentTab)
+  await waitFor(() => expect(readTextFile).toHaveBeenCalledTimes(2))
+  expect(agentTab).toHaveAccessibleName('Agent —')
+  await user.click(navigation.getByRole('button', { name: /^Skill / }))
+  expect(agentTab).toHaveAttribute('aria-pressed', 'false')
+  return { user, agentTab, agents, assistants, readTextFile }
+}
+
+const emptyAgents = JSON.stringify({ schemaVersion: 1, items: [] })
+const writer = JSON.stringify([{ id: 'writer', name: 'Writer' }])
+
+it('updates the inactive Agent count only after both reads finish and reuses the templates', async () => {
+  const { user, agentTab, agents, assistants, readTextFile } = await leavePendingAgentTab()
+  await act(async () => assistants.resolve(writer))
+  expect(agentTab).toHaveAccessibleName('Agent —')
+  await act(async () => agents.resolve(emptyAgents))
+  expect(agentTab).toHaveAccessibleName('Agent 1')
+
+  await user.click(agentTab)
+  expect(screen.getByText('Writer')).toBeVisible()
+  expect(agentTab).toHaveAccessibleName('Agent 1')
+  expect(readTextFile).toHaveBeenCalledTimes(2)
+})
+
+it('shows zero on the inactive Agent tab when both catalogs finish empty', async () => {
+  const { agentTab, agents, assistants } = await leavePendingAgentTab()
+  await act(async () => agents.resolve(emptyAgents))
+  expect(agentTab).toHaveAccessibleName('Agent —')
+  await act(async () => assistants.resolve('[]'))
+  expect(agentTab).toHaveAccessibleName('Agent 0')
+})
+
+it.each(['agent', 'assistant'])('allows retry after a background %s catalog failure', async (failed) => {
+  const { user, agentTab, agents, assistants, readTextFile } = await leavePendingAgentTab()
+  await act(async () => {
+    const error = new Error('catalog unavailable')
+    if (failed === 'agent') {
+      agents.reject(error)
+      assistants.resolve('[]')
+    } else {
+      agents.resolve(emptyAgents)
+      assistants.reject(error)
+    }
+  })
+  expect(agentTab).toHaveAccessibleName('Agent —')
+  await user.click(agentTab)
+  expect(readTextFile).toHaveBeenCalledTimes(2)
+  const retry = within(screen.getByRole('alert')).getByRole('button', { name: 'Retry' })
+  readTextFile.mockImplementation(async (path) => (path.endsWith('/marketplace-agents.json') ? emptyAgents : writer))
+  await user.click(retry)
+  expect(await screen.findByText('Writer')).toBeVisible()
+  expect(agentTab).toHaveAccessibleName('Agent 1')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
 it('filters curated skills by category and search while keeping categories available', async () => {
   const user = userEvent.setup()
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
