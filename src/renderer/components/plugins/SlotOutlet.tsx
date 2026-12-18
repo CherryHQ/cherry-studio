@@ -1,4 +1,3 @@
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import type {
   AgentWorkspaceProvisionerOptionsContribution,
   AgentWorkspaceProvisionerOptionsProps
@@ -7,6 +6,7 @@ import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiPluginRegistry'
 
 import { DeclarativeOptionsRenderer } from './DeclarativeOptionsRenderer'
+import { PluginSurface } from './PluginSurface'
 
 export function SlotOutlet({
   entry,
@@ -18,13 +18,13 @@ export function SlotOutlet({
   const Component = contribution.component
   return (
     <ErrorBoundary key={JSON.stringify([pluginId, contribution.id])}>
-      <PluginScopeProvider pluginId={pluginId}>
+      <PluginSurface entry={entry}>
         {Component ? (
           <Component {...props} />
         ) : (
           <DeclarativeOptionsRenderer pluginId={pluginId} schema={contribution.schema} {...props} />
         )}
-      </PluginScopeProvider>
+      </PluginSurface>
     </ErrorBoundary>
   )
 }

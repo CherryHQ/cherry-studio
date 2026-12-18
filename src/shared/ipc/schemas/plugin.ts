@@ -1,5 +1,6 @@
 import * as z from 'zod'
 
+import { linkedPluginModuleSchema } from '../../utils/officialPluginModule'
 import { defineRoute } from '../define'
 
 // Storage keys include the settings namespace in the 512-character limit.
@@ -13,10 +14,20 @@ const serializedPluginErrorSchema = z.object({
   data: z.unknown().optional()
 })
 
+const officialUiRef = z.strictObject({
+  pluginId: z.string().min(1).max(128),
+  version: z.string(),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  generation: z.number().int().positive(),
+  trial: z.boolean()
+})
+export type OfficialUiRef = z.infer<typeof officialUiRef>
+
 const pluginDescriptorSummarySchema = z.object({
   id: z.string(),
   version: z.string(),
   builtin: z.boolean(),
+  officialUi: officialUiRef.optional(),
   installState: z.enum(['installed-enabled', 'installed-disabled', 'updating', 'uninstalling', 'uninstalled']),
   runtimeState: z.enum(['dormant', 'activating', 'active', 'draining', 'faulted', 'disposed']),
   generation: z.number().int().nonnegative(),
@@ -179,6 +190,16 @@ export const pluginRequestSchemas = {
   'plugin.rpc.cancel': defineRoute({
     input: z.object({ callId: z.string().min(1).max(128) }).strict(),
     output: z.object({ cancelled: z.boolean() })
+  }),
+  'plugin.official.ui.read': defineRoute({
+    input: officialUiRef,
+    output: z
+      .strictObject({ entry: linkedPluginModuleSchema, css: z.string(), lease: z.string().nullable() })
+      .nullable()
+  }),
+  'plugin.official.ui.ack': defineRoute({
+    input: z.strictObject({ pluginId: z.string().min(1).max(128), lease: z.uuid(), ok: z.boolean() }),
+    output: z.boolean()
   }),
   'plugin.ui_manifest': defineRoute({
     input: z.strictObject({ pluginId: z.string().min(1).max(128) }),

@@ -45,6 +45,12 @@ export const pluginHandlers: IpcHandlersFor<typeof pluginRequestSchemas> = {
   'plugin.rpc.cancel': async ({ callId }, { senderId }) => ({
     cancelled: senderId !== null && application.get('PluginRegistryService').cancelRpc(senderId, callId)
   }),
+  'plugin.official.ui.read': async (ref, { senderId }) =>
+    withSendingWindow(senderId, async (id) => application.get('PluginManagerService').officialWindows.read(ref, id)),
+  'plugin.official.ui.ack': async ({ pluginId, lease, ok }, { senderId }) =>
+    withSendingWindow(senderId, async (id) =>
+      application.get('PluginManagerService').officialWindows.ack(pluginId, id, lease, ok)
+    ),
   'plugin.ui_manifest': async ({ pluginId }) => application.get('PluginManagerService').readUiManifest(pluginId),
   'plugin.list': async () => application.get('PluginManagerService').listPlugins(),
   'plugin.catalog': async () => application.get('PluginManagerService').listCatalog(),
