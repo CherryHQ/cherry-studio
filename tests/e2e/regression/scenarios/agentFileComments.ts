@@ -171,13 +171,25 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     references.filter({ has: page.getByText(`${fileName} · ${label}`, { exact: true }) })
   const line = (editor: Locator, number: number) => editor.locator(`[data-line="${number}"]`)
   const revealLine = async (editor: Locator, number: number) => {
-    const targetLine = line(editor, number)
-    for (let attempt = 0; attempt < 5 && !(await targetLine.count()); attempt += 1) {
+    for (let attempt = 0; attempt < 6 && !(await line(editor, number).count()); attempt += 1) {
       await editor.hover({ position: { x: 40, y: 40 } })
       await page.mouse.wheel(0, 200)
     }
-    await targetLine.scrollIntoViewIfNeeded()
-    await expect(targetLine).toBeVisible()
+    // Virtualized rows are replaced while they scroll; retry against a fresh handle until visible.
+    await expect
+      .poll(
+        async () => {
+          try {
+            await line(editor, number).scrollIntoViewIfNeeded({ timeout: 2000 })
+            return await line(editor, number).isVisible()
+          } catch {
+            return false
+          }
+        },
+        { timeout: 15_000 }
+      )
+      .toBe(true)
+    await expect(line(editor, number)).toBeVisible()
   }
   const placeCaretOnLine = async (editor: Locator, number: number) => {
     const targetLine = line(editor, number)

@@ -198,13 +198,24 @@ const clipboardText = (page: Page) =>
   page.evaluate(async () => (await navigator.clipboard.readText()).replace(/\r\n/g, '\n'))
 
 async function dragSelect(page: Page, scope: Locator, text: string, start = 0, end = text.length): Promise<string> {
-  const points = await selectionPoints(scope, text, start, end)
-  await page.mouse.move(points.from.x, points.from.y)
-  await page.mouse.down()
-  await page.mouse.move(points.to.x, points.to.y, { steps: 12 })
-  await page.mouse.up()
-  await expect.poll(() => selectedText(page)).toBe(points.text)
-  return points.text
+  let last = ''
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const points = await selectionPoints(scope, text, start, end)
+    await page.mouse.move(points.from.x, points.from.y)
+    await page.mouse.down()
+    await page.mouse.move(points.to.x, points.to.y, { steps: 12 })
+    await page.mouse.up()
+    const matched = await expect
+      .poll(() => selectedText(page), { timeout: 3000 })
+      .toBe(points.text)
+      .then(
+        () => true,
+        () => false
+      )
+    if (matched) return points.text
+    last = await selectedText(page)
+  }
+  throw new Error(`MP-149 drag selected ${JSON.stringify(last)} instead of ${JSON.stringify(text.slice(start, end))}`)
 }
 
 async function shiftSelect(page: Page, scope: Locator, text: string, length = text.length): Promise<string> {
