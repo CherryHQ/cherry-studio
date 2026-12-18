@@ -373,6 +373,8 @@
   "agent.right_pane.info.workflows": "Fluxos de trabalho",
   "agent.right_pane.overview.in_progress": "Em curso",
   "agent.right_pane.overview.pending": "Pendente",
+  "agent.right_pane.overview.quota_resets_in": "Reinicia em {{duration}}",
+  "agent.right_pane.overview.quota_resetting_soon": "A reiniciar em breve",
   "agent.right_pane.overview.quota_weekly": "7d",
   "agent.right_pane.overview.show_all": "Mostrar tudo",
   "agent.right_pane.overview.show_less": "Mostrar menos",
