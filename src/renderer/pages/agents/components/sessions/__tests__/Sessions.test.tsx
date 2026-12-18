@@ -12,6 +12,8 @@ import { dataApiService } from '@renderer/data/DataApiService'
 import type * as AgentHooks from '@renderer/hooks/agent/useAgent'
 import type * as TabHooks from '@renderer/hooks/tab'
 import type * as ImageCaptureTargetsHook from '@renderer/hooks/useImageCaptureTargets'
+import { ipcApi } from '@renderer/ipc'
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import { popup } from '@renderer/services/popup'
 import type * as RecycleBinFeedback from '@renderer/services/recycleBinFeedback'
 import { toast } from '@renderer/services/toast'
@@ -29,6 +31,19 @@ vi.mock('@renderer/components/chat/archiveAgentSessionsPopup', () => ({
   archiveAgentSessionsPopup: archiveSessionsPopupMocks
 }))
 
+const boundConversationMocks = vi.hoisted(() => ({
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }[]>(),
+  archivePopup: { show: vi.fn() }
+}))
+
+vi.mock('@renderer/components/ScheduledTask/BoundConversationDelete', () => ({
+  boundConversationArchivePopup: boundConversationMocks.archivePopup
+}))
+vi.mock('@renderer/hooks/agent/useTaskRuns', async (importOriginal) => ({
+  ...(await importOriginal()),
+  useBoundTasks: () => boundConversationMocks.boundTasks
+}))
+
 const conversationOwnerPopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 const permanentDeletePopupMocks = vi.hoisted(() => ({ show: vi.fn() }))
 const deleteAgentPermanentlyMock = vi.hoisted(() => vi.fn())
@@ -41,7 +56,7 @@ vi.mock('@renderer/components/chat/DeleteConversationOwnerConfirmDialog', () => 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const React = await import('react')
   const actual = await importOriginal<typeof CherryStudioUi>()
-  const ContextMenuContext = React.createContext<{ onOpenChange?: (open: boolean) => void }>({})
+  const ContextMenuContext = React.createContext<{ open?: boolean; onOpenChange?: (open: boolean) => void }>({})
   const itemHandler = (onSelect: ((event: Event) => void) | undefined, props: Record<string, unknown>) => ({
     ...props,
     disabled: props.disabled as boolean | undefined,
@@ -53,16 +68,42 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
   return {
     ...actual,
     DragDropRoot: (await import('@test-mocks/dndDriver')).withManagerProbe(actual.DragDropRoot),
-    ContextMenu: ({ children, onOpenChange }: { children?: ReactNode; onOpenChange?: (open: boolean) => void }) => (
-      <ContextMenuContext value={{ onOpenChange }}>
+    ContextMenu: ({
+      children,
+      open,
+      onOpenChange
+    }: {
+      children?: ReactNode
+      open?: boolean
+      onOpenChange?: (open: boolean) => void
+    }) => (
+      <ContextMenuContext value={{ open, onOpenChange }}>
         <div data-testid="context-menu">{children}</div>
       </ContextMenuContext>
     ),
-    ContextMenuContent: ({ children, ...props }: { children?: ReactNode }) => (
-      <div data-testid="context-menu-content" {...props}>
-        {children}
-      </div>
-    ),
+    ContextMenuContent: ({
+      children,
+      onCloseAutoFocus,
+      ...props
+    }: {
+      children?: ReactNode
+      onCloseAutoFocus?: (event: Event) => void
+    }) => {
+      const { open } = React.use(ContextMenuContext)
+      const ref = React.useRef<HTMLDivElement>(null)
+      React.useEffect(() => {
+        const node = ref.current
+        if (open || !node || !onCloseAutoFocus) return
+        const name = 'focusScope.autoFocusOnUnmount'
+        node.addEventListener(name, onCloseAutoFocus, { once: true })
+        node.dispatchEvent(new Event(name, { cancelable: true }))
+      }, [open, onCloseAutoFocus])
+      return (
+        <div ref={ref} data-testid="context-menu-content" {...props}>
+          {children}
+        </div>
+      )
+    },
     ContextMenuItemContent: ({ children, hasSubmenu, icon, shortcut, ...props }: any) => (
       <span data-has-submenu={hasSubmenu ? 'true' : undefined} {...props}>
         {icon}
@@ -572,8 +613,12 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
 
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
-    request: (route: string, input: unknown) =>
-      route === 'ai.agent.restore' ? dataApiMocks.restoreAgent(input) : dataApiMocks.ipcRequest(route, input),
+    request: (route: string, input: unknown) => {
+      if (route === 'agent.workspace.environment.list_provisioners') return Promise.resolve([])
+      if (route === 'agent.workspace.environment.list_by_workspace')
+        return Promise.resolve({ workspacePath: '/project', environments: [] })
+      return route === 'ai.agent.restore' ? dataApiMocks.restoreAgent(input) : dataApiMocks.ipcRequest(route, input)
+    },
     on: vi.fn(() => () => undefined)
   }
 }))
@@ -634,6 +679,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.auto_rename': 'Generate task name',
         'agent.toolPermission.pending': 'Waiting for confirmation',
         'agent.toolPermission.pendingBadge': 'Pending',
+        'agent.session.copy.workspace_path': 'Copy project path',
         'agent.session.edit.title': 'Edit task name',
         'agent.session.file_manager.file_explorer': 'File Explorer',
         'agent.session.file_manager.files': 'Files',
@@ -665,9 +711,16 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.delete.error.failed': 'Failed to delete work directory',
         'agent.session.workdir.delete.title': 'Delete work directory',
         'agent.session.workdir.delete.trigger': 'Delete work directory',
-        'agent.session.workdir.rename.error.failed': 'Failed to rename work directory',
-        'agent.session.workdir.rename.title': 'Rename work directory',
-        'agent.session.workdir.rename.trigger': 'Rename work directory',
+        'agent.session.workdir.rename.error.failed': 'Failed to save project settings',
+        'agent.session.workdir.rename.title': 'Project settings',
+        'agent.session.workdir.rename.trigger': 'Project settings',
+        'agent.workspace.create.icon_aria': 'Select project icon',
+        'agent.workspace.create.icon_reset': 'Reset icon',
+        'agent.workspace.create.icon_tab_emoji': 'Emoji',
+        'agent.workspace.create.icon_tab_icons': 'Icons',
+        'agent.workspace.create.name_label': 'Project name',
+        'agent.workspace.create.name_placeholder': 'Enter a project name',
+        'agent.workspace.create.source.local_folder': 'Local folder',
         'agent.unpin.title': 'Unpin Agent',
         'chat.topics.delete.shortcut': 'Hold Ctrl to delete directly',
         'chat.topics.copy.image': 'Copy as Image',
@@ -675,6 +728,8 @@ vi.mock('react-i18next', () => ({
         'chat.topics.copy.plain_text': 'Copy as Plain Text',
         'chat.topics.copy.title': 'Copy',
         'common.cancel': 'Cancel',
+        'common.copied': 'Copied',
+        'common.copy_failed': 'Copy failed',
         'common.delete': 'Delete',
         'common.archive': 'Archive',
         'common.delete_permanently': 'Delete Permanently',
@@ -838,10 +893,15 @@ async function openSessionListOptions() {
   return screen.findByRole('menu', { name: /^Group by/ })
 }
 
+function getSessionArchiveAction(row: HTMLElement) {
+  fireEvent.contextMenu(row)
+  const contextMenu = row.closest('[data-testid="context-menu"]')
+  const menuContent = contextMenu?.querySelector('[data-testid="context-menu-content"]')
+  return within(menuContent as HTMLElement).getByRole('menuitem', { name: 'Archive' })
+}
+
 function deleteSessionRow(row: HTMLElement) {
-  act(() => {
-    fireEvent.click(within(row).getByLabelText('Archive'))
-  })
+  fireEvent.click(getSessionArchiveAction(row))
 }
 
 function readSessionListItems() {
@@ -898,6 +958,8 @@ describe('Sessions', () => {
   beforeAll(installDndDomStubs)
 
   beforeEach(() => {
+    boundConversationMocks.boundTasks.clear()
+    boundConversationMocks.archivePopup.show.mockReset().mockResolvedValue(null)
     dataApiMocks.agentRows = undefined
     preferenceMocks.values.clear()
     cacheMocks.values.clear()
@@ -1039,6 +1101,43 @@ describe('Sessions', () => {
     expect(screen.getByText(emptyGroupName)).toBeInTheDocument()
     expect(screen.getByText('Alpha session')).toBeInTheDocument()
     expect(screen.queryByText('Individually pinned task')).not.toBeInTheDocument()
+  })
+
+  it('shows a selected-row contribution only on the active session', ({ onTestFinished }) => {
+    const dispose = fixture.menu('agent.session.context', {
+      type: 'command',
+      command: 'plugin.example.inspect',
+      label: 'Inspect active session',
+      when: 'row.selected'
+    })
+    onTestFinished(dispose)
+    render(<SessionsForTest activeSessionId="session-a" />)
+    fireEvent.contextMenu(screen.getByText('Beta session'))
+    expect(screen.queryByRole('menuitem', { name: 'Inspect active session' })).not.toBeInTheDocument()
+    fireEvent.contextMenu(screen.getByText('Alpha session'))
+    expect(screen.getByRole('menuitem', { name: 'Inspect active session' })).toBeInTheDocument()
+  })
+
+  it('probes only the added workspace when the session list grows', ({ onTestFinished }) => {
+    const request = vi.spyOn(ipcApi, 'request')
+    onTestFinished(() => request.mockRestore())
+    const first = createSession()
+    const second = createSession({
+      id: 'session-b',
+      name: 'Beta session',
+      workspaceId: 'ws-b',
+      workspace: makeWorkspace('/Users/jd/project-b', { id: 'ws-b' })
+    })
+    setupSessions({ sessions: [first] })
+    const view = render(<SessionsForTest />)
+    setupSessions({ sessions: [first, second] })
+    view.rerender(<SessionsForTest />)
+    setupSessions({ sessions: [second] })
+    view.rerender(<SessionsForTest />)
+    expect(request.mock.calls.filter(([route]) => route === 'agent.workspace.environment.list_provisioners')).toEqual([
+      ['agent.workspace.environment.list_provisioners', { workspaceId: 'ws-a' }],
+      ['agent.workspace.environment.list_provisioners', { workspaceId: 'ws-b' }]
+    ])
   })
 
   it('loads agent session export code only when an export action runs', async () => {
@@ -2019,6 +2118,57 @@ describe('Sessions', () => {
     )
   })
 
+  describe('a conversation a scheduled task reports to', () => {
+    beforeEach(() => {
+      boundConversationMocks.boundTasks.set('session-a', [
+        { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' }
+      ])
+    })
+
+    it('archives nothing when the user cancels the choice', async () => {
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() =>
+        expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
+          conversationName: 'Alpha session',
+          taskNames: ['Daily digest']
+        })
+      )
+      expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      { deleteTask: false, taskDeletes: 0 },
+      { deleteTask: true, taskDeletes: 1 }
+    ])('archives it and deletes its task only when chosen ($deleteTask)', async ({ deleteTask, taskDeletes }) => {
+      boundConversationMocks.archivePopup.show.mockResolvedValue({ deleteTask })
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Alpha session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
+      await vi.waitFor(() =>
+        expect(dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete')).toHaveLength(
+          taskDeletes
+        )
+      )
+      if (deleteTask) {
+        expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
+          agentId: 'agent-1',
+          taskId: 'task-daily'
+        })
+      }
+    })
+
+    it('archives other conversations without asking', async () => {
+      render(<SessionsForTest />)
+      deleteSessionRow(screen.getByText('Beta session').closest('[role="option"]') as HTMLElement)
+
+      await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-b'))
+      expect(boundConversationMocks.archivePopup.show).not.toHaveBeenCalled()
+    })
+  })
+
   it('names the archived session as displayed while its rename is still saving', async () => {
     sessionDataMocks.updateSession.mockReturnValueOnce(new Promise(() => {}))
     render(<SessionsForTest />)
@@ -2238,7 +2388,8 @@ describe('Sessions', () => {
         })
 
         fireEvent.contextMenu(session)
-        fireEvent.click(menuContent.getByRole('menuitem', { name: 'Open in New Window' }))
+        const reopenedMenu = within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement)
+        fireEvent.click(reopenedMenu.getByRole('menuitem', { name: 'Open in New Window' }))
         act(() => {
           for (const callback of animationFrameCallbacks.splice(0)) callback(0)
         })
@@ -2402,7 +2553,7 @@ describe('Sessions', () => {
     expect(pinnedRow?.querySelector('[data-resource-list-leading-slot="true"]') ?? null).not.toBeInTheDocument()
   })
 
-  it('allows archiving pinned sessions from the inline actions', async () => {
+  it('archives pinned sessions from the context menu only', async () => {
     const user = userEvent.setup()
     setupSessions({
       sessions: [
@@ -2419,7 +2570,8 @@ describe('Sessions', () => {
     const unpinButton = within(pinnedRow as HTMLElement).getByLabelText('Unpin task')
     expect(unpinButton).toBeInTheDocument()
     expect(unpinButton).toHaveAttribute('aria-pressed', 'true')
-    await user.click(within(pinnedRow as HTMLElement).getByRole('button', { name: 'Archive' }))
+    expect(within(pinnedRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    await user.click(getSessionArchiveAction(pinnedRow as HTMLElement))
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-pinned'))
   })
 
@@ -2431,11 +2583,8 @@ describe('Sessions', () => {
     render(<SessionsForTest />)
 
     const sessionRow = screen.getByText('Alpha session').closest('[role="option"]')
-    const deleteButton = within(sessionRow as HTMLElement).getByLabelText('Archive')
-
-    act(() => {
-      fireEvent.click(deleteButton)
-    })
+    expect(within(sessionRow as HTMLElement).queryByRole('button', { name: 'Archive' })).not.toBeInTheDocument()
+    deleteSessionRow(sessionRow as HTMLElement)
 
     await vi.waitFor(() => expect(sessionDataMocks.deleteSession).toHaveBeenCalledWith('session-a'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -3326,6 +3475,48 @@ describe('Sessions', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
+  // Catches a conversation several tasks bind deleting only one of them when the user asks for all.
+  it('offers to delete the tasks bound to a conversation, and deletes them all after the conversation', async () => {
+    boundConversationMocks.boundTasks.set('session-b', [
+      { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' },
+      { id: 'task-weekly', agentId: 'agent-1', name: 'Weekly review' }
+    ])
+    permanentDeletePopupMocks.show.mockImplementation(
+      async (params: { action: (deleteBoundTask: boolean) => Promise<void> }) => {
+        await params.action(true)
+        return true
+      }
+    )
+    render(<SessionsForTest activeSessionId="session-b" />)
+
+    await openPermanentDelete('Beta session')
+
+    expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'conversation',
+        name: 'Beta session',
+        boundTaskNames: ['Daily digest', 'Weekly review']
+      })
+    )
+    await vi.waitFor(() =>
+      expect(
+        dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete').map(([, body]) => body)
+      ).toEqual([
+        { agentId: 'agent-1', taskId: 'task-daily' },
+        { agentId: 'agent-1', taskId: 'task-weekly' }
+      ])
+    )
+    expect(sessionDataMocks.deleteSessionWithOutcome).toHaveBeenCalledWith('session-b', {
+      permanent: true,
+      showFeedback: false
+    })
+    expect(sessionDataMocks.deleteSessionWithOutcome.mock.invocationCallOrder[0]).toBeLessThan(
+      dataApiMocks.ipcRequest.mock.invocationCallOrder[
+        dataApiMocks.ipcRequest.mock.calls.findIndex(([route]) => route === 'ai.agent.task.delete')
+      ]
+    )
+  })
+
   it('keeps the confirmation open when permanent delete fails and succeeds on retry', async () => {
     const setActiveSessionId = vi.fn()
     sessionDataMocks.deleteSessionWithOutcome
@@ -3977,7 +4168,8 @@ describe('Sessions', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
   })
 
-  it('renames a workspace group through the workspace update endpoint', async () => {
+  it('updates a workspace group name and icon through the project settings dialog', async () => {
+    const user = userEvent.setup()
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
     ]
@@ -3985,12 +4177,13 @@ describe('Sessions', () => {
 
     const workdirGroup = screen.getByRole('button', { name: 'Project A Workspace' }).closest('div')
     expect(workdirGroup).not.toBeNull()
-    await userEvent.setup().click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename work directory' }))
+    await user.click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Rename work directory')
-    const input = within(dialog).getByLabelText('Name')
+    expect(dialog).toHaveTextContent('Project settings')
+    expect(dialog).toHaveTextContent('/Users/jd/project-a')
+    const input = within(dialog).getByLabelText('Project name')
     expect(input).toHaveValue('Project A Workspace')
 
     fireEvent.change(input, { target: { value: 'Renamed Workspace' } })
@@ -4004,6 +4197,28 @@ describe('Sessions', () => {
     )
 
     expect(toast.success).toHaveBeenCalledWith('Saved')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    dataApiMocks.updateWorkspace.mockClear()
+
+    const refreshedWorkdirGroup = screen
+      .getByRole('button', { name: 'Project A Workspace', expanded: true })
+      .closest('[data-ui="chat.group-header"]')
+    expect(refreshedWorkdirGroup).not.toBeNull()
+    await user.click(within(refreshedWorkdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
+
+    const iconDialog = await screen.findByRole('dialog')
+    await user.click(within(iconDialog).getByRole('button', { name: 'Select project icon' }))
+    await user.click(await screen.findByRole('radio', { name: 'rocket' }))
+    await user.click(within(iconDialog).getByRole('button', { name: 'Save' }))
+
+    await vi.waitFor(() =>
+      expect(dataApiMocks.updateWorkspace).toHaveBeenCalledWith({
+        body: { icon: 'lucide:rocket' },
+        params: { workspaceId: 'ws-a' }
+      })
+    )
   })
 
   it('deletes a workspace group through the workspace delete endpoint', async () => {

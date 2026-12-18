@@ -8,7 +8,7 @@ export interface EmojiPickerProps {
 }
 
 const PICKER_FRAME_CLASS =
-  'h-88 max-h-[min(22rem,calc(100vh-6rem))] w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-popover text-popover-foreground'
+  'h-88 max-h-[min(22rem,calc(100vh-6rem))] w-80 max-w-[min(100%,calc(100vw-2rem))] rounded-lg bg-popover text-popover-foreground'
 
 const EmojiPicker: FC<EmojiPickerProps> = (props) => {
   const { t } = useTranslation()

@@ -69,7 +69,7 @@ icon: globe
 | **Bocha（博查）** | API | 搜索 | 面向 AI 场景的中文搜索 API，实时网页 + 结构化结果 |
 | **Exa** | API | 搜索 | 为 AI 应用设计的神经搜索，擅长语义检索 |
 | **Zhipu（智谱）** | API | 搜索 | 智谱 GLM Web Search，联网搜索与实时信息 |
-| **Querit** | API | 搜索 | 面向 AI 应用的网页检索服务 |
+| **Querit** | API | 搜索 · URL 获取 | 面向 AI 应用的网页检索与正文读取服务 |
 | **SearXNG** | API | 搜索 | 可自托管的免费元搜索引擎 |
 | **Firecrawl** | API | 搜索 | 网页抓取与搜索，可将结果转 Markdown |
 | **Jina** | API | 搜索 · URL 获取 | Jina Reader；也是 **默认的 URL 获取服务商** |

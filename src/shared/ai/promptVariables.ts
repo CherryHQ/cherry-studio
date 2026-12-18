@@ -34,6 +34,21 @@ const SOURCED_VARIABLES = [
 export const containsSupportedVariables = (prompt: string): boolean =>
   SUPPORTED_VARIABLES.some((variable) => prompt.includes(variable))
 
+function formatPromptDateTime(now: Date): string {
+  // Day.js rounds historical system offsets to 15-minute increments.
+  const offset = -now.getTimezoneOffset()
+  // ISO offsets have minute precision. Some runtimes truncate the offset but keep local seconds.
+  if (!Number.isInteger(offset) || now.getSeconds() !== now.getUTCSeconds()) {
+    return now.toISOString()
+  }
+
+  const minutes = Math.abs(offset)
+  const hoursPart = String(Math.floor(minutes / 60)).padStart(2, '0')
+  const minutesPart = String(minutes % 60).padStart(2, '0')
+  const zone = `${offset < 0 ? '-' : '+'}${hoursPart}:${minutesPart}`
+  return `${dayjs(now).format('YYYY-MM-DDTHH:mm:ss')}${zone}`
+}
+
 export async function replacePromptVariables(
   prompt: string,
   modelName: string | undefined,
@@ -59,13 +74,7 @@ export async function replacePromptVariables(
   }
 
   if (prompt.includes('{{datetime}}')) {
-    // Day.js rounds historical system offsets to 15-minute increments.
-    const offset = -now.getTimezoneOffset()
-    const minutes = Math.abs(offset)
-    const hoursPart = String(Math.floor(minutes / 60)).padStart(2, '0')
-    const minutesPart = String(minutes % 60).padStart(2, '0')
-    const zone = `${offset < 0 ? '-' : '+'}${hoursPart}:${minutesPart}`
-    values.set('{{datetime}}', `${dayjs(now).format('YYYY-MM-DDTHH:mm:ss')}${zone}`)
+    values.set('{{datetime}}', formatPromptDateTime(now))
   }
 
   for (const [variable, source, fallback] of SOURCED_VARIABLES) {

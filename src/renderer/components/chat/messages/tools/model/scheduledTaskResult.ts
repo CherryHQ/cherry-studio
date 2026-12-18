@@ -1,15 +1,16 @@
 import { getToolName, isToolUIPart } from 'ai'
 
 import { CRON_TOOL_NAME } from '@shared/ai/builtinTools'
+import { CHERRY_MCP_SERVER, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
 import { projectToolCall } from './projectToolCall'
 import { getToolCallRawOutput, type ToolCallView } from './toolCallView'
 
-const CHERRY_TOOLS_SERVER_ID = 'cherry-tools'
-const TASK_WRITE_ACTIONS = new Set(['add', 'update'])
-// saveJob in cherryAutonomyTools reports `Job created:` / `Job updated:` followed by the task JSON.
-const TASK_WRITE_OUTPUT_PATTERN = /^Job (?:created|updated):\s*/
+const TASK_WRITE_ACTIONS = new Set(['add', 'update', 'pause', 'resume'])
+// cherryAutonomyTools reports `Job created:` / `updated:` / `paused:` / `resumed:`, the task JSON, then optional
+// notes after a blank line; pretty-printed JSON never holds a blank line.
+const TASK_WRITE_OUTPUT_PATTERN = /^Job (?:created|updated|paused|resumed):\s*/
 
 export interface ScheduledTaskResult {
   taskId: string
@@ -34,7 +35,7 @@ export function parseScheduledTaskResult(value: unknown): ScheduledTaskResult | 
 
   let task: unknown
   try {
-    task = JSON.parse(text.replace(TASK_WRITE_OUTPUT_PATTERN, ''))
+    task = JSON.parse(text.replace(TASK_WRITE_OUTPUT_PATTERN, '').split('\n\n', 1)[0])
   } catch {
     return undefined
   }
@@ -44,7 +45,12 @@ export function parseScheduledTaskResult(value: unknown): ScheduledTaskResult | 
 
 export function isTaskWriteToolResponse(view: ToolCallView): boolean {
   const { mcp } = view.identity
-  if (mcp?.serverId !== CHERRY_TOOLS_SERVER_ID || mcp.toolName !== CRON_TOOL_NAME) return false
+  if (
+    normalizeCherryMcpServerId(mcp?.serverId) !== CHERRY_MCP_SERVER.CHERRY_TOOLS ||
+    mcp?.toolName !== CRON_TOOL_NAME
+  ) {
+    return false
+  }
   const action = isRecord(view.input) ? view.input.action : undefined
   return typeof action === 'string' && TASK_WRITE_ACTIONS.has(action)
 }

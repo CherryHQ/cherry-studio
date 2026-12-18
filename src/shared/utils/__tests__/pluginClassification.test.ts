@@ -114,6 +114,33 @@ describe('pluginClassification', () => {
     expect(isPluginManagedSkill({ source: 'marketplace', sourcePluginId: null })).toBe(false)
   })
 
+  it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef', 'skill-system-ordinary'])(
+    'keeps catalog-confirmed local folder skill %s local',
+    (id) => {
+      expect(
+        resolveEffectiveSkillSource(
+          { source: 'plugin', sourceUrl: 'file:///tmp/local-skill', sourcePluginId: id, namespace: id },
+          new Set([id])
+        )
+      ).toBe('local')
+    }
+  )
+
+  it('preserves system imports whose catalog installation source is local', () => {
+    const id = 'skill-system-large-skill-1a2b3c4d'
+    expect(
+      resolveEffectiveSkillSource(
+        {
+          source: 'plugin',
+          sourceUrl: 'file:///Users/demo/.codex/skills/large-skill',
+          sourcePluginId: id,
+          namespace: 'codex'
+        },
+        new Set([id])
+      )
+    ).toBe('system')
+  })
+
   it('derives the effective skill source for standalone wrapper installs', () => {
     expect(
       resolveEffectiveSkillSource({
@@ -152,6 +179,14 @@ describe('pluginClassification', () => {
         source: 'plugin',
         sourceUrl: 'file:///tmp/my-skill.zip',
         sourcePluginId: 'skill-zip-my-skill-1a2b3c4d'
+      })
+    ).toBe('local')
+
+    expect(
+      resolveEffectiveSkillSource({
+        source: 'plugin',
+        sourceUrl: 'file:///tmp/dir',
+        sourcePluginId: 'skill-local-dir-89abcdef'
       })
     ).toBe('local')
 

@@ -149,7 +149,6 @@ describe('Agent create and configure tools', () => {
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
     })
-    MockApplicationUtils.setService('AgentJobsService', { waitForHeartbeat: vi.fn(async () => undefined) })
     MockApplicationUtils.setService('AgentSessionRuntimeService', {
       getInteractionState: () => ({ currentTurn: 'interactive', userResponse: 'stream' })
     })
@@ -258,8 +257,7 @@ describe('Agent create and configure tools', () => {
         knowledgeBaseIds: [KNOWLEDGE_BASE],
         mcpServerIds: ['mcp-1'],
         disabledTools: ['bash'],
-        language: 'English',
-        heartbeat: { enabled: true, intervalMinutes: 45, timeoutMinutes: 5 }
+        language: 'English'
       })
 
       expect(result.isError, toolText(result)).not.toBe(true)
@@ -278,17 +276,14 @@ describe('Agent create and configure tools', () => {
       expect(agent.configuration).toMatchObject({
         avatar: '🧐',
         permission_mode: 'acceptEdits',
-        language: 'English',
-        heartbeat_enabled: true,
-        heartbeat_interval: 45,
-        heartbeat_timeout_minutes: 5
+        language: 'English'
       })
       expect(skillEnabledFor(agent.id, USER_SKILL)).toBe(true)
       expect(liveAgents().map((entry) => entry.id)).toContain(agent.id)
       expect(result.structuredContent).toMatchObject({ ok: true, name: 'Reviewer', emoji: '🧐' })
       expect(output.summary).toContain('Model: Other Model')
       expect(result.structuredContent).toMatchObject({
-        highlights: ['Other Model', 'Auto-accept Edits', 'Heartbeat check']
+        highlights: ['Other Model', 'Auto-accept Edits']
       })
     })
 
@@ -759,16 +754,6 @@ describe('Agent create and configure tools', () => {
         isEnabled: true
       })
       expect(skillEnabledFor('target', BUILTIN_SKILL)).toBe(true)
-    })
-
-    it('shows a schedule-only heartbeat change while the heartbeat is off', () => {
-      seedAgent('target')
-
-      const preview = previewAgentConfigChange(
-        pendingApproval('mcp__assistant__update_agent', { agentId: 'target', heartbeat: { intervalMinutes: 60 } })
-      )
-
-      expect(preview).toMatchObject({ ok: true, summary: [expect.stringContaining('60 min')] })
     })
 
     // The approval shows the new resource instead of its raw arguments, which carry the whole prompt.

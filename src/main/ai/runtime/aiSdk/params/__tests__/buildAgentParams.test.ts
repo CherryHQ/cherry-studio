@@ -267,6 +267,109 @@ describe('buildAgentParams provider resolution', () => {
     }
   })
 
+  describe('Command Code outbound requests', () => {
+    const header = 'CommandCode-Session-Id'
+    beforeEach(() => {
+      const key = vi
+        .spyOn(providerService, 'resolveApiKey')
+        .mockReturnValue({ value: 'test-key', apiKeySelection: { attribution: 'unknown' } })
+      return () => key.mockRestore()
+    })
+    async function send(
+      id: string,
+      endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      extraHeaders: Record<string, string> = {},
+      headers?: Record<string, string | undefined>,
+      providerId = 'commandcode'
+    ) {
+      const { resolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
+      const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const provider = makeProvider({
+        id: providerId,
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: preset.endpointConfigs ?? undefined,
+        settings: { extraHeaders }
+      })
+      const built = await buildAgentParams({
+        provider,
+        model: makeModel({
+          id: createUniqueModelId(providerId, 'test'),
+          providerId,
+          apiModelId: 'test',
+          endpointTypes: [endpoint]
+        }),
+        signal: undefined,
+        request: { conversation: { id, topicId: id }, requestOptions: { headers } }
+      })
+      const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
+      const model = await resolveLanguageModel<AppProviderSettingsMap>(
+        built.sdkConfig.providerId,
+        { ...built.sdkConfig.providerSettings, fetch },
+        built.sdkConfig.modelId,
+        built.plugins
+      )
+      await expect(
+        generateText({ model, prompt: 'Hi', headers: built.options.headers, maxRetries: 0 })
+      ).rejects.toThrow('request captured')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      const [url, init] = fetch.mock.calls[0]
+      expect(init?.method).toBe('POST')
+      return { url: String(url), headers: new Headers(init?.headers) }
+    }
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('uses the topic across requests to %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint)
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+      }
+    })
+
+    it.each(['会话', 'a'.repeat(257), 'bad\nid'])(
+      'maps invalid session %s to a stable printable identifier',
+      async (id) => {
+        const value = (await send(id)).headers.get(header)
+        expect(value).toMatch(/^[!-~]{1,256}$/)
+        expect((await send(id)).headers.get(header)).toBe(value)
+        expect((await send(id + '2')).headers.get(header)).not.toBe(value)
+      }
+    )
+
+    it('uses a fresh printable session when no identifier is available', async () => {
+      const first = (await send('  ')).headers.get(header)
+      expect(first).toMatch(/^[!-~]{1,256}$/)
+      expect((await send('  ')).headers.get(header)).not.toBe(first)
+    })
+
+    it.each([
+      { extra: 'custom', caller: undefined, expected: 'custom' },
+      { extra: '', caller: 'caller', expected: 'caller' },
+      { extra: '', caller: undefined, expected: 'topic' },
+      { extra: '  ', caller: undefined, expected: 'topic' }
+    ])('preserves overrides and skips empty defaults for $expected ($extra)', async ({ extra, caller, expected }) => {
+      const sent = await send(
+        'topic',
+        undefined,
+        { [header]: extra },
+        { 'COMMANDCODE-SESSION-ID': caller, 'X-Other': 'kept' }
+      )
+      expect(sent.headers.get(header)).toBe(expected)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+
+    it('leaves unrelated compatible providers alone even on the same host', async () => {
+      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
+      expect(sent.headers.has(header)).toBe(false)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+  })
+
   it('fills the conversation header a provider declares from the request conversation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: 'x-opencode-session' },
@@ -296,6 +399,13 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it.each([
+    {
+      scenario: 'Command Code repair',
+      sessionHeader: 'CommandCode-Session-Id',
+      content: ['{"query":"fixed"}'],
+      attempts: 1,
+      repaired: true
+    },
     { scenario: 'valid on first response', content: ['{"query":"fixed"}'], attempts: 1, repaired: true },
     {
       scenario: 'caller session override',
@@ -332,14 +442,23 @@ describe('buildAgentParams provider resolution', () => {
     }
   ])(
     'repairs tool arguments on the same model and session when $scenario',
-    async ({ callerHeaders, content, maxRetries, finishReason = 'stop', attempts, repaired: valid }) => {
+    async ({
+      sessionHeader = 'x-opencode-session',
+      callerHeaders,
+      content,
+      maxRetries,
+      finishReason = 'stop',
+      attempts,
+      repaired: valid
+    }) => {
+      const providerId = sessionHeader === 'CommandCode-Session-Id' ? 'commandcode' : 'opencode'
       const outgoing: Headers[] = []
       resolveProviderAiSdkConfigMock.mockResolvedValue({
         config: {
           providerId: 'openai-compatible',
-          conversationHeader: 'x-opencode-session',
+          conversationHeader: sessionHeader,
           providerSettings: {
-            name: 'opencode',
+            name: providerId,
             baseURL: 'https://provider.test/v1',
             fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
               const responseContent = content[outgoing.length]
@@ -361,8 +480,8 @@ describe('buildAgentParams provider resolution', () => {
       const { options } = await buildAgentParams({
         request: { conversation: CONVERSATION, requestOptions: { headers: callerHeaders, maxRetries } },
         signal: undefined,
-        provider: makeProvider({ id: 'opencode' }),
-        model: makeModel({ id: 'opencode::glm-5', providerId: 'opencode', apiModelId: 'glm-5' })
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({ id: createUniqueModelId(providerId, 'glm-5'), providerId, apiModelId: 'glm-5' })
       })
       const repaired = await options.repairToolCall!({
         system: undefined,
@@ -380,7 +499,7 @@ describe('buildAgentParams provider resolution', () => {
       else expect(repaired).toBeNull()
       expect(outgoing).toHaveLength(attempts)
       for (const headers of outgoing) {
-        expect(headers.get('x-opencode-session')).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
+        expect(headers.get(sessionHeader)).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
       }
     }
   )
@@ -1211,7 +1330,9 @@ describe('buildAgentParams standard model parameters', () => {
   async function deepSeekRequestBody(
     apiModelId: string,
     customParameters: Model['customParameters'],
-    reasoningEffort?: AiChatRequest['reasoningEffort']
+    reasoningEffort?: AiChatRequest['reasoningEffort'],
+    providerId = 'deepseek',
+    presetProviderId?: string
   ) {
     const requests: { url: string; body: unknown }[] = []
     const fetch: typeof globalThis.fetch = async (input, init) => {
@@ -1224,24 +1345,45 @@ describe('buildAgentParams standard model parameters', () => {
         choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }]
       })
     }
-    resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
-      config: {
-        providerId: 'deepseek',
-        providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
-      },
-      credentialReceipt: { attribution: 'auth', method: 'api-key' }
-    })
+    if (presetProviderId) {
+      const { resolveProviderAiSdkConfig: actualResolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(async (p, m, opts) => {
+        const apiKey = vi.spyOn(providerService, 'resolveApiKey').mockReturnValue({
+          value: 'test-key',
+          apiKeySelection: { attribution: 'unknown' }
+        })
+        try {
+          const resolved = await actualResolveProviderAiSdkConfig(p, m, opts)
+          resolved.config.providerSettings.fetch = fetch
+          return resolved
+        } finally {
+          apiKey.mockRestore()
+        }
+      })
+    } else {
+      resolveProviderAiSdkConfigMock.mockResolvedValueOnce({
+        config: {
+          providerId: 'deepseek',
+          providerSettings: { baseURL: 'https://api.deepseek.com/v1', apiKey: 'test-key', fetch }
+        },
+        credentialReceipt: { attribution: 'auth', method: 'api-key' }
+      })
+    }
     const { sdkConfig, options } = await buildAgentParams({
       request: { conversation: CONVERSATION, ...(reasoningEffort !== undefined && { reasoningEffort }) },
       signal: undefined,
       provider: makeProvider({
-        id: 'deepseek',
+        id: providerId,
+        presetProviderId,
         defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
-        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek' } }
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { adapterFamily: 'deepseek', baseUrl: 'https://api.deepseek.com/v1' }
+        }
       }),
       model: makeModel({
-        id: `deepseek::${apiModelId}`,
-        providerId: 'deepseek',
+        id: createUniqueModelId(providerId, apiModelId),
+        providerId,
         apiModelId,
         customParameters
       })
@@ -1447,6 +1589,53 @@ describe('buildAgentParams standard model parameters', () => {
       'low'
     )
     expect(body).toHaveProperty('reasoning_effort', 'low')
+  })
+
+  describe('derived DeepSeek Chat namespace effort (#28139)', () => {
+    const alias = 'custom-deepseek'
+    async function requestBody(parameters: Model['customParameters'], effort?: AiChatRequest['reasoningEffort']) {
+      const body = await deepSeekRequestBody('deepseek-v4-flash', parameters, effort, alias, 'deepseek')
+      expect(body).not.toHaveProperty('reasoningEffort')
+      expect(body).not.toHaveProperty(alias)
+      expect(body).not.toHaveProperty('deepseek')
+      return body
+    }
+
+    it.each(['', '  ', '\t ', '\t\n'])('keeps Max for blank alias effort %j', async (reasoningEffort) => {
+      const body = await requestBody([{ name: alias, type: 'json', value: JSON.stringify({ reasoningEffort }) }], 'max')
+      expect(body).toHaveProperty('reasoning_effort', 'max')
+    })
+
+    it('omits blank alias effort without a selection and preserves siblings and input', async () => {
+      const namespace = { reasoningEffort: '\t ', logprobs: true }
+      const body = await requestBody([{ name: alias, type: 'json', value: namespace }])
+      expect(body).not.toHaveProperty('reasoning_effort')
+      expect(body).toHaveProperty('logprobs', true)
+      expect(namespace).toEqual({ reasoningEffort: '\t ', logprobs: true })
+    })
+
+    it.each([
+      [alias, '{"reasoningEffort":"high"}', 'high'],
+      [alias, '{}', 'max'],
+      ['deepseek', '{"reasoningEffort":"  "}', 'max']
+    ])('sends %s namespace %s with effort %s', async (name, value, expected) => {
+      const body = await requestBody([{ name, type: 'json', value }], 'max')
+      expect(body).toHaveProperty('reasoning_effort', expected)
+    })
+
+    it.each([
+      [alias, 'deepseek'],
+      ['deepseek', alias]
+    ])('keeps valid %s effort when %s is blank', async (valid, blank) => {
+      const body = await requestBody(
+        [
+          { name: valid, type: 'json', value: { reasoningEffort: 'high' } },
+          { name: blank, type: 'json', value: { reasoningEffort: ' ' } }
+        ],
+        'max'
+      )
+      expect(body).toHaveProperty('reasoning_effort', 'high')
+    })
   })
 
   it('keeps OpenAI store out of native Gemini requests while preserving custom Gemini fields', async () => {

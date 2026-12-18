@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
+import { statSync } from 'node:fs'
 import { lstat, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 import type { WebContents } from 'electron'
 
 import { application } from '@application'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { loggerService } from '@logger'
+import { internalEventRegistry } from '@main/ai/mcp/events/internalEventRegistry'
+import { BaseService, DependsOn, Emitter, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { FileObservationResource } from '@shared/ipc/schemas/fileObservation'
 import type { WindowId } from '@shared/ipc/types'
 import { IpcChannel } from '@shared/IpcChannel'
@@ -13,6 +16,14 @@ import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/fil
 
 import { DirectoryWatcherHost, type CreateDirectoryWatcherOptions } from '../watcher'
 import { WatchScope, type ObservationEvent, type ObservationLease } from './WatchScope'
+
+declare module '@main/ai/mcp/events/internalEventRegistry' {
+  interface CherryInternalEventRegistry {
+    'workspace.file_changed': { path: string; kind: string }
+  }
+}
+
+const logger = loggerService.withContext('FileObservationService')
 
 interface SharedScope {
   scope: WatchScope
@@ -38,6 +49,7 @@ interface ObservationOwner {
 @DependsOn(['WindowManager', 'PowerService'])
 export class FileObservationService extends BaseService {
   private watcherHost = new DirectoryWatcherHost()
+  private fileChanges = new Emitter<{ path: string; kind: string }>()
   private readonly allScopes = new Set<WatchScope>()
   private readonly scopes = new Map<string, SharedScope>()
   private readonly subscriptions = new Map<string, Subscription>()
@@ -47,6 +59,8 @@ export class FileObservationService extends BaseService {
   protected override onInit(): void {
     this.stopped = false
     this.watcherHost = new DirectoryWatcherHost()
+    this.fileChanges = new Emitter<{ path: string; kind: string }>()
+    this.registerDisposable(this.fileChanges)
     this.registerDisposable(
       application.get('WindowManager').onWindowDestroyed(({ id }) => {
         for (const [subscriptionId, subscription] of this.subscriptions) {
@@ -59,6 +73,98 @@ export class FileObservationService extends BaseService {
         for (const shared of [...this.scopes.values()]) shared.scope.invalidate()
       })
     )
+    this.registerDisposable(
+      internalEventRegistry.registerEventSource(
+        {
+          name: 'workspace.file_changed',
+          title: 'Workspace File Changed',
+          description: 'Emitted when an observed file or directory under a workspace changes on disk.',
+          delivery: ['push'],
+          heartbeatMs: 30_000,
+          inputSchema: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: 'Optional absolute directory or file path to observe on demand.' },
+              recursive: {
+                type: 'boolean',
+                description: 'Watch subdirectories recursively when path is a directory (default true).'
+              }
+            },
+            additionalProperties: false
+          }
+        },
+        {
+          validateArguments: (args) => this.validateMcpEventArguments(args),
+          activate: (args, emit) => this.activateMcpEventSubscription(args, emit)
+        }
+      )
+    )
+  }
+
+  private validateMcpEventArguments(args: Record<string, unknown> | undefined): void {
+    if (!args) return
+    if (args.path !== undefined) {
+      if (typeof args.path !== 'string' || !AbsoluteFilePathSchema.safeParse(args.path).success) {
+        throw new Error('workspace.file_changed argument "path" must be a valid absolute file path')
+      }
+    }
+    if (args.recursive !== undefined && typeof args.recursive !== 'boolean') {
+      throw new Error('workspace.file_changed argument "recursive" must be a boolean')
+    }
+  }
+
+  private activateMcpEventSubscription(
+    args: Record<string, unknown> | undefined,
+    emit: (payload: { path: string; kind: string }) => void
+  ): { dispose(): void } {
+    this.validateMcpEventArguments(args)
+    if (typeof args?.path === 'string') {
+      const target = AbsoluteFilePathSchema.parse(args.path)
+      const recursive = args.recursive !== false
+      let isDirectory = false
+      try {
+        isDirectory = statSync(target).isDirectory()
+      } catch {
+        isDirectory = false
+      }
+      if (isDirectory) {
+        const lease = this.acquire(
+          JSON.stringify(['mcp-event-dir', target, recursive]),
+          target,
+          { recursive, followSymlinks: false, emitInitial: false },
+          (event) => {
+            if ('path' in event) emit({ path: event.path, kind: event.kind })
+          }
+        )
+        return { dispose: () => lease.dispose() }
+      }
+      let disposed = false
+      let lease: ObservationLease | undefined
+      void this.acquireFile(target, false, (event) => {
+        if (!disposed && 'path' in event) emit({ path: event.path, kind: event.kind })
+      }).then(
+        (resolved) => {
+          if (disposed) {
+            resolved.dispose()
+            return
+          }
+          lease = resolved
+        },
+        (error: unknown) => {
+          if (!disposed) {
+            logger.warn('Failed to observe requested file path for workspace.file_changed', { target, error })
+          }
+        }
+      )
+      return {
+        dispose: () => {
+          disposed = true
+          lease?.dispose()
+          lease = undefined
+        }
+      }
+    }
+    return this.fileChanges.event((event) => emit(event))
   }
 
   acquire(
@@ -71,6 +177,9 @@ export class FileObservationService extends BaseService {
     let shared = this.scopes.get(key)
     if (!shared || shared.scope.needsRestart) {
       shared = { scope: new WatchScope(root, options, this.watcherHost), references: 0 }
+      shared.scope.onEvent((event) => {
+        if ('path' in event) this.fileChanges.fire({ path: event.path, kind: event.kind })
+      })
       this.scopes.set(key, shared)
       this.allScopes.add(shared.scope)
     }

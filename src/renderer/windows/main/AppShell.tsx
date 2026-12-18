@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
 import { usePersistCache } from '@data/hooks/useCache'
+import { usePreference } from '@data/hooks/usePreference'
 import Sidebar from '@renderer/components/app/Sidebar'
 import { isMarkdownFilePreview, useOpenFilePreviewTab } from '@renderer/components/FilePreview'
 import {
@@ -46,6 +47,7 @@ export const AppShell = () => (
 
 const AppShellContent = () => {
   const { t } = useTranslation()
+  const [isTabStyleConnected] = usePreference('ui.tabs.connected')
   const isMacTransparentWindow = useMacTransparentWindow()
   const openFilePreviewTab = useOpenFilePreviewTab()
 
@@ -260,6 +262,7 @@ const AppShellContent = () => {
       tabs={tabBarTabs}
       shortcutHints={tabShortcutHints}
       activeTabId={activeTabId}
+      isTabStyleConnected={isTabStyleConnected}
       isFullscreen={isFullscreen}
       isFocusedTab={isSettingsTabActive}
       hasWorkspaceNavigation={showWorkspaceNavigation}
@@ -278,7 +281,7 @@ const AppShellContent = () => {
     <>
       <div
         className={cn(
-          'flex min-h-0 min-w-0 flex-1 flex-col pr-(--shell-content-inset) pb-(--shell-content-inset)',
+          'shell-content-area flex min-h-0 min-w-0 flex-1 flex-col pr-(--shell-content-inset) pb-(--shell-content-inset)',
           isSettingsTabActive && 'pl-(--shell-content-inset)'
         )}>
         <main
@@ -319,6 +322,7 @@ const AppShellContent = () => {
   return (
     <div
       data-ui="app.shell"
+      data-connected-tabs={isTabStyleConnected || undefined}
       data-workspace-navigation={showWorkspaceNavigation || undefined}
       className={cn(
         'relative flex h-screen w-screen flex-row overflow-hidden text-foreground',

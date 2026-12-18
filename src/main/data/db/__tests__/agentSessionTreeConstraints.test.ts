@@ -139,13 +139,16 @@ describe('Session tree populated branch upgrade', () => {
     expect(
       dbh.sqlite.prepare("SELECT native_thread_id FROM agent_session_context WHERE session_id = 'flat'").all()
     ).toEqual([])
-    expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual({
+    const sessionAfter: Record<string, unknown> = {
       ...sessionBefore,
       group_id: null,
       last_pos: 2,
       local_model: null,
       environment_id: null
-    })
+    }
+    // 0061 moves the task reuse flag into agent_task_conversation.
+    delete sessionAfter.is_task_reuse_target
+    expect(dbh.sqlite.prepare("SELECT * FROM agent_session WHERE id = 'branched'").get()).toEqual(sessionAfter)
     expect(dbh.db.select().from(sessions).where(eq(sessions.id, 'flat')).get()).toMatchObject({
       createdAt: 10,
       updatedAt: 20,
