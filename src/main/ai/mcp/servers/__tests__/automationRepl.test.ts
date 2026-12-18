@@ -22,6 +22,7 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
   let terminal: Emitter<{ sessionId: string; boundary: string }>
   let live: string
   let currentAccess: () => AutomationAccess
+  const disabled: string[] = []
   const enabled = new Set<string>()
   let trace: AutomationAccess['traceOperation']
   const recordComputerOperation = vi.fn()
@@ -42,6 +43,7 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
       .run()
     live = 'message'
     trace = undefined
+    disabled.length = 0
     enabled.clear()
     enabled.add('app.computer_use.agent_control.enabled')
     recordComputerOperation.mockClear()
@@ -49,7 +51,8 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     idle = new Emitter()
     const get = application.getContainer().get.bind(application.getContainer())
     vi.spyOn(application, 'get').mockImplementation(((name: string) => {
-      if (name === 'PreferenceService') return { get: (key: string) => enabled.has(key) }
+      if (name === 'PreferenceService')
+        return { get: (key: string) => (key === 'feature.plugins.disabled_components' ? disabled : enabled.has(key)) }
       if (name === 'AiStreamManager') return { recordComputerOperation }
       if (name === 'AutomationReplService')
         return {
@@ -103,6 +106,17 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     await client.callTool({ name: 'js', arguments: { code: '2' } })
     retained('message', fields)
     expect(recordComputerOperation).toHaveBeenCalledTimes(1)
+  })
+
+  it('withdraws one plugin surface from a live REPL without disabling its peer', async () => {
+    output = { content: [] }
+    enabled.add('app.browser.agent_control.enabled')
+    await client.callTool({ name: 'js', arguments: { code: '1' } })
+    disabled.push('builtin.computer-use/mcp/automation/js')
+    expect(currentAccess()).toMatchObject({ browser: true, computer: false })
+    disabled.push('builtin.browser/mcp/automation/reset')
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['js'])
+    expect((await client.callTool({ name: 'reset', arguments: {} })).isError).toBe(true)
   })
 
   it('revokes each automation surface on a retained run without granting the other one', async () => {

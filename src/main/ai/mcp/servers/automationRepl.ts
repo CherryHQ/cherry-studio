@@ -12,7 +12,8 @@ import {
   buildAutomationReplDescription
 } from '@main/ai/tools/automationRepl'
 import type { AutomationAccess, AutomationRun } from '@main/services/automation'
-import { browserPlugin, computerUsePlugin } from '@main/services/plugins/builtinAgentPlugins'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
+import { browserPlugin, computerUsePlugin, isPluginToolEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 const logger = loggerService.withContext('AutomationReplAdapter')
@@ -54,14 +55,14 @@ export function createAutomationReplController(
     agent = agentService.getAgent(agentId),
     channelLinked = Boolean(agentChannelService.findBySessionId(sessionId))
   ) => {
-    const browserEnabled = application.get('PreferenceService').get(browserPlugin.preference)
+    const browserEnabled = isPluginToolEnabled(browserPlugin, 'js')
     if (options?.browserOnly)
       return { browser: browserEnabled && (options.isBrowserAllowed?.() ?? true), computer: false }
     if (!agent) return { browser: false, computer: false }
     return resolveAutomationAccess(agent, {
       channelLinked,
       browserEnabled,
-      computerUseEnabled: application.get('PreferenceService').get(computerUsePlugin.preference)
+      computerUseEnabled: isPluginToolEnabled(computerUsePlugin, 'js')
     })
   }
   const access = (): AutomationAccess => {
@@ -144,7 +145,13 @@ export function createAutomationReplController(
       },
       async () => toMcpResult(await (await currentRun()).reset())
     )
-    return server
+    return withComponentPreferences(server, 'automation', (tool) => {
+      const access = capabilities()
+      return (
+        (access.browser && isPluginToolEnabled(browserPlugin, tool)) ||
+        (access.computer && isPluginToolEnabled(computerUsePlugin, tool))
+      )
+    })
   }
   return { createServer, dispose }
 }

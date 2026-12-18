@@ -9,6 +9,7 @@ import { loggerService } from '@logger'
 import { skillRelativePath, skillRoot, verifyMcpSkillFile } from '@main/ai/skills/mcpSkillContent'
 import { skillService } from '@main/ai/skills/SkillService'
 import { t } from '@main/i18n'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import { assertPluginEnabled, skillManagerPlugin, isBuiltinEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { resolveMcpSourceSkillAccess } from '@shared/ai/tools/mcpSourcePolicy'
 import { buildGithubSkillResult, searchSkillMarketplaces } from '@shared/utils/skillMarketplace'
@@ -282,5 +283,5 @@ export function createSkillsServer(agentId: string, sessionId?: string): McpServ
     )
   }
 
-  return server
+  return withComponentPreferences(server, skillManagerPlugin.mcp.name)
 }

@@ -15,6 +15,7 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import type { AutomationRun } from '@main/services/automation'
 import {
   browserPlugin,
+  isPluginToolEnabled,
   citableToolNames,
   computerUsePlugin,
   genUiPlugin,
@@ -219,7 +220,7 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
               (toolSignals.hasAnyKnowledgeBase && knowledgeBaseIds.length > 0) ||
               hasFileAttachments ||
               Object.keys(request.callOverrides?.tools ?? {}).length > 0 ||
-              (assistant?.settings.enableGenerateImage === true && isBuiltinEnabled(imagePlugin.id))
+              (assistant?.settings.enableGenerateImage === true && isPluginToolEnabled(imagePlugin, 'generate_image'))
             : false,
           reasoningEffort: request.reasoningEffort ?? assistant?.settings.reasoning_effort
         })
@@ -342,10 +343,8 @@ export async function buildAgentParams(input: BuildAgentParamsInput): Promise<Bu
                 browser:
                   toolSignals?.browserEnabled === true &&
                   settings.enableBrowser !== false &&
-                  application.get('PreferenceService').get(browserPlugin.preference),
-                computer:
-                  toolSignals?.computerUseEnabled === true &&
-                  application.get('PreferenceService').get(computerUsePlugin.preference)
+                  isPluginToolEnabled(browserPlugin, 'js'),
+                computer: toolSignals?.computerUseEnabled === true && isPluginToolEnabled(computerUsePlugin, 'js')
               }
             },
             signal ? AbortSignal.any([signal, automationAbort.signal]) : automationAbort.signal
@@ -574,23 +573,22 @@ async function resolveRequestToolSignals(
       request.conversation.topicId &&
       assistant &&
       assistant.settings.enableBrowser !== false &&
-      application.get('PreferenceService').get(browserPlugin.preference)
+      isPluginToolEnabled(browserPlugin, 'js')
     ),
     computerUseEnabled: Boolean(
       request.conversation.topicId &&
       assistant &&
       request.contextOwner !== 'caller' &&
-      application.get('PreferenceService').get(computerUsePlugin.preference)
+      isPluginToolEnabled(computerUsePlugin, 'js')
     ),
     // Conversations only: a caller without a topic has no message list to draw the UI in, and a
     // one-shot window cannot send the message a Button fills in.
     genUiEnabled: Boolean(
-      request.conversation.topicId &&
-      !request.oneShot &&
-      assistant &&
-      application.get('PreferenceService').get(genUiPlugin.preference)
+      request.conversation.topicId && !request.oneShot && assistant && isPluginToolEnabled(genUiPlugin, 'render_ui')
     ),
-    hasAnyKnowledgeBase: isBuiltinEnabled(knowledgePlugin.id) && resolveHasAnyKnowledgeBase()
+    hasAnyKnowledgeBase:
+      knowledgePlugin.mcp.tools.some((name) => isPluginToolEnabled(knowledgePlugin, name)) &&
+      resolveHasAnyKnowledgeBase()
   }
 }
 
@@ -625,7 +623,9 @@ export async function resolveTools(
     await syncMcpToolsToRegistry(undefined, { selectedToolIds: mcpToolIds })
   }
 
-  const paintingModel = isBuiltinEnabled(imagePlugin.id) ? resolveConfiguredPaintingModel() : undefined
+  const paintingModel = isPluginToolEnabled(imagePlugin, 'generate_image')
+    ? resolveConfiguredPaintingModel()
+    : undefined
   const selected = registry.selectActive({
     assistant,
     paintingModel: paintingModel ?? undefined,
@@ -705,8 +705,8 @@ async function resolveRequestWebToolRoutes(
   const [clientSearchAvailable, clientFetchAvailable] =
     clientWebToolsEnabled && isBuiltinEnabled(webPlugin.id)
       ? await Promise.all([
-          resolveClientWebCapabilityAvailability('searchKeywords'),
-          resolveClientWebCapabilityAvailability('fetchUrls')
+          isPluginToolEnabled(webPlugin, 'web_search') && resolveClientWebCapabilityAvailability('searchKeywords'),
+          isPluginToolEnabled(webPlugin, 'web_fetch') && resolveClientWebCapabilityAvailability('fetchUrls')
         ])
       : [false, false]
   const modelToolsPreferred = preferenceService.get('chat.web_search.model_tools_preferred')

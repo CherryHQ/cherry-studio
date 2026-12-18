@@ -9,6 +9,7 @@ import type { CherryDocumentContext } from '@main/ai/mcp/servers/cherryDocumentT
 import { cherryInternalEventBus } from '@main/ai/mcp/servers/cherryInternalEvents'
 import { type KnowledgeToolsContext, hasKnowledgeAccess } from '@main/ai/mcp/servers/cherryKnowledgeTools'
 import { cherryToolProviders } from '@main/services/plugins/builtin/cherryTools'
+import { withComponentPreferences } from '@main/services/plugins/builtin/mcpPreferences'
 import {
   allowsMcpTool,
   builtinMcpGuidance,
@@ -86,5 +87,5 @@ export function createCherryToolsServer(options: CherryToolsOptions): McpServer 
     cherryToolProviders[mcp.register](server, options, tasksExtension)
   }
   registerAutonomyTools(server, options, tasksExtension)
-  return server
+  return withComponentPreferences(server, 'cherry-tools')
 }

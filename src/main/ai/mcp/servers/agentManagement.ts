@@ -32,6 +32,7 @@ import type { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import {
   assertPluginEnabled,
   isBuiltinEnabled,
+  isPluginToolEnabled,
   allowsMcpTool,
   managementPlugin,
   onboardingPlugin
@@ -489,12 +490,10 @@ async function runConfig(
   tasks?: TasksServerExtension,
   serverCtx?: ServerContext
 ): Promise<CallToolResult> {
-  if (args.action === 'status') assertPluginEnabled(managementPlugin)
-  else
-    assertConfigMutationAuthorized(
-      ctx,
-      onboardingActions.some((action) => action === args.action) ? onboardingPlugin : managementPlugin
-    )
+  const owner = onboardingActions.some((action) => action === args.action) ? onboardingPlugin : managementPlugin
+  assertPluginEnabled(owner)
+  if (!isPluginToolEnabled(owner, CONFIG_TOOL_NAME)) throw new Error('Config action disabled in plugin settings')
+  if (args.action !== 'status') assertConfigMutationAuthorized(ctx, owner)
   switch (args.action) {
     case 'status':
       return configStatus(ctx)
@@ -520,9 +519,12 @@ export function registerAgentManagement(
   ctx: AutonomyToolsContext,
   tasks?: TasksServerExtension
 ): void {
-  const management = isBuiltinEnabled(managementPlugin.id)
-  const onboarding = isBuiltinEnabled(onboardingPlugin.id)
-  if ((management || onboarding) && allowsMcpTool(managementPlugin.mcp, CONFIG_TOOL_NAME, ctx.disabledTools)) {
+  const management = isPluginToolEnabled(managementPlugin, CONFIG_TOOL_NAME)
+  const onboarding = isPluginToolEnabled(onboardingPlugin, CONFIG_TOOL_NAME)
+  if (
+    (management || onboarding) &&
+    allowsMcpTool(management ? managementPlugin.mcp : onboardingPlugin.mcp, CONFIG_TOOL_NAME, ctx.disabledTools)
+  ) {
     const description = [
       management && 'Inspect agent status, rename the agent or manage channels.',
       management && ctx.selfConfigEnabled && `Use ${CONFIG_UPDATE_TOOL_NAME} for other settings.`,
@@ -539,7 +541,7 @@ export function registerAgentManagement(
       runConfig(ctx, args, tasks, serverCtx)
     )
   }
-  if (!management) return
+  if (!isBuiltinEnabled(managementPlugin.id)) return
   if (ctx.selfConfigEnabled) {
     server.registerTool(
       CONFIG_UPDATE_TOOL_NAME,
