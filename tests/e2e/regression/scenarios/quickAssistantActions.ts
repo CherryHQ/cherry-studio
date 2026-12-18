@@ -134,27 +134,21 @@ export async function quickAssistantActions(app: RegressionApp, page: Page, test
     await attachScreenshot('quick-assistant-clipboard', quick)
 
     // 3. Each feature acts on the clipboard text; 4. C copies the last result.
+    let previousTopicTarget: string | null = null
+    const clickFeature = async (feature: string) => {
+      const attribute = 'data-voice-target-id'
+      // Escape leases a fresh topic asynchronously, so the previous input target is stale.
+      const nextTarget = view.locator(
+        `[${attribute}^="quick-assistant-input:"]:not([${attribute}=${JSON.stringify(previousTopicTarget ?? '')}])`
+      )
+      await expect(nextTarget).toBeVisible()
+      previousTopicTarget = await nextTarget.getAttribute(attribute)
+      await view.getByRole('button', { name: feature, exact: true }).click()
+    }
     const runChatFeature = async (feature: string, reply: string) => {
       const marker = view.locator('.message-assistant').getByText(reply, { exact: true }).last()
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        await view.getByRole('button', { name: feature, exact: true }).click()
-        if (
-          await marker.waitFor({ state: 'visible', timeout: 2 * 60_000 }).then(
-            () => true,
-            () => false
-          )
-        )
-          break
-        // Returning home leases a fresh temporary topic; a click before it is ready sends nothing.
-        if (
-          await footerButton(ESC_RETURN)
-            .isVisible()
-            .catch(() => false)
-        )
-          await footerButton(ESC_RETURN).click()
-        await expect(footerButton(ESC_CLOSE)).toBeVisible()
-      }
-      await expect(marker).toBeVisible()
+      await clickFeature(feature)
+      await expect(marker).toBeVisible({ timeout: 2 * 60_000 })
       await expect(footerButton(ESC_RETURN)).toBeVisible()
       await expect(footerButton(COPY_LAST_MESSAGE)).toBeVisible()
     }
@@ -180,7 +174,7 @@ export async function quickAssistantActions(app: RegressionApp, page: Page, test
     await attachScreenshot('quick-assistant-summary', quick)
     await returnHome()
 
-    await view.getByRole('button', { name: 'Text translation', exact: true }).click()
+    await clickFeature('Text translation')
     await expect(view.locator('[data-stream-text]')).toHaveText(translation)
     await expect(footerButton(COPY_LAST_MESSAGE)).toBeVisible()
     await copyLastMessage(translation)

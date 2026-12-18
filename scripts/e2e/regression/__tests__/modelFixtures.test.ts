@@ -9,7 +9,9 @@ import { generateText, stepCountIs, tool } from 'ai'
 import { afterEach, beforeEach } from 'vitest'
 import * as z from 'zod'
 
+import enUS from '@renderer/i18n/locales/en-us.json'
 import { TRANSLATE_PROMPT } from '@shared/ai/prompts'
+import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
 
 import { addModelFixtures, QUICK_ASSISTANT_CLIPBOARD } from '../modelFixtures'
 
@@ -210,17 +212,17 @@ it('answers each Quick Assistant action from the clipboard paragraph and rejects
   const { paragraph, answer, summary, explanation, translation } = QUICK_ASSISTANT_CLIPBOARD
   const reply = async (prompt: string) => (await generateText({ model: openai(), prompt })).text
   expect(await reply(paragraph)).toBe(answer)
-  expect(await reply(`Summarize this text\n\n${paragraph}`)).toBe(summary)
-  expect(await reply(`Explain this concept to me\n\n${paragraph}`)).toBe(explanation)
+  expect(await reply(`${enUS['prompts.summarize']}\n\n${paragraph}`)).toBe(summary)
+  expect(await reply(`${enUS['prompts.explanation']}\n\n${paragraph}`)).toBe(explanation)
   const translatePrompt = (targetLanguage: string) =>
     TRANSLATE_PROMPT.replaceAll('{{target_language}}', targetLanguage).replaceAll('{{text}}', paragraph)
-  expect(await reply(translatePrompt('Chinese (Simplified)'))).toBe(translation)
+  expect(await reply(translatePrompt(BUILTIN_LANGUAGE.zhCN.value))).toBe(translation)
   const response = await fetch(`http://127.0.0.1:${mock.port}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: 'mock-chat',
-      messages: [{ role: 'user', content: translatePrompt('English') }]
+      messages: [{ role: 'user', content: translatePrompt(BUILTIN_LANGUAGE.enUS.value) }]
     })
   })
   expect(response.status).toBe(503)

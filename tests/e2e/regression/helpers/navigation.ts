@@ -146,18 +146,29 @@ export async function openLaunchpad(page: Page): Promise<void> {
 
 export async function openLaunchpadApp(page: Page, name: string): Promise<void> {
   await openLaunchpad(page)
-  await page.locator('[data-ui~="app.content"]').getByRole('button', { name, exact: true }).last().click()
+  const content = page.locator('[data-ui~="app.content"]')
+  const marketplaceLabel = /^(Marketplace|Extensions)$/
+  if (marketplaceLabel.test(name)) {
+    const apps = content
+      .locator('section:visible')
+      .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
+    await apps.getByRole('button', { name: marketplaceLabel }).and(page.locator('button')).click()
+    return
+  }
+  await content.getByRole('button', { name, exact: true }).last().click()
 }
 
 export async function openMarketplace(page: Page): Promise<Locator> {
-  await openLaunchpad(page)
-  const apps = page
-    .locator('[data-ui~="app.content"] section:visible')
-    .filter({ has: page.getByRole('heading', { name: 'Apps', exact: true }) })
-  await apps.getByRole('button', { name: 'Extensions', exact: true }).and(page.locator('button')).click()
+  await openLaunchpadApp(page, 'Extensions')
   const marketplace = page.getByTestId('marketplace-page').filter({ visible: true })
   await expect(marketplace).toBeVisible()
   return marketplace
+}
+
+export function extensionsNavigation(page: Page): Locator {
+  return page
+    .locator('[data-ui~="extensions.view"]:visible')
+    .getByRole('complementary', { name: 'Extensions', exact: true })
 }
 
 async function openAccountMenu(page: Page): Promise<Locator> {

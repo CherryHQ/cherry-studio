@@ -1,5 +1,9 @@
 import type { ChatCompletionRequest, ChatMessage, FixtureResponse, LLMock } from '@copilotkit/aimock'
 
+import enUS from '@renderer/i18n/locales/en-us.json'
+import { TRANSLATE_PROMPT } from '@shared/ai/prompts'
+import { BUILTIN_LANGUAGE } from '@shared/data/presets/translateLanguages'
+
 const text = (message: ChatMessage) =>
   typeof message.content === 'string'
     ? message.content
@@ -17,8 +21,7 @@ const FILE_PROCESSING_PROMPT =
   'Read the attached image using its extracted text. Quote the full label and numeric code.'
 const QUICK_ASSISTANT_MARKER = 'QUICK_ASSISTANT_CLIPBOARD_16180'
 /**
- * MP-126 clipboard paragraph and the reply each Quick Assistant action must produce from it. The
- * prompt prefixes and the `<translate_input>` wrapper mirror the product's built-in prompts.
+ * MP-126 clipboard paragraph and the reply each Quick Assistant action must produce from it.
  */
 export const QUICK_ASSISTANT_CLIPBOARD = {
   paragraph: `The harbor lighthouse was automated in 1968, yet the keeper's logbook is still catalogued by volunteers every summer. Its archive reference is ${QUICK_ASSISTANT_MARKER}, and visitors can request a scanned copy from the maritime museum.`,
@@ -33,16 +36,13 @@ function quickAssistantReply(request: ChatCompletionRequest): string | undefined
   if (!user) return undefined
   const prompt = text(user)
   const { paragraph, answer, summary, explanation, translation } = QUICK_ASSISTANT_CLIPBOARD
-  if (!prompt.includes(paragraph)) return undefined
-  if (prompt.startsWith('You are a translation expert.')) {
-    return prompt.includes(`<translate_input>\n${paragraph}\n</translate_input>`) &&
-      prompt.includes(' to Chinese (Simplified),')
-      ? translation
-      : undefined
-  }
-  if (prompt === `Summarize this text\n\n${paragraph}`) return summary
-  if (prompt === `Explain this concept to me\n\n${paragraph}`) return explanation
-  return prompt === paragraph ? answer : undefined
+  if (prompt === paragraph) return answer
+  if (prompt === `${enUS['prompts.summarize']}\n\n${paragraph}`) return summary
+  if (prompt === `${enUS['prompts.explanation']}\n\n${paragraph}`) return explanation
+  const translatePrompt = TRANSLATE_PROMPT.replaceAll(/{{target_language}}|{{text}}/g, (placeholder) =>
+    placeholder === '{{target_language}}' ? BUILTIN_LANGUAGE.zhCN.value : paragraph
+  )
+  return prompt === translatePrompt ? translation : undefined
 }
 
 interface Action {

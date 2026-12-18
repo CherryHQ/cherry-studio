@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpad, openMarketplace, selectSidebarApp } from './navigation'
+import { dismissOnboarding, extensionsNavigation, openLaunchpad, openMarketplace, selectSidebarApp } from './navigation'
 
 export async function openUsage(page: Page): Promise<void> {
   await openLaunchpad(page)
@@ -10,13 +10,12 @@ export async function openUsage(page: Page): Promise<void> {
 }
 
 async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
-  await openMarketplace(page)
   const extensions = page.locator('[data-ui~="extensions.view"]:visible')
-  const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
-  await extensions
-    .getByRole('complementary', { name: 'Extensions', exact: true })
-    .getByRole('button', { name: buttonName })
-    .click()
+  if (!(await extensions.isVisible())) await openMarketplace(page)
+  // Discover precedes My Extensions, whose buttons repeat the labels with their own counts.
+  const buttons = extensionsNavigation(page).getByRole('button', { name: new RegExp(`^${section}(?: \\d+)?$`) })
+  await buttons.nth(1).click()
+  await expect(extensions.getByTestId('marketplace-page')).toBeHidden()
   await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
   await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
   return extensions
