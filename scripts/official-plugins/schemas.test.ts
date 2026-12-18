@@ -22,6 +22,14 @@ describe('generated plugin schemas', () => {
     }
   })
 
+  it('declares the dialect only at the resource root while retaining the manifest property', () => {
+    const plugin = load('plugin.schema.json')
+    expect(plugin.$schema).toBe('https://json-schema.org/draft/2020-12/schema')
+    const embedded = plugin.allOf[1].properties.extensions.properties['com.cherryai.studio']
+    expect(embedded.properties.$schema.const).toBe(load('extension.schema.json').$id)
+    expect([plugin.allOf[0].$schema, embedded.$schema]).toEqual([undefined, undefined])
+  })
+
   it('applies upstream, official and nested constraints to the same document', () => {
     const plugin = load('examples/github.json')
     const key = 'com.cherryai.studio'
@@ -30,6 +38,7 @@ describe('generated plugin schemas', () => {
       { ...plugin, name: 'builtin.sample' },
       { ...plugin, name: 'cherry.sample--typo' },
       { ...plugin, extensions: {} },
+      { ...plugin, extensions: { ...plugin.extensions, 'invalid/key': {} } },
       { ...plugin, extensions: { [key]: { ...extension, $schema: 'https://example.org/unknown' } } },
       { ...plugin, extensions: { [key]: { ...extension, hostAccess: ['grant.all'] } } },
       { ...plugin, extensions: { [key]: { ...extension, native: { ui: extension.native.ui } } } }
