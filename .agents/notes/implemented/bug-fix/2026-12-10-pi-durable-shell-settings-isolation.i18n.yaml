@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-pi-durable-shell-settings-isolation.md
+2026-12-10-pi-durable-shell-settings-isolation.md: 170693066ae4406a18716996f306ae9742f24def
+2026-12-10-pi-durable-shell-settings-isolation.zh.md: 11f774fba9a93ddfaca5f0c55878fc12d0e919f9

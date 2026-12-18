@@ -34,6 +34,7 @@ export type {
   AcpSubscriptionUsageReader,
   AcpNativeTurn
 } from './harness'
+export type { AcpTerminalDetail, AcpToolCallState } from './tools'
 export { acpCommandCatalog, type AcpDesktopEvents } from './desktopUpdates'
 export { updateAcpCompactionSummary } from './compactionSummary'
 export { acpPermissionChoice, acpPermissionControl } from './permissionMode'

@@ -5,6 +5,7 @@ import type { RefObject } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { PopupHost } from '@renderer/components/PopupHost'
 import en from '@renderer/i18n/locales/en-us.json'
 import type { Topic } from '@renderer/types/topic'
 
@@ -18,6 +19,7 @@ import {
 } from '../../types'
 import MessageMenuBar from '../MessageMenuBar'
 
+vi.mock('@renderer/services/popup', (importOriginal) => importOriginal())
 vi.mock('@cherrystudio/ui', (importOriginal) => importOriginal())
 
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
@@ -79,6 +81,7 @@ function renderToolbar(
   }
   render(
     <I18nextProvider i18n={i18n}>
+      <PopupHost />
       <MessageListProvider value={value}>
         <MessageMenuBar
           message={message}

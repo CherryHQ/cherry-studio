@@ -4,7 +4,7 @@ This page shows the top 30 models on the [Arena AI](https://arena.ai/leaderboard
 
 This leaderboard measures how well text-to-video models turn a text prompt into a video.
 
-> **Data updated**: 2026-12-04 16:44:51 UTC / 2026-12-05 00:44:51 CST (Beijing time)
+> **Data updated**: 2026-12-16 18:46:27 UTC / 2026-12-17 02:46:27 CST (Beijing time)
 
 {% hint style="info" %}
 A leaderboard reflects one particular evaluation and the preferences of its voters, so a high rank does not mean a model will do better on your tasks. Weigh price, speed, context, tool calling, privacy and regional availability as well.
@@ -16,14 +16,14 @@ A leaderboard reflects one particular evaluation and the preferences of its vote
 |-------:|:--------------|:------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------|--------:|
 |      1 | 1-1           | Gemini Omni 1.2 Flash [<sup>1</sup>](https://blog.google/innovation-and-ai/technology/developers-tools/introducing-gemini-omni-1-2-flash/)            | 1541 (±8)  |  32,626 |
 |      2 | 2-5           | Gemini Omni 1.1 Flash [<sup>1</sup>](https://blog.google/innovation-and-ai/technology/developers-tools/build-with-gemini-omni-1-1-flash/)             | 1514 (±15) |   1,786 |
-|      3 | 2-5           | gemini-omni-flash [<sup>1</sup>](https://deepmind.google/models/gemini-omni/)                                                                         | 1511 (±8)  |  57,873 |
+|      3 | 2-5           | Gemini Omni Flash [<sup>1</sup>](https://deepmind.google/models/gemini-omni/)                                                                         | 1511 (±8)  |  57,873 |
 |      4 | 2-6           | kling-4.0-20261103 [<sup>1</sup>](https://kling.ai/release-note/release-notes/Kling_4)                                                                | 1505 (±16) |   1,366 |
 |      5 | 2-10          | Grok Imagine Video 1.5 [<sup>1</sup>](https://x.com/grok/status/2096298105213952178)                                                                  | 1487 (±19) |   1,248 |
 |      6 | 4-8           | Dreamina Seedance 2.5 (720p) [<sup>1</sup>](https://seed.bytedance.com/en/seedance2_5)                                                                | 1487 (±7)  |  35,571 |
 |      7 | 5-10          | Dreamina Seedance 2.0 (720p) [<sup>1</sup>](https://seed.bytedance.com/en/seedance2_0)                                                                | 1480 (±7)  |  81,098 |
 |      8 | 5-10          | Wan 3.0 [<sup>1</sup>](https://www.alibabacloud.com/blog/wan3-0-30-second-ai-video-generation-from-any-input_603452)                                  | 1476 (±12) |   3,057 |
 |      9 | 6-12          | Muse Video [<sup>1</sup>](https://ai.meta.com/blog/introducing-muse-image-muse-video-msl/)                                                            | 1458 (±15) |   2,223 |
-|     10 | 6-13          | SkyReels V4 [<sup>1</sup>](https://skyreels.ai/)                                                                                                      | 1458 (±18) |   1,055 |
+|     10 | 6-13          | SkyReels V4 [<sup>1</sup>](https://skyreels.ai)                                                                                                       | 1458 (±18) |   1,055 |
 |     11 | 9-12          | MiniMax H3 [<sup>1</sup>](https://app.notion.com/p/MiniMax-H3-The-Next-Gen-Open-Weight-Multimodal-Generation-Model-5cdd99c3d331822397f18130e7b480a8)  | 1456 (±8)  |  39,543 |
 |     12 | 9-12          | FLUX 3 Video [<sup>1</sup>](https://bfl.ai/models/flux-3)                                                                                             | 1456 (±8)  |  40,428 |
 |     13 | 12-13         | HappyHorse 1.0 [<sup>1</sup>](https://x.com/happyhorseath/status/2044974356577611861?s=46)                                                            | 1428 (±12) |  22,893 |

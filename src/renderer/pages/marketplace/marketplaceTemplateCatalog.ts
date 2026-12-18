@@ -3,13 +3,23 @@ import type { AgentCatalogPreset, MarketplaceTemplate } from '@renderer/types/ma
 import { localizeMarketplaceText } from '@shared/utils/cherrySkillMarketplace'
 
 import { groupTranslations } from './marketplaceGroupTranslations'
+import { type MarketplaceAgentCategory, toMarketplaceAgentCategory } from './marketplaceLabels'
 
-function canonicalGroup(group: string): string {
-  return (
-    Object.entries(groupTranslations).find(
-      ([key, labels]) => key === group || Object.values(labels).includes(group)
-    )?.[0] ?? group
-  )
+const canonicalGroupMap = new Map<string, string>()
+for (const [key, labels] of Object.entries(groupTranslations)) {
+  canonicalGroupMap.set(key, key)
+  for (const label of Object.values(labels)) {
+    if (!canonicalGroupMap.has(label)) {
+      canonicalGroupMap.set(label, key)
+    }
+  }
+}
+
+function categoriesOf(groups: readonly string[]): MarketplaceAgentCategory[] {
+  const categories = [
+    ...new Set(groups.map((group) => toMarketplaceAgentCategory(canonicalGroupMap.get(group) ?? group)))
+  ]
+  return categories.length ? categories : ['other']
 }
 
 export function buildMarketplaceTemplates(
@@ -24,7 +34,7 @@ export function buildMarketplaceTemplates(
       description: localizeMarketplaceText(item.description, language),
       avatar: item.avatar,
       prompt: item.instructions,
-      groups: [canonicalGroup(item.category)]
+      groups: categoriesOf([item.category])
     })),
     ...assistants.map((item) => ({
       id: 'assistant:' + item.id,
@@ -32,7 +42,7 @@ export function buildMarketplaceTemplates(
       description: item.description ?? '',
       avatar: item.emoji || '💬',
       prompt: item.prompt ?? '',
-      groups: [...new Set((item.group ?? []).map(canonicalGroup))]
+      groups: categoriesOf(item.group ?? [])
     }))
   ]
 }

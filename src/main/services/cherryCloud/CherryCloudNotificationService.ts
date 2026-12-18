@@ -2,7 +2,7 @@ import { EventSourceParserStream } from '@ai-sdk/provider-utils'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
+import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
 import { desktopRegionService } from '@main/services/DesktopRegionService'
 import type { CherryCloudStatus } from '@shared/ipc/schemas/cherryCloud'
@@ -34,6 +34,7 @@ const UNAVAILABLE_RETRY_MS = 5 * 60_000
 class NotificationsUnavailableError extends Error {}
 /** The stored cursor is no longer valid; the next connection starts from a new baseline. */
 class CursorRejectedError extends Error {}
+class CredentialsRotatedError extends Error {}
 /** The server is rate limiting or unavailable and asked the client to wait before reconnecting. */
 class RetryLaterError extends Error {
   constructor(
@@ -197,6 +198,7 @@ export class CherryCloudNotificationService extends BaseService {
           this.saveCursor(accountId, null)
           continue
         }
+        if (error instanceof CredentialsRotatedError) continue
         if (error instanceof RetryLaterError) serverDelayMs = error.retryAfterMs
         logger.warn('Cherry Cloud notification stream interrupted', {
           reason: error instanceof Error ? error.message : String(error)
@@ -258,11 +260,38 @@ export class CherryCloudNotificationService extends BaseService {
         controller.enqueue(chunk)
       }
     })
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined
+    let credentialsSubscription: Disposable | undefined
     try {
-      await this.readStream(accountId, scopeId, connection.signal, heartbeat, onReady)
+      const cursor = this.storedCursor(accountId)
+      const query = cursor ? `?${new URLSearchParams({ after: cursor })}` : ''
+      const response = await untilAborted(
+        this.request(`${STREAM_PATH}${query}`, connection.signal, { Accept: 'text/event-stream' }),
+        connection.signal
+      )
+      if (!response.body) throw new Error('Cherry Cloud notification stream has no body')
+
+      const cloud = application.get('CherryCloudService')
+      const refreshAt = cloud.getAccessTokenRefreshAt()
+      // Fail the reader so an in-flight handler can settle before finally aborts the connection.
+      const reopen = () => fail(new CredentialsRotatedError())
+      credentialsSubscription = cloud.onCredentialsRefreshed(() => {
+        if (signal.aborted || !cloud.isCurrentScope(scopeId)) return
+        const nextRefreshAt = cloud.getAccessTokenRefreshAt()
+        if (nextRefreshAt !== null && nextRefreshAt > Date.now()) reopen()
+      })
+      const remaining = refreshAt === null ? 0 : refreshAt - Date.now()
+      if (remaining > 0) {
+        refreshTimer = setTimeout(reopen, Math.min(remaining, 2_147_483_647))
+        refreshTimer.unref()
+      }
+      await this.readStream(accountId, scopeId, connection.signal, response.body, heartbeat, onReady)
     } finally {
+      credentialsSubscription?.dispose()
+      clearTimeout(refreshTimer)
       clearTimeout(idleTimer)
       signal.removeEventListener('abort', close)
+      connection.abort()
     }
   }
 
@@ -270,18 +299,11 @@ export class CherryCloudNotificationService extends BaseService {
     accountId: string,
     scopeId: string,
     signal: AbortSignal,
+    body: NonNullable<Response['body']>,
     heartbeat: TransformStream<string, string>,
     onReady: () => void
   ): Promise<void> {
-    const cursor = this.storedCursor(accountId)
-    const query = cursor ? `?${new URLSearchParams({ after: cursor })}` : ''
-    const response = await untilAborted(
-      this.request(`${STREAM_PATH}${query}`, signal, { Accept: 'text/event-stream' }),
-      signal
-    )
-    if (!response.body) throw new Error('Cherry Cloud notification stream has no body')
-
-    const events = response.body
+    const events = body
       .pipeThrough(new TextDecoderStream())
       .pipeThrough(heartbeat)
       .pipeThrough(new EventSourceParserStream())

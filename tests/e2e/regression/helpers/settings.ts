@@ -1,6 +1,13 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Locator, type Page } from '@playwright/test'
 
-import { dismissOnboarding, openLaunchpadApp, selectSidebarApp } from './navigation'
+import { dismissOnboarding, openLaunchpad, openLaunchpadApp, selectSidebarApp } from './navigation'
+
+export async function openUsage(page: Page): Promise<void> {
+  await openLaunchpad(page)
+  const usage = page.locator('[data-ui~="app.content"]').getByRole('button', { name: 'Usage', exact: true }).last()
+  if (await usage.isVisible()) await usage.click()
+  else await openSettingsSection(page, 'Usage')
+}
 
 export async function openMcpServers(page: Page): Promise<void> {
   await openLaunchpadApp(page, 'Marketplace')
@@ -41,11 +48,19 @@ export async function openSettingsSection(page: Page, section: string): Promise<
     await sectionButton.click()
     return
   }
-  await navigation.getByRole('button', { name: 'Built-in Tools', exact: true }).click()
-  await page
-    .getByRole('navigation', { name: 'Built-in Tools', exact: true })
-    .getByRole('button', { name: section, exact: true })
-    .click()
+  const toolsName = /^(Tools|Built-in Tools)$/
+  await navigation.getByRole('button', { name: toolsName }).click()
+  await page.getByRole('navigation', { name: toolsName }).getByRole('button', { name: section, exact: true }).click()
+}
+
+export async function openWebSearchProviderConfiguration(page: Page, capability: 'search' | 'fetch'): Promise<Locator> {
+  const name =
+    capability === 'search' ? /^(Keyword search|Search service provider)$/ : /^(Read web pages|URL fetch provider)$/
+  const section = page.getByRole('region', { name })
+  await expect(section).toBeVisible()
+  const configure = section.getByRole('button', { name: /^Configure / })
+  if (await configure.isVisible()) await configure.click()
+  return section
 }
 
 export async function closeSettings(page: Page): Promise<void> {
