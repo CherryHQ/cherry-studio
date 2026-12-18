@@ -42,6 +42,8 @@ vi.mock('@application', async () => {
 
 const DUMMY_TYPE = 'dummy.echo' as const
 
+const onMissed = vi.fn<NonNullable<JobHandler['onMissed']>>()
+
 function makeNoopHandler(): JobHandler {
   return {
     recovery: 'abandon',
@@ -49,7 +51,8 @@ function makeNoopHandler(): JobHandler {
     defaultConcurrency: 1,
     async execute() {
       return {}
-    }
+    },
+    onMissed
   }
 }
 
@@ -235,20 +238,25 @@ describe('JobManager schedule control APIs', () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
       vi.setSystemTime(new Date('2030-01-01T08:00:00Z'))
+      onMissed.mockClear()
     })
 
     afterEach(() => {
       vi.useRealTimers()
     })
 
-    function registerDailyNine(name: string, catchUpPolicy: CatchUpPolicy) {
+    function registerCron(name: string, expr: string, catchUpPolicy: CatchUpPolicy) {
       return jobManager.registerJobSchedule({
         type: DUMMY_TYPE,
         name,
-        trigger: { kind: 'cron', expr: '0 9 * * *', timezone: 'UTC' },
+        trigger: { kind: 'cron', expr, timezone: 'UTC' },
         jobInputTemplate: {},
         catchUpPolicy
       })
+    }
+
+    function registerDailyNine(name: string, catchUpPolicy: CatchUpPolicy) {
+      return registerCron(name, '0 9 * * *', catchUpPolicy)
     }
 
     async function sleepUntil(iso: string) {
@@ -263,10 +271,24 @@ describe('JobManager schedule control APIs', () => {
       expect(jobService.list({ scheduleId: id })).toHaveLength(1)
       const onTimeRun = jobScheduleService.getById(id)?.lastRun
 
-      await sleepUntil('2030-01-02T13:00:00Z')
+      await sleepUntil('2030-01-04T13:00:00Z')
       expect(jobService.list({ scheduleId: id })).toHaveLength(1)
       expect(jobScheduleService.getById(id)?.lastRun).toBe(onTimeRun)
-      expect(jobScheduleService.getById(id)?.nextRun).toBe('2030-01-03T09:00:00.000Z')
+      expect(jobScheduleService.getById(id)?.nextRun).toBe('2030-01-05T09:00:00.000Z')
+      expect(onMissed).toHaveBeenCalledExactlyOnceWith({
+        scheduleId: id,
+        type: DUMMY_TYPE,
+        missedCount: 3,
+        lastFireAt: Date.parse(onTimeRun!)
+      })
+    })
+
+    it('runs a skip-missed fire delivered just after the due time the machine woke for', async () => {
+      const { id } = registerCron('sleep-wake-before-slot', '0 * * * *', { kind: 'skip-missed' })
+
+      await sleepUntil('2030-01-01T09:59:50Z')
+      expect(jobService.list({ scheduleId: id })).toHaveLength(1)
+      expect(onMissed).not.toHaveBeenCalled()
     })
 
     it('still runs an after-startup fire delivered after a sleep', async () => {

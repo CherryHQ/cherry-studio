@@ -19,7 +19,7 @@ import { isTerminalStatus, JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs
 
 import type { JobPayloadOf, JobType } from './jobRegistry'
 import { computeBackoff } from './runtime/backoff'
-import { computeCatchUpAction } from './runtime/catchUp'
+import { computeCatchUpAction, countFiresBetween, MAX_COUNTED_MISSED_FIRES } from './runtime/catchUp'
 import { DispatchQueue } from './runtime/DispatchQueue'
 import { abandonLeftovers, runStartupRecovery } from './runtime/recovery'
 import {
@@ -68,10 +68,10 @@ const DELAYED_PROMOTION_INTERVAL_MS = 5 * 60 * 1000 // 5min
 const JOB_MANAGER_STARTUP_DELAY_MS = 60_000
 
 /**
- * How far past its persisted `nextRun` a natural cron fire may arrive and still
- * count as on time. An uninterrupted timer fires within milliseconds; a fire
- * delivered after system sleep is a missed fire, which `skip-missed` drops as
- * startup catch-up does.
+ * How far past a due time a natural cron fire may arrive and still count as on
+ * time. An uninterrupted timer fires within milliseconds; a fire delivered after
+ * system sleep with no due time this close is a missed fire, which `skip-missed`
+ * drops as startup catch-up does.
  */
 const LATE_CRON_FIRE_MS = 60_000
 
@@ -2251,12 +2251,38 @@ export class JobManager extends BaseService {
    * Whether a cron fire is a missed fire that `skip-missed` must not run: a
    * natural fire arriving more than `LATE_CRON_FIRE_MS` after the persisted
    * `nextRun`. Croner delivers one within 30 s of a wake from system sleep for
-   * the due time the sleep passed. Manual runs are never late.
+   * every due time the sleep passed, so the fire is on time when one of those
+   * due times lies within `LATE_CRON_FIRE_MS` of it. Manual runs are never late.
    */
   private isSkippedLateCronFire(schedule: JobScheduleSnapshot, firedAt: number): boolean {
     if (schedule.trigger.kind !== 'cron' || schedule.catchUpPolicy.kind !== 'skip-missed') return false
     if (this.manualCronFireIds.has(schedule.id) || schedule.nextRun === null) return false
-    return firedAt - Date.parse(schedule.nextRun) > LATE_CRON_FIRE_MS
+    if (firedAt - Date.parse(schedule.nextRun) <= LATE_CRON_FIRE_MS) return false
+    return countFiresBetween(schedule.trigger, firedAt - LATE_CRON_FIRE_MS, firedAt, 1) === 0
+  }
+
+  /**
+   * Report a skipped late fire as startup catch-up reports a missed one: `onMissed`
+   * with every due time from the persisted `nextRun` through the fire.
+   */
+  private async reportLateCronMiss(schedule: JobScheduleSnapshot, firedAt: number): Promise<void> {
+    const handler = this.handlers.get(schedule.type)
+    if (!handler?.onMissed || schedule.nextRun === null) return
+    try {
+      await handler.onMissed({
+        scheduleId: schedule.id,
+        type: schedule.type,
+        missedCount: countFiresBetween(
+          schedule.trigger,
+          Date.parse(schedule.nextRun),
+          firedAt,
+          MAX_COUNTED_MISSED_FIRES
+        ),
+        lastFireAt: schedule.lastRun ? Date.parse(schedule.lastRun) : null
+      })
+    } catch (err) {
+      logger.warn('handler.onMissed threw — ignoring', { scheduleId: schedule.id, err: (err as Error).message })
+    }
   }
 
   /**
@@ -2342,6 +2368,7 @@ export class JobManager extends BaseService {
           dueAt: currentSchedule.nextRun,
           firedAt: new Date(firedAt).toISOString()
         })
+        await this.reportLateCronMiss(currentSchedule, firedAt)
         return
       }
       try {
