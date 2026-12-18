@@ -83,6 +83,7 @@
     "packages:release": "pnpm packages:build && changeset publish",
     "plugin:build": "tsx scripts/official-plugins/cli.ts build",
     "plugin:pack": "tsx scripts/official-plugins/cli.ts pack",
+    "plugin:release": "tsx scripts/official-plugins/release.ts",
     "plugin:schemas": "tsx scripts/official-plugins/cli.ts schemas",
     "plugin:validate": "tsx scripts/official-plugins/cli.ts validate",
     "plugin:verify": "tsx scripts/official-plugins/cli.ts verify",

@@ -8,7 +8,7 @@ import {
   packOfficialArchive
 } from '../../src/main/features/plugins/package/official/archive'
 
-function readRegularFile(path: string, limit: number) {
+export function readRegularFile(path: string, limit: number) {
   const file = lstatSync(path)
   if (!file.isFile() || file.size > limit) throw new Error('Expected a regular file within package limits')
   const fd = openSync(path, 'r')
