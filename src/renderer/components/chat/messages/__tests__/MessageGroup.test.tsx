@@ -86,6 +86,7 @@ const mocks = vi.hoisted(() => ({
   MessageMenuBar: vi.fn((props: ComponentProps<typeof MessageMenuBarComponent>) => (
     <div className="message-menubar" data-message-id={props.message.id}>
       menubar
+      {props.showTime && <span data-testid="message-footer-time" />}
       {props.aiDisclaimer && <span>{props.aiDisclaimer}</span>}
     </div>
   )),
@@ -334,6 +335,8 @@ interface HeaderCase {
   selecting?: boolean
   authors: number
   models: number
+  /** Times moved to the footer because no header carries them. */
+  times?: number
 }
 
 describe('MessageGroup', () => {
@@ -423,16 +426,24 @@ describe('MessageGroup', () => {
   })
 
   it.each<[string, HeaderCase]>([
-    ['a single reply', { replies: 1, authors: 0, models: 0 }],
-    ['a plain-style reply', { messageStyle: 'plain', replies: 1, authors: 1, models: 1 }],
-    ['folded model replies', { replies: 2, layout: 'fold', authors: 0, models: 0 }],
-    ['side-by-side model replies', { replies: 2, authors: 0, models: 2 }],
-    ['stacked model replies', { replies: 2, layout: 'vertical', authors: 0, models: 2 }],
+    ['a single reply', { replies: 1, authors: 0, models: 0, times: 1 }],
+    ['a plain-style reply', { messageStyle: 'plain', replies: 1, authors: 1, models: 1, times: 0 }],
+    ['folded model replies', { replies: 2, layout: 'fold', authors: 0, models: 0, times: 2 }],
+    ['side-by-side model replies', { replies: 2, authors: 0, models: 2, times: 0 }],
+    ['stacked model replies', { replies: 2, layout: 'vertical', authors: 0, models: 2, times: 0 }],
     ['a selectable reply', { replies: 1, selecting: true, authors: 0, models: 1 }],
     ['selectable folded replies', { replies: 2, layout: 'fold', selecting: true, authors: 0, models: 2 }],
     ['a selectable plain-style reply', { messageStyle: 'plain', replies: 1, selecting: true, authors: 1, models: 1 }]
   ])('with message headers off, identifies %s', (_name, headerCase) => {
-    const { messageStyle = 'bubble', replies, layout = 'horizontal', selecting = false, authors, models } = headerCase
+    const {
+      messageStyle = 'bubble',
+      replies,
+      layout = 'horizontal',
+      selecting = false,
+      authors,
+      models,
+      times = 0
+    } = headerCase
     mocks.settings.mockReturnValue({
       ...mocks.settings(),
       messageStyle,
@@ -450,6 +461,7 @@ describe('MessageGroup', () => {
     expect(screen.getAllByTestId('message-parts-content')).toHaveLength(replies)
     expect(screen.queryAllByTestId('message-author')).toHaveLength(authors)
     expect(screen.queryAllByTestId('message-model')).toHaveLength(models)
+    expect(screen.queryAllByTestId('message-footer-time')).toHaveLength(times)
   })
 
   it('renders a clear-context divider and routes clicks through the injected action', () => {
