@@ -374,6 +374,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       authService.onLocalAgentDisabled(agentId)
     } else if (!wasEnabled && agent.localRuntime?.enabled === true) {
       authService.onLocalAgentEnabled(agentId)
+      application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
     } else {
       authService.invalidateAgentSubscriptionUsage(agentId)
     }
@@ -391,8 +392,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     const agent = await createAgent(input)
     if (agent.type === 'local') {
       const authService = application.get('LocalAgentAuthService')
-      if (agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agent.id)
-      else authService.onLocalAgentDisabled(agent.id)
+      if (agent.localRuntime?.enabled) {
+        authService.onLocalAgentEnabled(agent.id)
+        application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
+      } else authService.onLocalAgentDisabled(agent.id)
     }
     return agent
   },
@@ -401,8 +404,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     try {
       const agent = await application.get('AgentLifecycleService').restoreAgent(agentId, launchSettings)
       const authService = application.get('LocalAgentAuthService')
-      if (agent.type === 'local' && agent.localRuntime?.enabled) authService.onLocalAgentEnabled(agentId)
-      else authService.invalidateAgentSubscriptionUsage(agentId)
+      if (agent.type === 'local' && agent.localRuntime?.enabled) {
+        authService.onLocalAgentEnabled(agentId)
+        application.get('LocalAgentInstallService').onLocalAgentEnabled(agent.localRuntime.presetId)
+      } else authService.invalidateAgentSubscriptionUsage(agentId)
       return agent
     } catch (error) {
       if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {

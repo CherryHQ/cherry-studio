@@ -140,7 +140,7 @@ export const defaultServiceInstances = {
       targets.map((target) => ({ target, path: resolve('/mock', 'cli-config', target), content: null }))
     )
   },
-  LocalAgentInstallService: { isUninstalling: vi.fn(() => false) },
+  LocalAgentInstallService: { isUninstalling: vi.fn(() => false), onLocalAgentEnabled: vi.fn() },
   AgentDelegationService: { cancelOwnedBy: vi.fn(async () => {}) },
   AgentSessionRuntimeService: {
     closeIdleSessions: vi.fn(async () => true),
