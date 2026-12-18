@@ -40,10 +40,53 @@ import { insufficientCreditRetry } from './insufficientCreditRetry'
 import { outputTokenRetry } from './outputTokenRetry'
 import { MAX_REACTIVE_MEDIA_RETRIES, reactiveMediaRetry } from './reactiveMediaRetry'
 import { responsesDeveloperRoleRetry } from './responsesDeveloperRoleRetry'
-import { createModelRetryEvents } from './retryEvents'
+import { createModelRetryEvents, safeRetryReason } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
 
 const logger = loggerService.withContext('ModelRetry')
+
+// Only this pre-dispatch signal can skip an already resolved credential. Never match provider strings.
+class StaleCredentialError extends Error {
+  constructor(readonly index: number) {
+    super('The selected credential is no longer available.')
+  }
+}
+
+// A provider can set multiple deadlines. Never shorten one to the SDK's default 60-second cap.
+function retryFloor(error: unknown): number | undefined {
+  const cause = getTerminalModelError(error)
+  if (!APICallError.isInstance(cause)) return 0
+  let delay = 0
+  for (const [key, raw] of Object.entries(cause.responseHeaders ?? {})) {
+    if (typeof raw !== 'string') continue
+    const name = key.toLowerCase()
+    const value = raw.trim()
+    if (name === 'x-should-retry' && value.toLowerCase() === 'false') return undefined
+    if (name !== 'retry-after' && name !== 'retry-after-ms') continue
+    if (/^\d+(?:\.\d+)?$/.test(value)) {
+      delay = Math.max(delay, Number(value) * (name === 'retry-after' ? 1000 : 1))
+    } else if (name === 'retry-after' && /^[a-z]{3},/i.test(value)) {
+      const date = Date.parse(value)
+      if (Number.isFinite(date)) delay = Math.max(delay, date - Date.now())
+    }
+  }
+  // Out-of-range setTimeout delays are treated as almost immediate by Node.
+  return delay <= 2_147_483_647 ? Math.ceil(delay) : undefined
+}
+
+function respectProvider(rule: Retryable<LanguageModel>): Retryable<LanguageModel> {
+  return async (context) => {
+    const { current } = context
+    if (current.options.abortSignal?.aborted) return
+    if (!isErrorAttempt(current)) return rule(context)
+    if (getTerminalModelError(current.error) instanceof StaleCredentialError) return
+    const floor = retryFloor(current.error)
+    if (floor === undefined) return
+    const retry = await rule(context)
+    if (!retry || current.options.abortSignal?.aborted) return
+    return floor > 0 ? { ...retry, delay: Math.max(floor, retry.delay ?? 0), backoffFactor: 1 } : retry
+  }
+}
 
 export type WrapLanguageModel = (model: LanguageModelV3) => LanguageModelV3
 
@@ -61,6 +104,8 @@ export interface RetryFallback {
   repairUnsupportedAutoToolChoice?: boolean
   options?: FallbackCallOptions
   repairToolCall?: ToolCallRepairFunction<ToolSet>
+  /** Recheck the stored credential immediately before a candidate is dispatched. */
+  isCredentialCurrent?: () => boolean
 }
 
 /**
@@ -140,7 +185,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   const repairPrimary =
     primaryToolChoice && canRepairAutoToolChoice(primaryToolChoice.endpointType, primaryToolChoice.model)
   const autoToolChoiceEligible = new WeakSet<LanguageModel>()
-  const requestRepairs = options.requestRepairRetries
+  const requestRepairs: Retryable<LanguageModel>[] = options.requestRepairRetries
     ? [
         chatTokenFieldRetry(options.requestRepairRetries),
         chatStreamOptionsRetry(options.requestRepairRetries),
@@ -156,7 +201,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         outputTokenRetry(options.requestRepairRetries),
         insufficientCreditRetry(options.requestRepairRetries),
         reactiveMediaRetry(Math.min(options.requestRepairRetries, MAX_REACTIVE_MEDIA_RETRIES))
-      ]
+      ].map(respectProvider)
     : []
   if (
     !options.primaryReplayRouteId &&
@@ -195,7 +240,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   }
   const sameModelRetries: Retryable<LanguageModel>[] = [
     ...requestRepairs,
-    ...(options.retryPolicy.enabled ? [retryTransient] : [])
+    ...(options.retryPolicy.enabled ? [respectProvider(retryTransient)] : [])
   ]
   const canSwitchModel = error(
     (cause, { current }) =>
@@ -241,7 +286,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   return (base) => {
     const primary = withActivation(base, options.onPrimaryActivated)
     let activeCredential: { index: number; fallback: RetryFallback } | undefined
-    let exhaustedApiKeyError: APICallError | undefined
+    let exhaustedApiKeyError: APICallError | StaleCredentialError | undefined
 
     const createCall = async (
       params: LanguageModelV3CallOptions,
@@ -256,8 +301,8 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           onError: events.reportError,
           onFailure: (context) => {
             if (context.attempts.length === 1 && !options.retryPolicy.enabled) return
-            const failure = context.error instanceof Error ? context.error : new Error(String(context.error))
-            logger.error('model call failed after retries', failure, {
+            logger.error('model call failed after retries', {
+              reason: safeRetryReason(context.error),
               ...options.diagnosticContext,
               attempts: context.attempts.length,
               lastModelId: context.current.model.modelId,
@@ -266,8 +311,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
                   ? [
                       {
                         modelId: attempt.model.modelId,
-                        reason:
-                          attempt.error instanceof Error ? `${attempt.error.name}: ${attempt.error.message}` : 'unknown'
+                        reason: safeRetryReason(attempt.error)
                       }
                     ]
                   : []
@@ -299,6 +343,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       let selectedCredential = activeCredential
       const wrapCredential = (candidate: NonNullable<typeof activeCredential>) => {
         const model = withActivation(candidate.fallback.model, () => {
+          if (candidate.fallback.isCredentialCurrent?.() === false) throw new StaleCredentialError(candidate.index)
           selectedCredential = candidate
           activeCredential = candidate
           options.onFallbackActivated?.(candidate.fallback)
@@ -319,21 +364,35 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             retries: [
               async ({ current }) => {
                 if (!isErrorAttempt(current)) return
-                const error = getTerminalModelError(current.error)
-                if (!APICallError.isInstance(error) || (error.statusCode !== 401 && error.statusCode !== 429)) return
-                const index = (selectedCredential?.index ?? -1) + 1
-                const resolve = credentialResolvers[index]
-                if (!resolve) {
-                  exhaustedApiKeyError = error
-                  return
+                const failure = getTerminalModelError(current.error)
+                const signal = current.options.abortSignal
+                signal?.throwIfAborted()
+                if (route || exhaustedApiKeyError) return
+                const delay = retryFloor(failure)
+                if (delay === undefined) return
+                let start: number
+                if (failure instanceof StaleCredentialError) {
+                  start = failure.index + 1
+                } else {
+                  if (!APICallError.isInstance(failure)) return
+                  if (failure.statusCode !== 401 && failure.statusCode !== 429) return
+                  start = (selectedCredential?.index ?? -1) + 1
                 }
-                const fallback = await resolve()
-                if (!fallback) return
-                return {
-                  model: wrapCredential({ index, fallback }),
-                  options: fallback.options,
-                  maxAttempts: credentialResolvers.length + 1
+                for (let index = start; index < credentialResolvers.length; index++) {
+                  signal?.throwIfAborted()
+                  const fallback = await credentialResolvers[index]()
+                  signal?.throwIfAborted()
+                  if (!fallback || fallback.isCredentialCurrent?.() === false) continue
+                  if (options.primaryReplayRouteId && fallback.replayRouteId !== options.primaryReplayRouteId) continue
+                  return {
+                    model: wrapCredential({ index, fallback }),
+                    options: fallback.options,
+                    delay,
+                    maxAttempts: credentialResolvers.length + 1
+                  }
                 }
+                exhaustedApiKeyError = failure
+                return
               }
             ],
             onRetry: (context) => onRetry(context, base.modelId),
@@ -348,7 +407,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           (rule) => (context) =>
             selectedCredential && context.current.model === keyPoolModel ? undefined : rule(context)
         ),
-        ...crossModelRetries
+        ...crossModelRetries.map(respectProvider)
       ]
       return { model: retries.length ? wrapWithRetries(keyPoolModel, retries) : keyPoolModel, params }
     }

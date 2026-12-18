@@ -38,6 +38,7 @@ describe('buildApiKeyFallbackModels', () => {
     const createUsagePlugin = vi.fn().mockReturnValue(usagePlugin)
     buildAgentParams.mockResolvedValue({
       sdkConfig: { providerId: 'openai', providerSettings: { apiKey: 'sk-3' }, modelId: 'model' },
+      replayRouteId: 'original-route',
       credentialReceipt: fallbackReceipt,
       plugins: [featurePlugin],
       options: { repairToolCall }
@@ -59,7 +60,11 @@ describe('buildApiKeyFallbackModels', () => {
     expect(fallbacks).toHaveLength(2)
     expect(buildAgentParams).not.toHaveBeenCalled()
 
-    await expect(fallbacks[0]()).resolves.toEqual({ model: resolvedModel, repairToolCall })
+    const resolved = await fallbacks[0]()
+    expect(resolved).toMatchObject({ model: resolvedModel, repairToolCall, replayRouteId: 'original-route' })
+    expect(resolved?.isCredentialCurrent?.()).toBe(true)
+    getApiKeys.mockReturnValue([])
+    expect(resolved?.isCredentialCurrent?.()).toBe(false)
     expect(buildAgentParams).toHaveBeenCalledWith(
       expect.objectContaining({ request: expect.objectContaining({ apiKeyOverride: 'sk-3' }) })
     )
@@ -69,6 +74,49 @@ describe('buildApiKeyFallbackModels', () => {
       usagePlugin
     ])
   })
+
+  it.each(['disabled', 'deleted', 'replaced', 'unknown', 'wrong-id', 'during-build', 'during-resolution'])(
+    'does not prepare a dispatchable fallback for a %s credential',
+    async (condition) => {
+      const entries = [
+        { id: 'one', key: 'synthetic-one', isEnabled: true },
+        { id: 'two', key: 'synthetic-two', isEnabled: true }
+      ]
+      getApiKeys.mockImplementation(() => entries.filter((entry) => entry.isEnabled).map((entry) => ({ ...entry })))
+      buildAgentParams.mockImplementation(async () => {
+        if (condition === 'during-build') entries[1].isEnabled = false
+        return {
+          sdkConfig: { providerId: 'openai', providerSettings: {}, modelId: 'model' },
+          replayRouteId: 'route',
+          credentialReceipt:
+            condition === 'unknown'
+              ? { attribution: 'unknown' }
+              : { attribution: 'matched', id: condition === 'wrong-id' ? 'one' : 'two', masked: '****' },
+          plugins: [],
+          options: {}
+        }
+      })
+      resolveLanguageModel.mockImplementation(async () => {
+        if (condition === 'during-resolution') entries[1].isEnabled = false
+        return { modelId: 'model' }
+      })
+      const [resolve] = buildApiKeyFallbackModels({
+        request: { uniqueModelId: 'provider::model' } as never,
+        provider: makeProvider({ id: 'provider' }),
+        model: makeModel({ id: 'provider::model', providerId: 'provider', apiModelId: 'model' }),
+        assistant: undefined,
+        signal: undefined,
+        extraFeatures: [],
+        primaryCredentialReceipt: { attribution: 'explicit', id: 'one', masked: '****' },
+        createUsagePlugin: vi.fn()
+      })
+      if (condition === 'deleted') entries.pop()
+      if (condition === 'disabled') entries[1].isEnabled = false
+      if (condition === 'replaced') entries[1].key = 'synthetic-replacement'
+      await expect(resolve()).resolves.toBeNull()
+      if (condition !== 'during-resolution') expect(resolveLanguageModel).not.toHaveBeenCalled()
+    }
+  )
 
   it('does not read the key pool for an override or an unknown serving credential', () => {
     const provider = makeProvider({ id: 'provider' })

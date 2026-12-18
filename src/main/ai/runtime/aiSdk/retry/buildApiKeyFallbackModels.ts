@@ -30,10 +30,17 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
     providerService.getApiKeys(args.provider.id, { enabled: true }),
     args.primaryCredentialReceipt
   )
-  return keys.map((key) => async () => {
+  return keys.map(({ id, key }) => async () => {
+    const isCredentialCurrent = () => {
+      args.signal?.throwIfAborted()
+      const entries = providerService.getApiKeys(args.provider.id, { enabled: true })
+      const matches = entries.filter((entry) => entry.id === id)
+      return matches.length === 1 && matches[0].isEnabled && matches[0].key === key
+    }
+    if (!isCredentialCurrent()) return null
     const repairUsagePlugins: { current?: AiPlugin[] } = {}
     const built = await buildAgentParams({
-      request: { ...args.request, apiKeyOverride: key.key },
+      request: { ...args.request, apiKeyOverride: key },
       signal: args.signal,
       provider: args.provider,
       model: args.model,
@@ -42,7 +49,10 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
       getRepairUsagePlugins: () => repairUsagePlugins.current ?? [],
       compactionSink: args.request.compactionSink
     })
-    const usagePlugin = args.createUsagePlugin(built.credentialReceipt)
+    args.signal?.throwIfAborted()
+    const receipt = built.credentialReceipt
+    if (receipt.attribution !== 'matched' || receipt.id !== id || !isCredentialCurrent()) return null
+    const usagePlugin = args.createUsagePlugin(receipt)
     repairUsagePlugins.current = [usagePlugin]
     const resolved = await resolveLanguageModel<AppProviderSettingsMap>(
       built.sdkConfig.providerId,
@@ -50,6 +60,12 @@ export function buildApiKeyFallbackModels(args: BuildApiKeyFallbackModelsArgs): 
       built.sdkConfig.modelId,
       [...built.plugins, usagePlugin]
     )
-    return { model: resolved, repairToolCall: built.options.repairToolCall }
+    if (!isCredentialCurrent()) return null
+    return {
+      model: resolved,
+      repairToolCall: built.options.repairToolCall,
+      replayRouteId: built.replayRouteId,
+      isCredentialCurrent
+    }
   })
 }
