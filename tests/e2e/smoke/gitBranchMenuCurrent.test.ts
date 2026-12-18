@@ -174,6 +174,10 @@ test('Git branch menu and trigger follow external checkouts on reopen and while 
       await trigger.click()
       await expect(trigger).toHaveAttribute('aria-expanded', 'true')
       expect(performance.now() - primedAt).toBeLessThan(5_000)
+      // Capture the observable state 3 s after reopening: well inside the fix's
+      // refresh window, far short of the 15 s the stale build needs to give up.
+      await page.waitForTimeout(3_000)
+      await screenshot('2-scenario-a-after-reopen.png')
       await expect.poll(async () => (await currentMarker()) ?? '', { timeout: 15_000 }).toContain('feature/two')
       const msToCurrent = Math.round(performance.now() - reopenedAt)
       await testInfo.attach('scenario-a.json', {
