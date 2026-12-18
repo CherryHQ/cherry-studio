@@ -35,6 +35,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { NUTSTORE_HOST } from '@shared/utils/nutstore'
 
+import BackupScheduleSettings, { isBackupScheduleActive } from './BackupScheduleSettings'
 import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
@@ -56,6 +57,7 @@ const NutstoreSettings: FC = () => {
   const [nutstorePath, setNutstorePath] = usePreference('data.backup.nutstore.path')
   const [nutstoreSkipBackupFile, setNutstoreSkipBackupFile] = usePreference('data.backup.nutstore.skip_backup_file')
   const [nutstoreSyncInterval, setNutstoreSyncInterval] = usePreference('data.backup.nutstore.sync_interval')
+  const [backupSchedule] = usePreference('data.backup.nutstore.schedule')
   const [nutstoreToken, setNutstoreToken] = usePreference('data.backup.nutstore.token')
 
   const [nutstoreUsername, setNutstoreUsername] = useState<string | undefined>(undefined)
@@ -318,13 +320,15 @@ const NutstoreSettings: FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <BackupIntervalRow
-          backend="webdav"
-          value={nutstoreSyncInterval}
-          onChange={onSyncIntervalChange}
-          disabled={!isLogin}
-        />
-        {isLogin && nutstoreAutoSync && nutstoreSyncInterval > 0 && (
+        <BackupScheduleSettings scheduleKey="data.backup.nutstore.schedule" disabled={!isLogin}>
+          <BackupIntervalRow
+            backend="webdav"
+            value={nutstoreSyncInterval}
+            onChange={onSyncIntervalChange}
+            disabled={!isLogin}
+          />
+        </BackupScheduleSettings>
+        {isLogin && isBackupScheduleActive(backupSchedule, nutstoreAutoSync && nutstoreSyncInterval > 0) && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>

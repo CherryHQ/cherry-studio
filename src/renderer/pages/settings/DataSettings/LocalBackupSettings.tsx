@@ -23,6 +23,7 @@ import { toast } from '@renderer/services/toast'
 import type { AppInfo } from '@renderer/types/app'
 import { cn } from '@renderer/utils/style'
 
+import BackupScheduleSettings, { isBackupScheduleActive } from './BackupScheduleSettings'
 import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
@@ -40,6 +41,7 @@ const LocalBackupSettings: React.FC = () => {
   const [localBackupMaxBackups, setLocalBackupMaxBackups] = usePreference('data.backup.local.max_backups')
   const [localBackupSkipBackupFile, setLocalBackupSkipBackupFile] = usePreference('data.backup.local.skip_backup_file')
   const [localBackupSyncInterval, setLocalBackupSyncInterval] = usePreference('data.backup.local.sync_interval')
+  const [backupSchedule] = usePreference('data.backup.local.schedule')
 
   const [resolvedLocalBackupDir, setResolvedLocalBackupDir] = useState<string | undefined>(undefined)
   const [localBackupDirDraft, setLocalBackupDirDraft] = useState(localBackupDir)
@@ -235,12 +237,14 @@ const LocalBackupSettings: React.FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <BackupIntervalRow
-          backend="local"
-          value={localBackupSyncInterval}
-          onChange={onSyncIntervalChange}
-          disabled={!localBackupDir}
-        />
+        <BackupScheduleSettings scheduleKey="data.backup.local.schedule" disabled={!localBackupDir}>
+          <BackupIntervalRow
+            backend="local"
+            value={localBackupSyncInterval}
+            onChange={onSyncIntervalChange}
+            disabled={!localBackupDir}
+          />
+        </BackupScheduleSettings>
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow
           backend="local"
@@ -253,7 +257,7 @@ const LocalBackupSettings: React.FC = () => {
           checked={localBackupSkipBackupFile}
           onChange={(value) => void setLocalBackupSkipBackupFile(value)}
         />
-        {localBackupDir && localBackupSync && localBackupSyncInterval > 0 && (
+        {localBackupDir && isBackupScheduleActive(backupSchedule, localBackupSync && localBackupSyncInterval > 0) && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>

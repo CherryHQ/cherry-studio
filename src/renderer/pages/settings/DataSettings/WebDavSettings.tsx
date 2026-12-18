@@ -21,6 +21,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
+import BackupScheduleSettings, { isBackupScheduleActive } from './BackupScheduleSettings'
 import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsFirstGroupClassName,
@@ -42,6 +43,7 @@ const WebDavSettings: FC = () => {
   const [webdavPath, setWebdavPath] = usePreference('data.backup.webdav.path')
   const [webdavSkipBackupFile, setWebdavSkipBackupFile] = usePreference('data.backup.webdav.skip_backup_file')
   const [webdavSyncInterval, setWebdavSyncInterval] = usePreference('data.backup.webdav.sync_interval')
+  const [backupSchedule] = usePreference('data.backup.webdav.schedule')
   const [webdavUser, setWebdavUser] = usePreference('data.backup.webdav.user')
 
   const [backupManagerVisible, setBackupManagerVisible] = useState(false)
@@ -199,12 +201,14 @@ const WebDavSettings: FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <BackupIntervalRow
-          backend="webdav"
-          value={webdavSyncInterval}
-          onChange={onSyncIntervalChange}
-          disabled={backupDisabled}
-        />
+        <BackupScheduleSettings scheduleKey="data.backup.webdav.schedule" disabled={backupDisabled}>
+          <BackupIntervalRow
+            backend="webdav"
+            value={webdavSyncInterval}
+            onChange={onSyncIntervalChange}
+            disabled={backupDisabled}
+          />
+        </BackupScheduleSettings>
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow
           backend="webdav"
@@ -222,7 +226,7 @@ const WebDavSettings: FC = () => {
           </SettingRowTitle>
           <Switch className="ml-auto" checked={webdavDisableStream} onCheckedChange={onDisableStreamChange} />
         </SettingRow>
-        {webdavHost && webdavSync && webdavSyncInterval > 0 && (
+        {webdavHost && isBackupScheduleActive(backupSchedule, webdavSync && webdavSyncInterval > 0) && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>

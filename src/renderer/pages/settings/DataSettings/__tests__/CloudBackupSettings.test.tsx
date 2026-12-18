@@ -38,7 +38,8 @@ describe('S3Settings', () => {
       'data.backup.s3.bucket': backupTarget.bucket,
       'data.backup.s3.access_key_id': 'test-id',
       'data.backup.s3.secret_access_key': 'test-key',
-      'data.backup.s3.sync_interval': 15
+      'data.backup.s3.sync_interval': 15,
+      'data.backup.s3.schedule': { mode: 'interval', entries: [] }
     })
   })
 
@@ -90,6 +91,7 @@ describe('S3Settings', () => {
 it('enables WebDAV manual and automatic backup once the host is set', () => {
   MockUsePreferenceUtils.setPreferenceValue('data.backup.webdav.host', '')
   MockUsePreferenceUtils.setPreferenceValue('data.backup.webdav.sync_interval', 15)
+  MockUsePreferenceUtils.setPreferenceValue('data.backup.webdav.schedule', { mode: 'interval', entries: [] })
 
   const { rerender } = render(<WebDavSettings />)
   const backupControls = [

@@ -23,6 +23,7 @@ import { useTheme } from '@renderer/hooks/useTheme'
 import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/pages/settings/settingsStyles'
 import { cn } from '@renderer/utils/style'
 
+import BackupScheduleSettings, { isBackupScheduleActive } from './BackupScheduleSettings'
 import { BackupIntervalRow, BackupRetentionRow, CompactBackupRow } from './BackupSettingsRows'
 import {
   dataSettingsActionsClassName,
@@ -42,6 +43,7 @@ const S3Settings: FC = () => {
   const [s3Root, setS3Root] = usePreference('data.backup.s3.root')
   const [s3SkipBackupFile, setS3SkipBackupFile] = usePreference('data.backup.s3.skip_backup_file')
   const [s3SyncInterval, setS3SyncInterval] = usePreference('data.backup.s3.sync_interval')
+  const [backupSchedule] = usePreference('data.backup.s3.schedule')
   const [s3MaxBackups, setS3MaxBackups] = usePreference('data.backup.s3.max_backups')
 
   const [backupManagerVisible, setBackupManagerVisible] = useState(false)
@@ -239,14 +241,18 @@ const S3Settings: FC = () => {
           </RowFlex>
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
-        <BackupIntervalRow
-          id="setting-data-s3-auto-sync"
-          backend="s3"
-          value={s3SyncInterval}
-          onChange={onSyncIntervalChange}
+        <BackupScheduleSettings
+          scheduleKey="data.backup.s3.schedule"
           disabled={autoSyncDisabled}
-          canEnable={!backupConfigMissing}
-        />
+          anchorId="setting-data-s3-auto-sync">
+          <BackupIntervalRow
+            backend="s3"
+            value={s3SyncInterval}
+            onChange={onSyncIntervalChange}
+            disabled={autoSyncDisabled}
+            canEnable={!backupConfigMissing}
+          />
+        </BackupScheduleSettings>
         <SettingDivider className={settingsFlatDividerClassName} />
         <BackupRetentionRow
           id="setting-data-s3-max-backups"
@@ -257,7 +263,7 @@ const S3Settings: FC = () => {
         />
         <SettingDivider className={settingsFlatDividerClassName} />
         <CompactBackupRow checked={s3SkipBackupFile} onChange={(value) => void setS3SkipBackupFile(value)} />
-        {s3Endpoint && s3SyncInterval > 0 && (
+        {s3Endpoint && isBackupScheduleActive(backupSchedule, s3SyncInterval > 0) && (
           <>
             <SettingDivider className={settingsFlatDividerClassName} />
             <SettingRow>
