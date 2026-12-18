@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -89,6 +89,27 @@ describe('McpTaskRespondDialog', () => {
       },
       questionDigest: 'digest-1234'
     })
+  })
+
+  it('sends the single required text answer through its owning task form only after composition ends', async () => {
+    const single = { ...detail, pendingInputRequests: { env: detail.pendingInputRequests!.env } }
+    const request = vi.spyOn(ipcApi, 'request').mockResolvedValue(true)
+    const fresh = vi.spyOn(dataApiService, 'get').mockResolvedValue(single)
+    render(<McpTaskRespondDialog inline detail={single} onClose={vi.fn()} />)
+    const field = screen.getByRole('textbox', { name: /Environment/ })
+    fireEvent.change(field, { target: { value: 'staging' } })
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true })
+    expect(fresh).not.toHaveBeenCalled()
+    fireEvent.keyDown(field, { key: 'Enter' })
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith('mcp.task.respond_input', {
+        taskId: detail.id,
+        value: { envName: 'staging' },
+        decision: 'accept',
+        responses: { env: { decision: 'accept', value: { envName: 'staging' } } },
+        questionDigest: detail.questionDigest
+      })
+    )
   })
 
   // An old form must not grant permission for a replacement request with reused keys.

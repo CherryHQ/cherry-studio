@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -15,7 +15,7 @@ import type { EventPayload } from '@shared/ipc/types'
 import type { McpTaskDetail } from '@shared/types/mcpTasks'
 
 import { McpComposerContext } from './mcp/McpComposerContext'
-import { McpRequestSurface } from './mcp/McpRequestSurface'
+import { getMcpTextInput, McpRequestSurface } from './mcp/McpRequestSurface'
 import { McpTaskRespondDialog } from './mcp/McpTaskRespondDialog'
 
 const logger = loggerService.withContext('McpInteractionHost')
@@ -117,9 +117,12 @@ function McpInteractionDialog({
         : t('settings.mcp.interaction.roots.description')
   const missingRequired = isFormElicitation && hasMissingRequiredElicitationFields(schema, values)
 
+  const formId = useId()
+  const input = inline && isFormElicitation ? getMcpTextInput(schema, formId, values, setValue) : undefined
   return (
     <McpRequestSurface
       inline={inline}
+      input={input && { ...input.props, readOnly: submitting }}
       serverName={current.serverName}
       toolName={current.toolName}
       title={title}
@@ -152,13 +155,16 @@ function McpInteractionDialog({
         </>
       }>
       <form
+        id={formId}
         ref={form}
         onSubmit={(event) => {
           event.preventDefault()
           void finish('accept')
         }}
         className="max-h-96 space-y-4 overflow-auto">
-        {isFormElicitation ? (
+        {input ? (
+          <p className="text-muted-foreground text-xs">{input.description}</p>
+        ) : isFormElicitation ? (
           <McpElicitationFields
             idPrefix={current.requestId}
             schema={schema}

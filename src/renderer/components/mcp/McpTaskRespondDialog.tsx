@@ -1,5 +1,5 @@
 import { ExternalLink } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -13,7 +13,7 @@ import {
   hasMissingRequiredElicitationFields,
   McpElicitationFields
 } from './McpElicitationFields'
-import { McpRequestSurface } from './McpRequestSurface'
+import { getMcpTextInput, McpRequestSurface } from './McpRequestSurface'
 
 interface ElicitationEntry {
   key: string
@@ -157,9 +157,17 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
       ? undefined
       : t('settings.mcp.interaction.elicitation.description')
 
+  const formId = useId()
+  const input =
+    inline && entries.length === 1 && primary.params.mode !== 'url'
+      ? getMcpTextInput(primary.params.requestedSchema, formId, valuesByKey[primary.key] ?? {}, (name, next) =>
+          setValuesByKey((prev) => ({ ...prev, [primary.key]: { ...prev[primary.key], [name]: next } }))
+        )
+      : undefined
   return (
     <McpRequestSurface
       inline={inline}
+      input={input && { ...input.props, readOnly: submitting }}
       serverName={detail.serverName}
       toolName={detail.toolName}
       title={title}
@@ -192,6 +200,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
         </>
       }>
       <form
+        id={formId}
         ref={formRef}
         onSubmit={(event) => {
           event.preventDefault()
@@ -210,7 +219,9 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted, inline, dra
               {entries.length > 1 && (
                 <p className="text-xs font-medium text-foreground">{entry.params.message?.trim() || entry.key}</p>
               )}
-              {isUrl && entry.params.url ? (
+              {input ? (
+                <p className="text-muted-foreground text-xs">{input.description}</p>
+              ) : isUrl && entry.params.url ? (
                 <div className="space-y-2">
                   <pre className="whitespace-pre-wrap break-all rounded-lg border border-border-subtle bg-muted p-2.5 text-xs">
                     {entry.params.url}
