@@ -55,6 +55,7 @@ const logger = loggerService.withContext('ModelSelector')
 
 const ITEM_HEIGHT = 36
 const GROUP_HEADER_HEIGHT = 28
+const SCROLL_IDLE_MS = 150
 const MODEL_SELECTOR_LIST_VERTICAL_PADDING = 8
 const ROW_TAG_SIZE = 9
 const FILTER_TAG_SIZE = 10
@@ -538,23 +539,47 @@ export function ModelSelector(props: ModelSelectorProps) {
   const isScrollingRef = useRef(false)
   const scrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const handleListScroll = useCallback(() => {
-    isScrollingRef.current = true
-    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
-    scrollIdleTimerRef.current = setTimeout(() => {
-      isScrollingRef.current = false
-    }, 150)
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null)
+  const isProgrammaticScrollRef = useRef(false)
+  const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const shouldSyncPointerOnScrollIdleRef = useRef(false)
+
+  const clearProgrammaticScroll = useCallback(() => {
+    if (programmaticScrollTimerRef.current) clearTimeout(programmaticScrollTimerRef.current)
+    programmaticScrollTimerRef.current = null
+    isProgrammaticScrollRef.current = false
   }, [])
+
+  const markProgrammaticScroll = useCallback(() => {
+    clearProgrammaticScroll()
+    isProgrammaticScrollRef.current = true
+    shouldSyncPointerOnScrollIdleRef.current = false
+    programmaticScrollTimerRef.current = setTimeout(clearProgrammaticScroll, SCROLL_IDLE_MS)
+  }, [clearProgrammaticScroll])
+
+  const endScroll = useCallback(() => {
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = null
+    isScrollingRef.current = false
+    shouldSyncPointerOnScrollIdleRef.current = false
+  }, [])
+
+  const resetScroll = useCallback(() => {
+    endScroll()
+    clearProgrammaticScroll()
+    lastPointerRef.current = null
+    if (focusScrollFrameRef.current !== null) {
+      window.cancelAnimationFrame(focusScrollFrameRef.current)
+      focusScrollFrameRef.current = null
+    }
+  }, [clearProgrammaticScroll, endScroll])
 
   useEffect(() => {
     return () => {
-      if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+      resetScroll()
       if (ignoreNextMultiSelectCloseTimerRef.current) clearTimeout(ignoreNextMultiSelectCloseTimerRef.current)
-      if (focusScrollFrameRef.current !== null) {
-        window.cancelAnimationFrame(focusScrollFrameRef.current)
-      }
     }
-  }, [])
+  }, [resetScroll])
 
   const open = openProp ?? internalOpen
   const dataEnabled = open || (mountStrategy === 'lazy-keep' && hasActivatedLazyData)
@@ -737,13 +762,15 @@ export function ModelSelector(props: ModelSelectorProps) {
         if (focusScrollFrameRef.current !== null) {
           window.cancelAnimationFrame(focusScrollFrameRef.current)
         }
+        markProgrammaticScroll()
         focusScrollFrameRef.current = window.requestAnimationFrame(() => {
           focusScrollFrameRef.current = null
+          markProgrammaticScroll()
           virtualList?.scrollToIndex(index, { align })
         })
       }
     },
-    [setFocusedItemKey, virtualList]
+    [markProgrammaticScroll, setFocusedItemKey, virtualList]
   )
 
   const focusItemBeforePaint = useCallback(
@@ -756,9 +783,10 @@ export function ModelSelector(props: ModelSelectorProps) {
         window.cancelAnimationFrame(focusScrollFrameRef.current)
         focusScrollFrameRef.current = null
       }
+      markProgrammaticScroll()
       virtualList?.scrollToIndex(index, { align })
     },
-    [setFocusedItemKey, virtualList]
+    [markProgrammaticScroll, setFocusedItemKey, virtualList]
   )
 
   const handleSelectItem = useCallback(
@@ -898,13 +926,89 @@ export function ModelSelector(props: ModelSelectorProps) {
     [emitSelection, multiple, rawSelectedModelIds, resolvedSelectedModelIds, setMultiSelectMode]
   )
 
+  const isListItemIndexVisible = useCallback(
+    (index: number) => {
+      const scrollEl = virtualList?.scrollElement?.()
+      const virtualItems = virtualList?.getVirtualItems?.()
+      if (!scrollEl || !virtualItems || scrollEl.clientHeight <= 0) return true
+      const row = virtualItems.find((entry) => entry.index === index)
+      if (!row) return false
+
+      // The active row stays mounted for aria-activedescendant even behind the sticky header or outside the viewport.
+      const hasPrecedingGroup = listItemsRef.current.slice(0, index).some((entry) => entry.type === 'group')
+      const visibleTop = scrollEl.scrollTop + (hasPrecedingGroup ? GROUP_HEADER_HEIGHT : 0)
+      const visibleBottom = scrollEl.scrollTop + scrollEl.clientHeight
+      const overlap = Math.min(row.end, visibleBottom) - Math.max(row.start, visibleTop)
+      return overlap >= Math.min(row.size / 2, Math.max(1, (visibleBottom - visibleTop) / 2))
+    },
+    [virtualList]
+  )
+
+  const resolvePointerNavigableItem = useCallback((): ModelSelectorNavigableItem | null => {
+    const scrollEl = virtualList?.scrollElement?.()
+    if (!scrollEl) return null
+    const pointer = lastPointerRef.current
+    let row: HTMLElement | null
+    if (pointer && typeof document.elementFromPoint === 'function') {
+      const hit = document.elementFromPoint(pointer.x, pointer.y)
+      if (!hit || !scrollEl.contains(hit)) return null
+      row = hit.closest<HTMLElement>('[data-model-selector-item-key]')
+    } else {
+      try {
+        row = scrollEl.querySelector<HTMLElement>('[data-model-selector-item-key]:hover')
+      } catch {
+        return null
+      }
+    }
+    if (!row || !scrollEl.contains(row)) return null
+    const key = row.dataset.modelSelectorItemKey
+    const item = navigableItemsRef.current.find((entry) => entry.key === key)
+    if (!item) return null
+    const index = listItemsRef.current.findIndex((entry) => entry.key === key)
+    return isListItemIndexVisible(index) ? item : null
+  }, [isListItemIndexVisible, virtualList])
+
+  const handleListScroll = useCallback(() => {
+    isScrollingRef.current = true
+    if (!isProgrammaticScrollRef.current) shouldSyncPointerOnScrollIdleRef.current = true
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current)
+    scrollIdleTimerRef.current = setTimeout(() => {
+      const syncPointer = shouldSyncPointerOnScrollIdleRef.current
+      endScroll()
+      if (!syncPointer) return
+      const hoveredItem = resolvePointerNavigableItem()
+      if (hoveredItem) setFocusedItemKey(hoveredItem.key)
+    }, SCROLL_IDLE_MS)
+  }, [endScroll, resolvePointerNavigableItem, setFocusedItemKey])
+
+  const handleKeyboardSelectItem = useCallback(
+    (item: ModelSelectorNavigableItem) => {
+      if (shouldSyncPointerOnScrollIdleRef.current) {
+        endScroll()
+        const pointerItem = resolvePointerNavigableItem()
+        if (pointerItem) {
+          _setFocusedItemKey(pointerItem.key)
+          handleSelectItem(pointerItem)
+          return
+        }
+      }
+      const index = listItemsRef.current.findIndex((entry) => entry.key === item.key)
+      if (!isListItemIndexVisible(index)) {
+        focusItemBeforePaint(item.key, 'center')
+        return
+      }
+      handleSelectItem(item)
+    },
+    [endScroll, focusItemBeforePaint, handleSelectItem, isListItemIndexVisible, resolvePointerNavigableItem]
+  )
+
   useModelListKeyboardNav({
     open,
     focusedItemKey,
     items: navigableItems,
     onClose: handleClose,
     onFocusItem: focusItem,
-    onSelectItem: handleSelectItem,
+    onSelectItem: handleKeyboardSelectItem,
     pageSize
   })
 
@@ -961,13 +1065,14 @@ export function ModelSelector(props: ModelSelectorProps) {
 
   useEffect(() => {
     if (!open) {
+      resetScroll()
       skipNextFocusScroll.current = false
       setSearchText('')
       setFocusedItemKey('')
       setFilterExpandedOverride(null)
       resetTags()
     }
-  }, [open, resetTags, setFocusedItemKey])
+  }, [open, resetScroll, resetTags, setFocusedItemKey])
 
   useEffect(() => {
     if (open) {
@@ -1055,7 +1160,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         return (
           <div
             className="px-1 py-0.5"
-            onMouseEnter={() => {
+            data-model-selector-item-key={item.key}
+            onMouseEnter={({ clientX, clientY }) => {
+              if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
               if (!isScrollingRef.current) setFocusedItemKey(item.key)
             }}>
             {item.detail ? (
@@ -1074,7 +1181,9 @@ export function ModelSelector(props: ModelSelectorProps) {
         // 滚动中通过 isScrollingRef 跳过 setState，避免与 virtualizer flushSync 竞争。
         <div
           className="px-1 py-0.5"
-          onMouseEnter={() => {
+          data-model-selector-item-key={item.key}
+          onMouseEnter={({ clientX, clientY }) => {
+            if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
             if (isScrollingRef.current) return
             setFocusedItemKey(item.key)
           }}>
@@ -1262,6 +1371,17 @@ export function ModelSelector(props: ModelSelectorProps) {
               id={listboxId}
               className="py-1"
               role="listbox"
+              onPointerMove={({ clientX, clientY }) => {
+                lastPointerRef.current = { x: clientX, y: clientY }
+              }}
+              onPointerLeave={() => {
+                lastPointerRef.current = null
+              }}
+              onPointerDown={clearProgrammaticScroll}
+              onWheel={({ clientX, clientY }) => {
+                clearProgrammaticScroll()
+                if (clientX || clientY) lastPointerRef.current = { x: clientX, y: clientY }
+              }}
               aria-multiselectable={multiple && multiSelectMode}
               style={{ height: visibleListHeight }}>
               <DynamicVirtualList
