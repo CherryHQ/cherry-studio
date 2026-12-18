@@ -111,6 +111,34 @@ it('defers both catalogs and keeps resource labels count-free while switching ta
   expect(agentTab).toHaveAccessibleName('Agent')
 })
 
+it.each([
+  ['en-us', 'Writing'],
+  ['it-it', 'Scrittura']
+])('finds templates by the visible category in %s', async (language, label) => {
+  const user = userEvent.setup()
+  await i18next.changeLanguage(language)
+  MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(window.innerHeight)
+  vi.spyOn(fileUtils, 'readTextFile').mockImplementation(async (path) =>
+    JSON.stringify(
+      path.endsWith('/marketplace-agents.json')
+        ? { schemaVersion: 1, items: [] }
+        : [
+            { id: 'summary', name: 'Key Points Condensation', group: ['Writing'] },
+            { id: 'planner', name: 'Task Planner', group: ['Tools'] }
+          ]
+    )
+  )
+
+  await renderMarketplace()
+  await user.click(await screen.findByRole('button', { name: i18next.t('marketplace.type.agent') }))
+  expect(await screen.findByRole('button', { name: label })).toBeVisible()
+  expect(screen.getByText('Task Planner')).toBeVisible()
+  await user.type(screen.getByRole('textbox'), label)
+  await waitFor(() => expect(screen.queryByText('Task Planner')).not.toBeInTheDocument())
+  expect(screen.getByText('Key Points Condensation')).toBeVisible()
+})
+
 it('ranks curated skill categories, folds small ones into Other, and filters by category and search', async () => {
   const user = userEvent.setup()
   MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
@@ -242,9 +270,15 @@ it('keeps resource and MCP source choices in sync with the route when reopened',
   })
   expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
 
+  await user.click(navigation.getByRole('button', { name: 'Agent' }))
+  await waitFor(() => expect(router.state.location.search).toEqual({ type: 'agent' }))
   await act(async () => {
     await router.navigate({ to: '/app/marketplace', search: { type: 'skill', source: 'skills.sh' } })
   })
   expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByRole('button', { name: 'Skill source: skills.sh' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Skill source: skills.sh' }))
+  await user.click(screen.getByRole('menuitemradio', { name: 'Picks' }))
+  await waitFor(() => expect(router.state.location.search).toEqual({}))
+  expect(navigation.getByRole('button', { name: 'Skill' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Skill source: Picks' })).toBeVisible()
 })

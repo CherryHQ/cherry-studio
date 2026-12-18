@@ -45,8 +45,7 @@ export default function MarketplacePage() {
   const searchParams: MarketplaceSearchParams = useSearch({ strict: false })
   const { mcpView, mcpProvider, source: searchSource, type: searchType } = searchParams
   const normalizedSearchType = searchType && searchType !== 'all' ? searchType : undefined
-  const [selectedType, setSelectedType] = useState<MarketplaceResourceType>(normalizedSearchType ?? 'skill')
-  const resourceType: MarketplaceResourceType = mcpView || mcpProvider ? 'mcp' : (normalizedSearchType ?? selectedType)
+  const resourceType: MarketplaceResourceType = mcpView || mcpProvider ? 'mcp' : (normalizedSearchType ?? 'skill')
   const normalizedSearchSource =
     searchSource === undefined ? undefined : searchSource === 'curated' ? null : searchSource
   const [localSourceId, setLocalSourceId] = useState<string | null>(normalizedSearchSource ?? null)
@@ -60,7 +59,6 @@ export default function MarketplacePage() {
   const [skillCategory, setSkillCategory] = useState('')
   const moreMcpSources = mcpView === 'sources' || Boolean(mcpProvider)
   const selectResourceType = (type: MarketplaceResourceType) => {
-    setSelectedType(type)
     void navigate({
       to: '/app/marketplace',
       search: type === 'mcp' ? { mcpView: moreMcpSources ? 'sources' : 'curated' } : type === 'agent' ? { type } : {},

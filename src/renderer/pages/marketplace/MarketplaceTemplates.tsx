@@ -24,7 +24,7 @@ import {
   MarketplaceGrid,
   MarketplaceLoadState
 } from './MarketplaceComponents'
-import { groupTranslations } from './marketplaceGroupTranslations'
+import { GROUP_LABEL_KEYS } from './marketplaceGroupTranslations'
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
 
 function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemplate; detail?: boolean }) {
@@ -133,7 +133,7 @@ export function MarketplaceTemplates({
   categories?: string[]
   onCategoryChange?: (category: string) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { createAgent, isCreatingAgent } = useAgentMutations()
   const [selected, setSelected] = useState<MarketplaceTemplate | null>(null)
   const [creating, setCreating] = useState<MarketplaceTemplate | null>(null)
@@ -147,13 +147,22 @@ export function MarketplaceTemplates({
     []
   )
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const categoryLabel = useCallback(
+    (group: string) => {
+      const key = GROUP_LABEL_KEYS.get(group) ?? MARKETPLACE_CATEGORY_KEYS[group]
+      return key ? t(key) : group
+    },
+    [t]
+  )
   const searchableItems = useMemo(
     () =>
       items.map((item) => ({
         item,
-        haystack: [item.name, item.description, item.prompt, ...item.groups].join(' ').toLocaleLowerCase()
+        haystack: [item.name, item.description, item.prompt, ...item.groups, ...item.groups.map(categoryLabel)]
+          .join(' ')
+          .toLocaleLowerCase()
       })),
-    [items]
+    [items, categoryLabel]
   )
   const filtered = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase()
@@ -166,13 +175,6 @@ export function MarketplaceTemplates({
       .map(({ item }) => item)
     return preview ? matched.slice(0, 6) : matched
   }, [searchableItems, query, preview, category, categories])
-  const categoryLabel = useCallback(
-    (group: string) =>
-      groupTranslations[group]?.[i18n.language] ??
-      groupTranslations[group]?.['en-US'] ??
-      (MARKETPLACE_CATEGORY_KEYS[group] ? t(MARKETPLACE_CATEGORY_KEYS[group]) : group),
-    [i18n.language, t]
-  )
   const add = useCallback((item: MarketplaceTemplate) => {
     setSelected(null)
     setCreating(item)
