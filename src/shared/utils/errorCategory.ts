@@ -342,10 +342,22 @@ function isParameterEchoQuote(
     return true
   }
   if (VALUE_CONTINUATION_LABEL.test(clause)) {
-    const trimmedPrev = precedingPrefix.trimEnd()
-    const prevStart = scanClauseStart(trimmedPrev, trimmedPrev.length - 1)
-    if (PARAMETER_VALIDATION_DIAGNOSTIC_PATTERN.test(trimmedPrev.slice(prevStart))) {
-      return true
+    let prevEnd = precedingPrefix.length - 1
+    while (prevEnd >= 0 && /\s/.test(precedingPrefix[prevEnd])) prevEnd--
+    if (
+      prevEnd >= 0 &&
+      (precedingPrefix[prevEnd] === ';' ||
+        (precedingPrefix[prevEnd] === '.' && !(prevEnd > 0 && /\d/.test(precedingPrefix[prevEnd - 1]))))
+    ) {
+      prevEnd--
+    }
+    while (prevEnd >= 0 && /\s/.test(precedingPrefix[prevEnd])) prevEnd--
+    if (prevEnd >= 0) {
+      const prevPrefix = precedingPrefix.slice(0, prevEnd + 1)
+      const prevStart = scanClauseStart(prevPrefix, prevEnd)
+      if (PARAMETER_VALIDATION_DIAGNOSTIC_PATTERN.test(prevPrefix.slice(prevStart))) {
+        return true
+      }
     }
   }
   return hasParameterValidationCode && STRUCTURED_CODE_PARAM_COLON.test(clause)

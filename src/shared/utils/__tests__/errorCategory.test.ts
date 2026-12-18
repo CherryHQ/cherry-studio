@@ -1185,6 +1185,47 @@ describe('quoted moderation wording echoed in parameter diagnostics (#28022)', (
     expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
   })
 
+  it.each([
+    `Invalid parameter: response_format; Received: "${sensenova}"`,
+    `Invalid parameter: response_format. Received: "${sensenova}"`,
+    `Invalid parameter: response_format;\nReceived: "${sensenova}"`,
+    `Invalid parameter: response_format.\nReceived:\n"${sensenova}"`,
+    JSON.stringify({
+      error: {
+        message: `Invalid parameter: response_format; Received: "${sensenova}"`,
+        type: 'invalid_request_error',
+        param: 'response_format'
+      }
+    })
+  ])('ignores semicolon/period-delimited Received parameter echoes without parameter error codes: %s', (text) => {
+    expect(classifyErrorCategory({ text, codes: 'invalid_request_error', status: 400 })).toBe('bad_request')
+    expect(classifyErrorCategory({ text, status: 400 })).toBe('bad_request')
+  })
+
+  it('preserves moderation content when unrelated prose separates a parameter diagnostic from Received', () => {
+    expect(
+      classifyErrorCategory({
+        text: `Invalid parameter: foo. Request declined by moderation. Received: "${sensenova}"`,
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: `Request declined; Received: "${sensenova}"`,
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+    expect(
+      classifyErrorCategory({
+        text: 'Invalid parameter: foo; Generation stopped: finishReason="SAFETY"',
+        codes: 'invalid_request_error',
+        status: 400
+      })
+    ).toBe('content')
+  })
+
   it('keeps independent moderation lines after parameter diagnostics without a continuation delimiter as content', () => {
     expect(
       classifyErrorCategory({
