@@ -1667,20 +1667,41 @@ describe('AiService', () => {
       })
     }
 
+    // Mirror the production ai-core executor contract: raw AI SDK failures are
+    // rethrown as a plain ImageGenerationError carrying the original error as
+    // `cause` (packages/aiCore/src/core/runtime/executor.ts). The hint path in
+    // AiService must work on that wrapped shape, not only on a bare APICallError.
+    function asExecutorImageGenerationError(providerId: unknown, model: unknown, error: unknown): unknown {
+      if (!(error instanceof Error)) return error
+      const wrapped = new Error(`Failed to generate image: ${error.message}`, { cause: error })
+      wrapped.name = 'ImageGenerationError'
+      const record = wrapped as Error & { providerId?: unknown; modelId?: unknown }
+      record.providerId = typeof providerId === 'string' ? providerId : undefined
+      record.modelId = typeof model === 'string' ? model : (model as { modelId?: unknown } | null)?.modelId
+      return wrapped
+    }
+
     beforeEach(() => {
       requests.length = 0
       responder = () => Response.json({ data: [{ b64_json: pngBase64 }] })
       mockGenerateImage.mockImplementation(
-        (_provider: unknown, settings: Record<string, unknown>, options: Record<string, unknown>) => {
-          const model = options.model
-          const resolvedModel =
-            model && typeof model === 'object'
-              ? (model as Parameters<typeof generateImage>[0]['model'])
-              : createOpenAICompatible({
-                  ...(settings as unknown as Parameters<typeof createOpenAICompatible>[0]),
-                  fetch: (settings.fetch as FetchFunction | undefined) ?? capturedFetch
-                }).imageModel(model as string)
-          return generateImage({ ...(options as object), model: resolvedModel } as Parameters<typeof generateImage>[0])
+        async (_provider: unknown, settings: Record<string, unknown>, options: Record<string, unknown>) => {
+          try {
+            const model = options.model
+            const resolvedModel =
+              model && typeof model === 'object'
+                ? (model as Parameters<typeof generateImage>[0]['model'])
+                : createOpenAICompatible({
+                    ...(settings as unknown as Parameters<typeof createOpenAICompatible>[0]),
+                    fetch: (settings.fetch as FetchFunction | undefined) ?? capturedFetch
+                  }).imageModel(model as string)
+            return await generateImage({
+              ...(options as object),
+              model: resolvedModel
+            } as Parameters<typeof generateImage>[0])
+          } catch (error) {
+            throw asExecutorImageGenerationError(_provider, options.model, error)
+          }
         }
       )
       mockApplicationGet.mockImplementation((name: string) =>

@@ -117,6 +117,7 @@ import {
   buildApiKeyFallbackModels,
   buildFallbackModels,
   createRetryableWrap,
+  findErrorInChain,
   readImageMaxRetries,
   readRetryPolicy,
   recoverableModelTransportFailure,
@@ -1654,11 +1655,18 @@ export class AiService extends BaseService {
           onProviderCallStart: () => createProviderCallHandler(imageUsageContext(), Boolean(inputImages?.length))
         }
       ).catch((error: unknown) => {
+        // `@cherrystudio/ai-core`'s executor wraps every SDK image failure in a
+        // plain ImageGenerationError (original error as `cause`), and the SDK
+        // itself may interpose a RetryError — unwrap before matching SDK error
+        // types, or both branches below are unreachable in production.
+        const noImageGeneratedError = findErrorInChain(error, (candidate): candidate is NoImageGeneratedError =>
+          NoImageGeneratedError.isInstance(candidate)
+        )
         if (
           (sdkConfig.providerId === 'google' || imageDownloadSettings) &&
           imageDownloadFailed &&
           !signal?.aborted &&
-          NoImageGeneratedError.isInstance(error)
+          noImageGeneratedError
         ) {
           const message = t('paintings.image_download_failed')
           throw createPaintingGenerateError('REMOTE_ERROR', {
@@ -1671,24 +1679,27 @@ export class AiService extends BaseService {
         // the hint. Base it on the safe extracted message: the serializer
         // re-extracts from `responseBody` (kept for error-code classification)
         // and preserves guidance appended to that message.
+        const apiCallError = findErrorInChain(
+          error,
+          (candidate): candidate is APICallError => APICallError.isInstance(candidate) && candidate.statusCode === 400
+        )
         if (
           !useJsonImageEdit &&
           sdkConfig.providerId === 'openai-compatible' &&
           (inputImages?.length ?? 0) > 0 &&
-          APICallError.isInstance(error) &&
-          error.statusCode === 400
+          apiCallError
         ) {
-          const safeMessage = getSafeProviderErrorMessage(error) || error.message
+          const safeMessage = getSafeProviderErrorMessage(apiCallError) || apiCallError.message
           throw new APICallError({
             message: `${safeMessage} (${t('paintings.json_image_edit.body_shape_hint')})`,
-            url: error.url,
-            requestBodyValues: error.requestBodyValues,
-            statusCode: error.statusCode,
-            responseHeaders: error.responseHeaders,
-            responseBody: error.responseBody,
-            data: error.data,
-            cause: error.cause,
-            isRetryable: error.isRetryable
+            url: apiCallError.url,
+            requestBodyValues: apiCallError.requestBodyValues,
+            statusCode: apiCallError.statusCode,
+            responseHeaders: apiCallError.responseHeaders,
+            responseBody: apiCallError.responseBody,
+            data: apiCallError.data,
+            cause: apiCallError.cause,
+            isRetryable: apiCallError.isRetryable
           })
         }
         throw error

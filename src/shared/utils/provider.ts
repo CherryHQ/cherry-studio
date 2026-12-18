@@ -237,15 +237,42 @@ export function resolveImageEditDialect(
 }
 
 /**
+ * Presets whose image generation always runs through an async job transport
+ * (main's `imageTransportRegistry` registers `supports: () => true` for
+ * these), so `AiService.generateImage` returns via `generateImageViaJob`
+ * before the dialect is ever read. DMXAPI is intentionally absent: its
+ * transport is per-model, so other models still take the SDK path.
+ */
+const ALWAYS_JOB_IMAGE_TRANSPORT_PRESETS = [
+  'ppio',
+  'dashscope',
+  'qwencloud',
+  'modelscope',
+  'tokenhub',
+  'comfyui'
+] as const
+
+/**
  * Whether the JSON image-edit dialect can take effect for this provider.
  * `AiService` only activates it on the direct `openai-compatible` SDK path;
  * a missing adapter family falls back to `openai-compatible` in main-process
  * endpoint resolution, while an explicit non-compatible family (built-in
- * OpenAI's `openai`, `newapi`, …) silently ignores the setting.
+ * OpenAI's `openai`, `newapi`, …) silently ignores the setting. Job-transport
+ * presets never reach the SDK path at all.
  */
-export function supportsJsonImageEditDialect(provider: Pick<Provider, 'endpointConfigs'>): boolean {
-  const adapterFamily = provider.endpointConfigs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.adapterFamily
-  return !adapterFamily || adapterFamily === 'openai-compatible'
+export function supportsJsonImageEditDialect(
+  provider: Pick<Provider, 'endpointConfigs' | 'id' | 'presetProviderId'>
+): boolean {
+  if (ALWAYS_JOB_IMAGE_TRANSPORT_PRESETS.some((presetId) => matchesPreset(provider, presetId))) return false
+  const configs = provider.endpointConfigs
+  const editFamily = configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_EDIT]?.adapterFamily
+  if (editFamily) return editFamily === 'openai-compatible'
+  // No edit-endpoint family declared: edits resolve through the provider's
+  // image-generation endpoint family when one is declared (e.g. OpenRouter's
+  // bespoke `openrouter` adapter), which keeps the resolved SDK provider off
+  // the `openai-compatible` path the JSON model requires.
+  const generationFamily = configs?.[ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION]?.adapterFamily
+  return !generationFamily || generationFamily === 'openai-compatible'
 }
 
 // These hosted SKUs search through Responses or Anthropic, never Chat enable_search.
