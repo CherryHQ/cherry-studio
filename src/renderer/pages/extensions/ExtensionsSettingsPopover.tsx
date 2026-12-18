@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  Badge,
   Button,
   Dialog,
   DialogContent,
@@ -29,6 +28,8 @@ import { isExportableMcpServer, serializeMcpServersForExport } from '@renderer/u
 import type { BinaryToolSnapshot } from '@shared/types/binary'
 
 const RUNTIME_TOOL_NAMES = ['uv', 'bun'] as const
+const runtimeChipClassName =
+  'flex h-6 items-center gap-1 rounded-md border border-border-subtle px-2 font-mono text-xs text-foreground'
 
 export function ExtensionsSettingsPopover() {
   const { t } = useTranslation()
@@ -140,9 +141,9 @@ export function ExtensionsSettingsPopover() {
           <SettingTitle>{t('extensions.settings.title')}</SettingTitle>
           <SettingDivider className={settingsFlatDividerClassName} />
 
-          <div className="flex flex-col">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-foreground">
+          <SettingRow className="flex-nowrap gap-3">
+            <div className="flex min-w-0 items-center gap-1">
+              <span className="truncate text-xs font-medium text-foreground">
                 {t('extensions.settings.runtime_dependencies')}
               </span>
               <Tooltip content={t('common.refresh')} asChild>
@@ -150,60 +151,51 @@ export function ExtensionsSettingsPopover() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-7 text-muted-foreground hover:text-foreground"
+                  className="size-6 text-muted-foreground hover:text-foreground"
                   aria-label={t('common.refresh')}
                   onClick={() => void refreshRuntimeSnapshots()}>
                   <RefreshCw className="size-3.5" aria-hidden />
                 </Button>
               </Tooltip>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              {RUNTIME_TOOL_NAMES.map((name) => {
-                const snap = runtimeSnapshots[name]
-                const available = Boolean(snap && snap.availability.source !== 'none')
-                const busy = installingTool === name
-                return (
-                  <div
-                    key={name}
-                    className="flex h-7 items-center gap-1 rounded-md border border-border-subtle bg-background-subtle px-2 text-xs">
-                    <span className="font-mono text-xs">{name}</span>
-                    {available ? (
-                      <Check className="size-3 text-success" aria-hidden />
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy}
-                        className="h-6 px-1.5 text-xs"
-                        onClick={() => void handleInstallRuntime(name)}>
-                        {busy ? <Loader2 className="size-3 animate-spin" /> : t('settings.mcp.install')}
-                      </Button>
-                    )}
-                  </div>
-                )
-              })}
-              <Badge variant="secondary" className="h-7 px-2 font-mono text-xs font-normal">
-                npx
-              </Badge>
-            </div>
-            <SettingRow className="mt-2 flex-nowrap gap-3">
-              <span className="min-w-0 truncate text-xs font-medium text-foreground">
-                {t('settings.dependencies.title')}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-1.5"
-                onClick={() => {
-                  setPopoverOpen(false)
-                  setDepsDialogOpen(true)
-                }}>
-                <Settings2 className="size-3.5" aria-hidden />
-                <span>{t('extensions.settings.manage_dependencies')}</span>
-              </Button>
-            </SettingRow>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 gap-1.5"
+              onClick={() => {
+                setPopoverOpen(false)
+                setDepsDialogOpen(true)
+              }}>
+              <Settings2 className="size-3.5" aria-hidden />
+              <span>{t('extensions.settings.manage_dependencies')}</span>
+            </Button>
+          </SettingRow>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {RUNTIME_TOOL_NAMES.map((name) => {
+              const snap = runtimeSnapshots[name]
+              const available = Boolean(snap && snap.availability.source !== 'none')
+              const busy = installingTool === name
+              return (
+                <div key={name} className={runtimeChipClassName}>
+                  <span>{name}</span>
+                  {available ? (
+                    <Check className="size-3 text-success" aria-hidden />
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      className="h-5 px-1.5 font-sans text-xs"
+                      onClick={() => void handleInstallRuntime(name)}>
+                      {busy ? <Loader2 className="size-3 animate-spin" /> : t('settings.mcp.install')}
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+            <div className={runtimeChipClassName}>npx</div>
           </div>
 
           <SettingDivider className={settingsFlatDividerClassName} />
@@ -237,7 +229,7 @@ export function ExtensionsSettingsPopover() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-8 shrink-0 gap-1.5"
+              className="h-7 shrink-0 gap-1.5"
               disabled={exportingMcp || !mcpServers.some(isExportableMcpServer)}
               onClick={() => void handleExportMcp()}
               data-testid="extensions-export-mcp-json">
