@@ -398,10 +398,10 @@ export function NotificationCenterProvider({
         data-notification-viewport
         className="pointer-events-none fixed z-50 overflow-hidden rounded-[12px]"
         style={{
-          left: 'var(--notification-left, 0px)',
-          top: hasTabBar ? 'var(--app-top-chrome-height)' : '6px',
-          bottom: '6px',
-          right: '6px'
+          left: hasTabBar ? 'var(--notification-left, 0px)' : 0,
+          top: hasTabBar ? 'var(--app-top-chrome-height)' : 0,
+          bottom: hasTabBar ? '6px' : 0,
+          right: hasTabBar ? '6px' : 0
         }}
       />
       <Drawer open={open} onOpenChange={changeOpen} direction={side} modal={false}>
@@ -433,7 +433,7 @@ export function NotificationCenterProvider({
             }
           }}>
           <div
-            className={`flex shrink-0 items-center gap-2 ${hasTabBar ? 'px-6 pt-3 pb-1' : 'h-8 px-4 pt-1'}`}
+            className={`flex shrink-0 items-center gap-2 ${hasTabBar ? 'px-6 pt-3 pb-1' : 'h-(--app-top-chrome-height) px-4'}`}
             style={!hasTabBar && side === 'left' ? { paddingLeft: 'max(16px, env(titlebar-area-x, 0px))' } : undefined}>
             <DrawerTitle
               className={`mr-auto min-w-0 wrap-anywhere ${hasTabBar ? 'text-base leading-6 font-semibold' : 'text-sm font-medium'}`}>

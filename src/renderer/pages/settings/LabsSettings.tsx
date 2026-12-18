@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { SegmentedControl } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import {
-  SettingDescription,
   SettingDivider,
   SettingGroup,
   SettingRow,
@@ -57,10 +56,7 @@ export function LabsSettings() {
       <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-labs-interface-mode">
-          <div>
-            <SettingRowTitle id="interface-mode-label">{t('settings.labs.mode')}</SettingRowTitle>
-            <SettingDescription className="mt-1">{t('settings.labs.description')}</SettingDescription>
-          </div>
+          <SettingRowTitle id="interface-mode-label">{t('settings.labs.mode')}</SettingRowTitle>
           <div className="ml-auto shrink-0">
             <InterfaceModeControl labelledBy="interface-mode-label" size="sm" />
           </div>

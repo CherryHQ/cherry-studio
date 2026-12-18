@@ -561,14 +561,25 @@ describe('AppShell', () => {
     expect(mocks.setActiveTab).toHaveBeenCalledWith('tab2')
   })
 
-  it('aligns the notification drawer with the window inset when the tab bar is hidden', () => {
+  it('uses the full window height and left edge for notifications only in minimal mode', () => {
     const { container, rerender } = render(<AppShell />)
     const viewport = container.querySelector<HTMLElement>('[data-notification-viewport]')!
-    expect(viewport.style.top).not.toBe(viewport.style.bottom)
+    const sidebarOffset = viewport.style.left
+    expect(sidebarOffset).toContain('--notification-left')
+    const { top, bottom } = viewport.style
+    expect(top).toContain('--app-top-chrome-height')
+    expect(bottom).toBe('6px')
 
     rerender(<AppShell minimalMode={{ isHome: true, returnHome: vi.fn() }} />)
 
-    expect(viewport.style.top).toBe(viewport.style.bottom)
+    expect(viewport.style.top).toBe('0px')
+    expect(viewport.style.bottom).toBe('0px')
+    expect(viewport.style.left).toBe('0px')
+
+    rerender(<AppShell />)
+    expect(viewport.style.left).toBe(sidebarOffset)
+    expect(viewport.style.top).toBe(top)
+    expect(viewport.style.bottom).toBe(bottom)
   })
 
   it('returns home without closing tabs in minimal mode and restores normal close behavior', () => {
