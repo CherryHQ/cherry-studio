@@ -309,6 +309,27 @@ it('takes one tab stop and moves between the runs that open something with arrow
   expect(onViewConversation).not.toHaveBeenCalled()
 })
 
+it('refreshes the run process once when an open running run settles', () => {
+  const refetch = vi.fn().mockResolvedValue(undefined)
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', {
+    data: { steps: [{ kind: 'text', text: 'Working...' }], clearsAt: null },
+    refetch
+  })
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={run('live', { status: 'running' })} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(refetch).not.toHaveBeenCalled()
+
+  view.rerender(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={run('live', { status: 'failed', error: 'Timed out' })} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(refetch).toHaveBeenCalledOnce()
+})
+
 it.each(['queued', 'running'] as const)('polls a %s run process and refreshes once when it settles', (status) => {
   const live = run('live', { status, sessionId: 'run-session', durationMs: null, result: null })
   const expectPolling = (refreshInterval: number) =>
