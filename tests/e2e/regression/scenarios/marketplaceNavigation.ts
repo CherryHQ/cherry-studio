@@ -5,16 +5,21 @@ import { openMcpServers } from '../helpers/settings'
 
 export async function marketplaceNavigation(page: Page): Promise<void> {
   const marketplace = await openMarketplace(page)
-  const types = marketplace.getByRole('navigation', { name: 'Resource types' })
-  await types.getByRole('button', { name: /^Skill\b/ }).click()
-  await expect(marketplace.getByRole('button', { name: 'Add subscription source', exact: true })).toBeVisible()
+  const skill = marketplace.getByTestId('marketplace-type-skill')
+  await skill.click()
+  await expect(skill).toHaveAttribute('aria-pressed', 'true')
+  await marketplace.getByRole('button', { name: /^Skill source: / }).click()
+  await expect(page.getByRole('menuitem', { name: 'Add subscription source', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
 
-  const agent = types.getByRole('button', { name: /^Agent\b/ })
+  const agent = marketplace.getByTestId('marketplace-type-agent')
   await agent.click()
   await expect(agent).toHaveAttribute('aria-pressed', 'true')
   await expect(marketplace.getByRole('group', { name: 'Categories', exact: true })).toBeVisible()
 
-  await types.getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\b/ }).click()
+  const mcp = marketplace.getByTestId('marketplace-type-mcp')
+  await mcp.click()
+  await expect(mcp).toHaveAttribute('aria-pressed', 'true')
   await expect(marketplace.getByRole('button', { name: 'More sources', exact: true })).toBeVisible()
   const search = marketplace.getByRole('textbox', { name: 'Search resources', exact: true })
   await search.fill('@cherry/filesystem')

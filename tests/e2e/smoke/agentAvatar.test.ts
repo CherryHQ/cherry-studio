@@ -142,7 +142,11 @@ async function openSession(page: Page, agentName: string, sessionName: string) {
 }
 
 function messageAvatar(page: Page, reply: string) {
-  return page.locator('[data-ui~="chat.message"]').filter({ hasText: reply }).locator('.message-header .message-avatar')
+  return page
+    .locator('[data-ui~="chat.message"]')
+    .filter({ has: page.getByText(reply, { exact: true }) })
+    .getByRole('button', { name: "View Avatar Agent Probe's profile", exact: true })
+    .locator(':scope > .message-avatar')
 }
 
 async function sendTurn(page: Page, server: MockChatServer, sessionId: string, prompt: string, reply: string) {
