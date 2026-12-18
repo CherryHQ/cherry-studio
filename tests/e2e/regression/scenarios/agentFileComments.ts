@@ -179,6 +179,12 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await targetLine.scrollIntoViewIfNeeded()
     await expect(targetLine).toBeVisible()
   }
+  const placeCaretOnLine = async (editor: Locator, number: number) => {
+    const targetLine = line(editor, number)
+    const token = targetLine.locator('span').filter({ visible: true }).first()
+    if (await token.count()) await token.click()
+    else await targetLine.click({ position: { x: 80, y: 8 } })
+  }
   const attachedLine = async () => {
     // Pierre renders the open comment box as the annotation row of the line it belongs to.
     const annotation = overlay
@@ -460,7 +466,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await expect(editor).toBeEditable()
     await openLineComment(editor, target)
     await revealLine(editor, target - 1)
-    await line(editor, target - 1).click({ position: { x: 12, y: 8 } })
+    await placeCaretOnLine(editor, target - 1)
     await expect(editor).toBeFocused()
     const draftSurvivedFocus = await commentBox.isVisible()
     if (!draftSurvivedFocus) {
@@ -491,7 +497,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await expectSentReference(messages, 1, codeName, `L${movedLine}`, movedComment)
 
     await openLineComment(editor, movedLine)
-    await line(editor, movedLine).click({ position: { x: 12, y: 8 } })
+    await placeCaretOnLine(editor, movedLine)
     const draftSurvivedDeletion = await commentBox.isVisible()
     await editor.press('Home')
     await editor.press('Shift+Down')

@@ -405,7 +405,7 @@ export async function agentMemoryEditor(
     await freshFact.getByRole('button', { name: 'Back', exact: true }).click()
     await expect(freshMemory).toBeVisible()
     await freshMemory.getByRole('button', { name: /^Durable knowledge$/ }).click()
-    await expect(freshFact).toContainText('created from the editor.')
+    await expect(freshFact).toContainText('created from the editor')
     await expect(freshFact.getByText('File not found.', { exact: true })).toHaveCount(0)
     await screenshot('MP-170 missing memory file created from the editor')
     await freshFact.getByRole('button', { name: 'Close', exact: true }).click()

@@ -197,10 +197,7 @@ export async function deleteMessageBranch(app: RegressionApp, mainWindow: Page, 
     const messages = chat.locator('[data-ui~="chat.message"][data-message-id]:visible')
     const userMessage = () => messages.filter({ has: page.locator('.message-user') }).last()
     const composer = () => chat.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
-    const branchShortcut = page.getByRole('button', { name: BRANCH_MANAGEMENT, exact: true })
     const canvas = page.locator('.react-flow')
-    const fitView = canvas.getByRole('button', { name: 'Fit View', exact: true })
-    const canvasNodes = canvas.locator('.react-flow__node [data-message-id]')
     const node = (id: string) => canvas.locator(`.react-flow__node [data-message-id="${id}"]`)
     const nodeMenu = page.getByRole('menu').filter({ hasText: COPY_AS_NEW_CONVERSATION })
     const deleteBranchItem = page.getByRole('menuitem', { name: DELETE_BRANCH, exact: true })
@@ -213,12 +210,15 @@ export async function deleteMessageBranch(app: RegressionApp, mainWindow: Page, 
       canvasPreparedFor = page
     }
     const openBranchManagement = async () => {
-      if ((await branchShortcut.getAttribute('aria-pressed')) !== 'true') await branchShortcut.click()
-      await expect(branchShortcut).toHaveAttribute('aria-pressed', 'true')
-      await expect(canvasNodes.first()).toBeVisible()
+      const currentCanvas = page.locator('.react-flow')
+      const currentNodes = currentCanvas.locator('.react-flow__node [data-message-id]')
+      const shortcut = page.getByRole('button', { name: BRANCH_MANAGEMENT, exact: true })
+      if ((await shortcut.getAttribute('aria-pressed')) !== 'true') await shortcut.click()
+      await expect(shortcut).toHaveAttribute('aria-pressed', 'true')
+      await expect(currentNodes.first()).toBeVisible()
       await prepareCanvas()
       // The canvas renders only the nodes around the active path, so fit every node before using one.
-      await fitView.click()
+      await currentCanvas.getByRole('button', { name: 'Fit View', exact: true }).click()
     }
     // A disabled menu item has pointer-events: none, so hover its box instead of the locator.
     const hoverBox = async (locator: Locator) => {
@@ -495,10 +495,12 @@ export async function deleteMessageBranch(app: RegressionApp, mainWindow: Page, 
         .hover()
       await expect(restoredMessages.getByRole('button', { name: SWITCH_BRANCH, exact: true })).toHaveCount(0)
       await openBranchManagement()
-      await fitView.click()
-      await expect(canvasNodes).toHaveCount(4)
+      const restoredCanvas = page.locator('.react-flow')
+      const restoredNodes = restoredCanvas.locator('.react-flow__node [data-message-id]')
+      await restoredCanvas.getByRole('button', { name: 'Fit View', exact: true }).click()
+      await expect(restoredNodes).toHaveCount(4)
       expect(
-        await canvasNodes.evaluateAll((elements) =>
+        await restoredNodes.evaluateAll((elements) =>
           elements.map((element) => element.getAttribute('data-message-id')).sort()
         )
       ).toEqual([...survivors].sort())

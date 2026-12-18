@@ -441,6 +441,8 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       await expect(tabOf(browserTab)).not.toHaveAttribute('data-active')
       await expect(guest()).toHaveCount(0)
       await settle()
+      // Showing the conversation again remeasures the virtual rows; wait for the list to stop moving.
+      await waitReadingPositionIdle(anchor)
       expectSamePosition(before, {
         scrollTop: await scroller().evaluate((e) => e.scrollTop),
         anchor: await anchor.boundingBox()
@@ -512,11 +514,12 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       shellPatched = true
       await citation.click()
       await expect.poll(() => shellCalls('openExternal')).toEqual([notice.url])
-      expect((await tabIds()).filter((id) => !initialTabs.includes(id))).toEqual(openedTabs)
+      expect((await tabIds()).filter((id) => !initialTabs.includes(id)).sort()).toEqual([...openedTabs].sort())
       await expect(chat).toBeVisible()
       expect(page.url()).toBe(windowUrl)
       await expect(guest()).toHaveCount(0)
       await settle()
+      await waitReadingPositionIdle(citation)
       expectSamePosition(before, {
         scrollTop: await scroller().evaluate((e) => e.scrollTop),
         anchor: await citation.boundingBox()

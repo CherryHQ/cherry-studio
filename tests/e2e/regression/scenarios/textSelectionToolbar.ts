@@ -522,9 +522,8 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     await composerQuotes.hover()
     await expect(page.getByRole('tooltip').filter({ hasText: quoted })).toBeVisible()
     await attachScreenshot('MP-149 quoted passage in the composer')
-    const composerBox = await composer.boundingBox()
-    if (!composerBox) throw new Error('MP-149 composer is not laid out')
-    await composer.click({ position: { x: composerBox.width - 8, y: composerBox.height / 2 } })
+    await composer.focus()
+    await composer.press('ControlOrMeta+End')
     const followUpPrompt = 'Please compare the quoted passage.'
     const quotedAnswer = 'MP149 reply to the quoted passage.'
     await page.keyboard.type(followUpPrompt)
