@@ -6,34 +6,6 @@ import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
 import { redactSecretText } from '../utils/redaction'
 
-// Keep trusted routing metadata off provider payloads, including frozen stream errors.
-const errorProviderAttribution = new WeakMap<object, string>()
-
-export function attachErrorProviderId(error: unknown, providerId: string | undefined): void {
-  if (
-    typeof providerId !== 'string' ||
-    !providerId ||
-    typeof error !== 'object' ||
-    error === null ||
-    errorProviderAttribution.has(error)
-  ) {
-    return
-  }
-  const record = error as Record<string, unknown>
-  if (
-    record.errorSource === 'local' ||
-    record.i18nKey !== undefined ||
-    (typeof record.providerId === 'string' && record.providerId)
-  ) {
-    return
-  }
-  errorProviderAttribution.set(error, providerId)
-}
-
-export function getAttachedErrorProviderId(error: unknown): string | undefined {
-  return typeof error === 'object' && error !== null ? errorProviderAttribution.get(error) : undefined
-}
-
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
 const MAX_PROVIDER_ERROR_DECODE_DEPTH = 3
@@ -364,7 +336,9 @@ function apiResponseDiagnostic(error: APICallError, depth: number): string | und
   return UNPROCESSABLE_RESPONSE_MESSAGE
 }
 
-function serializeNestedAiSdkError(error: AISDKError, depth: number): SerializedError {
+type GetAttribution = (error: unknown) => { providerId?: string; modelId?: string } | undefined
+
+function serializeNestedAiSdkError(error: AISDKError, depth: number, getAttribution?: GetAttribution): SerializedError {
   const source = error as unknown as Record<string, unknown>
   const diagnostic = sdkResponseDiagnostic(error)
   const serialized: SerializedError = {
@@ -377,17 +351,25 @@ function serializeNestedAiSdkError(error: AISDKError, depth: number): Serialized
   }
 
   if (RetryError.isInstance(error)) {
-    serialized.lastError = serializeNestedProviderErrorAtDepth(error.lastError, depth + 1)
-    serialized.errors = error.errors.map((nested) => serializeNestedProviderErrorAtDepth(nested, depth + 1))
+    serialized.lastError = serializeNestedProviderErrorAtDepth(error.lastError, depth + 1, getAttribution)
+    serialized.errors = error.errors.map((nested) =>
+      serializeNestedProviderErrorAtDepth(nested, depth + 1, getAttribution)
+    )
   }
 
   return serialized
 }
 
-function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Serializable {
+function serializeNestedProviderErrorAtDepth(
+  value: unknown,
+  depth: number,
+  getAttribution?: GetAttribution
+): Serializable {
   if (depth >= MAX_NESTED_PROVIDER_ERROR_DEPTH) return null
-  const providerId = getAttachedErrorProviderId(value)
-  const attribution: Record<string, Serializable> = providerId ? { providerId } : {}
+  const attached = getAttribution?.(value)
+  const attribution: Record<string, Serializable> = {}
+  if (attached?.providerId) attribution.providerId = attached.providerId
+  if (attached?.modelId) attribution.modelId = attached.modelId
   if (APICallError.isInstance(value)) {
     const safeMessage = getSafeProviderErrorMessage(value)
     const frame = framedMessagePayload(value.message)
@@ -450,9 +432,7 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
     }
   }
   if (AISDKError.isInstance(value)) {
-    const serialized = serializeNestedAiSdkError(value, depth)
-    if (providerId && !serialized.providerId) serialized.providerId = providerId
-    return serialized
+    return { ...attribution, ...serializeNestedAiSdkError(value, depth, getAttribution) }
   }
   if (value instanceof Error) {
     return {
@@ -466,6 +446,6 @@ function serializeNestedProviderErrorAtDepth(value: unknown, depth: number): Ser
   return null
 }
 
-export function serializeNestedProviderError(value: unknown): Serializable {
-  return serializeNestedProviderErrorAtDepth(value, 0)
+export function serializeNestedProviderError(value: unknown, getAttribution?: GetAttribution): Serializable {
+  return serializeNestedProviderErrorAtDepth(value, 0, getAttribution)
 }

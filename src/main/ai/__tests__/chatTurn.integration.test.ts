@@ -268,12 +268,12 @@ describe('chat turn integration trajectory', () => {
         expect(error).toMatchObject({ statusCode: 400, message: 'Primary bad request' })
         expect(error).not.toHaveProperty('providerId')
       } else if (scenario === 'rejection') {
-        expect(error).toMatchObject({ statusCode: 400, message: detail, providerId: 'backup' })
+        expect(error).toMatchObject({ statusCode: 400, message: detail, providerId: 'backup', modelId: 'vllm' })
       } else {
         expect(error).toMatchObject({ name: 'MissingFinishReasonError', providerId: 'backup', modelId: 'vllm' })
       }
-      expect(toExecutionFailure(error, modelId).failure.context?.providerId).toBe(
-        scenario === 'primary' ? 'test-provider' : 'backup'
+      expect(toExecutionFailure(error, modelId).failure.context).toMatchObject(
+        scenario === 'primary' ? { providerId: 'test-provider', modelId } : { providerId: 'backup', modelId: 'vllm' }
       )
     }
   )

@@ -1051,7 +1051,7 @@ export class AiService extends BaseService {
         }),
         onFallbackActivated: (fallback) => {
           activeErrorContext = fallback.providerId
-            ? { providerId: fallback.providerId, modelId: fallback.modelId ?? primaryErrorContext.modelId }
+            ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
             : primaryErrorContext
           activeRepairToolCall = fallback.repairToolCall ?? options.repairToolCall
         },

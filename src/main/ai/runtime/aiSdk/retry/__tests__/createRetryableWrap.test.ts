@@ -167,7 +167,12 @@ describe('createRetryableWrap', () => {
       const fail = vi.fn().mockRejectedValue(makeApiError(400))
       const model = wrap(makeFakeLanguageModel('primary', fail, fail))
       const error = await Promise.resolve(model[operation](toolRequest)).catch(getTerminalModelError)
-      expect(serializeError(error)).toMatchObject({ statusCode: 400, message: toolChoiceMessage, providerId: 'backup' })
+      expect(serializeError(error)).toMatchObject({
+        statusCode: 400,
+        message: toolChoiceMessage,
+        providerId: 'backup',
+        modelId: 'local'
+      })
       expect(bodies).toHaveLength(1)
       expect(bodies[0]).toMatchObject({ tool_choice: 'auto', tools: [{ function: { name: 'fs_read' } }] })
     }
@@ -273,7 +278,7 @@ describe('createRetryableWrap', () => {
   })
 
   it('attributes frozen stream errors without trusting provider IDs in remote payloads', async () => {
-    const error = Object.freeze({ message: 'Invalid parameter', status: 400 })
+    const error = Object.freeze({ message: 'Invalid parameter', status: 400, providerId: 'spoof', modelId: 'fake' })
     const backup = makeFakeLanguageModel(
       'local',
       vi.fn(),
@@ -293,7 +298,8 @@ describe('createRetryableWrap', () => {
     const parts = await collectStream(stream)
     expect(serializeError((parts.at(-1) as { error: unknown }).error)).toMatchObject({
       statusCode: 400,
-      providerId: 'backup'
+      providerId: 'backup',
+      modelId: 'local'
     })
     expect(serializeError({ ...error, providerId: 'spoof' })).not.toHaveProperty('providerId')
   })
@@ -319,7 +325,11 @@ describe('createRetryableWrap', () => {
     const model = wrap(makeFakeLanguageModel('primary', vi.fn()))
     const { stream } = await model.doStream(signedContinuation('original'))
     await expect(collectStream(stream)).rejects.toBe(failure)
-    expect(serializeError(failure)).toMatchObject({ message: 'Connection interrupted', providerId: 'backup' })
+    expect(serializeError(failure)).toMatchObject({
+      message: 'Connection interrupted',
+      providerId: 'backup',
+      modelId: 'local'
+    })
   })
 
   it('propagates cancellation to the pinned fallback stream', async () => {

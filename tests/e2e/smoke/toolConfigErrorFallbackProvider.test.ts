@@ -81,7 +81,9 @@ test('persisted backup-provider failure opens the failed provider settings', asy
               message: detail,
               statusCode: 400,
               responseBody: JSON.stringify({ error: { message: detail } }),
-              executionFailure: { failure: { context: { providerId: backup } } }
+              providerId: backup,
+              modelId: backupModel,
+              executionFailure: { failure: { context: { providerId: backup, modelId: backupModel } } }
             }
           }
         ]

@@ -27,11 +27,11 @@ import {
 import { and, createRetryableModel, error, not } from 'ai-retry/language-model'
 
 import { loggerService } from '@logger'
-import { attachErrorProviderId } from '@shared/ai/providerError'
 import type { Model } from '@shared/data/types/model'
 import type { RetryPartData } from '@shared/data/types/uiParts'
 
 import { getPendingReplayRoute, ToolContinuationRouteError } from '../../../replay/routePolicy'
+import { attachErrorAttribution, type ErrorAttribution } from '../../../utils/errorAttribution'
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
 import { canRepairAutoToolChoice, chatAutoToolChoiceRetry } from './chatAutoToolChoiceRetry'
@@ -118,7 +118,17 @@ function rememberFallback(resolve: FallbackResolver): FallbackResolver {
   }
 }
 
-function withActivation(model: LanguageModelV3, activate?: () => void, errorProviderId?: string): LanguageModelV3 {
+function fallbackAttribution(fallback: RetryFallback): ErrorAttribution | undefined {
+  return fallback.providerId
+    ? { providerId: fallback.providerId, modelId: fallback.modelId ?? fallback.model.modelId }
+    : undefined
+}
+
+function withActivation(
+  model: LanguageModelV3,
+  activate?: () => void,
+  attribution?: ErrorAttribution
+): LanguageModelV3 {
   if (!activate) return model
   return wrapLanguageModel({
     model,
@@ -129,33 +139,33 @@ function withActivation(model: LanguageModelV3, activate?: () => void, errorProv
         activate()
         return params
       },
-      wrapGenerate: errorProviderId
+      wrapGenerate: attribution
         ? async ({ doGenerate }) => {
             try {
               return await doGenerate()
             } catch (error) {
-              attachErrorProviderId(error, errorProviderId)
+              attachErrorAttribution(error, attribution)
               throw error
             }
           }
         : undefined,
-      wrapStream: errorProviderId
+      wrapStream: attribution
         ? async ({ doStream }) => {
             try {
               const result = await doStream()
               const boundary = new TransformStream<LanguageModelV3StreamPart, LanguageModelV3StreamPart>({
                 transform(part, controller) {
-                  if (part.type === 'error') attachErrorProviderId(part.error, errorProviderId)
+                  if (part.type === 'error') attachErrorAttribution(part.error, attribution)
                   controller.enqueue(part)
                 }
               })
               void result.stream.pipeTo(boundary.writable, { preventAbort: true }).catch((error: unknown) => {
-                attachErrorProviderId(error, errorProviderId)
+                attachErrorAttribution(error, attribution)
                 return boundary.writable.abort(error).catch(() => {})
               })
               return { ...result, stream: boundary.readable }
             } catch (error) {
-              attachErrorProviderId(error, errorProviderId)
+              attachErrorAttribution(error, attribution)
               throw error
             }
           }
@@ -245,7 +255,11 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
           targetRequiresPlainReasoning: fallback.requiresPlainReasoning ?? true
         })
         if (required && required !== fallback.replayRouteId) return
-        const model = withActivation(fallback.model, () => options.onFallbackActivated?.(fallback), fallback.providerId)
+        const model = withActivation(
+          fallback.model,
+          () => options.onFallbackActivated?.(fallback),
+          fallbackAttribution(fallback)
+        )
         const initialOptions = context.attempts[0].options
         // ai-retry inherits unset options from the initial call.
         const inheritedKeys = Object.keys(fallback.options ?? {}).filter(
@@ -322,7 +336,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             const model = withActivation(
               fallback.model,
               () => options.onFallbackActivated?.(fallback),
-              fallback.providerId
+              fallbackAttribution(fallback)
             )
             if (fallback.repairUnsupportedAutoToolChoice) autoToolChoiceEligible.add(model)
             return {
