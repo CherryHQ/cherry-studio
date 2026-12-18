@@ -22,7 +22,6 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { useInvalidateSkills, useSkillInstall } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
-import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { parseJSON } from '@renderer/utils/json'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -96,8 +95,7 @@ export function InstallExtensionDialog({
   const tryHandoffJsonContent = useCallback(
     (content: string): boolean => {
       const parsedJson = parseJSON(content)
-      const validated = parsedJson ? safeValidateMcpConfig(parsedJson) : { error: new Error('invalid') }
-      if (!validated.error && onHandoffMcpJson) {
+      if (parsedJson !== null && Object.hasOwn(parsedJson, 'mcpServers') && onHandoffMcpJson) {
         void cancelActivePreview(previewRef.current)
         resetState()
         onOpenChange(false)
