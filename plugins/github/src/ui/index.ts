@@ -3,6 +3,7 @@ import { CircleDot, GitPullRequest } from 'lucide-react'
 import { appLaunchpadPageSlot, defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, agentSessionDetailsSlot, agentSessionHeaderSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 
+import { pluginIdentity } from '../identity'
 import githubPluginSvg from './assets/github-plugin.svg'
 import launchpadIssuesSvg from './assets/launchpad-issues.svg'
 import launchpadPrReviewSvg from './assets/launchpad-pr-review.svg'
@@ -23,7 +24,7 @@ const localeLoaders = Object.fromEntries(
 )
 
 export const githubUiPlugin = defineUiPlugin({
-  id: 'builtin.github',
+  ...pluginIdentity,
   icon: GitPullRequest,
   svgIcon: githubPluginSvg,
   i18n: {
@@ -134,3 +135,5 @@ export const githubUiPlugin = defineUiPlugin({
     ctx.onDispose(() => clearAllGitHubUiCaches())
   }
 })
+
+export default githubUiPlugin
