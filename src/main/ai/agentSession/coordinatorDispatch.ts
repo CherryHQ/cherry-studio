@@ -89,6 +89,7 @@ function conflict(): never {
 function assertAvailable(origin: TrustedTurn) {
   const project = pa.getCoordinatorBinding(origin.sessionId)?.workspaceId
   assertCoordinatorTurn(origin, { interactiveOnly: !project && !origin.scheduledRun })
+  if (project) assertProjectWorkAllowedTx(application.get('DbService').getDb(), project)
   if (
     application.get('AgentSessionDeliveryService').isWriteQuiesced ||
     application.get('AiStreamManager').isWriteQuiesced
@@ -118,7 +119,7 @@ export function directoryIdentity(path: string) {
 function projectHandoffTx(tx: DbOrTx, origin: TrustedTurn) {
   if (origin.scheduledRun) return
   const binding = pa.getCoordinatorBindingTx(tx, origin.sessionId)
-  if (!binding?.workspaceId) return
+  if (!binding?.workspaceId || pa.isProjectUserInputTx(tx, binding, origin.sourceRef)) return
   const parent = pa.readProjectHandoffTx(tx, origin.sessionId, origin.sourceRef)
   if (!parent) conflict()
   return parent
@@ -153,6 +154,7 @@ function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInp
   )
     conflict()
   if (!scope) return input
+  if (input.workRef && !parent && works.currentTx(tx, input.workRef)?.parentDeliveryId) conflict()
   if (input.workspace_id && input.workspace_id !== scope) conflict()
   return { ...input, workspace_id: scope }
 }
@@ -540,6 +542,7 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   let stopChildren = false
   await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
     assertAvailable(origin)
+    if (work.parentDeliveryId !== (projectHandoffTx(db, origin)?.deliveryId ?? null)) conflict()
     assertSelectedWork(db, origin, work.workRef, work.revision)
     works.verifyTx(db, work, origin.sessionId, sessionId)
     const request = messages.getSessionMessage(sessionId, deliveryId)
@@ -605,17 +608,17 @@ export function listWorkTargets(origin: TrustedTurn) {
   const scheduled = origin.scheduledRun ? readScheduledCoordinateTx(db, origin) : undefined
   const scope = scheduled ? scheduled.plan.workspaceId : selectedProjectTx(db, origin)
   const project = scope ? readProjectTx(db, scope).scope : undefined
-  const asProject = !!pa.getCoordinatorBindingTx(db, origin.sessionId)?.workspaceId
-  const parent =
-    asProject && !scheduled
-      ? pa.projectTurnTx(db, origin.sessionId, origin.sourceRef, origin.turnRef)?.parent
-      : undefined
+  const binding = pa.getCoordinatorBindingTx(db, origin.sessionId)
+  const asProject = binding?.workspaceId !== undefined
+  const projectTurn = asProject ? pa.projectTurnTx(db, origin.sessionId, origin.sourceRef, origin.turnRef) : undefined
+  const projectUser = binding && asProject && pa.isProjectUserInputTx(db, binding, origin.sourceRef)
   const privateSource = scheduled
     ? { sourceId: origin.sourceRef }
-    : parent && !works.isPublicTx(db, parent)
-      ? { sourceId: parent.sourceId, parentDeliveryId: parent.deliveryId }
+    : projectTurn && !works.isPublicTx(db, projectTurn.parent)
+      ? { sourceId: projectTurn.parent.sourceId, parentDeliveryId: projectTurn.parent.deliveryId }
       : undefined
   const work = works.listCurrent(origin.sessionId, db, scope, privateSource).flatMap(({ work, status, delivery }) => {
+    if (asProject && !scheduled && work.parentDeliveryId !== (projectTurn?.parent.deliveryId ?? null)) return []
     const assignment = readAssignmentTx(db, work.deliveryId)
     let card: ReturnType<typeof publications.work> | undefined
     try {
@@ -666,7 +669,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   const projects = new Map(
     (scheduled ? (project ? [project] : []) : pa.listProjects()).map((item) => [item.workspaceId, item])
   )
-  const global = !privateSource && asProject && scope ? pa.getGlobalBindingTx(db) : undefined
+  const global = !privateSource && asProject && scope ? pa.getGlobalBindingTx(db, 'empty') : undefined
   const previousWork =
     global && scope
       ? works.listCurrent(global.mainSessionId, db, scope).flatMap(({ work }) => {
@@ -704,7 +707,7 @@ export function listWorkTargets(origin: TrustedTurn) {
     ),
     work,
     agents:
-      asProject || scheduled
+      scheduled || (asProject && !projectUser)
         ? []
         : agentService
             .listAgents()
@@ -714,7 +717,7 @@ export function listWorkTargets(origin: TrustedTurn) {
             )
             .map((a) => choice(agents, 'a', a)),
     sessions:
-      asProject || scheduled
+      scheduled || (asProject && !projectUser)
         ? []
         : works
             .listLinked(origin.sessionId)
@@ -726,7 +729,7 @@ export function listWorkTargets(origin: TrustedTurn) {
         ...choice(workspace, 'p', w),
         ...(projects.has(w.id) && { project: projects.get(w.id)!.state }),
         environments:
-          asProject || scheduled
+          scheduled || (asProject && !projectUser)
             ? []
             : locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
       }))

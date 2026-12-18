@@ -10,12 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
+import { fileEntryTable } from '@data/db/schemas/file'
 import {
   assistantAssignmentTable as assignments,
   assistantWorkTable as works
 } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { readCoordinatedMaterialDeliveryTx, recordCoordinatorArtifactsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
@@ -252,6 +254,94 @@ describe('scoped project replies', () => {
       requestId: a.deliveryId
     })
     expect(publications.work(b.assignmentRef).status).toBe('running')
+  })
+
+  it('refreshes result references for an open sibling only on its authorized reply target', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, { ...reserve(2), title: 'Verify risks.' })
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    const answer = messages.saveMessage({
+      sessionId: child.sessionId,
+      parentId: child.deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Verified.' }] } }
+    })
+    messages.linkReply(child.sessionId, [child.deliveryId], answer.id)
+    messages.claimSessionDeliveryTx(dbh.db, child.sessionId, child.deliveryId, answer.id)
+    const file = dbh.db.transaction((tx) => {
+      const artifact = tx
+        .insert(fileEntryTable)
+        .values({ origin: 'internal', name: 'approved', ext: 'csv', size: 32 })
+        .returning()
+        .get()
+      const delivery = readCoordinatedMaterialDeliveryTx(tx, child.sessionId, answer.id)!
+      recordCoordinatorArtifactsTx(tx, delivery, [
+        { fileEntryId: artifact.id, mediaType: 'text/csv', url: 'cherry-file://' + artifact.id, path: 'approved.csv' }
+      ])
+      return artifact
+    })
+    const receipt = messages.finalizeSessionDelivery({
+      requestSessionId: child.sessionId,
+      requestMessageId: child.deliveryId,
+      assistantMessageId: answer.id,
+      outcome: 'success'
+    })!
+    const feedback = owner.receive(receipt.id)
+    const own = listWorkTargets(feedback).visible
+    const [result] = own.work[0].results!
+    expect(result.name).toBe('approved.csv')
+    expect(own.assignments).toContainEqual(expect.objectContaining({ title: 'Prepare the report.', results: [result] }))
+    settle(feedback)
+    const direct = owner.next('direct', text, (session, source) => publications.recordInputTx(dbh.db, session, source))
+    const directList = listWorkTargets(direct).visible
+    expect(directList).toMatchObject({ assignments: [], work: [] })
+    expect(JSON.stringify(directList)).not.toContain(result.name)
+
+    const turn = owner.receive(b.deliveryId)
+    const signal = new AbortController().signal
+    const list = findTool('list_work')
+    const listed = await list.execute(turn, {}, signal)
+    const options: { ref: string; title: string; results?: { ref: string; name: string }[] }[] = JSON.parse(
+      listed.output
+    ).assignments
+    const first = options.find((choice) => choice.title === 'Prepare the report.')!
+    const second = options.find((choice) => choice.title === 'Verify risks.')!
+    expect(first.results).toEqual([{ name: 'approved.csv', ref: expect.any(String) }])
+    expect(second.results).toBeUndefined()
+    const current = first.results![0].ref
+    expect(current).not.toBe(result.ref)
+    expect(listed.output).not.toContain(file.id)
+    expect(listWorkTargets(turn).referenceFor(child.workRef)).toBeUndefined()
+    await expect(
+      dispatchWork(turn, { message: text, workRef: child.workRef, expectedRevision: child.revision })
+    ).rejects.toThrow()
+    const reply = findTool('reply')
+    const report = (assignment: string, label: string) =>
+      reply.execute(turn, { ...done, assignment, attachments: [label] }, signal)
+    expect((await report(first.ref, result.ref)).isError).toBe(true)
+    expect((await report(second.ref, current)).isError).toBe(true)
+    expect(replies()).toHaveLength(0)
+    expect(await report(first.ref, current)).toEqual({ output: JSON.stringify({ reported: true, final: true }) })
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([a.deliveryId])
+    expect(publications.work(a.assignmentRef).artifacts).toMatchObject([{ fileEntryId: file.id, name: 'approved.csv' }])
+    expect(state(b.deliveryId)?.outcome).toBeNull()
+    expect((await list.execute(turn, {}, signal)).output).not.toContain(result.name)
+  })
+
+  it("denies cancellation of another assignment's queued child even with the raw delivery id", async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, reserve(2))
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    const turn = owner.receive(b.deliveryId)
+    await expect(cancelWork(turn, child.deliveryId)).rejects.toThrow()
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
   })
 
   it.each([done.message, 'Second report verified'])(

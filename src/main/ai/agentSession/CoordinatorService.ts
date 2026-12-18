@@ -4,6 +4,7 @@ import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { assertProjectWorkAllowedTx } from '@data/services/assistantProjects'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
@@ -20,7 +21,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
-import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
+import type { CoordinatorQuery, WorkSelection } from '@shared/data/api/schemas/personalAssistant'
 import type { FileEntryId } from '@shared/data/types/file'
 import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import type { WindowId } from '@shared/ipc/types'
@@ -32,11 +33,13 @@ type Input = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
   'userMessageParts' | 'reasoningEffort' | 'fastMode' | 'serviceTier' | 'followUp'
 > &
-  Partial<WorkSelection> & { workspaceId?: string; workspaceFiles?: readonly PendingWorkspaceFile[] }
+  Partial<WorkSelection> &
+  CoordinatorQuery & { workspaceId?: string; workspaceFiles?: readonly PendingWorkspaceFile[] }
 export type CoordinatorAdmission = Readonly<
   { sessionId: string; ref: string; readyAt: number } & (
     | {
         recover: false
+        coordinatorWorkspaceId?: string
         workspaceId?: string
         selection?: WorkSelection
         uploadIds: readonly FileEntryId[]
@@ -65,10 +68,16 @@ class CoordinatorService {
   private readonly waiting = new Set<CoordinatorAdmission>()
 
   async submit(input: Input, subscriber: StreamListener, interactionWindowId?: WindowId) {
-    const binding = pa.getGlobalBinding()
-    if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant', 'global')
+    const tx = application.get('DbService').getDb()
+    const { coordinatorWorkspaceId, workspaceId, workRef, expectedRevision } = input
+    const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
+    if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant', coordinatorWorkspaceId ?? 'global')
+    if (coordinatorWorkspaceId !== undefined) {
+      assertProjectWorkAllowedTx(tx, coordinatorWorkspaceId)
+      if (workspaceId !== undefined && workspaceId !== coordinatorWorkspaceId)
+        throw DataApiErrorFactory.notFound(workRef ? 'Work selection' : 'Personal Assistant')
+    }
     const { mainSessionId } = binding
-    const { workRef, expectedRevision } = input
     if ((workRef === undefined) !== (expectedRevision === undefined))
       throw DataApiErrorFactory.notFound('Work selection')
     const selection =
@@ -107,7 +116,8 @@ class CoordinatorService {
         readyAt: Date.now(),
         recover: false,
         selection,
-        workspaceId: input.workspaceId,
+        coordinatorWorkspaceId,
+        workspaceId: coordinatorWorkspaceId ?? workspaceId,
         uploadIds,
         workspaceFiles,
         interactionWindowId
@@ -156,9 +166,16 @@ class CoordinatorService {
   }
 
   assertInputTx(tx: DbOrTx, sessionId: string, admission: CoordinatorAdmission) {
-    const binding = pa.getGlobalBindingTx(tx)
+    const binding = admission.recover
+      ? pa.getCoordinatorBindingTx(tx, sessionId)
+      : pa.getScopeBindingTx(tx, admission.coordinatorWorkspaceId)
     if (!this.waiting.has(admission) || admission.sessionId !== sessionId || binding?.mainSessionId !== sessionId)
       throw DataApiErrorFactory.notFound('Session', sessionId)
+    if (binding.workspaceId !== undefined) {
+      assertProjectWorkAllowedTx(tx, binding.workspaceId)
+      if (admission.recover && !pa.isProjectUserInputTx(tx, binding, admission.ref))
+        throw DataApiErrorFactory.notFound('Assistant request')
+    }
     if (!admission.recover) {
       for (const id of admission.uploadIds) assertPersonalAssistantUploadTx(tx, admission.interactionWindowId, id)
       assertClaimedWorkspaceFilesTx(
@@ -176,6 +193,14 @@ class CoordinatorService {
 
   /** No subscriber or window survives a restart. Reuse the original input and its unchanged branch. */
   async recover(sessionId: string, subscriber: StreamListener): Promise<boolean> {
+    const binding = pa.getCoordinatorBinding(sessionId)
+    if (!binding || (binding.workspaceId !== undefined && pa.resolveProject(binding.workspaceId).state !== 'active'))
+      return false
+    if (binding.workspaceId !== undefined) {
+      const tx = application.get('DbService').getDb()
+      const original = messages.getCoordinatorInputOwnerTx(tx, sessionId)
+      if (original && !pa.isProjectUserInputTx(tx, binding, original.id)) return false
+    }
     const runtime = application.get('AgentSessionRuntimeService')
     runtime.resumeCoordinatorInput(sessionId)
     if (runtime.isSessionBusy(sessionId) || this.hasWaitingUser(sessionId)) return false
@@ -186,6 +211,11 @@ class CoordinatorService {
       pending = messages.getCoordinatorInputOwner(sessionId)
     }
     if (!pending || pending.contextId) return false
+    if (
+      binding.workspaceId !== undefined &&
+      !pa.isProjectUserInputTx(application.get('DbService').getDb(), binding, pending.id)
+    )
+      return false
     const message = messages.getSessionMessage(sessionId, pending.id)
     await this.dispatch(
       { sessionId, ref: pending.id, readyAt: pending.createdAt, recover: true, updatedAt: pending.updatedAt },

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/sqlite-core'
 import mime from 'mime'
 
@@ -25,6 +25,7 @@ import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
 import { agentTaskRunService } from './AgentTaskRunService'
+import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { readAssignmentTx, readJointWorkTx } from './assistantAssignments'
 import {
   coordinatorResultFilePartsTx,
@@ -36,7 +37,7 @@ import {
 } from './assistantMaterials'
 import { readProjectTx, findProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
-import { personalAssistantService as pa } from './PersonalAssistantService'
+import { type CoordinatorBinding, personalAssistantService as pa } from './PersonalAssistantService'
 
 const replies = alias(messages, 'pa_reply')
 type Response = {
@@ -133,7 +134,10 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
   const card: WorkCardData = { workRef, revision, title, owner: '', createdAt, status: 'blocked', artifacts: [] }
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
-    if (projectId) card.workspaceId = projectId
+    if (projectId) {
+      verifyWorkCheckoutTx(tx, work, request.envelope.checkoutIdentity)
+      card.workspaceId = projectId
+    }
     const missing = readJointWorkTx(tx, work.deliveryId)?.missing
     if (missing?.length) card.missingItems = missing
     card.owner = request.envelope.receiverSnapshot?.agentName ?? ''
@@ -176,6 +180,42 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
   }
 }
 
+function verifyWorkCheckoutTx(tx: DbOrTx, work: AssistantWorkRow, checkoutIdentity: string | undefined) {
+  if (!work.environmentId) return
+  try {
+    if (
+      agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) === checkoutIdentity
+    )
+      return
+  } catch (error) {
+    if (!isDataApiError(error)) throw error
+  }
+  unavailable()
+}
+
+function scopedCardTx(tx: DbOrTx, work: AssistantWorkRow, project: ReturnType<typeof readProjectTx>): WorkCardData {
+  const { workspaceId } = project
+  const binding = pa.getCoordinatorBindingTx(tx, work.ownerSessionId)
+  if (work.workspaceId !== workspaceId || !binding || (binding.workspaceId && binding.workspaceId !== workspaceId))
+    unavailable()
+  const card = currentCardTx(tx, work, workspaceId)
+  if (card.blocker === 'unavailable') unavailable()
+  const canContinue =
+    project.state === 'active' &&
+    project.scope.binding !== 'needs_repair' &&
+    !work.parentDeliveryId &&
+    (binding.workspaceId === undefined || pa.isProjectUserInputTx(tx, binding, work.sourceId))
+  return {
+    ...card,
+    workspaceId,
+    title: projectWorkTitleTx(tx, work),
+    missingItems: undefined,
+    ...(canContinue && {
+      continuation: binding.workspaceId === undefined ? {} : { coordinatorWorkspaceId: workspaceId }
+    })
+  }
+}
+
 function globalSession(tx: DbOrTx) {
   return pa.getGlobalBindingTx(tx)?.mainSessionId ?? unavailable()
 }
@@ -190,19 +230,26 @@ class AssistantPublicationService {
     workspaceId?: string,
     workspaceFiles?: readonly AssistantWorkspaceFile[]
   ) {
-    if (globalSession(tx) !== sessionId || !pa.isCoordinatorUserInput(sessionId, sourceId, tx)) unavailable()
+    const binding = pa.getCoordinatorBindingTx(tx, sessionId)
+    if (!binding || !pa.isCoordinatorUserInput(sessionId, sourceId, tx)) unavailable()
+    if (binding.workspaceId !== undefined && workspaceId !== undefined && binding.workspaceId !== workspaceId)
+      unavailable()
+    const requestedWorkspace = binding.workspaceId ?? workspaceId
     const selected = selection ? works.currentTx(tx, selection.workRef) : undefined
     if (selection) {
       if (
         !selected ||
         !works.isPublicTx(tx, selected) ||
         selected.revision !== selection.expectedRevision ||
-        (workspaceId !== undefined && workspaceId !== selected.workspaceId)
+        selected.parentDeliveryId ||
+        (requestedWorkspace !== undefined && requestedWorkspace !== selected.workspaceId) ||
+        (binding.workspaceId !== undefined && !pa.isProjectUserInputTx(tx, binding, selected.sourceId))
       )
         unavailable()
-      works.verifyTx(tx, selected, sessionId, selected.sessionId)
+      const request = works.verifyTx(tx, selected, sessionId, selected.sessionId)
+      verifyWorkCheckoutTx(tx, selected, request.envelope.checkoutIdentity)
     }
-    const effectiveWorkspace = workspaceId ?? selected?.workspaceId
+    const effectiveWorkspace = requestedWorkspace ?? selected?.workspaceId
     const project = effectiveWorkspace === undefined ? undefined : findProjectTx(tx, effectiveWorkspace)
     if (workspaceId !== undefined && !project) unavailable()
     if (project && (project.state !== 'active' || project.scope.binding === 'needs_repair'))
@@ -273,15 +320,36 @@ class AssistantPublicationService {
     return undefined
   }
 
+  canPublishProjectInput(binding: CoordinatorBinding, sourceId: string): boolean {
+    return (
+      binding.workspaceId !== undefined &&
+      !!this.recipientTx(application.get('DbService').getDb(), binding.mainSessionId, sourceId)
+    )
+  }
+
   /** A completion may publish only for the admitted user input that owns this work. */
-  private recipientTx(tx: DbOrTx, sessionId: string, sourceId: string) {
-    if (globalSession(tx) !== sessionId) return
+  private recipientTx(tx: DbOrTx, sessionId: string, sourceId: string, kind?: Response['kind']) {
+    const binding = pa.getCoordinatorBindingTx(tx, sessionId)
+    if (!binding) return
+    const isProject = binding.workspaceId !== undefined
     const input = inputTx(tx, sessionId, sourceId)
-    if (input && pa.isCoordinatorUserInput(sessionId, sourceId, tx)) return { input }
+    if (
+      binding.workspaceId !== undefined &&
+      (input || kind === 'progress') &&
+      readProjectTx(tx, binding.workspaceId).state !== 'active'
+    )
+      return
+    if (
+      input &&
+      pa.isCoordinatorUserInput(sessionId, sourceId, tx) &&
+      (!isProject || input.project?.workspaceId === binding.workspaceId)
+    )
+      return { input }
     const receipt = pa.readCoordinatorReceipt(sessionId, sourceId, tx)
     if (receipt?.status !== 'delivering') return
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work || work.ownerSessionId !== sessionId) return
+    if (isProject && (work.parentDeliveryId || !pa.isProjectUserInputTx(tx, binding, work.sourceId))) return
     const progress = receipt.kind === 'progress'
     if (progress && readAssignmentTx(tx, work.deliveryId)?.outcome) return
     const owner = inputTx(tx, sessionId, work.sourceId)
@@ -311,7 +379,7 @@ class AssistantPublicationService {
   }
 
   publishTx(tx: DbOrTx, sessionId: string, sourceId: string, response: Response) {
-    const target = this.recipientTx(tx, sessionId, sourceId)
+    const target = this.recipientTx(tx, sessionId, sourceId, response.kind)
     if (!target || !response.text.trim() || (target.progress && response.kind !== 'progress')) unavailable()
     const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, target.work)
     if (joint && !joint.ready) unavailable()
@@ -333,7 +401,7 @@ class AssistantPublicationService {
       if (workRef !== selected.workRef || (revision !== selected.revision && !ownRevision)) unavailable()
     }
     for (const row of members) {
-      if (!works.isPublicTx(tx, row)) unavailable()
+      if (row.parentDeliveryId || !works.isPublicTx(tx, row)) unavailable()
       works.verifyTx(tx, row, sessionId, row.sessionId)
     }
     // Anchor a joint response to the same first item regardless of receipt order.
@@ -425,9 +493,11 @@ class AssistantPublicationService {
     return tx.insert(publications).values(values).returning({ id: publications.id }).get().id
   }
 
-  conversation(): AssistantConversation {
+  conversation(coordinatorWorkspaceId?: string): AssistantConversation {
     const tx = application.get('DbService').getDb()
-    const sessionId = globalSession(tx)
+    const binding = pa.getScopeBindingTx(tx, coordinatorWorkspaceId)
+    if (!binding) unavailable()
+    const sessionId = binding.mainSessionId
     const rows = tx
       .select({ row: publications, replyId: messages.replyId, status: replies.status, data: messages.data })
       .from(publications)
@@ -447,7 +517,10 @@ class AssistantPublicationService {
       .where(eq(assignments.ownerSessionId, sessionId))
       .all()
     for (const { sourceId } of accepted) covered.add(sourceId)
-    const work = this.works()
+    const work =
+      coordinatorWorkspaceId === undefined
+        ? this.works()
+        : this.projectWorksTx(tx, readProjectTx(tx, coordinatorWorkspaceId), [sessionId], true)
     const entries: AssistantEntry[] = []
     for (const { row, replyId, status, data } of rows) {
       if (row.kind === 'correction') continue
@@ -514,16 +587,28 @@ class AssistantPublicationService {
     if (workspaceId === undefined)
       return works.listCurrent(globalSession(tx), tx).map(({ work, projectId }) => currentCardTx(tx, work, projectId))
     const project = readProjectTx(tx, workspaceId)
-    const global = pa.getGlobalBindingTx(tx)
+    const global = pa.getGlobalBindingTx(tx, 'empty')
     const owners = [global?.mainSessionId, project.scope.binding === 'bound' ? project.mainSessionId : undefined]
+    return this.projectWorksTx(tx, project, owners)
+  }
+
+  private projectWorksTx(
+    tx: DbOrTx,
+    project: ReturnType<typeof readProjectTx>,
+    owners: readonly (string | null | undefined)[],
+    publicOnly = false
+  ): WorkCardData[] {
     return owners
       .flatMap((owner) =>
         owner
-          ? works.listCurrent(owner, tx, workspaceId).flatMap(({ work }) => {
-              const card = currentCardTx(tx, work)
-              return card.blocker === 'unavailable'
-                ? []
-                : [{ ...card, missingItems: undefined, workspaceId, title: projectWorkTitleTx(tx, work) }]
+          ? works.listCurrent(owner, tx, project.workspaceId).flatMap(({ work }) => {
+              if (publicOnly && work.parentDeliveryId) return []
+              try {
+                return [scopedCardTx(tx, work, project)]
+              } catch (error) {
+                if (isDataApiError(error)) return []
+                throw error
+              }
             })
           : []
       )
@@ -538,17 +623,7 @@ class AssistantPublicationService {
       if (work.ownerSessionId !== globalSession(tx)) unavailable()
       return currentCardTx(tx, work, findProjectTx(tx, work.workspaceId)?.workspaceId)
     }
-    const project = readProjectTx(tx, workspaceId)
-    const owner = pa.getCoordinatorBinding(work.ownerSessionId, tx)
-    if (
-      work.workspaceId !== workspaceId ||
-      !owner ||
-      (owner.workspaceId !== undefined && owner.mainSessionId !== project.mainSessionId)
-    )
-      unavailable()
-    const card = currentCardTx(tx, work)
-    if (card.blocker === 'unavailable') unavailable()
-    return { ...card, missingItems: undefined, workspaceId, title: projectWorkTitleTx(tx, work) }
+    return scopedCardTx(tx, work, readProjectTx(tx, workspaceId))
   }
 
   links() {
@@ -560,13 +635,24 @@ class AssistantPublicationService {
     const tx = application.get('DbService').getDb()
     try {
       if (pa.isOrdinarySession(sessionId, tx)) return { kind: 'ordinary' }
-      const owner = globalSession(tx)
-      if (sessionId === owner) return { kind: 'personal-assistant' }
-      const match = works.listCurrent(owner, tx).find(({ work }) => work.sessionId === sessionId)
-      if (match) {
-        works.verifyTx(tx, match.work, owner, sessionId)
-        return { kind: 'work-card', workRef: match.work.workRef }
-      }
+      const global = pa.getGlobalBindingTx(tx, 'empty')
+      if (sessionId === global?.mainSessionId) return { kind: 'personal-assistant' }
+      const work = tx
+        .select()
+        .from(assignments)
+        .where(eq(assignments.sessionId, sessionId))
+        .orderBy(desc(assignments.createdAt), desc(assignments.revision))
+        .get()
+      if (!work || work.parentDeliveryId || readAssignmentTx(tx, work.deliveryId) || !works.isPublicTx(tx, work))
+        unavailable()
+      const owner = pa.getCoordinatorBindingTx(tx, work.ownerSessionId)
+      if (!owner) unavailable()
+      const { workspaceId } = owner
+      if (workspaceId && (work.workspaceId !== workspaceId || !pa.isProjectUserInputTx(tx, owner, work.sourceId)))
+        unavailable()
+      const request = works.verifyTx(tx, work, owner.mainSessionId, sessionId)
+      verifyWorkCheckoutTx(tx, work, request.envelope.checkoutIdentity)
+      return { kind: 'work-card', workRef: work.workRef, ...(workspaceId && { workspaceId }) }
     } catch (error) {
       if (!isDataApiError(error)) throw error
     }

@@ -144,7 +144,11 @@ export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
   if (
     binding?.mainSessionId !== work.ownerSessionId ||
     binding.agentId !== request.envelope.sender.agentId ||
-    (binding.workspaceId && (work.workspaceId !== binding.workspaceId || (!work.parentDeliveryId && !scheduled)))
+    (binding.workspaceId &&
+      (work.workspaceId !== binding.workspaceId ||
+        (!work.parentDeliveryId &&
+          !scheduled &&
+          !personalAssistantService.isProjectUserInputTx(tx, binding, work.sourceId))))
   )
     throw unavailableMaterial()
 }

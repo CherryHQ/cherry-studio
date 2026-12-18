@@ -42,6 +42,7 @@ export interface PiApprovalContext {
   canDispatchProjectWork?(name: string): boolean
   canDispatchScheduledWork?(name: string): boolean
   canStageScheduleNotice?(name: string): boolean
+  canReadScheduleStatus?(name: string): boolean
   canUseScheduleObservation?(): boolean
   builtinRole?: string
   getExternalMcpApproval?(toolName: string): 'auto' | 'prompt' | undefined
@@ -136,6 +137,13 @@ export async function readPiApprovalFacts(
     interaction.currentTurn === 'headless' &&
     !interaction.readonlyEventTurn &&
     ctx.canStageScheduleNotice?.(name) === true
+  const scheduleStatusRead =
+    !call.fromSubagent &&
+    interaction.currentTurn === 'interactive' &&
+    interaction.userResponse !== 'unavailable' &&
+    !interaction.readonlyEventTurn &&
+    !externalMcpApproval &&
+    ctx.canReadScheduleStatus?.(name) === true
   const allowUnattended =
     planLocalNotice ||
     projectDispatch ||
@@ -226,6 +234,7 @@ export async function readPiApprovalFacts(
     ...(allowUnattended ? { allowUnattended: true } : {}),
     disabled,
     autoApproved:
+      scheduleStatusRead ||
       planLocalNotice ||
       browser === 'allow' ||
       (skillAccess ? skillAccess.approval === 'auto' : ctx.autoApprovedTools.has(name)),

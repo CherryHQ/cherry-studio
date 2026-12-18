@@ -57,7 +57,11 @@ import {
   currentPaScheduleNoticeAllowed,
   PA_SCHEDULE_DELIVERY_EXTENSION
 } from './paScheduleDeliveryTools'
-import { createPaScheduleStatusTool, PA_SCHEDULE_STATUS_EXTENSION } from './paScheduleStatusTool'
+import {
+  createPaScheduleStatusTool,
+  PA_SCHEDULE_STATUS_EXTENSION,
+  PA_SCHEDULE_STATUS_TOOL
+} from './paScheduleStatusTool'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -259,6 +263,12 @@ export async function prepareDurableDesktop(
       approvalRequiredTools: policies('required'),
       nonBypassableApprovalTools: policies('required', true),
       delegationTools: policies('delegation'),
+      ...(schedules &&
+        !restricted &&
+        durableRoot && {
+          canReadScheduleStatus: (name: string) =>
+            name === PA_SCHEDULE_STATUS_TOOL && !!durableRoot.getNativeRootThreadId()
+        }),
       ...(!restricted &&
         durableRoot && { canUseScheduleObservation: () => currentPaScheduleObservationAllowed(durableRoot) }),
       ...(!restricted &&
@@ -373,7 +383,9 @@ export async function prepareDurableDesktop(
       if (durableRoot && getCoordinatorRootThreadId) {
         // Reserve the entire namespace, but expose only the directions this fixed root can use.
         const available = coordinatorTools.filter((tool) =>
-          projectRoot ? ['list_work', 'dispatch_work', 'reply'].includes(tool.name) : tool.name !== 'reply'
+          projectRoot
+            ? ['list_work', 'dispatch_work', 'reply', 'send_to_user'].includes(tool.name)
+            : tool.name !== 'reply'
         )
         registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))
       }

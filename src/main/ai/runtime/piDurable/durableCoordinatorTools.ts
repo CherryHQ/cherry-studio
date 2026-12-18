@@ -4,6 +4,8 @@ import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { LiveState } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
 import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
@@ -56,12 +58,23 @@ export function createDurableCoordinatorTools(
   const toolsByName = new Map(tools.map((tool) => [coordinatorToolRuntimeName(tool.name), tool]))
 
   function mayUseTool(origin: TrustedTurn, { name, interactiveOnly }: CoordinatorTool) {
-    if (interactiveOnly && approval.getInteractionState().currentTurn !== 'interactive') return false
-    if (!origin.scheduledRun) return true
+    const binding = personalAssistantService.getCoordinatorBinding(origin.sessionId)
+    if (
+      interactiveOnly &&
+      (!binding || binding.workspaceId !== undefined || approval.getInteractionState().currentTurn !== 'interactive')
+    )
+      return false
+    if (!origin.scheduledRun) {
+      if (binding?.workspaceId && (name === 'reply' || name === 'send_to_user')) {
+        const isPublic = publications.canPublishProjectInput(binding, origin.sourceRef)
+        return name === 'send_to_user' ? isPublic : !isPublic
+      }
+      return true
+    }
     if (origin.scheduledRun.execution !== 'coordinate' || origin.scheduledRun.operationKind === 'initialize')
       return false
     if (name === 'list_work') return true
-    if (name === 'send_to_user') return mayRequestPlanDelivery(origin)
+    if (name === 'send_to_user') return !binding?.workspaceId && mayRequestPlanDelivery(origin)
     const tx = application.get('DbService').getDb()
     return mayDispatchScheduledWork(tx, origin, name)
   }

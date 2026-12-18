@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
+import { assertProjectWorkAllowedTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -25,9 +26,13 @@ export function assertSessionAccess(sessionId: string, access: SessionAccess): v
     case 'ordinary':
       if (personalAssistantService.isOrdinarySession(sessionId)) return
       break
-    case 'coordinator-input':
-      if (personalAssistantService.getGlobalBinding()?.mainSessionId === sessionId) return
-      break
+    case 'coordinator-input': {
+      const tx = application.get('DbService').getDb()
+      const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
+      if (!binding) break
+      if (binding.workspaceId !== undefined) assertProjectWorkAllowedTx(tx, binding.workspaceId)
+      return
+    }
     case 'authorized-delivery': {
       const target = personalAssistantService.getDeliveryTarget(sessionId, access.deliveryId)
       if (
@@ -81,6 +86,8 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
   if (!receipt) {
     if (!personalAssistantService.isCoordinatorUserInput(sessionId, inputId)) return []
     const db = application.get('DbService').getDb()
+    const binding = personalAssistantService.getCoordinatorBindingTx(db, sessionId)
+    if (binding?.workspaceId && !personalAssistantService.isProjectUserInputTx(db, binding, inputId)) return []
     const selected = publications.selectionTx(db, sessionId, inputId)
     const project = publications.inputProjectTx(db, sessionId, inputId)
     const facts: CoordinatorFact[] = [{ kind: 'request', ref: coordinatorInputRef(sessionId, inputId) }]
@@ -175,18 +182,29 @@ export function createTrustedTurn<Permission extends object>(
       )
         return undefined
     } else if (source.purpose === 'coordinator') {
-      const binding = personalAssistantService.getCoordinatorBinding(sessionId)
+      const tx = application.get('DbService').getDb()
+      const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
       if (!binding || binding.agentId !== agentId) return undefined
       if (headless) {
-        const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef)
+        const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef, tx)
         if (receipt?.status !== 'delivering' || receipt.turnRef !== turnRef) return undefined
-        if (
-          binding.workspaceId &&
-          !personalAssistantService.projectTurnTx(application.get('DbService').getDb(), sessionId, sourceRef, turnRef)
-        )
-          return undefined
-      } else if (binding.workspaceId || source.envelope || source.status !== null || source.inReplyTo !== null) {
-        return undefined
+        // A receipt already claimed before pausing may still settle at its original outlet.
+        if (binding.workspaceId && !personalAssistantService.projectTurnTx(tx, sessionId, sourceRef, turnRef)) {
+          const work = assistantWorkService.byDeliveryTx(tx, receipt.requestId)
+          if (
+            !work ||
+            work.ownerSessionId !== sessionId ||
+            work.parentDeliveryId ||
+            !personalAssistantService.isProjectUserInputTx(tx, binding, work.sourceId)
+          )
+            return undefined
+        }
+      } else {
+        if (source.envelope || source.status !== null || source.inReplyTo !== null) return undefined
+        if (binding.workspaceId) {
+          if (!personalAssistantService.isProjectUserInputTx(tx, binding, sourceRef)) return undefined
+          assertProjectWorkAllowedTx(tx, binding.workspaceId)
+        }
       }
     } else if (source.purpose === 'worker' || (source.purpose === 'ordinary' && source.envelope?.coordinated)) {
       if (

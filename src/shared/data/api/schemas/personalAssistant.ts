@@ -11,6 +11,7 @@ export type ProjectScope = {
   revision: number
   binding: 'unbound' | 'bound' | 'needs_repair'
   managed: boolean
+  schedulingEnabled?: true
 }
 
 export const EnableProjectSchema = z.strictObject({ workspaceId: z.string().min(1) })
@@ -30,6 +31,9 @@ export type UpdateProject = z.infer<typeof UpdateProjectSchema>
 export const ProjectQuerySchema = EnableProjectSchema.partial()
 export type ProjectQuery = z.infer<typeof ProjectQuerySchema>
 
+export const CoordinatorQuerySchema = z.strictObject({ coordinatorWorkspaceId: z.string().min(1).optional() })
+export type CoordinatorQuery = z.infer<typeof CoordinatorQuerySchema>
+
 export type PersonalAssistantBinding = {
   agentId: string
   mainSessionId: string
@@ -47,6 +51,7 @@ export type WorkCardData = {
   blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval'
   missingItems?: string[]
   artifacts: WorkArtifact[]
+  continuation?: CoordinatorQuery
   createdAt: number
 }
 
@@ -73,7 +78,7 @@ export type AssistantDestination =
   | { kind: 'ordinary' }
   | { kind: 'unavailable' }
   | { kind: 'personal-assistant' }
-  | { kind: 'work-card'; workRef: string }
+  | { kind: 'work-card'; workRef: string; workspaceId?: string }
 
 export const LinkConversationSchema = z.strictObject({ linked: z.boolean() })
 
@@ -87,7 +92,7 @@ export type PersonalAssistantSchemas = {
     POST: { body: ProjectQuery | undefined; response: PersonalAssistantBinding }
   }
   '/pa/conversation': {
-    GET: { response: AssistantConversation }
+    GET: { query?: CoordinatorQuery; response: AssistantConversation }
   }
   '/pa/works': {
     GET: { query?: ProjectQuery; response: WorkCardData[] }

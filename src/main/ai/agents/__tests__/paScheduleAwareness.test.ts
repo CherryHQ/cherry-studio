@@ -9,8 +9,12 @@ import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSess
 import { agentTaskRunTable as runs } from '@data/db/schemas/agentTaskRun'
 import { assistantPublicationTable } from '@data/db/schemas/personalAssistant'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { isCoordinatedMessage } from '@data/services/coordinatedMessageVisibility'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { coordinateProject } from '@main/ai/agentSession/coordinatorAssignments'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import {
@@ -27,16 +31,29 @@ describe('scheduled run owner awareness', () => {
   const now = Date.parse('2026-12-18T01:00:00Z')
   afterEach(() => MockApplicationUtils.resetServices())
 
-  function seed(awareness: PaPlan['awareness']) {
-    const owner = seedCoordinatorTurn(dbh.db)
-    const origin = owner.next('origin')
+  function project(name: string) {
+    const workspaceId = agentWorkspaceService.findOrCreateByPath('/tmp/pa-awareness-' + name).id
+    pa.enableProject({ workspaceId })
+    return workspaceId
+  }
+
+  function recordInput(sessionId: string, sourceId: string) {
+    publications.recordInputTx(dbh.db, sessionId, sourceId)
+  }
+
+  function seed(awareness: PaPlan['awareness'], workspaceId?: string) {
+    const global = seedCoordinatorTurn(dbh.db)
+    const origin = global.next('origin')
+    if (workspaceId) publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef, undefined, workspaceId)
+    const owner = workspaceId ? seedCoordinatorTurn(dbh.db, workspaceId) : global
     const plan: PaPlan = {
       revision: 1,
-      owner: 'global',
+      owner: workspaceId ? 'project' : 'global',
+      workspaceId,
       ownerSessionId: owner.sessionId,
-      reportSessionId: owner.sessionId,
-      targetAuthoritySessionId: owner.sessionId,
-      originSessionId: owner.sessionId,
+      reportSessionId: origin.sessionId,
+      targetAuthoritySessionId: origin.sessionId,
+      originSessionId: origin.sessionId,
       originSourceRef: origin.sourceRef,
       operationKey: 'save',
       intentDigest: 'digest',
@@ -60,8 +77,8 @@ describe('scheduled run owner awareness', () => {
       .values({
         id: 'run',
         taskId: task.id,
-        agentId: owner.agentId,
-        targetSessionId: owner.sessionId,
+        agentId: origin.agentId,
+        targetSessionId: origin.sessionId,
         planRevision: plan.revision,
         trigger: 'schedule',
         status: 'completed',
@@ -70,8 +87,81 @@ describe('scheduled run owner awareness', () => {
         finishedAt: now + 20
       })
       .run()
-    return { owner, origin }
+    return { owner, origin, task, plan }
   }
+
+  it('looks up a project plan from its own admitted interactive input only', () => {
+    const { owner } = seed('lookup', project('alpha'))
+    const other = seedCoordinatorTurn(dbh.db, project('beta')).next('other', undefined, recordInput)
+    const turn = owner.next('direct', undefined, recordInput)
+    const input = { sessionId: turn.sessionId, inputId: turn.sourceRef, turnRef: turn.turnRef, interactive: true }
+    expect(listOwnerScheduleRunStatus(input)).toMatchObject([{ scheduledAt: now, status: 'completed' }])
+    expect(listOwnerScheduleRunStatus({ ...input, interactive: false })).toEqual([])
+    expect(listOwnerScheduleRunStatus({ ...input, turnRef: other.turnRef })).toEqual([])
+    expect(
+      listOwnerScheduleRunStatus({
+        ...input,
+        sessionId: other.sessionId,
+        inputId: other.sourceRef,
+        turnRef: other.turnRef
+      })
+    ).toEqual([])
+    dbh.db.delete(assistantPublicationTable).where(eq(assistantPublicationTable.sourceId, turn.sourceRef)).run()
+    expect(listOwnerScheduleRunStatus(input)).toEqual([])
+  })
+
+  it('claims a project result once on the next live project input, never on a stale or headless input', () => {
+    const { owner, task } = seed('next_turn', project('alpha'))
+    const other = seedCoordinatorTurn(dbh.db, project('beta')).next('other', undefined, recordInput)
+    claimNextTurnScheduleAwareness({ sessionId: other.sessionId, inputId: other.sourceRef, interactive: true })
+    const prior = owner.next('prior', undefined, recordInput)
+    const turn = owner.next('direct', undefined, recordInput)
+    const input = { sessionId: turn.sessionId, inputId: turn.sourceRef, interactive: true }
+    claimNextTurnScheduleAwareness({ ...input, inputId: prior.sourceRef })
+    claimNextTurnScheduleAwareness({ ...input, interactive: false })
+    schedules.setEnabled(task.id, false)
+    claimNextTurnScheduleAwareness(input)
+    expect(dbh.db.select().from(runs).get()?.ownerAwarenessInputId).toBeNull()
+
+    schedules.setEnabled(task.id, true)
+    claimNextTurnScheduleAwareness(input)
+    expect(readOwnerScheduleAwareness(turn.sessionId, turn.sourceRef, turn.contextId)).toMatchObject([
+      { scheduledAt: now, status: 'completed' }
+    ])
+    const later = owner.next('later', undefined, recordInput)
+    claimNextTurnScheduleAwareness({ ...input, inputId: later.sourceRef })
+    expect(readOwnerScheduleAwareness(later.sessionId, later.sourceRef, later.contextId)).toEqual([])
+  })
+
+  it('keeps delegated project turns eligible for lookup and next-turn awareness', async () => {
+    const workspaceId = project('alpha')
+    const { origin, owner } = seed('next_turn', workspaceId)
+    const assignment = await coordinateProject(origin, {
+      project: workspaceId,
+      message: 'Write a report',
+      acceptance: 'report'
+    })
+    const turn = owner.receive(assignment.deliveryId)
+    const input = { sessionId: turn.sessionId, inputId: turn.sourceRef, interactive: false }
+    expect(listOwnerScheduleRunStatus({ ...input, turnRef: turn.turnRef })).toMatchObject([{ status: 'completed' }])
+    claimNextTurnScheduleAwareness(input)
+    expect(readOwnerScheduleAwareness(turn.sessionId, turn.sourceRef, turn.contextId)).toMatchObject([
+      { status: 'completed' }
+    ])
+  })
+
+  it.each(['paused project', 'superseded run'])('rejects new claims and lookup for a %s', (reason) => {
+    const workspaceId = project('alpha')
+    const { owner, task, plan } = seed('next_turn', workspaceId)
+    const turn = owner.next('direct', undefined, recordInput)
+    const input = { sessionId: turn.sessionId, inputId: turn.sourceRef, interactive: true }
+    if (reason === 'paused project')
+      pa.updateProject(workspaceId, { expectedRevision: pa.resolveProject(workspaceId).revision, state: 'paused' })
+    else schedules.update(task.id, { metadata: { paPlan: { ...plan, revision: plan.revision + 1 } } })
+    expect(listOwnerScheduleRunStatus({ ...input, turnRef: turn.turnRef })).toEqual([])
+    claimNextTurnScheduleAwareness(input)
+    expect(dbh.db.select().from(runs).get()?.ownerAwarenessInputId).toBeNull()
+  })
 
   it('binds one status to the admitted owner input and omits it from another native context', () => {
     const { owner } = seed('next_turn')
