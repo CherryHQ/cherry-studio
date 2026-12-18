@@ -151,13 +151,14 @@ export function MainWindowContent(): React.ReactElement {
             </Suspense>
           ) : (
             <>
-              <AppShell />
+              <McpInteractionHost>
+                <AppShell />
+              </McpInteractionHost>
               <MainContentReady />
             </>
           )}
           <MainWindowRuntime />
           <ConversationNotificationRuntime />
-          <McpInteractionHost />
           <PopupHost />
           <ToastHost />
           <WorkspaceCreationTaskDock />

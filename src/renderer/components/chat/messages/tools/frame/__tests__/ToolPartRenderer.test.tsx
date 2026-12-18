@@ -7,6 +7,7 @@ import { toolResultService } from '@renderer/services/aiTransport'
 import { GENERATE_IMAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
 import { MessagePartsScopeProvider, ToolPartScopeProvider } from '../../../blocks/MessagePartsContext'
 import { SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'
 import { AskUserQuestionOptimisticInputProvider } from '../../agent/AskUserQuestionOptimisticContext'
@@ -27,6 +28,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
     copyText: mockState.copyText,
     notifyError: mockState.notifyError,
     openAgentToolFlow: mockState.openAgentToolFlow,
+    openExternalUrl: vi.fn(),
     openArtifactFile: mockState.openArtifactFile
   }),
   useOptionalIsAgentToolFlowActive: () => () => false,
@@ -148,6 +150,113 @@ beforeAll(() => {
 })
 
 describe('ToolPartRenderer', () => {
+  it.each([{ error: 'Provider unavailable', retryable: true }, 'Provider unavailable'])(
+    'keeps a batch failure visible once for %j',
+    async (output) => {
+      const view = buildView({
+        type: 'tool-web_fetch',
+        toolName: 'web_fetch',
+        toolCallId: 'batch',
+        state: 'output-available',
+        input: { urls: ['https://a.org', 'https://b.org'] },
+        output
+      })
+      render(<ToolPartRenderer view={view} />)
+      await userEvent.setup().click(await screen.findByRole('button', { name: /webFetch/ }, { timeout: 8000 }))
+      expect(screen.getByText('Provider unavailable')).toBeVisible()
+      expect(screen.getAllByRole('link')).toHaveLength(2)
+    }
+  )
+
+  it('uses the destination of a redirect without exposing a query in a fallback title', async () => {
+    const url = 'https://example.org/?private=hidden'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'redirect',
+      state: 'output-available',
+      input: { url },
+      output: [{ url: 'https://target.org', title: url, content: 'Destination', webProviderId: 'firecrawl' }]
+    })
+    const { container } = render(<ToolPartRenderer view={view} />)
+    await waitFor(() => expect(container.querySelector('[data-provider-mark="firecrawl"]')).toBeInTheDocument())
+    expect(await screen.findByRole('link', { name: 'target.org' })).toHaveAttribute('href', 'https://target.org')
+    expect(screen.queryByText(/hidden/)).toBeNull()
+  })
+
+  it('counts a redirect once and keeps the failed URL in its original slot in a partial batch', async () => {
+    const source = 'https://docs.example/start?token=private'
+    const destination = 'https://docs.example/guide'
+    const failed = 'https://offline.example/'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'partial-redirect',
+      state: 'output-available',
+      input: { urls: [source, failed] },
+      output: [{ id: 1, sourceUrlIndex: 0, url: destination, title: source, content: 'Guide' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    const button = await screen.findByRole('button', { name: /webFetch/ })
+    expect(button).toHaveAccessibleName(/webFetch.*2/)
+    await userEvent.setup().click(button)
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([destination, failed])
+    expect(screen.getByText('Guide')).toBeVisible()
+    expect(screen.queryByText(/private/)).toBeNull()
+  })
+
+  it('keeps both extracts when distinct requests redirect to the same page', async () => {
+    const url = 'https://docs.example/guide'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'shared-destination',
+      state: 'output-available',
+      input: { urls: ['https://docs.example/a', 'https://docs.example/b'] },
+      output: [
+        { sourceUrlIndex: 0, url, content: 'First extract' },
+        { sourceUrlIndex: 1, url, content: 'Second extract' }
+      ]
+    })
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: /webFetch.*2/ }))
+    expect(screen.getByText('First extract')).toBeVisible()
+    expect(screen.getByText('Second extract')).toBeVisible()
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([url, url])
+  })
+
+  it('preserves ACP text blocks when no structured page is returned', async () => {
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'acp',
+      state: 'output-available',
+      input: { url: 'https://example.org' },
+      output: [{ type: 'text', text: 'ACP page' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button'))
+    expect(screen.getByText('ACP page')).toBeVisible()
+  })
+
+  it('opens each fetched page separately and never prints credentials, query values or JSON receipts', async () => {
+    const url = 'https://example.org/doc?secret=hidden'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'fetch',
+      state: 'output-available',
+      input: { urls: [url, 'https://second.example/'] },
+      output: [{ id: 1, title: 'Reference', url, content: 'Short extract' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button', {}, { timeout: 8000 }))
+    expect(await screen.findByText('Short extract')).toBeVisible()
+    expect(screen.getByRole('link', { name: /Reference/ })).toHaveAttribute('href', url)
+    expect(screen.getByText(/second.example/)).toBeVisible()
+    expect(screen.queryByText(/hidden/)).toBeNull()
+  })
+
   it.each(FAMILY_PARTS)('renders null while awaiting-approval for $family', ({ part }) => {
     const view = buildView({
       ...part,
@@ -234,6 +343,31 @@ describe('ToolPartRenderer', () => {
     expect(screen.queryByText('Pick one')).not.toBeInTheDocument()
   })
 
+  it('keeps an explicitly linked background command live after turn settlement', async () => {
+    const view = settleToolCallView(
+      buildView({
+        type: 'tool-Bash',
+        toolName: 'Bash',
+        toolCallId: 'long',
+        state: 'input-available',
+        input: { command: 'sleep 60' }
+      })
+    )
+    const { rerender } = render(
+      <BackgroundShellContext value={new Set(['long'])}>
+        <ToolPartRenderer view={view} />
+      </BackgroundShellContext>
+    )
+    expect(await screen.findByText('message.tools.agent_background', {}, { timeout: 8000 })).toBeVisible()
+    expect(screen.queryByText('Cancelled')).toBeNull()
+    rerender(
+      <BackgroundShellContext value={new Set(['other'])}>
+        <ToolPartRenderer view={view} />
+      </BackgroundShellContext>
+    )
+    expect(screen.getByTestId('tool-call-aborted-row')).toBeInTheDocument()
+  })
+
   it.each(FAMILY_PARTS)('renders non-spinning aborted row when cancelled or settled for $family', ({ part }) => {
     const cancelled = buildView({
       ...part,
@@ -283,6 +417,45 @@ describe('ToolPartRenderer', () => {
       expect(within(alert).getByText(errorText)).toBeVisible()
       unmount()
     }
+  })
+
+  it('uses the recorded web service and drops the mark for mixed or legacy results', async () => {
+    const result = { id: 1, title: 'Exa', url: 'https://exa.ai', content: 'docs' }
+    const search = (output: unknown) => buildView({ ...FAMILY_PARTS[0].part, state: 'output-available', output })
+    const { container, rerender } = render(
+      <ToolPartRenderer view={search([{ ...result, webProviderId: 'exa-mcp' }])} />
+    )
+    await waitFor(() => expect(container.querySelector('[data-provider-mark="exa"]')).toBeInTheDocument())
+    for (const output of [
+      [result],
+      [
+        { ...result, webProviderId: 'exa' },
+        { ...result, id: 2, webProviderId: 'jina' }
+      ]
+    ]) {
+      rerender(<ToolPartRenderer view={search(output)} />)
+      expect(container.querySelector('[data-provider-mark]')).toBeNull()
+      expect(screen.getByText('cherry studio')).toBeVisible()
+    }
+  })
+
+  it('keeps a renamed MCP connector across execution states without branding a namesake', async () => {
+    const mcp = (state: string, serverName: string, connector?: string) =>
+      buildView({
+        ...FAMILY_PARTS[3].part,
+        state,
+        toolMetadata: { cherry: { tool: { type: 'mcp', serverId: 'server', name: 'lookup', serverName, connector } } },
+        output:
+          state === 'output-available'
+            ? { content: [], metadata: { type: 'mcp', serverName, name: 'lookup', connector: 'exa' } }
+            : undefined
+      })
+    const { container, rerender } = render(<ToolPartRenderer view={mcp('input-available', 'Research', 'tavily')} />)
+    await waitFor(() => expect(container.querySelector('[data-provider-mark="tavily"]')).toBeInTheDocument())
+    rerender(<ToolPartRenderer view={mcp('output-available', 'Research', 'tavily')} />)
+    expect(container.querySelector('[data-provider-mark="tavily"]')).toBeInTheDocument()
+    rerender(<ToolPartRenderer view={mcp('output-available', 'Tavily')} />)
+    expect(container.querySelector('[data-provider-mark]')).toBeNull()
   })
 
   it('dispatches completed web-search and mcp-fallback calls cleanly', () => {
