@@ -5043,7 +5043,9 @@ describe('ChatComposer', () => {
     expect(forkAndResend).not.toHaveBeenCalled()
   })
 
-  async function startAstraEdit(original: string, parts: unknown[]) {
+  type ReopenedTopic = 'assistant' | 'unanswered'
+
+  async function startAstraEdit(original: string, parts: unknown[], reopened?: ReopenedTopic) {
     const direct: Model = {
       ...model,
       id: 'openai::gpt-6.3-astra',
@@ -5056,6 +5058,10 @@ describe('ChatComposer', () => {
     mocks.providerPreset = 'aihubmix'
     mocks.model = original === 'openai' ? gateway : direct
     mocks.historicalModel = original === 'openai' ? direct : gateway
+    const editTopic = reopened === 'assistant' ? topic : unlinkedTopic
+    if (reopened) {
+      mocks.assistant = editTopic.assistantId ? { ...mocks.assistant, modelId: mocks.model.id } : undefined
+    }
     const forkAndResend = vi.fn().mockResolvedValue(undefined)
     const editMessage = vi.fn()
     const onSend = vi.fn()
@@ -5066,21 +5072,33 @@ describe('ChatComposer', () => {
           message={{
             id: 'old-turn',
             role: 'user',
-            topicId: unlinkedTopic.id,
+            topicId: editTopic.id,
             status: 'success',
             createdAt: '2026-01-01'
           }}
           parts={parts}
-          lockedMentionedModels={[{ ...mocks.historicalModel, capabilities: [] }]}
+          lockedMentionedModels={reopened === 'unanswered' ? [] : [{ ...mocks.historicalModel, capabilities: [] }]}
         />
-        <ChatComposer topic={unlinkedTopic} onSend={onSend} />
+        <ChatComposer
+          topic={editTopic}
+          onSend={onSend}
+          useMentionedModelSelector={!!reopened}
+          lastUsedModelId={reopened && mocks.historicalModel.id}
+        />
       </MessageEditingProvider>
     )
     await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
     return { forkAndResend, editMessage, onSend }
   }
 
-  async function editRetainedMedia(original: string, { audio = false, snapshot = false } = {}) {
+  async function editRetainedMedia(
+    original: string,
+    {
+      audio = false,
+      snapshot = false,
+      reopened
+    }: { audio?: boolean; snapshot?: boolean; reopened?: ReopenedTopic } = {}
+  ) {
     const ext = audio ? '.wav' : '.mp4'
     const filename = 'clip' + ext
     const file = {
@@ -5103,11 +5121,35 @@ describe('ChatComposer', () => {
       text: 'old',
       providerMetadata: snapshot ? { cherry: { composer: { version: 1, tokens: [token] } } } : undefined
     }
-    const actions = await startAstraEdit(original, [text, file])
+    const actions = await startAstraEdit(original, [text, file], reopened)
     const retained = mocks.surfaceProps!.tokens.find((token) => token.kind === 'file')!
     const draft = { text: 'old updated', tokens: [serializeComposerToken(retained)] }
     return { ...actions, draft, file }
   }
+
+  it.each([
+    { reopened: 'assistant', lastUsed: 'aihubmix', allowsVideo: true },
+    { reopened: 'assistant', lastUsed: 'openai', allowsVideo: false },
+    { reopened: 'unanswered', lastUsed: 'openai', allowsVideo: false }
+  ] as const)(
+    'checks retained Astra video against the resend target on reopening ($reopened, last used $lastUsed)',
+    async ({ reopened, lastUsed, allowsVideo }) => {
+      const { forkAndResend, draft, file } = await editRetainedMedia(lastUsed, { reopened })
+      expect.soft(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(allowsVideo)
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft(draft)
+      })
+
+      if (allowsVideo) {
+        expect.soft(toast.error).not.toHaveBeenCalled()
+        expect(forkAndResend.mock.calls[0]?.[1]).toMatchObject([{ type: 'text', text: draft.text }, file])
+      } else {
+        expect.soft(forkAndResend).not.toHaveBeenCalled()
+        expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+        expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn')
+      }
+    }
+  )
 
   it.each([true, false])('blocks retained AiHubMix Astra video until removed (snapshot=%s)', async (snapshot) => {
     const { forkAndResend, editMessage, onSend, draft } = await editRetainedMedia('aihubmix', { snapshot })

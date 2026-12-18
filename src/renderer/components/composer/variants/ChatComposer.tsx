@@ -984,9 +984,11 @@ const ChatComposerInner = ({
   // follow-up rather than blocked — the main process persists it and yields/chains a continuation.
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
+  // forkAndResend uses inherited models or the runtime default, regardless of the current selector.
+  const isEditingUserMessage = editingMessageForCurrentTopic?.message.role === 'user'
   const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
-    models: inheritedModel ? EMPTY_MODELS : effectiveSubmittedModels,
-    fallbackModel: resolvedInheritedModel ?? inheritedModel ?? runtimeModel
+    models: isEditingUserMessage ? lockedMentionedModels : effectiveSubmittedModels,
+    fallbackModel: isEditingUserMessage ? (resolvedInheritedModel ?? inheritedModel ?? runtimeModel) : runtimeModel
   })
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the
