@@ -96,6 +96,27 @@ it('keeps Cloud rate limits retryable even when their text mentions quota', asyn
   expect(retry).toHaveBeenCalledOnce()
 })
 
+describe('app-owned localized toasts', () => {
+  it('renders retired-history validation with translated headline and session detail', () => {
+    const key = toast.errorFromException({
+      name: 'PiRetiredHistoryValidationError',
+      message:
+        'Pi runtime retired-session migration failed validation for session session-abc; the migrated history was not saved. Retry opening the session — migration will be attempted again automatically.',
+      i18nKey: 'pi_retired_history_validation_failed',
+      detailI18nKey: 'pi_retired_history_validation_failed_detail',
+      detailI18nValues: { sessionId: 'session-abc' },
+      sessionId: 'session-abc'
+    })
+
+    const shown = toast.getToastQueue().toasts.find((item) => item.key === key)!
+    expect(shown.title).toBe(enUS['error.pi_retired_history_validation_failed'])
+    // The localized detail wins over the English fallback, with the session id interpolated.
+    expect(shown.details).toBe(
+      enUS['error.pi_retired_history_validation_failed_detail'].replace('{{sessionId}}', 'session-abc')
+    )
+  })
+})
+
 describe('DSH runtime startup toasts', () => {
   it('renders the runtime-startup guidance and a retry action when the caller supplies one', () => {
     const bareKey = toast.errorFromException({
