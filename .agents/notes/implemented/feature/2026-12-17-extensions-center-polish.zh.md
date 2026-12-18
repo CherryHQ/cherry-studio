@@ -23,8 +23,8 @@ Status: implemented
 ### 导航与页面框架
 
 - 左侧子导航列出 `发现 → 技能 / 智能体 / MCP` 和 `我的扩展 → 插件 / 技能 / 智能体 / MCP`，数量来自 `useMarketplaceCounts`；发现页显示页面标题，不再有页内类型胶囊。
-- `我的扩展 → 智能体` 在 `/app/marketplace/agents` 渲染设置形态的智能体目录，智能体工作区的「管理智能体」跳转到这里。
-- 所有扩展页面使用 `SettingsContentColumn width="wide"`（`max-w-5xl`），标题到第一行标签或列表 12 px，标签到列表 12 px，行间距 8 px。
+- `我的扩展 → 智能体` 在 `/app/marketplace/agents` 渲染设置形态的智能体目录，带说明提示和与发现页相同的「添加」菜单（新建或导入智能体），智能体工作区的「管理智能体」跳转到这里。
+- 所有扩展页面使用不滚动的 `SettingsContentBody width="wide"`（`max-w-5xl`），只有列表区域滚动，标题到第一行标签或列表 12 px，标签到列表 12 px，行间距 8 px。
 - 技能使用 `ToolCase`，MCP 图标使用 `--muted-foreground`，最近安装显示来源仓库头像（`getSkillSourceAvatarUrl`）或类型图标，不再用圆点。
 
 ### 列表

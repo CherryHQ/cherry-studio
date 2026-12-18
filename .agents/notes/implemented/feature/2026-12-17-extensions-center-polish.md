@@ -23,8 +23,8 @@ The Extensions Center UI is refined in place. No data model, IPC, or preference 
 ### Navigation and page frame
 
 - The left sub-navigation lists `Discover → Skills / Agents / MCP` and `My Extensions → Plugins / Skills / Agents / MCP` with counts from `useMarketplaceCounts`; Discover pages render a page title instead of in-page type pills.
-- `My Extensions → Agents` renders the settings-variant agent catalog at `/app/marketplace/agents`, and the agent workspace's "Manage agents" action navigates there.
-- Every Extensions page uses `SettingsContentColumn width="wide"` (`max-w-5xl`), 12 px from the header to the first tab row or list, 12 px from tabs to list, and 8 px between rows.
+- `My Extensions → Agents` renders the settings-variant agent catalog at `/app/marketplace/agents` with a help tip and the same `Add` menu as Discover (create or import an agent), and the agent workspace's "Manage agents" action navigates there.
+- Every Extensions page uses the non-scrolling `SettingsContentBody width="wide"` (`max-w-5xl`) with a list-only scroll area, 12 px from the header to the first tab row or list, 12 px from tabs to list, and 8 px between rows.
 - Skills uses `ToolCase`, the MCP logo uses `--muted-foreground`, and recent installs show the source repository avatar (`getSkillSourceAvatarUrl`) or the type icon instead of a dot.
 
 ### Lists
