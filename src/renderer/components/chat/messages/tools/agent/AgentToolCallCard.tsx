@@ -230,7 +230,7 @@ export function AgentToolCallCard({
           event.stopPropagation()
           if (toolCallId) actions?.openDiffReview?.({ kind: 'tool-call', toolCallId, filePath: change.filePath })
         }}
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded font-mono text-xs hover:underline">
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded font-mono text-xs font-normal hover:underline">
         {added || removed ? (
           <>
             {added > 0 && <span className="text-success">+{added}</span>}

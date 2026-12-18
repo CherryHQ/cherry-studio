@@ -197,7 +197,7 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             onKeyDown={canOpen ? handleKeyDown : undefined}
             className={`${compact ? 'font-mono text-xs underline decoration-current/30 underline-offset-3' : ''} break-all [table_&]:break-normal ${
               canOpen
-                ? 'cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
+                ? 'cursor-pointer font-normal text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
                 : 'cursor-default text-muted-foreground'
             }`}>
             {!compact && (
