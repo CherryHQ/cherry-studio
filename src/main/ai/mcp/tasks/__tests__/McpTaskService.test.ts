@@ -1929,6 +1929,120 @@ describe('McpTaskService', () => {
     expect(h.deliveries).toHaveLength(2)
   })
 
+  it('records prompt A as fulfilled when prompt B arrives before ack so a stale poll of A cannot resurrect it', async () => {
+    let remoteTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('stale_a_after_b_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        remoteTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    // Dismiss renderer interaction prompts so respondToTaskInput drives responses explicitly.
+    h.requestInteraction.mockRejectedValue(new Error('dismissed'))
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'stale_a_after_b_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-stale-a', topicId: 't-stale-a', windowId: 'win-1' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const promptA = {
+      stepA: {
+        method: 'elicitation/create',
+        params: { mode: 'form', message: 'Prompt A?', requestedSchema: { type: 'object', properties: {} } }
+      }
+    }
+    const promptB = {
+      stepB: {
+        method: 'elicitation/create',
+        params: { mode: 'form', message: 'Prompt B?', requestedSchema: { type: 'object', properties: {} } }
+      }
+    }
+    // Coarse second-resolution timestamp shared by prompt A and prompt B (permitted by SEP-2663).
+    const sameSecondTimestamp = new Date(Math.floor(Date.now() / 1_000) * 1_000).toISOString()
+
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt: sameSecondTimestamp,
+      lastUpdatedAt: sameSecondTimestamp,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt A',
+      inputRequests: promptA
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
+    await vi.waitFor(() => expect(h.requestInteraction).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+
+    const rowA = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const digestA = extractMcpTaskJobMetadata(rowA).questionDigest!
+
+    let resolveAck!: () => void
+    const ackGate = new Promise<void>((resolve) => {
+      resolveAck = resolve
+    })
+    h.updateTaskSpy.mockImplementationOnce(async () => {
+      await ackGate
+    })
+
+    const respondPromise = h.service.respondToTaskInput({
+      taskId: mcpTask.taskId,
+      decision: 'accept',
+      value: {},
+      questionDigest: digestA
+    })
+    await vi.waitFor(() => expect(h.updateTaskSpy).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+
+    // Server consumes A's response and advances to prompt B before A's ack returns.
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt: sameSecondTimestamp,
+      lastUpdatedAt: sameSecondTimestamp,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt B',
+      inputRequests: promptB
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 2_000 })
+    await vi.waitFor(() => expect(h.requestInteraction).toHaveBeenCalledTimes(2), { timeout: 2_000 })
+
+    const rowB = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const digestB = extractMcpTaskJobMetadata(rowB).questionDigest!
+
+    resolveAck()
+    await expect(respondPromise).resolves.toBe(true)
+
+    // Subsequent eventually-consistent poll started after B returns stale prompt A with the same timestamp.
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt: sameSecondTimestamp,
+      lastUpdatedAt: sameSecondTimestamp,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt A',
+      inputRequests: promptA
+    })
+    await h.service.getTask(mcpTask.taskId, { refresh: true })
+    h.service.flushPendingWakeups()
+
+    const rowAfterStaleA = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaAfterStaleA = extractMcpTaskJobMetadata(rowAfterStaleA)
+    expect(h.deliveries).toHaveLength(2)
+    expect(h.requestInteraction).toHaveBeenCalledTimes(2)
+    expect(metaAfterStaleA.taskStatus).toBe('input_required')
+    expect(metaAfterStaleA.statusMessage).toBe('Prompt B')
+    expect(metaAfterStaleA.questionDigest).toBe(digestB)
+    expect(metaAfterStaleA.pendingInputRequests).toEqual(promptB)
+  })
+
   it('ignores stale working polls that resolve after a newer input_required push', async () => {
     let remoteTaskId = ''
     const h = createHarness((server, tasks) => {

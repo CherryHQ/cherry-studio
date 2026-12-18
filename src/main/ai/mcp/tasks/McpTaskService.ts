@@ -552,10 +552,15 @@ export class McpTaskService extends BaseService {
       row.toolName,
       row.pendingInputRequests
     )
-    const resumed = application.get('DbService').withWriteTx((tx) => {
+    const { resumed, activeRecord } = application.get('DbService').withWriteTx((tx) => {
       const current = jobService.getByIdTx(tx, row.id)
       const currentRecord = current ? jobToMcpTaskRecord(current) : null
-      if (!currentRecord || currentRecord.status !== 'input_required') return null
+      if (!currentRecord || isTerminalTaskStatus(currentRecord.status)) {
+        return { resumed: null, activeRecord: null }
+      }
+      if (currentRecord.status !== 'input_required') {
+        return { resumed: null, activeRecord: currentRecord }
+      }
       const sameSubmittedPrompt =
         row.questionDigest !== null
           ? currentRecord.questionDigest === row.questionDigest
@@ -565,7 +570,7 @@ export class McpTaskService extends BaseService {
               currentRecord.toolName,
               currentRecord.pendingInputRequests
             ) === submittedCanonicalDigest
-      if (!sameSubmittedPrompt) return null
+      if (!sameSubmittedPrompt) return { resumed: null, activeRecord: currentRecord }
       const meta = extractMcpTaskJobMetadata(current!)
       const nextMeta: McpTaskJobMetadata = {
         ...meta,
@@ -578,7 +583,8 @@ export class McpTaskService extends BaseService {
       }
       jobService.setMetadataTx(tx, row.id, nextMeta)
       const updated = jobService.getByIdTx(tx, row.id)
-      return updated ? jobToMcpTaskRecord(updated) : null
+      const resumedRecord = updated ? jobToMcpTaskRecord(updated) : null
+      return { resumed: resumedRecord, activeRecord: resumedRecord ?? currentRecord }
     })
 
     if (resumed) {
@@ -586,16 +592,27 @@ export class McpTaskService extends BaseService {
       this.publishStatusProgress(resumed.id, 'working', null)
       this.emitTaskUpdated(resumed)
       this.ensureMonitor(resumed.id, monitorState?.context, monitorState?.toolDefinition, null)
-      const activeState = this.monitors.get(resumed.id)
-      if (activeState) {
-        activeState.latestStatusMessage = null
-        if (row.pendingInputRequests) {
-          for (const [key, rawReq] of Object.entries(row.pendingInputRequests)) {
-            if (key in responses) {
-              activeState.fulfilledInputKeys.set(key, stableStringify(rawReq))
-            }
+    } else if (activeRecord && !this.monitors.has(activeRecord.id)) {
+      this.ensureMonitor(
+        activeRecord.id,
+        monitorState?.context,
+        monitorState?.toolDefinition,
+        activeRecord.statusMessage,
+        normalizePollIntervalMs(activeRecord.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+      )
+    }
+
+    const activeState = activeRecord ? this.monitors.get(activeRecord.id) : undefined
+    if (activeState) {
+      if (row.pendingInputRequests) {
+        for (const [key, rawReq] of Object.entries(row.pendingInputRequests)) {
+          if (key in responses) {
+            activeState.fulfilledInputKeys.set(key, stableStringify(rawReq))
           }
         }
+      }
+      if (resumed) {
+        activeState.latestStatusMessage = null
         if (activeState.postInputNudgeTimer) clearTimeout(activeState.postInputNudgeTimer)
         const minWaitMs = normalizePollIntervalMs(resumed.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
         activeState.postInputNudgeTimer = setTimeout(() => {
@@ -1166,10 +1183,11 @@ export class McpTaskService extends BaseService {
   ): Promise<void> {
     if (this.stopping || this.isWriteQuiesced) return
     const monitorState = this.monitors.get(row.id)
-    const pendingEntries = Object.entries(detailed.inputRequests).filter(([key, rawRequest]) => {
+    const isUnfulfilledEntry = ([key, rawRequest]: [string, unknown]): boolean => {
       const sig = stableStringify(rawRequest)
       return monitorState?.fulfilledInputKeys.get(key) !== sig && monitorState?.inFlightInputKeys.get(key) !== sig
-    })
+    }
+    const pendingEntries = Object.entries(detailed.inputRequests).filter(isUnfulfilledEntry)
 
     const resolvedExpiresAt =
       detailed.ttlMs === null ? null : typeof detailed.ttlMs === 'number' ? (nextExpiresAt ?? null) : row.expiresAt
@@ -1177,6 +1195,14 @@ export class McpTaskService extends BaseService {
     const resolvedStatusMessage = detailed.statusMessage ?? row.statusMessage
 
     if (pendingEntries.length === 0) {
+      // A stale snapshot whose inputs are already fulfilled must not overwrite a newer pending prompt.
+      const rowHasActionablePrompt =
+        row.status === 'input_required' &&
+        row.pendingInputRequests !== null &&
+        Object.entries(row.pendingInputRequests).some(isUnfulfilledEntry)
+      if (rowHasActionablePrompt) {
+        return
+      }
       this.recordTaskUpdateApplied(row.id, remoteUpdatedAtMs)
       const hasMetaChange =
         resolvedExpiresAt !== row.expiresAt ||
