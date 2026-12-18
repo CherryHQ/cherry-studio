@@ -109,16 +109,15 @@ const PluginCatalogRow = memo(function PluginCatalogRow({
           decoding="async"
           className="size-10 shrink-0 rounded-xl object-contain"
         />
+      ) : pluginIcon?.svgIcon ? (
+        // svgIcon artwork is full-bleed tile art, so it fills the tile instead of sitting inside one.
+        <div className="size-10 shrink-0 overflow-hidden rounded-xl">
+          <PluginIcon icon={pluginIcon.icon} svgIcon={pluginIcon.svgIcon} variant="tile" />
+        </div>
       ) : (
         <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-background text-muted-foreground">
           {pluginIcon ? (
-            <PluginIcon
-              icon={pluginIcon.icon}
-              svgIcon={pluginIcon.svgIcon}
-              prefer="svgIcon"
-              size={24}
-              className="size-6 rounded-md object-contain"
-            />
+            <PluginIcon icon={pluginIcon.icon} size={20} className="size-5" />
           ) : (
             <Blocks className="size-5" aria-hidden />
           )}
