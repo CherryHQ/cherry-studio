@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "Terminata",
   "scheduledTasks.conversation.manage": "Gestisci attività",
   "scheduledTasks.conversation.queued": "In coda per l’esecuzione",
+  "scheduledTasks.conversation.queuedCount": "{{count}} in coda",
   "scheduledTasks.day.today": "Oggi",
   "scheduledTasks.day.yesterday": "Ieri",
   "scheduledTasks.detail.count.completed": "{{count}} completate",

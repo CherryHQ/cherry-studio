@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "已结束",
   "scheduledTasks.conversation.manage": "管理任务",
   "scheduledTasks.conversation.queued": "排队等待运行",
+  "scheduledTasks.conversation.queuedCount": "{{count}} 项排队中",
   "scheduledTasks.day.today": "今天",
   "scheduledTasks.day.yesterday": "昨天",
   "scheduledTasks.detail.count.completed": "{{count}} 完成",

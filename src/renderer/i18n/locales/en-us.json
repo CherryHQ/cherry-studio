@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "Ended",
   "scheduledTasks.conversation.manage": "Manage task",
   "scheduledTasks.conversation.queued": "Queued to run",
+  "scheduledTasks.conversation.queuedCount": "{{count}} queued",
   "scheduledTasks.day.today": "Today",
   "scheduledTasks.day.yesterday": "Yesterday",
   "scheduledTasks.detail.count.completed": "{{count}} completed",

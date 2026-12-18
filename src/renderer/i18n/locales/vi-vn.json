@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "Đã kết thúc",
   "scheduledTasks.conversation.manage": "Quản lý tác vụ",
   "scheduledTasks.conversation.queued": "Đang chờ chạy",
+  "scheduledTasks.conversation.queuedCount": "{{count}} đang chờ",
   "scheduledTasks.day.today": "Hôm nay",
   "scheduledTasks.day.yesterday": "Hôm qua",
   "scheduledTasks.detail.count.completed": "{{count}} hoàn tất",

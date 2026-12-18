@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "สิ้นสุดแล้ว",
   "scheduledTasks.conversation.manage": "จัดการงาน",
   "scheduledTasks.conversation.queued": "อยู่ในคิวรอทำงาน",
+  "scheduledTasks.conversation.queuedCount": "อยู่ในคิว {{count}} รายการ",
   "scheduledTasks.day.today": "วันนี้",
   "scheduledTasks.day.yesterday": "เมื่อวาน",
   "scheduledTasks.detail.count.completed": "เสร็จสิ้น {{count}}",

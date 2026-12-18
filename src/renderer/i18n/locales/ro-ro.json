@@ -4631,6 +4631,7 @@
   "scheduledTasks.conversation.ended": "Încheiată",
   "scheduledTasks.conversation.manage": "Gestionează sarcina",
   "scheduledTasks.conversation.queued": "În coadă pentru execuție",
+  "scheduledTasks.conversation.queuedCount": "{{count}} în coadă",
   "scheduledTasks.day.today": "Astăzi",
   "scheduledTasks.day.yesterday": "Ieri",
   "scheduledTasks.detail.count.completed": "Finalizate: {{count}}",

@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "終了",
   "scheduledTasks.conversation.manage": "タスクを管理",
   "scheduledTasks.conversation.queued": "実行待ち",
+  "scheduledTasks.conversation.queuedCount": "実行待ち {{count}} 件",
   "scheduledTasks.day.today": "今日",
   "scheduledTasks.day.yesterday": "昨日",
   "scheduledTasks.detail.count.completed": "完了 {{count}}",

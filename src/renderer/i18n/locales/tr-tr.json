@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "Sona erdi",
   "scheduledTasks.conversation.manage": "Görevi yönet",
   "scheduledTasks.conversation.queued": "Çalıştırılmak üzere sırada",
+  "scheduledTasks.conversation.queuedCount": "{{count}} sırada",
   "scheduledTasks.day.today": "Bugün",
   "scheduledTasks.day.yesterday": "Dün",
   "scheduledTasks.detail.count.completed": "{{count}} tamamlandı",

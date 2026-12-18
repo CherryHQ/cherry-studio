@@ -4626,6 +4626,7 @@
   "scheduledTasks.conversation.ended": "종료됨",
   "scheduledTasks.conversation.manage": "작업 관리",
   "scheduledTasks.conversation.queued": "실행 대기 중",
+  "scheduledTasks.conversation.queuedCount": "실행 대기 중 {{count}}건",
   "scheduledTasks.day.today": "오늘",
   "scheduledTasks.day.yesterday": "어제",
   "scheduledTasks.detail.count.completed": "완료 {{count}}",
