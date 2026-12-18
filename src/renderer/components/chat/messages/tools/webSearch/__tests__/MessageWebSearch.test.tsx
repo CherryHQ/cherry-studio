@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import type * as ReactI18next from 'react-i18next'
 import { describe, expect, it, vi } from 'vitest'
 
+import type * as MessageListModule from '../../../MessageListProvider'
 import type { ToolCallView, ToolExecutionState } from '../../model/toolCallView'
 import { MessageWebSearchToolTitle } from '../MessageWebSearch'
 
@@ -19,6 +20,25 @@ vi.mock('react-i18next', async (importOriginal) => {
         return key
       }
     })
+  }
+})
+
+const actions = vi.hoisted(() => ({ openExternalUrl: vi.fn() as undefined | ReturnType<typeof vi.fn> }))
+vi.mock('../../../MessageListProvider', async (importOriginal) => ({
+  ...(await importOriginal<typeof MessageListModule>()),
+  useOptionalMessageListActions: () => actions
+}))
+
+it('renders text without an external navigation capability', () => {
+  actions.openExternalUrl = undefined
+  try {
+    const rawOutput = [{ id: 1, url: 'https://example.org', title: 'No action', content: 'Preview' }]
+    render(<MessageWebSearchToolTitle view={createWebSearchView({ rawOutput })} />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(screen.getByText('No action')).toBeVisible()
+    expect(screen.queryByRole('link')).toBeNull()
+  } finally {
+    actions.openExternalUrl = vi.fn()
   }
 })
 

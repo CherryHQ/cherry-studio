@@ -36,9 +36,15 @@ export function AgentExecutionTimeline({ view: originalView }: { view: ToolCallV
     displayName === 'mcp__assistant__navigate' ||
     isCherrySessionToolResponse(originalView)
 
-  const { view } = useToolCallPreview(originalView, shouldPreview)
+  const { view, deferredOutput } = useToolCallPreview(originalView, shouldPreview)
   const { identity, canonical, execution, input, approval } = view
-  const rawOutput = getToolCallRawOutput(view)
+  const preview = getToolCallRawOutput(view)
+  // The bounded text preview may drop entire pages. The citation skeleton retains their identities.
+  const skeleton = deferredOutput?.skeleton
+  const rawOutput =
+    webFetch && Array.isArray(skeleton) && (!Array.isArray(preview) || skeleton.length > preview.length)
+      ? skeleton
+      : preview
   const isSubagentTool = isSubagentToolCall(view)
   const legacyStatus = toolPhaseToStatus(execution.phase)
   const taskStatus = isSubagentTool ? use(SubagentStatusContext)(identity.toolCallId, legacyStatus) : undefined

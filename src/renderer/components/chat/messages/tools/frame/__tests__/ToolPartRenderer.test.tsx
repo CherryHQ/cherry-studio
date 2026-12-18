@@ -28,6 +28,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
     copyText: mockState.copyText,
     notifyError: mockState.notifyError,
     openAgentToolFlow: mockState.openAgentToolFlow,
+    openExternalUrl: vi.fn(),
     openArtifactFile: mockState.openArtifactFile
   }),
   useOptionalIsAgentToolFlowActive: () => () => false,
@@ -149,6 +150,53 @@ beforeAll(() => {
 })
 
 describe('ToolPartRenderer', () => {
+  it.each([{ error: 'Provider unavailable', retryable: true }, 'Provider unavailable'])(
+    'keeps a batch failure visible once for %j',
+    async (output) => {
+      const view = buildView({
+        type: 'tool-web_fetch',
+        toolName: 'web_fetch',
+        toolCallId: 'batch',
+        state: 'output-available',
+        input: { urls: ['https://a.org', 'https://b.org'] },
+        output
+      })
+      render(<ToolPartRenderer view={view} />)
+      await userEvent.setup().click(await screen.findByRole('button', { name: /webFetch/ }, { timeout: 8000 }))
+      expect(screen.getByText('Provider unavailable')).toBeVisible()
+      expect(screen.getAllByRole('link')).toHaveLength(2)
+    }
+  )
+
+  it('uses the destination of a redirect without exposing a query in a fallback title', async () => {
+    const url = 'https://example.org/?private=hidden'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'redirect',
+      state: 'output-available',
+      input: { url },
+      output: [{ url: 'https://target.org', title: url, content: 'Destination' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    expect(await screen.findByRole('link', { name: 'target.org' })).toHaveAttribute('href', 'https://target.org')
+    expect(screen.queryByText(/hidden/)).toBeNull()
+  })
+
+  it('preserves ACP text blocks when no structured page is returned', async () => {
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'acp',
+      state: 'output-available',
+      input: { url: 'https://example.org' },
+      output: [{ type: 'text', text: 'ACP page' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button'))
+    expect(screen.getByText('ACP page')).toBeVisible()
+  })
+
   it('opens each fetched page separately and never prints credentials, query values or JSON receipts', async () => {
     const url = 'https://example.org/doc?secret=hidden'
     const view = buildView({
