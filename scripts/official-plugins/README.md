@@ -2,7 +2,29 @@
 
 Run the workflows in `CherryHQ/cherry-studio`. The [distribution settings](../../src/main/features/plugins/package/official/distribution.json) name the public repository and schema tag. The publisher writes generated files to that repository. Plugin source and build workflows stay here.
 
-## Before the first run
+## Local packaged trial
+
+On Apple Silicon with Electron and `gh` installed, run these commands from the checkout root.
+
+```bash
+pnpm install
+pnpm build:agent-runtimes
+pnpm build:utility-process
+bash scripts/official-plugins/trial.sh
+```
+
+Run the printed `start` script with `--remote-debugging-port=<free-port>` for the [desktop verification workflow](../../.agents/skills/verification/references/desktop-verification.md). The trial uses an unpacked Electron app with workspace dependencies and resources linked from this checkout. Keep it local. The trial reports version 2.3.0 to exercise the manifest's minimum host version. The regular desktop build retains its own version and built-ins.
+
+Each package has a fresh profile and disposable signing keys. Its dedicated entry automatically confirms the local build through the manager and serves signed files to the client without contacting the distribution repository. The trial clears GitHub token variables and uses a separate CLI configuration. Leave it signed out. Wait for `Official trial activated` and the main window, then use the verified PID, port and exact main URL.
+
+```bash
+node .agents/skills/verification/scripts/capture.mjs run scripts/official-plugins/trialCheck.mjs \
+  --pid "$electron_pid" --port "$cdp_port" --target "$main_target_url" --out "$run_dir"
+```
+
+The replay opens Settings, PR review and Issues in detached windows. It checks publication and cleanup in all four windows, switches themes and re-enables the plugin. Quit the trial after the run. Package a fresh fixture for each replay. The profile and build logs stay under the printed directory.
+
+## Before the first release
 
 Restrict the release environments to protected `main` and require release approval. Scope the distribution credential to the distribution repository with Contents write permission. Keep native and catalog signing keys separate.
 

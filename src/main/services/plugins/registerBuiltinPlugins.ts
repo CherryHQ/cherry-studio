@@ -29,10 +29,8 @@ function withAssetDirectory(plugin: ServerPluginModule, pathKey: BuiltinUserAsse
     }
   })
 }
-const builtins = [
-  withAssetDirectory(vcsServerPlugin, 'feature.plugins.user_assets.worktrees'),
-  withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos')
-]
+const builtins = [withAssetDirectory(vcsServerPlugin, 'feature.plugins.user_assets.worktrees')]
+if (githubServerPlugin) builtins.push(withAssetDirectory(githubServerPlugin, 'feature.plugins.user_assets.repos'))
 
 /**
  * Single allowlisted bootstrap entry for first-party built-in server plugins.
@@ -47,6 +45,7 @@ export const officialContracts = new Map<string, object>([['@cherrystudio/plugin
 
 export function officialServerBinding(id: string, registered: readonly ServerPluginModule[]) {
   if (id !== 'cherry.github') return (mod: ServerPluginModule) => mod
-  if (registered.some((mod) => mod.id === githubServerPlugin.id)) throw new Error('Built-in plugin still registered')
+  if (githubServerPlugin && registered.some((mod) => mod.id === githubServerPlugin.id))
+    throw new Error('Built-in plugin still registered')
   return (mod: ServerPluginModule) => withAssetDirectory(mod, 'feature.plugins.user_assets.repos')
 }

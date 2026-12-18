@@ -9,7 +9,7 @@ import { vcsUiPlugin } from '@cherrystudio/plugin-vcs/ui'
  * importing concrete `@cherrystudio/plugin-*` packages.
  */
 export function getBuiltinUiPlugins(): readonly UiPluginModule[] {
-  return [vcsUiPlugin, githubUiPlugin]
+  return githubUiPlugin ? [vcsUiPlugin, githubUiPlugin] : [vcsUiPlugin]
 }
 
 export const officialUiContracts = new Map<string, object>([['@cherrystudio/plugin-vcs/contract', contract]])
