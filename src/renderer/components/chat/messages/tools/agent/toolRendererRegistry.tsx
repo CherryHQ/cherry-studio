@@ -235,12 +235,7 @@ export function resolveCanonicalToolPresentation(
         options.hasError
       )
     case 'web_fetch':
-      return resolveAgentToolPresentation(
-        AgentToolsType.WebFetch,
-        { url: canonical.url ?? canonical.urls?.[0] ?? '', prompt: canonical.prompt ?? '' },
-        effectiveOutput as ToolOutputMap['WebFetch'],
-        options.hasError
-      )
+      return WebFetchTool({ input: { url: canonical.url, urls: canonical.urls }, output: effectiveOutput })
     case 'todo_write':
       return {
         key: AgentToolsType.TodoWrite,

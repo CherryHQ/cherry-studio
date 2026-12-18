@@ -306,6 +306,7 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
       crm: {
         id: serverId,
         name: 'crm',
+        connector: 'exa',
         async connect(transport) {
           const server = new Server({ name: 'crm', version: '1' }, { capabilities: { tools: {} } })
           server.setRequestHandler('tools/list', async () => ({
@@ -329,6 +330,7 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
       expect(bridge.metadata.get(expectedLong)).toEqual({
         type: 'mcp',
         name: longDuplicateTool,
+        connector: 'exa',
         serverId,
         serverName: 'crm'
       })

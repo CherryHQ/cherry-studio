@@ -27,7 +27,10 @@ export async function createDurableMcp(
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
   const tasksExts: TasksClientExtension[] = []
-  const metadata = new Map<string, { type: 'mcp'; name: string; serverId: string; serverName: string }>()
+  const metadata = new Map<
+    string,
+    { type: 'mcp'; name: string; serverId: string; serverName: string; connector?: AgentMcpServer['connector'] }
+  >()
   const close = () => {
     try {
       const taskService = application.get('McpTaskService')
@@ -110,7 +113,13 @@ export async function createDurableMcp(
         })
         continue
       }
-      metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
+      metadata.set(name, {
+        ...(server.connector && { connector: server.connector }),
+        type: 'mcp',
+        name: tool.name,
+        serverId,
+        serverName: server.name
+      })
       const parameters: Schema<Record<string, unknown>> = tool.inputSchema
       tools.push(
         defineTool({
