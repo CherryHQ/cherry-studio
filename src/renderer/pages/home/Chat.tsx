@@ -124,7 +124,7 @@ const Chat: FC<Props> = (props) => {
   const activeConversationControlsSnapshot =
     conversationControlsSnapshot?.scopeKey === activeTopicId ? conversationControlsSnapshot : null
   const composerModels = activeConversationControlsSnapshot
-    ? activeConversationControlsSnapshot.lockedMentionedModels.length > 1
+    ? activeConversationControlsSnapshot.lockedMentionedModels.length > 0
       ? activeConversationControlsSnapshot.lockedMentionedModels
       : activeConversationControlsSnapshot.mentionedModelSelectorValue
     : EMPTY_MODELS

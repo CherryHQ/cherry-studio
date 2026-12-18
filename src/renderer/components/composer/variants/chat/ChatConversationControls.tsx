@@ -85,7 +85,7 @@ export function ChatModelControl({
     iconOnly && model ? COMPOSER_ICON_ONLY_SELECTOR_BUTTON_CLASS : shrinkClassName
   )
   const modelLabelClassName = cn('truncate', iconOnly && model && COMPOSER_ICON_ONLY_LABEL_CLASS)
-  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1
+  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 0
   const selectedMentionedModels = isMentionedModelSelectorLocked
     ? lockedMentionedModels
     : useMentionedModelSelector
@@ -121,13 +121,14 @@ export function ChatModelControl({
     [onMentionedModelMultiSelectModeChange]
   )
 
-  if (useMentionedModelSelector && isMentionedModelSelectorLocked) {
+  if (isMentionedModelSelectorLocked) {
     return (
       <SelectedModelsTrigger
         className={mentionedModelTriggerClassName}
         disabled
         iconOnly={iconOnly}
         compactLabel={compact}
+        showProviderInCompactLabel={selectedMentionedModels.length === 1}
         popoverSide={side}
         popoverAlign={align}
         models={selectedMentionedModels}

@@ -30,6 +30,7 @@ interface SelectedModelsTriggerProps extends Omit<ComponentPropsWithoutRef<typeo
   fallbackLabel: string
   iconOnly?: boolean
   compactLabel?: boolean
+  showProviderInCompactLabel?: boolean
   popoverSide?: 'top' | 'bottom'
   popoverAlign?: 'start' | 'center' | 'end'
   suppressSelectionPopover?: boolean
@@ -71,6 +72,7 @@ export const SelectedModelsTrigger = ({
   fallbackLabel,
   iconOnly = false,
   compactLabel = false,
+  showProviderInCompactLabel = false,
   popoverSide = 'bottom',
   popoverAlign = 'start',
   suppressSelectionPopover = false,
@@ -91,7 +93,8 @@ export const SelectedModelsTrigger = ({
   const singleModelLabel = singleModel
     ? `${singleModel.name} | ${getProviderName(singleModel, providers)}`
     : fallbackLabel
-  const singleModelDisplayLabel = singleModel ? (compactLabel ? singleModel.name : singleModelLabel) : fallbackLabel
+  const compactNameOnly = compactLabel && !showProviderInCompactLabel
+  const singleModelDisplayLabel = singleModel && compactNameOnly ? singleModel.name : singleModelLabel
   const avatarSize = 20
   const selectedModelsLabel = t('models.selection.selected_models')
   const hasSelectionPopover = models.length > 1
@@ -319,9 +322,8 @@ export const SelectedModelsTrigger = ({
               )}
               <span
                 className={cn(
-                  compactLabel
-                    ? 'max-w-40 truncate group-data-[composer-model-icon-only]/composer:sr-only'
-                    : 'max-w-52 truncate',
+                  compactNameOnly ? 'max-w-40 truncate' : 'max-w-52 truncate',
+                  compactLabel && 'group-data-[composer-model-icon-only]/composer:sr-only',
                   iconOnly && singleModel && 'sr-only'
                 )}
                 title={compactLabel ? undefined : singleModelLabel}>

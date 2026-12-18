@@ -208,6 +208,7 @@ export interface ChatComposerProps {
 }
 
 interface SavedComposerDraft {
+  fastMode: boolean
   text: string
   draftTokens: ComposerSerializedToken[]
   files: ComposerAttachment[]
@@ -632,6 +633,7 @@ const ChatComposerInner = ({
   const serviceTier =
     serviceTierOverride?.assistantId === selectedAssistantId ? serviceTierOverride.value : canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
+  const fastModeRef = useLatest(fastMode)
 
   // A local override only bridges the latest PATCH/revalidation window. Do
   // not retire it on an intermediate refresh from an older mutation.
@@ -808,12 +810,19 @@ const ChatComposerInner = ({
 
   const selectedModelForMissingAssistantDefault =
     assistant && !assistant.modelId ? mentionedModelSelectorValue[0] : undefined
-  const originalModels = editingMessageForCurrentTopic?.lockedMentionedModels ?? EMPTY_MODELS
-  const lockedMentionedModels = originalModels.length > 1 ? originalModels : EMPTY_MODELS
+  const originalModels =
+    editingMessageForCurrentTopic?.message.role === 'user'
+      ? (editingMessageForCurrentTopic.lockedMentionedModels ?? EMPTY_MODELS)
+      : EMPTY_MODELS
   // forkAndResend also preserves a single original model on assistant-free topics.
   // The message snapshot has no capabilities, so resolve it before checking attachments.
   const inheritedModel = !assistantId && originalModels.length === 1 ? originalModels[0] : undefined
   const { model: resolvedInheritedModel } = useModelById(inheritedModel?.id)
+  const resolvedLockedModel = resolvedInheritedModel ?? inheritedModel
+  const lockedMentionedModels = useMemo(() => {
+    if (originalModels.length > 1) return originalModels
+    return resolvedLockedModel ? [resolvedLockedModel] : EMPTY_MODELS
+  }, [originalModels, resolvedLockedModel])
   const shouldLoadProviders =
     !resolvedProviders &&
     Boolean(
@@ -824,16 +833,16 @@ const ChatComposerInner = ({
     )
   const { providers: loadedProviders } = useProviders(undefined, { enabled: shouldLoadProviders })
   const providers = resolvedProviders ?? loadedProviders
-  const effectiveSubmittedModels =
-    lockedMentionedModels.length > 1
-      ? lockedMentionedModels
-      : useMentionedModelSelector
-        ? mentionedModelSelectorValue
-        : mentionedModels.length > 0
-          ? mentionedModels
-          : runtimeModel
-            ? [runtimeModel]
-            : EMPTY_MODELS
+  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 0
+  const effectiveSubmittedModels = isMentionedModelSelectorLocked
+    ? lockedMentionedModels
+    : useMentionedModelSelector
+      ? mentionedModelSelectorValue
+      : mentionedModels.length > 0
+        ? mentionedModels
+        : runtimeModel
+          ? [runtimeModel]
+          : EMPTY_MODELS
   const supportsImageInput = effectiveSubmittedModels.length > 0 && effectiveSubmittedModels.every(isVisionModel)
   const supportsImageInputRef = useLatest(supportsImageInput)
   const effectiveSubmittedModel = effectiveSubmittedModels.length === 1 ? effectiveSubmittedModels[0] : undefined
@@ -850,8 +859,9 @@ const ChatComposerInner = ({
   const selectorDiffersFromRuntime =
     mentionedModelSelectorValue.length > 0 &&
     (mentionedModelSelectorValue.length !== 1 || mentionedModelSelectorValue[0].id !== runtimeModel?.id)
-  const submittedMentionedModels =
-    (assistant || lastUsedModelId || selectorDiffersFromRuntime) && useMentionedModelSelector
+  const submittedMentionedModels = isMentionedModelSelectorLocked
+    ? lockedMentionedModels
+    : (assistant || lastUsedModelId || selectorDiffersFromRuntime) && useMentionedModelSelector
       ? mentionedModelSelectorValue
       : mentionedModels
   // Without an assistant, persistent request controls have no owner. Keep per-turn Fast available.
@@ -891,8 +901,10 @@ const ChatComposerInner = ({
   ])
 
   useEffect(() => {
-    if (speedControlModel?.supportsFastMode !== true) setFastMode(false)
-  }, [speedControlModel?.supportsFastMode])
+    if (fastMode && !isMentionedModelSelectorLocked && speedControlModel?.supportsFastMode !== true) {
+      setFastMode(false)
+    }
+  }, [fastMode, isMentionedModelSelectorLocked, speedControlModel?.supportsFastMode])
 
   const handleReasoningEffortChange = useCallback(
     (option: ReasoningEffortOption) => {
@@ -974,7 +986,6 @@ const ChatComposerInner = ({
     return () => onConversationControlsChange(null)
   }, [onConversationControlsChange])
   const hasEffectiveSubmittedModels = effectiveSubmittedModels.length > 0
-  const isMentionedModelSelectorLocked = lockedMentionedModels.length > 1
   const missingAssistantMessage = hasMissingPersistedAssistant ? selectAssistantMessage : undefined
   const missingModelMessage =
     assistant && isModelMissing && !hasEffectiveSubmittedModels && !isMentionedModelSelectorLocked
@@ -1013,8 +1024,8 @@ const ChatComposerInner = ({
   const canSteer = isPending && !awaitingApproval
   const assistantName = displayAssistant?.name ?? (isAssistantLoading ? t('common.loading') : selectAssistantMessage)
   const { canAddImageFile, supportedExts, acceptsFile } = useComposerFileCapabilities({
-    models: inheritedModel ? EMPTY_MODELS : effectiveSubmittedModels,
-    fallbackModel: resolvedInheritedModel ?? inheritedModel ?? runtimeModel
+    models: effectiveSubmittedModels,
+    fallbackModel: runtimeModel
   })
 
   // Single owner of the topic draft cache. Runs after ComposerSurface's effects have synced the
@@ -1140,6 +1151,7 @@ const ChatComposerInner = ({
     exitInputHistoryPreview()
     actionsRef.current.replaceDraft({ text: savedDraft.text, tokens: savedDraft.draftTokens })
     setText(savedDraft.text)
+    setFastMode(savedDraft.fastMode)
     setDraftTokens(savedDraft.draftTokens)
     setFiles(savedDraft.files)
     const restoredSelectorModels =
@@ -1206,6 +1218,7 @@ const ChatComposerInner = ({
       const currentDraft = historyPreview.draft ?? actionsRef.current.getDraft()
       const currentTools = historyPreview.tools
       savedDraftBeforeEditingRef.current = {
+        fastMode: fastModeRef.current,
         text: currentDraft.text,
         draftTokens: currentDraft.tokens,
         files: currentTools?.files ?? filesRef.current,
@@ -1226,6 +1239,7 @@ const ChatComposerInner = ({
     actionsRef,
     editingMessageForCurrentTopic,
     exitInputHistoryPreview,
+    fastModeRef,
     filesRef,
     knowledgeBaseIdsRef,
     mentionedModelsRef,

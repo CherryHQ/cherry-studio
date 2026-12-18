@@ -35,6 +35,9 @@ import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE, SERVE
 import type { Provider } from '@shared/data/types/provider'
 import type * as SharedModelUtils from '@shared/utils/model'
 
+// oxfmt-ignore
+import { isSupportedFile } from '@renderer/utils/file'
+
 import type * as ComposerSurfaceModule from '../../ComposerSurface'
 import type { ComposerSurfaceProps } from '../../ComposerSurface'
 import { QueuedFollowupsDock } from '../../QueuedFollowupsDock'
@@ -804,11 +807,19 @@ const StartEditingWithLockedModelsOnMount = ({
   return null
 }
 
-const StartEditingButton = ({ message, parts }: { message: any; parts: any }) => {
+const StartEditingButton = ({
+  message,
+  parts,
+  lockedMentionedModels
+}: {
+  message: any
+  parts: any
+  lockedMentionedModels?: Model[]
+}) => {
   const { startEditing } = useMessageEditing()
 
   return (
-    <button type="button" onClick={() => startEditing(message, parts)}>
+    <button type="button" onClick={() => startEditing(message, parts, { lockedMentionedModels })}>
       start editing
     </button>
   )
@@ -1389,6 +1400,75 @@ describe('ChatComposer', () => {
     })
 
     expect(onSend).toHaveBeenCalledWith('fast please', expect.objectContaining({ fastMode: true }))
+  })
+
+  describe('assistant-free single-model edit', () => {
+    async function startLockedEdit() {
+      const user = userEvent.setup()
+      mocks.assistant = undefined
+      mocks.model = undefined
+      mocks.selectedModel = { ...modelB, providerId: 'openai-codex', supportsFastMode: true }
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      const forkAndResend = vi.fn().mockResolvedValue(undefined)
+      const onConversationControlsChange = vi.fn()
+      mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
+      render(
+        <MessageEditingProvider>
+          <StartEditingButton
+            message={{
+              id: 'old-turn',
+              role: 'user',
+              topicId: unlinkedTopic.id,
+              status: 'success',
+              createdAt: '2026-01-01'
+            }}
+            parts={[{ type: 'text', text: 'old' }]}
+            lockedMentionedModels={[model]}
+          />
+          <ChatComposer
+            topic={unlinkedTopic}
+            onSend={onSend}
+            useMentionedModelSelector
+            onConversationControlsChange={onConversationControlsChange}
+          />
+        </MessageEditingProvider>
+      )
+      await user.click(screen.getByText('select model 2'))
+      act(() => mocks.speedControlProps?.onFastModeChange(true))
+      expect(mocks.speedControlProps?.fastMode).toBe(true)
+      await user.click(screen.getByText('start editing'))
+      expect(screen.getByTestId('selected-models-trigger')).toHaveTextContent(model.name)
+      return { onSend, forkAndResend, onConversationControlsChange }
+    }
+
+    it.each(['cancel', 'resend'])('preserves Fast for the next normal send after %s', async (action) => {
+      const { onSend, forkAndResend } = await startLockedEdit()
+      if (action === 'cancel') {
+        act(() => mocks.surfaceProps?.editingState?.onCancel())
+      } else {
+        await act(async () => {
+          await mocks.surfaceProps?.onSendDraft({ text: 'edited', tokens: [] })
+        })
+        expect(forkAndResend).toHaveBeenCalledWith('old-turn', [{ type: 'text', text: 'edited' }], undefined)
+      }
+
+      expect.soft(mocks.speedControlProps?.fastMode).toBe(true)
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'next', tokens: [] })
+      })
+      expect(onSend).toHaveBeenCalledWith('next', expect.objectContaining({ fastMode: true }))
+    })
+
+    it('publishes the locked model for render_ui and restores the selected model on cancel', async () => {
+      const { onConversationControlsChange } = await startLockedEdit()
+      expect(onConversationControlsChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ submittedMentionedModels: [expect.objectContaining({ id: model.id })] })
+      )
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(onConversationControlsChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ submittedMentionedModels: [expect.objectContaining({ id: modelB.id })] })
+      )
+    })
   })
 
   it('hides the speed control and clears Fast for a multi-model submission', async () => {
@@ -3931,7 +4011,7 @@ describe('ChatComposer', () => {
     expect(forkAndResend).toHaveBeenCalledWith('message-1', [{ type: 'text', text: 'edited prompt' }], undefined)
   })
 
-  it('does not lock the model selector while editing without a multi-model cohort', async () => {
+  it('allows switching models when editing a single-model turn with an assistant', async () => {
     const message = {
       id: 'message-1',
       role: 'user',
@@ -3943,7 +4023,7 @@ describe('ChatComposer', () => {
 
     render(
       <MessageEditingProvider>
-        <StartEditingOnMount message={message as any} parts={parts} />
+        <StartEditingWithLockedModelsOnMount message={message} parts={parts} lockedMentionedModels={[model]} />
         <ChatComposer topic={topic} onSend={vi.fn()} useMentionedModelSelector />
       </MessageEditingProvider>
     )
@@ -3952,6 +4032,8 @@ describe('ChatComposer', () => {
 
     expect(screen.getByTestId('model-selector')).toBeInTheDocument()
     expect(screen.getByTestId('selected-models-trigger')).toHaveAttribute('data-disabled', 'false')
+    await userEvent.setup().click(screen.getByText('select model 2'))
+    expect(screen.getByTestId('selected-models-trigger')).toHaveTextContent(modelB.name)
   })
 
   it('does not carry models selected during an edit into the next normal send', async () => {
@@ -5183,19 +5265,28 @@ describe('ChatComposer', () => {
         ...model,
         id: 'openai::gpt-6.3-astra',
         providerId: 'openai',
+        name: 'MCV Direct Astra',
         apiModelId: 'gpt-6.3-astra',
         endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES],
         capabilities: [MODEL_CAPABILITY.VIDEO_RECOGNITION]
       }
-      const gateway: Model = { ...direct, id: 'provider::gpt-6.3-astra', providerId: 'provider' }
+      const gateway: Model = {
+        ...direct,
+        id: 'provider::gpt-6.3-astra',
+        providerId: 'provider',
+        name: 'AiHubMix Astra'
+      }
       mocks.providerPreset = 'aihubmix'
-      mocks.model = original === 'openai' ? gateway : direct
+      const user = userEvent.setup()
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      mocks.assistant = undefined
+      mocks.selectedModel = original === 'openai' ? gateway : direct
       mocks.historicalModel = original === 'openai' ? direct : gateway
       const forkAndResend = vi.fn().mockResolvedValue(undefined)
       mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
       render(
         <MessageEditingProvider>
-          <StartEditingWithLockedModelsOnMount
+          <StartEditingButton
             message={{
               id: 'old-turn',
               role: 'user',
@@ -5206,10 +5297,18 @@ describe('ChatComposer', () => {
             parts={[{ type: 'text', text: 'old' }]}
             lockedMentionedModels={[{ ...mocks.historicalModel, capabilities: [] }]}
           />
-          <ChatComposer topic={unlinkedTopic} onSend={vi.fn()} />
+          <ChatComposer topic={unlinkedTopic} onSend={onSend} useMentionedModelSelector />
         </MessageEditingProvider>
       )
+      await user.click(screen.getByText('select model 2'))
+      expect(screen.getByTestId('selected-models-trigger')).toHaveTextContent(mocks.selectedModel.name)
+      await user.click(screen.getByText('start editing'))
       await waitFor(() => expect(mocks.surfaceProps?.editingState?.messageId).toBe('old-turn'))
+      const trigger = screen.getByTestId('selected-models-trigger')
+      expect.soft(trigger).toHaveTextContent(mocks.historicalModel.name)
+      expect.soft(trigger).toHaveAttribute('data-disabled', 'true')
+      expect(trigger).toHaveAttribute('data-model-count', '1')
+      expect(screen.queryByTestId('model-selector')).not.toBeInTheDocument()
       expect(mocks.derivedToolState?.extensions.includes('.mp4')).toBe(original === 'openai')
       const file = {
         fileTokenSourceId: 'clip',
@@ -5220,18 +5319,37 @@ describe('ChatComposer', () => {
         size: 1024,
         type: 'video'
       }
-      act(() => {
-        mocks.files = [file]
-        mocks.surfaceProps?.onTextChange('watch')
-      })
-      await act(async () => {
-        await mocks.surfaceProps?.onSendDraft({
-          text: 'watch',
-          tokens: [{ id: 'file:clip', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+      const canDropVideo = () => isSupportedFile(file.path, new Set(mocks.surfaceProps?.supportedExts))
+      expect(await canDropVideo()).toBe(original === 'openai')
+      const sendVideo = async () => {
+        act(() => {
+          mocks.files = [file]
+          mocks.surfaceProps?.onTextChange('watch')
         })
-      })
-      expect(forkAndResend).toHaveBeenCalledTimes(original === 'openai' ? 1 : 0)
-      if (original === 'aihubmix') expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+        await act(async () => {
+          await mocks.surfaceProps?.onSendDraft({
+            text: 'watch',
+            tokens: [{ id: 'file:clip', kind: 'file', label: file.name, payload: file, index: 0, textOffset: 0 }]
+          })
+        })
+      }
+      await sendVideo()
+      if (original === 'openai') {
+        expect(forkAndResend).toHaveBeenCalledWith('old-turn', expect.any(Array), undefined)
+        return
+      }
+
+      expect(toast.error).toHaveBeenCalledWith('chat.input.file_not_supported')
+      expect(forkAndResend).not.toHaveBeenCalled()
+      expect(onSend).not.toHaveBeenCalled()
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      const restored = screen.getByTestId('selected-models-trigger')
+      expect(restored).toHaveAttribute('data-disabled', 'false')
+      expect(restored).toHaveTextContent(direct.name)
+      expect(mocks.derivedToolState?.extensions).toContain('.mp4')
+      expect(await canDropVideo()).toBe(true)
+      await sendVideo()
+      expect(onSend).toHaveBeenCalledWith('watch', expect.objectContaining({ mentionedModels: [direct.id] }))
     }
   )
 
