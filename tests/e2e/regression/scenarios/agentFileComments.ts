@@ -8,7 +8,7 @@ import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { getSensitiveConfigValues } from '../../../../scripts/e2e/regression/config'
 import { LINE_COMMENT_ECHO_PROMPT } from '../../../../scripts/e2e/regression/modelFixtures'
 import { captureMaskedScreenshot } from '../../../../scripts/e2e/regression/screenshotEvidence'
-import { createAgent, openAgentPane, selectAgent, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
+import { createAgent, openAgentFiles, selectAgent, selectAgentWorkspace, startNewAgentTask } from '../helpers/agents'
 import { ensureCustomChatProvider } from '../helpers/models'
 import { dismissOnboarding } from '../helpers/navigation'
 import { closeSettings } from '../helpers/settings'
@@ -142,18 +142,18 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
   expect(registered).toMatchObject({ ok: true })
   await startNewAgentTask(page, agentName)
   await selectAgentWorkspace(app, page)
-  await openAgentPane(page, 'Files')
-  await expect(page.getByTestId('artifact-pane-header')).toBeVisible()
-  const treeError = page.getByText("Couldn't load workspace files", { exact: true })
-  await expect(treeError.or(page.getByRole('treeitem').first())).toBeVisible()
+  const pane = await openAgentFiles(page)
+  await expect(pane.getByTestId('artifact-pane-header')).toBeVisible()
+  const treeError = pane.getByText("Couldn't load workspace files", { exact: true })
+  await expect(treeError.or(pane.getByRole('treeitem').first())).toBeVisible()
   await expect(treeError).toHaveCount(0)
 
   const view = page.locator('[data-ui~="agent.view"]:visible').first()
   const composer = view.locator('[data-ui~="chat.composer"] [contenteditable="true"]').first()
   const messages = view.locator('[data-ui~="chat.message"]:visible')
-  const overlay = page.getByTestId('artifact-file-preview-overlay')
+  const overlay = pane.getByTestId('artifact-file-preview-overlay')
   const references = composer.locator('[data-composer-token-kind="reference"]')
-  const treeItem = (name: string) => page.getByRole('treeitem', { name, exact: true })
+  const treeItem = (name: string) => pane.getByRole('treeitem', { name, exact: true })
   const chipWithLabel = (fileName: string, label: string) =>
     references.filter({ has: page.getByText(`${fileName} · ${label}`, { exact: true }) })
   const line = (editor: Locator, number: number) => editor.locator(`[data-line="${number}"]`)
