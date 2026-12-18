@@ -126,7 +126,7 @@ export function McpTaskRespondDialog({ detail, onClose, onSubmitted }: McpTaskRe
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-md">
+      <DialogContent size="compact">
         <DialogHeader className="gap-2">
           <div className="inline-flex w-fit max-w-full items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
             <span className="truncate font-medium text-foreground">{detail.serverName}</span>
