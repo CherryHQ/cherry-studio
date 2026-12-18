@@ -1501,14 +1501,21 @@ describe('McpTaskService', () => {
 
   it('does not queue or deliver a wakeup for auto-fulfilled input_required on a detached task', async () => {
     let startRoots!: () => void
+    let releaseRoots!: () => void
     let finishTask!: () => void
     const rootsRequested = new Promise<void>((resolve) => {
       startRoots = resolve
     })
+    const rootsGate = new Promise<void>((resolve) => {
+      releaseRoots = resolve
+    })
     const taskDone = new Promise<void>((resolve) => {
       finishTask = resolve
     })
-    const requestRoots = vi.fn(async () => true)
+    const requestRoots = vi.fn(async () => {
+      await rootsGate
+      return true
+    })
 
     const h = createHarness((server, tasks) => {
       server.registerTool('detached_auto_roots_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
@@ -1544,8 +1551,19 @@ describe('McpTaskService', () => {
     const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
 
     startRoots()
+    await vi.waitFor(() => expect(requestRoots).toHaveBeenCalledTimes(1), { timeout: 3_000 })
+
+    // While auto-fulfillment awaits requestRoots in input_required, no wakeup may be queued or flushed.
+    const rowDuringAutoInput = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaDuringAutoInput = extractMcpTaskJobMetadata(rowDuringAutoInput)
+    expect(metaDuringAutoInput.taskStatus).toBe('input_required')
+    expect(metaDuringAutoInput.pendingWakeStatus).toBeNull()
+    expect(metaDuringAutoInput.lastWokeStatus).toBeNull()
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(0)
+
+    releaseRoots()
     await vi.waitFor(() => expect(h.updateTaskSpy).toHaveBeenCalledTimes(1), { timeout: 3_000 })
-    expect(requestRoots).toHaveBeenCalledTimes(1)
 
     const detail = await h.service.getTask(mcpTask.taskId, { refresh: true })
     expect(detail?.status).toBe('working')
@@ -1804,5 +1822,280 @@ describe('McpTaskService', () => {
     )
     await vi.waitFor(() => expect(h.deliveries).toHaveLength(5), { timeout: 2_000 })
     expect(h.deliveries[4].content).toContain('Prompt B')
+  })
+
+  it('does not let a delayed response acknowledgment for prompt A overwrite prompt B', async () => {
+    let remoteTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('delayed_ack_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        remoteTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'delayed_ack_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-ack-race', topicId: 't-ack-race' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const promptA = {
+      stepA: {
+        method: 'elicitation/create',
+        params: { mode: 'form', message: 'Prompt A?', requestedSchema: { type: 'object', properties: {} } }
+      }
+    }
+    const promptB = {
+      stepB: {
+        method: 'elicitation/create',
+        params: { mode: 'form', message: 'Prompt B?', requestedSchema: { type: 'object', properties: {} } }
+      }
+    }
+    const createdAt = new Date().toISOString()
+
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: createdAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt A',
+      inputRequests: promptA
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
+
+    const rowA = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const digestA = extractMcpTaskJobMetadata(rowA).questionDigest!
+
+    let resolveAck!: () => void
+    const ackGate = new Promise<void>((resolve) => {
+      resolveAck = resolve
+    })
+    h.updateTaskSpy.mockImplementationOnce(async () => {
+      await ackGate
+    })
+
+    const respondPromise = h.service.respondToTaskInput({
+      taskId: mcpTask.taskId,
+      decision: 'accept',
+      value: {},
+      questionDigest: digestA
+    })
+    await vi.waitFor(() => expect(h.updateTaskSpy).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+
+    // Server advances to prompt B while A's acknowledgment is still in flight.
+    const promptBUpdatedAt = new Date(Date.now() + 1_000).toISOString()
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: promptBUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt B',
+      inputRequests: promptB
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 2_000 })
+    expect(h.deliveries[1].content).toContain('Prompt B')
+
+    resolveAck()
+    await expect(respondPromise).resolves.toBe(true)
+
+    const rowAfterAck = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaAfterAck = extractMcpTaskJobMetadata(rowAfterAck)
+    expect(metaAfterAck.taskStatus).toBe('input_required')
+    expect(metaAfterAck.statusMessage).toBe('Prompt B')
+    expect(metaAfterAck.lastWokeStatus).toBe('input_required')
+
+    // A subsequent poll of prompt B must not deliver a duplicate wakeup.
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: promptBUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Prompt B',
+      inputRequests: promptB
+    })
+    await h.service.getTask(mcpTask.taskId, { refresh: true })
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(2)
+  })
+
+  it('ignores stale working polls that resolve after a newer input_required push', async () => {
+    let remoteTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('stale_poll_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        remoteTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'stale_poll_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-stale-poll', topicId: 't-stale-poll' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const createdAt = new Date().toISOString()
+    let releaseStalePoll!: () => void
+    const stalePollGate = new Promise<void>((resolve) => {
+      releaseStalePoll = resolve
+    })
+    h.getTaskSpy.mockImplementationOnce(async () => {
+      await stalePollGate
+      return {
+        taskId: remoteTaskId,
+        status: 'working',
+        createdAt,
+        lastUpdatedAt: createdAt,
+        ttlMs: 60_000,
+        pollIntervalMs: 60_000,
+        statusMessage: 'Still working'
+      }
+    })
+
+    const staleRefresh = h.service.getTask(mcpTask.taskId, { refresh: true })
+    await vi.waitFor(() => expect(h.getTaskSpy).toHaveBeenCalledTimes(1), { timeout: 2_000 })
+
+    const promptInputs = {
+      confirm: {
+        method: 'elicitation/create',
+        params: { mode: 'form', message: 'Confirm now?', requestedSchema: { type: 'object', properties: {} } }
+      }
+    }
+    const pushUpdatedAt = new Date(Date.now() + 1_000).toISOString()
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: pushUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Need confirm',
+      inputRequests: promptInputs
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
+
+    releaseStalePoll()
+    await staleRefresh
+
+    const rowAfterStalePoll = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    const metaAfterStalePoll = extractMcpTaskJobMetadata(rowAfterStalePoll)
+    expect(metaAfterStalePoll.taskStatus).toBe('input_required')
+    expect(metaAfterStalePoll.lastWokeStatus).toBe('input_required')
+
+    h.getTaskSpy.mockResolvedValueOnce({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: pushUpdatedAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Need confirm',
+      inputRequests: promptInputs
+    })
+    await h.service.getTask(mcpTask.taskId, { refresh: true })
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(1)
+  })
+
+  it('deduplicates wakeups across reordered input map keys while still waking on real prompt changes', async () => {
+    let remoteTaskId = ''
+    const h = createHarness((server, tasks) => {
+      server.registerTool('key_order_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result, handle } = tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 60_000 })
+        remoteTaskId = handle.taskId
+        return result as never
+      })
+    })
+    await h.start()
+
+    const detached = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'key_order_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-key-order', topicId: 't-key-order' }
+    })
+    const { mcpTask } = JSON.parse((detached.content[0] as { text: string }).text) as { mcpTask: { taskId: string } }
+
+    const createdAt = new Date().toISOString()
+    const reqA = {
+      method: 'elicitation/create',
+      params: {
+        mode: 'form',
+        message: 'Field A?',
+        requestedSchema: { type: 'object', properties: { a: { type: 'string' } } }
+      }
+    }
+    const reqB = {
+      method: 'elicitation/create',
+      params: {
+        mode: 'form',
+        message: 'Field B?',
+        requestedSchema: { type: 'object', properties: { b: { type: 'string' } } }
+      }
+    }
+
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: createdAt,
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Need fields',
+      inputRequests: { a: reqA, b: reqB }
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 2_000 })
+
+    // Reordered keys with identical request content must not trigger another wakeup.
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: new Date(Date.now() + 500).toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Need fields',
+      inputRequests: { b: reqB, a: reqA }
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    h.service.flushPendingWakeups()
+    expect(h.deliveries).toHaveLength(1)
+
+    // A genuine prompt change must still emit a new wakeup.
+    h.fireTaskUpdated({
+      taskId: remoteTaskId,
+      status: 'input_required',
+      createdAt,
+      lastUpdatedAt: new Date(Date.now() + 1_000).toISOString(),
+      ttlMs: 60_000,
+      pollIntervalMs: 60_000,
+      statusMessage: 'Need updated fields',
+      inputRequests: {
+        b: reqB,
+        a: {
+          ...reqA,
+          params: { ...reqA.params, message: 'Field A (updated)?' }
+        }
+      }
+    })
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 2_000 })
+    const finalRow = dbh.db.select().from(jobTable).where(eq(jobTable.id, mcpTask.taskId)).get()!
+    expect(extractMcpTaskJobMetadata(finalRow).statusMessage).toBe('Need updated fields')
   })
 })
