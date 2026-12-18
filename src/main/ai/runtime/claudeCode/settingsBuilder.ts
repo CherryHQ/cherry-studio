@@ -63,6 +63,7 @@ import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/a
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
 import { t } from '@main/i18n'
+import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
@@ -204,8 +205,7 @@ export async function buildClaudeCodeSessionSettings(
     options?.notificationContext ?? resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot)
   const capabilities = resolveAgentCapabilities(agent)
   const mountedServers = resolveMountedMcpServers(agent, {
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
+    ...automationPreferences(),
     channelLinked: linkedChannelSnapshot !== null
   })
 
@@ -282,7 +282,7 @@ export async function buildClaudeCodeSessionSettings(
   // step 6 exposes the kb_* tools — a composer-only selection on an unbound agent still gets them, and
   // without the guidance the model would never emit the `[cite:id]` markers those results need.
   const knowledgeBaseScope = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, options?.knowledgeBaseIds)
-  const systemPrompt = await buildSystemPrompt(
+  const { systemPrompt, mcpInstructions } = await buildSystemPrompt(
     agent,
     cwd,
     agentDataPath,
@@ -306,7 +306,8 @@ export async function buildClaudeCodeSessionSettings(
     agentDataPath,
     options?.knowledgeBaseIds,
     notificationContext,
-    effectiveModelId ?? null
+    effectiveModelId ?? null,
+    mcpInstructions
   )
   let mcpToolMetadata = await buildMcpToolMetadata(agent)
   if (agent.mcps?.length) mcpToolMetadata ??= {}
@@ -463,7 +464,7 @@ export async function buildClaudeSkillScope(
   channelLinked: boolean
 ): Promise<{ skills: string[]; skillRoots: string[] }> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
-  const bundledNames = builtinRole ? (loadBuiltinAgentDefinition(builtinRole)?.skills ?? []) : []
+  const bundledNames = builtinRole ? enabledRoleSkills(loadBuiltinAgentDefinition(builtinRole)?.skills) : []
   let names = bundledNames.map((skill) => `${BUILTIN_AGENT_PLUGIN_NAME}:${skill}`)
   let managedSkills: InstalledSkill[] = []
   if (resolveAgentCapabilities(agent).environment !== 'sealed') {
@@ -473,8 +474,7 @@ export async function buildClaudeSkillScope(
     ])
     const access = resolveAutomationAccess(agent, {
       channelLinked,
-      browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-      computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+      ...automationPreferences()
     })
     managedSkills = installedSkills.filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
     names = [...managedSkills.map((skill) => skill.folderName), ...workspaceNames, ...bundledNames]
@@ -983,7 +983,7 @@ export async function buildSystemPrompt(
   skillRoots: readonly string[] = [],
   sandboxed = false,
   workspaceType?: AgentWorkspaceType
-): Promise<ClaudeCodeSettings['systemPrompt']> {
+): Promise<{ systemPrompt: ClaudeCodeSettings['systemPrompt']; mcpInstructions: string }> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
     cwd,
@@ -994,7 +994,8 @@ export async function buildSystemPrompt(
     effectiveLanguage,
     promptModelName,
     channelLinked,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+    nativeMcpInstructions: true,
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
   })
 
   const skillGuidance = skillRoots.length
@@ -1007,13 +1008,17 @@ export async function buildSystemPrompt(
   const append = [prompt.append, skillGuidance, sandboxed ? SANDBOX_PROMPT_GUIDANCE : ''].filter(Boolean).join('\n\n')
 
   // Rebuilding and resuming must apply changed Cherry instructions without waiting for compaction.
+  const { mcpInstructions } = prompt
   if (prompt.base.kind === 'native') {
-    return { type: 'preset', preset: 'claude_code', append, snapshot: false }
+    return { mcpInstructions, systemPrompt: { type: 'preset', preset: 'claude_code', append, snapshot: false } }
   }
   return {
-    type: 'custom',
-    prompt: prompt.base.content ? `${prompt.base.content}\n\n${append}` : append,
-    snapshot: false
+    mcpInstructions,
+    systemPrompt: {
+      type: 'custom',
+      prompt: prompt.base.content ? `${prompt.base.content}\n\n${append}` : append,
+      snapshot: false
+    }
   }
 }
 
@@ -1028,6 +1033,7 @@ export function buildClaudeAgentPrompt({
   promptModelName,
   channelLinked = false,
   genUiEnabled = false,
+  nativeMcpInstructions,
   instructionsSlot
 }: {
   agent: Pick<
@@ -1044,6 +1050,7 @@ export function buildClaudeAgentPrompt({
   channelLinked?: boolean
   /** The `chat.gen_ui.enabled` switch. */
   genUiEnabled?: boolean
+  nativeMcpInstructions?: boolean
   instructionsSlot?: string
 }) {
   const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
@@ -1059,6 +1066,11 @@ export function buildClaudeAgentPrompt({
     agentDataPath,
     agent,
     channelLinked,
+    nativeMcpInstructions,
+    memoryAvailable: !isToolDisallowed(
+      toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.AGENT_MEMORY, toolName: 'memory' }),
+      disallowedTools
+    ),
     referenceTool(server, tool) {
       const name = toMcpRuntimeName({ serverName: server, toolName: tool })
       return allowsTool(server, tool) && !isToolDisallowed(name, disallowedTools) ? `\`${name}\`` : undefined

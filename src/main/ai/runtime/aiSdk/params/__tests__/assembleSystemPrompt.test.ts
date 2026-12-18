@@ -88,6 +88,24 @@ describe('assembleSystemPrompt', () => {
     expect(await assembleSystemPrompt({ assistant, model, tools })).not.toContain('## Pictures')
   })
 
+  it('keeps the search date for native providers without the disabled Web Search picture guidance', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.web-search'])
+    try {
+      const prompt = await assembleSystemPrompt({ model, webSearchEnabled: true })
+      expect(prompt).toContain('<current-date>')
+      expect(prompt).not.toContain('## Pictures')
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+    }
+  })
+
+  it('limits citations to the lookup tools selected for this request', async () => {
+    const out = await assembleSystemPrompt({ model, citableTools: ['kb_read'] })
+    expect(out).toContain('kb_read')
+    expect(out?.match(/\[cite:ID\]/g)).toHaveLength(1)
+    expect(out).not.toMatch(/web_search|web_fetch|kb_search/)
+  })
+
   describe('reply language', () => {
     const withLanguage = (replyLanguage?: AssistantReplyLanguage) =>
       makeAssistant({ prompt: 'base', settings: { ...makeAssistant().settings, replyLanguage } })

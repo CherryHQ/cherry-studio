@@ -19,6 +19,18 @@
 
 [PluginManagerService](../../features/plugins/PluginManagerService.ts) reserves built-in IDs from the bootstrap list. It combines the user’s Preference with `getRuntime()` to describe each built-in and reads installation rows for external packages. Only the manager publishes catalog revisions. These order changes within a main process, including reinstalls that reset the activation generation.
 
+## Built-in Agent components
+
+Each bundled Agent plugin declares its tools, skills, instructions and adapter keys in
+`builtin/<name>/plugin.ts`. Add the declaration to the appropriate group in
+[builtinAgentPlugins.ts](builtinAgentPlugins.ts). Keep bundled skill paths and tool names stable across upgrades.
+
+Keep executable factories separate from catalog imports. Bind new factories in
+[builtin/aiSdk.ts](builtin/aiSdk.ts), [builtin/cherryTools.ts](builtin/cherryTools.ts)
+or [builtin/sessionMcpTools.ts](builtin/sessionMcpTools.ts) for the relevant runtime.
+Plugins that share a provider use the same key. The host still checks session scope,
+permissions and tool visibility. External manifests cannot supply these factories.
+
 ## Rules
 
 1. **Concrete plugins enter in one file only**: `registerBuiltinPlugins.ts` is the sole file under `src/main/**` allowed by Oxlint to import `@cherrystudio/plugin-*` packages.

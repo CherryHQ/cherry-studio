@@ -228,6 +228,24 @@ describe('buildMcpServers', () => {
     mockGetAgent.mockReset()
   })
 
+  it.each(['Only remember explicit requests.', ''])(
+    'uses the saved memory override on the memory server (%j)',
+    async (memories) => {
+      const result = buildMcpServers(
+        session,
+        { ...agent, configuration: { prompt_overrides: { memories } } },
+        WITHOUT_HOST_TOOLS
+      )
+      const { instance } = result!['agent-memory'] as McpSdkServerConfigWithInstance
+      const client = await connectMcpTestClient(instance)
+      try {
+        expect(client.getInstructions() ?? '').toBe(memories)
+      } finally {
+        await client.close()
+      }
+    }
+  )
+
   it('serves memory tools and instructions when mounted', async () => {
     const agentDataDirectory = resolvePath('/data/Agents/agent-1')
     const result = buildMcpServers(session, agent, WITHOUT_HOST_TOOLS, undefined, undefined, agentDataDirectory)
@@ -312,6 +330,30 @@ describe('buildMcpServers', () => {
     const { tools } = await (await cherryToolsClient(result)).listTools()
     return tools.map((tool) => tool.name)
   }
+
+  it.each(['Report the final files once.', ''])(
+    'retains a resolved prompt override on initialize (%j)',
+    async (guidance) => {
+      mockGetAgent.mockReturnValue(agent)
+      const client = await cherryToolsClient(
+        buildMcpServers(
+          session,
+          agent,
+          WITHOUT_HOST_TOOLS,
+          undefined,
+          undefined,
+          undefined,
+          [],
+          undefined,
+          null,
+          guidance
+        )
+      )
+      expect(client.getInstructions()).not.toContain('## Reporting deliverables')
+      expect(client.getInstructions()).toContain('cron')
+      if (guidance) expect(client.getInstructions()?.split(guidance)).toHaveLength(2)
+    }
+  )
 
   it('hides the kb_* tools from cherry-tools when the agent has no bound knowledge base', async () => {
     mockGetAgent.mockReturnValue(agent)

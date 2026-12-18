@@ -111,6 +111,14 @@ async function startedService() {
 }
 
 describe('DoctorAgentService.start', () => {
+  it('avoids a hidden model run when Cherry Doctor is disabled', async () => {
+    const service = new DoctorAgentService()
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.cherry-doctor'])
+    expect(await service.start({ scope: 'global', reportRunId: 'report-1' })).toEqual({ status: 'disabled' })
+    expect(mocks.createSession).not.toHaveBeenCalled()
+    expect(mocks.startRun).not.toHaveBeenCalled()
+  })
+
   it('refuses a report the user is no longer looking at', async () => {
     const service = new DoctorAgentService()
     expect(await service.start({ scope: 'global', reportRunId: 'older-run' })).toEqual({ status: 'stale' })

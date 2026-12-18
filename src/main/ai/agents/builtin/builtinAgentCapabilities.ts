@@ -10,11 +10,19 @@
  * and keeping them in the type system means a new built-in Agent cannot widen its own reach through
  * a data file. `agent.json` stays the Agent's content (identity, instructions, skills).
  */
-
 import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import type { SandboxOverlay } from '@main/ai/toolApproval/sandboxPolicy'
+import {
+  isCherryToolEnabled,
+  isAssistantToolEnabled,
+  allowsServerPlugin,
+  assistantFilesPlugin,
+  doctorPlugin,
+  memoryPlugin,
+  mcpManagerPlugin
+} from '@main/services/plugins/builtinAgentPlugins'
 import { getAgentConfigToolKind } from '@shared/ai/agentConfigToolKind'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
@@ -143,8 +151,10 @@ export function resolveAgentMcpToolExposure(
     selfConfigEnabled,
     genUiEnabled,
     allowsTool(server: string, name: string): boolean {
-      if (server === CHERRY_MCP_SERVER.ASSISTANT) return hostTools?.some((tool) => tool === name) ?? false
+      if (server === CHERRY_MCP_SERVER.ASSISTANT)
+        return isAssistantToolEnabled(name) && (hostTools?.some((tool) => tool === name) ?? false)
       if (server !== CHERRY_MCP_SERVER.CHERRY_TOOLS) return false
+      if (!isCherryToolEnabled(name)) return false
       if (name === GEN_UI_TOOL_NAME) return genUiEnabled
       const kind = getAgentConfigToolKind(server, name)
       return kind === 'self_update' ? selfConfigEnabled : !kind || resourceCreateEnabled
@@ -186,24 +196,23 @@ export function resolveMountedMcpServers(
   }
 ): ReadonlySet<string> {
   const mounted = new Set<string>([CHERRY_MCP_SERVER.CHERRY_TOOLS])
-  const memoryDisabled = agent.disabledTools?.some((name) =>
-    ['mcp__*', 'mcp__agent_memory', 'mcp__agent_memory__*', 'mcp__agent_memory__memory'].includes(
-      name.replaceAll('-', '_')
-    )
-  )
-  if (!memoryDisabled) mounted.add(CHERRY_MCP_SERVER.AGENT_MEMORY)
+  if (allowsServerPlugin(memoryPlugin, agent.disabledTools)) mounted.add(memoryPlugin.mcp.name)
   if (resolveAgentCapabilities(agent).environment === 'open') {
     const automation = resolveAutomationAccess(agent, { channelLinked, browserEnabled, computerUseEnabled })
     if (automation.browser || automation.computer) mounted.add(CHERRY_MCP_SERVER.AUTOMATION)
+    // Selected MCP workflows still use this transport when marketplace installation is off.
     mounted.add(CHERRY_MCP_SERVER.SKILLS)
     // Registering an MCP server writes to the user's environment, so it rides the same axis as skills.
-    mounted.add(CHERRY_MCP_SERVER.MCP_MANAGER)
+    if (allowsServerPlugin(mcpManagerPlugin, agent.disabledTools)) mounted.add(mcpManagerPlugin.mcp.name)
   }
-  if (hostToolsEnabled(agent, { channelLinked })) {
+  const host = resolveHostTools(agent, { channelLinked })
+  if (host) {
     const hostTools = resolveAgentCapabilities(agent).hostTools
-    mounted.add(CHERRY_MCP_SERVER.ASSISTANT)
-    if (hostTools?.files !== false) mounted.add(CHERRY_MCP_SERVER.ASSISTANT_FILES)
-    if (hostTools?.doctor) mounted.add(CHERRY_MCP_SERVER.DOCTOR)
+    const names = host.tools ?? DEFAULT_ASSISTANT_TOOL_NAMES
+    if (names.some(isAssistantToolEnabled)) mounted.add(CHERRY_MCP_SERVER.ASSISTANT)
+    if (hostTools?.files !== false && allowsServerPlugin(assistantFilesPlugin, agent.disabledTools))
+      mounted.add(assistantFilesPlugin.mcp.name)
+    if (hostTools?.doctor && allowsServerPlugin(doctorPlugin, agent.disabledTools)) mounted.add(doctorPlugin.mcp.name)
   }
   return mounted
 }

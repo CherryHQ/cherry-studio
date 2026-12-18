@@ -310,13 +310,15 @@ function PluginSchemaFieldRow({
   )
 }
 
-function getTransportLabel(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+type PluginTransport = PluginCatalogItem['mcpServers'][number]['type']
+
+function getTransportLabel(type: Exclude<PluginTransport, 'inMemory'>): string {
   if (type === 'streamableHttp') return 'Streamable HTTP'
   if (type === 'sse') return 'SSE'
   return 'stdio'
 }
 
-function getTransportBadgeClass(type: 'stdio' | 'sse' | 'streamableHttp'): string {
+function getTransportBadgeClass(type: PluginTransport): string {
   if (type === 'sse') return 'border border-success-border bg-success-subtle text-success-subtle-foreground'
   if (type === 'streamableHttp') return 'border border-info-border bg-info-subtle text-info-subtle-foreground'
   return 'border-0 bg-muted text-muted-foreground'
@@ -960,8 +962,14 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                       )}>
                       <div className="min-w-0 flex-1">
                         <SettingRowTitle className="truncate font-medium">{server.name}</SettingRowTitle>
-                        <p className="mt-0.5 truncate font-mono text-xs leading-4 text-muted-foreground">
-                          {server.baseUrl ?? [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
+                        <p
+                          className={cn(
+                            'mt-0.5 font-mono text-xs leading-4 text-muted-foreground',
+                            server.tools ? 'break-words whitespace-normal' : 'truncate'
+                          )}>
+                          {server.tools?.join(' · ') ??
+                            server.baseUrl ??
+                            [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')}
                         </p>
                       </div>
                       <Badge
@@ -970,7 +978,9 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                           'shrink-0 px-1.5 py-px text-xs font-normal',
                           getTransportBadgeClass(server.type)
                         )}>
-                        {getTransportLabel(server.type)}
+                        {server.type === 'inMemory'
+                          ? t('settings.plugins.builtinBadge')
+                          : getTransportLabel(server.type)}
                       </Badge>
                       {targetServerId && <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
                     </SettingRow>

@@ -3,11 +3,10 @@ import * as z from 'zod'
 
 import { application } from '@application'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
+import { cliPlugin, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE } from '@shared/data/presets/codeCliTools'
 
-export const CLI_LIST_TOOL_NAME = 'cli_list'
-export const CLI_SEARCH_TOOL_NAME = 'cli_search'
-export const CLI_INSTALL_TOOL_NAME = 'cli_install'
+export const [CLI_LIST_TOOL_NAME, CLI_SEARCH_TOOL_NAME, CLI_INSTALL_TOOL_NAME] = cliPlugin.mcp.tools
 
 const cliSearchInputSchema = z
   .object({
@@ -48,11 +47,13 @@ export function registerCliTools(server: McpServer): void {
       description: 'List bundled, managed and system-installed Code CLIs with their runnable availability.',
       inputSchema: z.strictObject({})
     },
-    async (_args, ctx) =>
-      modelOutputToMcpResult({
+    async (_args, ctx) => {
+      assertPluginEnabled(cliPlugin)
+      return modelOutputToMcpResult({
         type: 'json',
         value: { tools: await listCliInventory(ctx.mcpReq.signal) }
       })
+    }
   )
 
   server.registerTool(
@@ -62,8 +63,13 @@ export function registerCliTools(server: McpServer): void {
         'Search the mise registry for a CLI. Returns name and tool fields for cli_install; never guess the executable.',
       inputSchema: cliSearchInputSchema
     },
-    async ({ query }) =>
-      modelOutputToMcpResult({ type: 'json', value: await application.get('BinaryManager').searchRegistry(query) })
+    async ({ query }) => {
+      assertPluginEnabled(cliPlugin)
+      return modelOutputToMcpResult({
+        type: 'json',
+        value: await application.get('BinaryManager').searchRegistry(query)
+      })
+    }
   )
 
   server.registerTool(
@@ -74,10 +80,12 @@ export function registerCliTools(server: McpServer): void {
       inputSchema: cliInstallInputSchema
     },
     async (definition, ctx) => {
+      assertPluginEnabled(cliPlugin)
       const signal = ctx.mcpReq.signal
       const binaryManager = application.get('BinaryManager')
       const existing = (await binaryManager.getToolInventory(signal)).find((entry) => entry.name === definition.name)
 
+      assertPluginEnabled(cliPlugin)
       if (existing?.recipe === definition.tool) {
         const request = {
           name: definition.name,

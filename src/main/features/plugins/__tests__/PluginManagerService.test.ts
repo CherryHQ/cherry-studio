@@ -537,6 +537,168 @@ describe('PluginManagerService (SQLite integration)', () => {
     expect(installed.runtimeState).not.toBe('active')
   })
 
+  it('shares settings with the automation and Gen UI plugins without granting the other surface', async () => {
+    const values = new Map<string, boolean>([
+      ['app.browser.agent_control.enabled', false],
+      ['app.computer_use.agent_control.enabled', true],
+      ['chat.gen_ui.enabled', false]
+    ])
+    const listeners = new Map<string, () => void>()
+    const set = vi.fn(async (key: string, value: boolean) => {
+      values.set(key, value)
+      listeners.get(key)?.()
+    })
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    vi.mocked(application.get).mockImplementation((name) =>
+      name === 'PreferenceService'
+        ? ({
+            get: (key: string) => values.get(key) ?? [],
+            set,
+            subscribeChange(key: string, handler: () => void) {
+              listeners.set(key, handler)
+              return () => listeners.delete(key)
+            }
+          } as never)
+        : baseGet(name)
+    )
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const modules = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => ['builtin.browser', 'builtin.computer-use', 'builtin.gen-ui'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(modules)
+    const addSkill = (folderName: string) =>
+      agentGlobalSkillService.insert({ name: folderName, folderName, source: 'builtin', contentHash: 'legacy' })
+    const browser = addSkill('cherry-browser')
+    const computer = addSkill('cherry-computer')
+    await manager._doInit()
+    try {
+      expect(await manager.getCatalogItem('builtin.browser')).toMatchObject({
+        installState: 'installed-disabled',
+        skills: [{ installedSkillId: browser.id }],
+        mcpServers: [{ name: 'automation', tools: ['js', 'reset'] }]
+      })
+      expect(await manager.getCatalogItem('builtin.computer-use')).toMatchObject({
+        mcpServers: [{ name: 'automation', tools: ['js', 'reset'] }]
+      })
+      expect(agentGlobalSkillService.getById(browser.id)?.isGlobalEnabled).toBe(false)
+      expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(true)
+      await manager.setEnabled('builtin.browser', true)
+      expect(set).toHaveBeenCalledWith('app.browser.agent_control.enabled', true)
+      await set('app.computer_use.agent_control.enabled', false)
+      await vi.waitFor(() => expect(registry.getRuntime('builtin.computer-use').runtimeState).toBe('disposed'))
+      expect(agentGlobalSkillService.getById(browser.id)?.isGlobalEnabled).toBe(true)
+      expect(agentGlobalSkillService.getById(computer.id)?.isGlobalEnabled).toBe(false)
+      await set('chat.gen_ui.enabled', true)
+      await vi.waitFor(() => expect(registry.getRuntime('builtin.gen-ui').runtimeState).toBe('active'))
+      expect(await manager.getCatalogItem('builtin.gen-ui')).toMatchObject({ mcpServers: [{ key: 'render_ui' }] })
+      await manager.setEnabled('builtin.gen-ui', false)
+      expect(values.get('chat.gen_ui.enabled')).toBe(false)
+      expect(values.has('feature.plugins.disabled_ids')).toBe(false)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+    expect(listeners.size).toBe(0)
+  })
+
+  it('withholds the bundled scheduling workflow from agents that disabled cron', async () => {
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db.insert(agentTable).values({
+      id: agentId,
+      type: 'claude-code',
+      name: 'Agent',
+      instructions: '',
+      orderKey: 'a0',
+      disabledTools: ['mcp__cherry-tools__cron']
+    })
+    const skill = agentGlobalSkillService.insert({
+      name: 'Schedules',
+      contentHash: 'v1',
+      source: 'builtin',
+      folderName: 'cherry-schedules'
+    })
+    expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
+    expect(agentGlobalSkillService.list({ agentId }).some((row) => row.id === skill.id)).toBe(false)
+  })
+
+  it('does not claim a Code Mate folder owned by a different CLI namespace', () => {
+    const skill = agentGlobalSkillService.insert({
+      name: 'OpenClaw',
+      contentHash: 'other',
+      source: 'builtin',
+      folderName: 'code-mate-openclaw',
+      namespace: 'code-cli:pi'
+    })
+    expect(agentGlobalSkillService.getById(skill.id)?.sourcePluginId).toBeNull()
+    expect(agentGlobalSkillService.listBySourcePluginId('builtin.code-mate')).toEqual([])
+  })
+
+  it.each([
+    ['builtin.code-mate', 'code-mate-openclaw'],
+    ['builtin.office', 'office-transform'],
+    ['builtin.skill-creator', 'skill-creator'],
+    ['builtin.skill-manager', 'find-skills']
+  ] as const)('keeps the existing skill and its preferences across %s toggles', async (pluginId, folderName) => {
+    vi.mocked(registerBuiltinPlugins.getBuiltinServerPlugins).mockRestore()
+    const mods = registerBuiltinPlugins
+      .getBuiltinServerPlugins()
+      .filter((mod) => [pluginId, 'builtin.schedules'].includes(mod.id))
+    vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue(mods)
+    const baseGet = vi.mocked(application.get).getMockImplementation()!
+    let disabled: string[] = []
+    vi.mocked(application.get).mockImplementation((name) => {
+      if (name === 'PreferenceService')
+        return {
+          get: () => disabled,
+          set: async (_key: string, ids: string[]) => {
+            disabled = ids
+          }
+        } as never
+      return baseGet(name)
+    })
+    const agentId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    await dbh.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'claude-code', name: 'Agent', instructions: '', model: null, orderKey: 'a0' })
+    const skill = agentGlobalSkillService.insert({
+      name: folderName,
+      contentHash: 'legacy',
+      source: 'builtin',
+      namespace: pluginId === 'builtin.code-mate' ? 'code-cli:openclaw' : null,
+      folderName
+    })
+    agentGlobalSkillService.upsertJoin(agentId, skill.id, false)
+    await manager._doInit()
+    try {
+      expect(await manager.getCatalogItem('builtin.schedules')).toMatchObject({
+        mcpServers: [{ name: 'cherry-tools', type: 'inMemory' }]
+      })
+      await manager.setEnabled(pluginId, false)
+      expect(agentGlobalSkillService.list({ agentId }).some((row) => row.id === skill.id)).toBe(false)
+      const catalog = await manager.getCatalogItem(pluginId)
+      expect(catalog?.skills.filter((entry) => entry.installedSkillId)).toMatchObject([{ installedSkillId: skill.id }])
+      expect(catalog?.skills.filter((entry) => !entry.installedSkillId).map((entry) => entry.name)).toEqual(
+        pluginId === 'builtin.skill-manager' ? ['skills-manager', 'cherry-skill-marketplace'] : []
+      )
+      expect(agentGlobalSkillService.getById(skill.id)).toMatchObject({
+        sourcePluginId: pluginId,
+        isGlobalEnabled: false
+      })
+      await manager.setEnabled(pluginId, true)
+      expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(true)
+      expect(agentGlobalSkillService.list({ agentId }).find((row) => row.id === skill.id)?.isEnabled).toBe(false)
+      agentGlobalSkillService.updateGlobalEnabled(skill.id, false)
+      await manager.setEnabled(pluginId, false)
+      await manager.setEnabled(pluginId, true)
+      expect(agentGlobalSkillService.getById(skill.id)?.isGlobalEnabled).toBe(false)
+    } finally {
+      await manager._doStop()
+      await manager._doDestroy()
+      await registry._doDestroy()
+    }
+  })
+
   it('reserves a builtin ID and reports its persisted intent before runtime registration', async () => {
     const mod = defineServerPlugin({ id: 'acme-tools', version: '2.0.0' })
     vi.spyOn(registerBuiltinPlugins, 'getBuiltinServerPlugins').mockReturnValue([mod])

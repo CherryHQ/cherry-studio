@@ -4,6 +4,7 @@ import * as z from 'zod'
 import { agentService } from '@data/services/AgentService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { loggerService } from '@logger'
+import { assertPluginEnabled, mcpManagerPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { CreateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { McpServerTypeSchema } from '@shared/data/types/mcpServer'
 
@@ -75,11 +76,12 @@ const InstallMcpServerInputSchema = z
  * run in the same synchronous execution segment without an await.
  */
 export function createMcpManagerServer(agentId: string): McpServer {
-  const server = new McpServer({ name: 'mcp-manager', version: '1.0.0' })
+  const server = new McpServer({ name: mcpManagerPlugin.mcp.name, version: '1.0.0' })
   server.registerTool(
-    'install_mcp_server',
+    mcpManagerPlugin.mcp.tools[0],
     { description: INSTALL_TOOL_DESCRIPTION, inputSchema: InstallMcpServerInputSchema },
     async ({ activate = false, ...config }) => {
+      assertPluginEnabled(mcpManagerPlugin)
       const type = config.type ?? 'stdio'
 
       // Fail before creating anything when the agent is gone — otherwise the row would

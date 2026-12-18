@@ -258,6 +258,7 @@ vi.mock('@main/ai/toolApproval/ToolApprovalRegistry', () => ({
 const {
   assertClaudeCodeWorkspaceDirectory,
   buildClaudeCodeSessionSettings: buildBeforeInit,
+  buildClaudeSkillScope,
   disposeToolPolicySnapshot,
   prepareClaudeCodeWorkspaceDirectory,
   registerMcpSessionCatalogSync
@@ -369,6 +370,30 @@ describe('buildClaudeCodeSessionSettings', () => {
     mocks.checkSkillRuntimeDependencies.mockResolvedValue({})
     mocks.getBuiltinAgentPluginDirectory.mockReturnValue(undefined)
     mocks.loadBuiltinAgentDefinition.mockReturnValue(undefined)
+  })
+
+  it('keeps Support feedback independent of diagnostics and removes it only with Feedback', async () => {
+    const priorGet = mocks.applicationGet.getMockImplementation()!
+    mocks.applicationGet.mockImplementation((name: string) =>
+      name === 'PreferenceService' ? MockMainPreferenceServiceExport.preferenceService : priorGet(name)
+    )
+    mocks.loadBuiltinAgentDefinition.mockReturnValue({ skills: ['cherry-assistant-guide', 'cherry-studio-feedback'] })
+    const scope = () =>
+      buildClaudeSkillScope(
+        { id: 'support-1', configuration: { builtin_role: 'support' }, disabledTools: [] } as never,
+        '/workspace',
+        false
+      )
+    try {
+      expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.cherry-doctor'])
+      expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.feedback'])
+      expect((await scope()).skills).toEqual([expect.stringMatching(/:cherry-assistant-guide$/)])
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mocks.applicationGet.mockImplementation(priorGet)
+    }
   })
 
   it('preserves managed CLI paths from the login-shell environment', async () => {

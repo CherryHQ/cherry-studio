@@ -43,6 +43,7 @@ import {
   readOrGrepConcept,
   searchKnowledge
 } from '@main/ai/tools/knowledgeLookup'
+import { knowledgePlugin, assertPluginEnabled } from '@main/services/plugins/builtinAgentPlugins'
 import {
   KB_LIST_TOOL_NAME,
   KB_MANAGE_TOOL_NAME,
@@ -90,9 +91,11 @@ function resolveKnowledgeScope({ allKnowledgeBases, baseIds: boundBaseIds }: Kno
   return { kind: 'restricted', baseIds: boundBaseIds as readonly [string, ...string[]] }
 }
 
-export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }: KnowledgeToolsContext): void {
-  if (resolveKnowledgeScope(getKnowledgeAccess()).kind === 'none') return
+export function hasKnowledgeAccess(access: KnowledgeAccess) {
+  return resolveKnowledgeScope(access).kind !== 'none'
+}
 
+export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }: KnowledgeToolsContext): void {
   // Bases this connection created via kb_manage action="create". Each creation is individually
   // user-approved (kb_manage is a `required` tool), so letting the creator fill in — and read
   // back — its own base does not grant anything the user did not approve; without this the new
@@ -106,6 +109,7 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // Fail-closed: an unscoped lookup must never reach the shared core with an empty `allowedIds`,
   // which that core would treat as "all bases".
   const allowedIds = (tool: string): readonly string[] => {
+    assertPluginEnabled(knowledgePlugin)
     const scope = resolveKnowledgeScope(getKnowledgeAccess())
     if (scope.kind === 'none') {
       logger.warn('Rejected knowledge tool call with an empty knowledge scope', { tool })
