@@ -119,16 +119,20 @@ function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']
 }
 
 function McpSourceIcon({ logo, name }: { logo: string; name: string }) {
+  // Same 40px tile and radius as the featured MCP icons, with the logo filling it.
   return (
-    <span aria-hidden="true" className="shrink-0">
+    <span
+      aria-hidden="true"
+      className="flex size-10 shrink-0 items-center justify-center overflow-hidden bg-muted"
+      style={{ borderRadius: getIconDisplayConfig('mini-app', 'mcp')?.borderRadius }}>
       <ProviderAvatarPrimitive
         providerId={name}
         providerName={name}
         logo={logo}
         size={40}
-        className="rounded-lg"
+        className="rounded-none"
         displayContext="toolbar"
-        artworkSize={32}
+        artworkSize={40}
       />
     </span>
   )
@@ -250,7 +254,7 @@ export function MarketplaceMcp({
         <MarketplaceLoadState empty={!providers.length && !markets.length} />
         {providers.length ? (
           <section className="mb-7">
-            <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.providers')}</h2>
+            <h2 className="px-3 pb-3 text-sm font-medium">{t('settings.mcp.providers')}</h2>
             <MarketplaceGrid
               items={providers.map((provider) => ({ ...provider, id: provider.key }))}
               renderItem={(provider) => (
@@ -263,17 +267,15 @@ export function MarketplaceMcp({
                     onProviderChange(provider.key)
                   }}
                   action={
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
+                    <MarketplaceCardAction
+                      label={t('marketplace.configure')}
                       aria-label={t('marketplace.configure') + ': ' + getProviderDisplayName(provider, t)}
                       onClick={(event) => {
                         trigger.current = event.currentTarget
                         onProviderChange(provider.key)
-                      }}
-                      className="text-muted-foreground">
-                      <Settings2 className="size-4" />
-                    </Button>
+                      }}>
+                      <Settings2 />
+                    </MarketplaceCardAction>
                   }
                 />
               )}
@@ -282,7 +284,7 @@ export function MarketplaceMcp({
         ) : null}
         {markets.length ? (
           <section>
-            <h2 className="mb-3 text-sm font-medium">{t('settings.mcp.marketplaces')}</h2>
+            <h2 className="px-3 pb-3 text-sm font-medium">{t('settings.mcp.marketplaces')}</h2>
             <MarketplaceGrid
               items={markets.map((market) => ({ ...market, id: market.url }))}
               renderItem={(market) => {
@@ -293,14 +295,12 @@ export function MarketplaceMcp({
                     icon={<McpSourceIcon logo={market.logo} name={market.name} />}
                     onOpen={() => openExternalWebsite(market.url)}
                     action={
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
+                      <MarketplaceCardAction
+                        label={t('marketplace.open_website')}
                         aria-label={t('marketplace.open_website') + ': ' + market.name}
-                        onClick={() => openExternalWebsite(market.url)}
-                        className="text-muted-foreground">
-                        <ExternalLink className="size-4" />
-                      </Button>
+                        onClick={() => openExternalWebsite(market.url)}>
+                        <ExternalLink />
+                      </MarketplaceCardAction>
                     }
                   />
                 )
