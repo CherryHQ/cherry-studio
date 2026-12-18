@@ -296,7 +296,7 @@ export class ComposerFollowupQueueService extends BaseService {
     // Auto-drain the head once the turn settles. `done` carries a fresh `lastCompletedAt`;
     // `error` creates no new timestamp (ChatStreamLifecycle carries forward `prev.lastCompletedAt`,
     // so it must not be gated on it) — otherwise a 429 that fails the live turn starves the
-    // queued follow-up forever (issue #26769). `aborted` (user Stop) never auto-drains: the
+    // queued follow-up forever. `aborted` (user Stop) never auto-drains: the
     // persisted rows stay resendable and the user decides.
     //
     // `error` drains only for composer-owned agent-session streams without pending approvals:
