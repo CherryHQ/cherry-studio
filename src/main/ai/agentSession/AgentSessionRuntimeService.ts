@@ -222,6 +222,7 @@ import { RootMessageProjection } from './RootMessageProjection'
 import { readSessionHistory } from './sessionHistory'
 
 const logger = loggerService.withContext('AgentSessionRuntimeService')
+const MAX_SAME_TARGET_CONNECT_ATTEMPTS = 3
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
@@ -261,6 +262,29 @@ function knowledgeScopeEquals(left: readonly string[], right: readonly string[])
   if (left.length !== right.length) return false
   const rightIds = new Set(right)
   return left.every((id) => rightIds.has(id))
+}
+
+function sameConnectionTarget(
+  current: AgentSessionConnectionTarget,
+  target: AgentSessionConnectionTarget,
+  configuredKnowledgeBaseIds: AgentEntity['knowledgeBaseIds']
+): boolean {
+  return (
+    current.localWorkingDirectory === target.localWorkingDirectory &&
+    current.localPermissionMode === target.localPermissionMode &&
+    current.modelId === target.modelId &&
+    current.reasoningEffort === target.reasoningEffort &&
+    current.serviceTier === target.serviceTier &&
+    current.fastMode === target.fastMode &&
+    (current.headless === true) === (target.headless === true) &&
+    (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
+    current.permissionModeOverride === target.permissionModeOverride &&
+    knowledgeScopeEquals(
+      resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
+      resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, target.knowledgeBaseIds)
+    ) &&
+    notifyChannelsEqual(current.trustedNotifyChannels, target.trustedNotifyChannels)
+  )
 }
 
 function notifyChannelsEqual(
@@ -2901,26 +2925,12 @@ export class AgentSessionRuntimeService extends BaseService {
   private connectionTargetEquals(entry: AgentSessionRuntimeEntry, target: AgentSessionConnectionTarget): boolean {
     const agent = agentService.getAgent(entry.agentId)
     const current = this.connectionTarget(entry, agent)
-    const configuredKnowledgeBaseIds = agent?.knowledgeBaseIds
-    return (
-      current.localWorkingDirectory === target.localWorkingDirectory &&
-      current.localPermissionMode === target.localPermissionMode &&
-      current.modelId === target.modelId &&
-      current.reasoningEffort === target.reasoningEffort &&
-      current.serviceTier === target.serviceTier &&
-      current.fastMode === target.fastMode &&
-      (current.headless === true) === (target.headless === true) &&
-      (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
-      current.permissionModeOverride === target.permissionModeOverride &&
-      knowledgeScopeEquals(
-        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
-        resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, target.knowledgeBaseIds)
-      ) &&
-      notifyChannelsEqual(current.trustedNotifyChannels, target.trustedNotifyChannels)
-    )
+    return sameConnectionTarget(current, target, agent?.knowledgeBaseIds)
   }
 
   private async ensureConnection(entry: AgentSessionRuntimeEntry): Promise<boolean> {
+    let lastConnectTarget: AgentSessionConnectionTarget | undefined
+    let attempts = 0
     entry.branchHead ??= agentSessionMessageService.captureHead(entry.sessionId)
     while (this.isCurrentEntry(entry)) {
       if (entry.closing) return false
@@ -2942,7 +2952,8 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       }
 
-      const target = this.connectionTarget(entry)
+      const agent = agentService.getAgent(entry.agentId)
+      const target = this.connectionTarget(entry, agent)
       const connection = this.currentConnection(entry)
       if (connection) {
         // Reconciliation would close an admitted native execution, including its queued Run handoff.
@@ -3032,6 +3043,20 @@ export class AgentSessionRuntimeService extends BaseService {
         continue
       }
 
+      if (!lastConnectTarget || !sameConnectionTarget(target, lastConnectTarget, agent?.knowledgeBaseIds)) {
+        lastConnectTarget = target
+        attempts = 0
+      }
+      if (attempts >= MAX_SAME_TARGET_CONNECT_ATTEMPTS) {
+        logger.error('Agent runtime connection rebuild loop aborted', {
+          sessionId: entry.sessionId,
+          attempts,
+          modelId: target.modelId
+        })
+        this.closeConnectionAsync(entry)
+        throw new Error('Agent runtime connection failed to converge after rebuild')
+      }
+      attempts++
       const attemptId = crypto.randomUUID()
       entry.connectionGeneration = attemptId
       this.applyRuntimeStateEvent(entry, { type: 'connection-started', attemptId })
