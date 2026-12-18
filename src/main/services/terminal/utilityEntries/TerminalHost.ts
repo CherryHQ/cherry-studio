@@ -368,20 +368,20 @@ export class TerminalHost {
       if (submitted === null || submitted === undefined) return rejected('outcome_unknown')
       if (Buffer.byteLength(submitted) > 32 * 1024 || !submitted || submitted.includes('\0'))
         return rejected('unsupported')
-      const quoted =
-        resource.state.shell === 'bash'
-          ? Array.from(Buffer.from(submitted), (byte) => {
-              if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
-              const character = String.fromCharCode(byte)
-              return character === "'" || character === '\\' ? `\\${character}` : character
-            }).join('')
-          : submitted.replaceAll("'", "'\\''")
+      const ansiC = resource.state.shell === 'bash' || resource.state.shell === 'zsh'
+      const quoted = ansiC
+        ? Array.from(Buffer.from(submitted), (byte) => {
+            if (byte < 0x20 || byte > 0x7e) return `\\x${byte.toString(16).padStart(2, '0')}`
+            const character = String.fromCharCode(byte)
+            return character === "'" || character === '\\' ? `\\${character}` : character
+          }).join('')
+        : submitted.replaceAll("'", "'\\''")
       const guard = command.actor.kind === 'agent' && resource.state.shell !== 'other'
       const powershellScript = `${submitted}\n; $global:__CherryCommandResult = if ($?) { 0 } elseif ($LASTEXITCODE) { $LASTEXITCODE } else { 1 }`
       const data =
         resource.state.shell === 'powershell'
           ? `${guard ? '$global:__CherryDrain = $true; ' : ''}Invoke-Expression ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(powershellScript).toString('base64')}')))\r`
-          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${resource.state.shell === 'bash' ? '$' : ''}'${quoted}'\r`
+          : `${guard ? '__cherry_pending=1; ' : ''}builtin eval -- ${ansiC ? '$' : ''}'${quoted}'\r`
       if (Buffer.byteLength(data) > 64 * 1024) return rejected('capacity_exceeded')
       if (resource.writes) return rejected('busy')
       resource.state.editor = { kind: 'dirty', revision: resource.state.editor.revision + 1 }
