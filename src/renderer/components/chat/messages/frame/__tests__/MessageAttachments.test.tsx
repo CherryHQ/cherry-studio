@@ -48,9 +48,12 @@ describe('MessageAttachments', () => {
     const user = userEvent.setup()
     render(<MessageAttachments handle={handle} name="report.pdf" ext=".pdf" />)
 
-    await user.click(screen.getByRole('button', { name: 'report.pdf' }))
+    const card = screen.getByRole('button', { name: 'report.pdf' })
+    await user.click(card)
 
-    expect(actions.previewFile).toHaveBeenCalledWith({ handle, name: 'report.pdf', ext: '.pdf' })
+    // The initiating button is captured synchronously and threaded through so
+    // the preview can return focus to this card on close.
+    expect(actions.previewFile).toHaveBeenCalledWith({ handle, name: 'report.pdf', ext: '.pdf' }, card)
   })
 
   it('opens the same original file in the right pane from pointer and keyboard activation', async () => {

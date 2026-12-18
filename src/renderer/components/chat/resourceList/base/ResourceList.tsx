@@ -512,8 +512,12 @@ function RenameField<T extends ResourceListItemBase>({
   const id = getItemId(item)
   const rowState = useResourceListRowState(id)
   const didCommitRef = useRef(false)
+  const listboxRef = useRef<HTMLElement | null>(null)
   const setInputRef = useCallback(
     (node: HTMLInputElement | null) => {
+      if (node) {
+        listboxRef.current = node.closest<HTMLElement>('[role="listbox"]')
+      }
       if (typeof ref === 'function') {
         ref(node)
       } else if (ref) {
@@ -529,11 +533,40 @@ function RenameField<T extends ResourceListItemBase>({
     }
   }, [rowState.renaming])
 
+  // Safety net for ends the keydown path does not see (blur to a non-focusable
+  // target, external cancel/commit): the input unmounts while focused and
+  // drops focus to <body>. Hand it back to the listbox only when focus truly
+  // landed on <body>, so a deliberate Tab/click target keeps focus.
+  const wasRenamingRef = useRef(rowState.renaming)
+  useEffect(() => {
+    const wasRenaming = wasRenamingRef.current
+    wasRenamingRef.current = rowState.renaming
+    if (!wasRenaming || rowState.renaming) return
+    const listbox = listboxRef.current
+    if (!listbox) return
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body && listbox.isConnected) {
+        listbox.focus({ preventScroll: true })
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [rowState.renaming])
+
   const commitRename = (name: string) => {
     if (didCommitRef.current) return
     didCommitRef.current = true
     actions.commitRename(id, name)
   }
+
+  const restoreListboxFocus = useCallback((input: HTMLInputElement) => {
+    // The input unmounts on commit/cancel, dropping focus to <body>.
+    // Return it to the listbox (the single Tab stop) on the next frame.
+    const listbox = input.closest<HTMLElement>('[role="listbox"]')
+    if (!listbox) return
+    requestAnimationFrame(() => {
+      if (listbox.isConnected) listbox.focus({ preventScroll: true })
+    })
+  }, [])
 
   if (!rowState.renaming) return null
 
@@ -570,6 +603,7 @@ function RenameField<T extends ResourceListItemBase>({
         if (event.key === 'Enter') {
           event.preventDefault()
           event.stopPropagation()
+          restoreListboxFocus(event.currentTarget)
           commitRename(event.currentTarget.value)
         }
         if (event.key === ' ' || event.key === 'Spacebar') {
@@ -579,6 +613,7 @@ function RenameField<T extends ResourceListItemBase>({
           event.preventDefault()
           event.stopPropagation()
           didCommitRef.current = true
+          restoreListboxFocus(event.currentTarget)
           actions.cancelRename()
         }
       }}
