@@ -116,17 +116,17 @@ export function ToolRowFrame({
             : 'w-fit gap-0',
           headerClassName
         )}>
-        <MessageDisclosure.Trigger
-          expandable={canExpand}
-          chevron={resolvedChevron}
-          aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
-          className={cn(
-            hasSeparateHeaderControls && canExpand && "after:absolute after:inset-0 after:content-['']",
-            resolvedTriggerClassName,
-            triggerClassName
-          )}>
-          {header}
-        </MessageDisclosure.Trigger>
+        {!canExpand && hasSeparateHeaderControls ? (
+          <div className="flex min-w-0 items-center">{header}</div>
+        ) : (
+          <MessageDisclosure.Trigger
+            expandable={canExpand}
+            chevron={resolvedChevron}
+            aria-labelledby={hasSeparateHeaderControls ? headerId : undefined}
+            className={cn(resolvedTriggerClassName, triggerClassName)}>
+            {header}
+          </MessageDisclosure.Trigger>
+        )}
         {headerLink ? <div className="relative z-10 min-w-0 shrink">{headerLink}</div> : null}
         {headerTrailing ? <div className="min-w-0 shrink-0">{headerTrailing}</div> : null}
         {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}

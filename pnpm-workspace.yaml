@@ -253,7 +253,7 @@ minimumReleaseAgeExclude:
   - "@cherrystudio/computer-use-linux-x64@0.4.1"
   - "@cherrystudio/computer-use-win32-x64@0.4.1"
   - "mediabunny@1.58.0"
-  - electron@45.2.2
+  - electron@45.8.2
   - "@pierre/diffs@1.6.1"
   - "@pierre/theming@1.0.2"
   - "@earendil-works/chord@1.7.0"

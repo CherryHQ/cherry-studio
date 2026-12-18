@@ -1579,6 +1579,17 @@ required service tier.`
       expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
     })
 
+    it('keeps parameter recovery when only a previous attempt was moderated', () => {
+      const frame = {
+        error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+        previousAttempt: { code: 'data_inspection_failed' }
+      }
+      renderRejection(`data: ${JSON.stringify(frame)}\r\n\r\ndata: [DONE]`, 'Chat')
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+    })
+
     it('keeps settings recovery for an ordinary validation error', () => {
       const detail = 'Invalid parameter: temperature'
       renderRejection(detail)

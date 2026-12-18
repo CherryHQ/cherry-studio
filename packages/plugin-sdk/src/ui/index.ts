@@ -333,6 +333,15 @@ export function usePluginRpcClient<TContract extends AnyContractRouter>(): Contr
   )
 }
 
+export type PluginEventSubscriber = <TPayload = unknown>(
+  event: string | PluginEventToken<TPayload>,
+  handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void
+) => () => void
+
+export function usePluginEventSubscriber(): PluginEventSubscriber {
+  return useRequiredPluginScope().subscribeEvent
+}
+
 export function usePluginEvent<TPayload = unknown>(
   event: string | PluginEventToken<TPayload>,
   handler: (payload: TPayload, scope?: Readonly<Record<string, string>>) => void

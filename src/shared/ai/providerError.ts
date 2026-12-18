@@ -114,9 +114,15 @@ function parseProviderJson(value: string): unknown {
   const prefix = DATA_OBJECT_PREFIX.exec(value)
   if (!prefix) return JSON.parse(value)
   const frame = value.slice(prefix[0].length).trimEnd().replace(TRAILING_SSE_DONE_FRAME, '').trimEnd()
-  // Decoding unrelated frames could turn validation messages mentioning timeout into network errors.
-  if (!isDashScopeModerationError(frame.toLowerCase())) return null
-  return JSON.parse(frame)
+  // Historical diagnostics must not promote an unrelated validation message into a network error.
+  const parsed = JSON.parse(frame)
+  const { payload, error, detail, detailError, messages } = providerPayloadFields(parsed)
+  const codes = [payload, error, detail, detailError].flatMap((entry) => [entry?.code, entry?.type])
+  return [...codes, ...messages].some(
+    (field) => typeof field === 'string' && isDashScopeModerationError(field.toLowerCase())
+  )
+    ? parsed
+    : null
 }
 
 function providerPayloadFields(value: object) {

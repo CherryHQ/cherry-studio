@@ -44,6 +44,8 @@ export interface RecentExtensionItem {
   entityId: string
   kind: 'plugin' | 'skill' | 'mcp'
   name: string
+  /** Where a skill was installed from; drives the repository avatar. */
+  sourceUrl?: string | null
   timestamp: number
 }
 
@@ -60,6 +62,7 @@ export interface ExtensionsContextValue {
   counts: {
     plugins: number
     skills: number
+    agents: number
     mcp: number
   }
   recentInstalls: readonly RecentExtensionItem[]
@@ -78,6 +81,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   const { data: skills = [], refetch: refetchSkills } = useQuery('/skills')
+  const { data: agentsPage } = useQuery('/agents', { query: { limit: 1 } })
   const { mcpServers, addMcpServer, importMcpServers } = useMcpServers()
 
   const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
@@ -168,9 +172,10 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     () => ({
       plugins: truePlugins.length,
       skills: skills.length,
+      agents: agentsPage?.total ?? 0,
       mcp: nonBrowserMcpServers.length
     }),
-    [truePlugins.length, skills.length, nonBrowserMcpServers.length]
+    [truePlugins.length, skills.length, agentsPage?.total, nonBrowserMcpServers.length]
   )
 
   const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
@@ -202,6 +207,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         entityId: skill.id,
         kind: 'skill',
         name: skill.name,
+        sourceUrl: skill.sourceUrl,
         timestamp
       })
     }
