@@ -1,4 +1,4 @@
-CREATE TABLE `mcp_tool_override` (
+CREATE TABLE `mcp_tool` (
 	`server_id` text NOT NULL,
 	`tool_name` text NOT NULL,
 	`enabled` integer,

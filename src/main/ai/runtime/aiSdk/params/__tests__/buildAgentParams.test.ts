@@ -198,7 +198,7 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it('sends only selected MCP guidance to the provider and suppresses it for tool-disabled requests', async () => {
-    const server = { id: 'docs', name: 'Documents', isActive: true, disabledTools: [], disabledAutoApproveTools: [] }
+    const server = { id: 'docs', name: 'Documents', isActive: true, toolSettings: {} }
     const toolId = 'mcp__docs__read'
     listMcpServers.mockReturnValue({ items: [server] })
     listMcpTools.mockReturnValue([

@@ -8,7 +8,11 @@ import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
 import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
-import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
+import {
+  type CreateMcpServerDto,
+  CreateMcpServerSchema,
+  UpdateMcpServerSchema
+} from '@shared/data/api/schemas/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
 
 describe('McpServerService', () => {
@@ -33,7 +37,13 @@ describe('McpServerService', () => {
   it('patches one tool without replacing existing server choices or sibling rules', async () => {
     const wireId = buildMcpToolWireId({ serverId: 'srv-1', serverName: 'test-server', toolName: 'write' })
     const row = await seedServer()
-    mcpServerService.update(row.id!, { disabledTools: ['old'], disabledAutoApproveTools: [wireId, 'delete'] })
+    mcpServerService.update(row.id!, {
+      toolSettings: {
+        old: { enabled: false },
+        [wireId]: { enabled: false, autoApprove: false },
+        delete: { autoApprove: false }
+      }
+    })
     const endpoint = mcpServerHandlers['/mcp-access/:source/:id']
     const params = { source: 'server', id: row.id! }
     await endpoint.PATCH({
@@ -44,9 +54,11 @@ describe('McpServerService', () => {
       params,
       body: { kind: 'tool', server: row.name, name: 'new', field: 'enabled', value: false }
     })
-    expect(mcpServerService.getById(row.id!)).toMatchObject({
-      disabledTools: expect.arrayContaining(['old', 'new']),
-      disabledAutoApproveTools: ['delete']
+    expect(mcpServerService.getById(row.id!).toolSettings).toEqual({
+      [wireId]: { enabled: false },
+      old: { enabled: false },
+      new: { enabled: false },
+      delete: { autoApprove: false }
     })
   })
 
@@ -209,12 +221,12 @@ describe('McpServerService', () => {
 
     it('restores same-name exports with different timeouts, tool policies or metadata only once', () => {
       const base = { ...server, type: 'stdio' as const, timeout: 30 }
-      const backup = [
+      const backup: CreateMcpServerDto[] = [
         base,
         { ...base, timeout: 120 },
         { ...base, longRunning: true },
-        { ...base, disabledTools: ['read'] },
-        { ...base, disabledAutoApproveTools: ['write'] },
+        { ...base, toolSettings: { read: { enabled: false } } },
+        { ...base, toolSettings: { write: { autoApprove: false } } },
         { ...base, description: 'Local' }
       ]
       const restored = mcpServerService.importMany(backup)
@@ -225,10 +237,21 @@ describe('McpServerService', () => {
     })
 
     it('ignores tool order and omitted defaults when checking a saved import', () => {
-      mcpServerService.importMany([{ ...server, disabledTools: ['read', 'write'] }])
+      mcpServerService.importMany([
+        { ...server, toolSettings: { read: { enabled: false }, write: { enabled: false } } }
+      ])
       expect(() =>
         mcpServerService.importMany([
-          { ...server, disabledTools: ['write', 'read'], disabledAutoApproveTools: [], longRunning: false, tags: [] }
+          {
+            ...server,
+            toolSettings: {
+              write: { enabled: false, autoApprove: true },
+              read: { enabled: false },
+              other: { enabled: true }
+            },
+            longRunning: false,
+            tags: []
+          }
         ])
       ).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
     })
@@ -313,9 +336,19 @@ describe('McpServerService', () => {
     it('preserves filesystem prompt defaults on first install and respects later user choices', () => {
       const preset = { name: BuiltinMcpServerNames.filesystem, activate: false }
       const created = mcpServerService.installPreset(preset)
-      expect(created.disabledAutoApproveTools?.toSorted()).toEqual(['delete', 'edit', 'write'])
-      mcpServerService.update(created.id, { disabledAutoApproveTools: [] })
-      expect(mcpServerService.installPreset(preset).disabledAutoApproveTools).toEqual([])
+      expect(created.toolSettings).toEqual({
+        write: { autoApprove: false },
+        edit: { autoApprove: false },
+        delete: { autoApprove: false }
+      })
+      const change = { kind: 'tool', server: created.name, name: 'write', field: 'autoApprove', value: true } as const
+      mcpServerService.updateToolAccess(created.id, change)
+      expect(mcpServerService.installPreset(preset).toolSettings?.write.autoApprove).toBe(true)
+      mcpServerService.updateToolAccess(created.id, { ...change, field: 'enabled', value: false })
+      expect(mcpServerService.updateToolAccess(created.id, { ...change, value: null }).toolSettings?.write).toEqual({
+        enabled: false,
+        autoApprove: false
+      })
     })
 
     it('reuses the preset across marketplace and featured install without adopting a same-name custom server', async () => {

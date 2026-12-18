@@ -3,17 +3,16 @@ import { and, eq, inArray, ne } from 'drizzle-orm'
 import { application } from '@application'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
-import { mcpToolOverrideTable } from '@data/db/schemas/mcpToolOverride'
 import { pluginTable } from '@data/db/schemas/plugin'
 import { pluginComponentTable } from '@data/db/schemas/pluginComponent'
 import type { DbOrTx } from '@data/db/types'
 import type { BuiltinComponentOverrides, ComponentChange } from '@shared/data/api/schemas/mcpServers'
 
-import { setToolOverrideTx } from './McpToolOverrideService'
+import { mcpToolService } from './McpToolService'
 import { bundledSkillTarget, pluginComponentService } from './PluginComponentService'
 
 type State = { enabled: boolean; components: BuiltinComponentOverrides }
-type Change = ComponentChange | { kind: 'plugin'; enabled: boolean }
+type Change = Exclude<ComponentChange, { kind: 'tool' }> | { kind: 'plugin'; enabled: boolean }
 type Preset = {
   id: string
   enabled: boolean
@@ -31,29 +30,23 @@ function readStates(tx: DbOrTx, ids: readonly string[]) {
     states.set(row.id, { enabled: row.enabled, components: {} })
   }
   const components = tx
-    .select({ component: pluginComponentTable, tool: mcpToolOverrideTable })
+    .select()
     .from(pluginComponentTable)
-    .leftJoin(
-      mcpToolOverrideTable,
-      and(eq(pluginComponentTable.kind, 'mcp'), eq(pluginComponentTable.targetId, mcpToolOverrideTable.serverId))
-    )
     .where(inArray(pluginComponentTable.pluginId, [...states.keys()]))
     .all()
-  for (const { component, tool } of components) {
+  const settings = mcpToolService.readTx(
+    tx,
+    components.filter((c) => c.kind === 'mcp').map((c) => c.targetId)
+  )
+  for (const component of components) {
     const data = states.get(component.pluginId)!.components
     const key = component.componentKey
     if (!component.enabled) {
       const disabled = component.kind === 'skill' ? (data.disabledSkills ??= []) : (data.disabledServers ??= [])
       if (!disabled.includes(key)) disabled.push(key)
     }
-    if (tool) {
-      const tools = (data.tools ??= {})
-      const entries = (tools[key] ??= {})
-      entries[tool.toolName] = {
-        ...(tool.enabled !== null && { enabled: tool.enabled }),
-        ...(tool.autoApprove !== null && { autoApprove: tool.autoApprove })
-      }
-    }
+    const entries = component.kind === 'mcp' ? settings.get(component.targetId) : undefined
+    if (entries) (data.tools ??= {})[key] = entries
   }
   return states
 }
@@ -135,7 +128,7 @@ class BuiltinPluginService {
       .map(([id, state]) => [id, state.components])
   }
 
-  update(id: string, change: Change, defaultValue = true) {
+  update(id: string, change: Change) {
     const state = application.get('DbService').withWriteTx((tx) => {
       if (change.kind === 'plugin') {
         tx.insert(pluginTable)
@@ -152,15 +145,7 @@ class BuiltinPluginService {
             ? pluginComponentService.getByPluginAndKeyTx(tx, id, 'skill', change.name)
             : pluginComponentService.getByPluginAndKeyTx(tx, id, 'mcp', change.server)
         if (!component) throw new Error('Unknown plugin component: ' + id)
-        if (change.kind === 'tool') {
-          setToolOverrideTx(
-            tx,
-            component.targetId,
-            change.name,
-            change.field,
-            change.value === defaultValue ? null : change.value
-          )
-        } else pluginComponentService.setEnabledByTargetTx(tx, component.kind, component.targetId, change.enabled)
+        pluginComponentService.setEnabledByTargetTx(tx, component.kind, component.targetId, change.enabled)
       }
       const next = readStates(tx, [id]).get(id)
       if (!next) throw new Error('Unknown built-in plugin: ' + id)

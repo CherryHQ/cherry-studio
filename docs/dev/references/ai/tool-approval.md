@@ -343,7 +343,7 @@ replay. It cannot override a current block.
 Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
 `autoApproveHeadlessTools` for their active headless turn. Pi can run native file
 tools within their allowed roots without a card. The same applies to mounted
-external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
+external MCP tools with Auto Approve enabled. Tools with `autoApprove: false`
 require manual approval (`prompt`). Unattended turns block these calls both
 directly and through `codemode`, except in Full Access (`bypassPermissions`).
 An external `filesystem` server can write or delete within its own `baseDir` as
@@ -371,10 +371,9 @@ endpoint’s `promptTools` with sparse SQLite overrides before selecting tools.
 The user can opt in or out. Resetting the field restores the current preset.
 Agent data scope and unattended authorization are checked separately.
 
-External MCP tool auto-approve opt-outs use `disabledAutoApproveTools`.
-Users toggle them in MCP Settings
-(`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
-`disabledAutoApproveTools` list, while chat message leaves read that setting through
+MCP Settings and plugin details update `mcp_tool` through the tool access API.
+`McpToolService` resolves preset defaults and user choices by server ID and tool
+name. Chat reads the resulting `toolSettings` through
 `useMessageLeafCapabilities`
 (`src/renderer/components/chat/messages/hooks/useMessageLeafCapabilities.ts`) so
 subsequent calls skip the approval card when auto-approved (and in Agent sessions when
@@ -516,7 +515,7 @@ The complete `allowedTools` list also includes `TaskCreate`, `TaskGet`,
 
 | Condition | Current behavior |
 |---|---|
-| `disabledAutoApproveTools` | The catalog records a manual preference. A managed call that still requires consent after mode evaluation must reach a responder, including calls from background children. |
+| `toolSettings[name].autoApprove === false` | The catalog records a manual preference. A managed call that still requires consent after mode evaluation must reach a responder, including calls from background children. |
 | `bypassPermissions` (Full Access) | The pre-use hook checks live access even when the SDK skips the permission callback. Ordinary manual approval is lifted. Disabled tools remain blocked. |
 | `acceptEdits` | Auto-approves the built-in edit-tool set. External MCP tools follow their own configuration (`src/shared/ai/claudecode/toolRules.ts:26`, `src/shared/ai/claudecode/toolRules.ts:80`). The SDK approves edits inside its working directories before the callback, so an edit callback that arrives in `acceptEdits` is an SDK escalation (outside those directories, or a sensitive file such as `.git/config`) and stays on the approval path; an out-of-workspace edit also holds through the `workspace-escape` guard (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:607`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:807`). Bash stays on `prompt`: the SDK auto-approves its own path-checked filesystem commands before the callback, so a Bash call that reaches `canUseTool` is one the SDK escalated. |
 | No interactive responder | A call requiring a user response is denied when no responder is available; a missing approval emitter also denies. Ordinary background requests can auto-allow before these guards (`src/main/ai/runtime/claudeCode/settingsBuilder.ts:577`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:585`, `src/main/ai/runtime/claudeCode/settingsBuilder.ts:602`). |

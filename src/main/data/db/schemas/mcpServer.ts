@@ -6,7 +6,7 @@ import type { McpConfigSample, McpSkillPermission } from '@shared/data/types/mcp
 import { createUpdateTimestamps, uuidPrimaryKey } from './_columnHelpers'
 
 /**
- * MCP Server table - stores user-configured MCP server definitions
+ * Connection definitions and logical session servers owned by plugin components.
  *
  * Migrated from Redux state.mcp.servers.
  * Runtime flags (isUvInstalled, isBunInstalled) are NOT migrated; current

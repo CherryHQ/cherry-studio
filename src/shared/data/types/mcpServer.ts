@@ -41,6 +41,15 @@ export type McpSkillPermission = z.infer<typeof McpSkillPermissionSchema>
 // McpServer Entity
 // ============================================================================
 
+export const McpToolSettingsSchema = z.record(
+  z.string().min(1),
+  z.strictObject({
+    enabled: z.boolean().optional(),
+    autoApprove: z.boolean().optional()
+  })
+)
+export type McpToolSettings = z.infer<typeof McpToolSettingsSchema>
+
 /**
  * Complete MCP Server entity as stored in database.
  *
@@ -92,10 +101,7 @@ export const McpServerSchema = z.strictObject({
   searchKey: z.string().optional(),
   /** Configuration sample */
   configSample: McpConfigSampleSchema.optional(),
-  /** Disabled tools */
-  disabledTools: z.array(z.string()).optional(),
-  /** Disabled auto-approve tools */
-  disabledAutoApproveTools: z.array(z.string()).optional(),
+  toolSettings: McpToolSettingsSchema.optional(),
   /** Reading permission keyed by the exact Skill URI. */
   skillPermissions: z.record(z.string(), McpSkillPermissionSchema).optional(),
   /** Whether the server needs configuration */

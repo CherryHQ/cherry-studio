@@ -37,10 +37,10 @@ const panel = (searchText = '', entry = tool) => {
         server={server}
         searchText={searchText}
         onToggleTool={(entry, enabled) => {
-          server = { ...server, disabledTools: enabled ? [] : [entry.name] }
+          server = { ...server, toolSettings: { [entry.name]: { ...server.toolSettings?.[entry.name], enabled } } }
         }}
         onToggleAutoApprove={(entry, autoApprove) => {
-          server = { ...server, disabledAutoApproveTools: autoApprove ? [] : [entry.name] }
+          server = { ...server, toolSettings: { [entry.name]: { ...server.toolSettings?.[entry.name], autoApprove } } }
         }}
       />
     </I18nextProvider>
@@ -49,7 +49,12 @@ const panel = (searchText = '', entry = tool) => {
 
 beforeEach(() => {
   MockUseDataApiUtils.resetMocks()
-  server = { id: tool.serverId, name: tool.serverName, isActive: true, disabledAutoApproveTools: [tool.name] }
+  server = {
+    id: tool.serverId,
+    name: tool.serverName,
+    isActive: true,
+    toolSettings: { [tool.name]: { autoApprove: false } }
+  }
 })
 
 it('keeps tool enablement and auto approval working through the shared table', async () => {
@@ -87,7 +92,7 @@ it('searches MCP titles, keeps wire names visible and falls back to annotation t
   expect(screen.getByText('Browse library')).toBeVisible()
   expect(screen.getByText('search')).toBeVisible()
   await userEvent.click(screen.getByRole('switch', { name: /enable tool.*browse library/i }))
-  expect(server.disabledTools).toEqual(['search'])
+  expect(server.toolSettings?.search.enabled).toBe(false)
   view.rerender(panel('search', { ...entry, title: '  ' }))
   expect(screen.getByText('Explore library')).toBeVisible()
 })

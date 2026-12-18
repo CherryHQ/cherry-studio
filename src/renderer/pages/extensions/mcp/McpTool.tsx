@@ -72,7 +72,6 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
   const { t } = useTranslation()
   const [expandedRowKeys, setExpandedRowKeys] = useState<Key[]>([])
 
-  // Check if a tool is enabled (not in the disabledTools array)
   const isToolEnabled = (tool: McpTool) => {
     return !isMcpToolDisabledBySource(server, tool)
   }

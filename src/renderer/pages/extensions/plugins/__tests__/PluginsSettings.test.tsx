@@ -68,7 +68,7 @@ vi.mock('@renderer/data/hooks/useDataApi', async () => {
     useQuery: (path: string) => {
       const [data, mutate] = useState<McpComponentAccess>({
         disabledSkills: [],
-        servers: { 'cherry-tools': { enabled: true, disabledTools: [], disabledAutoApproveTools: ['kb_manage'] } }
+        servers: { 'cherry-tools': { enabled: true, toolSettings: { kb_manage: { autoApprove: false } } } }
       })
       return path.startsWith('/mcp-access') ? { data, mutate } : { data: [], refetch: refetchSkillsMock }
     },
@@ -465,13 +465,17 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
   })
 
   it('retains individual tool choices through server toggles and allows opting into auto-approval', async () => {
-    const settings = { enabled: true, disabledTools: [] as string[], disabledAutoApproveTools: ['kb_manage'] }
+    const settings = {
+      enabled: true,
+      toolSettings: { kb_manage: { autoApprove: false } } as Record<
+        string,
+        { enabled?: boolean; autoApprove?: boolean }
+      >
+    }
     saveAccess.mockImplementation(async ({ body }: { body: ComponentChange }) => {
       if (body.kind === 'server') settings.enabled = body.enabled
       if (body.kind === 'tool')
-        settings[body.field === 'enabled' ? 'disabledTools' : 'disabledAutoApproveTools'] = body.value
-          ? []
-          : [body.name]
+        settings.toolSettings[body.name] = { ...settings.toolSettings[body.name], [body.field]: body.value ?? true }
       return { disabledSkills: [], servers: { 'cherry-tools': { ...settings } } }
     })
     const id = 'builtin.knowledge-base'

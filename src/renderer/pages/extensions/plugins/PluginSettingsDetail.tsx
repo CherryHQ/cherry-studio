@@ -1002,7 +1002,7 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                         }))}
                         nameLabel={t('settings.mcp.tools.availableTools')}
                         enableLabel={t('settings.mcp.tools.enable')}
-                        isEnabled={(tool) => !settings?.disabledTools.includes(tool.id)}
+                        isEnabled={(tool) => settings?.toolSettings[tool.id]?.enabled !== false}
                         disabled={locked}
                         onToggleEnabled={(tool, next) =>
                           void toggleComponent({
@@ -1021,8 +1021,8 @@ function PluginSettingsDetailContent({ pluginId, registry = uiPluginRegistry }: 
                               aria-label={
                                 t('settings.mcp.tools.autoApprove.label') + ': ' + permissionEntryLabel(entry)
                               }
-                              checked={!!settings && !settings.disabledAutoApproveTools.includes(name)}
-                              disabled={locked || settings?.disabledTools.includes(id)}
+                              checked={settings?.toolSettings[name]?.autoApprove === true}
+                              disabled={locked || settings?.toolSettings[id]?.enabled === false}
                               onCheckedChange={(next) =>
                                 void toggleComponent({
                                   kind: 'tool',
