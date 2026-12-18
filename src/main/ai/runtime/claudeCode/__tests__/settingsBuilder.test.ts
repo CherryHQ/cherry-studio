@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { McpSdkServerConfigWithInstance } from '@anthropic-ai/claude-agent-sdk'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockMainPreferenceServiceExport, MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -377,12 +378,12 @@ describe('buildClaudeCodeSessionSettings', () => {
       )
     try {
       expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.cherry-doctor'])
+      mockBuiltinPlugins(['builtin.cherry-doctor'])
       expect((await scope()).skills).toContainEqual(expect.stringMatching(/:cherry-studio-feedback$/))
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.feedback'])
+      mockBuiltinPlugins(['builtin.feedback'])
       expect((await scope()).skills).toEqual([expect.stringMatching(/:cherry-assistant-guide$/)])
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
       mocks.applicationGet.mockImplementation(priorGet)
     }
   })

@@ -1,5 +1,5 @@
 import { application } from '@application'
-import { builtinComponentPreference, builtinComponentKeys } from '@shared/ai/builtinPluginPreferences'
+import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
@@ -152,46 +152,58 @@ export function enabledRoleSkills(names: readonly string[] = []) {
 type BuiltinPlugin = (typeof builtinAgentPlugins)[number]
 type PluginWithMcp = Extract<BuiltinPlugin, { mcp: unknown }>
 const owners = new Map<string, PluginWithMcp[]>()
+type ToolPreset = { serverName: string; toolName: string; autoApprove: boolean; owner: string }
+const defaults = new Map<string, ToolPreset>()
+export const builtinToolDefaults: ReadonlyMap<string, ToolPreset> = defaults
+const components = new Map<string, string>()
+
 for (const plugin of builtinAgentPlugins) {
   if (!('mcp' in plugin)) continue
   for (const endpoint of [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])]) {
+    components.set(plugin.id + '/' + endpoint.name, endpoint === plugin.mcp ? 'mcp' : 'hostMcp')
     for (const tool of endpoint.tools) {
       const key = endpoint.name + '/' + tool
+      const autoApprove = !('promptTools' in endpoint && endpoint.promptTools.some((name) => name === tool))
+      const owner = 'sharedApprovalWith' in endpoint ? endpoint.sharedApprovalWith : plugin.id
+      const previous = defaults.get(key)
+      if (previous && (previous.autoApprove !== autoApprove || previous.owner !== owner))
+        throw new Error('Conflicting tool preset for ' + key)
+      defaults.set(key, { serverName: endpoint.name, toolName: tool, autoApprove, owner })
       owners.set(key, [...(owners.get(key) ?? []), plugin])
     }
   }
 }
 
-export function disabledBuiltinComponents(): readonly string[] {
-  const value = application.get('PreferenceService').get(builtinComponentPreference)
-  return Array.isArray(value) ? value : []
+// Persist the declaration slot, so changing a transport name never invalidates user choices.
+export function builtinServerKey(id: string, server: string) {
+  const key = components.get(id + '/' + server)
+  if (!key) throw new Error('Unknown built-in component ' + id + '/' + server)
+  return key
+}
+
+export function builtinComponentSignature() {
+  return builtinPluginService.signature()
 }
 
 export function isSkillDisabled(id: string, name: string) {
-  return disabledBuiltinComponents().includes(builtinComponentKeys(id).skill(name))
+  return builtinPluginService.get(id).components.disabledSkills?.includes(name) ?? false
 }
 
-function allowsComponent(id: string, server: string, tool: string, disabled = disabledBuiltinComponents()) {
-  const keys = builtinComponentKeys(id)
-  return !disabled.includes(keys.server(server)) && !disabled.includes(keys.tool(server, tool))
+function allowsComponent(id: string, server: string, tool: string) {
+  const { disabledServers, tools } = builtinPluginService.get(id).components
+  const key = builtinServerKey(id, server)
+  return !disabledServers?.includes(key) && tools?.[key]?.[tool]?.enabled !== false
 }
 
 export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {
   return isBuiltinEnabled(plugin.id) && allowsComponent(plugin.id, plugin.mcp.name, tool)
 }
 
-export function requiresPluginApproval(server: string, tool: string) {
-  const disabled = disabledBuiltinComponents()
-  return (
-    owners
-      .get(server + '/' + tool)
-      ?.some(
-        ({ id }) =>
-          disabled.includes(builtinComponentKeys(id).approval(server, tool)) &&
-          allowsComponent(id, server, tool, disabled) &&
-          isBuiltinEnabled(id)
-      ) ?? false
-  )
+export function pluginAutoApproval(server: string, tool: string) {
+  const preset = builtinToolDefaults.get(server + '/' + tool)
+  if (!preset) return undefined
+  const key = builtinServerKey(preset.owner, server)
+  return builtinPluginService.get(preset.owner).components.tools?.[key]?.[tool]?.autoApprove ?? preset.autoApprove
 }
 
 export function isAssistantToolEnabled(name: string) {
@@ -234,8 +246,7 @@ export function builtinPreference(pluginId: string) {
 export function isBuiltinEnabled(pluginId: string): boolean {
   const preference = builtinPreference(pluginId)
   if (preference) return application.get('PreferenceService').get(preference) === true
-  const disabled = application.get('PreferenceService').get('feature.plugins.disabled_ids')
-  return !disabled?.includes(pluginId)
+  return builtinPluginService.get(pluginId).enabled
 }
 
 export function builtinSkillOwner(skill: { source: string; folderName: string; namespace: string | null }) {

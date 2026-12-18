@@ -1,3 +1,4 @@
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import type { ToolSet } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -89,13 +90,13 @@ describe('assembleSystemPrompt', () => {
   })
 
   it('keeps the search date for native providers without the disabled Web Search picture guidance', async () => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.web-search'])
+    mockBuiltinPlugins(['builtin.web-search'])
     try {
       const prompt = await assembleSystemPrompt({ model, webSearchEnabled: true })
       expect(prompt).toContain('<current-date>')
       expect(prompt).not.toContain('## Pictures')
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
 

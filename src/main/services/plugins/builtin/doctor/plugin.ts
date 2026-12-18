@@ -13,5 +13,5 @@ export const doctorPlugin = {
     instructions: doctorInstructions,
     tools: ['session', 'read_file', 'report', 'data_api', 'preference', 'probe_endpoint', 'doctor_fix']
   },
-  hostMcp: { name: CHERRY_MCP_SERVER.ASSISTANT, tools: ['diagnose'] }
+  hostMcp: { promptTools: ['diagnose'], name: CHERRY_MCP_SERVER.ASSISTANT, tools: ['diagnose'] }
 } as const

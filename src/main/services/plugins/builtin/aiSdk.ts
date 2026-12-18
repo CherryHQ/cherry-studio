@@ -12,7 +12,7 @@ import type { ToolApplyScope, ToolEntry } from '@main/ai/tools/adapters/aiSdk/ty
 import {
   builtinAgentPlugins,
   allowsBuiltinComponent,
-  requiresPluginApproval,
+  pluginAutoApproval,
   isPluginToolEnabled,
   browserPlugin,
   computerUsePlugin
@@ -37,7 +37,7 @@ export function createBuiltinPluginTools() {
   return [...new Set(keys)].flatMap((key) => factories[key]()).map(withPreferences)
 }
 
-// Materialize the user's stricter approval policy per request, before deferred tools are selected.
+// Materialize tool approval per request, before deferred tools are selected.
 function withPreferences(entry: ToolEntry): ToolEntry {
   const automation = entry.namespace === 'automation'
   const server = automation ? 'automation' : 'cherry-tools'
@@ -56,11 +56,12 @@ function withPreferences(entry: ToolEntry): ToolEntry {
     applies: available,
     buildTool(scope) {
       const tool = { ...(entry.buildTool?.(scope) ?? entry.tool) }
-      if (requiresPluginApproval(server, name)) tool.needsApproval = true
+      const auto = pluginAutoApproval(server, name)
+      if (auto !== undefined) tool.needsApproval = !auto
       const execute = tool.execute
       if (execute) {
         tool.execute = (input, options) => {
-          if (!available(scope) || (!tool.needsApproval && requiresPluginApproval(server, name))) {
+          if (!available(scope) || (!tool.needsApproval && pluginAutoApproval(server, name) === false)) {
             throw new Error(name + ' disabled or requires new approval')
           }
           return execute(input, options)

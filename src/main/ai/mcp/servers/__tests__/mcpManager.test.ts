@@ -1,6 +1,6 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
-import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { createMock, deleteMock, updateAgentMock, getAgentMock, findMock, updateMock, emitMock } = vi.hoisted(() => ({
@@ -65,14 +65,14 @@ describe('mcp-manager MCP server', () => {
   it('rejects installation through an already connected server after deactivation', async () => {
     mockAgent()
     const client = await createServer()
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.mcp-manager'])
+    mockBuiltinPlugins(['builtin.mcp-manager'])
     try {
       const stale = await callTool(client, 'install_mcp_server', { name: 'demo', type: 'stdio', command: 'demo' })
       expect(stale.isError).toBe(true)
       expect(stale.content[0].text).toContain('disabled')
       expect(createMock).not.toHaveBeenCalled()
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
   describe('install_mcp_server', () => {

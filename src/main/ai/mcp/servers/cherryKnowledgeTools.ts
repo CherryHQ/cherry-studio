@@ -10,8 +10,7 @@
  * `resolveKnowledgeBaseScope(binding, composerSelection)`, so an agent with no static
  * binding still gets the tools when the composer picked bases for the turn. Only the
  * binding half is live — the composer selection is frozen when the server set is built, so
- * changing it takes a rebuild. The destructive `kb_manage` tool relies on Claude Code's own
- * per-call permission prompt for approval (the AI-SDK path uses `needsApproval` instead).
+ * changing it takes a rebuild. The plugin sets the default approval for `kb_manage`.
  *
  * One deliberate widening on top of that grant: a base the session itself created via
  * `kb_manage` action="create" joins the effective scope for the rest of the connection
@@ -96,14 +95,8 @@ export function hasKnowledgeAccess(access: KnowledgeAccess) {
 }
 
 export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }: KnowledgeToolsContext): void {
-  // Bases this connection created via kb_manage action="create". Each creation is individually
-  // user-approved (kb_manage is a `required` tool), so letting the creator fill in — and read
-  // back — its own base does not grant anything the user did not approve; without this the new
-  // base sits outside the static binding and every follow-up call on it is rejected, leaving
-  // each created base permanently empty. Connection-scoped on purpose: the set dies with the
-  // transport, is never persisted, and is shared with no other session. Elevation extends a
-  // live grant but never substitutes for one — the fail-closed branch below still rejects
-  // everything (created bases included) if the effective scope empties mid-session.
+  // Newly created bases stay usable only on the creating connection while its scope remains live.
+  // Approval preferences never expand access to other existing bases.
   const sessionCreatedBaseIds = new Set<string>()
 
   // Fail-closed: an unscoped lookup must never reach the shared core with an empty `allowedIds`,

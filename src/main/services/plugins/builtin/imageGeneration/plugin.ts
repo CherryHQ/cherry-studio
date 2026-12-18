@@ -8,6 +8,7 @@ export const imagePlugin = {
   skills: [],
   runtimeOnly: false,
   mcp: {
+    promptTools: [GENERATE_IMAGE_TOOL_NAME],
     register: 'registerImageTool',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     tools: [GENERATE_IMAGE_TOOL_NAME],

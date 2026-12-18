@@ -24,7 +24,7 @@ import {
   genUiPlugin,
   sessionMcpInstructions,
   enabledServerPluginIds,
-  disabledBuiltinComponents
+  builtinComponentSignature
 } from '@main/services/plugins/builtinAgentPlugins'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -148,7 +148,7 @@ export async function capturePiConnectionSnapshot(
           notificationContext,
           ...automationPreferences(),
           enabledServerPlugins: enabledServerPluginIds(),
-          disabledBuiltinComponents: disabledBuiltinComponents(),
+          builtinComponentSignature: builtinComponentSignature(),
           genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
           knowledgeBaseIds,
           effectiveLanguage,

@@ -10,6 +10,7 @@ export const onboardingPlugin = {
   skills: [],
   runtimeOnly: true,
   mcp: {
+    sharedApprovalWith: 'builtin.agent-management',
     register: 'registerAgentManagement',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     tools: [CONFIG_TOOL_NAME],

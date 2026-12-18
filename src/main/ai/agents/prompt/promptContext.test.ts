@@ -1,5 +1,6 @@
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@logger', () => ({
@@ -18,7 +19,6 @@ vi.mock('node:fs/promises', () => ({
 import { lstat, open, readdir, realpath } from 'node:fs/promises'
 
 import { MockMainCacheServiceUtils } from '@test-mocks/main/CacheService'
-import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 
 import { PromptBuilder } from './promptContext'
 
@@ -194,7 +194,7 @@ Always cite primary sources.`
       [posix('/workspace/memory/FACT.md')]: 'Saved decision'
     })
     expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.memory'])
+    mockBuiltinPlugins(['builtin.memory'])
     try {
       const { text, resources } = await builder.buildMemoriesContext(root)
       expect(text).toContain('My persona')
@@ -204,7 +204,7 @@ Always cite primary sources.`
       expect(await builder.buildFactsSection(root)).toBeUndefined()
       expect((await builder.buildPromptParts(root)).context).not.toContain('FACT.md')
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
     expect(await builder.buildMemoriesSection(root)).toContain('Saved decision')
   })

@@ -22,8 +22,11 @@ import { pluginComponentService } from '@data/services/PluginComponentService'
 import { loggerService } from '@logger'
 import { Emitter } from '@main/core/lifecycle'
 import { defaultAppHeaders, mergeHeaders } from '@main/utils/http'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
+import { buildMcpWireToolId, buildMcpWireWildcard } from '@shared/ai/tools/mcpSourcePolicy'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type {
+  ComponentChange,
   CreateMcpServerDto,
   InstallMcpServerPresetDto,
   ListMcpServersQuery,
@@ -435,6 +438,28 @@ export class McpServerService {
 
     logger.info('Created MCP servers', { count: created.length })
     return created
+  }
+
+  updateToolAccess(id: string, change: Extract<ComponentChange, { kind: 'tool' }>) {
+    const result = application.get('DbService').withWriteTx((tx) => {
+      const server = this.readById(tx, id)
+      if (server.name !== change.server) throw DataApiErrorFactory.invalidOperation('MCP access', 'Server name changed')
+      const field = change.field === 'enabled' ? 'disabledTools' : 'disabledAutoApproveTools'
+      const rules = new Set(server[field])
+      if (change.value !== false && rules.has(buildMcpWireWildcard(server.name)))
+        throw DataApiErrorFactory.invalidOperation('MCP access', 'Server wildcard applies to all tools')
+      rules.delete(buildMcpToolWireId({ serverId: id, serverName: server.name, toolName: change.name }))
+      rules.delete(buildMcpWireToolId(server.name, change.name))
+      if (change.value === false) rules.add(change.name)
+      else rules.delete(change.name)
+      tx.update(mcpServerTable)
+        .set({ [field]: [...rules] })
+        .where(eq(mcpServerTable.id, id))
+        .run()
+      return this.readById(tx, id)
+    })
+    this.notifyAvailabilityChanged([id], 'updated')
+    return result
   }
 
   /**
