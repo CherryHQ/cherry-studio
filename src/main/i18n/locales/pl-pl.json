@@ -79,7 +79,7 @@
   "agent.session.workspace_status.outside_root": "Ścieżka systemowego obszaru roboczego znajduje się poza zarządzanym katalogiem głównym obszarów roboczych: {{path}}",
   "agent.session.workspace_status.relocation_pending": "Przeniesienie systemowego obszaru roboczego wymaga odzyskania: {{path}}",
   "agent.session.workspace_status.unsupported_type": "Nieobsługiwany typ obszaru roboczego: {{type}}",
-  "agent.task.converted_heartbeat_name": "Puls · {{agentName}}",
+  "agent.task.converted_heartbeat_name": "Puls {{agentName}}",
   "agent.tools.to_markdown.unsupported_windows_arm64": "Narzędzie to_markdown nie jest obsługiwane w systemie Windows ARM64, ponieważ dołączony konwerter dokumentów nie ma natywnej kompilacji dla tej platformy. Ponowna instalacja zależności nie usunie tego ograniczenia.",
   "ai.tool_schema.skipped_message": "Gemini nie może użyć odwołań do schematów tych narzędzi: {{tools}}. Rozmowa będzie kontynuowana bez nich.",
   "ai.tool_schema.skipped_title": "Niektóre narzędzia są niedostępne",

@@ -5,11 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Button, NormalTooltip, Tooltip } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
 import { CherryCloudModelSelector as ModelSelector } from '@renderer/components/cherryCloud/CherryCloudModelSelector'
-import {
-  type ModelSelectorAlign,
-  type ModelSelectorFilter,
-  type ModelSelectorReasoningConfig
-} from '@renderer/components/ModelSelector'
+import { type ModelSelectorAlign, type ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { ModelSpeedControl, type ModelSpeedControlProps } from '@renderer/components/ModelSpeedControl'
 import { OpenTargetButton } from '@renderer/components/OpenTarget'
 import { type ResourceEditDialogTarget } from '@renderer/components/resourceCatalog/dialogs/edit'
@@ -182,7 +178,6 @@ function ModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  reasoning,
   speedControl
 }: Pick<
   AgentConversationControlsProps,
@@ -190,7 +185,6 @@ function ModelControl({
 > & {
   align?: ModelSelectorAlign
   compact?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
 }) {
   const baseTriggerClassName = compact
@@ -256,7 +250,6 @@ function ModelControl({
         value={model}
         onSelect={onModelSelect}
         filter={modelFilter}
-        reasoning={reasoning}
         shortcut={canChangeModel ? 'chat.model.select' : undefined}
         side={side}
         align={align}
@@ -285,7 +278,6 @@ export interface AgentModelControlProps extends Pick<
 > {
   align?: ModelSelectorAlign
   compact?: boolean
-  reasoning?: ModelSelectorReasoningConfig
   speedControl?: Omit<ModelSpeedControlProps, 'side'>
   thoughtControl?: LocalAgentThoughtControlConfig
 }
@@ -303,7 +295,6 @@ export function AgentModelControl({
   iconOnly = false,
   onModelSelect,
   modelFilter,
-  reasoning,
   speedControl,
   thoughtControl
 }: AgentModelControlProps) {
@@ -338,7 +329,6 @@ export function AgentModelControl({
       iconOnly={iconOnly}
       onModelSelect={onModelSelect}
       modelFilter={modelFilter}
-      reasoning={reasoning}
       speedControl={speedControl}
     />
   )

@@ -74,7 +74,8 @@ describe('previewAgentSystemPrompt', () => {
     'skills',
     'mcp_instructions',
     'cwd',
-    'plugin_context'
+    'plugin_context',
+    'current_date'
   ])
   const fullText = ({ blocks }: AgentSystemPromptPreview, instructions: string) =>
     [
@@ -250,6 +251,26 @@ describe('previewAgentSystemPrompt', () => {
     })
     expect(runtime.match(/^<agent_identity>$/gm)).toHaveLength(1)
     expect(block(preview, 'bootstrap')).toBeUndefined()
+  })
+
+  it("shows the user's local date, not the UTC date", async () => {
+    const timeZone = process.env.TZ
+    process.env.TZ = 'Asia/Shanghai'
+    // 00:01 on Friday 2026-12-18 in Shanghai, still Thursday in UTC.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-17T16:01:00Z') })
+    onTestFinished(() => {
+      vi.useRealTimers()
+      if (timeZone === undefined) delete process.env.TZ
+      else process.env.TZ = timeZone
+    })
+
+    const preview = await previewAgentSystemPrompt(draft())
+
+    expect(block(preview, 'current_date')).toEqual({
+      key: 'current_date',
+      kind: 'live',
+      text: "Today is 2026-12-18 (Friday) in the user's time zone, Asia/Shanghai (UTC+08:00)."
+    })
   })
 
   it('omits the sections that depend on instructions when they are empty, as the runtime does', async () => {

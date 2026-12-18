@@ -109,6 +109,7 @@ const GeneralSettings: FC = () => {
   const { enabled: tray, onClose: trayOnClose, onLaunch: launchToTray } = trayPreferences
   const [preventSleepWhenBusy, setPreventSleepWhenBusy] = usePreference('app.power.prevent_sleep_when_busy')
   const [allowPrivateNetworkFetch, setAllowPrivateNetworkFetch] = usePreference('app.fetch.allow_private_network')
+  const [promptSuggestions, setPromptSuggestions] = usePreference('agent.input.suggestions.enabled')
   const [commitAttribution, setCommitAttribution] = usePreference('agent.commit_attribution.enabled')
   const [storeProxyMode, setProxyMode] = usePreference('app.proxy.mode')
   const [storeProxyBypassRules, _setProxyBypassRules] = usePreference('app.proxy.bypass_rules')
@@ -709,6 +710,18 @@ const GeneralSettings: FC = () => {
               inputLabel={t('settings.agent.language.custom_label')}
             />
           </div>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-general-prompt-prediction" className="scroll-mt-6 flex-nowrap">
+          <SettingRowTitle className="flex items-center gap-1.5">
+            <span id="prompt-prediction-title">{t('agent.input.suggestions.label')}</span>
+            <HelpTooltip content={t('agent.input.suggestions.hint')} />
+          </SettingRowTitle>
+          <Switch
+            checked={promptSuggestions}
+            onCheckedChange={(checked) => void setPromptSuggestions(checked)}
+            aria-labelledby="prompt-prediction-title"
+          />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
         <SettingRow id="setting-general-commit-attribution" className="scroll-mt-6 flex-nowrap">
