@@ -3587,8 +3587,6 @@
   "message.tools.sections.prompt": "Lời nhắc",
   "message.tools.sections.response": "Phản hồi",
   "message.tools.sections.signal": "Tín hiệu",
-  "message.tools.sections.stderr": "stderr",
-  "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Đã bắt đầu phiên mới",
   "message.tools.sessionCreate.creating": "Đang bắt đầu phiên mới",
   "message.tools.sessionCreate.firstMessage": "Tin nhắn đầu tiên",

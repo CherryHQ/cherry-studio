@@ -1311,7 +1311,7 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      const toolHeader = screen.getByText('View').closest('button')!
+      const toolHeader = screen.getByRole('button', { name: /pwd/ })
 
       fireEvent.click(toolHeader)
       expect(openAgentToolFlow).not.toHaveBeenCalled()
@@ -1323,7 +1323,7 @@ describe('AgentExecutionTimeline', () => {
   })
 
   describe('Bash result presentation', () => {
-    it('labels successful Bash results as output', async () => {
+    it('shows Bash output without a section label', async () => {
       const user = userEvent.setup()
       const toolResponse = createToolResponse({
         tool: { id: 'Bash', name: 'Bash', description: 'Execute command', type: 'provider' },
@@ -1336,7 +1336,7 @@ describe('AgentExecutionTimeline', () => {
       await user.click(screen.getByRole('button'))
 
       const content = screen.getByTestId('collapse-content-Bash')
-      expect(content).toHaveTextContent('Output')
+      expect(content).not.toHaveTextContent('Output')
       await waitFor(() => expect(content).toHaveTextContent('/workspace'))
     })
 
@@ -1355,7 +1355,7 @@ describe('AgentExecutionTimeline', () => {
       await user.click(screen.getByRole('button'))
 
       const content = screen.getByTestId('collapse-content-Bash')
-      expect(content).toHaveTextContent('Error')
+      expect(screen.getAllByText('Error').length).toBeGreaterThan(0)
       await waitFor(() => expect(content).toHaveTextContent(errorText))
       expect(content).not.toHaveTextContent('Output')
     })
@@ -1371,12 +1371,8 @@ describe('AgentExecutionTimeline', () => {
 
       render(<AgentExecutionTimeline view={toolResponse} />)
 
-      expect(screen.getByText('Installing')).toBeInTheDocument()
-      expect(screen.getByTestId('collapse-content-Bash')).toBeEmptyDOMElement()
-      fireEvent.click(screen.getByRole('button'))
-      // Command should be visible in the dedicated renderer once expanded (ANSI colorizer splits tokens across spans)
-      const container = screen.getByTestId('collapse-content-Bash')
-      await waitFor(() => expect(container.textContent).toContain('npm install'))
+      expect(screen.getByText('npm install')).toBeVisible()
+      expect(screen.queryByRole('button')).toBeNull()
     })
   })
 
@@ -1488,7 +1484,7 @@ describe('AgentExecutionTimeline', () => {
       const waitLabel = screen.getByText('Wait for subagent')
       expect(waitLabel.className).toContain('animation-shimmer')
       expect(waitLabel.className).toContain('text-muted-foreground')
-      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByRole('button')).toBeNull()
       expect(screen.queryByTestId('collapse-content-subagent_control:wait')).not.toBeInTheDocument()
     })
     it('renders subagent_control message card with inline jump button and no ack boilerplate', async () => {
@@ -1577,7 +1573,7 @@ describe('AgentExecutionTimeline', () => {
       const { unmount: unmountStop } = render(<AgentExecutionTimeline view={stopResponse} />)
       expect(screen.getByText('Stop subagent')).toBeInTheDocument()
       expect(screen.getByText('child-1')).toBeInTheDocument()
-      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByRole('button')).toBeNull()
       expect(screen.queryByTestId('collapse-content-subagent_control:stop')).not.toBeInTheDocument()
       expect(screen.queryByText('Stopped cleanly')).not.toBeInTheDocument()
       unmountStop()
@@ -1671,7 +1667,7 @@ describe('AgentExecutionTimeline', () => {
       const { unmount: unmountStatus } = render(<AgentExecutionTimeline view={singleLineStatusTool} />)
       expect(screen.getByText('Update focus')).toBeInTheDocument()
       expect(screen.getByText('Auditing adapters')).toBeInTheDocument()
-      expect(screen.getByRole('button')).not.toHaveAttribute('aria-expanded')
+      expect(screen.queryByRole('button')).toBeNull()
       expect(screen.queryByTestId('collapse-content-generic:update_focus')).not.toBeInTheDocument()
       unmountStatus()
 

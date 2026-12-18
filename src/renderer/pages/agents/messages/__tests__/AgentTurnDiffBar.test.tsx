@@ -28,6 +28,7 @@ vi.mock('@renderer/components/chat/messages/MessageListProvider', () => ({
 }))
 
 vi.mock('@renderer/components/chat/messages/blocks/MessageDisclosure', () => ({
+  useMessageDisclosure: () => ({ isExpanded: true }),
   MessageDisclosure: {
     Root: ({ children }: PropsWithChildren) => <div>{children}</div>,
     Header: ({ children }: PropsWithChildren) => <div>{children}</div>,
