@@ -1,9 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
 import type { ComponentProps } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useInvalidateCache } from '@data/hooks/useDataApi'
+import { AddCustomMcpDialog } from '@renderer/components/extensions/AddCustomMcpDialog'
+import enUs from '@renderer/i18n/locales/en-us.json'
+import zhCn from '@renderer/i18n/locales/zh-cn.json'
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -11,6 +15,7 @@ import type { McpServer } from '@shared/data/types/mcpServer'
 import AddMcpServerModal from '../AddMcpServerModal'
 
 const mocks = vi.hoisted(() => ({
+  translate: vi.fn((key: string) => key),
   confirm: vi.fn(),
   ipcRequest: vi.fn(),
   patch: vi.fn(),
@@ -76,7 +81,7 @@ vi.mock('@renderer/services/toast', () => ({
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key
+    t: mocks.translate
   })
 }))
 
@@ -126,6 +131,7 @@ const twoServerConfig = {
 
 describe('AddMcpServerModal', () => {
   beforeEach(() => {
+    mocks.translate.mockReset()
     mocks.confirm.mockReset()
     mocks.confirm.mockResolvedValue(true)
     mocks.persistedIsActive.clear()
@@ -168,13 +174,49 @@ describe('AddMcpServerModal', () => {
     expect(mocks.patch).not.toHaveBeenCalled()
   })
 
-  it('shows the HTTP requirement instead of importing Kling as an in-memory server', async () => {
-    const name = '@cherry/kling'
-    const { onSuccess } = await importJson({ mcpServers: { [name]: { name, type: 'inMemory' } } })
-
-    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
-    expect(error.textContent).not.toContain('not a builtin MCP server')
-    expect(onSuccess).not.toHaveBeenCalled()
+  describe.each(['AddMcpServerModal', 'AddCustomMcpDialog'])('%s JSON validation', (dialog) => {
+    it.each(['zh-CN', 'en-US'])('rejects Kling with a localized HTTP requirement in %s', async (lng) => {
+      const i18n = createInstance()
+      await i18n.init({
+        lng,
+        fallbackLng: false,
+        keySeparator: false,
+        resources: { 'en-US': { translation: enUs }, 'zh-CN': { translation: zhCn } }
+      })
+      mocks.translate.mockImplementation(i18n.t)
+      const onImport = vi.fn()
+      const name = '@cherry/kling'
+      const modal = dialog === 'AddMcpServerModal'
+      render(
+        modal ? (
+          <AddMcpServerModal visible onClose={vi.fn()} onSuccess={onImport} initialImportMethod="json" />
+        ) : (
+          <AddCustomMcpDialog
+            open
+            onOpenChange={vi.fn()}
+            initialTab="json"
+            onCreateServers={vi.fn()}
+            onImportServers={onImport}
+          />
+        )
+      )
+      fireEvent.change(screen.getByRole('textbox', { name: 'server config' }), {
+        target: { value: JSON.stringify({ mcpServers: { [name]: { name, type: 'inMemory' } } }) }
+      })
+      await userEvent
+        .setup()
+        .click(screen.getByRole('button', { name: i18n.t(modal ? 'common.confirm' : 'common.add') }))
+      const error = await screen.findByText(/mcpServers\.@cherry\/kling/)
+      const catalog = lng === 'zh-CN' ? zhCn : enUs
+      const prefix = catalog['settings.mcp.addServer.importFrom.invalid']
+      const reason = catalog['settings.mcp.addServer.importFrom.inMemoryPresetTransportRequired'].replace(
+        '{{transport}}',
+        'HTTP (streamableHttp)'
+      )
+      expect(error).toHaveTextContent(`${prefix}: mcpServers.${name}: ${reason}`)
+      if (lng === 'zh-CN') expect(error).not.toHaveTextContent('Server type is inMemory')
+      expect(onImport).not.toHaveBeenCalled()
+    })
   })
 
   it('imports JSON servers as untrusted and disabled without connecting on generic Confirm', async () => {

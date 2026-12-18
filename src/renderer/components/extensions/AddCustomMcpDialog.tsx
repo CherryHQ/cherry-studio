@@ -50,9 +50,8 @@ import {
 } from '@renderer/components/mcp/McpServerFields'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
-import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
-import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
+import { formatMcpConfigValidationError, mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
@@ -167,7 +166,7 @@ export function AddCustomMcpDialog({
     if (error) {
       jsonForm.setError('serverConfig', {
         type: 'manual',
-        message: formatZodError(error, t('settings.mcp.addServer.importFrom.invalid'))
+        message: formatMcpConfigValidationError(error, t)
       })
       return
     }

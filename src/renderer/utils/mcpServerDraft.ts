@@ -1,5 +1,8 @@
 import type { TFunction } from 'i18next'
+import type { ZodError } from 'zod'
 
+import { isMcpConfigValidationParams, MCP_CONFIG_VALIDATION_ERRORS } from '@renderer/types/mcp'
+import { formatZodError } from '@renderer/utils/error'
 import { ErrorCode, isDataApiError, isSerializedDataApiError, toDataApiError } from '@shared/data/api/errors'
 import type { CreateMcpServerDto, UpdateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer } from '@shared/data/types/mcpServer'
@@ -30,6 +33,23 @@ export const toCreateMcpServerDto = (server: CreateMcpServerDraft): CreateMcpSer
 
 export const toUpdateMcpServerDto = (server: McpServerDraft): UpdateMcpServerDto => {
   return stripReadonlyMcpServerFields(server)
+}
+
+export function formatMcpConfigValidationError(error: ZodError, t: TFunction): string {
+  return formatZodError(error, t('settings.mcp.addServer.importFrom.invalid'), (issue) => {
+    if (issue.code !== 'custom' || !isMcpConfigValidationParams(issue.params)) return issue.message
+
+    switch (issue.params.code) {
+      case MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_NOT_BUILTIN:
+        return t('settings.mcp.addServer.importFrom.inMemoryNotBuiltin')
+      case MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_TRANSPORT_REQUIRED:
+        return t('settings.mcp.addServer.importFrom.inMemoryPresetTransportRequired', {
+          transport: issue.params.transport
+        })
+      case MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_UNSUPPORTED:
+        return t('settings.mcp.addServer.importFrom.inMemoryPresetUnsupported')
+    }
+  })
 }
 
 export function mcpImportConflictMessage(error: unknown, t: TFunction): string | undefined {

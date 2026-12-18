@@ -26,6 +26,27 @@ export const McpServerTypeSchema = z
 export const McpServerInstallSourceSchema = z.enum(['builtin', 'manual', 'protocol', 'unknown']).default('unknown')
 export type McpServerInstallSource = z.infer<typeof McpServerInstallSourceSchema>
 
+export const MCP_CONFIG_VALIDATION_ERRORS = {
+  IN_MEMORY_NOT_BUILTIN: 'inMemoryNotBuiltin',
+  IN_MEMORY_PRESET_TRANSPORT_REQUIRED: 'inMemoryPresetTransportRequired',
+  IN_MEMORY_PRESET_UNSUPPORTED: 'inMemoryPresetUnsupported'
+} as const
+
+type McpConfigValidationParams =
+  | { code: typeof MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_NOT_BUILTIN }
+  | { code: typeof MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_TRANSPORT_REQUIRED; transport: string }
+  | { code: typeof MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_UNSUPPORTED }
+
+export function isMcpConfigValidationParams(params?: Record<string, unknown>): params is McpConfigValidationParams {
+  return (
+    params?.code === MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_NOT_BUILTIN ||
+    params?.code === MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_UNSUPPORTED ||
+    (params?.code === MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_TRANSPORT_REQUIRED &&
+      typeof params.transport === 'string' &&
+      params.transport.length > 0)
+  )
+}
+
 /**
  * 定义单个 MCP 服务器的配置。
  * FIXME: 为了兼容性，暂时允许用户编辑任意字段，这可能会导致问题。
@@ -190,6 +211,7 @@ export const McpServerConfigSchema = z
     if (!isBuiltinMcpServerName(schema.name)) {
       ctx.addIssue({
         code: 'custom',
+        params: { code: MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_NOT_BUILTIN },
         message: 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
       })
       return
@@ -200,6 +222,9 @@ export const McpServerConfigSchema = z
       preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
     ctx.addIssue({
       code: 'custom',
+      params: transport
+        ? { code: MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_TRANSPORT_REQUIRED, transport }
+        : { code: MCP_CONFIG_VALIDATION_ERRORS.IN_MEMORY_PRESET_UNSUPPORTED },
       message: transport
         ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
         : 'Server type is inMemory, which is not supported by this built-in MCP preset'
