@@ -3,8 +3,6 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   ProtocolError,
   ProtocolErrorCode,
-  SdkError,
-  SdkErrorCode,
   type CallToolResult,
   type CreateMessageRequestParamsBase,
   type Progress,
@@ -32,7 +30,7 @@ import {
   type DetailedTask,
   isTerminalTaskStatus,
   normalizePollIntervalMs,
-  TaskInputResponsesSchema,
+  parseTaskInputResponses,
   type TasksClientExtension
 } from '@main/ai/mcp/extensions/tasks'
 import type { McpToolAudience } from '@main/ai/mcp/mcpAppTool'
@@ -371,7 +369,7 @@ export class McpTaskService extends BaseService {
           const detailed = await this.remoteGetTask(initial, undefined, this.monitors.get(initial.id)?.context)
           await this.applyTaskUpdate(initial.id, detailed)
         } catch (error) {
-          logger.warn('Failed to refresh MCP task status', { taskId, error })
+          if (!this.failRejectedTask(taskId, error)) logger.warn('Failed to refresh MCP task status', { taskId, error })
         }
       } else {
         this.markFailed(initial.id, 'MCP server changed or was removed; cannot refresh task safely')
@@ -432,6 +430,7 @@ export class McpTaskService extends BaseService {
         this.monitors.get(row.id)?.nudge?.()
       }
     } catch (error) {
+      if (this.failRejectedTask(taskId, error)) return true
       logger.warn('Failed to fetch remote MCP task state after tasks/cancel; keeping monitor active', {
         taskId,
         error
@@ -893,15 +892,7 @@ export class McpTaskService extends BaseService {
           await this.applyTaskUpdate(row.id, detailed)
         } catch (error) {
           if (signal.aborted || this.stopping || this.isWriteQuiesced) return
-          // Native TasksClientExtension validates the final tool output during get().
-          if (
-            (ProtocolError.isInstance(error) &&
-              (error.code === ProtocolErrorCode.InvalidParams || error.code === ProtocolErrorCode.InvalidRequest)) ||
-            (error instanceof SdkError && error.code === SdkErrorCode.InvalidResult)
-          ) {
-            this.markFailed(row.id, error.message)
-            return
-          }
+          if (this.failRejectedTask(row.id, error)) return
           logger.warn('MCP task status poll failed; retrying after interval', {
             taskId: row.id,
             remoteTaskId: row.remoteTaskId,
@@ -1466,7 +1457,7 @@ export class McpTaskService extends BaseService {
       }
     }
     if (row.inProcess) {
-      if (!(await getCherryBuiltinTaskStore().update(row.remoteTaskId, TaskInputResponsesSchema.parse(responses))))
+      if (!(await getCherryBuiltinTaskStore().update(row.remoteTaskId, parseTaskInputResponses(responses))))
         throw new Error('Built-in task expired or unavailable')
       return
     }
@@ -1498,6 +1489,18 @@ export class McpTaskService extends BaseService {
     await application
       .get('McpRuntimeService')
       .cancelTask(row.serverId, row.remoteTaskId, { signal, expectedServerKey: row.serverKey })
+  }
+
+  // SDK get() validates completed output before returning the snapshot. InvalidResult can also mean a malformed intermediate snapshot.
+  private failRejectedTask(taskId: string, error: unknown): boolean {
+    if (
+      ProtocolError.isInstance(error) &&
+      (error.code === ProtocolErrorCode.InvalidParams || error.code === ProtocolErrorCode.InvalidRequest)
+    ) {
+      this.markFailed(taskId, error.message)
+      return true
+    }
+    return false
   }
 
   private markFailed(taskId: string, errorText: string): void {

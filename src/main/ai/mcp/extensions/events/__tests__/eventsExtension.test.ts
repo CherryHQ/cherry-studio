@@ -5,13 +5,8 @@ import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  classifyDesktopEventSupport,
-  EventsClientExtension,
-  EventsServerExtension,
-  InMemoryEventBus,
-  normalizeEventPollMs
-} from '../index'
+import { classifyDesktopEventSupport, EventsClientExtension, EventsServerExtension, InMemoryEventBus } from '../index'
+import { normalizeEventPollMs } from '../schemas'
 
 describe('MCP Events SEP-3415 extension (2026-07-28)', () => {
   const cleanups: Array<() => Promise<void>> = []

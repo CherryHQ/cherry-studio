@@ -57,6 +57,18 @@ describe('ClientMcpConnection MCP Events integration', () => {
     })
 
     expect(connection.supportsEvents).toBe(true)
+    const controller = new AbortController()
+    const stalled = vi.spyOn(connection['eventsExtension'], 'list').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      return { events: [] }
+    })
+    const pending = connection.listEvents({ signal: controller.signal, timeoutMs: 1000 })
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(connection.listEvents({ signal: AbortSignal.timeout(1000), timeoutMs: 10 })).rejects.toMatchObject({
+      name: 'TimeoutError'
+    })
+    stalled.mockRestore()
     const listed = await connection.listEvents()
     expect(listed.map((item) => item.name)).toEqual(['alpha.changed'])
 

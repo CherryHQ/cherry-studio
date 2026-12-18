@@ -65,6 +65,82 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     return { connection, store, events, peer }
   }
 
+  it.each([true, false])(
+    'gateway refreshes missing headers and relays input_required (resolveTasks=%s)',
+    async (resolveTasks) => {
+      const { connection, peer } = await connectModernWithTasks((server) => {
+        server.registerTool('existing', { inputSchema: z.object({}) }, async () => ({ content: [] }))
+      })
+      await connection.listTools()
+      const original = peer.onmessage
+      const requests = vi.spyOn(connection['client'], 'request')
+      let calls = 0
+      peer.onmessage = (message, extra) => {
+        if (!isJSONRPCRequest(message)) return original?.(message, extra)
+        const reply = { jsonrpc: '2.0' as const, id: message.id }
+        if (message.method === 'tools/list' && calls > 0)
+          return peer.send({
+            ...reply,
+            result: {
+              resultType: 'complete',
+              ttlMs: 60000,
+              cacheScope: 'private',
+              tools: [
+                {
+                  name: 'added',
+                  inputSchema: { type: 'object', properties: { tenant: { type: 'string', 'x-mcp-header': 'Tenant' } } },
+                  outputSchema: { type: 'object', required: ['ok'] }
+                }
+              ]
+            }
+          })
+        if (message.method === 'tools/call') {
+          calls++
+          if (calls === 1) return peer.send({ ...reply, error: { code: -32020, message: 'missing tenant' } })
+          if (calls === 2)
+            return peer.send({
+              ...reply,
+              result: {
+                resultType: 'input_required',
+                requestState: 'round-1',
+                inputRequests: {
+                  confirm: {
+                    method: 'elicitation/create',
+                    params: { message: 'Approve?', requestedSchema: { type: 'object', properties: {} } }
+                  }
+                }
+              }
+            })
+          return peer.send({
+            ...reply,
+            result: { resultType: 'complete', content: [], structuredContent: { wrong: true } }
+          })
+        }
+        return original?.(message, extra)
+      }
+      const options = {
+        signal: AbortSignal.timeout(3000),
+        timeoutMs: 3000,
+        capabilities: { elicitation: { form: {} }, ...(!resolveTasks && { extensions: { [TASKS_EXTENSION_ID]: {} } }) }
+      }
+      const params = { name: 'added', arguments: { tenant: 'acme' } }
+      await expect(connection.forwardRequest('tools/call', params, options)).resolves.toMatchObject({
+        resultType: 'input_required',
+        requestState: 'round-1'
+      })
+      const attempts = requests.mock.calls.filter(([request]) => request.method === 'tools/call')
+      expect(attempts).toHaveLength(2)
+      expect(attempts[1].at(-1)).toMatchObject({ headers: { 'Mcp-Param-Tenant': 'acme' } })
+      await expect(
+        connection.forwardRequest(
+          'tools/call',
+          { ...params, requestState: 'round-1', inputResponses: { confirm: { action: 'accept' } } },
+          options
+        )
+      ).rejects.toThrow(/output schema/i)
+    }
+  )
+
   it('drives a task through input_required (elicitation, roots, sampling) and validates outputSchema', async () => {
     const { connection } = await connectModernWithTasks((server, tasks) => {
       server.registerTool(
@@ -382,6 +458,10 @@ describe('ClientMcpConnection MCP Tasks support', () => {
         void (async () => {
           try {
             const answers = await handle.requireInput({
+              sample: {
+                method: 'sampling/createMessage',
+                params: { maxTokens: 16, messages: [{ role: 'user', content: { type: 'text', text: 'sample' } }] }
+              },
               confirm: {
                 method: 'elicitation/create',
                 params: {
@@ -407,7 +487,7 @@ describe('ClientMcpConnection MCP Tasks support', () => {
       {
         signal: AbortSignal.timeout(10_000),
         timeoutMs: 5_000,
-        capabilities: { elicitation: { form: {} } }
+        capabilities: { elicitation: { form: {} }, sampling: {} }
       }
     )
     expect(round1).toMatchObject({
@@ -426,14 +506,25 @@ describe('ClientMcpConnection MCP Tasks support', () => {
         name: 'gateway_wizard',
         arguments: {},
         requestState: paused.requestState,
-        inputResponses: { confirm: { action: 'accept', content: { approved: true } } }
+        inputResponses: {
+          sample: {
+            model: 'test',
+            role: 'assistant',
+            content: [
+              { type: 'text', text: 'first' },
+              { type: 'text', text: 'second' }
+            ]
+          },
+          confirm: { action: 'accept', content: { approved: true } }
+        }
       },
       {
         signal: AbortSignal.timeout(10_000),
         timeoutMs: 5_000,
-        capabilities: { elicitation: { form: {} } }
+        capabilities: { elicitation: { form: {} }, sampling: {} }
       }
     )
+    expect(JSON.stringify(round2)).toContain('second')
     expect(round2).toMatchObject({
       content: [{ type: 'text', text: expect.stringContaining('"approved":true') }]
     })

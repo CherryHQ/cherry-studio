@@ -1433,13 +1433,6 @@ export class McpRuntimeService extends BaseService {
       async () =>
         (await this.getOrCreateConnection(server, null, options.signal)).forwardRequest(method, params, {
           ...options,
-          toolDefinition:
-            method === 'tools/call'
-              ? application
-                  .get('McpCatalogService')
-                  .listTools(server.id, { includeDisabled: true })
-                  .find((tool) => tool.name === params.name)
-              : undefined,
           timeoutMs: policy.timeout,
           resetTimeoutOnProgress: policy.resetTimeoutOnProgress,
           maxTotalTimeoutMs: policy.maxTotalTimeout

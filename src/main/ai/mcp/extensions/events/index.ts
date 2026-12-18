@@ -1,4 +1,4 @@
-export { EventsClientExtension, isPermanentEventRpcError } from './client'
+export { EventsClientExtension, eventErrorAction, awaitEventRequest } from './client'
 export {
   classifyDesktopEventSupport,
   type DesktopEventSupport,
@@ -7,7 +7,6 @@ export {
   EventListChangedParamsSchema,
   type EventOccurrence,
   EVENTS_EXTENSION_ID,
-  normalizeEventPollMs,
   validateEventArgumentsAgainstSchema
 } from './schemas'
 export { type EmitEventOptions, EventsServerExtension, InMemoryEventBus } from './server'

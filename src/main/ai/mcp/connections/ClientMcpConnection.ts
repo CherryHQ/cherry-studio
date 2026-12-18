@@ -19,7 +19,6 @@ import {
   LOG_LEVEL_META_KEY,
   isJSONRPCRequest,
   isJSONRPCResponse,
-  isInputRequiredResult,
   type InputRequiredResult,
   type Prompt,
   ProtocolError,
@@ -52,6 +51,7 @@ import { validateMcpSkill } from '@main/ai/skills/mcpSkillContent'
 import type { McpSkill } from '@shared/types/mcpSkills'
 
 import {
+  awaitEventRequest,
   EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
   type EventDescriptor,
   EventListChangedParamsSchema,
@@ -59,7 +59,6 @@ import {
   EventsClientExtension
 } from '../extensions/events'
 import {
-  isCreateTaskResult,
   supportsTasks,
   type CreateTaskResult,
   type DetailedTask,
@@ -496,9 +495,11 @@ export class ClientMcpConnection implements McpConnection {
 
   public async listEvents(options?: McpRequestOptions): Promise<EventDescriptor[]> {
     if (!this.supportsEvents) return []
-    options?.signal?.throwIfAborted()
-    const { events } = await this.eventsExtension.list()
-    return events
+    return this.withRequestContext(options, async (signal) => {
+      signal.throwIfAborted()
+      const { events } = await awaitEventRequest(this.eventsExtension.list(), signal)
+      return events
+    })
   }
 
   public subscribeEvents(params: SubscribeOptions): Promise<EventSubscription> {
@@ -648,17 +649,15 @@ export class ClientMcpConnection implements McpConnection {
   private awaitTaskToCompletion(
     toolName: string,
     initialTask: CreateTaskResult,
-    options: McpCallToolOptions,
-    toolDefinition?: Tool
+    options: McpCallToolOptions
   ): Promise<CallToolResult> {
-    return this.runTaskToResult(toolName, initialTask, options, toolDefinition, false) as Promise<CallToolResult>
+    return this.runTaskToResult(toolName, initialTask, options, false) as Promise<CallToolResult>
   }
 
   private async runTaskToResult(
     toolName: string,
     initialTask: CreateTaskResult,
     options: McpCallToolOptions,
-    toolDefinition: Tool | undefined,
     bridgeInputRequired: boolean,
     initialFulfilledKeys?: ReadonlyMap<string, string>,
     gatewayBinding?: { method: McpForwardMethod; callerKey?: string }
@@ -739,7 +738,7 @@ export class ClientMcpConnection implements McpConnection {
         fulfilledKeys.clear()
         if (detailed.status === 'completed') {
           const parsed = CallToolResultSchema.parse(detailed.result)
-          await this.validateToolResultOutput(toolName, parsed, pollSignal, toolDefinition)
+          await this.validateToolResultOutput(toolName, parsed, pollSignal)
           return parsed
         }
         if (detailed.status === 'failed') {
@@ -762,14 +761,9 @@ export class ClientMcpConnection implements McpConnection {
     }
   }
 
-  public async validateToolResultOutput(
-    name: string,
-    result: CallToolResult,
-    signal: AbortSignal,
-    toolDefinition?: Tool
-  ): Promise<void> {
+  public async validateToolResultOutput(name: string, result: CallToolResult, signal: AbortSignal): Promise<void> {
     if (result.isError) return
-    const definition = toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
+    const definition = (await this.listTools('use', signal)).find((tool) => tool.name === name)
     validateStructuredContent(name, result, definition?.outputSchema)
   }
 
@@ -812,8 +806,7 @@ export class ClientMcpConnection implements McpConnection {
           requestOptions
         )
       const name = String(params.name)
-      const definition =
-        options.toolDefinition ?? (await this.listTools('use', signal)).find((tool) => tool.name === name)
+      await this.listTools('use', signal)
       const shouldResolveTasks = this.supportsTasks && !supportsTasks(options.capabilities)
       if (shouldResolveTasks) {
         if (typeof params.requestState === 'string' && params.requestState.startsWith(GATEWAY_TASK_STATE_PREFIX)) {
@@ -858,7 +851,6 @@ export class ClientMcpConnection implements McpConnection {
               lastUpdatedAt: nowIso
             },
             { ...options, signal },
-            definition,
             true,
             nextFulfilledKeys,
             { method, callerKey: options.callerKey }
@@ -874,37 +866,14 @@ export class ClientMcpConnection implements McpConnection {
             }
           }
         }
-        const outcome = await this.tasksExtension.forwardToolCall(
-          { ...forwardedWithTasks, name },
-          {
-            ...requestOptions,
-            toolDefinition: definition,
-            refreshToolDefinition: () =>
-              this.listTools('refresh', signal).then((tools) => tools.find((t) => t.name === name))
-          }
-        )
-        if (isInputRequiredResult(outcome)) return outcome
-        if (isCreateTaskResult(outcome)) {
-          return this.runTaskToResult(name, outcome, { ...options, signal }, definition, true, undefined, {
-            method,
-            callerKey: options.callerKey
-          })
-        }
-        await this.validateToolResultOutput(name, outcome, signal, definition)
-        return outcome
+        const outcome = await this.tasksExtension.callTool({ ...forwardedWithTasks, name }, requestOptions)
+        if (outcome.kind === 'result') return outcome.result
+        return this.runTaskToResult(name, outcome.task, { ...options, signal }, true, undefined, {
+          method,
+          callerKey: options.callerKey
+        })
       }
-      // callTool's complete-result validator cannot accept input_required; validate only the final result here.
-      const result = await this.client.callTool(
-        { ...forwarded, name },
-        {
-          ...requestOptions,
-          toolDefinition: definition ? { ...definition, outputSchema: undefined } : undefined
-        }
-      )
-      if (!isInputRequiredResult(result)) {
-        await this.validateToolResultOutput(name, result, signal, definition)
-      }
-      return result
+      return this.client.callTool({ ...forwarded, name }, requestOptions)
     })
   }
 

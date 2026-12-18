@@ -1,4 +1,11 @@
-import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
+import {
+  Client,
+  InMemoryTransport,
+  ProtocolError,
+  ProtocolErrorCode,
+  SdkError,
+  SdkErrorCode
+} from '@modelcontextprotocol/client'
 import { InputRequestsSchema } from '@modelcontextprotocol/core/ext/tasks'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
@@ -577,6 +584,37 @@ describe('McpTaskService', () => {
     expect(h.deliveries[0].wakeupKind).toBe('mcp-task')
     expect(h.deliveries[0].content).toContain('\\"a\\":\\"alpha\\"')
     expect(h.deliveries[0].content).toContain('\\"b\\":42')
+  })
+
+  it.each(['refresh', 'cancel'])('records terminal SDK errors immediately on %s', async (operation) => {
+    const h = createHarness((server, tasks) => {
+      server.registerTool('long_job', { inputSchema: z.object({}) }, async (_args, ctx) => {
+        const { result } = await tasks.createTask(ctx, { pollIntervalMs: 60_000, ttlMs: 120_000 })
+        return result
+      })
+    })
+    await h.start()
+    const running = await h.service.callToolWithTaskSupport({
+      serverId: 'srv-1',
+      name: 'long_job',
+      args: {},
+      fastPathMs: 10,
+      interactionContext: { agentId: 'agent-1', sessionId: 'sess-check' }
+    })
+    const {
+      mcpTask: { taskId }
+    } = JSON.parse((running.content[0] as { text: string }).text)
+    h.getTaskSpy.mockRejectedValueOnce(
+      new SdkError(SdkErrorCode.InvalidResult, 'Invalid result for tasks/get: missing lastUpdatedAt')
+    )
+    expect((await h.service.getTask(taskId, { refresh: true }))?.status).toBe('working')
+    h.getTaskSpy.mockRejectedValueOnce(new ProtocolError(ProtocolErrorCode.InvalidParams, 'invalid structured content'))
+    if (operation === 'cancel') {
+      h.cancelTaskSpy.mockResolvedValueOnce(undefined)
+      await h.service.cancelTask(taskId)
+    }
+    const detail = await h.service.getTask(taskId, { refresh: operation === 'refresh' })
+    expect(detail?.status).toBe('failed')
   })
 
   it('fetches initial non-working seeds once, propagates failed cancel, validates outputSchema, and retries failed wakeups', async () => {

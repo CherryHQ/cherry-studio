@@ -4,15 +4,8 @@ import * as z from 'zod'
 export { EVENTS_EXTENSION_ID, type EventOccurrence } from '@modelcontextprotocol/core/ext/events'
 export const EVENT_LIST_CHANGED_NOTIFICATION_METHOD = 'notifications/events/list_changed'
 
-export const EventsErrorCode = {
-  NotFound: -32023,
-  Forbidden: -32024,
-  ResourceExhausted: -32025,
-  Unsupported: -32026
-} as const
-
-export const MIN_EVENT_POLL_INTERVAL_MS = 1_000
-export const DEFAULT_EVENT_POLL_INTERVAL_MS = 5_000
+const MIN_EVENT_POLL_INTERVAL_MS = 1_000
+const DEFAULT_EVENT_POLL_INTERVAL_MS = 5_000
 
 export type EventDescriptor = Partial<SdkDescriptor> & {
   name: string

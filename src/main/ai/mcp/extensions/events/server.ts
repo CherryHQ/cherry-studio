@@ -15,11 +15,9 @@ import {
 } from '@modelcontextprotocol/server/ext/events'
 
 import {
-  DEFAULT_EVENT_POLL_INTERVAL_MS,
   type EventDescriptor,
   type EventOccurrence,
   EVENT_LIST_CHANGED_NOTIFICATION_METHOD,
-  EventsErrorCode,
   normalizeEventPollMs
 } from './schemas'
 
@@ -165,10 +163,10 @@ export class InMemoryEventBus {
   public poll(eventName: string, opts?: { cursor?: string | null; maxEvents?: number }) {
     const descriptor = this.descriptors.get(eventName)
     if (!descriptor) {
-      throw new ProtocolError(EventsErrorCode.NotFound, `Unknown event type: ${eventName}`, { kind: 'event' })
+      throw new EventsError('notFound', `Unknown event type: ${eventName}`, { kind: 'event' })
     }
 
-    const nextPollMs = normalizeEventPollMs(descriptor.defaultPollIntervalMs ?? DEFAULT_EVENT_POLL_INTERVAL_MS)
+    const nextPollMs = normalizeEventPollMs(descriptor.defaultPollIntervalMs)
     if (opts?.cursor === undefined || opts.cursor === null) {
       const latestSeq =
         this.buffers.get(eventName)?.at(-1)?.seq ?? Math.max(0, (this.oldestSeq.get(eventName) ?? 1) - 1)

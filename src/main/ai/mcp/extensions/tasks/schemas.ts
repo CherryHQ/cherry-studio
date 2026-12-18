@@ -1,6 +1,6 @@
+import type { InputResponses } from '@modelcontextprotocol/client/ext/tasks'
 import {
-  CallToolResultSchema,
-  CreateMessageResultSchema,
+  CreateMessageResultWithToolsSchema,
   ElicitResultSchema,
   ListRootsResultSchema,
   type ClientCapabilitiesSchema,
@@ -23,20 +23,17 @@ const DEFAULT_TASK_POLL_INTERVAL_MS = 2_000
 
 export type { TaskStatus, CreateTaskResult, DetailedTask } from '@modelcontextprotocol/core/ext/tasks'
 
-// The wire schema accepts arbitrary records, but SDK update() requires typed input results.
-export const TaskInputResponsesSchema = z.record(
+const TaskInputResponsesSchema = z.record(
   z.string(),
-  z.union([ElicitResultSchema, ListRootsResultSchema, CreateMessageResultSchema])
+  z.union([ElicitResultSchema, ListRootsResultSchema, CreateMessageResultWithToolsSchema])
 )
 
-export { DetailedTaskSchema as TaskStatusNotificationParamsSchema } from '@modelcontextprotocol/core/ext/tasks'
-
-export const CallToolOrTaskWireResultSchema = z.union([tasks.CreateTaskResultSchema, CallToolResultSchema])
-export function isCreateTaskResult(
-  value: z.infer<typeof CallToolOrTaskWireResultSchema>
-): value is tasks.CreateTaskResult {
-  return value.resultType === 'task'
+// SDK 2.6.0 types update() with single-block sampling, but its modern codec also accepts arrays.
+export function parseTaskInputResponses(responses: Record<string, unknown>): InputResponses {
+  return TaskInputResponsesSchema.parse(responses) as InputResponses
 }
+
+export { DetailedTaskSchema as TaskStatusNotificationParamsSchema } from '@modelcontextprotocol/core/ext/tasks'
 
 export function isTerminalTaskStatus(status: tasks.TaskStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled'

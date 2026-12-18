@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import type { EventSubscription } from '@modelcontextprotocol/client/ext/events'
+
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
@@ -29,7 +31,8 @@ import { frameMcpEventsBatch } from '@main/ai/agents/scheduledTriggerFraming'
 import {
   classifyDesktopEventSupport,
   type EventOccurrence,
-  isPermanentEventRpcError,
+  awaitEventRequest,
+  eventErrorAction,
   validateEventArgumentsAgainstSchema
 } from '@main/ai/mcp/extensions/events'
 import {
@@ -1083,14 +1086,6 @@ export class McpEventSubscriptionService extends BaseService {
     )
   }
 
-  private handlePermanentExternalError(subscriptionId: string, error: unknown, mode: 'stream' | 'poll'): boolean {
-    if (!isPermanentEventRpcError(error)) return false
-    const message = error instanceof Error ? error.message : String(error)
-    logger.warn(`Permanent MCP event ${mode} error; pausing subscription`, { subscriptionId, message })
-    this.pauseSubscription(subscriptionId, message)
-    return true
-  }
-
   private switchSubscriptionToPoll(subscriptionId: string): boolean {
     const updated = application.get('DbService').withWriteTx((tx) => {
       const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
@@ -1121,7 +1116,7 @@ export class McpEventSubscriptionService extends BaseService {
       const row = this.findRecord(subscriptionId)
       if (!row || row.status !== 'active') return
       try {
-        const subscription = await runtime.subscribeEvents(
+        const opening = runtime.subscribeEvents(
           row.serverId,
           {
             name: row.eventName,
@@ -1130,49 +1125,68 @@ export class McpEventSubscriptionService extends BaseService {
             delivery:
               row.deliveryMode === 'push' && row.supportedDeliveryModes.includes('poll') ? undefined : row.deliveryMode,
             onGap: () => {
-              if (!signal.aborted) this.ingestOccurrences(row.id, [], { truncated: true })
+              if (signal.aborted) return
+              this.ingestOccurrences(row.id, [], { truncated: true })
             }
           },
           signal
         )
-        const cancel = () => {
-          void subscription.cancel().catch((error) => logger.warn('Failed to cancel MCP event subscription', { error }))
+        const cancel = (sub: EventSubscription) =>
+          sub.cancel().catch((error) => logger.warn('Failed to cancel MCP event subscription', { error }))
+        const subscription = await awaitEventRequest(opening, signal, (late) => void cancel(late))
+        if (signal.aborted) return await cancel(subscription)
+        let cursor = row.cursor
+        const checkpoint = () => {
+          if (signal.aborted || subscription.cursor === cursor) return
+          this.updateCursor(row.id, subscription.cursor)
+          cursor = subscription.cursor
         }
-        if (signal.aborted) {
-          cancel()
-          return
+        let closing: Promise<void> | undefined
+        const stop = () => {
+          closing ??= cancel(subscription)
         }
-        signal.addEventListener('abort', cancel, { once: true })
+        signal.addEventListener('abort', stop, { once: true })
+        // Heartbeats and empty polls can advance the consumed cursor without waking the iterator.
+        const idleCheckpoint = setInterval(() => {
+          try {
+            checkpoint()
+          } catch (error) {
+            logger.warn('Failed to save MCP event cursor', { subscriptionId, error })
+          }
+        }, 1_000)
         try {
           if (row.deliveryMode === 'push' && subscription.deliveryMode === 'poll') this.switchSubscriptionToPoll(row.id)
           const iterator = subscription[Symbol.asyncIterator]()
-          let cursor = row.cursor
           while (!signal.aborted) {
             // Asking for the next item advances the SDK cursor past the last consumed page.
             const pending = iterator.next()
-            if (subscription.cursor !== cursor) {
-              cursor = subscription.cursor
-              this.updateCursor(row.id, cursor)
-            }
+            checkpoint()
             const item = await pending
             if (item.done || signal.aborted) break
             this.ingestOccurrences(row.id, [item.value])
             backoff = 1_000
           }
         } finally {
-          signal.removeEventListener('abort', cancel)
-          if (!signal.aborted) cancel()
+          clearInterval(idleCheckpoint)
+          signal.removeEventListener('abort', stop)
+          stop()
+          await closing
+          checkpoint()
         }
       } catch (error) {
         if (signal.aborted) return
+        const action = eventErrorAction(error)
         if (
+          action === 'poll' &&
           row.deliveryMode === 'push' &&
           row.supportedDeliveryModes.includes('poll') &&
-          isPermanentEventRpcError(error) &&
           this.switchSubscriptionToPoll(row.id)
         )
           continue
-        if (this.handlePermanentExternalError(row.id, error, row.deliveryMode === 'push' ? 'stream' : 'poll')) return
+        if (action !== 'retry') {
+          this.pauseSubscription(row.id, error instanceof Error ? error.message : String(error))
+          return
+        }
         logger.warn('MCP event subscription ended; reconnecting', { subscriptionId, error })
       }
       // The SDK retries within a connection. A replacement connection needs a fresh subscription.

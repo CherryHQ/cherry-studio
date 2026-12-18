@@ -2,15 +2,13 @@ import {
   Client,
   CLIENT_CAPABILITIES_META_KEY,
   InMemoryTransport,
-  ProtocolError,
   ProtocolErrorCode
 } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import { MCP_HEADER_MISMATCH_ERROR_CODE } from '../../mcpParamHeaders'
 import {
   InMemoryTaskStore,
   MIN_TASK_POLL_INTERVAL_MS,
@@ -223,49 +221,6 @@ describe('2026-07-28 Tasks extension', () => {
     const result = await store.create({ ttlMs: 10 })
     await new Promise((resolve) => setTimeout(resolve, 25))
     expect(await store.get(result.taskId)).toBeUndefined()
-  })
-
-  it('forwards x-mcp-header Mcp-Param-* headers when forwarding and retries once on -32020 mismatch', async () => {
-    const { client, clientTasks } = await setupPair()
-    const capturedOptions: Array<Record<string, unknown> | undefined> = []
-    const requestSpy = vi
-      .spyOn(client, 'request')
-      .mockImplementationOnce(async (_req, _schema, opts) => {
-        capturedOptions.push(opts)
-        throw new ProtocolError(MCP_HEADER_MISMATCH_ERROR_CODE, 'stale header schema')
-      })
-      .mockImplementationOnce(async (_req, _schema, opts) => {
-        capturedOptions.push(opts)
-        return { content: [{ type: 'text', text: 'retried-ok' }] }
-      })
-
-    const initialDef = {
-      name: 'headered_tool',
-      inputSchema: {
-        type: 'object' as const,
-        properties: { tenant: { type: 'string', 'x-mcp-header': 'OldTenant' } }
-      }
-    }
-    const refreshedDef = {
-      name: 'headered_tool',
-      inputSchema: {
-        type: 'object' as const,
-        properties: { tenant: { type: 'string', 'x-mcp-header': 'Tenant' } }
-      }
-    }
-
-    const outcome = await clientTasks.forwardToolCall(
-      { name: 'headered_tool', arguments: { tenant: 'acme' } },
-      {
-        toolDefinition: initialDef,
-        refreshToolDefinition: async () => refreshedDef
-      }
-    )
-
-    expect(outcome).toEqual({ content: [{ type: 'text', text: 'retried-ok' }] })
-    expect(requestSpy).toHaveBeenCalledTimes(2)
-    expect((capturedOptions[0]?.headers as Record<string, string>)?.['Mcp-Param-OldTenant']).toBe('acme')
-    expect((capturedOptions[1]?.headers as Record<string, string>)?.['Mcp-Param-Tenant']).toBe('acme')
   })
 
   it('does not revive an expired task on late completion or input', async () => {

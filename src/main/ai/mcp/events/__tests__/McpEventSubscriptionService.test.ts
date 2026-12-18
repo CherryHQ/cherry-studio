@@ -1,4 +1,9 @@
 import { InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client'
+import {
+  EventsError,
+  NoCompatibleDeliveryModeError,
+  type EventSubscription
+} from '@modelcontextprotocol/client/ext/events'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
@@ -1098,6 +1103,117 @@ describe('McpEventSubscriptionService', () => {
     expect(afterMeta.cursor).toBeNull()
     expect(afterMeta.recentEventIds).toEqual([])
     expect(afterMeta.pendingBatch).toBeNull()
+  })
+
+  const externalWatch = {
+    scope: 'session',
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    serverId: 'srv-ext',
+    eventName: 'push.item',
+    lifecycle: 'persistent',
+    instruction: 'Watch changes'
+  } as const
+
+  it.each(['forbidden', 'resourceExhausted', 'notFound', 'incompatible'] as const)(
+    'pauses %s without rewriting push delivery',
+    async (kind) => {
+      const h = setupHarness()
+      await h.start()
+      h.subscribeEvents.mockRejectedValue(
+        kind === 'incompatible'
+          ? new NoCompatibleDeliveryModeError('push.item', ['webhook'], ['push', 'poll'])
+          : new EventsError(kind, 'refused')
+      )
+      await h.service.createSubscription(externalWatch)
+      await vi.waitFor(() =>
+        expect(h.service.listSubscriptions({ agentId: 'agent-1' })[0]).toMatchObject({
+          status: 'paused',
+          deliveryMode: 'push'
+        })
+      )
+      expect(h.subscribeEvents).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('drains before a stalled handshake resolves and cancels a late subscription', async () => {
+    const h = setupHarness()
+    await h.start()
+    const opening = Promise.withResolvers<EventSubscription>()
+    h.subscribeEvents.mockReturnValueOnce(opening.promise)
+    await h.service.createSubscription(externalWatch)
+    await vi.waitFor(() => expect(h.subscribeEvents).toHaveBeenCalled())
+    h.service.pause()
+    const drain = await h.service.drainInFlight({ timeoutMs: 150 })
+    const cancel = vi.fn(async () => {})
+    opening.resolve({
+      deliveryMode: 'push',
+      cursor: null,
+      cancel,
+      [Symbol.asyncIterator]() {
+        throw new Error('late delivery')
+      }
+    })
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1))
+    expect(drain.settled).toBe(true)
+  })
+
+  it('waits for an active stream to close before reporting a settled drain', async () => {
+    const h = setupHarness()
+    await h.start()
+    const pending = Promise.withResolvers<IteratorResult<never>>()
+    const closing = Promise.withResolvers<void>()
+    const next = vi.fn(() => pending.promise)
+    const cancel = vi.fn(() => {
+      pending.resolve({ done: true, value: undefined })
+      return closing.promise
+    })
+    h.subscribeEvents.mockResolvedValueOnce({
+      deliveryMode: 'push',
+      cursor: null,
+      cancel,
+      [Symbol.asyncIterator]: () => ({ next })
+    })
+    await h.service.createSubscription(externalWatch)
+    await vi.waitFor(() => expect(next).toHaveBeenCalled())
+    h.service.pause()
+    const drain = await h.service.drainInFlight({ timeoutMs: 20 })
+    closing.resolve()
+    expect(drain.settled).toBe(false)
+    expect(await h.service.drainInFlight({ timeoutMs: 500 })).toEqual({ settled: true })
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists only consumed cursors across a gap, reset and idle disconnect', async () => {
+    const h = setupHarness()
+    await h.start()
+    const pending = Promise.withResolvers<IteratorResult<never>>()
+    const next = vi.fn(() => pending.promise)
+    const sub = {
+      deliveryMode: 'push' as const,
+      cursor: 'start' as string | null,
+      cancel: vi.fn(async () => {
+        pending.resolve({ done: true, value: undefined })
+      }),
+      [Symbol.asyncIterator]: () => ({ next })
+    }
+    h.subscribeEvents.mockResolvedValueOnce(sub)
+    const watch = await h.service.createSubscription(externalWatch)
+    const cursor = () =>
+      dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()?.metadata?.cursor
+    await vi.waitFor(() => expect(next).toHaveBeenCalled())
+    const gap = h.subscribeEvents.mock.calls[0][1].onGap!
+    gap('page-end')
+    await Promise.resolve()
+    expect(cursor()).toBe('start')
+    gap(null)
+    sub.cursor = null
+    await vi.waitFor(() => expect(cursor()).toBeNull(), { timeout: 2500 })
+    sub.cursor = 'heartbeat'
+    await vi.waitFor(() => expect(cursor()).toBe('heartbeat'), { timeout: 2500 })
+    sub.cursor = 'last'
+    pending.reject(new Error('connection closed'))
+    await vi.waitFor(() => expect(cursor()).toBe('last'))
   })
 
   it('falls back dual-mode push/poll subscriptions to poll on permanent push error and delivers polled events', async () => {
