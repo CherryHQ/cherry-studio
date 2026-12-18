@@ -16,6 +16,8 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 
 浏览器控制、电脑控制和 Gen UI 各自沿用原设置中的开关。插件页和设置页读写同一条偏好，已有用户选择继续生效。浏览器和电脑控制共享 automation 服务器，分别声明各自的技能和工具组。Gen UI 仍由会话和渠道条件决定是否提供。
 
+内置插件使用稳定的 SQLite 预设身份，组件按预设键关联。主进程合并代码默认值和用户覆盖，DataApi 提供工具设置。会话工具不会作为外部连接再次挂载。未发布的两个插件偏好键直接移除。
+
 ## Alternatives considered
 
 独立的定时任务端点需要迁移工具身份。将随应用分发的代码作为外部压缩包安装会重复存储应用资源并丢失会话上下文。
@@ -41,7 +43,9 @@ Office 通过全局技能同步分发。每个 Cherry 工具服务器都会注�
 - AC17 — 每个内置插件声明自己的技能、工具和适配器。宿主按声明注册，共享的 config 和自动化工具只注册一次。保留工具身份、请求权限和既有资源路径。 (verification: catalog, MCP, AI SDK)
 - AC18 — 插件详情支持分别停用内置技能、MCP 组件和工具。保留子项偏好，外部插件仍使用已安装服务器的设置。 (verification: PluginsSettings, Electron)
 - AC19 — 关闭工具后，后续回合不展示相关工具和指导，旧连接也无法调用。共享 config 和自动化服务保留其他插件的授权范围。 (verification: cherryBuiltinTools, cherryAutonomyTools, automationRepl)
-- AC20 — 用户可以关闭默认自动审批。Claude、Pi 和普通聊天保留强制审批，不会因为用户偏好而扩大权限。 (verification: builtinToolPolicy, registerBuiltinTools)
+- AC20 — 工具可双向切换自动审批，保留数据访问范围和无人值守授权限制。 (verification: builtinToolPolicy, registerBuiltinTools)
+- AC21 — 内置插件和组件使用 SQLite 保存用户修改。预设更新保留覆盖，恢复默认后继承新值。 (verification: BuiltinPluginService)
+- AC22 — 内置和外部 MCP 使用统一的工具访问接口。保留已发布版本的外部工具配置，内置工具不重复挂载。 (verification: McpServerService, PluginsSettings)
 
 ## Risks
 
