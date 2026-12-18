@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, Button, Spinner } from '@cherrystudio/ui'
@@ -17,22 +17,28 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
   const [subscription, setSubscription] =
     useState<Exclude<EventPayload<'mcp.resource.changed'>['state'], 'updated'>>('reconnecting')
 
+  const retryObservation = useRef<(() => void) | undefined>(undefined)
+
   useEffect(() => {
     let requestId: string
     let active = true
+    const updateSubscription = (state: typeof subscription) => {
+      retryObservation.current = state === 'closed' ? observe : undefined
+      setSubscription(state)
+    }
     const observe = () => {
       if (requestId) void ipcApi.request('mcp.request.cancel', { requestId }).catch(() => undefined)
       requestId = crypto.randomUUID()
       const currentRequestId = requestId
-      setSubscription('reconnecting')
+      updateSubscription('reconnecting')
       void ipcApi.request('mcp.resource.observe', { serverId, uri, requestId }).catch(() => {
-        if (active && requestId === currentRequestId) setSubscription('closed')
+        if (active && requestId === currentRequestId) updateSubscription('closed')
       })
     }
     const unsubscribe = ipcApi.on('mcp.resource.changed', (event) => {
       if (event.requestId !== requestId || !active) return
       if (event.state === 'updated' || event.state === 'subscribed') setRevision((value) => value + 1)
-      if (event.state !== 'updated') setSubscription(event.state)
+      if (event.state !== 'updated') updateSubscription(event.state)
     })
     // McpSettings owns the catalog observation for both resource and template previews.
     const unsubscribeCatalog = ipcApi.on('mcp.catalog.changed', (event) => {
@@ -43,6 +49,7 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
     observe()
     return () => {
       active = false
+      retryObservation.current = undefined
       unsubscribe()
       unsubscribeCatalog()
       void ipcApi.request('mcp.request.cancel', { requestId }).catch(() => undefined)
@@ -91,7 +98,13 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
             }[subscription]
           }
         </span>
-        <Button size="sm" variant="ghost" onClick={() => setRevision((value) => value + 1)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            retryObservation.current?.()
+            setRevision((value) => value + 1)
+          }}>
           {t('common.refresh')}
         </Button>
       </div>
