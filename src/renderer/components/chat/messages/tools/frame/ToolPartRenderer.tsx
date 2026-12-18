@@ -1,6 +1,7 @@
 import React, { Suspense, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { agentInlineResultPresentationRegistry } from '../agent/agentInlineResultPresentationRegistry'
 import { MessageAutomationRepl } from '../automation/MessageAutomationRepl'
 import { formatLocalizedGenUiIssues, resolveGenUiStructuralIssues } from '../genUi/genUiIssues'
@@ -100,7 +101,13 @@ const ToolPartRenderer = React.memo(function ToolPartRenderer({ view }: ToolPart
     )
   }
 
-  if (view.execution.phase === 'aborted' && route.placement !== 'subtask') {
+  // Turn settlement can precede the last task snapshot for a detached shell.
+  const liveShell =
+    view.execution.phase === 'aborted' &&
+    route.kind === 'agent-tool' &&
+    (view.canonical?.kind === 'shell' || view.identity.displayName === 'Bash') &&
+    React.use(BackgroundShellContext).has(view.identity.toolCallId)
+  if (view.execution.phase === 'aborted' && route.placement !== 'subtask' && !liveShell) {
     return (
       <ToolRowFrame
         phase="aborted"

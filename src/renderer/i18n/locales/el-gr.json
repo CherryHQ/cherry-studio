@@ -3587,8 +3587,6 @@
   "message.tools.sections.prompt": "Προτροπή",
   "message.tools.sections.response": "Απόκριση",
   "message.tools.sections.signal": "Σήμα",
-  "message.tools.sections.stderr": "stderr",
-  "message.tools.sections.stdout": "stdout",
   "message.tools.sessionCreate.created": "Ξεκίνησε νέα συνεδρία",
   "message.tools.sessionCreate.creating": "Έναρξη νέας συνεδρίας",
   "message.tools.sessionCreate.firstMessage": "Πρώτο μήνυμα",

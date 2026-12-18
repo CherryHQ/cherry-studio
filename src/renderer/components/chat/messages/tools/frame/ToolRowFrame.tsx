@@ -26,6 +26,7 @@ interface ToolRowFrameProps {
   header: ReactNode
   headerLink?: ReactNode
   headerTrailing?: ReactNode
+  preview?: ReactNode
   actions?: ReactNode
   errorText?: string
   approval?: ToolApprovalOutcomeValue
@@ -58,6 +59,7 @@ export function ToolRowFrame({
   header,
   headerLink,
   headerTrailing,
+  preview,
   actions,
   errorText,
   approval,
@@ -116,7 +118,7 @@ export function ToolRowFrame({
             : 'w-fit gap-0',
           headerClassName
         )}>
-        {!canExpand && hasSeparateHeaderControls ? (
+        {!canExpand && (hasSeparateHeaderControls || variant === 'agent') ? (
           <div className="flex min-w-0 items-center">{header}</div>
         ) : (
           <MessageDisclosure.Trigger
@@ -132,6 +134,7 @@ export function ToolRowFrame({
         {actions ? <div className={cn(hasSeparateHeaderControls && 'relative z-10', 'shrink-0')}>{actions}</div> : null}
       </MessageDisclosure.Header>
 
+      {preview}
       {phase === 'denied' && approval ? <ToolApprovalOutcome approval={approval} /> : null}
 
       {showErrorBanner && !canExpand ? (

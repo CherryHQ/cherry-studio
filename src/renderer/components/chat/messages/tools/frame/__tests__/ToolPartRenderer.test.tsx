@@ -7,6 +7,7 @@ import { toolResultService } from '@renderer/services/aiTransport'
 import { GENERATE_IMAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
 import { MessagePartsScopeProvider, ToolPartScopeProvider } from '../../../blocks/MessagePartsContext'
 import { SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'
 import { AskUserQuestionOptimisticInputProvider } from '../../agent/AskUserQuestionOptimisticContext'
@@ -232,6 +233,31 @@ describe('ToolPartRenderer', () => {
     expect(screen.getByText('Denied')).toBeInTheDocument()
     expect(screen.getByText('Skip question')).toBeInTheDocument()
     expect(screen.queryByText('Pick one')).not.toBeInTheDocument()
+  })
+
+  it('keeps an explicitly linked background command live after turn settlement', async () => {
+    const view = settleToolCallView(
+      buildView({
+        type: 'tool-Bash',
+        toolName: 'Bash',
+        toolCallId: 'long',
+        state: 'input-available',
+        input: { command: 'sleep 60' }
+      })
+    )
+    const { rerender } = render(
+      <BackgroundShellContext value={new Set(['long'])}>
+        <ToolPartRenderer view={view} />
+      </BackgroundShellContext>
+    )
+    expect(await screen.findByText('message.tools.agent_background', {}, { timeout: 8000 })).toBeVisible()
+    expect(screen.queryByText('Cancelled')).toBeNull()
+    rerender(
+      <BackgroundShellContext value={new Set(['other'])}>
+        <ToolPartRenderer view={view} />
+      </BackgroundShellContext>
+    )
+    expect(screen.getByTestId('tool-call-aborted-row')).toBeInTheDocument()
   })
 
   it.each(FAMILY_PARTS)('renders non-spinning aborted row when cancelled or settled for $family', ({ part }) => {
