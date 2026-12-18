@@ -77,14 +77,16 @@ open Agents on Cherry's managed Agent runtimes (`claude-code`, `pi`, and
 `pi-durable` — not local Codex, local Claude, or ACP connections) as the
 read-only `plugin_context` live block, one `<plugin_context id="…">` section
 per item ordered by id; sealed built-in Agents (`environment: 'sealed'`, such as
-Cherry Support and Cherry Doctor) skip collection across all runtimes. Each
+Cherry Support and Cherry Doctor) and `system` workspaces
+(`AGENT_WORKSPACE_TYPE.SYSTEM`) skip collection across all runtimes. Each
 plugin has a 1.5-second deadline. On failure or timeout, a hook declaring
 `onError: 'pass'` skips only its own contribution. A hook declaring
 `onError: 'deny'` rejects collection and stops prompt construction. On Pi Durable,
 `buildDurablePrompt` passes `pluginContext: null` to `buildAgentPrompt` and
 supplies `plugin_context` as an untagged live `PromptSection` (returning an
-empty string for open Agents when no plugin contributes so the section keeps a
-stable slot before `instructions`), so the harness re-collects it before each
+empty string for open Agents in user workspaces when no plugin contributes so
+the section keeps a stable slot before `instructions`), so the harness re-collects
+it before each
 model request — including idle and native queued follow-ups — and emits a
 single-section patch across absent-to-present and present-to-absent transitions
 without rewriting unrelated system sections, rebuilding `instructions`, or

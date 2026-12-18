@@ -12,6 +12,7 @@ import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
 import { buildPiAgentPrompt } from './piPrompt'
 import type { loadPiSdk } from './piSdk'
@@ -24,6 +25,7 @@ const CHILD_DESKTOP_SECTION_KEYS = new Set(['project_context', 'cwd'])
 interface DurablePromptOptions {
   agent: Pick<AgentEntity, 'name' | 'instructions' | 'configuration' | 'modelName' | 'type'>
   cwd: string
+  workspaceType?: AgentWorkspaceType
   agentDataPath: string
   effectiveLanguage: string | null
   /** Effective turn model display name for `{{model_name}}`; defaults to `agent.modelName`. */
@@ -60,6 +62,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
   })
   const agentDir = application.getPath('feature.agents.pi.root')
   const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
+  const isSystemWorkspace = options.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
   const role = agent.configuration?.builtin_role
   const pluginDir = role && getBuiltinAgentPluginDirectory(role)
   const bundledSkills =
@@ -117,8 +120,8 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     {
       key: 'plugin_context',
       tag: false,
-      // Return empty string on open Agents so the section keeps its slot before `instructions` and absent↔present diffs patch only `plugin_context`.
-      render: async () => (sealed ? undefined : ((await collectAgentPluginContext(cwd)) ?? ''))
+      // Skip system sandboxes like sealed Agents; keep '' on open user workspaces so absent↔present diffs patch only this slot.
+      render: async () => (sealed || isSystemWorkspace ? undefined : ((await collectAgentPluginContext(cwd)) ?? ''))
     }
   ] satisfies PromptSection[]
 
