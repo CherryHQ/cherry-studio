@@ -16,7 +16,7 @@ Reuse existing skill rows and per-agent choices across upgrades. Resolve effecti
 
 Browser control, Computer Use and Gen UI each retain their existing setting. The plugin catalog and settings pages read and write the same preference so upgrades preserve user choices. Browser and computer control share the automation server and declare separate skills and tool groups. Gen UI remains subject to session and channel restrictions.
 
-Stable SQLite preset identities own built-in component settings by key. Main merges defaults with user overrides and exposes tool settings through DataApi. Session tools stay out of the external connection list. Drop the two unreleased plugin preference keys.
+Bundled and external plugins share `plugin` and `plugin_component`. Only installed packages have a `plugin_installation` record. Each MCP component owns a logical server ID. The `mcp_tool_override` key pairs this ID with the tool name even when two components share a session transport. Main merges defaults with user overrides and exposes tool settings through DataApi. Session tools stay out of the external connection list. Drop the two unreleased plugin preference keys.
 
 ## Alternatives considered
 
