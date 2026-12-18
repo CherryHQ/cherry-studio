@@ -146,7 +146,10 @@ export function NavigateToolInline({
   const { t } = useTranslation()
 
   const text = getNodeText(children).trim()
-  const label = text && text !== basePath && text !== fullPath ? children : t(routeInfo.labelKey)
+  const normalizedText = text.startsWith(`${basePath}?`)
+    ? `${basePath}?${new URLSearchParams(text.slice(basePath.length)).toString()}`
+    : text
+  const label = text && text !== basePath && normalizedText !== fullPath ? children : t(routeInfo.labelKey)
 
   const outputText =
     output && typeof output === 'string'
