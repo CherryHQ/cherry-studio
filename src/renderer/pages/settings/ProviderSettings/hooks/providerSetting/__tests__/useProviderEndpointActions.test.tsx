@@ -644,9 +644,9 @@ describe('commitAnthropicApiHost', () => {
   const savedHost = 'https://anthropic.example.com'
   const dialect = { streamOptions: false }
 
-  function setup(baseUrl: string) {
-    const provider: Provider = {
-      id: 'custom',
+  function makeProvider(baseUrl: string, id = 'custom'): Provider {
+    return {
+      id,
       name: 'Custom',
       authType: 'api-key',
       apiKeys: [],
@@ -656,11 +656,101 @@ describe('commitAnthropicApiHost', () => {
       endpointConfigs: { [endpoint]: { baseUrl, dialect } },
       settings: {}
     }
+  }
+
+  function setup(baseUrl: string, id = 'custom') {
+    const provider = makeProvider(baseUrl, id)
     return renderHook(() => useDraftEndpointActions(provider, '')).result
   }
 
   beforeEach(() => {
     vi.clearAllMocks()
+  })
+
+  const preset = 'https://api.anthropic.com'
+  const nextHost = 'https://b.example.com'
+
+  it.each([
+    { id: 'anthropic', initial: preset, effective: preset, changed: false },
+    { id: 'anthropic', initial: savedHost, effective: preset, changed: true },
+    { id: 'custom', initial: savedHost, effective: '', changed: true }
+  ])(
+    'restores "$effective" after clearing $id from "$initial" and entering an invalid host',
+    async ({ id, initial, effective, changed }) => {
+      const result = setup(initial, id)
+      const updated = makeProvider(effective, id)
+      patchProviderMock.mockResolvedValueOnce(effective ? updated : { ...updated, endpointConfigs: undefined })
+      act(() => result.current.setAnthropicApiHost(''))
+      await act(async () => {
+        expect.soft(await result.current.commitAnthropicApiHost()).toBe(changed)
+      })
+      expect(patchProviderMock).toHaveBeenCalledWith({ endpointConfigs: {} })
+      expect.soft(result.current.anthropicApiHost).toBe(effective)
+      act(() => result.current.setAnthropicApiHost('ftp://invalid'))
+      await act(async () => {
+        expect(await result.current.commitAnthropicApiHost()).toBe(false)
+      })
+      expect(result.current.anthropicApiHost).toBe(effective)
+      await act(async () => {
+        expect(await result.current.commitAnthropicApiHost()).toBe(false)
+      })
+      expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  function startSave() {
+    const result = setup(savedHost)
+    const pending = Promise.withResolvers<Provider>()
+    patchProviderMock.mockReturnValueOnce(pending.promise)
+    act(() => result.current.setAnthropicApiHost(nextHost))
+    const first = result.current.commitAnthropicApiHost()
+    return { result, pending, first }
+  }
+
+  it('saves a reversal after the pending host using the returned endpoint configuration', async () => {
+    const { result, pending, first } = startSave()
+    act(() => result.current.setAnthropicApiHost(savedHost))
+    const second = result.current.commitAnthropicApiHost()
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(patchProviderMock).toHaveBeenCalledWith({ endpointConfigs: makeProvider(nextHost).endpointConfigs })
+    const other = { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://other.example.com' } }
+    await act(async () => {
+      pending.resolve({
+        ...makeProvider(nextHost),
+        endpointConfigs: { ...other, ...makeProvider(nextHost).endpointConfigs }
+      })
+      expect(await first).toBe(true)
+      expect.soft(await second).toBe(true)
+    })
+    expect.soft(result.current.anthropicApiHost).toBe(savedHost)
+    expect(patchProviderMock).toHaveBeenCalledTimes(2)
+    expect(patchProviderMock).toHaveBeenLastCalledWith({
+      endpointConfigs: { ...other, ...makeProvider(savedHost).endpointConfigs }
+    })
+  })
+
+  it('skips a redundant reversal if the pending save fails', async () => {
+    const { result, pending, first } = startSave()
+    act(() => result.current.setAnthropicApiHost(savedHost))
+    const second = result.current.commitAnthropicApiHost()
+    await act(async () => {
+      pending.reject(new Error('save failed'))
+      expect(await first).toBe(false)
+      expect(await second).toBe(false)
+    })
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(result.current.anthropicApiHost).toBe(savedHost)
+  })
+
+  it('keeps a newer unsubmitted draft when a save completes', async () => {
+    const { result, pending, first } = startSave()
+    const draft = 'https://c.example.com'
+    act(() => result.current.setAnthropicApiHost(draft))
+    await act(async () => {
+      pending.resolve(makeProvider(nextHost))
+      expect(await first).toBe(true)
+    })
+    expect(result.current.anthropicApiHost).toBe(draft)
   })
 
   it.each([

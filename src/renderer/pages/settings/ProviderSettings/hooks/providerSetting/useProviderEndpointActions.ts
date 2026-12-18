@@ -40,6 +40,17 @@ function getEndpointActionErrorMessage(error: unknown, fallback: string): string
   return fallback
 }
 
+function readPersistedAnthropicHost(result: unknown): string | undefined {
+  if (!result || typeof result !== 'object') {
+    return undefined
+  }
+  if ('endpointConfigs' in result) {
+    const { endpointConfigs } = result as Pick<Provider, 'endpointConfigs'>
+    return trim(endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]?.baseUrl ?? '')
+  }
+  return 'id' in result ? '' : undefined
+}
+
 interface UseProviderEndpointActionsParams {
   provider: Provider | undefined
   primaryEndpoint: string
@@ -210,6 +221,22 @@ export function useProviderEndpointActions({
 
   const lastPersistedAnthropicApiHostRef = useRef(trim(persistedAnthropicApiHost))
 
+  const latestProviderRef = useRef(provider)
+  const latestAnthropicApiHostRef = useRef(anthropicApiHost)
+  const anthropicQueueRef = useRef<{ tail: Promise<boolean> | null; sequence: number }>({ tail: null, sequence: 0 })
+
+  useEffect(() => {
+    latestProviderRef.current = provider
+  }, [provider])
+
+  useEffect(() => {
+    latestAnthropicApiHostRef.current = anthropicApiHost
+  }, [anthropicApiHost])
+
+  useEffect(() => {
+    anthropicQueueRef.current = { tail: null, sequence: 0 }
+  }, [provider?.id])
+
   useEffect(() => {
     lastPersistedAnthropicApiHostRef.current = trim(persistedAnthropicApiHost)
   }, [provider?.id, persistedAnthropicApiHost])
@@ -220,46 +247,78 @@ export function useProviderEndpointActions({
         return false
       }
 
-      const rawHost = explicitNext !== undefined ? explicitNext : anthropicApiHost
+      const rawHost = explicitNext ?? anthropicApiHost
       const trimmedHost = trim(rawHost)
-      if (!validateApiHost(trimmedHost)) {
-        setAnthropicApiHost(lastPersistedAnthropicApiHostRef.current)
-        toast.error(t('settings.provider.api_host_no_valid'))
-        return false
-      }
+      const queue = anthropicQueueRef.current
+      const sequence = ++queue.sequence
+      const isCurrentProvider = () =>
+        queue === anthropicQueueRef.current && latestProviderRef.current?.id === provider.id
+      const shouldSyncDraft = (previous: string) =>
+        sequence === queue.sequence &&
+        (explicitNext !== undefined ||
+          latestAnthropicApiHostRef.current === rawHost ||
+          latestAnthropicApiHostRef.current === previous)
 
-      if (trimmedHost === lastPersistedAnthropicApiHostRef.current) {
-        if (anthropicApiHost !== trimmedHost) {
-          setAnthropicApiHost(trimmedHost)
+      const executeCommit = async () => {
+        if (!isCurrentProvider()) {
+          return false
         }
-        return false
-      }
 
-      try {
-        if (trimmedHost) {
-          const nextEndpointConfigs = {
-            ...provider.endpointConfigs,
-            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
-              ...provider.endpointConfigs?.[ENDPOINT_TYPE.ANTHROPIC_MESSAGES],
-              baseUrl: trimmedHost
-            }
+        const previous = lastPersistedAnthropicApiHostRef.current
+        if (!validateApiHost(trimmedHost)) {
+          if (shouldSyncDraft(previous)) {
+            setAnthropicApiHost(previous)
+            toast.error(t('settings.provider.api_host_no_valid'))
           }
-          await patchProvider({ endpointConfigs: nextEndpointConfigs })
-          lastPersistedAnthropicApiHostRef.current = trimmedHost
-          setAnthropicApiHost(trimmedHost)
-          return true
+          return false
         }
 
-        const nextConfigs = { ...provider.endpointConfigs }
-        delete nextConfigs[ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
-        await patchProvider({ endpointConfigs: nextConfigs })
-        lastPersistedAnthropicApiHostRef.current = ''
-        setAnthropicApiHost('')
-        return true
-      } catch (error) {
-        logger.error('Failed to commit Anthropic API host', { providerId: provider?.id, error })
-        toast.error(getEndpointActionErrorMessage(error, t('settings.provider.save_failed')))
-        return false
+        if (trimmedHost === previous) {
+          if (shouldSyncDraft(previous) && latestAnthropicApiHostRef.current !== trimmedHost) {
+            setAnthropicApiHost(trimmedHost)
+          }
+          return false
+        }
+
+        const endpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
+        const endpointConfigs = { ...latestProviderRef.current?.endpointConfigs }
+        if (trimmedHost) {
+          endpointConfigs[endpoint] = { ...endpointConfigs[endpoint], baseUrl: trimmedHost }
+        } else {
+          delete endpointConfigs[endpoint]
+        }
+
+        try {
+          const updated = await patchProvider({ endpointConfigs })
+          if (!isCurrentProvider()) {
+            return false
+          }
+          if (updated && typeof updated === 'object' && 'id' in updated && updated.id === provider.id) {
+            latestProviderRef.current = updated as Provider
+          }
+          // Removing an override can restore a preset even when the provider prop doesn't change.
+          const persistedHost = readPersistedAnthropicHost(updated) ?? trimmedHost
+          lastPersistedAnthropicApiHostRef.current = persistedHost
+          if (shouldSyncDraft(previous)) {
+            setAnthropicApiHost(persistedHost)
+          }
+          return persistedHost !== previous
+        } catch (error) {
+          logger.error('Failed to commit Anthropic API host', { providerId: provider.id, error })
+          toast.error(getEndpointActionErrorMessage(error, t('settings.provider.save_failed')))
+          return false
+        }
+      }
+
+      // Compare each blur against the completed write ahead of it, including a reversal to the original host.
+      const commit = queue.tail ? queue.tail.then(executeCommit, executeCommit) : executeCommit()
+      queue.tail = commit
+      try {
+        return await commit
+      } finally {
+        if (queue.tail === commit) {
+          queue.tail = null
+        }
       }
     },
     [anthropicApiHost, patchProvider, provider, setAnthropicApiHost, t]

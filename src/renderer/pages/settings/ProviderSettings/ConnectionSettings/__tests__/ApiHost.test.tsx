@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
@@ -16,6 +16,8 @@ const provider = {
   defaultChatEndpoint: anthropic,
   endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl: savedHost } }
 }
+const presetHost = 'https://api.anthropic.com'
+const presetProvider = { ...provider, id: 'anthropic', endpointConfigs: { [anthropic]: { baseUrl: presetHost } } }
 const openAIProvider = {
   ...provider,
   id: 'openai',
@@ -25,7 +27,9 @@ const openAIProvider = {
 const updateProvider = vi.fn().mockResolvedValue(undefined)
 
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProvider: (id: string) => ({ provider: id === openAIProvider.id ? openAIProvider : provider }),
+  useProvider: (id: string) => ({
+    provider: [openAIProvider, presetProvider, provider].find((item) => item.id === id)
+  }),
   useProviderMutations: () => ({ updateProvider }),
   useProviderPreset: () => ({}),
   useProviderAuthConfig: () => ({})
@@ -101,4 +105,43 @@ it('does not request a guide on unchanged blur after an invalid primary API addr
   await user.click(input)
   await user.tab()
   expect(requestGuide).not.toHaveBeenCalled()
+})
+
+it('restores the effective preset on invalid blur after clearing without requesting a guide', async () => {
+  const user = userEvent.setup()
+  const requestGuide = vi.fn()
+  updateProvider.mockResolvedValueOnce(presetProvider)
+  render(<ApiHost providerId={presetProvider.id} onRequestModelPullGuide={requestGuide} />)
+  const input = screen.getByRole('textbox', { name: 'settings.provider.anthropic_api_host' })
+  await user.clear(input)
+  await user.tab()
+  expect(updateProvider).toHaveBeenCalledWith({ endpointConfigs: {} })
+  await user.clear(input)
+  await user.paste('ftp://invalid')
+  await user.tab()
+  expect(input).toHaveValue(presetHost)
+  expect(requestGuide).not.toHaveBeenCalled()
+  expect(updateProvider).toHaveBeenCalledTimes(1)
+})
+
+it('persists and displays the restored address when the first blur is still saving', async () => {
+  const user = userEvent.setup()
+  const pending = Promise.withResolvers<typeof provider>()
+  updateProvider.mockReturnValueOnce(pending.promise)
+  render(<ApiHost providerId={provider.id} onRequestModelPullGuide={vi.fn()} />)
+  const input = screen.getByRole('textbox', { name: 'settings.provider.anthropic_api_host' })
+  const baseUrl = 'https://b.example.com'
+  await user.clear(input)
+  await user.paste(baseUrl)
+  await user.tab()
+  await user.clear(input)
+  await user.paste(savedHost)
+  await user.tab()
+  expect(updateProvider).toHaveBeenCalledTimes(1)
+  await act(async () => {
+    pending.resolve({ ...provider, endpointConfigs: { ...openAIConfig, [anthropic]: { baseUrl } } })
+  })
+  expect.soft(input).toHaveValue(savedHost)
+  expect(updateProvider).toHaveBeenCalledTimes(2)
+  expect(updateProvider).toHaveBeenLastCalledWith({ endpointConfigs: provider.endpointConfigs })
 })
