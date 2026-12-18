@@ -75,6 +75,7 @@ const SCOPE_GROUP_LABEL_KEY: Record<
 }
 const SCOPE_INITIAL_SETTLE_GRACE_MS = 150
 const SCOPE_SOURCE_TIMEOUT_MS = 5000
+const SCOPE_TARGET_TIMEOUT_MS = 15_000
 const TURN_SCOPE_PREFIX = 'turn:'
 const TOOL_CALL_SCOPE_PREFIX = 'tool-call:'
 const DIFF_SPLIT_TREE_MIN_WIDTH_PX = 540
@@ -212,6 +213,7 @@ function SessionDiffReviewPanel({
   const [fullDiffForKey, setFullDiffForKey] = useState<string | null>(null)
   // Undefined while looking up a target, null after selection, or the missing scope ID for retry.
   const [unmatchedTargetScopeId, setUnmatchedTargetScopeId] = useState<string | null | undefined>(null)
+  const [timedOutTargetSeq, setTimedOutTargetSeq] = useState(-1)
   const [startedTargetSeq, setStartedTargetSeq] = useState(-1)
 
   const rootRef = useRef<HTMLDivElement>(null)
@@ -291,7 +293,12 @@ function SessionDiffReviewPanel({
 
     const target = targetRequest?.target
     setStartedTargetSeq(targetRequest?.seq ?? -1)
-    if (target && target.kind !== 'tool-call' && targetRequest.seq !== lastConsumedTargetSeqRef.current) {
+    setTimedOutTargetSeq(-1)
+    const activeTargetSeq =
+      target && target.kind !== 'tool-call' && targetRequest.seq !== lastConsumedTargetSeqRef.current
+        ? targetRequest.seq
+        : -1
+    if (activeTargetSeq >= 0) {
       setUnmatchedTargetScopeId(undefined)
       pendingFilePathRef.current = null
     } else {
@@ -315,6 +322,7 @@ function SessionDiffReviewPanel({
 
     let graceElapsed = removedSource
     let timedOut = false
+    let targetDeadlineElapsed = false
     const stale = () => controller.signal.aborted || seq !== scopesSeqRef.current
 
     function publish() {
@@ -323,6 +331,7 @@ function SessionDiffReviewPanel({
       if (complete) {
         clearTimeout(graceTimer)
         clearTimeout(timeoutTimer)
+        clearTimeout(targetTimeoutTimer)
       }
       const request = targetRequest && targetRequest.seq !== lastConsumedTargetSeqRef.current ? targetRequest : null
       const target = request?.target
@@ -349,6 +358,8 @@ function SessionDiffReviewPanel({
       setLoadedScopes(flatScopes)
       setScopesLoaded(complete || timedOut || flatScopes.length > 0)
       if (request && matched) {
+        clearTimeout(targetTimeoutTimer)
+        setTimedOutTargetSeq(-1)
         lastConsumedTargetSeqRef.current = request.seq
         setUnmatchedTargetScopeId(null)
         pendingFilePathRef.current = target?.filePath ?? null
@@ -362,7 +373,12 @@ function SessionDiffReviewPanel({
         if (target) {
           // The soft timeout only ends the default wait. A pending source can still satisfy a direct request.
           const targetPending = target.kind === 'turn' ? pending.has(builtInSourceKey) : !complete
-          if (targetPending) return
+          if (targetPending) {
+            if (targetDeadlineElapsed) setTimedOutTargetSeq(request.seq)
+            return
+          }
+          clearTimeout(targetTimeoutTimer)
+          setTimedOutTargetSeq(-1)
           setUnmatchedTargetScopeId(target.kind === 'scope' ? target.scopeId : null)
         } else {
           lastConsumedTargetSeqRef.current = request.seq
@@ -392,6 +408,18 @@ function SessionDiffReviewPanel({
       }
       publish()
     }, SCOPE_SOURCE_TIMEOUT_MS)
+    // Only change the preview at the deadline. The source can still satisfy the request.
+    const targetTimeoutTimer =
+      activeTargetSeq >= 0
+        ? setTimeout(() => {
+            if (stale() || activeTargetSeq === lastConsumedTargetSeqRef.current) return
+            targetDeadlineElapsed = true
+            graceElapsed = true
+            timedOut = true
+            logger.warn('Requested diff scope still pending after target timeout')
+            publish()
+          }, SCOPE_TARGET_TIMEOUT_MS)
+        : undefined
 
     async function loadSource({ key, pluginId, contribution }: (typeof sources)[number]) {
       let scopes: LoadedScopeEntry[] = []
@@ -421,6 +449,7 @@ function SessionDiffReviewPanel({
     return () => {
       clearTimeout(graceTimer)
       clearTimeout(timeoutTimer)
+      clearTimeout(targetTimeoutTimer)
       controller.abort()
     }
   }, [active, orderedSources, createSourceContext, pluginI18nVersion, refreshSeq, targetRequest, builtInSource])
@@ -431,6 +460,10 @@ function SessionDiffReviewPanel({
     target &&
     target.kind !== 'tool-call' &&
     (targetRequest.seq !== startedTargetSeq || unmatchedTargetScopeId === undefined)
+  )
+
+  const targetTimedOut = Boolean(
+    awaitingTarget && targetRequest && targetRequest.seq === startedTargetSeq && timedOutTargetSeq === targetRequest.seq
   )
 
   // Load files for the selected scope.
@@ -565,6 +598,7 @@ function SessionDiffReviewPanel({
       lastConsumedTargetSeqRef.current = latestTargetSeqRef.current
     }
     pendingFilePathRef.current = null
+    setTimedOutTargetSeq(-1)
     setUnmatchedTargetScopeId(null)
   }, [])
 
@@ -673,6 +707,23 @@ function SessionDiffReviewPanel({
       }
     />
   )
+  const missingTarget = unmatchedTargetScopeId && !awaitingTarget
+  const showNoticeInBody = (targetTimedOut || missingTarget) && (!selectedScope || !hasFiles)
+  const targetUnavailableNotice = (
+    <div
+      data-testid="diff-scope-unavailable-notice"
+      className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
+      <div className="min-w-0">
+        {targetTimedOut ? t('agent.diff.scope_temporarily_unavailable') : t('agent.diff.scope_unavailable')}
+        {(showNoticeInBody || targetTimedOut) && target?.filePath ? (
+          <div className="wrap-anywhere font-mono">{target.filePath}</div>
+        ) : null}
+      </div>
+      <Button type="button" variant="outline" size="sm" onClick={handleRefresh}>
+        {t('agent.diff.refresh')}
+      </Button>
+    </div>
+  )
   const treeContent = (
     <DiffFileTree
       files={files}
@@ -751,7 +802,9 @@ function SessionDiffReviewPanel({
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="p-2">
-          {awaitingTarget || diffLoading || filesLoading ? (
+          {targetTimedOut ? (
+            targetUnavailableNotice
+          ) : awaitingTarget || diffLoading || filesLoading ? (
             <div className="py-8">{loadingState}</div>
           ) : diffError ? (
             <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
@@ -932,18 +985,14 @@ function SessionDiffReviewPanel({
         </div>
       </div>
 
-      {unmatchedTargetScopeId && !awaitingTarget ? (
-        <div
-          data-testid="diff-scope-unavailable-notice"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-warning-border bg-warning-subtle px-3 py-1.5 text-xs text-warning-subtle-foreground">
-          <span>{t('agent.diff.scope_unavailable')}</span>
-          <Button type="button" variant="outline" size="sm" onClick={handleRefresh}>
-            {t('agent.diff.refresh')}
-          </Button>
+      {missingTarget || showNoticeInBody ? (
+        <div className={showNoticeInBody ? 'flex min-h-0 flex-1 items-center justify-center p-4' : 'shrink-0'}>
+          {targetUnavailableNotice}
         </div>
       ) : null}
 
-      {!hasFiles && (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
+      {showNoticeInBody ? null : !hasFiles &&
+        (awaitingTarget || (!scopesLoaded && !selectedScope) || (selectedScope && filesLoading)) ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">{loadingState}</div>
       ) : !selectedScope || !hasFiles ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">

@@ -344,6 +344,102 @@ describe('DiffReviewPanel', () => {
     }
   )
 
+  it.each([
+    ['cold', 'late result'],
+    ['already open', 'late result'],
+    ['cold', 'refresh'],
+    ['already open', 'refresh'],
+    ['already open', 'manual selection'],
+    ['cold', 'rejection']
+  ])('retains a stalled scope target until recovery or dismissal (%s, %s)', async (initial, outcome) => {
+    vi.useFakeTimers()
+    try {
+      const filePath = 'beta-mcv.txt'
+      const request = { seq: 1, target: { ...workspaceTarget.target, filePath } }
+      const source = makeTurnBuiltInSource()
+      if (initial === 'cold') source.listScopes = () => []
+      const stalled = Promise.withResolvers<typeof workspaceScopes>()
+      const retry = Promise.withResolvers<typeof workspaceScopes>()
+      let signal: AbortSignal | undefined
+      let pending = stalled
+      const registry = registerWorkspaceSource(
+        (ctx) => {
+          signal = ctx.signal
+          return pending.promise
+        },
+        async () => [...savedFiles, { ...savedFiles[0], path: filePath }]
+      )
+      const panel = (targetRequest?: typeof request) => (
+        <DiffReviewPanel
+          active
+          scope={baseSessionScope}
+          builtInSource={source}
+          registry={registry}
+          targetRequest={targetRequest}
+        />
+      )
+      const { rerender } = render(panel(initial === 'cold' ? request : undefined))
+      if (initial === 'already open') {
+        await act(() => vi.advanceTimersByTimeAsync(200))
+        expectSelection('session:all', 'src/a.ts')
+        rerender(panel(request))
+      }
+
+      const expectPending = () => {
+        expect(screen.getByRole('status')).toHaveTextContent(en['agent.diff.loading'])
+        expect(screen.getByRole('status')).toHaveTextContent(filePath)
+        expect(screen.queryByTestId('diff-scope-unavailable-notice')).toBeNull()
+        expect(screen.queryByTestId('styled-diff-view')).toBeNull()
+        expect(screen.queryByText('agent.diff.empty.title')).toBeNull()
+      }
+      await act(() => vi.advanceTimersByTimeAsync(14_999))
+      expectPending()
+      await act(() => vi.advanceTimersByTimeAsync(1))
+      expect(screen.queryByText(en['agent.diff.loading'])).toBeNull()
+      expect(screen.queryByText('agent.diff.empty.title')).toBeNull()
+      expect(screen.queryByTestId('styled-diff-view')).toBeNull()
+      const notice = screen.getByTestId('diff-scope-unavailable-notice')
+      expect(notice).toHaveTextContent('agent.diff.scope_temporarily_unavailable')
+      expect(notice).toHaveTextContent(filePath)
+      const refresh = within(notice).getByRole('button', { name: 'agent.diff.refresh' })
+      expect(refresh).toBeEnabled()
+      expect(signal?.aborted).toBe(false)
+
+      if (outcome === 'rejection') {
+        await act(async () => stalled.reject(new Error('Git status failed')))
+        const missing = screen.getByTestId('diff-scope-unavailable-notice')
+        expect(missing).toHaveTextContent('agent.diff.scope_unavailable')
+        expect(within(missing).getByRole('button', { name: 'agent.diff.refresh' })).toBeEnabled()
+        expect(screen.queryByText('agent.diff.empty.title')).toBeNull()
+        return
+      }
+      if (outcome === 'manual selection') {
+        fireEvent.click(screen.getByRole('button', { name: /deleted.ts/ }))
+        await act(() => vi.advanceTimersByTimeAsync(0))
+        expect(screen.queryByTestId('diff-scope-unavailable-notice')).toBeNull()
+        expectSelection('session:all', 'src/deleted.ts')
+      }
+      if (outcome === 'refresh') {
+        const previous = signal
+        pending = retry
+        fireEvent.click(refresh)
+        expect(previous?.aborted).toBe(true)
+        expectPending()
+      }
+      await act(async () => pending.resolve(workspaceScopes))
+      expect(screen.queryByTestId('diff-scope-unavailable-notice')).toBeNull()
+      expect(screen.queryByText('agent.diff.empty.title')).toBeNull()
+      if (outcome === 'manual selection') expectSelection('session:all', 'src/deleted.ts')
+      else {
+        expect(screen.getByTestId('diff-scope-picker')).toHaveTextContent('Working tree')
+        expect(within(screen.getByRole('treeitem', { selected: true })).getByTitle(filePath)).toBeInTheDocument()
+        expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:beta-mcv.txt')
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps manual choices through recovery and a later same-scope file refresh', async () => {
     const user = userEvent.setup()
     const slow = Promise.withResolvers<typeof workspaceFiles>()
