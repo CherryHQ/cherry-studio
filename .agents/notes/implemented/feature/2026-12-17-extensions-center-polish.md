@@ -39,7 +39,7 @@ The Extensions Center UI is refined in place. No data model, IPC, or preference 
 - Skills: the source picker is a dropdown (`SkillSourceMenu`) at the start of the category row; categories are ranked by size and domains with fewer than five skills fold into `Other`; section headings show counts; icon-less skills use monogram tiles; featured cards show an author and download line.
 - Skill detail: recommendation, stars, and source are parsed into separate fields, and the category is a header badge without duplicates.
 - Agents: 39 upstream groups map onto 14 categories, the count is shown before the catalog loads, the `Add` menu creates or imports agents, and the card keeps a single add action (copy-description lives only in the detail dialog).
-- Card actions are text `Install` / `Configure` buttons whose installed hover stays neutral; MCP source tabs are underline tabs and the `Add` button is outline.
+- Card actions are 28 px round icon buttons labelled by tooltip; an installed check turns into a neutral × on hover. MCP source tabs are pills like the category filter, and the `Add` button stays filled.
 
 ### Sources and Scan
 
@@ -70,7 +70,7 @@ The Extensions Center UI is refined in place. No data model, IPC, or preference 
 - AC4 — #28641 renderer tests for the Plugins, Skills, and MCP search fields, row actions, and MCP version line, plus Electron hover checks of `More` and tooltips.
 - AC5 — #28638 `MarketplacePage`, `RegistrySkillsCatalog`, and `MarketplaceSkillDialog` tests, including category ranking whose fault injection (ignoring the minimum size) surfaces a `Legal` pill.
 - AC6 — #28638 `marketplaceTemplateCatalog` and `MarketplaceTemplates` tests, including "keeps the card to a single add action", plus Electron captures of Discover agents.
-- AC7 — #28638 light/dark Electron captures of underline MCP tabs, outline `Add`, author/download lines, and text card buttons.
+- AC7 — #28638 light/dark Electron captures of author/download lines, round icon card actions, pill MCP tabs, and the filled `Add` button.
 - AC8 — `ExtensionsSourcesPage.test.tsx` "opens on built-in registries and shows counted Built-in / Custom tabs" and `ExtensionsCenter.test.tsx` Scan tests for tab order, `Skills` default, and "lists every candidate in the selected tab without collapsing"; fault injection (defaulting Scan to `Plugins`, slicing plugins to two, defaulting Sources to `Custom`) fails them.
 - AC9 — Each layer ran `pnpm i18n:check`, `pnpm typecheck:web`, `oxlint`, and the affected renderer Vitest files.
 - AC10 — Light and dark Electron captures are published as verification artifacts on #28638, #28641, and this layer, and this move passes `pnpm agent-notes:check-transition` and `pnpm docs:check`.

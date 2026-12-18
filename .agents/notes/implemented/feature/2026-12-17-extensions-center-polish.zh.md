@@ -39,7 +39,7 @@ Status: implemented
 - 技能：来源选择器是分类行开头的下拉菜单（`SkillSourceMenu`）；分类按数量排序，少于五个技能的领域归入「其他」；分组标题显示数量；没有图标的技能使用首字母方块；精选卡片显示作者和下载量。
 - 技能详情：推荐理由、Stars 和来源解析为独立字段，分类改为标题旁的徽标，不再重复。
 - 智能体：39 个上游分组映射为 14 个分类；目录加载前也显示数量；「添加」菜单可以新建或导入智能体；卡片只保留一个添加操作（复制描述只在详情弹窗里）。
-- 卡片操作是文字「安装」/「配置」按钮，已安装状态悬停时保持中性色；MCP 来源标签是下划线标签，「添加」按钮是描边样式。
+- 卡片操作是 28 px 圆形图标按钮，用提示显示名称；已安装的对勾悬停时变成中性色 ×。MCP 来源标签和分类筛选一样是胶囊，「添加」按钮保持实心。
 
 ### 来源与扫描
 
@@ -70,7 +70,7 @@ Status: implemented
 - AC4 — #28641 中插件、技能、MCP 搜索框、行操作和 MCP 版本行的渲染测试，以及「更多」和提示的 Electron 悬停检查。
 - AC5 — #28638 的 `MarketplacePage`、`RegistrySkillsCatalog` 和 `MarketplaceSkillDialog` 测试，其中分类排序测试在注入故障（忽略最小数量）时会多出 `Legal` 胶囊而失败。
 - AC6 — #28638 的 `marketplaceTemplateCatalog` 和 `MarketplaceTemplates` 测试（包括 "keeps the card to a single add action"），以及发现页智能体的 Electron 截图。
-- AC7 — #28638 中下划线 MCP 标签、描边「添加」、作者/下载量行和文字卡片按钮的浅色/深色 Electron 截图。
+- AC7 — #28638 中作者/下载量行、圆形图标卡片操作、胶囊 MCP 标签和实心「添加」按钮的浅色/深色 Electron 截图。
 - AC8 — `ExtensionsSourcesPage.test.tsx` 的 "opens on built-in registries and shows counted Built-in / Custom tabs"，以及 `ExtensionsCenter.test.tsx` 中覆盖标签顺序、默认 `技能` 和 "lists every candidate in the selected tab without collapsing" 的扫描测试；注入故障（扫描默认 `插件`、插件只取两项、来源默认 `自定义`）时这些测试会失败。
 - AC9 — 每一层都运行了 `pnpm i18n:check`、`pnpm typecheck:web`、`oxlint` 和受影响的渲染进程 Vitest 文件。
 - AC10 — 浅色和深色 Electron 截图作为验证产物发布在 #28638、#28641 和本层 PR 上，本次迁移通过 `pnpm agent-notes:check-transition` 和 `pnpm docs:check`。
