@@ -713,10 +713,14 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 
-  it('keeps duplicate JSON open and imports a corrected same-name configuration', async () => {
+  it('wraps a long duplicate name and imports a corrected same-name configuration', async () => {
     const user = userEvent.setup()
-    const server = { name: 'qa_json_probe', command: 'npx', args: ['-y', '@modelcontextprotocol/server-everything'] }
-    const config = JSON.stringify({ mcpServers: { qa_json_probe: { command: server.command, args: server.args } } })
+    const server = {
+      name: 'LongConnectorName'.repeat(20),
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-everything']
+    }
+    const config = JSON.stringify({ mcpServers: { first: server, second: server } })
     const changed = { ...server, env: { MODE: 'other' } }
     mocks.importMcpServers
       .mockRejectedValueOnce(
@@ -736,13 +740,16 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     fireEvent.change(editor, { target: { value: config } })
     const add = within(dialog).getByRole('button', { name: 'Add' })
     await user.click(add)
-    const message = 'MCP server already exists: qa_json_probe'
-    expect(await within(dialog).findByText(message)).toBeVisible()
+    const message = `MCP server already exists: ${server.name}`
+    const inlineError = await within(dialog).findByText(message)
+    expect(inlineError).toBeVisible()
+    // Unbroken names must not set the intrinsic width of the form grid.
+    expect(inlineError).toHaveClass('wrap-anywhere')
     expect(mocks.toastError).toHaveBeenCalledWith(message)
     expect(editor).toHaveValue(config)
     expect(mocks.patch).not.toHaveBeenCalled()
     expect(mocks.addMcpServer).not.toHaveBeenCalled()
-    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { qa_json_probe: changed } }) } })
+    fireEvent.change(editor, { target: { value: JSON.stringify({ mcpServers: { first: changed } }) } })
     await user.click(add)
     const submitted = mocks.importMcpServers.mock.calls.at(-1)?.[0]?.[0]
     expect(submitted).toMatchObject({ ...changed, isActive: false, isTrusted: false })

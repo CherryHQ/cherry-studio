@@ -158,14 +158,17 @@ describe('AddMcpServerModal', () => {
     const config = JSON.stringify({ mcpServers: { demo: { command: 'npx' } } })
     render(<AddMcpServerModal visible onClose={onClose} onSuccess={onSuccess} initialImportMethod="json" />)
     const editor = screen.getByRole('textbox', { name: 'server config' })
+    const user = userEvent.setup()
     fireEvent.change(editor, { target: { value: config } })
-    await userEvent.setup().click(screen.getByRole('button', { name: 'common.confirm' }))
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }))
     const message = 'settings.mcp.addServer.importFrom.alreadyExists'
     expect(await screen.findByText(message)).toBeVisible()
     expect(mocks.toastError).toHaveBeenCalledWith(message)
     expect(editor).toHaveValue(config)
     expect(onClose).not.toHaveBeenCalled()
     expect(mocks.patch).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'common.cancel' }))
+    expect(onClose).toHaveBeenCalledOnce()
   })
 
   it('shows the HTTP requirement instead of importing Kling as an in-memory server', async () => {

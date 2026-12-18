@@ -395,7 +395,7 @@ const AddMcpServerModal: FC<AddMcpServerModalProps> = ({
                         }}
                       />
                     </FormControl>
-                    <FormMessage />
+                    <FormMessage className="max-h-[12vh] overflow-y-auto wrap-anywhere" />
                   </FormItem>
                 )}
               />
