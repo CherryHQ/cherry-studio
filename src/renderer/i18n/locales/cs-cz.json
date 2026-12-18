@@ -3290,6 +3290,8 @@
   "marketplace.partial_install": "Nainstalováno {{installed}}/{{total}}",
   "marketplace.published": "Zveřejněno",
   "marketplace.resource_type": "Typ",
+  "marketplace.scan_failed": "Repozitář se nepodařilo prohledat. Zobrazují se známé dovednosti.",
+  "marketplace.scanning_repository": "Prohledávání repozitáře…",
   "marketplace.search_placeholder": "Hledat zdroje",
   "marketplace.subscription.add": "Přidat zdroj odběru",
   "marketplace.subscription.description": "Vložte odkaz na Claude Code Marketplace (owner/repo nebo marketplace.json), repozitář GitHub, RSS nebo JSON Feed. Cherry bude odebírat aktualizace.",

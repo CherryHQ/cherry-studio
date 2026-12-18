@@ -3324,6 +3324,8 @@
   "marketplace.partial_install": "Установлено {{installed}}/{{total}}",
   "marketplace.published": "Дата публикации",
   "marketplace.resource_type": "Тип",
+  "marketplace.scan_failed": "Не удалось просканировать репозиторий. Показаны только известные навыки.",
+  "marketplace.scanning_repository": "Сканирование репозитория…",
   "marketplace.search_placeholder": "Поиск ресурсов",
   "marketplace.subscription.add": "Добавить источник подписки",
   "marketplace.subscription.description": "Вставьте ссылку на Claude Code Marketplace (owner/repo или marketplace.json), репозиторий GitHub, RSS или JSON Feed. Cherry подпишется на обновления.",

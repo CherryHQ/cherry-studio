@@ -105,6 +105,10 @@ export type GithubSkillLocation = {
 
 const GITHUB_REPO_PART = /^[a-zA-Z0-9_.-]+$/
 
+export function isSkillsShPart(part: string): boolean {
+  return GITHUB_REPO_PART.test(part) && part !== '.' && part !== '..'
+}
+
 function invalidPathPart(part: string): boolean {
   // A decoded `/` would silently change the depth the installer resolves, `\` does the same on
   // Windows, and a NUL cannot reach the filesystem; none can name a real GitHub entry.

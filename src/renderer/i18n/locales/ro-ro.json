@@ -3290,6 +3290,8 @@
   "marketplace.partial_install": "Instalate {{installed}}/{{total}}",
   "marketplace.published": "Publicat",
   "marketplace.resource_type": "Tip",
+  "marketplace.scan_failed": "Depozitul nu a putut fi scanat. Sunt afișate doar abilitățile cunoscute.",
+  "marketplace.scanning_repository": "Se scanează depozitul…",
   "marketplace.search_placeholder": "Caută resurse",
   "marketplace.subscription.add": "Adaugă o sursă de abonament",
   "marketplace.subscription.description": "Lipiți un link Claude Code Marketplace (owner/repo sau marketplace.json), depozit GitHub, RSS sau JSON Feed. Cherry se va abona la actualizări.",

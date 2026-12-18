@@ -64,6 +64,14 @@ export const skillRequestSchemas = {
     input: z.object({ id: z.string().min(1) }),
     output: z.custom<MarketplaceSkillDetail>()
   }),
+  'skill.marketplace.scan_repo': defineRoute({
+    input: z.object({ repository: z.string() }),
+    output: z.array(z.string())
+  }),
+  'skill.marketplace.install_repo': defineRoute({
+    input: z.object({ installSources: z.array(z.string()).min(1) }),
+    output: z.array(z.object({ installSource: z.string(), error: z.string() }))
+  }),
   'skill.marketplace.install': defineRoute({
     input: z.object({ id: z.string().min(1) }),
     output: z.custom<MarketplaceInstallResult>()

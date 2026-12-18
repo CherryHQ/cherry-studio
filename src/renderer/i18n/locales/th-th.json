@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "ติดตั้งแล้ว {{installed}}/{{total}}",
   "marketplace.published": "วันที่เผยแพร่",
   "marketplace.resource_type": "ประเภท",
+  "marketplace.scan_failed": "สแกนคลังโค้ดไม่ได้ แสดงเฉพาะทักษะที่พบแล้ว",
+  "marketplace.scanning_repository": "กำลังสแกนคลังโค้ด…",
   "marketplace.search_placeholder": "ค้นหาทรัพยากร",
   "marketplace.subscription.add": "เพิ่มแหล่งสมัครรับข้อมูล",
   "marketplace.subscription.description": "วางลิงก์ Claude Code Marketplace (owner/repo หรือ marketplace.json), ที่เก็บ GitHub, RSS หรือ JSON Feed แล้ว Cherry จะติดตามการอัปเดตให้อัตโนมัติ",

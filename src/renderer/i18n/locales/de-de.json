@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "{{installed}}/{{total}} installiert",
   "marketplace.published": "Veröffentlicht",
   "marketplace.resource_type": "Typ",
+  "marketplace.scan_failed": "Repository konnte nicht durchsucht werden. Nur bekannte Skills werden angezeigt.",
+  "marketplace.scanning_repository": "Repository wird durchsucht…",
   "marketplace.search_placeholder": "Ressourcen suchen",
   "marketplace.subscription.add": "Abonnementquelle hinzufügen",
   "marketplace.subscription.description": "Fügen Sie einen Link zu Claude Code Marketplace (owner/repo oder marketplace.json), einem GitHub-Repository, RSS oder JSON Feed ein. Cherry abonniert dessen Updates.",

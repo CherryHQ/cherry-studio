@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "{{installed}}/{{total}} yüklendi",
   "marketplace.published": "Yayın tarihi",
   "marketplace.resource_type": "Tür",
+  "marketplace.scan_failed": "Depo taranamadı. Yalnızca bilinen beceriler gösteriliyor.",
+  "marketplace.scanning_repository": "Depo taranıyor…",
   "marketplace.search_placeholder": "Kaynak ara",
   "marketplace.subscription.add": "Abonelik kaynağı ekle",
   "marketplace.subscription.description": "Bir Claude Code Marketplace (owner/repo veya marketplace.json), GitHub deposu, RSS veya JSON Feed bağlantısı yapıştırın. Cherry güncellemelerine abone olacaktır.",

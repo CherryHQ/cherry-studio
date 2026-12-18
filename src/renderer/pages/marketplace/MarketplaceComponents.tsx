@@ -60,7 +60,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   children
 }: {
   name: string
-  description: string
+  description: ReactNode
   selectableDescription?: boolean
   icon: ReactNode
   onOpen: (event: MouseEvent<HTMLButtonElement>) => void

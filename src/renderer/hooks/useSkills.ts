@@ -423,6 +423,20 @@ export function useSkillInstall() {
     [beginInstalling, finishInstalling, invalidate]
   )
 
+  const installRepository = useCallback(
+    async (installSources: string[]) => {
+      try {
+        const failures = await ipcApi.request('skill.marketplace.install_repo', { installSources })
+        if (failures.length < installSources.length) await refreshSkillsBestEffort(invalidate)
+        return new Map(failures.map(({ installSource, error }) => [installSource, error]))
+      } catch (error) {
+        const message = skillErrorMessage(error)
+        return new Map(installSources.map((id) => [id, message]))
+      }
+    },
+    [invalidate]
+  )
+
   const installFromZip = useCallback(
     async (zipFilePath: string): Promise<InstalledSkill | null> => {
       beginInstalling('zip')
@@ -463,5 +477,5 @@ export function useSkillInstall() {
     [installingCounts]
   )
 
-  return { installingKey, isInstalling, install, installFromZip, installFromDirectory }
+  return { installingKey, isInstalling, install, installRepository, installFromZip, installFromDirectory }
 }

@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "{{installed}}/{{total}}개 설치됨",
   "marketplace.published": "등록됨",
   "marketplace.resource_type": "유형",
+  "marketplace.scan_failed": "저장소를 검색하지 못했습니다. 확인된 스킬만 표시합니다.",
+  "marketplace.scanning_repository": "저장소 검색 중…",
   "marketplace.search_placeholder": "리소스 검색",
   "marketplace.subscription.add": "구독 소스 추가",
   "marketplace.subscription.description": "Claude Code Marketplace(owner/repo 또는 marketplace.json), GitHub 저장소, RSS 또는 JSON Feed 링크를 붙여넣으면 업데이트를 구독합니다.",

@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "{{installed}}/{{total}} インストール済み",
   "marketplace.published": "公開日",
   "marketplace.resource_type": "種類",
+  "marketplace.scan_failed": "リポジトリをスキャンできませんでした。取得済みのスキルのみ表示しています。",
+  "marketplace.scanning_repository": "リポジトリをスキャン中…",
   "marketplace.search_placeholder": "リソースを検索",
   "marketplace.subscription.add": "購読元を追加",
   "marketplace.subscription.description": "Claude Code Marketplace（owner/repo または marketplace.json）、GitHub リポジトリ、RSS、または JSON Feed のリンクを貼り付けると、更新を購読します。",

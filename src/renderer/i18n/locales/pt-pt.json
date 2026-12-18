@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "{{installed}}/{{total}} instaladas",
   "marketplace.published": "Publicação",
   "marketplace.resource_type": "Tipo",
+  "marketplace.scan_failed": "Não foi possível analisar o repositório. Apenas são apresentadas as competências conhecidas.",
+  "marketplace.scanning_repository": "A analisar o repositório…",
   "marketplace.search_placeholder": "Pesquisar recursos",
   "marketplace.subscription.add": "Adicionar fonte de subscrição",
   "marketplace.subscription.description": "Cole uma ligação de Claude Code Marketplace (owner/repo ou marketplace.json), repositório GitHub, RSS ou JSON Feed. O Cherry irá subscrever as atualizações.",

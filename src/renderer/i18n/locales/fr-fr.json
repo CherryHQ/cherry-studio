@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "{{installed}}/{{total}} installées",
   "marketplace.published": "Publication",
   "marketplace.resource_type": "Type",
+  "marketplace.scan_failed": "Impossible d’analyser le dépôt. Seules les compétences connues sont affichées.",
+  "marketplace.scanning_repository": "Analyse du dépôt…",
   "marketplace.search_placeholder": "Rechercher des ressources",
   "marketplace.subscription.add": "Ajouter une source d’abonnement",
   "marketplace.subscription.description": "Collez un lien Claude Code Marketplace (owner/repo ou marketplace.json), dépôt GitHub, flux RSS ou JSON Feed. Cherry s'abonnera à ses mises à jour.",

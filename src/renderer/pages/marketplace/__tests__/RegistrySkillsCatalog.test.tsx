@@ -145,7 +145,7 @@ it('reveals more skills at the scroll sentinel and returns keyboard focus after 
         skills: Array.from({ length: 31 }, (_, index) => ({
           skillId: 'skill-' + index,
           name: 'Skill ' + index,
-          source: 'owner/repo',
+          source: 'owner/repo-' + index,
           installs: 1
         })),
         page: 0,
@@ -169,4 +169,98 @@ it('reveals more skills at the scroll sentinel and returns keyboard focus after 
   expect(screen.getByRole('dialog')).toBeVisible()
   await user.keyboard('{Escape}')
   await waitFor(() => expect(opener).toHaveFocus())
+})
+
+it('merges repositories across pages, skips sites and installs a discovered member by name', async () => {
+  const user = userEvent.setup()
+  const pages = [
+    [
+      ['open.feishu.cn', 'lark-doc'],
+      ['owner/repo', 'first']
+    ],
+    [
+      ['Owner/Repo', 'second'],
+      ['owner/repo', 'first']
+    ]
+  ]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      const page = Number(url.split('/').at(-1))
+      return {
+        ok: true,
+        json: async () => ({
+          page,
+          hasMore: page === 0,
+          skills: pages[page].map(([source, name]) => ({ source, name, skillId: name, installs: 5 }))
+        })
+      }
+    })
+  )
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <Catalog />
+    </SWRConfig>
+  )
+  const group = await screen.findByRole('button', { name: /owner\/repo.*second/ })
+  expect(screen.queryByText('lark-doc')).toBeNull()
+  expect(ipcApi.request).not.toHaveBeenCalledWith('skill.marketplace.scan_repo', expect.anything())
+  vi.mocked(ipcApi.request).mockResolvedValueOnce(['first', 'third']).mockResolvedValueOnce([])
+  await user.click(group)
+  await user.click(await screen.findByRole('checkbox', { name: 'third' }))
+  await user.click(screen.getByRole('button', { name: /Install now/ }))
+  await waitFor(() =>
+    expect(ipcApi.request).toHaveBeenCalledWith('skill.marketplace.install_repo', {
+      installSources: ['skills.sh:owner/repo/third']
+    })
+  )
+})
+
+it('keeps search matches on scan failure, retries discovery and reuses the successful scan', async () => {
+  const user = userEvent.setup()
+  const skills = ['alpha', 'beta'].map((name) => ({
+    source: 'org/tools',
+    id: 'org/tools/' + name,
+    skillId: name,
+    name,
+    installs: 1
+  }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => ({ ok: true, json: async () => ({ skills, query: 'tools', count: 2 }) }))
+  )
+  render(
+    <SWRConfig value={{ provider: () => new Map() }}>
+      <RegistrySkillsCatalog source="skills.sh" query="tools" active />
+    </SWRConfig>
+  )
+  expect(screen.getByRole('status')).toBeVisible()
+  const opener = await screen.findByRole('button', { name: /org\/tools/ })
+  const request = vi.mocked(ipcApi.request)
+  request.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(['gamma'])
+  await user.click(opener)
+  await screen.findByRole('alert')
+  expect(screen.getByRole('checkbox', { name: 'alpha' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByRole('checkbox', { name: 'gamma' })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(opener).toHaveFocus())
+  await user.click(opener)
+  await screen.findByRole('checkbox', { name: 'gamma' })
+  expect(request.mock.calls.filter(([key]) => key === 'skill.marketplace.scan_repo')).toHaveLength(2)
+  request
+    .mockResolvedValueOnce([{ installSource: 'skills.sh:org/tools/beta', error: 'beta failed' }])
+    .mockResolvedValueOnce([])
+  await user.click(screen.getByRole('button', { name: 'Select All' }))
+  await user.click(screen.getByRole('button', { name: /Install now/ }))
+  await screen.findByText('beta failed')
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Install now (1)' })).toBeEnabled())
+  await user.click(screen.getByRole('button', { name: /Install now/ }))
+  await waitFor(() => expect(screen.queryByText('beta failed')).toBeNull())
+  expect(
+    request.mock.calls.filter(([key]) => key === 'skill.marketplace.install_repo').map(([, input]) => input)
+  ).toEqual([
+    { installSources: ['skills.sh:org/tools/alpha', 'skills.sh:org/tools/beta', 'skills.sh:org/tools/gamma'] },
+    { installSources: ['skills.sh:org/tools/beta'] }
+  ])
 })

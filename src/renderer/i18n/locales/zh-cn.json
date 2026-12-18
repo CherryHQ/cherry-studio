@@ -3286,6 +3286,8 @@
   "marketplace.partial_install": "已安装 {{installed}}/{{total}}",
   "marketplace.published": "上架日期",
   "marketplace.resource_type": "类型",
+  "marketplace.scan_failed": "仓库扫描失败，仅显示已知技能。",
+  "marketplace.scanning_repository": "正在扫描仓库…",
   "marketplace.search_placeholder": "搜索资源",
   "marketplace.subscription.add": "添加订阅源",
   "marketplace.subscription.description": "粘贴 Claude Code Marketplace（owner/repo 或 marketplace.json）、GitHub 仓库、RSS 或 JSON Feed 链接，Cherry 会订阅其扩展更新。",
