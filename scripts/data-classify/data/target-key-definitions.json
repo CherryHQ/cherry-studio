@@ -1300,9 +1300,9 @@
     {
       "targetKey": "feature.plugins.disabled_ids",
       "type": "string[]",
-      "defaultValue": [],
+      "defaultValue": ["builtin.github", "builtin.vcs"],
       "status": "classified",
-      "description": "Plugin IDs explicitly disabled by the user; plugins default to enabled unless listed here (v2 new feature, no v1 source)"
+      "description": "Disabled built-in plugin IDs, with Git and GitHub disabled by default (v2 new feature, no v1 source)"
     },
     {
       "targetKey": "data.backup.webdav.allow_self_signed_tls",
