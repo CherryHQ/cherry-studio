@@ -132,6 +132,11 @@ export class ClientMcpConnection implements McpConnection {
   private readonly interactionStorage = new AsyncLocalStorage<ActiveInteraction>()
   private readonly closeHooks: Array<() => Promise<void>> = [() => this.client.close()]
   private readonly activeRequests = new Map<ActiveInteraction, AbortController>()
+  private connected = false
+  private localClosing = false
+  private transportCloseError?: SdkError
+  private clearPendingRequests?: () => void
+  private transportClosed = false
   private closePromise: Promise<void> | undefined
   private healthCatalogMethod: HealthCatalogMethod | undefined
   private readonly resourceObservations: ResourceObservations
@@ -166,6 +171,7 @@ export class ClientMcpConnection implements McpConnection {
       }
     })
 
+    this.client.onclose = () => this.handleTransportClose()
     this.skills = new SkillsClient(this.client)
     this.resourceObservations = new ResourceObservations(this.client)
     this.client.setNotificationHandler('notifications/resources/updated', async (notification) => {
@@ -244,6 +250,8 @@ export class ClientMcpConnection implements McpConnection {
   public async connect(transport: Transport, options?: ConnectOptions): Promise<void> {
     this.healthCatalogMethod = undefined
     await this.client.connect(transport, options)
+    if (this.transportCloseError) throw this.transportCloseError
+    this.connected = true
     const subscriptions = this.recoverCatalogSubscription()
     this.addCloseHook(() => subscriptions)
     const pending = new Map<string | number, { active: ActiveInteraction; cleanup: () => void }>()
@@ -287,9 +295,10 @@ export class ClientMcpConnection implements McpConnection {
       // Stdio delivers responses from its connect-time listener, outside the caller's async context.
       this.interactionStorage.run(request.active, () => onmessage?.(message, extra))
     }
-    this.addCloseHook(async () => {
+    this.clearPendingRequests = () => {
       for (const request of pending.values()) request.cleanup()
-    })
+    }
+    this.addCloseHook(async () => this.clearPendingRequests?.())
   }
 
   private async recoverCatalogSubscription(): Promise<void> {
@@ -434,6 +443,8 @@ export class ClientMcpConnection implements McpConnection {
     this.activeRequests.set(active, lifetime)
     try {
       return await this.interactionStorage.run(active, () => run(signal))
+    } catch (error) {
+      throw this.unwrapTransportCloseError(error)
     } finally {
       this.activeRequests.delete(active)
       lifetime.abort()
@@ -656,6 +667,18 @@ export class ClientMcpConnection implements McpConnection {
     return this.runTaskToResult(toolName, initialTask, options, false) as Promise<CallToolResult>
   }
 
+  private unwrapTransportCloseError(error: unknown): unknown {
+    const closed = this.transportCloseError
+    if (
+      closed &&
+      error instanceof Error &&
+      error.cause === closed &&
+      (error.name === 'AbortError' || (error as NodeJS.ErrnoException).code === 'ABORT_ERR')
+    )
+      return closed
+    return error
+  }
+
   private async runTaskToResult(
     toolName: string,
     initialTask: CreateTaskResult,
@@ -761,7 +784,7 @@ export class ClientMcpConnection implements McpConnection {
           timeoutMs: 5_000
         }).catch(() => undefined)
       }
-      throw error
+      throw this.unwrapTransportCloseError(error)
     }
   }
 
@@ -1019,9 +1042,36 @@ export class ClientMcpConnection implements McpConnection {
     return record
   }
 
-  private async closeOnce(): Promise<void> {
-    this.subscriptionAbort.abort()
+  private clearGatewayContinuations(): void {
+    for (const record of this.gatewayContinuations.values()) this.tasksExtension.releaseTaskOutputCheck(record.taskId)
     this.gatewayContinuations.clear()
+  }
+
+  private handleTransportClose(): void {
+    if (this.transportClosed) return
+    this.transportClosed = true
+    if (this.localClosing) return
+
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+    this.transportCloseError = error
+    // Let the SDK reject pending RPCs before an abort can send cancellation on the closed transport.
+    queueMicrotask(() => {
+      if (this.localClosing) return
+      this.subscriptionAbort.abort(error)
+      this.clearPendingRequests?.()
+      this.clearGatewayContinuations()
+      this.activeTaskListenSub = undefined
+      this.lastSubscribedTaskIdsKey = ''
+      for (const lifetime of this.activeRequests.values()) lifetime.abort(error)
+      void this.resourceObservations.close().catch(() => undefined)
+      if (this.connected) this.events.closed?.(error)
+    })
+  }
+
+  private async closeOnce(): Promise<void> {
+    this.localClosing = true
+    this.subscriptionAbort.abort()
+    this.clearGatewayContinuations()
     await this.activeTaskListenSub?.close().catch(() => undefined)
     this.activeTaskListenSub = undefined
     for (const lifetime of this.activeRequests.values()) lifetime.abort()

@@ -1145,6 +1145,111 @@ describe('McpRuntimeService connect retry gate', () => {
     connectionFactoryMocks.authorizeExternalScope.mockReset()
   })
 
+  it('evicts an unexpectedly closed connection immediately and allows a fresh request without backoff', async () => {
+    const service = new McpRuntimeService()
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)
+    const close = vi.fn(async () => {})
+    connectionFactoryMocks.createExternal
+      .mockResolvedValueOnce({ ...connection, serverVersion: '1', close })
+      .mockResolvedValueOnce({ ...connection, serverVersion: '2' })
+    expect(await service.getServerVersion(server.id)).toBe('1')
+    const events: McpConnectionEvents = connectionFactoryMocks.createExternal.mock.calls[0][0].events
+    connectionFactoryMocks.createExternal.mock.calls[0][0].log.stdio('stderr before exit')
+    events.log('info', 'server', 'before exit')
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+    events.closed?.(error)
+    expect(status()).toMatchObject({ state: 'error', lastError: 'Connection closed' })
+    expect(await service.getServerVersion(server.id, false)).toBeNull()
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(connectionFactoryMocks.createExternal).toHaveBeenCalledOnce()
+    expect((await service.getServerLogs(server.id)).slice(-3)).toMatchObject([
+      { level: 'stderr', source: 'stdio', message: 'stderr before exit' },
+      { message: expect.stringContaining('before exit') },
+      { level: 'error', source: 'client', message: 'Server connection closed unexpectedly: Connection closed' }
+    ])
+    expect(await service.getServerVersion(server.id)).toBe('2')
+    events.closed?.(error)
+    expect(status()).toMatchObject({ state: 'connected' })
+    expect(await service.getServerVersion(server.id, false)).toBe('2')
+    const setStatus = vi.spyOn(service, 'setServerStatus')
+    await service.stopServer(server.id)
+    expect(setStatus.mock.calls.map(([, state]) => state)).not.toContain('error')
+    expect(status()).toMatchObject({ state: 'disabled' })
+  })
+
+  it('restores tool calls on restart and ignores a late close after stop', async () => {
+    const service = new McpRuntimeService()
+    const status = () => MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)
+    const result = { content: [{ type: 'text', text: 'done' }] }
+    connectionFactoryMocks.createExternal
+      .mockResolvedValueOnce(connection)
+      .mockResolvedValueOnce({ ...connection, health: async () => {}, callTool: async () => result })
+    await service.getServerCapabilities(server.id)
+    expect(status()).toMatchObject({ state: 'connected' })
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+    connectionFactoryMocks.createExternal.mock.calls[0][0].events.closed?.(error)
+    expect(status()).toMatchObject({ state: 'error', lastError: error.message })
+    await service.restartServer(server.id)
+    expect(status()).toMatchObject({ state: 'connected' })
+    await expect(service.callTool({ serverId: server.id, name: 'job', args: {} })).resolves.toMatchObject(result)
+    await service.stopServer(server.id)
+    connectionFactoryMocks.createExternal.mock.calls[1][0].events.closed?.(error)
+    expect(status()).toMatchObject({ state: 'disabled' })
+  })
+
+  it.each(['resolve', 'reject'] as const)(
+    'preserves a disconnect during a health probe without delaying retry (%s)',
+    async (outcome) => {
+      const service = new McpRuntimeService()
+      const health = createDeferred<void>()
+      connectionFactoryMocks.createExternal
+        .mockResolvedValueOnce({ ...connection, health: () => health.promise })
+        .mockResolvedValueOnce({ ...connection, serverVersion: '2' })
+      await service.getServerCapabilities(server.id)
+      const probe = service.getServerCapabilities(server.id)
+      const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+      connectionFactoryMocks.createExternal.mock.calls[0][0].events.closed?.(error)
+      if (outcome === 'reject') health.reject(error)
+      else health.resolve()
+      await expect(probe).rejects.toBe(error)
+      expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)).toMatchObject({ state: 'error' })
+      expect(await service.getServerVersion(server.id)).toBe('2')
+      await service.stopServer(server.id)
+    }
+  )
+
+  it('does not report an error for a server disabled before its close event', async () => {
+    const service = new McpRuntimeService()
+    connectionFactoryMocks.createExternal.mockResolvedValueOnce(connection)
+    await service.getServerCapabilities(server.id)
+    getByIdMock.mockReturnValue({ ...server, isActive: false })
+    const error = new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed')
+    connectionFactoryMocks.createExternal.mock.calls[0][0].events.closed?.(error)
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)).not.toMatchObject({
+      state: 'error'
+    })
+    await service.stopServer(server.id)
+  })
+
+  it('rejects a connection closed before publication without caching it or delaying retry', async () => {
+    const service = new McpRuntimeService()
+    const close = vi.fn(async () => {})
+    connectionFactoryMocks.createExternal
+      .mockImplementationOnce(({ events }) => {
+        events.closed?.(new SdkError(SdkErrorCode.ConnectionClosed, 'Connection closed'))
+        return { ...connection, serverVersion: '1', close }
+      })
+      .mockResolvedValueOnce({ ...connection, serverVersion: '2' })
+    await expect(service.getServerCapabilities(server.id)).rejects.toMatchObject({
+      code: SdkErrorCode.ConnectionClosed
+    })
+    expect(close).toHaveBeenCalledOnce()
+    expect(MockMainCacheServiceUtils.getSharedCacheValue(`mcp.status.${server.id}`)).toMatchObject({ state: 'error' })
+    expect(await service.getServerVersion(server.id, false)).toBeNull()
+    expect(await service.getServerVersion(server.id)).toBe('2')
+    await service.stopServer(server.id)
+  })
+
   it('does not reconnect after a non-retryable failure until restart or a config change', async () => {
     const service = new McpRuntimeService()
     const create = vi.spyOn(service as any, 'createConnection').mockRejectedValueOnce(rejected)
