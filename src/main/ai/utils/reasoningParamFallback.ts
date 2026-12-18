@@ -56,7 +56,7 @@ const QUOTE_PAIRS = new Map([
   ['‘', '’']
 ])
 
-const MAX_ENVELOPE_DEPTH = 6
+const MAX_ENVELOPE_DEPTH = 8
 const JSON_CANDIDATE_PATTERN = /\{\s*"|\[\s*\{/y
 
 function isJsonCandidate(text: string, start: number): boolean {
@@ -407,8 +407,34 @@ function isReasoningEnvelope(
   }
 
   // Only inspect diagnostic fields; values such as FastAPI's input can echo arbitrary request text.
+  const metadataRaw =
+    obj.metadata && typeof obj.metadata === 'object' && !Array.isArray(obj.metadata)
+      ? (obj.metadata as Record<string, unknown>).raw
+      : undefined
+  const checkMetadataRaw = (): boolean => {
+    const rawText = nonEmptyString(metadataRaw)
+    if (rawText !== undefined) return isReasoningText(rawText, depth + 1, remainingKeys, remainingValues)
+    if (
+      Array.isArray(metadataRaw)
+        ? metadataRaw.length > 0 && metadataRaw.every(isErrorObject)
+        : isErrorObject(metadataRaw)
+    ) {
+      if (remainingValues.has(JSON.stringify(metadataRaw))) return false
+      return isReasoningEnvelope(metadataRaw, depth + 1, remainingKeys, remainingValues)
+    }
+    return false
+  }
   const message = nonEmptyString(obj.message) ?? nonEmptyString(obj.detail) ?? nonEmptyString(obj.msg)
-  if (message !== undefined) return isReasoningText(message, depth, remainingKeys, remainingValues)
+  if (message !== undefined) {
+    if (isReasoningText(message, depth, remainingKeys, remainingValues)) return true
+    if (metadataRaw !== undefined) {
+      const sanitized = maskQuotedMultiWordSpans(message)
+      if (!sanitized || blamesNonReasoningParam(sanitized, remainingKeys, true)) return false
+      return checkMetadataRaw()
+    }
+    return false
+  }
+  if (metadataRaw !== undefined && checkMetadataRaw()) return true
   if (Array.isArray(obj.detail)) return isReasoningEnvelope(obj.detail, depth + 1, remainingKeys, remainingValues)
   if (Array.isArray(obj.errors)) return isReasoningEnvelope(obj.errors, depth + 1, remainingKeys, remainingValues)
   return false

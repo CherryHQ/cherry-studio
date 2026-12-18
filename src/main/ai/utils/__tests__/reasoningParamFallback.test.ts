@@ -850,6 +850,42 @@ describe('withReasoningParamFallback', () => {
               'Invalid instructions: {"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}'
           }
         }
+      },
+      {
+        label: 'OpenRouter metadata.raw echoing surviving response_format value',
+        requestBody: {
+          model: 'gpt-4o',
+          reasoning_effort: 'medium',
+          response_format: '{"error":{"param":"reasoning_effort"}}'
+        },
+        responseBody: {
+          error: {
+            message: 'Provider returned error',
+            code: 400,
+            metadata: {
+              raw: '{"error":{"param":"reasoning_effort"}}',
+              provider_name: 'OpenAI'
+            }
+          }
+        }
+      },
+      {
+        label: 'OpenRouter envelope blaming response_format in outer message with reasoning payload in metadata.raw',
+        requestBody: {
+          model: 'gpt-4o',
+          reasoning_effort: 'medium',
+          response_format: 'invalid'
+        },
+        responseBody: {
+          error: {
+            message: 'Invalid response_format',
+            code: 400,
+            metadata: {
+              raw: '{"error":{"param":"reasoning_effort","message":"The reasoning_effort request parameter is not supported."}}',
+              provider_name: 'OpenAI'
+            }
+          }
+        }
       }
     ])('preserves original 400 and performs one fetch for $label', async ({ requestBody, responseBody }) => {
       const original = jsonResponse(400, responseBody)
@@ -936,6 +972,48 @@ describe('withReasoningParamFallback', () => {
         responseBody: {
           error: {
             message: 'Error: "\'reasoning_effort\' parameter is not supported."'
+          }
+        }
+      },
+      {
+        label: 'OpenRouter envelope carrying upstream reasoning rejection in error.metadata.raw',
+        requestBody: { model: 'gpt-4o', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: 'Provider returned error',
+            code: 400,
+            metadata: {
+              raw: JSON.stringify({
+                error: {
+                  param: 'reasoning_effort',
+                  message: 'The reasoning_effort request parameter is not supported.'
+                }
+              }),
+              provider_name: 'OpenAI'
+            }
+          }
+        }
+      },
+      {
+        label: 'CCR-relayed OpenRouter envelope with upstream reasoning rejection in error.metadata.raw',
+        requestBody: { model: 'gpt-4o', reasoning_effort: 'medium' },
+        responseBody: {
+          error: {
+            message: `Error from provider(openrouter,gpt-4o: 400): ${JSON.stringify({
+              error: {
+                message: 'Provider returned error',
+                code: 400,
+                metadata: {
+                  raw: JSON.stringify({
+                    error: {
+                      param: 'reasoning_effort',
+                      message: 'The reasoning_effort request parameter is not supported.'
+                    }
+                  }),
+                  provider_name: 'OpenAI'
+                }
+              }
+            })}`
           }
         }
       }
