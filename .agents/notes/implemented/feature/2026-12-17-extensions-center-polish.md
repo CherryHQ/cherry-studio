@@ -30,7 +30,7 @@ The Extensions Center UI is refined in place. No data model, IPC, or preference 
 ### Lists
 
 - `src/renderer/components/extensions/ExtensionsList.tsx` owns the shared row, grid, pill-tab, and round-action classes and `ExtensionsRowAction`. Plugins, Skills, Agents, MCP, built-in Sources, custom Sources, and Scan candidates render as borderless two-column rows (14 px radius, 10 px × 12 px padding, 12 px bleed, `--accent` hover, no dividers) that switch to two columns at a 640 px container width while keeping their virtualized lists.
-- Lists and Discover cards share one 40 px leading icon tile with a 14 px radius; skill rows show the source repository avatar (Cherry logo for built-in skills); MCP rows show the type tag after the name and the version below it.
+- Lists and Discover cards share one 40 px leading icon tile with a 14 px radius; skill rows show the source repository avatar (Cherry logo for built-in skills); MCP rows show the Discover icon for built-in servers (else the logo, the repository owner's GitHub avatar, or a monogram), the type tag after the name, and the version below it.
 - Icon-only trailing actions use a 28 px round button with a tooltip (`Try now` and agent `Start chat` as a chat icon, Plugins `Configure` as a chevron, custom-source removal as a trash icon); `More` appears on row hover or focus.
 - My Extensions pages use the same `ResourceCatalogSearchInput` field as Discover.
 
