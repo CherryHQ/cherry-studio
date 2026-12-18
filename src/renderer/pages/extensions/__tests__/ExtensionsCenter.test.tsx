@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DataApiErrorFactory, ErrorCode } from '@shared/data/api/errors'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
-import { resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
+import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
 const mocks = vi.hoisted(() => ({
   fileSelect: vi.fn(),
@@ -277,6 +277,33 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
       to: '/app/marketplace/skills/$skillId',
       params: { skillId: 'skill-1' }
     })
+  })
+
+  it('keeps a manifest skill plugin-managed before and after refreshing a system-shaped plugin ID', async () => {
+    const id = 'skill-system-mcv-plugin-deadbeef'
+    const skill = { source: 'plugin' as const, sourcePluginId: id, namespace: id, sourceUrl: null }
+    mocks.pluginsCatalog = [
+      {
+        ...mocks.pluginsCatalog[0],
+        id,
+        manifestSource: '.claude-plugin/plugin.json',
+        skills: [{ id: 'weather', name: 'Weather', relativeDir: 'skills/weather' }]
+      }
+    ]
+    const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+    const checkOwnership = () => {
+      const context = {
+        truePluginIds: result.current.truePluginIds,
+        standaloneWrapperIds: result.current.standaloneSkillWrapperIds,
+        localStandaloneWrapperIds: result.current.localStandaloneSkillWrapperIds
+      }
+      expect(isPluginManagedSkill(skill, context)).toBe(true)
+      expect(resolveEffectiveSkillSource(skill, context)).toBe('plugin')
+    }
+    await waitFor(() => expect(result.current.truePluginIds.has(id)).toBe(true))
+    checkOwnership()
+    await act(() => result.current.refreshPluginsCatalog())
+    checkOwnership()
   })
 
   it('updates local skill origin when a catalog refresh reveals a full plugin', async () => {
