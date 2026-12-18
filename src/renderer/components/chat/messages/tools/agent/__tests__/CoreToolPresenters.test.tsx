@@ -64,6 +64,15 @@ vi.mock('react-i18next', () => ({
 }))
 
 describe('Core tool presenters (AC3, AC8, AC9)', () => {
+  it('does not print the Codex receipt of a silent command', () => {
+    const presentation = resolveCanonicalToolPresentation(
+      { kind: 'shell', command: 'true', terminal: { exitCode: 0 } },
+      { output: { type: 'commandExecution', aggregatedOutput: '', exitCode: 0 } }
+    )
+    expect(presentation.preview).toBeUndefined()
+    expect(presentation.renderBody).toBeUndefined()
+  })
+
   it('AC3: keeps heavy viewers unmounted while Read, Edit, and Bash rows are collapsed', async () => {
     const user = userEvent.setup()
 

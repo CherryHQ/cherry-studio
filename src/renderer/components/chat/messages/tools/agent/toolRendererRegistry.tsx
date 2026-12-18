@@ -88,6 +88,7 @@ function isTerminalReferenceItem(value: unknown): boolean {
 function isTerminalReferenceOnlyOutput(value: unknown): boolean {
   if (value === undefined || value === null || value === '' || value === 'completed' || value === 'failed') return true
   if (isTerminalReferenceItem(value)) return true
+  if (isPlainRecord(value) && value.type === 'commandExecution' && !value.aggregatedOutput) return true
   return Array.isArray(value) && value.every(isTerminalReferenceItem)
 }
 

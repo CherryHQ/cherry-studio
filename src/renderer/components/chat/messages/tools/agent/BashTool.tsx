@@ -26,9 +26,11 @@ function ShellPreview({ text }: { text: string }) {
   // oxlint-disable-next-line no-control-regex -- hide ANSI styling in the plain-text preview.
   const plain = tail.replace(/\u001b\[[0-9;]*m/g, '')
   return (
-    <pre className="m-0 max-h-[7.5rem] overflow-hidden whitespace-pre-wrap break-all font-mono text-xs leading-5 text-muted-foreground">
-      {plain}
-    </pre>
+    <div className="flex max-h-[7.5rem] flex-col justify-end overflow-hidden">
+      <pre className="m-0 shrink-0 whitespace-pre-wrap break-all font-mono text-xs leading-5 text-muted-foreground">
+        {plain}
+      </pre>
+    </div>
   )
 }
 
