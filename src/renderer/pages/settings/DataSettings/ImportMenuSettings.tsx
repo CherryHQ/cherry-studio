@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 import { Avatar, AvatarImage, Button, HelpTooltip } from '@cherrystudio/ui'
 import workbuddyIcon from '@renderer/assets/images/apps/workbuddy.png'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
-import { AgentImportPopup } from '@renderer/components/popups/AgentImportPopup'
 import {
   SettingDivider,
   SettingGroup,
@@ -19,6 +18,7 @@ import { openExternalWebsite } from '@renderer/services/website'
 import { cn } from '@renderer/utils/style'
 import { CodeCli } from '@shared/types/codeCli'
 
+import { AgentImportPopup } from './AgentImportPopup'
 import { dataSettingsFirstGroupClassName } from './dataSettingsStyles'
 import ImportPopup from './ImportPopup'
 import LocalHistoryImportPopup from './LocalHistoryImportPopup'

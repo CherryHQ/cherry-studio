@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, ChevronRight, Download, Loader2, Plus, X } from 'lucide-react'
+import { Check, ChevronRight, Download, Loader2 } from 'lucide-react'
 import { type ComponentProps, memo, type MouseEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,10 +15,20 @@ import {
   EmptyState,
   HorizontalScrollContainer,
   Spinner,
-  ScrollArea,
-  Tooltip
+  ScrollArea
 } from '@cherrystudio/ui'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider } from '@renderer/components/SettingsPrimitives'
 import { cn } from '@renderer/utils/style'
+
+export function MarketplaceFilterBar({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 shrink-0 flex-col">
+      <div className="flex min-h-8 items-center">{children}</div>
+      <SettingDivider className={cn(settingsFlatDividerClassName, 'mt-2 mb-3')} />
+    </div>
+  )
+}
 
 export function MarketplaceCategoryFilter({
   categories,
@@ -38,7 +48,7 @@ export function MarketplaceCategoryFilter({
 }) {
   const { t } = useTranslation()
   return (
-    <div role="group" className={cn('mb-3 shrink-0 pr-4', className)} aria-label={t('marketplace.categories')}>
+    <div role="group" className={cn('min-w-0 flex-1', className)} aria-label={t('marketplace.categories')}>
       <HorizontalScrollContainer
         gap="4px"
         scrollLeftLabel={t('settings.models.filter.scroll_left')}
@@ -89,7 +99,7 @@ export const MarketplaceCard = memo(function MarketplaceCard({
     return (
       <div
         data-testid="marketplace-card"
-        className="relative isolate flex h-full min-w-0 items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-accent focus-within:bg-accent has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
+        className="relative isolate flex h-full min-h-20 min-w-0 items-center gap-3 rounded-xl border border-border-subtle p-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50 has-[[data-marketplace-card-trigger]:focus-visible]:outline-3">
         {icon}
         <div className="min-w-0 flex-1">
           <Button
@@ -117,10 +127,10 @@ export const MarketplaceCard = memo(function MarketplaceCard({
   return (
     <div
       data-testid="marketplace-card"
-      className="flex h-full min-w-0 items-center gap-2 rounded-xl pr-3 transition-colors hover:bg-accent focus-within:bg-accent">
+      className="flex h-full min-w-0 items-center gap-2 rounded-xl border border-border-subtle pr-3 transition-colors hover:bg-accent/50 focus-within:bg-accent/50">
       <Button
         variant="ghost"
-        className="h-auto min-w-0 flex-1 justify-start gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-transparent"
+        className="h-auto min-h-20 min-w-0 flex-1 justify-start gap-3 rounded-xl p-3 text-left hover:bg-transparent"
         onClick={onOpen}>
         {icon}
         <div className="min-w-0 flex-1">
@@ -231,48 +241,14 @@ export function SkillMemberRow({
   )
 }
 
-/**
- * Round icon-only card action whose label shows as a tooltip. `done` shows a check; when the
- * action stays enabled, hovering previews removal with a neutral × instead of a red tint.
- */
-export function MarketplaceCardAction({
-  className,
-  label,
-  done = false,
-  disabled,
-  children,
-  ...props
-}: ComponentProps<typeof Button> & { label?: string; done?: boolean }) {
-  const button = (
+export function MarketplaceCardAction({ className, ...props }: ComponentProps<typeof Button>) {
+  return (
     <Button
       variant="ghost"
       size="icon-sm"
-      disabled={disabled}
-      aria-label={label}
-      className={cn(
-        'group/action size-7 shrink-0 rounded-full bg-foreground/7 text-muted-foreground hover:bg-foreground/12 hover:text-foreground [&_svg]:size-4',
-        className
-      )}
-      {...props}>
-      {children ??
-        (done && !disabled ? (
-          <span className="grid place-items-center [&>svg]:col-start-1 [&>svg]:row-start-1 [&>svg]:transition-[opacity,scale] [&>svg]:duration-150 motion-reduce:[&>svg]:transition-none">
-            <Check className="group-hover/action:scale-60 group-hover/action:opacity-0" />
-            <X className="scale-60 opacity-0 group-hover/action:scale-100 group-hover/action:opacity-100" />
-          </span>
-        ) : done ? (
-          <Check />
-        ) : (
-          <Plus />
-        ))}
-    </Button>
-  )
-  return label ? (
-    <Tooltip content={label} asChild>
-      {button}
-    </Tooltip>
-  ) : (
-    button
+      className={cn('text-muted-foreground size-7 shrink-0 rounded-full bg-background-subtle', className)}
+      {...props}
+    />
   )
 }
 
@@ -313,7 +289,7 @@ export function MarketplaceGrid<T extends { id: string }>({
   })
   if (!virtualized)
     return (
-      <div className="grid grid-cols-1 gap-x-6 gap-y-2 @[720px]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 gap-y-2 @[720px]:grid-cols-2">
         {items.map((item) => (
           <div key={item.id} className="min-w-0">
             {renderItem(item)}
@@ -326,7 +302,7 @@ export function MarketplaceGrid<T extends { id: string }>({
     <ScrollArea
       viewportProps={{ ref: setElement }}
       className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
-      contentProps={{ className: 'pt-[3px] pr-1 pb-4 pl-[3px]' }}
+      contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-grid">
       <div style={{ height: rows.getTotalSize(), position: 'relative' }}>
         {rows.getVirtualItems().map((row) => (
@@ -334,7 +310,7 @@ export function MarketplaceGrid<T extends { id: string }>({
             key={row.key}
             ref={rows.measureElement}
             data-index={row.index}
-            className="absolute top-0 left-0 grid w-full gap-x-6"
+            className="absolute top-0 left-0 grid w-full gap-4"
             style={{
               transform: 'translateY(' + row.start + 'px)',
               gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))'
@@ -351,26 +327,8 @@ export function MarketplaceGrid<T extends { id: string }>({
   )
 }
 
-// Cards bleed 12px past the content edge so their text lines up with the heading.
-function SectionHeading({ entry }: { entry: { title: string; count?: number; isFirstSection: boolean } }) {
-  return (
-    <h2 className={cn('px-3 pb-3 text-sm font-medium', !entry.isFirstSection && 'pt-7')}>
-      {entry.title}
-      {entry.count !== undefined ? (
-        <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{entry.count}</span>
-      ) : null}
-    </h2>
-  )
-}
-
 type VirtualSectionRow<T> =
-  | {
-      readonly type: 'heading'
-      readonly key: string
-      readonly title: string
-      readonly count?: number
-      readonly isFirstSection: boolean
-    }
+  | { readonly type: 'heading'; readonly key: string; readonly title: string; readonly isFirstSection: boolean }
   | { readonly type: 'row'; readonly key: string; readonly items: readonly T[]; readonly isLastInSection: boolean }
 
 export function MarketplaceVirtualSections<T extends { id: string }>({
@@ -379,12 +337,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
   resetScrollKey,
   header
 }: {
-  sections: ReadonlyArray<{
-    readonly key: string
-    readonly title?: string
-    readonly count?: number
-    readonly items: readonly T[]
-  }>
+  sections: ReadonlyArray<{ readonly key: string; readonly title?: string; readonly items: readonly T[] }>
   renderItem: (item: T) => ReactNode
   resetScrollKey?: string
   header?: ReactNode
@@ -425,7 +378,6 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
           type: 'heading',
           key: `heading:${section.key}`,
           title: section.title,
-          count: section.count,
           isFirstSection: sectionIndex === 0
         })
       }
@@ -454,7 +406,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
     <ScrollArea
       viewportProps={{ ref: setElement }}
       className="-mt-[3px] -ml-[3px] min-h-0 flex-1"
-      contentProps={{ className: 'pt-[3px] pr-1 pb-4 pl-[3px]' }}
+      contentProps={{ className: 'pt-[3px] pr-4 pb-4 pl-[3px]' }}
       data-testid="marketplace-virtual-sections">
       {header}
       {virtualRows.length > 0 ? (
@@ -471,7 +423,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
                     data-index={virtualRow.index}
                     className="absolute top-0 left-0 w-full"
                     style={{ transform: `translateY(${virtualRow.start}px)` }}>
-                    <SectionHeading entry={entry} />
+                    <h2 className={cn('pb-3 text-sm font-medium', !entry.isFirstSection && 'pt-7')}>{entry.title}</h2>
                   </div>
                 )
               }
@@ -480,7 +432,7 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
                   key={virtualRow.key}
                   ref={rowVirtualizer.measureElement}
                   data-index={virtualRow.index}
-                  className={cn('absolute top-0 left-0 grid w-full gap-x-6', entry.isLastInSection ? 'pb-0' : 'pb-2')}
+                  className={cn('absolute top-0 left-0 grid w-full gap-4', entry.isLastInSection ? 'pb-0' : 'pb-2')}
                   style={{
                     transform: `translateY(${virtualRow.start}px)`,
                     gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`
@@ -498,11 +450,13 @@ export function MarketplaceVirtualSections<T extends { id: string }>({
           <div>
             {virtualRows.slice(0, 20).map((entry) =>
               entry.type === 'heading' ? (
-                <SectionHeading key={entry.key} entry={entry} />
+                <h2 key={entry.key} className={cn('pb-3 text-sm font-medium', !entry.isFirstSection && 'pt-7')}>
+                  {entry.title}
+                </h2>
               ) : (
                 <div
                   key={entry.key}
-                  className={cn('grid w-full gap-x-6', entry.isLastInSection ? 'pb-0' : 'pb-2')}
+                  className={cn('grid w-full gap-4', entry.isLastInSection ? 'pb-0' : 'pb-2')}
                   style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
                   {entry.items.map((item) => (
                     <div key={item.id} className="min-w-0">
@@ -592,15 +546,12 @@ export function MarketplaceDetailHeader({
   name,
   description,
   type,
-  category,
   icon,
   children
 }: {
   name: string
   description: string
   type: string
-  /** Shown as a quieter badge beside the type. */
-  category?: string
   icon: ReactNode
   children?: ReactNode
 }) {
@@ -618,11 +569,6 @@ export function MarketplaceDetailHeader({
               <Badge variant="secondary" className="shrink-0">
                 {type}
               </Badge>
-              {category ? (
-                <Badge variant="outline" className="shrink-0 border-border-subtle">
-                  {category}
-                </Badge>
-              ) : null}
             </div>
             {children}
           </div>

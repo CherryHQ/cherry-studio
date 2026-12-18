@@ -21,21 +21,6 @@ import {
 import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
 import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 
-// Curated long descriptions append labelled paragraphs (Chinese labels in every language).
-const LONG_DESCRIPTION_FIELD = /^(推荐理由|分类|推荐来源|中文适配|Stars|来源)\s*[:：]\s*([\s\S]*)$/
-
-/** Splits a curated long description into its free-text intro and labelled fields. */
-export function parseSkillLongDescription(value: string) {
-  const fields: Record<string, string> = {}
-  const intro: string[] = []
-  for (const paragraph of value.split(/\n{2,}/)) {
-    const match = paragraph.trim().match(LONG_DESCRIPTION_FIELD)
-    if (match) fields[match[1]] = match[2].trim()
-    else if (paragraph.trim()) intro.push(paragraph.trim())
-  }
-  return { intro: intro.join('\n\n'), fields }
-}
-
 type Props = {
   skill: MarketplaceSkill | null
   fetchDetail?: boolean
@@ -131,17 +116,6 @@ export function MarketplaceSkillDialog({
   const language = [detail?.longDescription.zh, detail?.longDescription.en]
     .map((description) => description?.match(/^\s*中文适配[：:][ \t]*([^\r\n]*)/m)?.[1].trim())
     .find(Boolean)
-  const { intro, fields } = parseSkillLongDescription(detail ? text(detail.longDescription) : '')
-  const compact = new Intl.NumberFormat(i18n.resolvedLanguage, { notation: 'compact' })
-  const stars = Number(fields.Stars) || 0
-  const category = MARKETPLACE_CATEGORY_KEYS[item.domain] ? t(MARKETPLACE_CATEGORY_KEYS[item.domain]) : item.domain
-  const author = item.author.replace(/^@/, '')
-  const details = [
-    [t('marketplace.recommended_by'), fields.推荐来源 && fields.推荐来源 !== author ? fields.推荐来源 : ''],
-    [t('common.language'), language ?? ''],
-    [t('marketplace.version'), stars ? item.version : ''],
-    [t('marketplace.tags'), fields.分类 && fields.分类 !== category ? fields.分类 : '']
-  ].filter(([, value]) => value)
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -154,9 +128,10 @@ export function MarketplaceSkillDialog({
           name={text(item.name)}
           description={text(item.description) || text(item.name)}
           type={t('marketplace.type.skill')}
-          category={category}
-          icon={<MarketplaceSkillIcon skill={item} name={text(item.name)} large />}>
-          {author ? <p className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">@{author}</p> : null}
+          icon={<MarketplaceSkillIcon skill={item} large />}>
+          <p className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
+            {[item.author ? `@${item.author}` : '', published].filter(Boolean).join(' · ')}
+          </p>
         </MarketplaceDetailHeader>
 
         <MarketplaceDetailBody>
@@ -164,33 +139,34 @@ export function MarketplaceSkillDialog({
             items={[
               {
                 label: t('marketplace.downloads'),
-                value: item.downloads === null ? '' : compact.format(item.downloads)
+                value:
+                  item.downloads === null
+                    ? ''
+                    : new Intl.NumberFormat(i18n.resolvedLanguage, { notation: 'compact' }).format(item.downloads)
               },
-              stars
-                ? { label: t('marketplace.stars'), value: compact.format(stars) }
-                : { label: t('marketplace.version'), value: item.version },
-              { label: t('marketplace.published'), value: published }
+              { label: t('marketplace.version'), value: item.version || '—' },
+              {
+                label: t('marketplace.category'),
+                value: MARKETPLACE_CATEGORY_KEYS[item.domain] ? t(MARKETPLACE_CATEGORY_KEYS[item.domain]) : item.domain
+              }
             ]}
           />
           <p className="whitespace-pre-wrap wrap-anywhere text-[13px] leading-5.5 text-foreground">
-            {intro || text(item.description)}
+            {(detail && text(detail.longDescription)) || text(item.description)}
           </p>
-          {fields.推荐理由 ? (
-            <div className="rounded-lg bg-background-subtle px-3 py-2.5 text-[13px] leading-5.5 text-foreground">
-              <div className="mb-0.5 text-xs text-muted-foreground">{t('marketplace.recommendation')}</div>
-              {fields.推荐理由}
-            </div>
-          ) : null}
-          {details.length ? (
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-xs">
-              {details.map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-foreground-tertiary">{label}</dt>
-                  <dd className="min-w-0 wrap-anywhere text-foreground">{value}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
+          <dl className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-x-3 gap-y-2 text-xs">
+            {[
+              [t('marketplace.author'), item.author ? `@${item.author.replace(/^@/, '')}` : '—'],
+              [t('marketplace.published'), published || '—'],
+              [t('common.language'), language || '—'],
+              [t('marketplace.resource_type'), t('marketplace.type.skill')]
+            ].map(([label, value]) => (
+              <div key={label} className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
+                <dt className="text-foreground-tertiary">{label}</dt>
+                <dd className="min-w-0 wrap-anywhere text-foreground">{value}</dd>
+              </div>
+            ))}
+          </dl>
           {isLoading || descriptionLoading ? (
             <div role="status" aria-label={t('common.loading')} className="space-y-2">
               <Skeleton className="h-4 w-full" />

@@ -19,15 +19,15 @@ import {
   useDndReorder
 } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
+import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
 import EnvironmentDependencies from '@renderer/components/dependencies/EnvironmentDependencies'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
-import { extensionsListGridClassName } from '@renderer/components/extensions/ExtensionsList'
 import AddMcpServerModal from '@renderer/components/mcp/AddMcpServerModal'
 import QuickCreateMcpServerDialog from '@renderer/components/mcp/QuickCreateMcpServerDialog'
-import { ResourceCatalogSearchInput } from '@renderer/components/resourceCatalog/ResourceCatalogSearchInput'
-import { settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
+import { settingsFlatDividerClassName, settingsFlatGroupClassName } from '@renderer/components/settingsLayoutStyles'
 import {
+  SettingDivider,
   SettingGroup,
   SettingsContentBody,
   SettingsPageHeader,
@@ -283,7 +283,7 @@ const McpServersList: FC = () => {
       <SettingsPageHeader
         title={t('settings.mcp.shortTitle')}
         help={t('settings.mcp.subtitle')}
-        className="mb-3"
+        className="mb-0"
         actionLayout="toolbar"
         action={
           <>
@@ -316,12 +316,12 @@ const McpServersList: FC = () => {
                 </DropdownMenuRadioGroup>
               </DropdownMenuContent>
             </DropdownMenu>
-            <ResourceCatalogSearchInput
+            <CollapsibleSearchBar
+              onSearch={setSearchText}
               value={searchText}
-              onValueChange={setSearchText}
-              placeholder={t('marketplace.search.mcp')}
-              aria-label={t('marketplace.search.mcp')}
-              className="w-72 max-w-full"
+              placeholder={t('common.search')}
+              tooltip={t('settings.mcp.search.tooltip')}
+              variant="settings"
             />
             {extensionsCtx ? (
               <ExtensionsAddMenu context="mcp" />
@@ -356,11 +356,14 @@ const McpServersList: FC = () => {
           </>
         }
       />
+      <div className="shrink-0 px-4">
+        <SettingDivider className={settingsFlatDividerClassName} />
+      </div>
       {/* The top padding keeps the first row's focus halo inside the scroll clip; the margin cancels it. */}
       <ScrollArea
         viewportProps={{ ref: scrollRef }}
         className="-mt-[3px] min-h-0 flex-1"
-        contentProps={{ className: '@container pt-[3px]' }}>
+        contentProps={{ className: 'pt-[3px]' }}>
         {filteredMcpServers.length === 0 ? (
           <SettingGroup variant="plain" className={cn(settingsFlatGroupClassName, 'mt-0')}>
             <EmptyState
@@ -377,12 +380,12 @@ const McpServersList: FC = () => {
                   items={primaryServers}
                   itemKey="id"
                   onSortEnd={onSortEnd}
-                  layout="grid"
-                  className={extensionsListGridClassName}
+                  layout="list"
                   horizontal={false}
+                  listStyle={{ gap: 0 }}
                   // The row wrapper is the keyboard drag stop; the radius keeps its focus halo from being square.
                   itemStyle={{ transition: 'none', borderRadius: 'var(--radius-md)' }}
-                  gap="8px 48px"
+                  gap={0}
                   restrictions={{ scrollableAncestor: true }}
                   useDragOverlay
                   showGhost
@@ -399,16 +402,15 @@ const McpServersList: FC = () => {
               <SettingGroup
                 variant="plain"
                 className={cn(settingsFlatGroupClassName, primaryServers.length > 0 ? 'mt-6' : 'mt-0')}>
-                <SettingTitle className="mb-2">{t('extensions.from_plugins_section')}</SettingTitle>
-                <div className={extensionsListGridClassName}>
-                  {pluginServers.map((server) => (
-                    <McpServerCard
-                      key={server.id}
-                      server={server}
-                      onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
-                    />
-                  ))}
-                </div>
+                <SettingTitle>{t('extensions.from_plugins_section')}</SettingTitle>
+                <SettingDivider className={settingsFlatDividerClassName} />
+                {pluginServers.map((server) => (
+                  <McpServerCard
+                    key={server.id}
+                    server={server}
+                    onEdit={() => navigate({ to: '/app/marketplace/mcp/$serverId', params: { serverId: server.id } })}
+                  />
+                ))}
               </SettingGroup>
             )}
           </>

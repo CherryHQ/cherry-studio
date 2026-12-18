@@ -8,10 +8,10 @@ import type { FallbackProps } from '@cherrystudio/ui'
 import { Alert, Badge, Button, Switch, Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { ExtensionsRowAction, extensionsListRowClassName } from '@renderer/components/extensions/ExtensionsList'
-import { McpServerIcon } from '@renderer/components/extensions/McpServerIcon'
 import DeleteIcon from '@renderer/components/icons/DeleteIcon'
 import ContentPopup from '@renderer/components/popups/ContentPopup'
+import { settingsFlatDividerClassName } from '@renderer/components/settingsLayoutStyles'
+import { SettingDivider, SettingRow } from '@renderer/components/SettingsPrimitives'
 import { useMcpRuntimeStatus } from '@renderer/hooks/useMcpRuntimeStatus'
 import { useMcpServerMutations } from '@renderer/hooks/useMcpServer'
 import { getMcpTypeLabelKey } from '@renderer/i18n/label'
@@ -142,6 +142,17 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
 
   const typeLabel = t(getMcpTypeLabelKey(server.type ?? 'stdio'))
 
+  const getTypeBadgeClass = () => {
+    switch (server.type) {
+      case 'sse':
+        return 'border-success-border bg-success-subtle text-success-subtle-foreground'
+      case 'streamableHttp':
+        return 'border-info-border bg-info-subtle text-info-subtle-foreground'
+      default:
+        return 'bg-muted text-muted-foreground'
+    }
+  }
+
   const handleRowClick = useCallback(() => {
     onEdit()
   }, [onEdit])
@@ -210,13 +221,13 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
           onClick={onClickDetails}
           action={
             <div className="flex items-center gap-1">
-              <Button variant="destructive" size="sm" onClick={onClickDetails}>
+              <Button variant="destructive" size="sm" aria-label={t('error.boundary.details')} onClick={onClickDetails}>
                 <Tooltip content={t('error.boundary.details')}>
                   <CircleXIcon size={16} />
                 </Tooltip>
               </Button>
               {!isPluginManaged && (
-                <Button variant="destructive" size="sm" onClick={handleDeleteClick}>
+                <Button variant="destructive" size="sm" aria-label={t('common.delete')} onClick={handleDeleteClick}>
                   <Tooltip content={t('common.delete')}>
                     <DeleteIcon size={16} />
                   </Tooltip>
@@ -233,47 +244,55 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
   return (
     <>
       <ErrorBoundary fallbackComponent={Fallback}>
-        <div
-          onClick={handleRowClick}
-          className={cn(extensionsListRowClassName, 'flex min-h-13 min-w-0 items-center gap-3')}
-          data-slot="mcp-server-row">
-          <McpServerIcon server={server} />
-          <div className="min-w-0 flex-1">
-            <ServerNameCell>
-              <ServerNameText
-                title={server.name}
-                className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
-                {server.name}
-              </ServerNameText>
-              {runtimeStatus.state === 'error' && server.isActive ? (
-                <Tooltip
-                  content={
-                    authRequired
-                      ? t('settings.mcp.runtimeStatus.authRequired')
-                      : runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')
-                  }>
-                  <ActiveDot $state="error" />
-                </Tooltip>
-              ) : (
-                <ActiveDot $state={server.isActive ? runtimeStatus.state : 'disabled'} />
-              )}
-              <MetaBadge>{typeLabel}</MetaBadge>
-              {isPluginManaged && <MetaBadge>{t('settings.mcp.managedByPluginBadge')}</MetaBadge>}
-            </ServerNameCell>
-            <div className="mt-0.5 truncate text-xs leading-4 text-muted-foreground tabular-nums">
-              {t('marketplace.version')} {version || '—'}
-            </div>
+        <SettingRow onClick={handleRowClick} className="cursor-pointer flex-nowrap gap-3" data-slot="mcp-server-row">
+          <ServerNameCell>
+            {server.logoUrl && <ServerLogo src={server.logoUrl} alt={server.name} />}
+            <ServerNameText
+              title={server.name}
+              className={server.isActive ? 'text-foreground' : 'text-muted-foreground'}>
+              {server.name}
+            </ServerNameText>
+            {isPluginManaged && (
+              <MetaBadge className="shrink-0 bg-secondary text-muted-foreground">
+                {t('settings.mcp.managedByPluginBadge')}
+              </MetaBadge>
+            )}
+            {runtimeStatus.state === 'error' && server.isActive ? (
+              <Tooltip
+                content={
+                  authRequired
+                    ? t('settings.mcp.runtimeStatus.authRequired')
+                    : runtimeStatus.lastError || t('settings.mcp.runtimeStatus.error', 'Error')
+                }>
+                <ActiveDot $state="error" />
+              </Tooltip>
+            ) : (
+              <ActiveDot $state={server.isActive ? runtimeStatus.state : 'disabled'} />
+            )}
+          </ServerNameCell>
+
+          <MutedCell>{version || '—'}</MutedCell>
+
+          <div className="flex w-24 shrink-0 justify-end">
+            <MetaBadge className={getTypeBadgeClass()}>{typeLabel}</MetaBadge>
           </div>
 
-          <ToolbarWrapper onClick={handleToolbarClick}>
+          <SourceCell>
             {server.providerUrl && (
-              <ExtensionsRowAction
-                label={t('marketplace.open_website')}
-                className="bg-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                onClick={handleOpenUrl}>
-                <ArrowUpRight />
-              </ExtensionsRowAction>
+              <Tooltip content={t('marketplace.open_website')} asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t('marketplace.open_website')}
+                  className="size-7 rounded-md text-muted-foreground shadow-none hover:text-foreground"
+                  onClick={handleOpenUrl}>
+                  <ArrowUpRight size={13} />
+                </Button>
+              </Tooltip>
             )}
+          </SourceCell>
+
+          <ToolbarWrapper onClick={handleToolbarClick}>
             {authRequired && (
               <Button
                 type="button"
@@ -294,18 +313,37 @@ const McpServerCard: FC<McpServerCardProps> = ({ server, onEdit }) => {
               onCheckedChange={handleToggleActive}
             />
           </ToolbarWrapper>
-        </div>
+        </SettingRow>
       </ErrorBoundary>
+      <SettingDivider className={settingsFlatDividerClassName} />
     </>
   )
 }
 
 const ServerNameCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
-  <div className={cn('flex min-w-0 items-center gap-2', className)} {...props} />
+  <div className={cn('flex min-w-0 flex-1 items-center gap-2.5', className)} {...props} />
 )
 
 const ServerNameText = ({ className, ...props }: React.ComponentPropsWithoutRef<'span'>) => (
   <span className={cn('min-w-0 truncate text-[14px] leading-5', className)} {...props} />
+)
+
+const ServerLogo = ({ className, ...props }: React.ComponentPropsWithoutRef<'img'>) => (
+  <img className={cn('size-5 shrink-0 rounded object-cover', className)} {...props} />
+)
+
+const MutedCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
+  <div
+    className={cn(
+      'hidden w-16 shrink-0 truncate text-right text-sm text-muted-foreground tabular-nums min-[1180px]:block',
+      className
+    )}
+    {...props}
+  />
+)
+
+const SourceCell = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
+  <div className={cn('flex w-7 shrink-0 items-center justify-end', className)} {...props} />
 )
 
 const ToolbarWrapper = ({ className, ...props }: React.ComponentPropsWithoutRef<'div'>) => (
@@ -333,7 +371,7 @@ const ActiveDot = ({
 const MetaBadge = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof Badge>) => (
   <Badge
     variant="secondary"
-    className={cn('shrink-0 border-0 bg-secondary px-1.5 py-px text-xs font-normal text-muted-foreground', className)}
+    className={cn('h-5 max-w-full rounded-md border-transparent px-2 text-[11px] leading-none', className)}
     {...props}
   />
 )

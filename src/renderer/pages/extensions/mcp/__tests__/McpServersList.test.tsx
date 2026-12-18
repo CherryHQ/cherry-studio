@@ -70,7 +70,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'settings.mcp.exportAsJson': 'Export as JSON',
           'settings.mcp.exportFailed': 'Failed to export MCP servers',
           'common.add': 'Add',
-          'marketplace.search.mcp': 'Search MCP servers',
+          'settings.mcp.search.tooltip': 'Search MCP servers',
           'common.no_results': 'No results'
         })[key] ?? key
     })
@@ -303,7 +303,8 @@ describe('MCP JSON transfer', () => {
     await user.keyboard('{Escape}')
     mocks.servers = [{ id: 'user', name: 'User server', type: 'stdio', command: 'node', isActive: false }]
     view.rerender(<McpServersList />)
-    await user.type(screen.getByRole('textbox', { name: 'Search MCP servers' }), 'no matching server')
+    await user.click(screen.getByRole('button', { name: 'Search MCP servers' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search MCP servers' }), 'no matching server')
     expect(await screen.findByText('No results')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add' }))
     expect(screen.getByRole('menuitem', { name: 'Export as JSON' })).not.toHaveAttribute('aria-disabled', 'true')

@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { ChevronRight, Download, Loader2 } from 'lucide-react'
+import { Check, ChevronRight, Download, Loader2, Plus } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -61,17 +61,22 @@ const RegistrySkillCard = memo(function RegistrySkillCard({
     <MarketplaceCard
       name={item.name}
       description={item.description || item.slug.slice(0, item.slug.lastIndexOf('/'))}
-      icon={<MarketplaceSkillIcon skill={{ icon: null, sourceUrl: item.sourceUrl }} name={item.name} />}
+      icon={<MarketplaceSkillIcon skill={{ icon: null, sourceUrl: item.sourceUrl }} />}
       onOpen={(event) => onOpen(item, event)}
       action={
         <MarketplaceCardAction
-          label={actionLabel}
-          done={added}
+          title={actionLabel}
           aria-label={actionLabel + ': ' + item.name}
           aria-busy={busy}
           disabled={added || busy || !item.supported || installedUnavailable}
           onClick={() => onAdd(item)}>
-          {busy ? <Loader2 className="animate-spin" /> : undefined}
+          {busy ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : added ? (
+            <Check className="size-4" />
+          ) : (
+            <Plus className="size-4" />
+          )}
         </MarketplaceCardAction>
       }>
       <span className="mt-1 flex items-center gap-1 text-xs font-normal text-foreground-tertiary">
@@ -240,7 +245,7 @@ export function RegistrySkillsCatalog({
 
   const installedUnavailable = installed.loading || Boolean(installed.error)
   const installLabel = t('settings.skills.install')
-  const addedLabel = t('settings.skills.installed')
+  const addedLabel = t('marketplace.added')
 
   const renderRegistryItem = useCallback(
     (item: RegistryEntry) =>
@@ -395,7 +400,7 @@ export function RegistrySkillsCatalog({
       ) : (
         <MarketplaceGrid items={displayItems} renderItem={renderRegistryItem} />
       )}
-      {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-8" /> : null}
+      {!keyword && (visibleCount < ranked.length || hasMore) ? <div ref={sentinel} className="h-2" /> : null}
       {!keyword && isValidating && !loading && visibleCount > ranked.length ? <MarketplaceSkeleton count={2} /> : null}
       {groupPresence.value && (
         <RepositorySkillsDialog
