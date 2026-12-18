@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 178
+ * Total icons: 179
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -174,6 +174,7 @@ import { UpstageIcon } from './upstage'
 import { VercelIcon } from './vercel'
 import { VertexaiIcon } from './vertexai'
 import { ViduIcon } from './vidu'
+import { VoightIcon } from './voight'
 import { VolcengineIcon } from './volcengine'
 import { VoyageIcon } from './voyage'
 import { WenxinIcon } from './wenxin'
@@ -354,6 +355,7 @@ export const PROVIDER_ICON_CATALOG = {
   vercel: VercelIcon,
   vertexai: VertexaiIcon,
   vidu: ViduIcon,
+  voight: VoightIcon,
   volcengine: VolcengineIcon,
   voyage: VoyageIcon,
   wenxin: WenxinIcon,
