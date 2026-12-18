@@ -5,6 +5,10 @@ set -euo pipefail
 mkdir -p .context/official-plugins
 run=$(mktemp -d "$PWD/.context/official-plugins/host.XXXXXX")
 echo "$run"
+# The drawer can match a remote without cloning a repository or fetching a PR.
+git init -q --template= -b fix/label "$run/widgets"
+git -C "$run/widgets" config protocol.https.allow never
+git -C "$run/widgets" remote add origin https://github.com/trial/widgets.git
 pnpm exec electron-vite build --config scripts/official-plugins/trial.config.ts > "$run/host.log"
 host="$run/PluginTrial.app"
 cp -R node_modules/electron/dist/Electron.app "$host"
