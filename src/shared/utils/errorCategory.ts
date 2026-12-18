@@ -215,6 +215,17 @@ export function isDashScopeModerationError(msg: string): boolean {
   )
 }
 
+// #20174: third-party gateways re-spell the DashScope input-inspection
+// rejection (`DataInspectionFailed`, `InternalError.AlgoInspectionFailed`).
+// Anchored like the prefill_memory gate — a standalone token or a
+// structured `"code"`/`"type"` value — so prose that merely mentions the
+// code ("Unknown field data_inspection_failed") stays a validation error.
+export function isGatewayInputInspectionRejection(msg: string): boolean {
+  return /(?:^|\n|"(?:code|type)\\?"\s*:\s*\\?")(?:datainspectionfailed|algo_inspection_failed|algoinspectionfailed)(?=\n|$|\\?")/m.test(
+    msg
+  )
+}
+
 export interface ErrorCategoryInput {
   /** Message, response body and provider data joined; case-insensitive. */
   text?: string
@@ -357,6 +368,10 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
   }
 
   // Content filter signals are provider-specific and do not consistently use HTTP 400.
+  // Includes Alibaba/CommandCode-style `data_inspection_failed` /
+  // `AlgoInspectionFailed` rejections whose message names input inspection
+  // ("Input text data may contain inappropriate content") instead of a
+  // `content_filter` token — see #20174.
   if (
     msg.includes('content_filter') ||
     msg.includes('content_policy') ||
@@ -375,6 +390,7 @@ export function classifyErrorCategory({ text, status, finishReason }: ErrorCateg
     msg.includes('blocked by safety') ||
     msg.includes('inappropriate input/output rejected for security reasons') ||
     /\bcontent exists risk\b/.test(msg) ||
+    isGatewayInputInspectionRejection(msg) ||
     /\bblocked by (?:our |the )?content filter(?:ing)?\b/.test(msg)
   ) {
     return 'content'
