@@ -31,6 +31,7 @@ import { pluginRequestSchemas } from '@shared/ipc/schemas/plugin'
 
 import { PluginManagerService } from '../PluginManagerService'
 import { preparePluginSkillsProjection } from '../projection/skillProjector'
+import { officialFixture } from './officialFixture'
 
 function createDeferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve!: (value: T) => void
@@ -212,6 +213,79 @@ describe('PluginManagerService (SQLite integration)', () => {
     await runtime._doStop()
     vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
+  })
+
+  async function officialInstall() {
+    const fixture = await officialFixture()
+    manager.configureOfficialPlugins(fixture.client())
+    await manager.refreshOfficialCatalog()
+    const preview = await manager.previewOfficialInstall(fixture.id, '1.0.0', 'first')
+    const confirm = () => manager.confirmOfficialInstall(preview.previewId, 'first', preview.capabilityDigest)
+    return { ...fixture, preview, confirm }
+  }
+
+  it('binds official consent to one sender, access digest and commit, preserving repositories on uninstall', async () => {
+    const { id, preview, confirm } = await officialInstall()
+    expect(preview.hostAccess).toContain('agent.context.provide')
+    await expect(manager.confirmOfficialInstall(preview.previewId, 'other', preview.capabilityDigest)).rejects.toThrow(
+      'consent'
+    )
+    await expect(manager.confirmOfficialInstall(preview.previewId, 'first', 'wrong')).rejects.toThrow('consent')
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    const results = await Promise.allSettled([confirm(), confirm()])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(pluginInstallationService.getById(id)).toMatchObject({
+      digest: preview.digest,
+      source: 'official',
+      installState: 'installed-disabled'
+    })
+    expect(await manager.setEnabled(id, true)).toMatchObject({ installState: 'installed-enabled' })
+    expect(await manager.readUiManifest(id)).toBeNull()
+    expect((await manager.getCatalogItem(id))?.diagnostics).toEqual([])
+    await manager.setEnabled(id, false)
+    const root = application.getPath('feature.plugins.packages', id)
+    fs.appendFileSync(path.join(root, preview.digest, 'package.cherry'), 'tampered')
+    await expect(manager.setEnabled(id, true)).rejects.toThrow('length')
+    expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+    const assets = application.getPath('feature.plugins.user_assets', id)
+    writeFile(assets, 'repo/README', 'user work')
+    await manager.uninstall(id)
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.existsSync(root)).toBe(false)
+    expect(fs.readFileSync(path.join(assets, 'repo/README'), 'utf8')).toBe('user work')
+  })
+
+  it('rejects canceled, expired and subsequently revoked previews before creating an installation', async () => {
+    const { preview, confirm, id, publish, releases } = await officialInstall()
+    manager.cancelOfficialInstall(preview.previewId, 'first')
+    await expect(confirm()).rejects.toThrow('consent')
+    const expiring = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60 * 1000)
+    await expect(
+      manager.confirmOfficialInstall(expiring.previewId, 'first', expiring.capabilityDigest)
+    ).rejects.toThrow('Expired')
+    clock.mockRestore()
+    const revoked = await manager.previewOfficialInstall(id, '1.0.0', 'first')
+    await publish(2, { revocations: [{ pluginId: id, sha256: releases[0].sha256 }] })
+    await manager.refreshOfficialCatalog()
+    await expect(manager.confirmOfficialInstall(revoked.previewId, 'first', revoked.capabilityDigest)).rejects.toThrow(
+      'unavailable'
+    )
+    expect(pluginInstallationService.getById(id)).toBeNull()
+    expect(fs.existsSync(path.join(application.getPath('feature.plugins.packages', id), revoked.digest))).toBe(false)
+  })
+
+  it('blocks reserved names on direct import and refuses to inherit orphan storage', async () => {
+    const { id, confirm } = await officialInstall()
+    for (const name of [id, 'builtin.unregistered']) {
+      const target = path.join(tempRoot, name)
+      createSamplePackage(target, { name })
+      await expect(manager.installPackageDirect({ kind: 'local_dir', target })).rejects.toThrow(/built-in|reserved/)
+    }
+    pluginStorageService.setKv(id, 'existing', true)
+    await expect(confirm()).rejects.toThrow('occupied')
+    expect(pluginStorageService.listKv(id)).toHaveLength(1)
+    expect(pluginInstallationService.getById(id)).toBeNull()
   })
 
   it.each(['second shutdown', 'skill mirror', 'installation delete'])(

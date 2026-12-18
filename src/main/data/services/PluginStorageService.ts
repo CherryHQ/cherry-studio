@@ -902,6 +902,13 @@ export class PluginStorageService {
     logger.info('Purged plugin entity state for entities', { entityType, count: uniqueIds.length })
   }
 
+  hasStorageTx(tx: DbOrTx, pluginId: string): boolean {
+    return [pluginKvTable, pluginEntityStateTable, pluginSecretTable].some(
+      (table) =>
+        !!tx.select({ pluginId: table.pluginId }).from(table).where(eq(table.pluginId, pluginId)).limit(1).get()
+    )
+  }
+
   /**
    * Remove all persistent SQLite records owned by a plugin.
    * Preserves `plugin_secret` by default unless `includeSecrets: true` is passed.

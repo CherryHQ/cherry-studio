@@ -39,6 +39,8 @@ import {
   isPathWithinAnyRoot,
   type PackageDigest
 } from './package/containment'
+import { contentDigest, readPayload, stagePayload } from './package/official/installed'
+import type { DownloadOptions, OfficialPluginClient, VerifiedPackage } from './package/official/OfficialPluginClient'
 import { type ParsedPluginPackage, parsePluginPackage } from './package/parser'
 import { type FetchedPluginSource, fetchPluginArchiveBuffer, fetchPluginSource } from './package/sourceFetcher'
 import { applyPluginMcpProjectionTx } from './projection/mcpProjector'
@@ -82,6 +84,10 @@ interface PendingPreview {
   readonly digest: string
   readonly isUpgrade: boolean
   readonly existingVersion: string | null
+}
+
+function reservedIdentity(id: string) {
+  return /^(builtin|cherry)\./i.test(id) || !!findBuiltin(id)
 }
 
 function titleCaseId(id: string): string {
@@ -322,6 +328,8 @@ function buildCatalogItem(row: PluginInstallationRow, metadata: ResolvedPackageM
 @ServicePhase(Phase.WhenReady)
 @DependsOn(['PluginRegistryService', 'McpCatalogService', 'McpRuntimeService'])
 export class PluginManagerService extends BaseService {
+  private official?: OfficialPluginClient
+  private readonly officialPreviews = new Map<string, { sender: WindowId; expires: number; pkg: VerifiedPackage }>()
   private catalogRevision = 0
   private readonly pluginLocks = new Map<string, Mutex>()
   private readonly pendingPreviews = new Map<string, PendingPreview>()
@@ -331,6 +339,8 @@ export class PluginManagerService extends BaseService {
 
   protected async onReady(): Promise<void> {
     await this.recoverPendingUninstalls()
+    if (this.official)
+      await this.refreshOfficialCatalog().catch(() => logger.warn('Official catalog refresh unavailable'))
     const registry = application.get('PluginRegistryService')
     const builtins = getBuiltinServerPlugins()
     for (const mod of builtins) {
@@ -348,6 +358,8 @@ export class PluginManagerService extends BaseService {
   }
 
   protected async onStop(): Promise<void> {
+    this.official?.close()
+    this.officialPreviews.clear()
     await Promise.all([...this.pluginLocks.values()].map((lock) => lock.waitForUnlock()))
   }
 
@@ -369,10 +381,10 @@ export class PluginManagerService extends BaseService {
   async readUiManifest(pluginId: string) {
     if (!PLUGIN_ID_PATTERN.test(pluginId) || pluginId.includes('..') || findBuiltin(pluginId)) return null
     const row = pluginInstallationService.getById(pluginId)
-    if (!row || row.id !== pluginId) return null
+    if (!row || row.id !== pluginId || row.source === 'official') return null
     return this.getPluginLock(pluginId).runExclusive(async () => {
       const current = pluginInstallationService.getById(pluginId)
-      if (current?.installState !== 'installed-enabled') return null
+      if (current?.source === 'official' || current?.installState !== 'installed-enabled') return null
       const dir = application.getPath('feature.plugins.packages', pluginId)
       const file = path.join(dir, 'plugin.json')
       try {
@@ -416,6 +428,101 @@ export class PluginManagerService extends BaseService {
     return this.resolveCatalogItem(row)
   }
 
+  /** Main bootstrap supplies the host policy once. Renderer requests cannot choose pins or a transport. */
+  configureOfficialPlugins(client: OfficialPluginClient) {
+    this.assertAcceptingChanges()
+    if (this.official) throw new Error('Official client already configured')
+    this.official = client
+  }
+
+  private officialClient() {
+    this.assertAcceptingChanges()
+    if (!this.official) throw new Error('Official plugin trust is unavailable')
+    return this.official
+  }
+
+  refreshOfficialCatalog() {
+    return this.officialClient().refresh()
+  }
+
+  async previewOfficialInstall(pluginId: string, version: string, sender: WindowId, options?: DownloadOptions) {
+    if (!sender) throw new Error('Missing preview sender')
+    const pkg = await this.officialClient().download(pluginId, version, options)
+    this.assertAcceptingChanges()
+    if (pkg.archive.manifest.extension.contributes) throw new Error('Hosted MCP requires a native projection')
+    const previous = pluginInstallationService.getById(pluginId)
+    if (previous || findBuiltin(pluginId)) throw new Error('Plugin identity already occupied')
+    if (this.officialPreviews.size >= 4) throw new Error('Too many outstanding official previews')
+    const previewId = randomUUID()
+    this.officialPreviews.set(previewId, { pkg, sender, expires: Date.now() + PREVIEW_TTL_MS })
+    return {
+      previewId,
+      pluginId,
+      version,
+      digest: contentDigest(pkg),
+      capabilityDigest: pkg.release.capabilityDigest,
+      hostAccess: [...pkg.archive.manifest.extension.hostAccess]
+    }
+  }
+
+  cancelOfficialInstall(previewId: string, sender: WindowId) {
+    const preview = this.officialPreviews.get(previewId)
+    if (!preview) return
+    if (preview.sender !== sender) throw new Error('Invalid preview sender')
+    this.officialPreviews.delete(previewId)
+  }
+
+  async confirmOfficialInstall(previewId: string, sender: WindowId, capabilityDigest: string) {
+    const preview = this.officialPreviews.get(previewId)
+    if (!preview || preview.sender !== sender || preview.pkg.release.capabilityDigest !== capabilityDigest)
+      throw new Error('Invalid official consent')
+    const { pkg } = preview
+    const { pluginId, version, sourceSha, assetUrl } = pkg.release
+    return this.getPluginLock(pluginId).runExclusive(async () => {
+      if (!this.officialPreviews.delete(previewId) || preview.expires <= Date.now())
+        throw new Error('Expired official preview')
+      this.recoverUninstall(pluginId)
+      if (
+        pluginInstallationService.getById(pluginId) ||
+        findBuiltin(pluginId) ||
+        (await this.pathExists(application.getPath('feature.plugins.data', pluginId)))
+      )
+        throw new Error('Plugin identity already occupied')
+      const digest = contentDigest(pkg)
+      const dir = await stagePayload(pkg)
+      let saved: PluginInstallationRow
+      try {
+        const staged = await readPayload(pluginId, digest)
+        saved = await this.officialClient().withVerified(pluginId, version, staged, (verified) => {
+          this.assertAcceptingChanges()
+          if (contentDigest(verified) !== digest || preview.expires <= Date.now())
+            throw new Error('Stale official preview')
+          return application.get('DbService').withWriteTx((tx) => {
+            if (
+              pluginInstallationService.getByIdTx(tx, pluginId) ||
+              pluginStorageService.hasStorageTx(tx, pluginId) ||
+              pluginComponentService.listByPluginTx(tx, pluginId).length
+            )
+              throw new Error('Plugin identity already occupied')
+            return pluginInstallationService.upsertTx(tx, {
+              id: pluginId,
+              version,
+              source: 'official',
+              sourceUrl: assetUrl,
+              commitSha: sourceSha,
+              digest,
+              installState: 'installed-disabled'
+            })
+          })
+        })
+      } catch (error) {
+        await fs.promises.rm(dir, { recursive: true, force: true })
+        throw error
+      }
+      return this.broadcastStateChanged(rowToDescriptorSummary(saved))
+    })
+  }
+
   async previewInstall(input: PluginInstallSourceRequest, senderId: WindowId | null): Promise<PluginInstallPreview> {
     const previewId = randomUUID()
     const stagingDir = path.join(application.getPath('feature.plugins.staging'), previewId)
@@ -456,10 +563,10 @@ export class PluginManagerService extends BaseService {
   ): Promise<PluginInstallPreview> {
     const parsed = await parsePluginPackage(fetched.packageRoot, { fallbackName: fetched.fallbackName })
 
-    if (findBuiltin(parsed.id)) {
+    if (reservedIdentity(parsed.id)) {
       throw new IpcError(
         IpcErrorCode.VALIDATION_FAILED,
-        `Plugin "${parsed.id}" conflicts with a built-in plugin and cannot be overridden`
+        `Plugin "${parsed.id}" conflicts with a built-in or reserved plugin ID`
       )
     }
 
@@ -704,8 +811,11 @@ export class PluginManagerService extends BaseService {
   }): Promise<{ catalogItem: PluginCatalogItem; projectedSkills: readonly InstalledSkill[] }> {
     const pluginId = params.parsed.id
     return this.getPluginLock(pluginId).runExclusive(async () => {
-      if (findBuiltin(pluginId)) {
-        throw new IpcError(IpcErrorCode.VALIDATION_FAILED, `Plugin "${pluginId}" conflicts with a built-in plugin`)
+      if (reservedIdentity(pluginId)) {
+        throw new IpcError(
+          IpcErrorCode.VALIDATION_FAILED,
+          `Plugin "${pluginId}" conflicts with a built-in or reserved plugin ID`
+        )
       }
 
       if (params.verifyStagedDigest) {
@@ -905,6 +1015,12 @@ export class PluginManagerService extends BaseService {
       }
 
       this.verifiedUiPackages.delete(pluginId)
+      if (existing.source === 'official' && enabled) {
+        const payload = await readPayload(pluginId, existing.digest)
+        await this.officialClient().withVerified(pluginId, existing.version ?? '', payload, (verified) => {
+          if (contentDigest(verified) !== existing.digest) throw new Error('Invalid installed content')
+        })
+      }
       const nextState = enabled ? 'installed-enabled' : 'installed-disabled'
       application.get('DbService').withWriteTx((tx) => {
         pluginInstallationService.setInstallStateTx(tx, pluginId, nextState)
@@ -1062,6 +1178,8 @@ export class PluginManagerService extends BaseService {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
 
+    for (const [key, preview] of this.officialPreviews)
+      if (preview.pkg.release.pluginId === pluginId) this.officialPreviews.delete(key)
     await application
       .get('McpRuntimeService')
       .removePluginServers(pluginId, () =>
@@ -1322,6 +1440,14 @@ export class PluginManagerService extends BaseService {
     row: PluginInstallationRow,
     projectedIndex?: ReadonlyMap<string, ProjectedPluginIdsEntry>
   ): Promise<PluginCatalogItem | null> {
+    if (row.source === 'official')
+      return buildCatalogItem(row, {
+        manifestSource: 'plugin.json',
+        display: { displayName: titleCaseId(row.id) },
+        skills: [],
+        mcpServers: [],
+        diagnostics: []
+      })
     const cached = this.metadataCache.get(row.id)
     if (cached && cached.digest === row.digest) {
       return buildCatalogItem(row, this.hydrateProjectedIds(row.id, cached.metadata, projectedIndex))
@@ -1496,6 +1622,7 @@ export class PluginManagerService extends BaseService {
 
   private async expirePendingPreviews(): Promise<void> {
     const now = Date.now()
+    for (const [id, entry] of this.officialPreviews) if (entry.expires <= now) this.officialPreviews.delete(id)
     for (const [previewId, entry] of this.pendingPreviews.entries()) {
       if (now - entry.createdAt > PREVIEW_TTL_MS) {
         this.pendingPreviews.delete(previewId)
