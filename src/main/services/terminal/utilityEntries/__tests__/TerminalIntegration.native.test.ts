@@ -252,6 +252,27 @@ describe.skipIf(process.platform === 'win32').each([
     }
   )
 
+  it.skipIf(shell !== 'bash')('passes command status to the user Bash prompt hook and prompt marker', async () => {
+    const rc = path.join(home, '.bashrc')
+    await writeFile(rc, `PROMPT_COMMAND='printf "HOOK_STATUS=%s\\n" "$?"'\n`)
+    try {
+      const output = execFileSync(
+        '/bin/bash',
+        ['--noprofile', '--rcfile', path.join(root, 'resources/terminal/shellIntegration/bash.bash'), '-i'],
+        {
+          input: 'false\ntrue\nexit\n',
+          encoding: 'utf8',
+          timeout: 5000,
+          env: { ...process.env, HOME: home, CHERRY_TERMINAL_USER_SHELL: '1', CHERRY_TERMINAL_TOKEN: 'check' }
+        }
+      )
+      const exitCodes = ['0', '1', '0']
+      expect(Array.from(output.matchAll(/]633;Cherry;check;\d+;P;(\d+);/g), (match) => match[1])).toEqual(exitCodes)
+      expect(Array.from(output.matchAll(/HOOK_STATUS=(\d+)\n/g), (match) => match[1])).toEqual(exitCodes)
+    } finally {
+      await rm(rc)
+    }
+  })
   it.skipIf(shell !== 'bash')('keeps an interactive prompt when accept-line is unbound under errexit', async () => {
     const rc = path.join(home, '.bashrc')
     await writeFile(rc, `bind -u accept-line\nbind '"\\C-m": operate-and-get-next'\nset -e\n`)

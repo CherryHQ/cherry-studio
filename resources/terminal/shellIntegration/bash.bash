@@ -9,6 +9,7 @@ __cherry_pending=0
 __cherry_at_prompt=0
 __cherry_saved_prompt_commands=("${PROMPT_COMMAND[@]-}")
 unset PROMPT_COMMAND
+__cherry_restore_status() { return "$1"; }
 __cherry_prompt() {
   local result=$?
   if [[ $__cherry_pending == 1 ]]; then
@@ -23,8 +24,15 @@ __cherry_prompt() {
     __cherry_pending=0
   fi
   __cherry_at_prompt=0
-  local hook
-  for hook in "${__cherry_saved_prompt_commands[@]}"; do if [[ -n $hook ]]; then eval "$hook"; fi; done
+  local hook __cherry_hook_status=$result
+  for hook in "${__cherry_saved_prompt_commands[@]}"; do
+    if [[ -n $hook ]]; then
+      # Restore $? without triggering errexit for a nonzero status.
+      __cherry_restore_status "$__cherry_hook_status" && :
+      eval "$hook"
+      __cherry_hook_status=$?
+    fi
+  done
   __cherry_sequence=$((__cherry_sequence + 1))
   local cwd=$PWD
   case $OSTYPE in msys*|cygwin*) cwd=$(cygpath -w -- "$PWD");; esac
