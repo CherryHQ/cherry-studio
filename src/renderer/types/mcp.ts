@@ -5,6 +5,26 @@ import { McpConfigSampleSchema } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName, isInMemoryBuiltinMcpServerName } from '@shared/utils/mcp'
 
 /**
+ * 校验 inMemory 类型对某个服务器名是否合法，返回问题描述列表。
+ * 名字既可能来自配置里的 name，也可能来自 mcpServers 映射的键。
+ */
+function inMemoryServerIssues(name: string): string[] {
+  if (isInMemoryBuiltinMcpServerName(name)) return []
+
+  if (!isBuiltinMcpServerName(name)) {
+    return ['Server type is inMemory but this is not a builtin MCP server, which is not allowed']
+  }
+
+  const preset = PRESET_MCP_SERVERS.find((p) => p.name === name)
+  const transport = preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
+  return [
+    transport
+      ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
+      : 'Server type is inMemory, which is not supported by this built-in MCP preset'
+  ]
+}
+
+/**
  * 定义 MCP 服务器的通信类型。
  * stdio: 通过标准输入/输出与子进程通信 (最常见)。
  * sse:  通过HTTP Server-Sent Events 通信。
@@ -185,25 +205,8 @@ export const McpServerConfigSchema = z
   .strict()
   // 在这里定义额外的校验逻辑
   .superRefine((schema, ctx) => {
-    if (schema.type !== 'inMemory' || !schema.name || isInMemoryBuiltinMcpServerName(schema.name)) return
-
-    if (!isBuiltinMcpServerName(schema.name)) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'Server type is inMemory but this is not a builtin MCP server, which is not allowed'
-      })
-      return
-    }
-
-    const preset = PRESET_MCP_SERVERS.find((p) => p.name === schema.name)
-    const transport =
-      preset?.type === 'streamableHttp' || preset?.type === 'sse' ? `HTTP (${preset.type})` : preset?.type
-    ctx.addIssue({
-      code: 'custom',
-      message: transport
-        ? `Server type is inMemory, but this is a built-in MCP preset that only supports the ${transport} transport type`
-        : 'Server type is inMemory, which is not supported by this built-in MCP preset'
-    })
+    if (schema.type !== 'inMemory' || !schema.name) return
+    for (const message of inMemoryServerIssues(schema.name)) ctx.addIssue({ code: 'custom', message })
   })
   .transform((schema) => {
     // 显式传入的type会覆盖掉从url推断的逻辑
@@ -224,7 +227,13 @@ export const McpServerConfigSchema = z
  * 将服务器别名（字符串ID）映射到其配置的对象。
  * 例如: { "my-tools": { command: "...", args: [...] }, "github": { ... } }
  */
-export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema)
+export const McpServersMapSchema = z.record(z.string(), McpServerConfigSchema).superRefine((servers, ctx) => {
+  for (const [key, server] of Object.entries(servers)) {
+    // 配置省略 name 时，映射的键就是服务器实际保存和展示用的名字。
+    if (server.name || server.type !== 'inMemory') continue
+    for (const message of inMemoryServerIssues(key)) ctx.addIssue({ code: 'custom', message, path: [key] })
+  }
+})
 /**
  * 顶层配置对象Schema。
  * 表示整个MCP配置文件的结构。
