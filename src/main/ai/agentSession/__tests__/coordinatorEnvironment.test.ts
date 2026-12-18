@@ -65,7 +65,8 @@ describe('Personal Assistant work environment', () => {
     const getPath = vi.mocked(application.getPath).getMockImplementation()!
     vi.spyOn(application, 'getPath').mockImplementation((key, file) => {
       if (key === 'feature.agents.command_parser_assets') return getPath(key, file)
-      if (key.startsWith('feature.agents.')) return path.join(root, key, file ?? '')
+      if (key.startsWith('feature.agents.') || key.startsWith('feature.plugins.user_assets.'))
+        return path.join(root, key, file ?? '')
       if (key === 'feature.provider_registry.data') return path.resolve('packages/provider-registry/data', file ?? '')
       return getPath(key, file)
     })
@@ -301,7 +302,7 @@ describe('Personal Assistant work environment', () => {
         setup: (ctx) =>
           plugin.setup!({
             ...ctx,
-            paths: { ...ctx.paths, home: root, data: path.join(root, 'vcs') },
+            paths: { ...ctx.paths, data: path.join(root, 'vcs') },
             system: {
               ...ctx.system,
               findExecutable: async (name) => (name === 'git' ? gitPath : null),
