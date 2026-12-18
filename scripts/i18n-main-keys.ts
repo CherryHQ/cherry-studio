@@ -23,8 +23,10 @@ export function collectMainTranslationKeys(
   // to be re-rendered later by a dynamic t() call, so the literal that must exist
   // in the catalog sits at the construction site, not inside a t() call. The
   // construction hands the message to a helper imported from a localizable-message
-  // module (new LocalizableError(...)), so the keys are read exactly there —
-  // an unrelated `key:` property elsewhere in the file stays out of the catalog.
+  // module (new LocalizableError(...)), returns it as the file's own stored value,
+  // or builds it into a local typed as the message — the keys are read exactly
+  // there; an unrelated `key:` property elsewhere in the file stays out of the
+  // catalog.
   let storesLocalizableMessages = false
   const localizableNames = new Set<string>()
   for (const statement of source.statements) {
@@ -53,13 +55,45 @@ export function collectMainTranslationKeys(
   const keys: string[] = []
   const dynamic: string[] = []
   if (!names.size && !storesLocalizableMessages) return { keys, dynamic }
+  // A bare `return { key: ... }` (or an arrow's concise body) builds the stored
+  // message to hand back to the caller — but only when the object carrying the
+  // `key` IS the returned expression. A message nested inside an unrelated
+  // returned payload (a wrapper object, a helper call) is not a spend site.
+  const isDirectReturnValue = (object: Node): boolean => {
+    let parent = object.parent
+    while (parent && parent.kind === SyntaxKind.ParenthesizedExpression) parent = parent.parent
+    return parent.kind === SyntaxKind.ReturnStatement || parent.kind === SyntaxKind.ArrowFunction
+  }
+  // A message built into a local whose declared type names LocalizableMessage is
+  // spent wherever that local is handed off, so the annotation itself marks the
+  // spend site. Only identifier leaves can carry the type name (composite nodes
+  // expose no text), and the check reads just the declaration's non-initializer
+  // children — a string value that merely mentions the type name must not count,
+  // so the word-boundary match also keeps names like renderLocalizableMessage out.
+  const mentionsLocalizable = (node: Node): boolean => {
+    if (isIdentifier(node)) return /\bLocalizableMessage\b/.test(node.text)
+    let found = false
+    node.forEachChild((inner: Node) => {
+      if (!found && mentionsLocalizable(inner)) found = true
+    })
+    return found
+  }
+  const isLocalizableTypedDeclaration = (declaration: Node, initializerPath: Node): boolean => {
+    let typed = false
+    declaration.forEachChild((sibling: Node) => {
+      if (sibling !== initializerPath && mentionsLocalizable(sibling)) typed = true
+    })
+    return typed
+  }
   // The object a `key:` property belongs to counts as a stored message only when
-  // it is handed to one of those helpers or is the value the file returns to its
-  // caller (a bare `return { key: ... }`, an arrow's concise body); any other
-  // `key:` — a column id, a cache entry — is unrelated state and must not enter
+  // it is handed to one of those helpers (at any depth — message params nest),
+  // is directly the value the file returns to its caller, or is built into a
+  // local typed as the stored message; any other `key:` — a column id, a cache
+  // entry, a field of a wrapped result — is unrelated state and must not enter
   // the catalog checks.
   const insideLocalizableConstruction = (start: Node): boolean => {
-    let child = start
+    const object = start.parent
+    let child = object
     let parent = child.parent
     while (parent.kind !== SyntaxKind.SourceFile) {
       if (
@@ -69,18 +103,13 @@ export function collectMainTranslationKeys(
       ) {
         return true
       }
-      // A bare `return { key: ... }` (or an arrow's concise body) builds the stored
-      // message to hand back to the caller; the key is spent the same way.
-      if (
-        parent.kind === SyntaxKind.ReturnStatement ||
-        (parent.kind === SyntaxKind.ArrowFunction && child.kind !== SyntaxKind.Block)
-      ) {
+      if (parent.kind === SyntaxKind.VariableDeclaration && isLocalizableTypedDeclaration(parent, child)) {
         return true
       }
       child = parent
       parent = parent.parent
     }
-    return false
+    return isDirectReturnValue(object)
   }
   const visit = (node: Node) => {
     if (isCallExpression(node) && isIdentifier(node.expression) && names.has(node.expression.text)) {
