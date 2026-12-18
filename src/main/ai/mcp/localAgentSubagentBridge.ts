@@ -14,6 +14,7 @@ import {
 } from '@shared/ai/agentSessionDelivery'
 import {
   buildSubagentRosterPrompt,
+  LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS,
   LOCAL_AGENT_SUBAGENT_SERVER_NAME,
   MAX_CONSECUTIVE_DELEGATION_ROUNDS,
   normalizeSubagentDelegation,
@@ -23,19 +24,13 @@ import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/
 
 import type { LocalAgentMcpLease } from './LocalAgentMcpBridgeService'
 
-export { LOCAL_AGENT_SUBAGENT_SERVER_NAME }
+export { LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS, LOCAL_AGENT_SUBAGENT_SERVER_NAME }
 
 export const AGENT_LIST_TOOL_NAME = 'agent_list'
 
 export const LOCAL_AGENT_SUBAGENT_TOOL_NAMES = [
   AGENT_LIST_TOOL_NAME,
   AGENT_DELEGATE_TOOL_NAME,
-  DELEGATION_CANCEL_TOOL_NAME,
-  DELEGATION_RESPOND_APPROVAL_TOOL_NAME
-] as const
-
-export const LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS = [
-  AGENT_LIST_TOOL_NAME,
   DELEGATION_CANCEL_TOOL_NAME,
   DELEGATION_RESPOND_APPROVAL_TOOL_NAME
 ] as const
@@ -176,13 +171,16 @@ export function createLocalAgentSubagentServer({
       if (callerSession.agentId !== agentId) {
         return errorResult('SENDER_FORBIDDEN', 'The active runtime no longer owns this Session')
       }
-      if (agentSessionService.isOwnedChildSession(sessionId)) {
+      if (agentSessionService.isDelegatedSubagentSession(sessionId)) {
         return errorResult('RECURSIVE_DELEGATION_FORBIDDEN', 'Subagent sessions cannot delegate to other subagents')
       }
 
       const interaction = application.get('AgentSessionRuntimeService').getInteractionState(sessionId)
       if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
         return errorResult('SESSION_TOOL_FORBIDDEN', 'Subagent delegation requires an interactive user turn')
+      }
+      if (interaction.deliveryTurnKind && interaction.deliveryTurnKind !== 'delegation-reply') {
+        return errorResult('SESSION_TOOL_FORBIDDEN', 'Subagent delegation is not permitted during this delivery turn')
       }
       if (isReadOnly?.()) {
         return errorResult('READ_ONLY_MODE', 'Subagent delegation is disabled while in plan/read-only mode')
@@ -279,7 +277,13 @@ export function createLocalAgentSubagentServer({
     },
     async (args) => {
       const interaction = application.get('AgentSessionRuntimeService').getInteractionState(sessionId)
-      if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
+      if (
+        interaction.currentTurn === 'headless' ||
+        interaction.userResponse === 'unavailable' ||
+        (interaction.deliveryTurnKind &&
+          interaction.deliveryTurnKind !== 'delegation-reply' &&
+          interaction.deliveryTurnKind !== 'delegation-approval-review')
+      ) {
         return errorResult('SESSION_TOOL_FORBIDDEN', 'Cancellation requires an interactive user turn')
       }
       try {
@@ -302,7 +306,11 @@ export function createLocalAgentSubagentServer({
     },
     (args) => {
       const interaction = application.get('AgentSessionRuntimeService').getInteractionState(sessionId)
-      if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
+      if (
+        interaction.currentTurn === 'headless' ||
+        interaction.userResponse === 'unavailable' ||
+        (interaction.deliveryTurnKind && interaction.deliveryTurnKind !== 'delegation-approval-review')
+      ) {
         return errorResult('SESSION_TOOL_FORBIDDEN', 'Subagent approval arbitration requires an interactive turn')
       }
       if (isReadOnly?.()) {
@@ -340,7 +348,7 @@ export async function acquireLocalAgentSubagentLease({
   signal: AbortSignal
   isReadOnly?: () => boolean
 }): Promise<LocalAgentMcpLease | undefined> {
-  if (headless || !agentId || agentSessionService.isOwnedChildSession(sessionId)) return undefined
+  if (headless || !agentId || agentSessionService.isDelegatedSubagentSession(sessionId)) return undefined
 
   const bridge = application.getExisting('LocalAgentMcpBridgeService')
   if (!bridge) return undefined

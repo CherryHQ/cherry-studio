@@ -127,6 +127,33 @@ export const SESSION_SEND_TOOL_NAME = 'session_send'
 
 export const AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES = ['accepted', 'delivering'] as const
 
+export type AgentSessionDeliveryTurnKind =
+  | 'forward-delegation'
+  | 'delegation-reply'
+  | 'delegation-approval-review'
+  | 'delivery'
+
+/** Forward delegation tasks carry `delegation: true` without reverse `inReplyTo` or `approvalReview` metadata. */
+export function isForwardDelegationRequest(
+  delivery?: (AgentSessionDeliveryEnvelope & { inReplyTo?: string | null }) | null,
+  inReplyTo?: string | null
+): boolean {
+  if (!delivery?.delegation) return false
+  return !(inReplyTo ?? delivery.inReplyTo) && !delivery.approvalReview
+}
+
+/** Classify a persisted cross-session delivery envelope by its runtime authorization scope. */
+export function resolveAgentSessionDeliveryTurnKind(
+  delivery?: (AgentSessionDeliveryEnvelope & { inReplyTo?: string | null }) | null,
+  inReplyTo?: string | null
+): AgentSessionDeliveryTurnKind | undefined {
+  if (!delivery) return undefined
+  if (!delivery.delegation) return 'delivery'
+  if (delivery.approvalReview) return 'delegation-approval-review'
+  if (inReplyTo ?? delivery.inReplyTo) return 'delegation-reply'
+  return 'forward-delegation'
+}
+
 /** Constrained part types that may enter a durable cross-session delivery. */
 export type DeliveryMessagePart = TextUIPart | FileUIPart | ScheduledRunReportPart
 

@@ -423,4 +423,52 @@ describe('localAgentSubagentBridge', () => {
       await lease!.dispose()
     }
   })
+
+  it('scopes delegation tools by deliveryTurnKind across approval review and completion reply turns', async () => {
+    const arbitrateSpy = vi.spyOn(delegation, 'arbitrate').mockReturnValueOnce({ ok: true, decision: 'approved' })
+    const lease = await acquireLocalAgentSubagentLease({
+      sessionId: callerSessionId,
+      agentId: 'primary-local',
+      headless: false,
+      signal: new AbortController().signal
+    })
+    const conn = await connectClient(lease!.url, lease!.token)
+    try {
+      getInteractionState.mockReturnValue({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        deliveryTurnKind: 'delegation-approval-review'
+      })
+      const forbiddenDelegate = await conn.client.callTool({
+        name: 'agent_delegate',
+        arguments: { target_agent_id: 'sub-local-enabled', message: 'Should fail during review' }
+      })
+      expect(forbiddenDelegate.isError).toBe(true)
+      expect(JSON.parse((forbiddenDelegate.content as Array<{ text: string }>)[0].text)).toMatchObject({
+        ok: false,
+        error: { code: 'SESSION_TOOL_FORBIDDEN' }
+      })
+
+      const allowedReview = await conn.client.callTool({
+        name: 'delegation_respond_approval',
+        arguments: { request_id: 'req-1', approval_id: 'app-1', decision: 'approve' }
+      })
+      expect(allowedReview.isError).not.toBe(true)
+
+      getInteractionState.mockReturnValue({
+        currentTurn: 'interactive',
+        userResponse: 'stream',
+        deliveryTurnKind: 'delegation-reply'
+      })
+      const allowedReplyDelegate = await conn.client.callTool({
+        name: 'agent_delegate',
+        arguments: { target_agent_id: 'sub-local-enabled', message: 'Follow-up rework' }
+      })
+      expect(allowedReplyDelegate.isError).not.toBe(true)
+    } finally {
+      arbitrateSpy.mockRestore()
+      await conn.close()
+      await lease!.dispose()
+    }
+  })
 })

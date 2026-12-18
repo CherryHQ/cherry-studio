@@ -1,5 +1,5 @@
 import { ArrowLeft } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { createContext, lazy, Suspense, use, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip } from '@cherrystudio/ui'
@@ -38,16 +38,26 @@ import { useAgentChatRuntimeState } from './useAgentChatRuntimeState'
 const AgentCitationsPanel = lazy(() => import('./components/AgentCitationsPanel'))
 const EMPTY_MESSAGES: CherryUIMessage[] = []
 const logger = loggerService.withContext('DelegatedSubagentChatPane')
+const DelegatedSourceSessionContext = createContext<string | undefined>(undefined)
 
 function DelegatedPermissionRequestComposer(props: PermissionRequestComposerProps) {
   const { openAgentToolFlow, canOpenAgentToolFlow } = useAgentRightPaneActions()
+  const sourceSessionId = use(DelegatedSourceSessionContext)
   return (
     <PermissionRequestComposer
       {...props}
       requiresAgentConfigPreview
       onOpenSource={
         canOpenAgentToolFlow
-          ? (source) => openAgentToolFlow({ toolCallId: source.toolCallId, title: source.title }, true)
+          ? (source) =>
+              openAgentToolFlow(
+                {
+                  toolCallId: source.toolCallId,
+                  title: source.title,
+                  ...(sourceSessionId ? { sourceSessionId } : {})
+                },
+                true
+              )
           : undefined
       }
     />
@@ -96,8 +106,15 @@ export default function DelegatedSubagentChatPane({
   )
   const { openAgentToolFlow } = rightPaneActions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
-    [openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) =>
+      openAgentToolFlow(
+        {
+          ...input,
+          sourceSessionId: input.sourceSessionId ?? sessionId
+        },
+        true
+      ),
+    [openAgentToolFlow, sessionId]
   )
   const openDiagnosticReport = useCallback((description = '') => {
     void DoctorPopup.show({ initialPanel: 'report', initialDescription: description })
@@ -230,37 +247,39 @@ export default function DelegatedSubagentChatPane({
   ) : null
 
   return (
-    <ChatLayoutModeProvider>
-      <ChatSidePaddingProvider sidePaddingPx={16}>
-        <div
-          data-testid="delegation-chat-pane"
-          className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
-          {previousFlowTab && onGoBack ? (
-            <div className="flex shrink-0 items-center border-b-[0.5px] border-border px-2 py-1 text-sm text-foreground">
-              <Tooltip content={t('common.back')} delay={800}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
-                  aria-label={t('common.back')}
-                  onClick={onGoBack}>
-                  <ArrowLeft size={16} />
-                </Button>
-              </Tooltip>
-              <span className="min-w-0 flex-1 truncate px-1">{previousFlowTab.title}</span>
+    <DelegatedSourceSessionContext value={sessionId}>
+      <ChatLayoutModeProvider>
+        <ChatSidePaddingProvider sidePaddingPx={16}>
+          <div
+            data-testid="delegation-chat-pane"
+            className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background">
+            {previousFlowTab && onGoBack ? (
+              <div className="flex shrink-0 items-center border-b-[0.5px] border-border px-2 py-1 text-sm text-foreground">
+                <Tooltip content={t('common.back')} delay={800}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="shrink-0 text-muted-foreground hover:bg-accent hover:text-foreground"
+                    aria-label={t('common.back')}
+                    onClick={onGoBack}>
+                    <ArrowLeft size={16} />
+                  </Button>
+                </Tooltip>
+                <span className="min-w-0 flex-1 truncate px-1">{previousFlowTab.title}</span>
+              </div>
+            ) : null}
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              <ConversationComposerStage placement="docked" main={mainContent} composer={composerContent} />
             </div>
-          ) : null}
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ConversationComposerStage placement="docked" main={mainContent} composer={composerContent} />
+            {citationPanelCitations !== null ? (
+              <Suspense fallback={null}>
+                <AgentCitationsPanel open onClose={() => setCitationState(null)} citations={citationPanelCitations} />
+              </Suspense>
+            ) : null}
           </div>
-          {citationPanelCitations !== null ? (
-            <Suspense fallback={null}>
-              <AgentCitationsPanel open onClose={() => setCitationState(null)} citations={citationPanelCitations} />
-            </Suspense>
-          ) : null}
-        </div>
-      </ChatSidePaddingProvider>
-    </ChatLayoutModeProvider>
+        </ChatSidePaddingProvider>
+      </ChatLayoutModeProvider>
+    </DelegatedSourceSessionContext>
   )
 }

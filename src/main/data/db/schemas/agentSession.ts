@@ -17,6 +17,7 @@ export const agentSessionTable = sqliteTable(
   {
     id: uuidPrimaryKey(),
     ownerSessionId: text().references((): AnySQLiteColumn => agentSessionTable.id, { onDelete: 'cascade' }),
+    delegatedBySessionId: text().references((): AnySQLiteColumn => agentSessionTable.id, { onDelete: 'set null' }),
     type: text({ enum: ['conversation', 'background'] })
       .notNull()
       .default('conversation'),
@@ -61,6 +62,7 @@ export const agentSessionTable = sqliteTable(
     index('agent_session_task_idx').on(t.taskId),
     check('agent_session_task_run_check', sql`${t.taskId} IS NULL OR ${t.type} = 'background'`),
     index('agent_session_owner_idx').on(t.ownerSessionId),
+    index('agent_session_delegated_by_idx').on(t.delegatedBySessionId),
     index('agent_session_environment_idx').on(t.environmentId),
     // Several root sessions can share one system workspace; deletion and archive look up its references.
     index('agent_session_workspace_idx').on(t.workspaceId),

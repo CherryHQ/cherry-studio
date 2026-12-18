@@ -22,6 +22,7 @@ import type { LocalAgentConfiguration } from '@shared/ai/localAgent'
 
 import { assistantMessage, wireProcess } from '../../../../../../packages/agent-runtime-claude-code/tests/wireFixture'
 import { acquireLocalAgentBrowserLease } from '../../../mcp/localAgentBrowserBridge'
+import { acquireLocalAgentSubagentLease } from '../../../mcp/localAgentSubagentBridge'
 import { localLaunch } from '../../__tests__/fixtures/localLaunch'
 import type { AgentRuntimeEvent } from '../../types'
 import { LocalClaudeConnection, probeLocalClaude } from '../LocalClaudeConnection'
@@ -59,6 +60,10 @@ vi.mock(import('../localClaudeLaunch'), async (load) => ({
 vi.mock(import('../../../mcp/localAgentBrowserBridge'), async (load) => ({
   ...(await load()),
   acquireLocalAgentBrowserLease: vi.fn()
+}))
+vi.mock(import('../../../mcp/localAgentSubagentBridge'), async (load) => ({
+  ...(await load()),
+  acquireLocalAgentSubagentLease: vi.fn()
 }))
 
 const db = setupTestDatabase()
@@ -332,6 +337,17 @@ function provideBrowserLease() {
   return dispose
 }
 
+function provideSubagentLease() {
+  const dispose = vi.fn(async () => {})
+  vi.mocked(acquireLocalAgentSubagentLease).mockResolvedValue({
+    url: 'http://localhost/subagents-mcp',
+    token: 'subagent-test',
+    headers: { Authorization: 'Bearer subagent-lease-secret' },
+    dispose
+  })
+  return dispose
+}
+
 it('keeps Cherry model credentials off the command line on the first compatible CLI', async () => {
   vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce('2.1.327 (Claude Code)')
   const { wire, spawn, connection } = await session({ bindModel: true })
@@ -341,17 +357,22 @@ it('keeps Cherry model credentials off the command line on the first compatible 
 })
 
 it.each([
-  { version: '2.1.325', minimum: '2.1.326', model: false, browser: true },
-  { version: '2.1.326', minimum: '2.1.327', model: true, browser: true },
-  { version: 'unknown', minimum: '2.1.327', model: true, browser: false }
-])('requires $minimum before sending credentials to CLI $version', async ({ version, minimum, model, browser }) => {
-  vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce(version)
-  if (browser) provideBrowserLease()
-  await expect(session({ bindModel: model })).rejects.toThrow(
-    t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum })
-  )
-  expect(db.db.select().from(agentSessionContextTable).all()).toEqual([])
-})
+  { version: '2.1.325', minimum: '2.1.326', model: false, browser: true, subagent: false },
+  { version: '2.1.325', minimum: '2.1.326', model: false, browser: false, subagent: true },
+  { version: '2.1.326', minimum: '2.1.327', model: true, browser: true, subagent: false },
+  { version: 'unknown', minimum: '2.1.327', model: true, browser: false, subagent: false }
+])(
+  'requires $minimum before sending credentials or MCP leases to CLI $version',
+  async ({ version, minimum, model, browser, subagent }) => {
+    vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce(version)
+    if (browser) provideBrowserLease()
+    if (subagent) provideSubagentLease()
+    await expect(session({ bindModel: model })).rejects.toThrow(
+      t('local_agent.runtime_required', { runtime: 'Claude Code', version: minimum })
+    )
+    expect(db.db.select().from(agentSessionContextTable).all()).toEqual([])
+  }
+)
 
 it('binds browser permissions to the session mode and releases its lease', async () => {
   vi.spyOn(processRunner, 'executeCommand').mockResolvedValueOnce('2.1.326 (Claude Code)')

@@ -11,6 +11,7 @@ import type {
   AgentDelegationListItem,
   AgentDelegationSnapshot
 } from '@shared/ai/agentSessionDelivery'
+import { isForwardDelegationRequest } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { normalizeSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { getLocalAgentModelSelection } from '@shared/ai/localAgent'
@@ -22,9 +23,15 @@ import { readCherryCallMeta } from '@shared/data/types/uiParts'
 const logger = loggerService.withContext('AgentDelegationService')
 const DELEGATION_TIMEOUT_MS = 10 * 60_000
 const APPROVAL_REVIEW_TIMEOUT_MS = 45_000
-const MAX_APPROVAL_INPUT_CHARS = 1500
+const MAX_APPROVAL_INPUT_CHARS = 8000
 const MAX_ACTIVITY_PREVIEW_CHARS = 48
 class DelegationSettled extends Error {}
+
+function isStructuredUserQuestionApproval(toolName: string, input: Record<string, unknown>): boolean {
+  if (toolName === 'AskUserQuestion') return true
+  if (Array.isArray(input.questions)) return true
+  return typeof input.question === 'string' && Array.isArray(input.options)
+}
 
 function isToolPart(part: CherryMessagePart): boolean {
   return part.type === 'dynamic-tool' || part.type.startsWith('tool-')
@@ -58,8 +65,16 @@ interface ApprovalArbitrationState {
   status: 'reviewing' | 'escalated'
   originSessionId: string
   requestId: string
+  targetSessionId: string
+  turnRef: string
   toolName: string
   timer?: ReturnType<typeof setTimeout>
+}
+
+interface CachedTerminalSummary {
+  statusAt: string
+  activeModelName?: string
+  activity?: AgentDelegationActivity
 }
 
 @Injectable('AgentDelegationService')
@@ -68,6 +83,7 @@ interface ApprovalArbitrationState {
 export class AgentDelegationService extends BaseService {
   private readonly inFlight = new Set<Promise<void>>()
   private readonly approvalStates = new Map<string, ApprovalArbitrationState>()
+  private readonly terminalSummaryCache = new Map<string, CachedTerminalSummary>()
   private stopping = false
 
   protected override onInit(): void {
@@ -103,6 +119,7 @@ export class AgentDelegationService extends BaseService {
       if (state.timer) clearTimeout(state.timer)
     }
     this.approvalStates.clear()
+    this.terminalSummaryCache.clear()
     await Promise.allSettled([...this.inFlight])
   }
 
@@ -129,8 +146,23 @@ export class AgentDelegationService extends BaseService {
     if (this.stopping) return
     const req = agentSessionMessageService
       .listRecoverableSessionDeliveries(sessionId)
-      .find((message) => message.delivery?.delegation && message.delivery.status === 'delivering')
+      .find((message) => isForwardDelegationRequest(message.delivery) && message.delivery!.status === 'delivering')
     if (!req?.delivery) return
+
+    const liveTurnRef = application.get('AgentSessionRuntimeService').getLiveAssistantMessageId(sessionId)
+    if (!req.delivery.turnRef || !liveTurnRef || req.delivery.turnRef !== liveTurnRef) return
+
+    // Structured user questions (e.g. AskUserQuestion) require native selections, not boolean permissions.
+    if (isStructuredUserQuestionApproval(toolName, input)) return
+
+    let serializedInput: string
+    try {
+      serializedInput = JSON.stringify(input, null, 2)
+    } catch {
+      return
+    }
+    // Never ask the parent model to approve an operation it cannot inspect in full.
+    if (serializedInput.length > MAX_APPROVAL_INPUT_CHARS) return
 
     const originSessionId = req.delivery.sender.sessionId
     const subagentName = req.delivery.receiverSnapshot?.agentName || req.delivery.receiver.agentId
@@ -139,20 +171,11 @@ export class AgentDelegationService extends BaseService {
       status: 'reviewing',
       originSessionId,
       requestId: req.id,
+      targetSessionId: sessionId,
+      turnRef: req.delivery.turnRef,
       toolName,
       timer
     })
-
-    let inputPreview = ''
-    try {
-      const serialized = JSON.stringify(input, null, 2)
-      inputPreview =
-        serialized.length > MAX_APPROVAL_INPUT_CHARS
-          ? `${serialized.slice(0, MAX_APPROVAL_INPUT_CHARS)}\n...(truncated)`
-          : serialized
-    } catch {
-      inputPreview = String(input)
-    }
 
     try {
       application.get('AgentSessionDeliveryService').accept({
@@ -173,7 +196,7 @@ export class AgentDelegationService extends BaseService {
           `approval_id: "${approvalId}"`,
           'Input:',
           '```json',
-          inputPreview,
+          serializedInput,
           '```',
           'Please review and call `delegation_respond_approval` with decision `"approve"`, `"deny"`, or `"ask_user"`.'
         ].join('\n')
@@ -208,26 +231,35 @@ export class AgentDelegationService extends BaseService {
   ): { ok: boolean; decision: 'approved' | 'denied' | 'escalated' } {
     const req = this.request(originSessionId, requestId)
     const pending = toolApprovalRegistry.peekCall(approvalId)
-    if (!pending || pending.sessionId !== req.sessionId) {
-      this.clearApprovalState(approvalId)
-      return { ok: false, decision: 'denied' }
+    const state = this.approvalStates.get(approvalId)
+    const runtime = application.get('AgentSessionRuntimeService')
+    if (
+      !pending ||
+      pending.sessionId !== req.sessionId ||
+      !state ||
+      state.status !== 'reviewing' ||
+      state.originSessionId !== originSessionId ||
+      state.requestId !== requestId ||
+      state.targetSessionId !== req.sessionId ||
+      req.delivery?.status !== 'delivering' ||
+      !req.delivery.turnRef ||
+      req.delivery.turnRef !== state.turnRef ||
+      runtime.getLiveAssistantMessageId(req.sessionId) !== state.turnRef
+    ) {
+      if (!pending || pending.sessionId !== req.sessionId) {
+        this.clearApprovalState(approvalId)
+      }
+      return {
+        ok: false,
+        decision: state?.status === 'escalated' ? 'escalated' : 'denied'
+      }
     }
     if (decision === 'ask_user') {
-      const existing = this.approvalStates.get(approvalId)
-      if (existing) {
-        this.escalateApproval(approvalId)
-      } else {
-        this.approvalStates.set(approvalId, {
-          status: 'escalated',
-          originSessionId,
-          requestId,
-          toolName: pending.toolName
-        })
-      }
+      this.escalateApproval(approvalId)
       return { ok: true, decision: 'escalated' }
     }
     this.clearApprovalState(approvalId)
-    const result = application.get('AgentSessionRuntimeService').respondToolApproval(approvalId, {
+    const result = runtime.respondToolApproval(approvalId, {
       approved: decision === 'approve',
       ...(reason ? { reason } : decision === 'deny' ? { reason: 'Denied by main agent' } : {})
     })
@@ -239,50 +271,63 @@ export class AgentDelegationService extends BaseService {
 
   private request(originSessionId: string, requestId: string): AgentSessionMessageEntity {
     agentSessionService.getById(originSessionId)
-    const request = agentSessionMessageService
-      .listSessionDeliveries({ sessionId: originSessionId, requestId })
-      .find(
-        (message) =>
-          message.id === requestId &&
-          message.delivery?.delegation &&
-          message.delivery.sender.sessionId === originSessionId
-      )
+    const related = agentSessionMessageService.listSessionDeliveries({ sessionId: originSessionId, requestId })
+    const request = related.find(
+      (message) =>
+        message.id === requestId &&
+        isForwardDelegationRequest(message.delivery) &&
+        message.delivery!.sender.sessionId === originSessionId
+    )
     if (!request) throw new Error('Delegation does not belong to this Session')
     return request
   }
 
   private findChildAssistantMessage(
     request: AgentSessionMessageEntity,
-    terminal: boolean
+    terminal: boolean,
+    replySourceMessageId?: string | null
   ): AgentSessionMessageEntity | undefined {
     const delivery = request.delivery!
     try {
+      if (terminal && replySourceMessageId) {
+        return agentSessionMessageService.getSessionMessage(request.sessionId, replySourceMessageId, {
+          deferToolOutputs: true
+        })
+      }
       const runtime = application.get('AgentSessionRuntimeService')
       const turnMessageId =
         delivery.turnRef ?? (!terminal ? runtime.getLiveAssistantMessageId(request.sessionId) : undefined)
       if (turnMessageId) {
-        return agentSessionMessageService.getSessionMessage(request.sessionId, turnMessageId)
+        return agentSessionMessageService.getSessionMessage(request.sessionId, turnMessageId, {
+          deferToolOutputs: true
+        })
       }
       return agentSessionMessageService
-        .listSessionMessages(request.sessionId, { limit: 6 })
+        .listSessionMessages(request.sessionId, { limit: 6, deferToolOutputs: true })
         .items.find((msg) => msg.role === 'assistant')
     } catch {
       return undefined
     }
   }
 
-  private resolveActiveModelName(sessionId: string, assistantMessage?: AgentSessionMessageEntity): string | undefined {
-    try {
-      const runtime = application.get('AgentSessionRuntimeService')
-      const view = runtime.getLocalSessionView?.(sessionId)
-      const active = view?.info?.activeModel
-      if (active) {
-        const match = view.info?.models?.find((option) => option.id === active.id)
-        const resolved = (match?.name || active.name || active.id)?.trim()
-        if (resolved) return resolved
+  private resolveActiveModelName(
+    sessionId: string,
+    assistantMessage: AgentSessionMessageEntity | undefined,
+    terminal: boolean
+  ): string | undefined {
+    if (!terminal) {
+      try {
+        const runtime = application.get('AgentSessionRuntimeService')
+        const view = runtime.getLocalSessionView?.(sessionId)
+        const active = view?.info?.activeModel
+        if (active) {
+          const match = view.info?.models?.find((option) => option.id === active.id)
+          const resolved = (match?.name || active.name || active.id)?.trim()
+          if (resolved) return resolved
+        }
+      } catch {
+        // Fall back to persisted turn metadata when live runtime view is unavailable.
       }
-    } catch {
-      // Fall back to persisted turn metadata when live runtime view is unavailable.
     }
     const localTurnUsageModel = assistantMessage?.data?.localTurnUsage?.model
     if (typeof localTurnUsageModel === 'string' && localTurnUsageModel.trim()) {
@@ -360,7 +405,8 @@ export class AgentDelegationService extends BaseService {
   private buildSnapshot(
     originSessionId: string,
     request: AgentSessionMessageEntity,
-    target: AgentSessionEntity
+    target: AgentSessionEntity,
+    replySourceMessageId?: string | null
   ): AgentDelegationSnapshot {
     const delivery = request.delivery!
     const terminal = delivery.status === 'consumed' || delivery.status === 'failed'
@@ -379,7 +425,12 @@ export class AgentDelegationService extends BaseService {
         approvals.push(approval)
       }
     }
-    const assistantMessage = this.findChildAssistantMessage(request, terminal)
+    const cacheKey = `${originSessionId}:${request.id}`
+    const cachedTerminal = terminal ? this.terminalSummaryCache.get(cacheKey) : undefined
+    const cacheHit = cachedTerminal && cachedTerminal.statusAt === delivery.statusAt
+    const assistantMessage = cacheHit
+      ? undefined
+      : this.findChildAssistantMessage(request, terminal, replySourceMessageId)
     let localModel = agentSessionService.getLocalModel(request.sessionId) ?? null
     let agentDefaultModel: string | null = null
     if (target.agentId) {
@@ -395,8 +446,19 @@ export class AgentDelegationService extends BaseService {
         // Ignore unavailable agent/provider projection on cold lookup.
       }
     }
-    const activeModelName = this.resolveActiveModelName(request.sessionId, assistantMessage)
-    const activity = this.resolveDelegationActivity(request, terminal, assistantMessage, approvals, reviewingApprovals)
+    const activeModelName = cacheHit
+      ? cachedTerminal.activeModelName
+      : this.resolveActiveModelName(request.sessionId, assistantMessage, terminal)
+    const activity = cacheHit
+      ? cachedTerminal.activity
+      : this.resolveDelegationActivity(request, terminal, assistantMessage, approvals, reviewingApprovals)
+    if (terminal && !cacheHit) {
+      this.terminalSummaryCache.set(cacheKey, {
+        statusAt: delivery.statusAt,
+        activeModelName,
+        activity
+      })
+    }
     const agentName = delivery.receiverSnapshot?.agentName ?? ''
     const snapshotSessionName = delivery.receiverSnapshot?.sessionName?.trim()
     const targetSessionName = target.name?.trim()
@@ -434,9 +496,19 @@ export class AgentDelegationService extends BaseService {
   }
 
   read(originSessionId: string, requestId: string): AgentDelegationSnapshot {
-    const request = this.request(originSessionId, requestId)
+    agentSessionService.getById(originSessionId)
+    const related = agentSessionMessageService.listSessionDeliveries({ sessionId: originSessionId, requestId })
+    const request = related.find(
+      (message) =>
+        message.id === requestId &&
+        isForwardDelegationRequest(message.delivery) &&
+        message.delivery!.sender.sessionId === originSessionId
+    )
+    if (!request) throw new Error('Delegation does not belong to this Session')
+    const replySourceMessageId = related.find((message) => message.delivery?.inReplyTo === requestId)?.delivery
+      ?.sourceMessageId
     const target = agentSessionService.getById(request.sessionId)
-    return this.buildSnapshot(originSessionId, request, target)
+    return this.buildSnapshot(originSessionId, request, target, replySourceMessageId)
   }
 
   list(originSessionId: string): AgentDelegationListItem[] {
@@ -450,15 +522,23 @@ export class AgentDelegationService extends BaseService {
       direction: 'outgoing',
       limit: 50
     })
+    const incoming = agentSessionMessageService.listSessionDeliveries({
+      sessionId: originSessionId,
+      direction: 'incoming',
+      limit: 100
+    })
+    const replySourceByRequestId = new Map<string, string>()
+    for (const message of incoming) {
+      const replyTo = message.delivery?.inReplyTo
+      const sourceMessageId = message.delivery?.sourceMessageId
+      if (replyTo && sourceMessageId) {
+        replySourceByRequestId.set(replyTo, sourceMessageId)
+      }
+    }
     const items: AgentDelegationListItem[] = []
     for (const message of outgoing) {
       const delivery = message.delivery
-      if (
-        !delivery?.delegation ||
-        delivery.inReplyTo ||
-        delivery.approvalReview ||
-        message.sessionId === originSessionId
-      ) {
+      if (!isForwardDelegationRequest(delivery) || message.sessionId === originSessionId) {
         continue
       }
       let target: AgentSessionEntity
@@ -468,9 +548,9 @@ export class AgentDelegationService extends BaseService {
         continue
       }
       items.push({
-        ...this.buildSnapshot(originSessionId, message, target),
-        agentId: delivery.receiver.agentId,
-        sessionName: target.name || delivery.receiverSnapshot?.sessionName || '',
+        ...this.buildSnapshot(originSessionId, message, target, replySourceByRequestId.get(message.id)),
+        agentId: delivery!.receiver.agentId,
+        sessionName: target.name || delivery!.receiverSnapshot?.sessionName || '',
         createdAt: message.createdAt
       })
     }
@@ -541,8 +621,8 @@ export class AgentDelegationService extends BaseService {
     reason: string
   ): Promise<void> {
     for (const message of agentSessionMessageService.listRecoverableSessionDeliveries()) {
-      if (!message.delivery?.delegation || !predicate(message)) continue
-      await this.cancel(message.delivery.sender.sessionId, message.id, reason)
+      if (!isForwardDelegationRequest(message.delivery) || !predicate(message)) continue
+      await this.cancel(message.delivery!.sender.sessionId, message.id, reason)
     }
   }
 }

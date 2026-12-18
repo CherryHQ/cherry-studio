@@ -614,7 +614,10 @@ function assertCurrentSessionIdentity(ctx: AutonomyToolsContext): void {
   }
 }
 
-function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
+function assertSessionToolsAuthorized(
+  ctx: AutonomyToolsContext,
+  scope: 'general' | 'delegation-dispatch' | 'delegation-control' | 'delegation-approval' = 'general'
+): void {
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId)
   if (interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable') {
     throw new AgentSessionDeliveryRoutingError(
@@ -622,16 +625,31 @@ function assertSessionToolsAuthorized(ctx: AutonomyToolsContext): void {
       'Cross-Session discovery and delegation require an interactive user turn'
     )
   }
+  const deliveryKind = interaction.deliveryTurnKind
+  if (!deliveryKind) return
+  if (scope === 'delegation-dispatch' && deliveryKind === 'delegation-reply') return
+  if (scope === 'delegation-approval' && deliveryKind === 'delegation-approval-review') return
+  if (
+    scope === 'delegation-control' &&
+    (deliveryKind === 'delegation-reply' || deliveryKind === 'delegation-approval-review')
+  ) {
+    return
+  }
+  throw new AgentSessionDeliveryRoutingError(
+    'SESSION_TOOL_FORBIDDEN',
+    'Cross-Session tools are restricted during automatic delivery turns'
+  )
 }
 
 /** Session tools share the sender gates; routing failures keep a machine-readable code for the model. */
 async function runSessionTool(
   ctx: AutonomyToolsContext,
-  run: () => CallToolResult | Promise<CallToolResult>
+  run: () => CallToolResult | Promise<CallToolResult>,
+  scope: 'general' | 'delegation-dispatch' | 'delegation-control' | 'delegation-approval' = 'general'
 ): Promise<CallToolResult> {
   try {
     assertCurrentSessionIdentity(ctx)
-    assertSessionToolsAuthorized(ctx)
+    assertSessionToolsAuthorized(ctx, scope)
     return await run()
   } catch (error) {
     if (!(error instanceof AgentSessionDeliveryRoutingError)) throw error
@@ -852,11 +870,21 @@ function resolveWorkspaceForNewSession(
 }
 
 function delegateAgent(ctx: AutonomyToolsContext, args: z.output<typeof AgentDelegateInputSchema>): CallToolResult {
-  if (agentSessionService.isOwnedChildSession(ctx.sessionId)) {
+  if (agentSessionService.isDelegatedSubagentSession(ctx.sessionId)) {
     throw new Error('Subagent sessions cannot delegate to other subagents')
   }
   const delegation = normalizeSubagentDelegation(agentSessionService.getSubagentDelegation(ctx.sessionId), ctx.agentId)
-  const targetId = args.target_agent_id?.trim() || delegation?.defaultAgentId
+  const enabledMembers = delegation?.members.filter((member) => {
+    if (member.agentId === ctx.agentId) return false
+    const candidate = agentService.getAgent(member.agentId)
+    if (!candidate) return false
+    if (candidate.type === 'local' && !candidate.localRuntime?.enabled) return false
+    return Boolean(runtimeDriverRegistry.getAgentSessionDriver(candidate.type))
+  })
+  const targetId =
+    args.target_agent_id?.trim() ||
+    delegation?.defaultAgentId ||
+    (enabledMembers?.length === 1 ? enabledMembers[0].agentId : undefined)
   if (!targetId) {
     throw new Error('target_agent_id is required')
   }
@@ -1198,7 +1226,10 @@ function resumeJob(ctx: AutonomyToolsContext, id: string | undefined): CallToolR
 
 function assertCronMutationAuthorized(ctx: AutonomyToolsContext): void {
   const interaction = application.get('AgentSessionRuntimeService').getInteractionState(ctx.sessionId, ctx.contextId)
-  const interactive = interaction.currentTurn === 'interactive' && interaction.userResponse !== 'unavailable'
+  const interactive =
+    interaction.currentTurn === 'interactive' &&
+    interaction.userResponse !== 'unavailable' &&
+    interaction.deliveryTurnKind === undefined
   const authorizedHeadless =
     interaction.currentTurn === 'headless' &&
     interaction.userResponse === 'unavailable' &&
@@ -1791,7 +1822,7 @@ export function registerAutonomyTools(
       description: 'List available Cherry Agents with their public identity and runtime readiness.',
       inputSchema: z.object({})
     },
-    () => runSessionTool(ctx, () => listAgents(ctx))
+    () => runSessionTool(ctx, () => listAgents(ctx), 'delegation-control')
   )
   server.registerTool(
     SESSION_SEARCH_TOOL_NAME,
@@ -1836,10 +1867,14 @@ export function registerAutonomyTools(
       inputSchema: z.strictObject({ request_id: z.string().trim().min(1) })
     },
     (args) =>
-      runSessionTool(ctx, async () => {
-        await application.get('AgentDelegationService').cancel(ctx.sessionId, args.request_id)
-        return { content: [{ type: 'text', text: JSON.stringify({ ok: true, requestId: args.request_id }) }] }
-      })
+      runSessionTool(
+        ctx,
+        async () => {
+          await application.get('AgentDelegationService').cancel(ctx.sessionId, args.request_id)
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: true, requestId: args.request_id }) }] }
+        },
+        'delegation-control'
+      )
   )
   server.registerTool(
     DELEGATION_RESPOND_APPROVAL_TOOL_NAME,
@@ -1854,12 +1889,16 @@ export function registerAutonomyTools(
       })
     },
     (args) =>
-      runSessionTool(ctx, () => {
-        const result = application
-          .get('AgentDelegationService')
-          .arbitrate(ctx.sessionId, args.request_id, args.approval_id, args.decision, args.reason)
-        return { content: [{ type: 'text', text: JSON.stringify(result) }] }
-      })
+      runSessionTool(
+        ctx,
+        () => {
+          const result = application
+            .get('AgentDelegationService')
+            .arbitrate(ctx.sessionId, args.request_id, args.approval_id, args.decision, args.reason)
+          return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+        },
+        'delegation-approval'
+      )
   )
   server.registerTool(
     AGENT_DELEGATE_TOOL_NAME,
@@ -1868,7 +1907,7 @@ export function registerAutonomyTools(
         'Delegate a project task to an enabled local Agent in a new dedicated Session. Uses the current project unless workspace_id is provided. Returns a durable request immediately; one terminal result arrives asynchronously. Runtime availability does not prove CLI authentication or model access.',
       inputSchema: AgentDelegateInputSchema
     },
-    (args) => runSessionTool(ctx, () => delegateAgent(ctx, args))
+    (args) => runSessionTool(ctx, () => delegateAgent(ctx, args), 'delegation-dispatch')
   )
   server.registerTool(
     SESSION_DELIVERIES_TOOL_NAME,

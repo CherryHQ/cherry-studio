@@ -14,6 +14,12 @@ export type LocalSubagentToolName =
   | 'delegation_cancel'
   | 'delegation_respond_approval'
 
+export const LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS: readonly LocalSubagentToolName[] = [
+  'agent_list',
+  'delegation_cancel',
+  'delegation_respond_approval'
+]
+
 const LOCAL_SUBAGENT_TOOL_NAME_PATTERN =
   /^(?:mcp__)?(?:mcp_)?cherry[-_]subagents(?:__|\s*:\s*|\/|-|_|\.)(agent_list|agent_delegate|delegation_cancel|delegation_respond_approval)$/i
 

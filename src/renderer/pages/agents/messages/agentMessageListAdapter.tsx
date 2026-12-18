@@ -342,7 +342,7 @@ export function useAgentMessageListProviderValue({
     }
   }, [streamingLayers, timeline])
   const visibleEntries = useMemo(() => {
-    const entries: Array<{ row: AgentTimelineRow; hideHeader?: boolean; hideFooter?: boolean }> = []
+    const entries: Array<{ row: AgentTimelineRow; hideHeader?: boolean }> = []
     let sawHiddenDelegation = false
     for (const row of timeline.rows) {
       const { message, parts } = row
@@ -372,7 +372,6 @@ export function useAgentMessageListProviderValue({
           previous.row.kind !== 'marker' &&
           previous.row.kind !== 'interrupted'
         if (isAssistantContent && prevIsAssistantContent) {
-          previous.hideFooter = true
           hideHeader = true
         }
         sawHiddenDelegation = false
@@ -383,10 +382,10 @@ export function useAgentMessageListProviderValue({
   }, [timeline.rows])
   const messageItems = useMemo(
     () =>
-      visibleEntries.map(({ row, hideHeader, hideFooter }) => {
+      visibleEntries.map(({ row, hideHeader }) => {
         const waitingForModel = row.message.role === 'user' && pendingSteerIds?.includes(row.id)
         const showHeader = hideHeader ? false : row.showHeader
-        const isRunBoundary = hideFooter ? false : row.isRunBoundary
+        const isRunBoundary = row.isRunBoundary
         const cached = messageItemCacheRef.current.get(row)
         if (
           cached &&
@@ -650,9 +649,9 @@ export function useAgentMessageListProviderValue({
       }
     >()
 
-    for (const { row, hideFooter } of visibleEntries) {
+    for (const { row } of visibleEntries) {
       if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
-      if (hideFooter || row.isRunBoundary === false) continue
+      if (row.isRunBoundary === false) continue
       const status = row.message.metadata?.status
       if (status === 'pending' || liveIds.has(row.id)) continue
 

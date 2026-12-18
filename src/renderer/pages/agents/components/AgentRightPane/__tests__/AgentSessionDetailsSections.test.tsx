@@ -96,7 +96,6 @@ it('places distinct subagent summaries in tooltip without duplicating primary ti
       ])}
     />
   )
-  fireEvent.click(screen.getByRole('button', { name: /agent.right_pane.info.finished_tasks/ }))
   expect(screen.getAllByText('Same text')).toHaveLength(1)
   expect(screen.queryByText('Found 3 protocol gaps')).toBeNull()
   expect(screen.getByTitle(/HTML Page Writer\s+Found 3 protocol gaps/)).toBeInTheDocument()

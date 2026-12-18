@@ -127,8 +127,8 @@ import {
   getAcpLaunchPermission,
   getAcpNativePlanModes,
   isAcpHostPermissionMode,
+  isAutoApprovedAcpSubagentTool,
   isInjectedAcpAutomationTool,
-  isInjectedAcpSubagentTool,
   isPathWithinWorkspace,
   recordAcpAlwaysAllowGrant,
   selectAutoAllowPermissionOption
@@ -968,8 +968,10 @@ export class AcpConnection extends LocalConnection {
         const autoAllowedSubagent =
           this.subagentLease &&
           this.hostPermissionMode !== 'plan' &&
-          (isInjectedAcpSubagentTool(tool) ||
-            (previousTool != null && classifyAcpToolKind(tool) === 'other' && isInjectedAcpSubagentTool(previousTool)))
+          (isAutoApprovedAcpSubagentTool(tool) ||
+            (previousTool != null &&
+              classifyAcpToolKind(tool) === 'other' &&
+              isAutoApprovedAcpSubagentTool(previousTool)))
         const policyDecision =
           autoAllowedBrowser || autoAllowedSubagent
             ? 'allow'

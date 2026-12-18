@@ -255,7 +255,7 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     signal.throwIfAborted()
     this.processDiagnostics = createClaudeCodeProcessDiagnostics()
     const settingsEnv = launch.modelBinding?.settingsEnv
-    if (settingsEnv || this.browserLease) {
+    if (settingsEnv || this.browserLease || this.subagentLease) {
       // The bundled installation reports the SDK package version. Check the selected executable itself.
       const minimum = settingsEnv ? '2.1.327' : '2.1.326'
       const version = await executeCommand(launch.installation.path, ['--version'], {

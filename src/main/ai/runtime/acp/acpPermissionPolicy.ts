@@ -6,7 +6,10 @@ import {
   extractAcpToolPaths as extractRawInputPaths
 } from '@cherrystudio/agent-runtime-acp/tools'
 import { hasPermissionModeChoices, selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
-import { matchLocalSubagentToolName } from '@shared/ai/agentSubagentDelegation'
+import {
+  LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS,
+  matchLocalSubagentToolName
+} from '@shared/ai/agentSubagentDelegation'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
@@ -361,9 +364,9 @@ export function isInjectedAcpAutomationTool(tool: AcpPermissionToolLike, presetI
   return !!native && INJECTED_ACP_AUTOMATION_TOOL_PATTERN.test(native)
 }
 
-export function isInjectedAcpSubagentTool(tool: AcpPermissionToolLike): boolean {
+export function isAutoApprovedAcpSubagentTool(tool: AcpPermissionToolLike): boolean {
   if (classifyAcpToolKind(tool) !== 'other') return false
-  return Boolean(
+  const matched =
     matchLocalSubagentToolName(tool.name ?? undefined) ?? matchLocalSubagentToolName(tool.title ?? undefined)
-  )
+  return Boolean(matched && LOCAL_AGENT_SUBAGENT_AUTO_APPROVED_TOOLS.includes(matched))
 }

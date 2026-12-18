@@ -232,17 +232,22 @@ export function agentSessionReadModelEffects(
   if (sessionIds.length === 0) return []
   const entityIds = [...new Set(sessionIds)]
   const db = application.get('DbService').getDb()
-  const backgroundIds = new Set(
+  const hiddenFromLists = new Set(
     chunk(entityIds, SQLITE_INARRAY_CHUNK).flatMap((idChunk) =>
       db
         .select({ id: sessionsTable.id })
         .from(sessionsTable)
-        .where(and(inArray(sessionsTable.id, idChunk), eq(sessionsTable.type, 'background')))
+        .where(
+          and(
+            inArray(sessionsTable.id, idChunk),
+            or(eq(sessionsTable.type, 'background'), isNotNull(sessionsTable.delegatedBySessionId))
+          )
+        )
         .all()
         .map((row) => row.id)
     )
   )
-  const conversationIds = entityIds.filter((id) => !backgroundIds.has(id))
+  const conversationIds = entityIds.filter((id) => !hiddenFromLists.has(id))
   if (conversationIds.length === 0) return [{ endpoint: '/agent-sessions/:sessionId', entityIds }]
   return [
     { endpoint: '/agent-sessions', kind, entityIds: conversationIds },
@@ -375,7 +380,12 @@ export class AgentSessionService {
     limit?: number
   }): CursorPaginationResponse<AddressableAgentSession> {
     const limit = Math.min(Math.max(query.limit ?? DEFAULT_LIMIT, 1), 100)
-    const filters = [conversationFilter, isNull(agentsTable.deletedAt), isNull(sessionsTable.deletedAt)]
+    const filters = [
+      conversationFilter,
+      isNull(sessionsTable.delegatedBySessionId),
+      isNull(agentsTable.deletedAt),
+      isNull(sessionsTable.deletedAt)
+    ]
     if (query.agentId) filters.push(eq(sessionsTable.agentId, query.agentId))
     if (query.cursor) filters.push(gt(sessionsTable.id, query.cursor))
     const rows = application
@@ -411,7 +421,11 @@ export class AgentSessionService {
   }): SessionMetadataSearchResult[] {
     const db = application.get('DbService').getDb()
     const limit = Math.min(query.limit, MAX_LIMIT)
-    const filters: SQL[] = [conversationFilter, isNull(sessionsTable.deletedAt)]
+    const filters: SQL[] = [
+      conversationFilter,
+      isNull(sessionsTable.delegatedBySessionId),
+      isNull(sessionsTable.deletedAt)
+    ]
     const search = buildSearchPredicate(query.q)
     if (search) filters.push(search)
     if (query.agentId) filters.push(eq(sessionsTable.agentId, query.agentId))
@@ -493,7 +507,7 @@ export class AgentSessionService {
     taskId: string | null = null,
     localModel: LocalAgentModelSelection | null = null,
     environmentId: string | null = null,
-    ownerSessionId: string | null = null
+    delegatedBySessionId: string | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -558,7 +572,7 @@ export class AgentSessionService {
     this.insertTx(tx, {
       id,
       type,
-      ...(ownerSessionId ? { ownerSessionId } : {}),
+      ...(delegatedBySessionId ? { delegatedBySessionId } : {}),
       agentId: dto.agentId,
       name: dto.name,
       description: dto.description,
@@ -709,15 +723,18 @@ export class AgentSessionService {
     )
   }
 
-  isOwnedChildSession(id: string): boolean {
+  isDelegatedSubagentSession(id: string): boolean {
     const row = application
       .get('DbService')
       .getDb()
-      .select({ ownerSessionId: sessionsTable.ownerSessionId })
+      .select({
+        ownerSessionId: sessionsTable.ownerSessionId,
+        delegatedBySessionId: sessionsTable.delegatedBySessionId
+      })
       .from(sessionsTable)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
       .get()
-    return Boolean(row?.ownerSessionId)
+    return Boolean(row?.delegatedBySessionId || row?.ownerSessionId)
   }
 
   isOneOffTaskSession(id: string): boolean {
@@ -1023,7 +1040,14 @@ export class AgentSessionService {
       .innerJoin(agentWorkspaceTable, eq(sessionsTable.workspaceId, agentWorkspaceTable.id))
       .leftJoin(agentWorkspaceEnvironmentTable, eq(sessionsTable.environmentId, agentWorkspaceEnvironmentTable.id))
       .leftJoin(agentsTable, and(eq(sessionsTable.agentId, agentsTable.id), isNull(agentsTable.deletedAt)))
-      .where(and(conversationFilter, isNull(sessionsTable.deletedAt), ownerFilter))
+      .where(
+        and(
+          conversationFilter,
+          isNull(sessionsTable.delegatedBySessionId),
+          isNull(sessionsTable.deletedAt),
+          ownerFilter
+        )
+      )
       .orderBy(desc(sessionsTable.lastActivityAt), asc(sessionsTable.id))
       .limit(1)
       .all()
@@ -1067,6 +1091,7 @@ export class AgentSessionService {
             .where(
               and(
                 conversationFilter,
+                isNull(sessionsTable.delegatedBySessionId),
                 eq(sessionsTable.agentId, dto.agentId),
                 isNull(sessionsTable.deletedAt),
                 workspaceFilter,
@@ -1229,6 +1254,7 @@ export class AgentSessionService {
     const agentFilter = query.agentId ? eq(sessionsTable.agentId, query.agentId) : undefined
     const workspaceFilter = query.workspaceId ? eq(sessionsTable.workspaceId, query.workspaceId) : undefined
     const idFilter = query.ids ? inArray(sessionsTable.id, query.ids) : undefined
+    const delegatedFilter = query.ids ? undefined : isNull(sessionsTable.delegatedBySessionId)
     const taskIdFilter = query.taskId
       ? inArray(sessionsTable.id, agentTaskConversationService.linkedSessionIdsQuery(db, query.taskId))
       : undefined
@@ -1260,6 +1286,7 @@ export class AgentSessionService {
         .where(
           and(
             conversationFilter,
+            delegatedFilter,
             taskIdFilter,
             agentFilter,
             workspaceFilter,
@@ -1304,6 +1331,7 @@ export class AgentSessionService {
 
     const sessionFilter = and(
       conversationFilter,
+      delegatedFilter,
       taskIdFilter,
       agentFilter,
       workspaceFilter,
@@ -1556,11 +1584,7 @@ export class AgentSessionService {
       .all()
     let artifactOwnershipChanged = false
     if (reassigned) {
-      // Only reassign owned background archives; delegated conversation sessions keep their target subagent.
-      tx.update(sessionsTable)
-        .set({ agentId: patch.agentId })
-        .where(and(eq(sessionsTable.ownerSessionId, id), eq(sessionsTable.type, 'background')))
-        .run()
+      tx.update(sessionsTable).set({ agentId: patch.agentId }).where(eq(sessionsTable.ownerSessionId, id)).run()
       const result = tx
         .update(artifactTable)
         .set({ agentId: patch.agentId })
@@ -1930,7 +1954,7 @@ export class AgentSessionService {
           .where(
             and(
               inArray(sessionsTable.id, idChunk),
-              or(isNull(sessionsTable.ownerSessionId), eq(sessionsTable.type, 'conversation')),
+              isNull(sessionsTable.ownerSessionId),
               eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
             )
           )
@@ -2279,7 +2303,7 @@ export class AgentSessionService {
         .where(
           and(
             eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM),
-            or(isNull(sessionsTable.ownerSessionId), eq(sessionsTable.type, 'conversation')),
+            isNull(sessionsTable.ownerSessionId),
             idChunk ? inArray(sessionsTable.id, idChunk) : undefined
           )
         )
@@ -2372,11 +2396,7 @@ export class AgentSessionService {
   ): SystemWorkspaceRelease {
     const held = new Map<string, { path: string; keptLive: boolean }>()
     for (const row of rows) {
-      if (
-        (row.session.ownerSessionId !== null && row.session.type !== 'conversation') ||
-        row.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM
-      )
-        continue
+      if (row.session.ownerSessionId !== null || row.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM) continue
       const current = held.get(row.workspace.id)
       held.set(row.workspace.id, {
         path: row.workspace.path,

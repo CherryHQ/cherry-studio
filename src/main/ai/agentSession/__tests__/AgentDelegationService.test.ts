@@ -452,4 +452,211 @@ describe('delegation ownership and terminal results', () => {
     expect(service.read(owner, task.message.id).taskTitle).toBe('要求仅回复指定字符串')
     expect(service.list(owner)[0]?.taskTitle).toBe('要求仅回复指定字符串')
   })
+
+  it('skips parent arbitration for AskUserQuestion, oversized/unserializable inputs, and late responses after escalation', async () => {
+    const task = create()
+    start(task)
+    const acceptSpy = vi.fn(() => {
+      throw new Error('should not route')
+    })
+    const respondSpy = vi.fn((id: string, decision: { approved: boolean; reason?: string }) =>
+      toolApprovalRegistry.dispatch(id, decision)
+        ? ({ ok: true } as const)
+        : ({ ok: false, reason: 'undelivered' } as const)
+    )
+    MockApplicationUtils.setService('AgentSessionDeliveryService', {
+      kick: () => {},
+      isWriteQuiesced: false,
+      accept: acceptSpy
+    })
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getLiveAssistantMessageId: () => liveTurn,
+      respondToolApproval: respondSpy
+    })
+    await service._doInit()
+    try {
+      toolApprovalRegistry.register({
+        approvalId: 'app-question',
+        sessionId: task.session.id,
+        toolCallId: 'tool-q',
+        toolName: 'AskUserQuestion',
+        originalInput: { questions: [{ question: 'Color?', header: 'Choice', options: [], multiSelect: false }] },
+        resolve: () => {}
+      })
+      toolApprovalRegistry.register({
+        approvalId: 'app-oversized',
+        sessionId: task.session.id,
+        toolCallId: 'tool-big',
+        toolName: 'Bash',
+        originalInput: { command: 'x'.repeat(8500) },
+        resolve: () => {}
+      })
+      expect(acceptSpy).not.toHaveBeenCalled()
+      expect(service.read(owner, task.message.id).approvals.map((a) => a.approvalId)).toEqual([
+        'app-question',
+        'app-oversized'
+      ])
+      expect(service.arbitrate(owner, task.message.id, 'app-question', 'approve')).toEqual({
+        ok: false,
+        decision: 'denied'
+      })
+      expect(respondSpy).not.toHaveBeenCalled()
+
+      // Escalated requests cannot be overridden by late parent approvals
+      vi.useFakeTimers()
+      const decisions: Array<{ approved: boolean }> = []
+      MockApplicationUtils.setService('AgentSessionDeliveryService', {
+        kick: () => {},
+        isWriteQuiesced: false,
+        accept: () =>
+          messages.acceptSessionDelivery({
+            delegation: true,
+            senderAgentId: 'target',
+            senderSessionId: task.session.id,
+            receiverSessionId: owner,
+            content: 'Review'
+          })
+      })
+      toolApprovalRegistry.register({
+        approvalId: 'app-timeout',
+        sessionId: task.session.id,
+        toolCallId: 'tool-t',
+        toolName: 'Bash',
+        originalInput: { command: 'echo ok' },
+        resolve: (d) => decisions.push(d)
+      })
+      vi.advanceTimersByTime(45_001)
+      vi.useRealTimers()
+      expect(service.arbitrate(owner, task.message.id, 'app-timeout', 'approve')).toEqual({
+        ok: false,
+        decision: 'escalated'
+      })
+      expect(decisions).toEqual([])
+      expect(service.respond(owner, task.message.id, 'app-timeout', { approved: true })).toBe(true)
+      expect(decisions).toMatchObject([{ approved: true }])
+    } finally {
+      vi.useRealTimers()
+      await service._doStop()
+    }
+  })
+
+  it('ignores reverse completion replies and preserves delegation identity, round count across reviews, and terminal model snapshots', async () => {
+    const task = create()
+    const assistant = messages.saveMessage({
+      sessionId: task.session.id,
+      localTurnUsage: {
+        nativeSessionId: 'n1',
+        model: 'openai/gpt-6.1-sol',
+        reportedAt: Date.now(),
+        correlation: 'gateway',
+        usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'DONE' }] } }
+    })
+    messages.transitionSessionDelivery(task.session.id, task.message.id, 'delivering', {
+      expected: ['accepted'],
+      turnRef: assistant.id
+    })
+    const reply = messages.finalizeSessionDelivery({
+      requestSessionId: task.session.id,
+      requestMessageId: task.message.id,
+      assistantMessageId: assistant.id,
+      outcome: 'success'
+    })!
+    expect(reply.delivery?.delegation).toBe(true)
+
+    // Subsequent follow-up turn on child session with a different model does NOT overwrite completed task card model
+    messages.saveMessage({
+      sessionId: task.session.id,
+      localTurnUsage: {
+        nativeSessionId: 'n2',
+        model: 'anthropic/claude-opus-4-6',
+        reportedAt: Date.now(),
+        correlation: 'gateway',
+        usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 }
+      },
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'FOLLOW_UP' }] } }
+    })
+    MockApplicationUtils.setService('AgentSessionRuntimeService', {
+      getLiveAssistantMessageId: () => undefined,
+      getLocalSessionView: () => ({ info: { activeModel: { id: 'anthropic/claude-opus-4-6' } } })
+    })
+    const msgSpy = vi.spyOn(messages, 'getSessionMessage')
+    try {
+      expect(service.read(owner, task.message.id).activeModelName).toBe('openai/gpt-6.1-sol')
+      const firstList = service.list(owner)
+      expect(firstList[0].activeModelName).toBe('openai/gpt-6.1-sol')
+      const callsAfterFirst = msgSpy.mock.calls.length
+      const secondList = service.list(owner)
+      expect(secondList[0].activeModelName).toBe('openai/gpt-6.1-sol')
+      expect(msgSpy.mock.calls.length).toBe(callsAfterFirst)
+    } finally {
+      msgSpy.mockRestore()
+    }
+
+    // Interleaved approvalReview rows cannot bypass the 5-round delegation limit
+    const reviewSession = agentSessionService.create({
+      agentId: 'caller',
+      name: 'Round Limit Check',
+      workspace: { type: 'user', workspaceId }
+    }).id
+    for (let round = 0; round < 5; round += 1) {
+      const childTask = messages.createSessionWithDelivery({
+        senderAgentId: 'caller',
+        senderSessionId: reviewSession,
+        targetAgentId: 'target',
+        sessionName: `Round ${round}`,
+        workspace: { type: 'user', workspaceId },
+        content: `Task ${round}`,
+        delegation: true
+      })
+      const aId = messages.saveMessage({
+        sessionId: childTask.session.id,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'OK' }] } }
+      }).id
+      messages.transitionSessionDelivery(childTask.session.id, childTask.message.id, 'delivering', {
+        expected: ['accepted'],
+        turnRef: aId
+      })
+      messages.finalizeSessionDelivery({
+        requestSessionId: childTask.session.id,
+        requestMessageId: childTask.message.id,
+        assistantMessageId: aId,
+        outcome: 'success'
+      })
+      messages.acceptSessionDelivery({
+        delegation: true,
+        senderAgentId: 'target',
+        senderSessionId: childTask.session.id,
+        receiverSessionId: reviewSession,
+        approvalReview: { requestId: childTask.message.id, approvalId: `rev-a-${round}`, toolName: 'Bash' },
+        content: 'Review A'
+      })
+      messages.acceptSessionDelivery({
+        delegation: true,
+        senderAgentId: 'target',
+        senderSessionId: childTask.session.id,
+        receiverSessionId: reviewSession,
+        approvalReview: { requestId: childTask.message.id, approvalId: `rev-b-${round}`, toolName: 'Bash' },
+        content: 'Review B'
+      })
+    }
+    expect(messages.countConsecutiveDelegationReplies(reviewSession)).toBe(5)
+
+    // Early failure preserves delegation: true and cancelOwnedBy ignores reverse deliveries
+    const earlyFail = create()
+    const failReply = messages.failSessionDelivery(earlyFail.message, { code: 'CANCELLED', message: 'Cancelled' })
+    expect(failReply?.delivery?.delegation).toBe(true)
+
+    const reverseTask = create()
+    messages.acceptSessionDelivery({
+      delegation: true,
+      senderAgentId: 'target',
+      senderSessionId: reverseTask.session.id,
+      receiverSessionId: owner,
+      approvalReview: { requestId: reverseTask.message.id, approvalId: 'rev-1', toolName: 'Bash' },
+      content: 'Review'
+    })
+    await service.cancelOwnedBy([reverseTask.session.id])
+  })
 })

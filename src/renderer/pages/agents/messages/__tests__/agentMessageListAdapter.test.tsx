@@ -1507,8 +1507,7 @@ describe('useAgentMessageListProviderValue', () => {
     expect(result.current.state.messages).toHaveLength(2)
     expect(result.current.state.messages[0]).toMatchObject({
       id: 'assistant-handoff',
-      isRunBoundary: false,
-      stats: undefined
+      isRunBoundary: true
     })
     expect(result.current.state.messages[1]).toMatchObject({
       id: 'assistant-continuation',

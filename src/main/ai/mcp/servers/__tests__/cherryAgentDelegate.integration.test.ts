@@ -209,17 +209,77 @@ describe('agent_delegate project and admission contract', () => {
     expect(newSession.environment?.path).toBe('/tmp/delegate-caller-project-worktree')
   })
 
-  it('links delegated subagent sessions via ownerSessionId so they stay out of the ordinary sidebar list', async () => {
+  it('links delegated subagent sessions via delegatedBySessionId with null ownerSessionId and hides them from sidebar lists', async () => {
     const receipt = JSON.parse(toolText(await delegate()))
     const row = dbh.db
-      .select({ ownerSessionId: agentSessionTable.ownerSessionId })
+      .select({
+        ownerSessionId: agentSessionTable.ownerSessionId,
+        delegatedBySessionId: agentSessionTable.delegatedBySessionId
+      })
       .from(agentSessionTable)
       .where(eq(agentSessionTable.id, receipt.sessionId))
       .get()
-    expect(row?.ownerSessionId).toBe(context.sessionId)
-    const sidebarIds = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
+    expect(row?.ownerSessionId).toBeNull()
+    expect(row?.delegatedBySessionId).toBe(context.sessionId)
+    expect(() => agentSessionService.assertIndependentSession(receipt.sessionId)).not.toThrow()
+    const sidebarIds = agentSessionService.listByCursor({}).items.map((session) => session.id)
     expect(sidebarIds).toContain(context.sessionId)
     expect(sidebarIds).not.toContain(receipt.sessionId)
     expect(agentSessionService.getLatestActive({ agentId: 'local-target' })?.id).not.toBe(receipt.sessionId)
+
+    // Trashing or permanently deleting origin keeps the independent child session intact and clears delegatedBySessionId
+    agentSessionService.deleteByIds([context.sessionId])
+    expect(() => agentSessionService.getById(receipt.sessionId)).not.toThrow()
+    agentSessionService.restore(context.sessionId)
+    agentSessionService.deleteByIdsWithImpact([context.sessionId], { permanent: true, targetState: 'active' })
+    const afterOriginDelete = dbh.db
+      .select({ delegatedBySessionId: agentSessionTable.delegatedBySessionId })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, receipt.sessionId))
+      .get()
+    expect(afterOriginDelete?.delegatedBySessionId).toBeNull()
+    expect(() => agentSessionService.getById(receipt.sessionId)).not.toThrow()
+  })
+
+  it('allows omitting target_agent_id when one enabled member is configured without defaultAgentId', async () => {
+    agentSessionService.update(context.sessionId, {
+      subagentDelegation: { members: [{ agentId: 'local-target' }] }
+    })
+
+    const res = await callBuiltinTool(createServer, 'agent_delegate', {
+      message: 'Use sole configured target'
+    })
+    expect(res.isError, toolText(res)).not.toBe(true)
+    expect(JSON.parse(toolText(res))).toMatchObject({ ok: true, agentId: 'local-target' })
+  })
+
+  it('forbids general session_create and session_send during automatic delegation delivery turns', async () => {
+    getInteractionState.mockReturnValue({
+      currentTurn: 'interactive',
+      userResponse: 'stream',
+      deliveryTurnKind: 'delegation-reply'
+    })
+    const createRes = await callBuiltinTool(createServer, 'session_create', { message: 'Should be blocked' })
+    expect(createRes.isError).toBe(true)
+    expect(JSON.parse(toolText(createRes))).toMatchObject({ ok: false, error: { code: 'SESSION_TOOL_FORBIDDEN' } })
+
+    const sendRes = await callBuiltinTool(createServer, 'session_send', {
+      target_session_id: context.sessionId,
+      message: 'Should be blocked'
+    })
+    expect(sendRes.isError).toBe(true)
+    expect(JSON.parse(toolText(sendRes))).toMatchObject({ ok: false, error: { code: 'SESSION_TOOL_FORBIDDEN' } })
+
+    const replyDelegate = await delegate()
+    expect(replyDelegate.isError, toolText(replyDelegate)).not.toBe(true)
+
+    getInteractionState.mockReturnValue({
+      currentTurn: 'interactive',
+      userResponse: 'stream',
+      deliveryTurnKind: 'delegation-approval-review'
+    })
+    const reviewDelegate = await delegate()
+    expect(reviewDelegate.isError).toBe(true)
+    expect(JSON.parse(toolText(reviewDelegate))).toMatchObject({ ok: false, error: { code: 'SESSION_TOOL_FORBIDDEN' } })
   })
 })

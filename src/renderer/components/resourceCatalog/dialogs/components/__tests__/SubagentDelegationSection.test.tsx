@@ -158,4 +158,23 @@ describe('SubagentDelegationSection', () => {
       ]
     })
   })
+
+  it('clears defaultAgentId when toggling off the selected default while keeping both members checked', () => {
+    const onChange = vi.fn()
+    render(
+      <SubagentDelegationSection
+        value={{
+          members: [{ agentId: 'antigravity-id' }, { agentId: 'opencode-id' }],
+          defaultAgentId: 'opencode-id'
+        }}
+        excludeAgentId="main-id"
+        onChange={onChange}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'library.config.agent.subagents.default_badge' }))
+    expect(onChange).toHaveBeenCalledWith({
+      members: [{ agentId: 'antigravity-id' }, { agentId: 'opencode-id' }]
+    })
+  })
 })

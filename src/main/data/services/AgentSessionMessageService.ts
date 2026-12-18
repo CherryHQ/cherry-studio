@@ -4035,13 +4035,18 @@ export class AgentSessionMessageService {
       .getDb()
       .select({ delivery: sessionMessagesTable.delivery, inReplyTo: sessionMessagesTable.deliveryInReplyTo })
       .from(sessionMessagesTable)
-      .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.role, 'user')))
+      .where(
+        and(
+          eq(sessionMessagesTable.sessionId, sessionId),
+          eq(sessionMessagesTable.role, 'user'),
+          sql`(${sessionMessagesTable.delivery} IS NULL OR json_extract(${sessionMessagesTable.delivery}, '$.approvalReview') IS NULL)`
+        )
+      )
       .orderBy(desc(sessionMessagesTable.pos), desc(sessionMessagesTable.id))
-      .limit(MAX_CONSECUTIVE_DELEGATION_ROUNDS + 5)
+      .limit(MAX_CONSECUTIVE_DELEGATION_ROUNDS + 1)
       .all()
     let count = 0
     for (const row of rows) {
-      if (row.delivery?.approvalReview) continue
       const hasReplyRef = Boolean(
         row.inReplyTo || (row.delivery && 'inReplyTo' in row.delivery && row.delivery.inReplyTo)
       )
@@ -4485,6 +4490,35 @@ export class AgentSessionMessageService {
     return row ? this.rowToEntity(this.withParts(tx, row)) : null
   }
 
+  private buildCompletionResultEnvelope(
+    requestDelivery: AgentSessionDeliveryEnvelope,
+    {
+      sourceMessageId,
+      outcome,
+      error,
+      statusAt = new Date().toISOString()
+    }: {
+      sourceMessageId: string | null
+      outcome: AgentSessionDeliveryEnvelope['outcome']
+      error: AgentSessionDeliveryError | null
+      statusAt?: string
+    }
+  ): AgentSessionDeliveryEnvelope {
+    return {
+      version: 1,
+      ...(requestDelivery.delegation ? { delegation: true as const } : {}),
+      sender: requestDelivery.receiver,
+      receiver: requestDelivery.sender,
+      senderSnapshot: requestDelivery.receiverSnapshot,
+      receiverSnapshot: requestDelivery.senderSnapshot,
+      replyPolicy: 'none',
+      sourceMessageId,
+      outcome,
+      error,
+      statusAt
+    }
+  }
+
   finalizeSessionDelivery(input: {
     requestSessionId: string
     requestMessageId: string
@@ -4561,19 +4595,11 @@ export class AgentSessionMessageService {
             .run()
           return { requestId: request.id, result: null, scheduledRun: null }
         }
-        const resultEnvelope: AgentSessionDeliveryEnvelope = {
-          version: 1,
-          ...(request.delivery.delegation ? { delegation: true as const } : {}),
-          sender: request.delivery.receiver,
-          receiver: request.delivery.sender,
-          senderSnapshot: request.delivery.receiverSnapshot,
-          receiverSnapshot: request.delivery.senderSnapshot,
-          replyPolicy: 'none',
+        const resultEnvelope = this.buildCompletionResultEnvelope(request.delivery, {
           sourceMessageId: assistant.id,
           outcome,
-          error,
-          statusAt: new Date().toISOString()
-        }
+          error
+        })
         result = this.saveMessageTx(tx, {
           sessionId: request.delivery.sender.sessionId,
           parentId: request.data.deliveryReplyAnchor
@@ -4659,18 +4685,12 @@ export class AgentSessionMessageService {
                   role: 'user',
                   status: 'success',
                   data: terminalResultData(null, 'failed', error),
-                  delivery: {
-                    version: 1,
-                    sender: request.delivery.receiver,
-                    receiver: request.delivery.sender,
-                    senderSnapshot: request.delivery.receiverSnapshot,
-                    receiverSnapshot: request.delivery.senderSnapshot,
-                    replyPolicy: 'none',
+                  delivery: this.buildCompletionResultEnvelope(request.delivery, {
                     sourceMessageId: null,
                     outcome: 'failed',
                     error,
                     statusAt: now
-                  },
+                  }),
                   deliveryStatus: 'accepted',
                   deliveryInReplyTo: request.id,
                   deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4768,18 +4788,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Session was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: this.buildCompletionResultEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'failed',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4854,18 +4868,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Agent was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: this.buildCompletionResultEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'interrupted',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId

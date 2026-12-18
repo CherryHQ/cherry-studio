@@ -106,6 +106,7 @@ import { useLocalAgentSessionInfo } from '@renderer/hooks/agent/useLocalAgentSes
 import { useSession } from '@renderer/hooks/agent/useSession'
 import { type TaskConversation, useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import { useCurrentTabId } from '@renderer/hooks/tab'
+import { useAgentSessionParts } from '@renderer/hooks/useAgentSessionParts'
 import { useDirectoryTree } from '@renderer/hooks/useDirectoryTree'
 import { type FileEditSession, useFileEditSession } from '@renderer/hooks/useFileEditSession'
 import { useModelById } from '@renderer/hooks/useModel'
@@ -271,6 +272,7 @@ interface AgentFlowTab {
   toolCallId: string
   toolName?: string
   title: string
+  sourceSessionId?: string
   delegationSessionId?: string
   delegationRequestId?: string
   delegationAgentId?: string
@@ -1425,6 +1427,7 @@ function AgentRightPaneStateProvider({
         toolCallId: input.toolCallId,
         toolName: input.toolName,
         title: getFlowTabTitle(input),
+        ...(input.sourceSessionId ? { sourceSessionId: input.sourceSessionId } : {}),
         ...(input.delegationSessionId ? { delegationSessionId: input.delegationSessionId } : {}),
         ...(input.delegationRequestId ? { delegationRequestId: input.delegationRequestId } : {}),
         ...(input.delegationAgentId ? { delegationAgentId: input.delegationAgentId } : {}),
@@ -2328,13 +2331,26 @@ function ToolFlowRightPanel({
 }) {
   const meta = useAgentRightPaneMeta()
   const runtime = useAgentRightPaneRuntime()
-  const status = useAgentRightPaneStatus(active)
+  const hasCustomSourceSession = Boolean(tab.sourceSessionId && tab.sourceSessionId !== meta.sessionId)
+  const effectiveSessionId = tab.sourceSessionId ?? meta.sessionId
+  const status = useAgentRightPaneStatus(active && !hasCustomSourceSession)
   const { t } = useTranslation()
-  const child = useAgentChildProjection(meta.sessionId ?? '', tab.toolCallId, active && !!meta.sessionId)
+  const child = useAgentChildProjection(effectiveSessionId ?? '', tab.toolCallId, active && !!effectiveSessionId)
+  const sourceSessionHistory = useAgentSessionParts(
+    hasCustomSourceSession && !child?.view ? (effectiveSessionId ?? '') : '',
+    {
+      enabled: active && hasCustomSourceSession && !child?.view,
+      fetchOnMount: true
+    }
+  )
+  const sourceMessages = hasCustomSourceSession ? sourceSessionHistory.messages : runtime.messages
+  const sourceBaselineParts = hasCustomSourceSession
+    ? sourceSessionHistory.persistedPartsByMessageId
+    : runtime.partsByMessageId
   const contextUsage = useAgentSessionContextUsage(child?.view?.sessionId)
   const flowParts = useAgentToolParts(
-    active && !child?.view ? meta.sessionId : undefined,
-    runtime.partsByMessageId,
+    active && !child?.view ? effectiveSessionId : undefined,
+    sourceBaselineParts,
     isAgentFlowPart
   )
   const deferredToolResult = useMemo(
@@ -2353,8 +2369,8 @@ function ToolFlowRightPanel({
           }
         : !active && retainedFlowRef.current
           ? retainedFlowRef.current
-          : buildAgentToolFlowProjection(runtime.messages, flowParts, tab.toolCallId, selectedToolOutput),
-    [active, runtime.messages, flowParts, selectedToolOutput, tab.toolCallId, child?.view, child?.partsByMessageId]
+          : buildAgentToolFlowProjection(sourceMessages, flowParts, tab.toolCallId, selectedToolOutput),
+    [active, sourceMessages, flowParts, selectedToolOutput, tab.toolCallId, child?.view, child?.partsByMessageId]
   )
   useLayoutEffect(() => {
     if (active) retainedFlowRef.current = flow
@@ -2397,7 +2413,7 @@ function ToolFlowRightPanel({
   }
   taskPath.unshift(t('agent.right_pane.flow.main_task'))
   const pathLabel = taskPath.join(' › ')
-  const task = status.runTasks.find((task) => task.toolUseId === tab.toolCallId)
+  const task = hasCustomSourceSession ? undefined : status.runTasks.find((task) => task.toolUseId === tab.toolCallId)
   const taskStatus = child?.view?.active ? ('in_progress' as const) : task?.status
   const statusLabels = {
     pending: t('message.tools.pending'),

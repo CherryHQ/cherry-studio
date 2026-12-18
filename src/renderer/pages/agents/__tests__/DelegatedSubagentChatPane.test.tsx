@@ -218,4 +218,18 @@ describe('DelegatedSubagentChatPane', () => {
     fireEvent.click(screen.getByRole('button', { name: 'common.back' }))
     expect(onGoBack).toHaveBeenCalledTimes(1)
   })
+
+  it('attaches sourceSessionId when opening a nested tool flow from the delegated child pane', () => {
+    openAgentToolFlowMock.mockClear()
+    render(<DelegatedSubagentChatPane sessionId="session-child" agentId="agent-opencode" active />)
+
+    const messagesProps = agentSessionMessagesPropsMock.mock.calls.at(-1)?.[0] as {
+      openAgentToolFlow?: (input: { toolCallId: string; title?: string }) => void
+    }
+    messagesProps.openAgentToolFlow?.({ toolCallId: 'nested-call-1', title: 'Child Subagent' })
+    expect(openAgentToolFlowMock).toHaveBeenCalledWith(
+      { toolCallId: 'nested-call-1', title: 'Child Subagent', sourceSessionId: 'session-child' },
+      true
+    )
+  })
 })

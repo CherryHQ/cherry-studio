@@ -266,20 +266,23 @@ export function SubagentDelegationSection({
 
   const sessionMcpUnsupported = getLocalAgentPreset(primaryPresetId)?.sessionMcp === 'unsupported'
 
-  const updateDelegation = (members: AgentSubagentMember[], defaultAgentId = normalized?.defaultAgentId) => {
+  const updateDelegation = (members: AgentSubagentMember[], defaultAgentId: string | undefined) => {
     onChange(normalizeSubagentDelegation({ members, defaultAgentId }, excludeAgentId))
   }
 
   const updateMember = (agentId: string, patch: Partial<AgentSubagentMember>) => {
     const current = normalized?.members ?? []
-    updateDelegation(current.map((member) => (member.agentId === agentId ? { ...member, ...patch } : member)))
+    updateDelegation(
+      current.map((member) => (member.agentId === agentId ? { ...member, ...patch } : member)),
+      normalized?.defaultAgentId
+    )
   }
 
   const toggleMember = (agentId: string, checked: boolean) => {
     const current = normalized?.members ?? []
     if (checked) {
       if (current.some((member) => member.agentId === agentId)) return
-      updateDelegation([...current, { agentId }])
+      updateDelegation([...current, { agentId }], normalized?.defaultAgentId)
     } else {
       const nextMembers = current.filter((member) => member.agentId !== agentId)
       const nextDefault = normalized?.defaultAgentId === agentId ? undefined : normalized?.defaultAgentId
