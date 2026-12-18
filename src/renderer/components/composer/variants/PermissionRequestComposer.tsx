@@ -258,6 +258,18 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
       ? resolveAgentToolPresentation(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
+  // Approval must expose the proposed contents even when a completed Write has no verified diff.
+  const write =
+    canonicalTool?.kind === 'write' ? canonicalTool : toolName === 'Write' && isPlainRecord(input) ? input : undefined
+  if (write && typeof write.content === 'string') {
+    const path = 'file_path' in write ? write.file_path : write.filePath
+    return (
+      <div className="space-y-2 px-3 py-2">
+        {typeof path === 'string' && <div className="break-all font-mono text-xs">{path}</div>}
+        <pre className="m-0 whitespace-pre-wrap break-all font-mono text-xs">{write.content}</pre>
+      </div>
+    )
+  }
   const hasCustomLabel = canonicalTool?.kind === 'generic' || canonicalTool?.kind === 'custom'
   const canonicalDescription =
     canonicalTool && 'filePath' in canonicalTool
