@@ -44,12 +44,24 @@ export type ParsedWorkspaceIcon =
   | { readonly kind: 'emoji'; readonly value: string }
   | { readonly kind: 'url'; readonly url: string }
 
+const WINDOWS_RESERVED_DEVICE_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+const WINDOWS_FORBIDDEN_FILENAME_CHAR_RE = /[<>:"|?*]/
+
 function hasControlChar(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
     if (code <= 0x1f || code === 0x7f) return true
   }
   return false
+}
+
+/** Validates that a project display name can safely serve as a single leaf directory name across platforms. */
+export function isValidWorkspaceFolderName(rawName: string): boolean {
+  const trimmed = rawName.trim()
+  if (!trimmed || trimmed === '.' || trimmed === '..') return false
+  if (trimmed.includes('/') || trimmed.includes('\\') || hasControlChar(trimmed)) return false
+  if (WINDOWS_FORBIDDEN_FILENAME_CHAR_RE.test(trimmed) || trimmed.endsWith('.')) return false
+  return !WINDOWS_RESERVED_DEVICE_NAME_RE.test(trimmed)
 }
 
 export function parseWorkspaceIcon(value: string | null | undefined): ParsedWorkspaceIcon | null {
@@ -98,6 +110,20 @@ export const RegisterAgentWorkspaceSchema = z.strictObject({
   name: AgentWorkspaceNameSchema.optional(),
   icon: AgentWorkspaceIconSchema.nullable().optional()
 })
+export const CreateEmptyAgentWorkspaceSchema = z.strictObject({
+  parentDir: z.string().trim().pipe(AbsoluteFilePathSchema),
+  name: AgentWorkspaceNameSchema.refine(isValidWorkspaceFolderName, {
+    message: 'Project name must be a valid folder name'
+  }),
+  icon: AgentWorkspaceIconSchema.nullable().optional(),
+  initGit: z.boolean().optional()
+})
+export type CreateEmptyAgentWorkspaceDto = z.infer<typeof CreateEmptyAgentWorkspaceSchema>
+export const AgentWorkspaceCreateDefaultsSchema = z.strictObject({
+  defaultProjectsDir: AbsoluteFilePathSchema,
+  gitAvailable: z.boolean()
+})
+export type AgentWorkspaceCreateDefaults = z.infer<typeof AgentWorkspaceCreateDefaultsSchema>
 export const AgentWorkspacePathSchema = z.string().min(1)
 export const AGENT_WORKSPACE_TYPES = ['user', 'system'] as const
 export type AgentWorkspaceType = (typeof AGENT_WORKSPACE_TYPES)[number]

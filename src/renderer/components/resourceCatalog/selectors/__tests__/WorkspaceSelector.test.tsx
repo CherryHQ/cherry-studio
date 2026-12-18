@@ -8,11 +8,15 @@ import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import type { AgentWorkspaceSourceDraft, AgentWorkspaceSourceProps } from '@cherrystudio/plugin-sdk/ui/agent'
 import { agentWorkspaceSourceSlot } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryStudioUi from '@cherrystudio/ui'
+import { aiErrorCodes } from '@shared/ipc/errors/ai'
+import { IpcError } from '@shared/ipc/errors/IpcError'
 
 const {
   closeConversationTabsMock,
+  createEmptyWorkspaceMock,
   createWorkspaceMock,
   deleteWorkspaceMock,
+  getCreateDefaultsMock,
   invalidateCacheMock,
   ipcRequestMock,
   refetchReferencesMock,
@@ -25,8 +29,10 @@ const {
   useQueryMock
 } = vi.hoisted(() => ({
   closeConversationTabsMock: vi.fn(),
+  createEmptyWorkspaceMock: vi.fn(),
   createWorkspaceMock: vi.fn(),
   deleteWorkspaceMock: vi.fn(),
+  getCreateDefaultsMock: vi.fn(),
   invalidateCacheMock: vi.fn(),
   ipcRequestMock: vi.fn(),
   refetchReferencesMock: vi.fn(),
@@ -97,6 +103,16 @@ vi.mock('react-i18next', async (importOriginal) => {
           'agent.session.workspace_selector.no_project': 'No work directory',
           'agent.session.workspace_selector.search_placeholder': 'Search work directories',
           'agent.session.workspace_selector.select_failed': 'Failed to select folder',
+          'agent.workspace.create.empty.error.already_exists':
+            'A folder with this name already exists at the selected location',
+          'agent.workspace.create.empty.error.git_unavailable':
+            'Git is unavailable. Turn off Git initialization or install Git first.',
+          'agent.workspace.create.empty.git_unavailable': 'Git not detected',
+          'agent.workspace.create.empty.init_git_description': 'Enables worktrees and change review',
+          'agent.workspace.create.empty.init_git_label': 'Initialize Git repository',
+          'agent.workspace.create.empty.invalid_name':
+            'Project name cannot contain path separators or invalid filename characters',
+          'agent.workspace.create.empty.location_label': 'Location',
           'agent.workspace.create.icon_aria': 'Choose project icon',
           'agent.workspace.create.icon_reset': 'Reset to default folder icon',
           'agent.workspace.create.icon_tab_emoji': 'Emoji',
@@ -104,6 +120,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'agent.workspace.create.local_folder_placeholder': 'Select a folder on this computer',
           'agent.workspace.create.name_label': 'Project name',
           'agent.workspace.create.name_placeholder': 'Enter project name',
+          'agent.workspace.create.source.empty_project': 'Empty project',
           'agent.workspace.create.source.local_folder': 'Local folder',
           'agent.workspace.create.submit': 'Create project',
           'agent.workspace.create.task.copy_logs': 'Copy logs',
@@ -133,6 +150,7 @@ vi.mock('react-i18next', async (importOriginal) => {
           'common.delete': 'Delete',
           'common.delete_success': 'Deleted',
           'common.edit': 'Edit',
+          'common.loading': 'Loading...',
           'common.retry': 'Retry',
           'common.unnamed': 'Unnamed'
         }
@@ -304,15 +322,28 @@ beforeEach(() => {
     name: input?.name ?? CREATED_WORKSPACE.name,
     icon: input?.icon ?? null
   }))
+  getCreateDefaultsMock.mockResolvedValue({
+    defaultProjectsDir: '/Users/jd/.cherrystudio/projects',
+    gitAvailable: true
+  })
+  createEmptyWorkspaceMock.mockImplementation(
+    async (input?: { parentDir?: string; name?: string; icon?: string | null }) => ({
+      ...CREATED_WORKSPACE,
+      id: 'ws-empty-created',
+      name: input?.name ?? 'empty-project',
+      path: `${input?.parentDir ?? '/Users/jd/.cherrystudio/projects'}/${input?.name ?? 'empty-project'}`,
+      icon: input?.icon ?? null
+    })
+  )
   updateWorkspaceMock.mockResolvedValue({ ...CREATED_WORKSPACE })
   deleteWorkspaceMock.mockResolvedValue({ deletedIds: ['session-alpha-recent', 'session-alpha-older'] })
-  ipcRequestMock.mockImplementation((route, input) =>
-    route === 'file.select_folder'
-      ? selectFolderMock(input)
-      : route === 'ai.agent.workspace.register'
-        ? createWorkspaceMock(input)
-        : deleteWorkspaceMock({ params: { workspaceId: input.workspaceId } })
-  )
+  ipcRequestMock.mockImplementation((route, input) => {
+    if (route === 'file.select_folder') return selectFolderMock(input)
+    if (route === 'ai.agent.workspace.register') return createWorkspaceMock(input)
+    if (route === 'ai.agent.workspace.get_create_defaults') return getCreateDefaultsMock(input)
+    if (route === 'ai.agent.workspace.create_empty') return createEmptyWorkspaceMock(input)
+    return deleteWorkspaceMock({ params: { workspaceId: input.workspaceId } })
+  })
   invalidateCacheMock.mockResolvedValue(undefined)
   refetchReferencesMock.mockResolvedValue(undefined)
   refetchWorkspacesMock.mockResolvedValue(undefined)
@@ -1221,5 +1252,102 @@ describe('WorkspaceSelector', () => {
     } finally {
       disposable.dispose()
     }
+  })
+
+  it('creates an empty project with optional Git initialization and validates folder names and conflicts', async () => {
+    const user = userEvent.setup()
+    const { onChange } = renderSelector()
+
+    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+
+    // Defaults should not be fetched until switching to Empty project.
+    expect(getCreateDefaultsMock).not.toHaveBeenCalled()
+
+    await user.click(await screen.findByRole('tab', { name: 'Empty project' }))
+    await waitFor(() => expect(getCreateDefaultsMock).toHaveBeenCalledTimes(1))
+
+    expect(screen.getByText('/Users/jd/.cherrystudio/projects')).toBeInTheDocument()
+    const gitSwitch = screen.getByRole('switch', { name: 'Initialize Git repository' })
+    expect(gitSwitch).toBeChecked()
+    expect(gitSwitch).toBeEnabled()
+
+    const nameInput = screen.getByLabelText('Project name')
+    const createBtn = screen.getByRole('button', { name: 'Create project' })
+    expect(createBtn).toBeDisabled()
+
+    await user.type(nameInput, 'bad/name')
+    expect(
+      screen.getByText('Project name cannot contain path separators or invalid filename characters')
+    ).toBeInTheDocument()
+    expect(createBtn).toBeDisabled()
+
+    await user.clear(nameInput)
+    await user.type(nameInput, 'hello-world')
+    expect(screen.getByText('/Users/jd/.cherrystudio/projects/hello-world')).toBeInTheDocument()
+    expect(createBtn).toBeEnabled()
+
+    await user.click(createBtn)
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.create_empty', {
+        parentDir: '/Users/jd/.cherrystudio/projects',
+        name: 'hello-world',
+        icon: null,
+        initGit: true
+      })
+    )
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith('ws-empty-created'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    // Custom parent folder + Git init toggled off.
+    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await user.click(await screen.findByRole('tab', { name: 'Empty project' }))
+    await waitFor(() => expect(getCreateDefaultsMock).toHaveBeenCalledTimes(2))
+
+    selectFolderMock.mockResolvedValueOnce('/Users/jd/custom-root')
+    await user.click(screen.getByRole('button', { name: 'Select folder' }))
+    await waitFor(() => expect(screen.getByText('/Users/jd/custom-root')).toBeInTheDocument())
+
+    await user.click(screen.getByRole('switch', { name: 'Initialize Git repository' }))
+    expect(screen.getByRole('switch', { name: 'Initialize Git repository' })).not.toBeChecked()
+
+    await user.type(screen.getByLabelText('Project name'), 'plain-folder')
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+    await waitFor(() =>
+      expect(ipcRequestMock).toHaveBeenCalledWith('ai.agent.workspace.create_empty', {
+        parentDir: '/Users/jd/custom-root',
+        name: 'plain-folder',
+        icon: null,
+        initGit: false
+      })
+    )
+
+    // When Git is unavailable, disable switch and surface collision error cleanly without closing.
+    getCreateDefaultsMock.mockResolvedValueOnce({
+      defaultProjectsDir: '/Users/jd/.cherrystudio/projects',
+      gitAvailable: false
+    })
+    createEmptyWorkspaceMock.mockRejectedValueOnce(
+      new IpcError(aiErrorCodes.AI_AGENT_WORKSPACE_ALREADY_EXISTS, 'Directory already exists')
+    )
+
+    openPopover()
+    await user.click(screen.getByRole('button', { name: 'Add new work directory' }))
+    await user.click(await screen.findByRole('tab', { name: 'Empty project' }))
+
+    const disabledGitSwitch = await screen.findByRole('switch', { name: 'Initialize Git repository' })
+    await waitFor(() => expect(disabledGitSwitch).toBeDisabled())
+    expect(disabledGitSwitch).not.toBeChecked()
+    expect(screen.getByText('Git not detected')).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Project name'), 'existing')
+    await user.click(screen.getByRole('button', { name: 'Create project' }))
+
+    expect(
+      await screen.findByText('A folder with this name already exists at the selected location')
+    ).toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 })

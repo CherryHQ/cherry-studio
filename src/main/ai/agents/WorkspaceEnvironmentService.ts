@@ -147,7 +147,8 @@ export class WorkspaceEnvironmentService {
   }
 
   async listProvisioners(workspaceId: string): Promise<WorkspaceEnvironmentProvisionerInfo[]> {
-    const workspace = agentWorkspaceService.getById(workspaceId)
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) return []
     const registry = application.get('PluginRegistryService')
     const entries = registry.getProviderEntries(agentWorkspaceProvisionerToken)
     const applicable = await Promise.all(
@@ -171,7 +172,10 @@ export class WorkspaceEnvironmentService {
     workspacePath: string
     environments: AgentWorkspaceEnvironmentEntity[]
   } {
-    const workspace = agentWorkspaceService.getById(workspaceId)
+    const workspace = agentWorkspaceService.getById(workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      return { workspacePath: workspace.path, environments: [] }
+    }
     return {
       workspacePath: workspace.path,
       environments: agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId)
@@ -356,7 +360,10 @@ export class WorkspaceEnvironmentService {
     signal: AbortSignal,
     onProgress?: (progress: WorkspaceEnvironmentProgress) => void
   ): Promise<AgentSessionEntity> {
-    const workspace = agentWorkspaceService.getById(input.workspaceId)
+    const workspace = agentWorkspaceService.getById(input.workspaceId, { includeSystem: true })
+    if (workspace.type !== AGENT_WORKSPACE_TYPE.USER) {
+      throw new IpcError(IpcErrorCode.VALIDATION_FAILED, 'Workspace environments are only supported for user projects')
+    }
     if (input.sessionId) {
       agentSessionService.assertEmptySession(input.sessionId)
       const session = agentSessionService.getById(input.sessionId)

@@ -510,6 +510,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   },
   'ai.agent.workspace.register': async ({ path, name, icon }) =>
     application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),
+  'ai.agent.workspace.get_create_defaults': () =>
+    application.get('AgentWorkspaceStorageService').getWorkspaceCreateDefaults(),
+  'ai.agent.workspace.create_empty': (input) =>
+    application.get('AgentWorkspaceStorageService').createEmptyWorkspace(input),
   'ai.agent.workspace.delete': ({ workspaceId }) =>
     application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 
