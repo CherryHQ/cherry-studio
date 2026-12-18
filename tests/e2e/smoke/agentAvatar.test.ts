@@ -129,6 +129,12 @@ async function catalog(page: Page, name: string) {
 async function openSession(page: Page, agentName: string, sessionName: string) {
   await selectSidebarApp(page, 'Work')
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
+  const back = view.getByRole('button', { name: 'Back', exact: true })
+  if (await back.isVisible()) {
+    await back.click()
+    await back.waitFor({ state: 'hidden' })
+  }
+
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()
