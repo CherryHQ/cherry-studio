@@ -27,6 +27,14 @@ Two independent main-process lifecycle services:
 
 For chained intervals, SchedulerService installs the next timeout after the callback settles. A query made from the tail of that callback predicts `now + interval`; the installed timeout follows immediately after the final synchronous persistence write.
 
+### Handler-owned schedules
+
+A handler can own a subset of schedules of its job type. JobManager uses the committed next occurrence to arm a one-shot timer. An idle target can check the same occurrence. Both paths use the same [registration contract](handler-authoring.md#handler-owned-fires). Only the business handler advances that automatic calendar.
+
+Personal Assistant uses this path for `agent.task` schedules carrying `metadata.paPlan`. A natural occurrence is unique by plan, configuration revision and planned UTC time. Manual requests and the initial observation use separate operation IDs and leave the automatic calendar unchanged.
+
+A queued job carries only the plan ID. Run receipts survive job cleanup. The task owner checks the actual execution outcome separately from the job that handed it off.
+
 ## DB-driven dispatch
 
 `jobTable` is the **single source of truth**. Memory state (handlers Map, queues Map, AbortControllers) is a derived view that JobManager rebuilds on every startup.

@@ -1,5 +1,5 @@
 import type { LoggerService } from '@main/core/logger/LoggerService'
-import type { JobError, JobSnapshot, JobStatus } from '@shared/data/api/schemas/jobs'
+import type { JobError, JobScheduleSnapshot, JobSnapshot, JobStatus } from '@shared/data/api/schemas/jobs'
 import type { CatchUpPolicy, RetryPolicy, Trigger } from '@shared/data/api/schemas/jobs'
 
 import type { JobPayloadOf, JobType } from './jobRegistry'
@@ -99,6 +99,12 @@ export interface JobHandler<TPayload = unknown> {
    * Errors are caught and logged without preventing dispatch.
    */
   onEnqueued?(snapshot: Readonly<JobSnapshot>): void
+  /** Identify schedules whose fire and cursor are persisted by the handler. */
+  ownsScheduleFires?(schedule: JobScheduleSnapshot): boolean
+  /** Synchronously register a due occurrence. Return true when the handler owns the schedule. */
+  tryRegisterFire?(schedule: JobScheduleSnapshot, now: number): boolean
+  /** Reconcile overdue occurrences before arming a handler-owned schedule. */
+  recoverSchedule?(schedule: JobScheduleSnapshot, now: number): void
   /** Optional. Called when a schedule fire was missed. */
   onMissed?(event: JobMissEvent): void | Promise<void>
   /**

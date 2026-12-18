@@ -1,4 +1,4 @@
-import { and, asc, eq, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, ne, type SQL, sql } from 'drizzle-orm'
 
 import { application } from '@application'
 import { type InsertJobScheduleRow, type JobScheduleRow, jobScheduleTable } from '@data/db/schemas/job'
@@ -18,6 +18,7 @@ import {
   TriggerSchema,
   type UpdateJobScheduleDto
 } from '@shared/data/api/schemas/jobs'
+import { PA_PLAN_METADATA_KEY } from '@shared/data/api/schemas/paSchedules'
 
 const logger = loggerService.withContext('JobScheduleService')
 
@@ -71,6 +72,25 @@ export class JobScheduleService {
     return rows.map((r) => this.rowToSnapshot(r))
   }
 
+  isPaTargetReservedTx(tx: DbOrTx, sessionId: string, exceptId?: string): boolean {
+    const path = '$.' + PA_PLAN_METADATA_KEY
+    return Boolean(
+      tx
+        .select({ id: jobScheduleTable.id })
+        .from(jobScheduleTable)
+        .where(
+          and(
+            eq(jobScheduleTable.type, 'agent.task'),
+            sql`json_extract(${jobScheduleTable.metadata}, ${path + '.execution'}) = 'work'`,
+            sql`json_extract(${jobScheduleTable.metadata}, ${path + '.targetSessionId'}) = ${sessionId}`,
+            sql`json_extract(${jobScheduleTable.metadata}, ${path + '.removed'}) IS NOT 1`,
+            exceptId ? ne(jobScheduleTable.id, exceptId) : undefined
+          )
+        )
+        .get()
+    )
+  }
+
   listEnabled(): JobScheduleSnapshot[] {
     const rows = this.getDb()
       .select()
@@ -101,7 +121,11 @@ export class JobScheduleService {
    * into a typed error with a `knownNames` list for better DX.
    */
   getByTypeAndName(type: string, name: string): JobScheduleSnapshot | null {
-    const [row] = this.getDb()
+    return this.getByTypeAndNameTx(this.getDb(), type, name)
+  }
+
+  getByTypeAndNameTx(tx: DbOrTx, type: string, name: string): JobScheduleSnapshot | null {
+    const [row] = tx
       .select()
       .from(jobScheduleTable)
       .where(and(eq(jobScheduleTable.type, type), eq(jobScheduleTable.name, name)))
@@ -277,6 +301,18 @@ export class JobScheduleService {
       .set({ lastRun, nextRun, updatedAt: Date.now() })
       .where(eq(jobScheduleTable.id, id))
       .run()
+  }
+
+  /** Advance an enabled schedule only while it still owns the occurrence being registered. */
+  advanceFireCursorTx(tx: DbOrTx, id: string, scheduledAt: number, nextRun: number | null): boolean {
+    const result = tx
+      .update(jobScheduleTable)
+      .set({ lastRun: scheduledAt, nextRun, updatedAt: Date.now() })
+      .where(
+        and(eq(jobScheduleTable.id, id), eq(jobScheduleTable.enabled, true), eq(jobScheduleTable.nextRun, scheduledAt))
+      )
+      .run()
+    return result.changes === 1
   }
 
   markFired(id: string, lastRun: number, nextRun: number | null): void {

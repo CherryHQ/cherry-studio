@@ -295,7 +295,58 @@ const openReportSession = and(
   isNull(agentSessionTable.deletedAt)
 )
 
+// Managed plan runs share the audit table but are readable only through their dedicated queries.
+const ordinaryRun = isNull(agentTaskRunTable.planRevision)
+
+export type ManagedTaskRunKey = { revision: number; scheduledAt: number } | { operationId: string }
+
 export class AgentTaskRunService {
+  getManagedRunTx(tx: DbOrTx, runId: string): AgentTaskRunRow | null {
+    return (
+      tx
+        .select()
+        .from(agentTaskRunTable)
+        .where(and(eq(agentTaskRunTable.id, runId), isNotNull(agentTaskRunTable.planRevision)))
+        .get() ?? null
+    )
+  }
+
+  findManagedRunIdTx(tx: DbOrTx, taskId: string, key: ManagedTaskRunKey): string | null {
+    const occurrence =
+      'operationId' in key
+        ? and(isNotNull(agentTaskRunTable.planRevision), eq(agentTaskRunTable.operationId, key.operationId))
+        : and(
+            eq(agentTaskRunTable.planRevision, key.revision),
+            eq(agentTaskRunTable.scheduledAt, key.scheduledAt),
+            isNull(agentTaskRunTable.operationId)
+          )
+    return (
+      tx
+        .select({ id: agentTaskRunTable.id })
+        .from(agentTaskRunTable)
+        .where(and(eq(agentTaskRunTable.taskId, taskId), occurrence))
+        .get()?.id ?? null
+    )
+  }
+
+  recordManagedQueuedTx(
+    tx: DbOrTx,
+    facts: AgentTaskRunJobFacts,
+    plan: { revision: number; operation?: { id: string; kind: 'initialize' | 'manual' }; workRef?: string }
+  ): void {
+    tx.insert(agentTaskRunTable)
+      .values({
+        ...facts,
+        id: facts.jobId,
+        status: 'queued',
+        planRevision: plan.revision,
+        operationId: plan.operation?.id,
+        operationKind: plan.operation?.kind,
+        workRef: plan.workRef
+      })
+      .run()
+  }
+
   /** Record an enqueued run. A job that already has a record keeps it. */
   recordQueuedTx(tx: DbOrTx, facts: AgentTaskRunJobFacts): void {
     tx.insert(agentTaskRunTable)
@@ -334,6 +385,7 @@ export class AgentTaskRunService {
         .innerJoin(jobTable, eq(jobTable.id, agentTaskRunTable.jobId))
         .where(
           and(
+            ordinaryRun,
             eq(agentTaskRunTable.taskId, facts.taskId),
             eq(agentTaskRunTable.status, 'running'),
             ne(agentTaskRunTable.id, facts.jobId),
@@ -426,7 +478,7 @@ export class AgentTaskRunService {
           reportMessageId: agentTaskRunTable.reportMessageId
         })
         .from(agentTaskRunTable)
-        .where(eq(agentTaskRunTable.id, runId))
+        .where(and(ordinaryRun, eq(agentTaskRunTable.id, runId)))
         .limit(1)
         .all()[0] ?? null
     )
@@ -467,7 +519,9 @@ export class AgentTaskRunService {
         .select({ id: agentTaskRunTable.id })
         .from(agentTaskRunTable)
         .innerJoin(agentSessionTable, eq(agentSessionTable.id, agentTaskRunTable.runSessionId))
-        .where(and(eq(agentTaskRunTable.runSessionId, sessionId), eq(agentSessionTable.type, 'background')))
+        .where(
+          and(ordinaryRun, eq(agentTaskRunTable.runSessionId, sessionId), eq(agentSessionTable.type, 'background'))
+        )
         .limit(1)
         .all().length > 0
     )
@@ -529,7 +583,15 @@ export class AgentTaskRunService {
             db
               .select({ id: agentTaskRunTable.id })
               .from(agentTaskRunTable)
-              .where(eq(agentTaskRunTable.runSessionId, agentSessionTable.id))
+              .where(
+                or(
+                  eq(agentTaskRunTable.runSessionId, agentSessionTable.id),
+                  and(
+                    isNotNull(agentTaskRunTable.planRevision),
+                    eq(agentTaskRunTable.targetSessionId, agentSessionTable.id)
+                  )
+                )
+              )
           ),
           options.afterSessionId ? gt(agentSessionTable.id, options.afterSessionId) : undefined
         )
@@ -551,6 +613,8 @@ export class AgentTaskRunService {
       .where(
         and(
           lt(agentTaskRunTable.scheduledAt, cutoffMs),
+          // Managed observations, admissions and duplicate prevention outlive ordinary audit retention.
+          ordinaryRun,
           notExists(
             tx
               .select({ id: agentSessionTable.id })
@@ -617,6 +681,7 @@ export class AgentTaskRunService {
         and(
           eq(jobTable.type, AGENT_TASK_TYPE),
           isNotNull(jobTable.scheduleId),
+          ordinaryRun,
           or(isNull(agentTaskRunTable.id), inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
         )
       )
@@ -642,6 +707,7 @@ export class AgentTaskRunService {
         and(
           inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]),
           isNotNull(agentTaskRunTable.jobId),
+          ordinaryRun,
           notExists(tx.select({ id: jobTable.id }).from(jobTable).where(eq(jobTable.id, agentTaskRunTable.jobId)))
         )
       )
@@ -677,7 +743,7 @@ export class AgentTaskRunService {
     const rows = this.selectRecords(application.get('DbService').getDb())
       .where(
         and(
-          eq(agentTaskRunTable.taskId, taskId),
+          this.taskConditions(taskId),
           eq(agentTaskRunTable.agentId, agentId),
           options.statuses?.length ? inArray(agentTaskRunTable.status, [...options.statuses]) : undefined,
           after
@@ -709,6 +775,7 @@ export class AgentTaskRunService {
   } {
     const db = application.get('DbService').getDb()
     const where = and(
+      ordinaryRun,
       options.filter === 'completed'
         ? eq(agentTaskRunTable.status, 'completed')
         : options.filter === 'problems'
@@ -787,7 +854,7 @@ export class AgentTaskRunService {
   /** Settled runs of a task fired at or after `since`, by outcome; a missed record counts its fires since then. */
   countOutcomesSince(taskId: string, since: number): TaskRecentOutcomes {
     const db = application.get('DbService').getDb()
-    const inWindow = and(eq(agentTaskRunTable.taskId, taskId), gte(agentTaskRunTable.scheduledAt, since))
+    const inWindow = and(this.taskConditions(taskId), gte(agentTaskRunTable.scheduledAt, since))
     const rows = db
       .select({ status: agentTaskRunTable.status, total: count() })
       .from(agentTaskRunTable)
@@ -824,6 +891,7 @@ export class AgentTaskRunService {
         agentTaskRunTable,
         and(
           eq(agentTaskRunTable.id, sql`json_extract(${n.target}, '$.runId')`),
+          ordinaryRun,
           eq(agentTaskRunTable.report, 'relayed')
         )
       )
@@ -833,7 +901,7 @@ export class AgentTaskRunService {
     const running = db
       .select({ taskId: agentTaskRunTable.taskId, startedAt: agentTaskRunTable.startedAt })
       .from(agentTaskRunTable)
-      .where(inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES]))
+      .where(and(ordinaryRun, inArray(agentTaskRunTable.status, [...ACTIVE_AGENT_TASK_RUN_STATUSES])))
       .orderBy(
         sql`case when ${agentTaskRunTable.status} = 'running' then 0 else 1 end`,
         desc(agentTaskRunTable.scheduledAt)
@@ -850,13 +918,15 @@ export class AgentTaskRunService {
   /** One of a task's records, or null when the task has no record with this id. */
   getByTask(taskId: string, runId: string): AgentTaskRunRecord | null {
     const row = this.selectRecords(application.get('DbService').getDb())
-      .where(and(eq(agentTaskRunTable.taskId, taskId), eq(agentTaskRunTable.id, runId)))
+      .where(and(this.taskConditions(taskId), eq(agentTaskRunTable.id, runId)))
       .get()
     return row ? toRunRecord(row) : null
   }
 
   getById(runId: string): AgentTaskRunRecord | null {
-    const row = this.selectRecords(application.get('DbService').getDb()).where(eq(agentTaskRunTable.id, runId)).get()
+    const row = this.selectRecords(application.get('DbService').getDb())
+      .where(and(ordinaryRun, eq(agentTaskRunTable.id, runId)))
+      .get()
     return row ? toRunRecord(row) : null
   }
 
@@ -884,6 +954,7 @@ export class AgentTaskRunService {
       .innerJoin(
         agentSessionTable,
         and(
+          ordinaryRun,
           eq(agentSessionTable.id, agentTaskRunTable.runSessionId),
           eq(agentSessionTable.type, 'background'),
           isNull(agentSessionTable.deletedAt)
@@ -893,6 +964,7 @@ export class AgentTaskRunService {
 
   private taskConditions(taskId: string, excludeStatuses: readonly AgentTaskRunStatus[] = []): SQL | undefined {
     return and(
+      ordinaryRun,
       eq(agentTaskRunTable.taskId, taskId),
       excludeStatuses.length > 0 ? notInArray(agentTaskRunTable.status, [...excludeStatuses]) : undefined
     )

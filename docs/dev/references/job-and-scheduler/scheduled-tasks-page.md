@@ -74,6 +74,8 @@ Creation, pause, resume, explicit execution, editing, and deletion use the exist
 
 The [remote Task API](../../../../packages/remote-protocol/README.md#task-queries) reads these same business owners through an independent public schema. Its run status preserves queued work and pending cancellation, while desktop logs retain their existing presentation. No second task store is maintained.
 
+Personal Assistant manages its plans separately. The ordinary task and job APIs exclude these records before counting and pagination. Remote task lists, details and run logs apply the same filtering. Linked conversations retain their regular Work entry. While a plan reserves a conversation for execution, another schedule cannot reserve it for reuse. Several plans can report to the same coordinator.
+
 ## Shortcut upgrades
 
 New installations receive the default `core.app` shortcut. A versioned seeder inserts it once into existing `ui.sidebar_shortcut` lists, after Chat and Agents when present, without reordering existing items. An existing task shortcut stays in place. Removing the shortcut after this upgrade is respected on restart.
