@@ -26,7 +26,9 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 可信服务端插件和渲染进程插件在 `setup` 中获得 `ctx.api`，均可调用 `api.agent` 和 `api.workspace`。渲染进程按领域增加窗口交互命令。宿主使用 `@cherrystudio/plugin-sdk/api` 的 `createPluginApi` 为每次激活绑定方法。停用后旧引用失效，进行中的环境供应会取消，已提交的回合仍归会话所有。会话、工作区和回合操作无需挂载 React。导航和删除确认需要窗口提供交互能力。隔离进程不会获得此客户端。
 
-`plugin-sdk/src/api` 只依赖 ES。每个领域声明一份操作契约（如 `AgentHostContract`），在 `HostApiContract` 中显式组合。操作路径是类型受限的元组，决定参数、返回值和进度类型。SDK 在提交时复制页面上下文，绑定取消信号，隔离进度回调异常。窗口方法由各领域组合。
+`plugin-sdk/src/api` 只依赖 ES。每个领域声明一份操作契约（如 `AgentHostContract`），在 `HostApiContract` 中显式组合。操作路径是类型受限的元组，决定参数、返回值和进度类型。SDK 在提交时复制页面上下文，绑定取消信号，隔离进度回调异常。窗口方法由各领域组合，同时提供 [`api/window`](../../../../packages/plugin-sdk/src/api/window/index.ts)（`window.notify` 与 `window.openExternalUrl`），由渲染进程宿主适配器执行 Zod 校验。
+
+宿主装配 Provider 与底层桥接（`PluginUiHostProvider`、`PluginScopeProvider`、`useOptionalPluginUiHostBridge`、`usePluginScopeId`、`createPluginRpcClient`、`AgentSessionPluginProvider` 与 `AgentSurfaceProvider`）已拆至 `@cherrystudio/plugin-sdk/host`（通过自定义 `cherry-host` 导出条件隔离，插件默认无法解析）。`<PluginScopeProvider>` 在闭包中冻结按能力裁剪的 `BoundPluginScope`，因此 `@cherrystudio/plugin-sdk/ui` 中的 Hook 不再提供 `explicitPluginId` 越权参数；同时移除 `useHostActions`、`AgentSessionActions.sendAgentPrompt`、`PluginHostBridge` 与 `PluginSessionHost`。跨插件事件订阅与宿主事件广播使用不可伪造的 `defineEvent()` 令牌，并由 `PluginRegistryService` 校验事件归属。
 
 ### 宿主调用与扩展边界
 
@@ -38,7 +40,7 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 
 服务端插件可直接通过主进程提交回合，无需打开窗口。环境创建进度直接返回调用方。即使由另一个插件提供环境，停用调用方也会取消其尚未完成的创建操作。
 
-渲染进程插件作用域内的 `usePluginApi`、`useAgent` 和 `useWorkspace` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。
+渲染进程插件作用域内的 `usePluginApi`、`useAgent`、`useWorkspace` 和 `useWindow` 从 `@cherrystudio/plugin-sdk/ui` 读取同一实例。缺少作用域或激活实例时返回 `null`。
 
 客户端实现在 `packages/plugin-sdk/src/api/` 下按领域组织。对外导入路径以包导出表为准。
 
@@ -47,7 +49,9 @@ GitHub 评审、笔记选区和翻译结果都可以成为一次智能体任务�
 | `api/agent` | `agent.list`、`sessions.get`、`sessions.create`、`turns.submit`、`turns.cancel`。只传标识和值，不传组件引用。渲染进程还可以调用 `sessions.open` 和 `sessions.requestDeletion`。宿主确认后执行永久删除和环境清理。 |
 | `api/workspace` | `workspace.list` 和 `workspace.register`。通过 `agent.sessions.create` 请求环境，进度和取消只作用于该次操作 |
 | `api/files` | 渲染进程通过 `files.pickDirectory` 选择目录，取消时返回空值。注册工作区是独立操作 |
-| `ui/agent` | `AgentSurfaceProvider` 只提供聊天组件。插件作用域失效时，组件不能改用宿主页面权限 |
+| `api/window` | 渲染进程通过 `useWindow()` 调用经 `rendererPluginApi` 校验的 `window.notify` 与 `window.openExternalUrl`，替代 `useHostActions()` |
+| `host` | 仅宿主使用的装配入口（受 `cherry-host` 条件保护的 `@cherrystudio/plugin-sdk/host`）：包含 `PluginUiHostProvider`、`PluginScopeProvider`、`AgentSessionPluginProvider`、`AgentSurfaceProvider`、`createPluginRpcClient`、`useOptionalPluginUiHostBridge` 与 `usePluginScopeId` |
+| `ui/agent` | 消费由 `host` 提供的上下文（`AgentSurfaceProvider` 只提供聊天组件）；插件作用域失效时，组件不能改用宿主页面权限 |
 | `server/agent` | 宿主发起的上下文收集、回合观察和工作区环境供应 |
 
 值类型由 `protocol` 定义，插件通过 `@cherrystudio/plugin-sdk/api` 引入。SDK 尚未发布，变更契约时同步迁移所有仓库内调用方。独立测试用模拟宿主验证客户端，无需 React、Electron 或数据库。
@@ -74,8 +78,8 @@ function reviewSelection(client: PluginApi['agent'], sessionId: string, id: stri
 
 ### 检查边界
 
-- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译服务端和 UI，再验证各自禁止的导入。
-- **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约和已移除的兼容入口。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
+- **编译消费方**。生产 IPC 客户端绑定 `HostApiContract`。路径、输入和进度必须一起匹配，不能由调用方声明任意返回类型。SDK 正反例覆盖不存在的操作和参数错配。运行 [VCS 模块边界测试](../../../../plugins/vcs/src/server/__tests__/moduleBoundaries.test.ts) 与 [GitHub 模块边界测试](../../../../plugins/github/src/server/__tests__/moduleBoundaries.test.ts)，先确认 TypeScript 能独立编译各自的服务端和 UI，再验证禁止 `@cherrystudio/plugin-sdk/host` 与其他非法导入。
+- **审查依赖**。`api/` 只依赖纯 ES 能力。`plugin-contract/contract-owner` 检查跨包导入（含插件中禁止导入 `@cherrystudio/plugin-sdk/host`）、提供者标识和部分复制的协议字段。`plugin-contract/client-owner` 检查重复的客户端、契约、`plugin-sdk/src/ui` 禁止导出宿主装配符号，以及已退役的兼容逃生出口（`useHostActions`、`PluginHostActions`、`sendAgentPrompt`、`PluginHostBridge`、`PluginSessionHost`、`useRegisterPluginSender`）。`plugin-contract/host-boundary` 限制原始传输调用和业务依赖。静态检查不能判断两个不同名称是否代表同一业务概念。
 - **验证行为**。用同一组输入核对服务端和窗口端的结果。让两个窗口跨越一次插件重启，验证新客户端可用、旧引用失效、进度只到达发起窗口。再验证校验中取消、执行中取消和已受理回合的不同结果。
 
 ## Alternatives considered

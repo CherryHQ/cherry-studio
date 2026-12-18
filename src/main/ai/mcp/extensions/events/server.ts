@@ -264,6 +264,7 @@ export class InMemoryEventBus {
 }
 
 interface ActiveServerStream {
+  server: McpServer
   close: (error?: { code: number; message: string }) => void
 }
 
@@ -291,6 +292,11 @@ export class EventsServerExtension implements ServerExtension {
     const prevOnClose = mcpServer.server.onclose
     mcpServer.server.onclose = () => {
       this.servers.delete(mcpServer)
+      for (const stream of [...this.activeStreams]) {
+        if (stream.server === mcpServer) {
+          stream.close({ code: EventsErrorCode.NotFound, message: 'Server closed' })
+        }
+      }
       prevOnClose?.()
     }
     if (!this.unsubscribeListChanged) {
@@ -357,6 +363,7 @@ export class EventsServerExtension implements ServerExtension {
       }
 
       const meta = { [SUBSCRIPTION_ID_META_KEY]: serverCtx.mcpReq.id }
+      const signal = serverCtx.mcpReq.signal
       const heartbeatMs = params.heartbeatMs ?? descriptor.heartbeatMs ?? 30_000
       const replay: PollEventsResult = this.bus.isDemandDriven(params.name)
         ? {
@@ -368,12 +375,18 @@ export class EventsServerExtension implements ServerExtension {
           }
         : this.bus.poll(params.name, { cursor: params.cursor, maxEvents: 200 })
 
+      if (signal.aborted) {
+        return { _meta: meta }
+      }
+
       let currentCursor: string | null = replay.cursor
       let closed = false
       let discarding = false
+      let activated = false
       let chain: Promise<void> = Promise.resolve()
       let heartbeatTimer: ReturnType<typeof setInterval> | undefined
       let unsubscribe = () => {}
+      const pendingEntries: BufferedOccurrence[] = []
       let finish!: () => void
       const done = new Promise<void>((resolve) => {
         finish = resolve
@@ -388,10 +401,22 @@ export class EventsServerExtension implements ServerExtension {
           .catch(() => abortStream())
       }
 
+      const enqueueLiveEntry = (entry: BufferedOccurrence) => {
+        currentCursor = String(entry.seq)
+        enqueueNotification(EVENT_OCCURRENCE_NOTIFICATION_METHOD, {
+          ...entry.event,
+          cursor: currentCursor
+        })
+      }
+
       const closeStream = (terminationError?: { code: number; message: string }) => {
         if (closed) return
         closed = true
-        if (heartbeatTimer) clearInterval(heartbeatTimer)
+        pendingEntries.length = 0
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer)
+          heartbeatTimer = undefined
+        }
         unsubscribe()
         this.activeStreams.delete(streamRecord)
         if (terminationError && !discarding) {
@@ -405,7 +430,7 @@ export class EventsServerExtension implements ServerExtension {
         closeStream()
       }
 
-      const streamRecord: ActiveServerStream = { close: closeStream }
+      const streamRecord: ActiveServerStream = { server: mcpServer, close: closeStream }
       this.activeStreams.add(streamRecord)
 
       const resetHeartbeat = () => {
@@ -418,46 +443,60 @@ export class EventsServerExtension implements ServerExtension {
       }
 
       try {
-        unsubscribe = this.bus.subscribe(
+        // Buffer synchronous activate() emissions so notifications/events/active is always first.
+        const subCleanup = this.bus.subscribe(
           params.name,
           (entry) => {
             if (closed) return
-            currentCursor = String(entry.seq)
+            if (!activated) {
+              pendingEntries.push(entry)
+              return
+            }
+            enqueueLiveEntry(entry)
             resetHeartbeat()
-            enqueueNotification(EVENT_OCCURRENCE_NOTIFICATION_METHOD, {
-              ...entry.event,
-              cursor: currentCursor
-            })
           },
           params.arguments
         )
+        if (closed) subCleanup()
+        else unsubscribe = subCleanup
       } catch (error) {
+        discarding = true
+        closed = true
+        pendingEntries.length = 0
+        if (heartbeatTimer) {
+          clearInterval(heartbeatTimer)
+          heartbeatTimer = undefined
+        }
         this.activeStreams.delete(streamRecord)
         finish()
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, error instanceof Error ? error.message : String(error))
       }
 
-      const signal = serverCtx.mcpReq.signal
       const onSignalAbort = () => abortStream()
       signal.addEventListener('abort', onSignalAbort, { once: true })
 
-      const prevClose = mcpServer.server.onclose
-      mcpServer.server.onclose = () => {
-        closeStream({ code: EventsErrorCode.NotFound, message: 'Server closed' })
-        prevClose?.()
+      if (signal.aborted) {
+        abortStream()
+      } else if (!closed) {
+        enqueueNotification(EVENT_ACTIVE_NOTIFICATION_METHOD, {
+          cursor: currentCursor,
+          truncated: replay.truncated,
+          heartbeatMs
+        })
+        for (const evt of replay.events) {
+          enqueueNotification(EVENT_OCCURRENCE_NOTIFICATION_METHOD, evt)
+        }
+        activated = true
+        for (const entry of pendingEntries) {
+          if (closed) break
+          enqueueLiveEntry(entry)
+        }
+        pendingEntries.length = 0
+        if (!closed) {
+          resetHeartbeat()
+        }
       }
 
-      enqueueNotification(EVENT_ACTIVE_NOTIFICATION_METHOD, {
-        cursor: currentCursor,
-        truncated: replay.truncated,
-        heartbeatMs
-      })
-      for (const evt of replay.events) {
-        enqueueNotification(EVENT_OCCURRENCE_NOTIFICATION_METHOD, evt)
-      }
-      resetHeartbeat()
-
-      if (signal.aborted) abortStream()
       await done
       signal.removeEventListener('abort', onSignalAbort)
       await chain

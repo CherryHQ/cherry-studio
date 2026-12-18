@@ -1,7 +1,7 @@
 import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
 import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
-import { type ReactNode, useEffect, useReducer, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -11,12 +11,14 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
+  Tooltip
 } from '@cherrystudio/ui'
 import { formatTaskCardTime, TASK_RUN_STATUS_KEYS } from '@renderer/components/ScheduledTask/TaskRunSummaryLine'
 import { useQuery } from '@renderer/data/hooks/useDataApi'
 import { cn } from '@renderer/utils/style'
 import type { AgentTaskRunListItem, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 
 type RunTone = 'info' | 'warning' | 'success' | 'error' | 'muted'
 
@@ -90,6 +92,13 @@ function presentRun(
   return { icon: CircleStop, tone: 'muted', label: t(TASK_RUN_STATUS_KEYS[run.status]) }
 }
 
+function presentRunDetail(run: AgentTaskRunListItem, t: TFunction): string | null {
+  if (run.status === 'coalesced' || run.reasonCode === AGENT_TASK_RUN_COALESCED_REASON) {
+    return t('scheduledTasks.run.coalescedReason')
+  }
+  return run.result ?? run.error ?? null
+}
+
 /** Where a run's "View in conversation" leads: its report, or the bound conversation it is working from. */
 export function runConversationId(run: AgentTaskRunListItem, task: ScheduledTaskListItem | undefined) {
   if (run.reportSessionId) return run.reportSessionId
@@ -133,7 +142,19 @@ function TaskRunRow({
   useMinuteTick(running)
   const status = presentRun(run, t)
   const Icon = status.icon
-  const detail = run.result ?? run.error
+  const detail = presentRunDetail(run, t)
+  const [truncated, setTruncated] = useState(false)
+  const detailRef = useCallback(
+    (node: HTMLSpanElement | null) => {
+      if (!node || !detail) return
+      const measure = () => setTruncated(node.scrollHeight > node.clientHeight + 1)
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(node)
+      return () => observer.disconnect()
+    },
+    [detail]
+  )
   const conversationId = runConversationId(run, task)
   const ref = useRef<HTMLDivElement>(null)
   const [flash, setFlash] = useState(focused)
@@ -174,7 +195,11 @@ function TaskRunRow({
             <span className="text-foreground-tertiary">{formatDuration(run.durationMs, t)}</span>
           )}
         </span>
-        {detail && <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{detail}</span>}
+        {detail && (
+          <span ref={detailRef} className="line-clamp-2 text-xs leading-5 text-muted-foreground">
+            {detail}
+          </span>
+        )}
       </span>
       {run.unread && (
         <span className="mt-2 size-1.5 shrink-0 rounded-full bg-primary">
@@ -185,22 +210,50 @@ function TaskRunRow({
     </>
   )
 
+  const showDetail = !!detail && truncated
+  const row = open ? (
+    <Button
+      variant="ghost"
+      className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
+      onClick={open.run}>
+      {content}
+    </Button>
+  ) : (
+    <div className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 focus-visible:bg-resource-list-row-hover">
+      {content}
+    </div>
+  )
+
   return (
     <div ref={ref} className={cn('flex flex-col rounded-lg transition-colors duration-700', flash && 'bg-primary/10')}>
-      {open ? (
-        <RovingFocusGroup.Item asChild focusable>
-          <Button
-            variant="ghost"
-            className="h-auto w-full cursor-pointer items-start justify-start gap-2.5 whitespace-normal rounded-lg px-2.5 py-2 text-left font-normal hover:bg-resource-list-row-hover hover:text-foreground focus-visible:bg-resource-list-row-hover focus-visible:text-foreground"
-            onClick={open.run}>
-            {content}
-          </Button>
-        </RovingFocusGroup.Item>
+      {open || showDetail ? (
+        <Tooltip
+          asChild
+          content={detail}
+          isDisabled={!showDetail}
+          placement="bottom-start"
+          className="max-h-60 max-w-md overflow-y-auto whitespace-pre-wrap break-words">
+          <RovingFocusGroup.Item asChild focusable>
+            {row}
+          </RovingFocusGroup.Item>
+        </Tooltip>
       ) : (
-        <div className="flex items-start gap-2.5 px-2.5 py-2">{content}</div>
+        row
       )}
     </div>
   )
+}
+
+function groupRunsByDay(runs: AgentTaskRunListItem[], t: TFunction) {
+  const entries = runs.map((run) => ({ run, timestamp: Date.parse(run.startedAt) }))
+  const days = Map.groupBy(entries, ({ timestamp }) =>
+    Number.isFinite(timestamp) ? startOfDay(new Date(timestamp)) : Number.NEGATIVE_INFINITY
+  )
+  return Array.from(days, ([dayStart, items]) => ({
+    dayStart,
+    label: formatDay(items[0].run.startedAt, t),
+    runs: items.sort((a, b) => b.timestamp - a.timestamp).map(({ run }) => run)
+  })).sort((a, b) => b.dayStart - a.dayStart)
 }
 
 /** Runs grouped by day, newest first. */
@@ -249,18 +302,13 @@ export function TaskRunList({
       </p>
     )
   }
-  const days: Array<{ label: string; runs: AgentTaskRunListItem[] }> = []
-  for (const run of runs) {
-    const label = formatDay(run.startedAt, t)
-    if (days.at(-1)?.label === label) days.at(-1)!.runs.push(run)
-    else days.push({ label, runs: [run] })
-  }
+  const days = groupRunsByDay(runs, t)
   // One tab stop for the whole list: arrow keys move between the runs that open something.
   return (
     <div className="flex flex-col gap-1">
       <RovingFocusGroup.Root orientation="vertical" className="flex flex-col gap-1 outline-none">
         {days.map((day) => (
-          <section key={day.label} aria-label={day.label}>
+          <section key={day.dayStart} aria-label={day.label}>
             <h3 className="px-2.5 pt-3 pb-1 text-xs font-medium text-foreground-tertiary">{day.label}</h3>
             {day.runs.map((run, index) => (
               <TaskRunRow

@@ -563,7 +563,7 @@ describe('PluginManagerService (SQLite integration)', () => {
     )
   })
 
-  it('does not expose durable atoms while enabled server setup is faulted', async () => {
+  it('does not admit trusted host API or RPC calls while enabled server setup is faulted', async () => {
     const mod = defineServerPlugin({
       id: 'fixture.fault',
       setup() {
@@ -576,8 +576,14 @@ describe('PluginManagerService (SQLite integration)', () => {
       expect(manager.listPlugins()).toMatchObject([
         { id: mod.id, installState: 'installed-enabled', runtimeState: 'faulted' }
       ])
-      expect(() => registry.writeAtom(mod.id, 'draft', 'stale')).toThrow()
-      expect(() => registry.readAtom(mod.id, 'draft')).toThrow()
+      expect(registry.resolveTrustedPluginCaller(mod.id, 1)).toEqual({
+        ok: false,
+        error: expect.objectContaining({ code: 'UNAVAILABLE' })
+      })
+      await expect(registry.invokeRpc({ pluginId: mod.id, path: ['ping'], input: undefined })).resolves.toEqual({
+        ok: false,
+        error: expect.objectContaining({ code: 'UNAVAILABLE' })
+      })
     } finally {
       await manager._doStop()
       await manager._doDestroy()

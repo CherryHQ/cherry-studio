@@ -55,6 +55,20 @@
       "description": "Stable native application identities explicitly allowed for Computer Use on this installation"
     },
     {
+      "targetKey": "app.computer_use.agent_control.pointer_activity",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Observe pointer clicks and scrolling in controlled macOS applications"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.locked_use",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Require the signed Locked Use components for macOS desktop control tasks"
+    },
+    {
       "targetKey": "app.computer_use.agent_control.global_input",
       "type": "boolean",
       "defaultValue": false,
@@ -431,6 +445,13 @@
       ],
       "status": "classified",
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
+    },
+    {
+      "targetKey": "ui.tabs.connected",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Visually connect the active tab to the content area"
     },
     {
       "targetKey": "ui.launchpad.app_order",

@@ -11,6 +11,7 @@ import { MAX_PLUGIN_SETTING_KEY_LENGTH, PluginError, PluginErrorCode } from '@ch
 import {
   type CallContext,
   defineCollectorHook,
+  defineEvent,
   defineProvider,
   defineServerPlugin,
   implement,
@@ -90,6 +91,7 @@ describe('PluginRegistryService', () => {
   }
 
   afterEach(() => {
+    vi.restoreAllMocks()
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
@@ -247,6 +249,50 @@ describe('PluginRegistryService', () => {
       pluginId: 'fixture.alpha',
       scope: 'cache'
     })
+  })
+
+  it('enforces defineEvent token ownership on events.emit', async () => {
+    const ownEvent = defineEvent<{ count: number }>('fixture.owner', 'updated')
+    const publicEvent = defineEvent<{ count: number }>('fixture.owner', 'announced', { visibility: 'public' })
+    const foreignEvent = defineEvent<{ count: number }>('fixture.foreign', 'updated')
+    let ownerCtx!: ServerPluginContext
+
+    await service.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.owner',
+        setup(ctx) {
+          ownerCtx = ctx
+        }
+      })
+    )
+
+    ownerCtx.events.emit(ownEvent, { count: 1 }, { resourceId: 'r1' })
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
+      pluginId: 'fixture.owner',
+      event: 'updated',
+      visibility: 'private',
+      payload: { count: 1 },
+      scope: { resourceId: 'r1' }
+    })
+
+    ownerCtx.events.emit(publicEvent, { count: 4 })
+    expect(broadcastSpy).toHaveBeenCalledWith('plugin.event', {
+      pluginId: 'fixture.owner',
+      event: 'announced',
+      visibility: 'public',
+      payload: { count: 4 }
+    })
+
+    broadcastSpy.mockClear()
+    const forgedToken = { pluginId: 'fixture.owner', event: 'updated', visibility: 'private' }
+    expect(() => ownerCtx.events.emit(forgedToken as typeof ownEvent, { count: 2 })).toThrow(PluginError)
+    try {
+      ownerCtx.events.emit(foreignEvent, { count: 3 })
+      expect.unreachable('expected PERMISSION_DENIED for foreign defineEvent token')
+    } catch (error) {
+      expect(error).toMatchObject({ code: PluginErrorCode.PERMISSION_DENIED, outcome: 'not-dispatched' })
+    }
+    expect(broadcastSpy).not.toHaveBeenCalled()
   })
 
   describe('RPC ownership', () => {
@@ -612,11 +658,6 @@ describe('PluginRegistryService', () => {
         code: 'PERMISSION_DENIED'
       })
       expect(service.getPluginSettings(pluginId)).toEqual({ generation: 0, values: {} })
-      service.writeAtom(pluginId, 'draft', { version: 1, value: 'value' })
-      await service.deactivatePlugin(pluginId)
-      expect(() => service.writeAtom(pluginId, 'draft', 'late')).toThrow()
-      await service.activatePlugin(pluginId)
-      expect(service.readAtom(pluginId, 'draft')).toEqual({ version: 1, value: 'value' })
     })
 
     it('isolates storage/secrets per plugin, fences stale handles on disable, separates clear_cache from clear_data, and exposes no secret read IPC', async () => {
@@ -1175,5 +1216,21 @@ describe('PluginRegistryService', () => {
     await expect(capturedCtx.system.shellEnv()).rejects.toMatchObject({
       code: PluginErrorCode.UNAVAILABLE
     })
+  })
+
+  it('activates every real built-in server plugin without undeclared hook or setup faults', async () => {
+    const builtins = registerBuiltinPlugins.getBuiltinServerPlugins()
+    expect(builtins.map((mod) => mod.id)).toEqual(expect.arrayContaining(['builtin.vcs', 'builtin.github']))
+
+    for (const mod of builtins) {
+      const summary = await service.registerPlugin(mod)
+      expect(summary.runtimeState, `${mod.id} faulted: ${summary.lastError ?? 'unknown error'}`).toBe('active')
+      expect(summary.lastError).toBeUndefined()
+    }
+
+    for (const mod of builtins) {
+      await service.deactivatePlugin(mod.id)
+      expect(service.getRuntime(mod.id).runtimeState).toBe('disposed')
+    }
   })
 })

@@ -1,5 +1,11 @@
 # @cherrystudio/gen-ui-protocol
 
+## 0.2.1
+
+### Patch Changes
+
+- [#28405](https://github.com/CherryHQ/cherry-studio/pull/28405) [`385f30f`](https://github.com/CherryHQ/cherry-studio/commit/385f30fc2f405f7e12f57d43c97f9803033bf13e) Thanks [@ZKunZhang](https://github.com/ZKunZhang)! - Repair JSON-encoded UI element arrays with strict validation and render encoded stored inputs without rewriting them.
+
 ## 0.2.0
 
 ### Minor Changes

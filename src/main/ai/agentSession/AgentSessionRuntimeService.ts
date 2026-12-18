@@ -128,7 +128,11 @@ import type { InputFor, WindowId } from '@shared/ipc/types'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { prepareAgentConfigApproval } from '../agents/agentConfigTool'
-import { notifyAgentTurnBefore, notifyAgentTurnAfter } from '../agents/prompt/pluginTurnHooks'
+import {
+  type AgentTurnBeforeResult,
+  notifyAgentTurnAfter,
+  notifyAgentTurnBefore
+} from '../agents/prompt/pluginTurnHooks'
 import { applyTurnInputAttributes, deriveRootSpanId, startAiChildTurnSpan } from '../observability'
 import {
   beginProviderExchangeAttempt,
@@ -652,6 +656,7 @@ export class AgentSessionRuntimeService extends BaseService {
   private recoveryDue = false
   private readonly startupRecovery = Promise.withResolvers<void>()
   private readonly replyRecoveries = new Set<Promise<void>>()
+  private readonly turnBeforeNotified = new WeakSet<AgentSessionRun>()
 
   protected override onAllReady(): Promise<void> {
     this.recoveryDue = true
@@ -1180,11 +1185,6 @@ export class AgentSessionRuntimeService extends BaseService {
     })
     const { turnId } = turn
     agentSessionMessageService.linkReply(input.sessionId, turn.taskIds, input.assistantMessageId)
-    void notifyAgentTurnBefore({
-      sessionId: input.sessionId,
-      workspacePath: this.resolveSessionWorkspacePathSafe(input.sessionId),
-      assistantMessageId: input.assistantMessageId
-    })
     if (input.headless !== true) {
       this._onInteractiveTurnStarted.fire({ sessionId: input.sessionId })
     }
@@ -1341,7 +1341,10 @@ export class AgentSessionRuntimeService extends BaseService {
     }
     const turn = this.reservePlacedRun(entry, inputs)
     if (turn && followUp) this.awaitFollowedOutcome(entry)
-    if (turn) this.applyRuntimeStateEvent(entry, { type: 'run-placed', turn })
+    if (turn) {
+      void this.notifyTurnBefore(entry, turn, 'already-running')
+      this.applyRuntimeStateEvent(entry, { type: 'run-placed', turn })
+    }
     return turn !== undefined
   }
 
@@ -3645,6 +3648,7 @@ export class AgentSessionRuntimeService extends BaseService {
         })
         if (background) turn.projection = projection
         this.clearIdleTimer(entry)
+        void this.notifyTurnBefore(entry, turn, 'already-running')
         this.applyRuntimeStateEvent(entry, {
           type: 'autonomous-turn-started',
           turn,
@@ -4656,14 +4660,17 @@ export class AgentSessionRuntimeService extends BaseService {
     const compaction = cache.getShared(compactionKey)
     if (compaction?.status === 'failed' || (compaction?.status === 'idle' && compaction.part))
       cache.setShared(compactionKey, { status: 'idle' })
+    const before = this.notifyTurnBefore(entry, turn, 'before-send')
     await this.refreshTurnTraceContext(entry, turn)
     // A Stop during the await must not reach a connection that it leaves open.
     if (entry.stopping || !this.isTurnLive(entry, turn)) return
     const connection = this.currentConnection(entry)
     if (!connection) throw new Error('Agent runtime connection unavailable')
     const context = await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
+    if (before) await before
     if (
       !this.isCurrentEntry(entry) ||
+      entry.stopping ||
       this.currentTurn(entry) !== turn ||
       !this.isTurnLive(entry, turn) ||
       this.currentConnection(entry) !== connection
@@ -4674,6 +4681,24 @@ export class AgentSessionRuntimeService extends BaseService {
       systemReminder: turn.systemReminder === true,
       ...(context && { context })
     })
+  }
+
+  private notifyTurnBefore(
+    entry: AgentSessionRuntimeEntry,
+    turn: AgentSessionRun,
+    timing: Parameters<typeof notifyAgentTurnBefore>[0]['timing']
+  ): Promise<AgentTurnBeforeResult> | undefined {
+    if (this.turnBeforeNotified.has(turn)) return
+    this.turnBeforeNotified.add(turn)
+    return notifyAgentTurnBefore(
+      {
+        timing,
+        sessionId: entry.sessionId,
+        workspacePath: this.resolveSessionWorkspacePathSafe(entry.sessionId),
+        assistantMessageId: turn.runId
+      },
+      { signal: turn.abortController.signal }
+    )
   }
 
   private publishRootMessage(

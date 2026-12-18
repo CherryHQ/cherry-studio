@@ -433,6 +433,45 @@ describe('main taskPlanProjection', () => {
     expect(m1.parts).toEqual([unresolvedCreate, persistedPlan])
   })
 
+  it.each(['00024', '#420'])('preserves explicit numeric subject %s through historical completion', (subject) => {
+    const created = {
+      id: 'create',
+      role: 'assistant',
+      parts: [
+        toolPart(
+          'create',
+          'TaskCreate',
+          undefined,
+          'output-available',
+          { subject, description: 'Check source-order outcome' },
+          { task: { id: '24' } }
+        )
+      ]
+    }
+    const completed = {
+      id: 'complete',
+      role: 'assistant',
+      parts: [
+        toolPart(
+          'complete',
+          'TaskUpdate',
+          undefined,
+          'output-available',
+          { taskId: '24', status: 'completed', description: 'Completion details' },
+          { success: true }
+        )
+      ]
+    }
+
+    synthesizeLegacyHistoryTaskPlans([created, completed])
+
+    expect(completed.parts.at(-1)).toEqual({
+      type: 'data-agent-plan',
+      id: SYNTHETIC_TASK_PLAN_DATA_ID,
+      data: { entries: [{ id: '24', content: subject, status: 'completed', activeForm: 'Completion details' }] }
+    })
+  })
+
   it('synthesizes legacy task plans in caller order even when timestamps and IDs disagree', () => {
     const mCreate = {
       id: 'm-z-create',
@@ -495,14 +534,16 @@ describe('main taskPlanProjection', () => {
       { id: '41', subject: '00123' },
       { id: '42', task: '#42' },
       { id: '43', task: '43' },
-      { id: '44', task: { subject: '2026' } }
+      { id: '44', task: { subject: '2026' } },
+      { id: '24', subject: '#420', status: 'completed' }
     ]
     const listed = projector.applyMessage('m1', [
       toolPart('list', 'TaskList', undefined, 'output-available', {}, { tasks })
     ])
     expect(listed.entries).toEqual([
       { id: '41', content: '00123', status: 'pending' },
-      { id: '44', content: '2026', status: 'pending' }
+      { id: '44', content: '2026', status: 'pending' },
+      { id: '24', content: '#420', status: 'completed' }
     ])
   })
 

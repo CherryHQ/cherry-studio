@@ -1,8 +1,9 @@
-import type { UseFormReturn } from 'react-hook-form'
+import { type UseFormReturn, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import type { ModelSelectorFilter } from '@renderer/components/ModelSelector'
 import { TextInputField } from '@renderer/components/resourceCatalog/dialogs/components/EditDialogShared'
+import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 
 import type { ResourceCreateWizardFormValues, ResourceCreateWizardKind } from '../types'
 import { CreateModelField } from './BasicInfoStep'
@@ -39,6 +40,14 @@ export function AutoCreateEntry({
   onSettingsNavigate
 }: AutoCreateEntryProps) {
   const { t } = useTranslation()
+  const agentType = useWatch({ control: form.control, name: 'agentType' })
+  const runtimeCaps = AGENT_RUNTIME_CAPABILITIES[agentType]
+  const runtimeHint =
+    kind === 'agent'
+      ? t('library.config.agent.field.model.runtime_hint', {
+          runtime: t(runtimeCaps.labelKey, runtimeCaps.labelFallback)
+        })
+      : undefined
 
   return (
     <fieldset disabled={disabled} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
@@ -85,6 +94,7 @@ export function AutoCreateEntry({
         modelFilter={modelFilter}
         includeAgentOnlyModels={includeAgentOnlyModels}
         onSettingsNavigate={onSettingsNavigate}
+        description={runtimeHint}
         labelClassName={ENTRY_LABEL_CLASS}
       />
     </fieldset>

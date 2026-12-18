@@ -202,12 +202,12 @@ const AgentHistoryRecords = ({
     async (id: string) => {
       if (isSessionPinned(id)) return
 
-      const boundTask = boundTasks.get(id)
+      const tasks = boundTasks.get(id) ?? []
       let deleteBoundTask = false
-      if (boundTask) {
+      if (tasks.length > 0) {
         const choice = await boundConversationArchivePopup.show({
           conversationName: historySessionLabel(sessionItems.find((candidate) => candidate.id === id)?.name),
-          taskName: boundTask.name
+          taskNames: tasks.map((task) => task.name)
         })
         if (!choice) return
         deleteBoundTask = choice.deleteTask
@@ -238,7 +238,7 @@ const AgentHistoryRecords = ({
             refresh: reload
           })
       })
-      if (boundTask && deleteBoundTask) await deleteTask(boundTask.agentId, boundTask.id)
+      if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
     },
     [
       activeRecordId,
@@ -265,7 +265,7 @@ const AgentHistoryRecords = ({
       if (permanentDeleteLockRef.current) return Promise.resolve()
       permanentDeleteLockRef.current = true
       const current = sessionItemsRef.current.find((session) => session.id === id)
-      const boundTask = boundTasks.get(id)
+      const tasks = boundTasks.get(id) ?? []
       return permanentDeletePopup
         .show({
           kind: 'conversation',
@@ -273,7 +273,7 @@ const AgentHistoryRecords = ({
           workspace: current?.workspace,
           environment: current?.environment,
           sessionId: id,
-          boundTaskName: boundTask?.name,
+          boundTaskNames: tasks.map((task) => task.name),
           name: historySessionLabel(current?.name),
           action: async (deleteBoundTask) => {
             if (pinIdBySessionIdRef.current.has(id)) {
@@ -300,7 +300,7 @@ const AgentHistoryRecords = ({
                     : t('recycle_bin.delete.stale')
                 )
               }
-              if (boundTask && deleteBoundTask) await deleteTask(boundTask.agentId, boundTask.id)
+              if (deleteBoundTask) for (const task of tasks) await deleteTask(task.agentId, task.id)
 
               const activeId = activeRecordIdRef.current
               const clearedDuringDelete = activeId == null && wasActiveAtStart

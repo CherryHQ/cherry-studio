@@ -259,6 +259,14 @@ describe('WorkspaceEnvironmentService', () => {
     expect(dbh.db.select().from(pluginEntityStateTable).all()).toEqual([])
   })
 
+  it('surfaces failed cleanup when binding the new environment fails', async () => {
+    vi.mocked(provisioner.rollback).mockRejectedValueOnce(new Error('busy'))
+    await expect(create({ agentId: 'missing-agent' })).rejects.toMatchObject({
+      code: WorkspaceEnvironmentErrorCode.ROLLBACK_FAILED
+    })
+    expect(envRows()).toEqual([])
+  })
+
   // Catches leaked directories when the commit transaction fails (e.g. missing agent).
   it('rolls back the provisioned directory if the commit transaction throws', async () => {
     await expect(create({ agentId: 'missing-agent' })).rejects.toThrow()

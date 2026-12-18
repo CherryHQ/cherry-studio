@@ -32,7 +32,7 @@ vi.mock('@renderer/components/chat/archiveAgentSessionsPopup', () => ({
 }))
 
 const boundConversationMocks = vi.hoisted(() => ({
-  boundTasks: new Map<string, { id: string; agentId: string; name: string }>(),
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }[]>(),
   archivePopup: { show: vi.fn() }
 }))
 
@@ -2110,7 +2110,9 @@ describe('Sessions', () => {
 
   describe('a conversation a scheduled task reports to', () => {
     beforeEach(() => {
-      boundConversationMocks.boundTasks.set('session-a', { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' })
+      boundConversationMocks.boundTasks.set('session-a', [
+        { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' }
+      ])
     })
 
     it('archives nothing when the user cancels the choice', async () => {
@@ -2120,7 +2122,7 @@ describe('Sessions', () => {
       await vi.waitFor(() =>
         expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
           conversationName: 'Alpha session',
-          taskName: 'Daily digest'
+          taskNames: ['Daily digest']
         })
       )
       expect(sessionDataMocks.deleteSession).not.toHaveBeenCalled()
@@ -3463,8 +3465,12 @@ describe('Sessions', () => {
     expect(recycleBinFeedbackMocks.showRecycleBinUndo).not.toHaveBeenCalled()
   })
 
-  it('offers to delete the task a conversation reports to, and deletes it after the conversation', async () => {
-    boundConversationMocks.boundTasks.set('session-b', { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' })
+  // Catches a conversation several tasks bind deleting only one of them when the user asks for all.
+  it('offers to delete the tasks bound to a conversation, and deletes them all after the conversation', async () => {
+    boundConversationMocks.boundTasks.set('session-b', [
+      { id: 'task-daily', agentId: 'agent-1', name: 'Daily digest' },
+      { id: 'task-weekly', agentId: 'agent-1', name: 'Weekly review' }
+    ])
     permanentDeletePopupMocks.show.mockImplementation(
       async (params: { action: (deleteBoundTask: boolean) => Promise<void> }) => {
         await params.action(true)
@@ -3476,13 +3482,19 @@ describe('Sessions', () => {
     await openPermanentDelete('Beta session')
 
     expect(permanentDeletePopupMocks.show).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'conversation', name: 'Beta session', boundTaskName: 'Daily digest' })
+      expect.objectContaining({
+        kind: 'conversation',
+        name: 'Beta session',
+        boundTaskNames: ['Daily digest', 'Weekly review']
+      })
     )
     await vi.waitFor(() =>
-      expect(dataApiMocks.ipcRequest).toHaveBeenCalledWith('ai.agent.task.delete', {
-        agentId: 'agent-1',
-        taskId: 'task-daily'
-      })
+      expect(
+        dataApiMocks.ipcRequest.mock.calls.filter(([route]) => route === 'ai.agent.task.delete').map(([, body]) => body)
+      ).toEqual([
+        { agentId: 'agent-1', taskId: 'task-daily' },
+        { agentId: 'agent-1', taskId: 'task-weekly' }
+      ])
     )
     expect(sessionDataMocks.deleteSessionWithOutcome).toHaveBeenCalledWith('session-b', {
       permanent: true,
