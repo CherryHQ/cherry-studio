@@ -1,3 +1,5 @@
+import { inflateSync } from 'node:zlib'
+
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
 
@@ -5,6 +7,7 @@ import {
   clampImageForModel,
   compactHistoricalImage,
   cropPng,
+  isAnimatedPng,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
   transcodeToEntityWebp
@@ -127,7 +130,61 @@ describe('reencodeAsJpeg', () => {
   })
 })
 
+const apng = inflateSync(
+  Buffer.from(
+    'eNrrDPBz5+WS4mJgYOD19HAJAtIsIMzBBCTVJnNqAimOxOQQHyANEmL43Du5AEhJpUHEGGAaGGCAkQFoWHgR80Mg297TxTGkgpHRhOH0f4b/DAhEJGfdZP6PhVu1/JEsZMRu4RnGl6ZAtnNaimMIyKkwSxlIt7ZvM//HulTftSCzPV39XNY5JTQBAOpEQVY=',
+    'base64'
+  )
+)
+
+describe('isAnimatedPng', () => {
+  const header = apng.subarray(0, 33)
+  const control = apng.subarray(33, 53)
+  const frame = apng.subarray(53, 91)
+  const pixels = apng.subarray(91)
+
+  it('finds animation control after a large ancillary chunk in a byte view', () => {
+    const text = Buffer.alloc(65536 + 12)
+    text.writeUInt32BE(65536)
+    text.write('tEXt', 4)
+    const bytes = Buffer.concat([Buffer.alloc(7), header, text, control, frame, pixels])
+    expect(isAnimatedPng(bytes.subarray(7))).toBe(true)
+    expect(isAnimatedPng(apng)).toBe(true)
+  })
+
+  it('protects a single animation frame only when the default image is separate', () => {
+    const single = Buffer.from(control)
+    single.writeUInt32BE(1, 8)
+    expect(isAnimatedPng(Buffer.concat([header, single, pixels]))).toBe(true)
+    expect(isAnimatedPng(Buffer.concat([header, single, frame, pixels]))).toBe(false)
+    single.writeUInt32BE(0, 8)
+    expect(isAnimatedPng(Buffer.concat([header, single, pixels]))).toBe(false)
+  })
+
+  it('rejects static PNG, late control chunks and invalid chunk boundaries', () => {
+    expect(isAnimatedPng(PNG_1X1)).toBe(false)
+    expect(isAnimatedPng(Buffer.concat([header, PNG_1X1.subarray(33, -12), control]))).toBe(false)
+    expect(isAnimatedPng(apng.subarray(0, 7))).toBe(false)
+    expect(isAnimatedPng(apng.subarray(0, 52))).toBe(false)
+    const invalid = Buffer.from(apng)
+    invalid.writeUInt32BE(0xffffffff, 8)
+    expect(isAnimatedPng(invalid)).toBe(false)
+  })
+
+  it.each(['jpeg', 'gif', 'webp'] as const)('rejects %s', async (format) => {
+    expect(isAnimatedPng(await sharp(PNG_1X1).toFormat(format).toBuffer())).toBe(false)
+  })
+})
+
 describe('animated image guards (Finding #11)', () => {
+  it.each([{ encode: reencodeImageSameDimensions }, { encode: compactHistoricalImage }])(
+    'preserves both APNG frames with $encode.name',
+    async ({ encode }) => {
+      await expect(encode(apng)).resolves.toBeNull()
+      await expect(encode(apng.subarray(0, 53))).rejects.toThrow()
+    }
+  )
+
   it('skips reencodeImageSameDimensions and compactHistoricalImage for animated multi-frame WebP', async () => {
     const frame1 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000ff' } })
       .png()

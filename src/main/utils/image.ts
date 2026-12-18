@@ -68,6 +68,40 @@ export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<B
   return sharp(bytes, { failOn: 'none' }).rotate().flatten({ background: '#ffffff' }).jpeg({ quality }).toBuffer()
 }
 
+const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex')
+
+/** Sharp reports only the default PNG image, even with animated decoding enabled. */
+export function isAnimatedPng(bytes: Uint8Array): boolean {
+  if (!PNG_SIGNATURE.equals(bytes.subarray(0, 8))) return false
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  let singleFrame = false
+  let defaultIsFrame = false
+  for (let offset = 8; offset + 12 <= bytes.byteLength;) {
+    const length = view.getUint32(offset)
+    if (length > 0x7fffffff || length > bytes.byteLength - offset - 12) return false
+    const type = view.getUint32(offset + 4)
+    if (type === 0x6163544c && length === 8) {
+      // acTL
+      const frames = view.getUint32(offset + 8)
+      if (frames > 1) return true
+      singleFrame = frames === 1
+    } else if (type === 0x6663544c) {
+      // fcTL
+      defaultIsFrame = true
+    } else if (type === 0x49444154) {
+      // IDAT
+      // Without an earlier fcTL, IDAT is a fallback and the animation lives in fdAT.
+      return singleFrame && !defaultIsFrame
+    } else if (type === 0x49454e44) {
+      // IEND
+      return false
+    }
+    offset += 12 + length
+  }
+  return false
+}
+
 /**
  * Re-encode static image bytes at the same pixel dimensions, choosing WebP for images with an alpha
  * channel and flattened JPEG otherwise. Returns `null` for animated multi-frame images so animations
@@ -79,7 +113,7 @@ export async function reencodeImageSameDimensions(
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
-  if ((pages ?? 1) > 1) return null
+  if ((pages ?? 1) > 1 || isAnimatedPng(bytes)) return null
   if (hasAlpha) {
     const data = await sharp(bytes, { failOn: 'none' }).rotate().webp({ quality }).toBuffer()
     return { data, mimeType: 'image/webp' }
@@ -109,7 +143,7 @@ export async function compactHistoricalImage(
   const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
-  if ((pages ?? 1) > 1) return null
+  if ((pages ?? 1) > 1 || isAnimatedPng(bytes)) return null
 
   const renderAt = (quality: number) => {
     const pipeline = sharp(bytes, { failOn: 'none' })

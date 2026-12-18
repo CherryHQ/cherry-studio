@@ -1,4 +1,6 @@
+import { hash } from 'node:crypto'
 import path from 'node:path'
+import { inflateSync } from 'node:zlib'
 
 import { generateText, type UIMessage } from 'ai'
 import sharp from 'sharp'
@@ -106,6 +108,13 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
 
   it.each([
     {
+      name: 'CherryIN and OpenAI send identical 300×200 two-frame APNG bytes',
+      primaryId: 'cherryin' as const,
+      fallbackId: 'openai' as const,
+      contextOwner: undefined,
+      expectCherryInDims: null
+    },
+    {
       name: 'CherryIN primary -> OpenAI fallback sends compressed JPEG to CherryIN and uncompressed PNG to OpenAI',
       primaryId: 'cherryin' as const,
       fallbackId: 'openai' as const,
@@ -127,7 +136,15 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
       expectCherryInDims: { width: 2880, height: 1800 }
     }
   ])('$name', async ({ primaryId, fallbackId, contextOwner, expectCherryInDims }) => {
-    const png = await makeTexturedPng(2880, 1800)
+    // The two solid RGB frames use uncompressed PNG data to exercise the byte threshold.
+    const png = expectCherryInDims
+      ? await makeTexturedPng(2880, 1800)
+      : inflateSync(
+          Buffer.from(
+            'eNrt1bFKQmEYgOHvlwhR3Jq8ggYvQsNQSSrCobEwHJpqcwtyamhq7B7aG8JG6RaqJegKagmJ0x/hNRj4HB7O93PgnOGDl3O1v9upVeqViKj1uu2DiNTI51m5lO+vDzu/o3w8HPTz/D3Hx/XNWR710d+zWLwQiytF/tjL/flGlKbfvXZrME4xL9YiCmCprABECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBBFaAYgQRAiIEEQIiBBECP/AV7EeSgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIEEVoBiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIhwxaXPabVpDUoERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIErABECCIERAgiBJZl723SjfeLZs6xPhoO+nmmrJHnLBZXikpE5+n2MUqPaXTSGuRnpXGKebEWOgY/UxAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQIWAFIEIQISBCECEgQhAhIEL4KtaVCIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgREuOrS57TatAYlAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEYIIrQBECCIElqW3PemeHj5v5hijt73bvts6uvwBzU01ew==',
+            'base64'
+          )
+        )
     const originalBase64 = png.toString('base64')
     const originalDataUrl = `data:image/png;base64,${originalBase64}`
 
@@ -271,12 +288,22 @@ describe('cherryInImageCompressionFeature — adapter boundary & fallback isolat
       const openAiReq = capturedRequests.find((r) => r.providerId === 'openai')!
 
       const cherryDecoded = await decodeWireDataUrl(extractImageDataUrlFromWireBody(cherryReq.body))
+      const openAiDecoded = await decodeWireDataUrl(extractImageDataUrlFromWireBody(openAiReq.body))
+      if (!expectCherryInDims) {
+        expect(png.length).toBeGreaterThan(128 * 1024)
+        for (const image of [openAiDecoded, cherryDecoded]) {
+          expect(image.mediaType).toBe('image/png')
+          expect(hash('sha256', image.bytes)).toBe(hash('sha256', png))
+          expect(image.bytes.includes('acTL')).toBe(true)
+          expect(image.bytes.includes('fdAT')).toBe(true)
+        }
+        return
+      }
       expect(cherryDecoded.mediaType).toBe('image/jpeg')
       expect(cherryDecoded.width).toBe(expectCherryInDims.width)
       expect(cherryDecoded.height).toBe(expectCherryInDims.height)
       expect(cherryDecoded.base64.length).toBeLessThan(originalBase64.length)
 
-      const openAiDecoded = await decodeWireDataUrl(extractImageDataUrlFromWireBody(openAiReq.body))
       expect(openAiDecoded.mediaType).toBe('image/png')
       expect(openAiDecoded.width).toBe(2880)
       expect(openAiDecoded.height).toBe(1800)
