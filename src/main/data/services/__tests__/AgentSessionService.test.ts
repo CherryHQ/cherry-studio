@@ -190,9 +190,9 @@ describe('AgentSessionService', () => {
       const { sessionId } = await damageCoordinatorPurpose()
       const ordinary = await createSession('Open consultation')
 
-      expect(
-        agentSessionService.listByCursor({ scope: 'ordinary', ids: [sessionId, ordinary.id] }).items.map(({ id }) => id)
-      ).toEqual([ordinary.id])
+      expect(agentSessionService.listByCursor({ ids: [sessionId, ordinary.id] }).items.map(({ id }) => id)).toEqual([
+        ordinary.id
+      ])
       expect(agentSessionService.listAddressableByCursor({}).items.map(({ sessionId }) => sessionId)).toEqual([
         ordinary.id
       ])

@@ -16,7 +16,7 @@ const {
   appGetMock,
   agentSessionMessageService,
   agentSessionService,
-  getPurpose,
+  isOrdinarySession,
   isCoordinatedMessage,
   fileEntryService,
   messageService,
@@ -34,7 +34,7 @@ const {
     getSessionToolOutputRange: vi.fn()
   },
   agentSessionService: { getById: vi.fn() },
-  getPurpose: vi.fn(),
+  isOrdinarySession: vi.fn(),
   isCoordinatedMessage: vi.fn(),
   fileEntryService: { findById: vi.fn() },
   messageService: { getById: vi.fn() },
@@ -53,7 +53,7 @@ vi.mock('@application', () => ({ application: { get: appGetMock } }))
 vi.mock('@data/services/AgentSessionMessageService', () => ({ agentSessionMessageService }))
 vi.mock('@data/services/AgentSessionService', () => ({ agentSessionService }))
 vi.mock('@data/services/coordinatedMessageVisibility', () => ({ isCoordinatedMessage }))
-vi.mock('@data/services/PersonalAssistantService', () => ({ personalAssistantService: { getPurpose } }))
+vi.mock('@data/services/PersonalAssistantService', () => ({ personalAssistantService: { isOrdinarySession } }))
 vi.mock('@data/services/FileEntryService', () => ({ fileEntryService }))
 vi.mock('@data/services/MessageService', () => ({ messageService }))
 vi.mock('@main/services/file', () => ({ openRequestPath }))
@@ -136,7 +136,7 @@ const ipcApiService = { send: vi.fn() }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  getPurpose.mockReturnValue('ordinary')
+  isOrdinarySession.mockReturnValue(true)
   isCoordinatedMessage.mockReturnValue(false)
   createAgent.mockImplementation(async (request: object) => ({ id: 'agent-1', ...request }))
   createBuiltinSkillSession.mockReturnValue({ id: 'skill-session', agentId: 'cherry-assistant' })
@@ -594,7 +594,7 @@ describe('aiHandlers', () => {
 
 describe('aiHandlers — streaming', () => {
   it('rejects direct sends and edit resends to managed sessions before dispatch', async () => {
-    getPurpose.mockReturnValue('worker')
+    isOrdinarySession.mockReturnValue(false)
     aiStreamManager.dispatchCommand.mockResolvedValue({ mode: 'started' })
     await expect(
       aiHandlers['ai.stream.open'](
@@ -620,7 +620,7 @@ describe('aiHandlers — streaming', () => {
   })
 
   it('rejects projection subscriptions and forks to a managed session before opening them', async () => {
-    getPurpose.mockReturnValue('coordinator')
+    isOrdinarySession.mockReturnValue(false)
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
     await expect(
       Promise.resolve().then(() =>
