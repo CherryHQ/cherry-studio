@@ -67,6 +67,22 @@ describe('conversation entry route guards', () => {
     })
   })
 
+  it('opens a project-owned card in its own overview without forwarding the private session id', async () => {
+    mocks.resolveAgentEntryDestination.mockResolvedValue({
+      kind: 'work-card',
+      workspaceId: 'owner',
+      workRef: 'public-work'
+    })
+    await expect(agentBeforeLoad({ search: { sessionId: 'worker-a' } })).rejects.toMatchObject({
+      options: {
+        to: '/app/projects',
+        search: { workspaceId: 'owner', view: 'overview', workRef: 'public-work' },
+        replace: true
+      }
+    })
+    expect(mocks.resolveAgentEntrySessionId).not.toHaveBeenCalled()
+  })
+
   it('binds canonically and preserves that session on a later load after a newer session exists', async () => {
     mocks.resolveAgentEntrySessionIdForAgent.mockResolvedValue('session-s1')
     let boundSearch: AgentRouteSearch = {}

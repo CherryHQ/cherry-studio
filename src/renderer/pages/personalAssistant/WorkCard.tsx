@@ -1,4 +1,5 @@
 import { ArrowUpRight, Ban, CheckCircle2, CircleAlert, Clock3, FileText, LoaderCircle, PencilLine } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@cherrystudio/ui'
@@ -35,31 +36,52 @@ const statusIcons = {
 
 type AttachmentSource = AssistantEntry | WorkCardData
 
-async function currentAttachments(source: AttachmentSource) {
+async function currentAttachments(source: AttachmentSource, workspaceId?: string) {
   if ('kind' in source) {
     // One public reply can carry authorized files from several different work cards.
-    const current = await dataApiService.get('/pa/conversation')
+    const current =
+      workspaceId === undefined
+        ? await dataApiService.get('/pa/conversation')
+        : await dataApiService.get('/pa/conversation', { query: { coordinatorWorkspaceId: workspaceId } })
     return current.entries.find((entry) => entry.id === source.id)?.attachments
   }
-  const current = await dataApiService.get(`/pa/works/${encodeURIComponent(source.workRef)}`)
-  return current.revision === source.revision ? current.artifacts : undefined
+  const path = `/pa/works/${encodeURIComponent(source.workRef)}` as const
+  const current =
+    workspaceId === undefined
+      ? await dataApiService.get(path)
+      : await dataApiService.get(path, { query: { workspaceId } })
+  return current.workRef === source.workRef &&
+    current.revision === source.revision &&
+    (workspaceId === undefined || current.workspaceId === workspaceId)
+    ? current.artifacts
+    : undefined
 }
 
-export function AttachmentButtons({ source }: { source: AttachmentSource }) {
+export function AttachmentButtons({ source, artifactScope }: { source: AttachmentSource; artifactScope?: string }) {
   const { t } = useTranslation()
   const files = 'kind' in source ? source.attachments : source.artifacts
   const openPreview = useOpenFilePreviewTab()
+  const scope = useRef({})
+  const sourceId = 'kind' in source ? source.id : source.workRef
+  const revision = source.revision
+  useLayoutEffect(() => {
+    return () => {
+      scope.current = {}
+    }
+  }, [artifactScope, revision, sourceId])
   const open = async (file: WorkArtifact) => {
+    const requestScope = scope.current
     try {
-      const available = await currentAttachments(source)
+      const available = await currentAttachments(source, artifactScope)
+      if (requestScope !== scope.current) return
       if (!available?.some((item) => item.fileEntryId === file.fileEntryId && item.position === file.position)) {
         toast.error(t('personal_assistant.file_unavailable'))
         return
       }
       const filePath = await ipcApi.request('file.get_physical_path', { id: file.fileEntryId })
-      openPreview(filePath, file.name)
+      if (requestScope === scope.current) openPreview(filePath, file.name)
     } catch {
-      toast.error(t('personal_assistant.file_unavailable'))
+      if (requestScope === scope.current) toast.error(t('personal_assistant.file_unavailable'))
     }
   }
   return (
@@ -77,7 +99,7 @@ export function AttachmentButtons({ source }: { source: AttachmentSource }) {
   )
 }
 
-type WorkActions = { onContinue: (work: WorkCardData) => void; onPreview: (workRef: string) => void }
+type WorkActions = { onContinue?: (work: WorkCardData) => void; onPreview: (workRef: string) => void }
 function Status({ work }: { work: WorkCardData }) {
   const { t } = useTranslation()
   const Icon = statusIcons[work.status]
@@ -97,8 +119,9 @@ function Status({ work }: { work: WorkCardData }) {
 function WorkContent({
   work,
   workspaceLabel,
+  artifactScope,
   onContinue
-}: { work: WorkCardData; workspaceLabel?: string } & Pick<WorkActions, 'onContinue'>) {
+}: { work: WorkCardData; workspaceLabel?: string; artifactScope?: string } & Pick<WorkActions, 'onContinue'>) {
   const { t } = useTranslation()
   return (
     <>
@@ -137,8 +160,8 @@ function WorkContent({
         </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {work.artifacts.length ? <AttachmentButtons source={work} /> : null}
-        {work.blocker !== 'unavailable' ? (
+        {work.artifacts.length ? <AttachmentButtons source={work} artifactScope={artifactScope} /> : null}
+        {onContinue && work.blocker !== 'unavailable' ? (
           <Button
             variant="ghost"
             size="sm"
@@ -156,25 +179,30 @@ function WorkContent({
 export function WorkCard({
   work,
   workspaceLabel,
+  reference,
+  artifactScope,
   onContinue,
   onPreview
-}: { work: WorkCardData; workspaceLabel?: string } & WorkActions) {
+}: { work: WorkCardData; workspaceLabel?: string; reference?: string; artifactScope?: string } & WorkActions) {
   const { t } = useTranslation()
   const title = work.title || t('personal_assistant.work.placeholder')
   return (
     <article
       className="flex max-w-xl flex-col gap-2 rounded-xl border bg-card p-4 text-card-foreground"
-      aria-label={title}
+      aria-label={reference ? `${title} ${reference}` : title}
       data-ui="personal-assistant.work-card"
       data-work-ref={work.workRef}>
       <Button
         className="h-auto min-w-0 justify-between gap-3 px-0 py-0 text-left whitespace-normal"
         variant="ghost"
         onClick={() => onPreview(work.workRef)}>
-        <span className="break-words [overflow-wrap:anywhere]">{title}</span>
+        <span className="break-words [overflow-wrap:anywhere]">
+          {title}
+          {reference ? <span className="ml-2 font-mono text-xs text-muted-foreground">{reference}</span> : null}
+        </span>
         <ArrowUpRight className="text-muted-foreground" aria-hidden />
       </Button>
-      <WorkContent work={work} workspaceLabel={workspaceLabel} onContinue={onContinue} />
+      <WorkContent work={work} workspaceLabel={workspaceLabel} artifactScope={artifactScope} onContinue={onContinue} />
     </article>
   )
 }
@@ -182,9 +210,17 @@ export function WorkCard({
 export function WorkDetails({
   work,
   workspaceLabel,
+  loading = false,
+  artifactScope,
   onClose,
   onContinue
-}: { work?: WorkCardData; workspaceLabel?: string; onClose: () => void } & Pick<WorkActions, 'onContinue'>) {
+}: {
+  work?: WorkCardData
+  workspaceLabel?: string
+  loading?: boolean
+  artifactScope?: string
+  onClose: () => void
+} & Pick<WorkActions, 'onContinue'>) {
   const { t } = useTranslation()
   return (
     <Dialog
@@ -196,7 +232,13 @@ export function WorkDetails({
         <DialogHeader>
           <DialogTitle className="break-words">{work?.title || t('personal_assistant.work.details')}</DialogTitle>
           <DialogDescription className="flex flex-wrap items-baseline gap-x-2">
-            {work ? t('personal_assistant.work.details') : t('personal_assistant.work.unavailable')}
+            {t(
+              work
+                ? 'personal_assistant.work.details'
+                : loading
+                  ? 'common.loading'
+                  : 'personal_assistant.work.unavailable'
+            )}
             {work ? <span className="font-mono text-xs">#{work.workRef.slice(-8)}</span> : null}
           </DialogDescription>
         </DialogHeader>
@@ -204,10 +246,8 @@ export function WorkDetails({
           <WorkContent
             work={work}
             workspaceLabel={workspaceLabel}
-            onContinue={(item) => {
-              onClose()
-              onContinue(item)
-            }}
+            artifactScope={artifactScope}
+            onContinue={onContinue}
           />
         ) : null}
       </DialogContent>

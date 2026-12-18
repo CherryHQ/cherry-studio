@@ -9,6 +9,8 @@ sources:
   - src/main/ai/agentSession/coordinatorAssignmentRecovery.ts
   - src/main/data/services/assistantAssignmentAnchors.ts
   - src/main/ai/agentSession/coordinatorReply.ts
+  - src/main/ai/agents/paScheduleAwareness.ts
+  - src/main/ai/runtime/piDurable/paScheduleStatusTool.ts
   - src/main/data/services/assistantAssignments.ts
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
   - src/main/ai/agentSession/coordinatorProjects.ts
@@ -394,6 +396,12 @@ Managed Pi Durable execution and recovery use private contexts. Public and remot
 
 The interactive global coordinator can create, list and change [plans](../job-and-scheduler/scheduled-tasks-page.md) in the desktop app. Management tools use the current user request and return references scoped to that request. A scheduled turn cannot call those tools. The local Plans dialog reads `GET /pa/schedules`. The `ai.pa.schedule.change` command verifies the window and the plan revision before accepting a change. A manual run has an operation ID so a repeated submission can acknowledge the original run.
 
+A user can ask a project coordinator about runs of plans it owns. The native
+`schedule_run_status` tool returns status facts for the verified input. A plan
+with `next_turn` awareness contributes a status once to the next eligible
+owner input. Opening an overview or talking to a different project leaves it
+pending.
+
 A scheduled coordinator can delegate authorized excerpts to new built-in workers. The global coordinator can also assign work to the plan’s project coordinator. Only that project can issue the next level of work. The existing delivery service keeps scheduled requests and their receipts at P2. Project progress leaves the original obligation open. Final receipts stay on private branches outside ordinary work cards.
 
 For a run that delegated work, the first turn releases the model and leaves the execution open. Once its assignments have settled, the same private root receives one review turn. Missing or incomplete results carry an explicit status. Review cannot dispatch new work. Only this final turn can request delivery. The host checks the saved evidence and authorization before publishing at the original local entry.
@@ -511,14 +519,19 @@ chunk cannot insert another branch's answer into the current view.
 ### Personal Assistant admission
 
 Main submits a user's message through `coordinatorService.submit` for the fixed
-global session. The ordinary renderer stream cannot grant this access by passing
-a session ID. A caller waiting on the topic lock retains its request. Main tracks
+global or project session. Main resolves the binding from the requested scope and
+rechecks the project before admitting input. The ordinary renderer stream cannot
+grant this access by passing a session ID. A caller waiting on the topic lock retains its request. Main tracks
 only its identity and order during that wait.
 
 The existing delivery service owns the event subscription, startup recovery,
 idle notifications and retry sweep. Notifications carry references to committed
 input or delivery records. A wake-up asks the owner to recheck one session.
 Repeated wake-ups can share one check. Each distinct message keeps its own ID.
+Recovery includes the global session and active projects with valid bindings.
+It skips unbound projects without starting a conversation. A direct work receipt
+claimed before a project was paused or archived can still settle once in its
+original conversation. New claims and dispatches wait for an active project.
 
 Both the delivery owner and the runtime's queued-turn launcher take the same
 topic lock and wait for terminal persistence. An eligible user input takes
@@ -546,7 +559,9 @@ inputs are excluded from this fallback.
 ### Personal Assistant work requests
 
 The global Pi root can discover `list_work`, `dispatch_work`, `coordinate_project`,
-`cancel_work` and `send_to_user`. A project handling a delegation has
+`cancel_work` and `send_to_user`. Direct input in a project conversation stays
+in that workspace. The project can dispatch work there and publish the answer
+with `send_to_user`. A project handling a delegation has
 `list_work`, `dispatch_work` and `reply`. Main checks the native conversation, input,
 tool call, pending reply and permission policy at execution. A model uses short
 references from the current turn to select an authorized target. A turn can
@@ -610,6 +625,12 @@ notice references the start there. The final outcome and its delivery
 commit together. An identical retry returns that delivery, while a
 conflicting final or a late progress update fails. Public answers still
 require an authorized `send_to_user` call at the original entry.
+
+When several public assignments are open, `list_work` can return
+`assignments[].results` for each assignment eligible for a reply. File
+references belong to the current turn. Main checks them against the selected
+assignment again at reply time. A different assignment cannot attach those
+files, revise the child work or cancel it.
 
 A coordinator cannot close an assignment while a child is pending or
 a child receipt still awaits delivery. The tool returns
@@ -727,7 +748,11 @@ A retry of the same input, intent and content returns the original ID.
 Changed content conflicts. A new user request can explicitly ask to resend.
 The local receipt says nothing about delivery to another application.
 
-`GET /pa/conversation` returns those public entries and current work cards.
+`GET /pa/conversation` returns public entries and current work cards for the
+selected coordinator. The project overview can also show a global assignment
+for that workspace. Its continuation returns to the global conversation.
+A project user’s own work continues in the project conversation. Neither view
+exposes the worker transcript or transfers ownership when a card opens.
 `GET /pa/works/:id` uses the stable work reference. The card reads the
 accepted delivery, executor and verified receipt. A missing authorization
 blocks the card and hides its files. The worker's tool trace and final

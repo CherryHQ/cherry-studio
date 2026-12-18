@@ -315,7 +315,10 @@ requires approval.
 
 The existing Pi policy decides whether a call needs a decision. Under
 the default policy, the global coordinator waits for a reviewed
-delegation for both `dispatch_work` and `coordinate_project`.
+delegation for both `dispatch_work` and `coordinate_project`. A user who
+asks a project directly reviews `dispatch_work` in that project conversation.
+Main lists and accepts decisions only for the live root of the selected
+scope. A paused or archived project cannot approve new work.
 Main shows the authorized destination, selected material and work
 revision. Linked conversations have a matching short label in the picker
 and preview. File numbers refer to the original input, even when only
@@ -324,6 +327,12 @@ coordination, a transfer from a specific revision, and creation of an
 isolated Git checkout. Main checks the native call, current
 input, policy and recipient again when a decision arrives. A changed directory or replaced grant
 invalidates the old preview. Unsupported requests permit denial only.
+
+In a live interactive root with a responder, Pi can read a managed plan's
+status using the [native status tool](./agent-session-runtime.md#personal-assistant-managed-plans).
+This grant applies only to that installed tool. Disabled tools, child threads,
+unattended turns and external MCP tools receive no extra permissions.
+The status query still verifies the current input and plan owner.
 
 An exact replay of previously accepted work reads its receipt without
 asking again. Main checks the original sender, input, item, argument

@@ -12,6 +12,7 @@ sources:
   - src/main/ipc/handlers/ai.ts
   - src/renderer/pages/personalAssistant
   - src/renderer/routes/app/personal-assistant.tsx
+  - src/renderer/routes/app/projects.tsx
   - src/main/services/file/personalAssistantUploads.ts
 ---
 
@@ -50,13 +51,21 @@ Quick Assistant keeps submitted inputs in its temporary conversation. Home and A
 
 ## Personal Assistant
 
-The desktop route `/app/personal-assistant` calls `POST /pa/scopes/ensure`
-and reads `GET /pa/conversation`. Both the main window and detached windows
-resolve the same binding. A `workRef` opens a read-only preview. Continuing
-work attaches the current reference and revision to the next input. A
-change in another window requires a fresh selection. Existing linked chats
-still open normally. Opening a managed session link goes through
-`GET /pa/entry/:sessionId` before any chat surface mounts.
+The global route `/app/personal-assistant` and a project conversation under
+`/app/projects` call `POST /pa/scopes/ensure` and read `GET /pa/conversation`.
+The main window and detached windows resolve the same binding for each scope.
+Opening a project overview reads work by `workspaceId` without allocating a
+coordinator. It reads plans only when the project returned by `GET /pa/scopes`
+has `schedulingEnabled: true`.
+
+A `workRef` opens a read-only preview. The card's continuation identifies the
+conversation that can accept the next input. Main rechecks the reference,
+project and revision at submission. A stale or mismatched link shows that the
+work is unavailable. Existing linked chats still open normally. Managed session
+links go through `GET /pa/entry/:sessionId` before any chat surface mounts.
+An authorized work link opens its global or project card. Previewing a
+second card while composing a revision preserves the draft and selected
+work. A late submission acknowledgement cannot navigate another view.
 
 A trusted desktop window uses `ai.personal_assistant.projects.create` for a
 named project with no selected folder. It sends the display name and a UUID
@@ -78,8 +87,10 @@ can return one opaque file ID for the selected active project. The same window
 submits it as a `workspace-file` part. Main checks the project and original input
 before a scheduled read of the current contents. Ordinary uploads use saved bytes.
 
-An optional `workspaceId` limits this input to one project. The global
-session stays open. Main checks the project and work selection together,
+On the global route, `workspaceId` limits one input to a project and keeps
+the global conversation open. For a project conversation,
+`coordinatorWorkspaceId` selects its fixed session for history, submission
+and approval commands. Main checks the project and work selection together,
 then returns a small admission result. Accepted inputs, replies and work cards update through
 [committed DataApi reads](./agent-session-runtime.md#public-responses-and-work-cards).
 A blocked input keeps the draft. A lost response calls for checking the
