@@ -57,6 +57,11 @@ const CREDENTIALS_FILE = CLI_CONFIG_FILE_SPECS['dsh-credentials'].path
 const PROFILE_FILE = CLI_CONFIG_FILE_SPECS['dsh-profile'].path
 const FILE_MODE = 0o600
 const LOCK_TIMEOUT_MS = 2000
+// DSH's credentials provider waits 30s for the shared `.credentials.yaml`
+// lock because a record mutation can hold it across a provider/network round
+// trip; Cherry writers of the same file must wait just as long or a
+// legitimately held lock fails otherwise-working launches.
+const CREDENTIALS_LOCK_TIMEOUT_MS = 30_000
 const LOCK_INITIAL_DELAY_MS = 20
 const LOCK_MAX_DELAY_MS = 200
 
@@ -149,8 +154,13 @@ async function createLock(lockPath: string): Promise<HeldLock> {
   }
 }
 
+function lockTimeoutMsFor(filePath: string): number {
+  return path.basename(filePath) === CREDENTIALS_FILE ? CREDENTIALS_LOCK_TIMEOUT_MS : LOCK_TIMEOUT_MS
+}
+
 async function acquireLock(filePath: string): Promise<HeldLock> {
   const lockPath = `${filePath}.lock`
+  const timeoutMs = lockTimeoutMsFor(filePath)
   const startedAt = Date.now()
   let backoff = LOCK_INITIAL_DELAY_MS
 
@@ -161,10 +171,10 @@ async function acquireLock(filePath: string): Promise<HeldLock> {
       if (!isAlreadyExists(error)) throw error
       if (await reclaimOrphanedLock(lockPath)) continue
       const elapsed = Date.now() - startedAt
-      if (elapsed >= LOCK_TIMEOUT_MS) {
+      if (elapsed >= timeoutMs) {
         throw new Error(`Timed out waiting for DeepSeek Harness config lock: ${path.basename(lockPath)}`)
       }
-      await delay(Math.min(backoff, LOCK_TIMEOUT_MS - elapsed))
+      await delay(Math.min(backoff, timeoutMs - elapsed))
       backoff = Math.min(backoff * 2, LOCK_MAX_DELAY_MS)
     }
   }
@@ -538,7 +548,9 @@ function resolveYamlNodeValue(node: unknown, anchors: Map<string, unknown>): unk
  * resets a scalar `refs` but never discards a sequence/collection, drops stale
  * managed top-level keys Cherry used to write there, and nests any other valid
  * top-level string entry under `refs:`. A usable nested string wins on conflict,
- * a null/empty nested entry is replaced by the top-level value, and any other
+ * a null/empty nested entry is replaced by the top-level value unless that entry
+ * itself anchors an alias referenced elsewhere (replacing it via `setIn` would
+ * mutate the anchored scalar in place and rewrite every alias), and any other
  * nested value (or a top-level entry whose key or value still anchors an alias)
  * is left untouched. Returns whether the document was mutated.
  */
@@ -588,6 +600,10 @@ function healVersionedCredentialsDocument(document: Document): boolean {
     const nestedEmpty = hasNested && (nestedValue == null || nestedValue === '')
     // A non-string, non-empty nested entry is user data; preserve both entries.
     if (hasNested && !nestedUsable && !nestedEmpty) continue
+    // `setIn` mutates an existing anchored scalar in place, so replacing an
+    // anchored null/empty nested entry would rewrite every alias referencing
+    // it (e.g. a grant record payload) to the top-level value. Preserve both.
+    if (nestedEmpty && containsReferencedYamlAnchor(nestedRaw, aliasSources)) continue
     // The nested entry may alias this very anchor; deleting it would break the alias.
     if (nestedUsable && anchoredAndReferenced) continue
     if (!isMap(document.getIn(['refs'], true))) document.setIn(['refs'], document.createNode({}))
@@ -623,10 +639,28 @@ function renderCredentials(snapshot: FileSnapshot, credentialRef: string, creden
       collectYamlAnchors(document.contents, new Map(), aliasSources)
       if (!isReferencedYamlAnchor(refsAfter, aliasSources)) document.set('refs', document.createNode({}))
     }
-    if (!isMap(document.getIn(['refs'], true))) {
+    const refs = document.getIn(['refs'], true)
+    if (!isMap(refs)) {
       throw new Error(`DeepSeek Harness ${path.basename(snapshot.path)} refs must contain a YAML mapping`)
     }
-    document.setIn(['refs', credentialRef], credentialValue)
+    const existing = refs.get(credentialRef, true)
+    if (existing !== undefined) {
+      // `setIn` mutates an existing anchored scalar in place; overwriting an
+      // entry another alias references would rewrite that alias to the new
+      // secret. Refuse instead of silently corrupting the referencing entry.
+      const anchors = new Map<string, unknown>()
+      const aliasSources = new Set<string>()
+      collectYamlAnchors(document.contents, anchors, aliasSources)
+      const existingValue = resolveYamlNodeValue(existing, anchors)
+      if (containsReferencedYamlAnchor(existing, aliasSources) && existingValue !== credentialValue) {
+        throw new Error(
+          `DeepSeek Harness ${path.basename(snapshot.path)} refs entry ${credentialRef} is anchored and referenced elsewhere; refusing to overwrite it`
+        )
+      }
+      if (existingValue !== credentialValue) document.setIn(['refs', credentialRef], credentialValue)
+    } else {
+      document.setIn(['refs', credentialRef], credentialValue)
+    }
   } else {
     document.setIn([credentialRef], credentialValue)
   }
