@@ -15,15 +15,16 @@ type SubscriptionWindow = Extract<SubscriptionUsage, { status: 'available' }>['w
 const MINUTES_PER_HOUR = 60
 const MINUTES_PER_DAY = 24 * MINUTES_PER_HOUR
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY
+const LOW_QUOTA_THRESHOLD = 0.1
 
 function getRemainingColorClass(remaining: number): string {
-  if (remaining <= 0.1) return 'text-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return 'text-error'
   if (remaining <= 0.25) return 'text-warning'
   return 'text-foreground'
 }
 
 function getProgressBarClass(remaining: number): string {
-  if (remaining <= 0.1) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
+  if (remaining <= LOW_QUOTA_THRESHOLD) return '[&::-webkit-progress-value]:bg-error [&::-moz-progress-bar]:bg-error'
   if (remaining <= 0.25) return '[&::-webkit-progress-value]:bg-warning [&::-moz-progress-bar]:bg-warning'
   return '[&::-webkit-progress-value]:bg-info [&::-moz-progress-bar]:bg-info'
 }
@@ -254,7 +255,11 @@ export function AgentSubscriptionUsage({
           tabIndex={0}
           onPointerEnter={refreshNow}
           onFocus={refreshNow}
-          className="w-16 cursor-default rounded-md bg-muted/60 px-1.5 pt-1 pb-1.5 transition-colors hover:bg-muted">
+          className={cn(
+            'w-16 cursor-default rounded-md px-1.5 pt-1 pb-1.5 transition-colors',
+            // A weaker tint preserves red balance text contrast on the popover in both themes.
+            remaining <= LOW_QUOTA_THRESHOLD ? 'bg-muted/20 hover:bg-muted/35' : 'bg-muted/60 hover:bg-muted'
+          )}>
           <div className="mb-1 flex items-baseline justify-between gap-1 text-[11px] leading-none">
             {compactPeriod && <span className="truncate text-muted-foreground">{compactPeriod}</span>}
             <span
