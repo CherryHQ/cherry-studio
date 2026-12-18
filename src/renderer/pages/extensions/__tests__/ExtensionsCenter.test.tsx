@@ -643,7 +643,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     }
 
     it.each([{ type: 'inMemory' }, { type: 'inMemory', name: '@cherry/kling' }])(
-      'shows the Kling transport diagnostic for %j',
+      'shows the Kling transport diagnostic without JSON format guidance for %j',
       async (server) => {
         const { onOpenChange, onHandoffMcpJson } = await importFile(
           JSON.stringify({ mcpServers: { '@cherry/kling': server } })
@@ -653,11 +653,20 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
         )
         expect(error).toBeVisible()
         expect(error).toHaveTextContent('mcpServers.@cherry/kling')
-        expect(error).toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+        expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
         expect(onHandoffMcpJson).not.toHaveBeenCalled()
         expect(onOpenChange).not.toHaveBeenCalledWith(false)
       }
     )
+
+    it('shows a configuration diagnostic for a JSON null value', async () => {
+      const { onOpenChange, onHandoffMcpJson } = await importFile('null')
+      const error = await screen.findByText(/expected object, received null/i)
+      expect(error).toBeVisible()
+      expect(error).not.toHaveTextContent(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+      expect(onHandoffMcpJson).not.toHaveBeenCalled()
+      expect(onOpenChange).not.toHaveBeenCalledWith(false)
+    })
 
     it('shows only the JSON format error for malformed input', async () => {
       const { onOpenChange, onHandoffMcpJson } = await importFile('{invalid')

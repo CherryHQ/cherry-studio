@@ -24,7 +24,6 @@ import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
-import { parseJSON } from '@renderer/utils/json'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
@@ -97,11 +96,15 @@ export function InstallExtensionDialog({
   const tryHandoffJsonContent = useCallback(
     (content: string): string | null => {
       const invalidMessage = t('settings.mcp.addServer.importFrom.invalid')
-      const parsedJson = parseJSON(content.trim())
-      if (parsedJson === null) return invalidMessage
+      let parsedJson: unknown
+      try {
+        parsedJson = JSON.parse(content.trim())
+      } catch {
+        return invalidMessage
+      }
 
       const validated = safeValidateMcpConfig(parsedJson)
-      if (validated.error) return formatZodError(validated.error, invalidMessage)
+      if (validated.error) return formatZodError(validated.error)
       if (!onHandoffMcpJson) return invalidMessage
 
       void cancelActivePreview(previewRef.current)
