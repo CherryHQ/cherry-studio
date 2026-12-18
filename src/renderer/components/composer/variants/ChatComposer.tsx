@@ -203,6 +203,7 @@ export interface ChatComposerProps {
 }
 
 interface SavedComposerDraft {
+  fastMode: boolean
   text: string
   draftTokens: ComposerSerializedToken[]
   files: ComposerAttachment[]
@@ -621,6 +622,7 @@ const ChatComposerInner = ({
   const serviceTier =
     serviceTierOverride?.assistantId === selectedAssistantId ? serviceTierOverride.value : canonicalServiceTier
   const [fastMode, setFastMode] = useState(false)
+  const fastModeRef = useLatest(fastMode)
 
   // A local override only bridges the latest PATCH/revalidation window. Do
   // not retire it on an intermediate refresh from an older mutation.
@@ -846,8 +848,9 @@ const ChatComposerInner = ({
   const selectorDiffersFromRuntime =
     mentionedModelSelectorValue.length > 0 &&
     (mentionedModelSelectorValue.length !== 1 || mentionedModelSelectorValue[0].id !== runtimeModel?.id)
-  const submittedMentionedModels =
-    (assistant || lastUsedModelId || selectorDiffersFromRuntime) && useMentionedModelSelector
+  const submittedMentionedModels = isMentionedModelSelectorLocked
+    ? lockedMentionedModels
+    : (assistant || lastUsedModelId || selectorDiffersFromRuntime) && useMentionedModelSelector
       ? mentionedModelSelectorValue
       : mentionedModels
   // Without an assistant, persistent request controls have no owner. Keep per-turn Fast available.
@@ -860,8 +863,10 @@ const ChatComposerInner = ({
   )
 
   useEffect(() => {
-    if (speedControlModel?.supportsFastMode !== true) setFastMode(false)
-  }, [speedControlModel?.supportsFastMode])
+    if (fastMode && !isMentionedModelSelectorLocked && speedControlModel?.supportsFastMode !== true) {
+      setFastMode(false)
+    }
+  }, [fastMode, isMentionedModelSelectorLocked, speedControlModel?.supportsFastMode])
 
   const handleReasoningEffortChange = useCallback(
     (option: ReasoningEffortOption) => {
@@ -1118,6 +1123,7 @@ const ChatComposerInner = ({
     exitInputHistoryPreview()
     actionsRef.current.replaceDraft({ text: savedDraft.text, tokens: savedDraft.draftTokens })
     setText(savedDraft.text)
+    setFastMode(savedDraft.fastMode)
     setDraftTokens(savedDraft.draftTokens)
     setFiles(savedDraft.files)
     const restoredSelectorModels =
@@ -1184,6 +1190,7 @@ const ChatComposerInner = ({
       const currentDraft = historyPreview.draft ?? actionsRef.current.getDraft()
       const currentTools = historyPreview.tools
       savedDraftBeforeEditingRef.current = {
+        fastMode: fastModeRef.current,
         text: currentDraft.text,
         draftTokens: currentDraft.tokens,
         files: currentTools?.files ?? filesRef.current,
@@ -1204,6 +1211,7 @@ const ChatComposerInner = ({
     actionsRef,
     editingMessageForCurrentTopic,
     exitInputHistoryPreview,
+    fastModeRef,
     filesRef,
     knowledgeBaseIdsRef,
     mentionedModelsRef,

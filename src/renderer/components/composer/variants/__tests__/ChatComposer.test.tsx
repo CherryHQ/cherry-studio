@@ -27,13 +27,15 @@ import type * as UseProviderModule from '@renderer/hooks/useProvider'
 import en from '@renderer/i18n/locales/en-us.json'
 import { toast } from '@renderer/services/toast'
 import { voiceTargetManager } from '@renderer/services/voice'
-import { isSupportedFile } from '@renderer/utils/file'
 import type { ContextUsageDisplayFormat } from '@shared/data/preference/preferenceTypes'
 import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 import type { KnowledgeBase } from '@shared/data/types/knowledge'
 import { createUniqueModelId, type Model, MODEL_CAPABILITY, ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import type * as SharedModelUtils from '@shared/utils/model'
+
+// oxfmt-ignore
+import { isSupportedFile } from '@renderer/utils/file'
 
 import type * as ComposerSurfaceModule from '../../ComposerSurface'
 import type { ComposerSurfaceProps } from '../../ComposerSurface'
@@ -1377,6 +1379,75 @@ describe('ChatComposer', () => {
     })
 
     expect(onSend).toHaveBeenCalledWith('fast please', expect.objectContaining({ fastMode: true }))
+  })
+
+  describe('assistant-free single-model edit', () => {
+    async function startLockedEdit() {
+      const user = userEvent.setup()
+      mocks.assistant = undefined
+      mocks.model = undefined
+      mocks.selectedModel = { ...modelB, providerId: 'openai-codex', supportsFastMode: true }
+      const onSend = vi.fn().mockResolvedValue(undefined)
+      const forkAndResend = vi.fn().mockResolvedValue(undefined)
+      const onConversationControlsChange = vi.fn()
+      mocks.chatWrite = { pause: vi.fn(), editMessage: vi.fn(), forkAndResend }
+      render(
+        <MessageEditingProvider>
+          <StartEditingButton
+            message={{
+              id: 'old-turn',
+              role: 'user',
+              topicId: unlinkedTopic.id,
+              status: 'success',
+              createdAt: '2026-01-01'
+            }}
+            parts={[{ type: 'text', text: 'old' }]}
+            lockedMentionedModels={[model]}
+          />
+          <ChatComposer
+            topic={unlinkedTopic}
+            onSend={onSend}
+            useMentionedModelSelector
+            onConversationControlsChange={onConversationControlsChange}
+          />
+        </MessageEditingProvider>
+      )
+      await user.click(screen.getByText('select model 2'))
+      act(() => mocks.speedControlProps?.onFastModeChange(true))
+      expect(mocks.speedControlProps?.fastMode).toBe(true)
+      await user.click(screen.getByText('start editing'))
+      expect(screen.getByTestId('selected-models-trigger')).toHaveTextContent(model.name)
+      return { onSend, forkAndResend, onConversationControlsChange }
+    }
+
+    it.each(['cancel', 'resend'])('preserves Fast for the next normal send after %s', async (action) => {
+      const { onSend, forkAndResend } = await startLockedEdit()
+      if (action === 'cancel') {
+        act(() => mocks.surfaceProps?.editingState?.onCancel())
+      } else {
+        await act(async () => {
+          await mocks.surfaceProps?.onSendDraft({ text: 'edited', tokens: [] })
+        })
+        expect(forkAndResend).toHaveBeenCalledWith('old-turn', [{ type: 'text', text: 'edited' }], undefined)
+      }
+
+      expect.soft(mocks.speedControlProps?.fastMode).toBe(true)
+      await act(async () => {
+        await mocks.surfaceProps?.onSendDraft({ text: 'next', tokens: [] })
+      })
+      expect(onSend).toHaveBeenCalledWith('next', expect.objectContaining({ fastMode: true }))
+    })
+
+    it('publishes the locked model for render_ui and restores the selected model on cancel', async () => {
+      const { onConversationControlsChange } = await startLockedEdit()
+      expect(onConversationControlsChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ submittedMentionedModels: [expect.objectContaining({ id: model.id })] })
+      )
+      act(() => mocks.surfaceProps?.editingState?.onCancel())
+      expect(onConversationControlsChange).toHaveBeenLastCalledWith(
+        expect.objectContaining({ submittedMentionedModels: [expect.objectContaining({ id: modelB.id })] })
+      )
+    })
   })
 
   it('hides the speed control and clears Fast for a multi-model submission', async () => {
