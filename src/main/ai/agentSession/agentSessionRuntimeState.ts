@@ -78,6 +78,7 @@ export type AgentSessionRuntimeExecution<TTurn> =
 export interface AgentSessionRuntimeState<TTurn, TPendingTurn> {
   execution: AgentSessionRuntimeExecution<TTurn>
   queue: TPendingTurn[]
+  queueBlocked?: boolean
   launch: AgentSessionRuntimeLaunchState<TTurn>
   connection: AgentSessionRuntimeConnectionState
   lastTerminal?: AgentSessionTerminalStatus
@@ -85,8 +86,8 @@ export interface AgentSessionRuntimeState<TTurn, TPendingTurn> {
 
 export type AgentSessionRuntimeStateEvent<TTurn, TPendingTurn> =
   | { type: 'begin-turn'; turn: TTurn; clearQueue?: boolean; reserved?: boolean }
-  | { type: 'queue-turn'; turn: TPendingTurn }
-  | { type: 'dequeue-turn' | 'clear-queue' }
+  | { type: 'queue-turn'; turn: TPendingTurn; prepend?: true }
+  | { type: 'dequeue-turn' | 'clear-queue' | 'queue-blocked' | 'queue-recheck' }
   | { type: 'run-placed'; turn: TTurn }
   | { type: 'autonomous-turn-started'; turn: TTurn; deferCurrentTurn: boolean }
   | { type: 'autonomous-turn-finished' | 'background-reply-resumed' }
@@ -206,6 +207,7 @@ function advance<TTurn, TPendingTurn>(
 ): AgentSessionRuntimeTransition<TTurn, TPendingTurn> {
   let { state } = transition
   const effects = [...transition.effects]
+  if (state.queueBlocked && !state.queue.length) state = { ...state, queueBlocked: false }
   let execution = state.execution
   if (execution.kind === 'run-handoff' && execution.source.delivery.kind === 'settled') {
     execution = { kind: 'turn', reply: execution.reply }
@@ -231,7 +233,7 @@ function advance<TTurn, TPendingTurn>(
   if (state.launch.kind !== 'idle') return { state, effects }
   execution = state.execution
   let target: AgentSessionRuntimeLaunchTarget<TTurn> | undefined
-  if (execution.kind === 'idle' && state.queue.length && !isAgentSessionRuntimeStopping(state))
+  if (execution.kind === 'idle' && state.queue.length && !state.queueBlocked && !isAgentSessionRuntimeStopping(state))
     target = { kind: 'queued-turn' }
   if (
     execution.kind === 'turn' ||
@@ -272,11 +274,18 @@ function reduce<TTurn, TPendingTurn>(
         effects: []
       }
     case 'queue-turn':
-      return { state: { ...state, queue: [...state.queue, event.turn] }, effects: [] }
+      return {
+        state: { ...state, queue: event.prepend ? [event.turn, ...state.queue] : [...state.queue, event.turn] },
+        effects: []
+      }
     case 'dequeue-turn':
       return { state: { ...state, queue: state.queue.slice(1) }, effects: [] }
     case 'clear-queue':
       return { state: { ...state, queue: [] }, effects: [] }
+    case 'queue-blocked':
+      return { state: { ...state, queueBlocked: true }, effects: [] }
+    case 'queue-recheck':
+      return { state: { ...state, queueBlocked: false }, effects: [] }
     case 'run-placed': {
       if (execution.kind === 'run-handoff') return invalid(state, event)
       // Native work answers queued input after its own: the deferred user turn resumes, or a placed input starts.

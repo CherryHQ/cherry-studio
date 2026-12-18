@@ -21,7 +21,7 @@ Agent conversations combine several independently stored prompt sources. They ar
 | Priority | Source | Storage | Scope and lifecycle |
 |---:|---|---|---|
 | 1 | Platform and runtime safety constraints | Application and runtime code | Non-overridable runtime policy; materialized with the connection |
-| 2 | Agent System Prompt | `agent.instructions` in Agent configuration | Authoritative role, goals, capability scope, and behavioral constraints; applies from the next fresh model turn after save |
+| 2 | Agent System Prompt | `agent.instructions` in Agent configuration or the [bound coordinator role](#personal-assistant) | Authoritative role, goals, capability scope, and behavioral constraints; applies from the next fresh model turn after save |
 | 3 | Workspace Instructions | `<workspace>/system.md` plus runtime-native `CLAUDE.md` / scoped `AGENTS.md` context | For open Agents, an explicit `system.md` replaces the runtime's native base, including when the file is empty |
 | 4 | Agent Persona | `<agent-data>/SOUL.md` | Persistent name, personality, tone, and communication style across workspaces |
 
@@ -32,6 +32,25 @@ The hierarchy is an explicit instruction contract provided to the model, not a d
 Remote MCP skill instructions enter as origin-labeled tool results, not System
 Prompt authority or local skill installations. Their tool approval and
 integrity boundary is described in [MCP Skills Client](./mcp-skills-client.md).
+
+## Personal Assistant
+
+Pi Durable uses the fixed English instructions from the bundled Personal
+Assistant definition for the verified global root and its prompt preview.
+The role directs replies to follow the user's language. The Agent role alone
+does not establish a coordinator binding.
+
+The original work receipt stays in native history. Its input ID locates the
+receipt even when two messages have identical text. For each model request,
+Main verifies the receipt and adds the authorized result reference and status
+to a separate text block after the original input. The system prompt and tool
+order stay unchanged. Reopening a conversation can reconstruct that placement
+as long as the original input is still in context and authorized.
+
+The reminder is local to the root request. Inherited child requests and
+compaction retain the original text without the reminder or its private key.
+The preview contains only the static prompt. These rules preserve comparable
+request prefixes and do not guarantee a cache hit at the provider.
 
 ## System Prompt authoring
 

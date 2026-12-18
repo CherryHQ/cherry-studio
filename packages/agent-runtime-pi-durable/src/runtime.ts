@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
 import type { Op } from '@earendil-works/chord/delta'
+import type { TextContent } from '@earendil-works/pi-ai'
 import { canSuggestPrompt } from '@earendil-works/pi-ai/utils/query-fork'
 import {
   ConversationBusy,
@@ -115,12 +116,17 @@ export interface PiDurableRuntimeBehavior {
   readonly owns?: (thread: ThreadId) => boolean
   configureRoot?(thread: ThreadId): AgentChange | Promise<AgentChange>
 }
+export interface PiDurableInputDraft extends InputDraft {
+  /** Keep the product input key on the native text block for request-local enrichment. */
+  readonly includeInputReference?: boolean
+}
+
 export type PiDurableSessionOptions = ConversationCreateOptions
 export interface PiDurableThreadHandle extends ThreadHandle {
-  readonly input: ThreadInput & Required<Pick<ThreadInput, 'steer'>>
+  readonly input: ThreadInput<PiDurableInputDraft> & Required<Pick<ThreadInput<PiDurableInputDraft>, 'steer'>>
   readonly durable: {
-    submitTurn(draft: InputDraft): Promise<SubmitResult>
-    submitStagedFollowup(draft: InputDraft): Promise<SubmitResult>
+    submitTurn(draft: PiDurableInputDraft): Promise<SubmitResult>
+    submitStagedFollowup(draft: PiDurableInputDraft): Promise<SubmitResult>
     followupsPaused(): boolean
     resumeFollowups(): Promise<boolean>
     followups(): readonly DurableFollowup[]
@@ -841,7 +847,7 @@ export async function createPiDurableRuntime(
       }
     }
     function submit(
-      input: InputDraft,
+      input: PiDurableInputDraft,
       whenBusy: 'reject' | 'steer' | 'follow-up' | 'turn',
       project = false
     ): Promise<SubmitResult> {
@@ -892,9 +898,14 @@ export async function createPiDurableRuntime(
               return { status: 'acknowledged', inputId: input.inputId, facts: state.facts }
             }
           }
+          const text: TextContent & { cherryInputId: InputId } = {
+            type: 'text',
+            text: input.text,
+            cherryInputId: input.inputId
+          }
           const draft: SubmissionDraft = {
             type: 'input',
-            content: input.text,
+            content: input.includeInputReference ? [text] : input.text,
             requestId: input.inputId,
             whenBusy: whenBusy === 'follow-up' || whenBusy === 'turn' ? 'followUp' : whenBusy,
             ...(whenBusy === 'turn' && { whenIdle: 'start' }),

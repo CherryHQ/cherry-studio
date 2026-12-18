@@ -27,6 +27,7 @@ import { trace } from '@opentelemetry/api'
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base'
 import { childTimeline } from '@test-helpers/childTimeline'
 import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorReceipt } from '@test-helpers/db/coordinatorReceipt'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import {
   assistantReply,
@@ -75,10 +76,12 @@ import { ensureAgentSessionRootTx, readAgentSessionMessagePartIdsTx } from '@dat
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { AgentJobsService } from '@main/ai/agents/AgentJobsService'
 import { runScopedAutoGc } from '@main/ai/agents/agentOrphanSweep'
 import { loadBuiltinAgentDefaults } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import type * as AgentPrompt from '@main/ai/agents/prompt/buildAgentPrompt'
+import type { CoordinatorFact } from '@main/ai/agents/prompt/coordinatorPrompt'
 import { TASK_RUN_RESULT_CORRECTION } from '@main/ai/agents/taskRunResult'
 import { AgentSessionDeliveryService } from '@main/ai/agentSession/AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
@@ -87,6 +90,7 @@ import { createDurableBackend, openDurableStorage } from '@main/ai/agentSession/
 import { AgentSessionForkOperations } from '@main/ai/agentSession/fork/AgentSessionForkOperations'
 import { readForkResources } from '@main/ai/agentSession/fork/resources'
 import { bindNativeInput, lookupNativeInput, prepareNativeSubmission } from '@main/ai/agentSession/nativeSubmission'
+import type * as PaAccess from '@main/ai/agentSession/paAccess'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
@@ -152,6 +156,7 @@ const mocks = vi.hoisted(() => ({
   capture: vi.fn(),
   binding: vi.fn(),
   prompt: vi.fn(),
+  coordinatorFacts: vi.fn<(sessionId: string, inputId: string) => readonly CoordinatorFact[]>(),
   mcpServers: vi.fn(),
   catalog: vi.fn(),
   interaction: vi.fn<() => ToolGuardInteractionState>(),
@@ -214,6 +219,10 @@ vi.mock('@cherrystudio/agent-runtime-pi-durable', async (importOriginal) => {
 })
 vi.mock('./gatewayModelBinding', () => ({ createPiGatewayModelBinding: mocks.binding }))
 vi.mock('@main/ai/agents/prompt/buildAgentPrompt', () => ({ buildAgentPrompt: mocks.prompt }))
+vi.mock('@main/ai/agentSession/paAccess', async (importOriginal) => ({
+  ...(await importOriginal<typeof PaAccess>()),
+  readCoordinatorFacts: mocks.coordinatorFacts
+}))
 vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   ...(await importOriginal<typeof AgentMcpServers>()),
   warmAgentMcpToolCatalogs: async () => {},
@@ -309,6 +318,7 @@ describe('desktop Pi Durable connection', () => {
     mocks.capture.mockImplementation(async () => snapshot)
     mocks.mcpServers.mockReset().mockReturnValue({})
     mocks.catalog.mockReset().mockReturnValue([])
+    mocks.coordinatorFacts.mockReset().mockReturnValue([])
     mocks.prompt.mockReset().mockResolvedValue({ base: { kind: 'custom', content: 'You are Cherry.' }, blocks: [] })
     setScript([assistantReply('Hello world')])
     mocks.binding.mockImplementation(async () => createTestBinding({ model: MODEL, stream: script.model }))
@@ -318,6 +328,237 @@ describe('desktop Pi Durable connection', () => {
     for (const connection of connections.splice(0)) await connection.close()
     await terminalService._doStop()
     vi.restoreAllMocks()
+  })
+
+  async function useCoordinator() {
+    const getPath = vi.mocked(application.getPath).getMockImplementation()!
+    vi.mocked(application.getPath).mockImplementation((key, file) =>
+      key === 'feature.agents.builtin' ? join('resources', 'builtin-agents', file ?? '') : getPath(key, file)
+    )
+    const { agentId, mainSessionId } = personalAssistantService.ensureGlobal()
+    const agent = agentService.getAgent(agentId)!
+    input = { ...input, agentId, sessionId: mainSessionId }
+    snapshot.agent = {
+      ...agent,
+      model: modelId,
+      instructions: 'Stored instructions for an inherited child.',
+      configuration: { ...agent.configuration, subagent_context: 'inherit', permission_mode: 'bypassPermissions' }
+    }
+    snapshot.session = agentSessionService.getById(mainSessionId)
+    snapshot.effectiveLanguage = 'Chinese'
+    const { buildAgentPrompt } = await vi.importActual<typeof AgentPrompt>('@main/ai/agents/prompt/buildAgentPrompt')
+    mocks.prompt.mockImplementation(buildAgentPrompt)
+  }
+
+  it('keeps the serialized Pi coordinator prefix stable across a receipt and a cold reopen', async () => {
+    await useCoordinator()
+    const { assertCoordinatorReceipt, readCoordinatorFacts } = await vi.importActual<typeof PaAccess>(
+      '@main/ai/agentSession/paAccess'
+    )
+    mocks.coordinatorFacts.mockImplementation(readCoordinatorFacts)
+    sharedHosts()
+    const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
+    mocks.binding.mockImplementation(gateway.createPiGatewayModelBinding)
+    const transport = application.get('ApiGatewayService')
+    const transports = transport.createAgentObjectTransports
+    type Body = Parameters<NonNullable<ReturnType<typeof transports>['openai-completions']>>[0]
+    const requests: Pick<Body, 'messages' | 'tools'>[] = []
+    const unexpectedProtocol = async (): Promise<never> => {
+      throw new Error('Expected an OpenAI Chat Completions request')
+    }
+    transport.createAgentObjectTransports = () => ({
+      'openai-responses': unexpectedProtocol,
+      'anthropic-messages': unexpectedProtocol,
+      'google-generative-ai': unexpectedProtocol,
+      'openai-completions': async (body) => {
+        requests.push({ messages: body.messages, tools: body.tools ?? [] })
+        return {
+          status: 200,
+          headers: new Headers(),
+          events: (async function* () {
+            yield {
+              id: uuid(),
+              object: 'chat.completion.chunk',
+              created: 1,
+              model: body.model,
+              choices: [{ index: 0, delta: { role: 'assistant', content: 'Recorded answer' }, finish_reason: 'stop' }]
+            }
+          })()
+        }
+      }
+    })
+    onTestFinished(() => {
+      transport.createAgentObjectTransports = transports
+    })
+
+    const { connection, events } = await connect()
+    const { sessionId } = input
+    const anchor = message('Check A and B independently.')
+    await connection.send({ message: anchor })
+    await done(events)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+
+    const result = 'The assigned review has returned.'
+    const receipt = seedCoordinatorReceipt(dbh.db, sessionId, {
+      anchor: anchor.id,
+      text: result,
+      requestId: 'review-4'
+    })
+    const replyId = uuid()
+    dbh.db.transaction((tx) => {
+      assertCoordinatorReceipt(sessionId, receipt.id, tx)
+      messages.saveMessagesTx(tx, {
+        sessionId,
+        parentId: receipt.id,
+        messages: [{ id: replyId, role: 'assistant', status: 'pending', data: { parts: [] } }]
+      })
+      expect(messages.claimSessionDeliveryTx(tx, sessionId, receipt.id, replyId)?.delivery?.status).toBe('delivering')
+    })
+    messages.linkReply(sessionId, [receipt.id], replyId)
+
+    events.length = 0
+    await connection.send({ message: receipt })
+    await done(events)
+    expect(events.filter((event) => event.type === 'error')).toEqual([])
+    const handle = connection['handle']!
+    const original = await lookupNativeInput(input.sessionId, connection.contextId!, receipt.id)
+    const duplicate = await handle.durable.submitTurn({ inputId: runtimeId(receipt.id), text: 'Duplicate receipt' })
+    expect(duplicate.status).toBe('acknowledged')
+    if (duplicate.status !== 'acknowledged') throw new Error('The duplicate receipt lost its native input')
+    expect(original).toMatchObject({
+      status: 'confirmed',
+      value: { found: true, input: { nativeInput: duplicate.nativeInput, outcome: 'completed' } }
+    })
+    messages.saveMessage({
+      sessionId,
+      message: {
+        id: replyId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: text(events) }] }
+      }
+    })
+    messages.finalizeSessionDelivery({
+      requestSessionId: sessionId,
+      requestMessageId: receipt.id,
+      assistantMessageId: replyId,
+      outcome: 'success'
+    })
+    expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('consumed')
+
+    await connection.close()
+    driver = new PiDurableRuntimeDriver()
+    const reopened = await connect()
+    await reopened.connection.send({ message: message('Which option should I choose?') })
+    await done(reopened.events)
+
+    expect(requests).toHaveLength(3)
+    const [initial, received, followup] = requests
+    const system = JSON.stringify(initial.messages[0])
+    expect(system).toContain('You are the Personal Assistant coordinator in Cherry Studio.')
+    expect(system).not.toContain('respond in Chinese')
+    expect(JSON.stringify(received.messages.slice(0, initial.messages.length))).toBe(JSON.stringify(initial.messages))
+    expect(JSON.stringify(followup.messages.slice(0, received.messages.length))).toBe(JSON.stringify(received.messages))
+    const tools = JSON.stringify(initial.tools)
+    expect(JSON.stringify(received.tools)).toBe(tools)
+    expect(JSON.stringify(followup.tools)).toBe(tools)
+    expect(JSON.stringify([...(followup.tools ?? [])].reverse())).not.toBe(tools)
+    const receiptInput = received.messages.at(-1)
+    expect(receiptInput).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: expect.stringContaining(result) },
+        { type: 'text', text: expect.stringContaining('<result ref="review-4" status="completed" />') }
+      ]
+    })
+    const resultBlock = receiptInput?.role === 'user' && Array.isArray(receiptInput.content) && receiptInput.content[0]
+    if (!resultBlock || resultBlock.type !== 'text') throw new Error('The receipt body was not sent as text')
+    expect(JSON.stringify(followup.messages).match(/<system-reminder>/g)).toHaveLength(1)
+    expect(JSON.stringify(followup.messages)).not.toContain('cherryInputId')
+    expect(messages.getSessionMessage(sessionId, receipt.id).data.parts).toEqual(receipt.data.parts)
+
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, receipt.delivery!.sender.sessionId))
+      .run()
+    reopened.events.length = 0
+    await reopened.connection.send({ message: message('What can I verify now?') })
+    await done(reopened.events)
+    expect(requests).toHaveLength(4)
+    expect(requests[3].messages).toContainEqual({ role: 'user', content: resultBlock.text })
+    expect(JSON.stringify(requests[3].messages)).not.toContain('<system-reminder>')
+    expect(requests[3].messages[0]).toEqual(initial.messages[0])
+  })
+
+  it('keeps a root receipt out of the inherited child and native compaction requests', async () => {
+    await useCoordinator()
+    mocks.binding.mockImplementation(async () =>
+      createTestBinding({ model: { ...MODEL, contextWindow: 1_000_000 }, stream: script.model })
+    )
+    setScript([
+      assistantReply(
+        [
+          subagentCall('fork-review', {
+            description: 'review',
+            prompt: 'Verify the figures.',
+            background: false,
+            fork: true
+          })
+        ],
+        'toolUse'
+      ),
+      assistantReply('The child verified the figures.'),
+      assistantReply('The coordinator acknowledges the review.'),
+      assistantReply('Recorded recent context.'),
+      assistantReply('Keep the user’s objective and the review decision.'),
+      assistantReply('The coordinator continued after reopening.')
+    ])
+
+    const { connection, events } = await connect()
+    const receipt = message('Work receipt on the coordinator root.')
+    mocks.coordinatorFacts.mockImplementation((sessionId, inputId) =>
+      sessionId === input.sessionId && inputId === receipt.id
+        ? [{ kind: 'result', ref: 'root-receipt', status: 'completed' }]
+        : []
+    )
+    await connection.send({ message: receipt })
+    await done(events, CHILD_WAIT.timeout)
+    expect(script.calls).toHaveLength(3)
+    const [initial, child, parent] = script.calls
+    const receiptBlock = {
+      type: 'text',
+      text: expect.stringContaining('<result ref="root-receipt" status="completed" />')
+    }
+    expect(initial.messages.findLast((message) => message.role === 'user')?.content).toContainEqual(receiptBlock)
+    expect(parent.messages.findLast((message) => message.role === 'user')?.content).toContainEqual(receiptBlock)
+    expect(JSON.stringify(child.messages)).toContain('Work receipt on the coordinator root.')
+    expect(JSON.stringify(child.messages)).toContain('Verify the figures.')
+    expect(child.systemPrompt).toContain('Stored instructions for an inherited child.')
+    expect(child.systemPrompt).toContain('respond in Chinese')
+    expect(JSON.stringify(child.messages)).not.toContain('<system-reminder>')
+    expect(JSON.stringify(child.messages)).not.toContain(receipt.id)
+
+    events.length = 0
+    await connection.send({ message: message('Recent context '.repeat(8000)) })
+    await done(events)
+    events.length = 0
+    await connection.send({ message: message('/compact') })
+    await done(events)
+    expect(events).toContainEqual(expect.objectContaining({ type: 'compaction-complete', anchor: expect.anything() }))
+    const summary = script.calls.at(-1)!
+    expect(summary.systemPrompt).toContain('context summarization assistant')
+    expect(JSON.stringify(summary.messages)).not.toContain('<system-reminder>')
+    expect(JSON.stringify(summary.messages)).not.toContain(receipt.id)
+
+    await connection.close()
+    driver = new PiDurableRuntimeDriver()
+    const reopened = await connect()
+    await reopened.connection.send({ message: message('Continue from the summary.') })
+    await done(reopened.events)
+    const latest = script.calls.at(-1)!
+    expect(JSON.stringify(latest.messages)).toContain('Keep the user’s objective and the review decision.')
+    expect(JSON.stringify(latest.messages)).not.toContain('<system-reminder>')
   })
 
   function useDoctorAgent() {
@@ -751,6 +992,59 @@ describe('desktop Pi Durable connection', () => {
       message: expect.stringContaining(replacement.path),
       cause: expect.stringContaining('no such table: durable_metadata')
     })
+  })
+
+  it('preserves the second staged coordinator Follow-up when Pi cold-opens for the first', async () => {
+    await useCoordinator()
+    const original = await connect()
+    await original.connection.send({ message: message('Previous coordinator turn') })
+    const anchor = await savedAnswer(original)
+    await original.connection.close()
+
+    const { sessionId } = input
+    const stage = (text: string) =>
+      messages.saveMessage({
+        sessionId,
+        coordinatorInput: { followUp: true },
+        stageFollowup: true,
+        message: { id: uuid(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text }] } }
+      })
+    const first = stage('First explicit Follow-up')
+    const second = stage('Second explicit Follow-up')
+    const replyId = uuid()
+    expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(first.id)
+
+    dbh.db.transaction((tx) => {
+      messages.prepareCoordinatorReplayTx(tx, sessionId, first.id)
+      messages.saveMessagesTx(tx, {
+        sessionId,
+        parentId: first.id,
+        messages: [{ id: replyId, role: 'assistant', status: 'pending', data: { parts: [] } }]
+      })
+      messages.claimCoordinatorInputTx(tx, sessionId, first.id, replyId)
+    })
+    expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(second.id)
+
+    driver = new PiDurableRuntimeDriver()
+    input.branchHead = anchor.id
+    const reopened = await connect()
+    expect(reopened.connection.contextId).toBe(original.connection.contextId)
+    expect(messages.getSessionMessage(sessionId, second.id).status).toBe('success')
+    expect(messages.stagedFollowups(sessionId)).toEqual([{ contextId: null, messageId: second.id }])
+    expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(second.id)
+  })
+
+  it('releases an ordinary unbound staged Follow-up as unsent on cold open', async () => {
+    const { sessionId } = input
+    const staged = messages.saveMessage({
+      sessionId,
+      stageFollowup: true,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Unsent Follow-up' }] } }
+    })
+
+    await connect()
+    expect(messages.getSessionMessage(sessionId, staged.id).status).toBe('paused')
+    expect(messages.stagedFollowups(sessionId)).toEqual([])
   })
 
   it('rebuilds when staged follow-up recovery hits a missing submissions table', async () => {

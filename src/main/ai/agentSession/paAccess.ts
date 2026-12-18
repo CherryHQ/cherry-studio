@@ -1,6 +1,10 @@
+import { application } from '@application'
+import type { DbOrTx } from '@data/db/types'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
+
+import type { CoordinatorFact } from '../agents/prompt/coordinatorPrompt'
 
 export type SessionAccess =
   | { kind: 'ordinary' }
@@ -50,7 +54,21 @@ export function assertOrdinarySessionTopic(topicId: string): void {
   if (isAgentSessionTopic(topicId)) assertSessionAccess(extractAgentSessionId(topicId), ordinarySessionAccess)
 }
 
-declare const trustedTurnBrand: unique symbol
+/** Recheck the committed completion inside the same transaction that claims it. */
+export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?: DbOrTx): void {
+  if (personalAssistantService.readCoordinatorReceipt(sessionId, inputId, tx)?.status !== 'accepted')
+    throw DataApiErrorFactory.notFound('Delivery', inputId)
+}
+
+/** Read validated result facts for a native prompt. Historical facts grant no claim or turn access. */
+export function readCoordinatorFacts(sessionId: string, inputId: string): readonly CoordinatorFact[] {
+  const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
+  if (!receipt) return []
+  const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled' } as const
+  return [{ kind: 'result', ref: receipt.requestId, status: statuses[receipt.outcome] }]
+}
+
+const trustedTurnBrand = Symbol('trusted-turn')
 
 type TurnIdentity<Permission> = {
   agentId: string
@@ -63,3 +81,60 @@ type TurnIdentity<Permission> = {
 }
 
 export type TrustedTurn<Permission = unknown> = Readonly<TurnIdentity<Permission>> & { [trustedTurnBrand]: true }
+
+type LiveTurn<Permission> = TurnIdentity<Permission> & { headless: boolean }
+
+/** The Pi tool host supplies its actual root thread and original permission reference for the live call. */
+export function createTrustedTurn<Permission extends object>(
+  live: LiveTurn<Permission>
+): TrustedTurn<Permission> | undefined {
+  const { agentId, sessionId, contextId, nativeRoot, turnRef, sourceRef, permission, headless } = live
+  const runtime = application.getExisting('AgentSessionRuntimeService')
+  const active = runtime?.inspect(sessionId)
+  if (!runtime || active?.status !== 'active' || active.assistantMessageId !== turnRef) return undefined
+  if (runtime.getInteractionState(sessionId, contextId).currentTurn !== (headless ? 'headless' : 'interactive'))
+    return undefined
+
+  const source = personalAssistantService.getPiTurnSource(live)
+  if (!source || source.data.locallyHandled || source.data.stagedFollowup || source.data.wakeupKind) return undefined
+
+  try {
+    const binding = personalAssistantService.getGlobalBinding()
+    if (!binding) return undefined
+    if (source.purpose === 'coordinator') {
+      if (binding.mainSessionId !== sessionId || binding.agentId !== agentId) return undefined
+      if (headless) {
+        const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, sourceRef)
+        if (receipt?.status !== 'delivering' || receipt.turnRef !== turnRef) return undefined
+      } else if (source.envelope || source.status !== null || source.inReplyTo !== null) {
+        return undefined
+      }
+    } else if (source.purpose === 'worker') {
+      if (
+        !headless ||
+        source.status !== 'delivering' ||
+        source.deliveryTurnRef !== turnRef ||
+        source.inReplyTo !== null
+      )
+        return undefined
+      assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
+    } else {
+      return undefined
+    }
+  } catch (error) {
+    if (isDataApiError(error) && (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.CONFLICT))
+      return undefined
+    throw error
+  }
+
+  return Object.freeze({
+    agentId,
+    sessionId,
+    contextId,
+    nativeRoot,
+    turnRef,
+    sourceRef,
+    permission,
+    [trustedTurnBrand]: true as const
+  })
+}

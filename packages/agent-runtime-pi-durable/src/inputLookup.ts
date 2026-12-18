@@ -1,4 +1,5 @@
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context'
+import type { UserMessage } from '@earendil-works/pi-ai'
 import {
   defineDocFamily,
   type Storage,
@@ -39,6 +40,15 @@ export function productInputId(data: unknown): InputId | undefined {
   )
     return runtimeId(data.cherryInputId)
   return undefined
+}
+
+/** Recover the input key without guessing positions from user text or timestamps. */
+export function readPiInputReference(message: UserMessage): { inputId: InputId; text: string } | undefined {
+  if (!Array.isArray(message.content) || message.content.length !== 1) return
+  const [block] = message.content
+  if (block.type !== 'text') return
+  const inputId = productInputId(block)
+  return inputId ? { inputId, text: block.text } : undefined
 }
 
 type InputStorage = Pick<

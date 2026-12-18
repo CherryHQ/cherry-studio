@@ -8,7 +8,7 @@ export {
   type DurableRecoveryWork,
   type FollowupProjection
 } from './recovery'
-export { readDurableInput } from './inputLookup'
+export { readDurableInput, readPiInputReference } from './inputLookup'
 export { readDurableGoalStatus } from './goalStatus'
 export { areDurableInputsAbsent, readDurableReply } from './replyHistory'
 export { createPiDurableRuntime } from './runtime'
@@ -17,6 +17,7 @@ export type {
   PiDurableRuntimeOptions,
   PiDurableRuntimeBehavior,
   PiDurableThreadHandle,
+  PiDurableInputDraft,
   PiDurableSessionOptions,
   PiDurableArchive
 } from './runtime'
