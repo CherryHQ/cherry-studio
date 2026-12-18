@@ -1371,6 +1371,8 @@
   "chat.settings.code_image_tools.tip": "为 mermaid 等代码块渲染后的图像启用预览工具",
   "chat.settings.code_theme.cherry_default": "Cherry（默认）",
   "chat.settings.code_wrappable": "代码块可换行",
+  "chat.settings.html_artifact_default_view.label": "HTML 作品默认视图",
+  "chat.settings.html_artifact_default_view.tip": "选择“代码”后，仅在主动打开预览时加载网页。",
   "chat.settings.show_line_numbers": "代码显示行号",
   "chat.settings.thought_auto_collapse.label": "思考内容自动折叠",
   "chat.settings.thought_auto_collapse.tip": "从推理开始就默认折叠推理正文",

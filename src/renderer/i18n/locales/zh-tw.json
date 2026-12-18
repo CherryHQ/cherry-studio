@@ -1371,6 +1371,8 @@
   "chat.settings.code_image_tools.tip": "為 mermaid 等程式碼區塊渲染後的影像啟用預覽工具",
   "chat.settings.code_theme.cherry_default": "Cherry（預設）",
   "chat.settings.code_wrappable": "程式碼區塊可自動換行",
+  "chat.settings.html_artifact_default_view.label": "HTML 作品預設檢視模式",
+  "chat.settings.html_artifact_default_view.tip": "選擇「程式碼」後，僅在主動開啟預覽時載入網頁。",
   "chat.settings.show_line_numbers": "程式碼顯示行號",
   "chat.settings.thought_auto_collapse.label": "思考內容自動折疊",
   "chat.settings.thought_auto_collapse.tip": "從推理開始就預設摺疊推理正文",

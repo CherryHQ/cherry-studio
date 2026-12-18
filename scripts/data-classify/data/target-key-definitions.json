@@ -1822,6 +1822,13 @@
       "description": "Allow dragging conversation edges to resize centered column width when wide layout mode is off"
     },
     {
+      "targetKey": "chat.code.html_artifact.default_view",
+      "type": "PreferenceTypes.HtmlArtifactDefaultView",
+      "defaultValue": "preview",
+      "status": "classified",
+      "description": "Default view mode for HTML artifacts ('preview' or 'code')"
+    },
+    {
       "targetKey": "chat.input.context_usage_format",
       "type": "PreferenceTypes.ContextUsageDisplayFormat",
       "defaultValue": "compact",

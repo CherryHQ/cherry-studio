@@ -1371,6 +1371,8 @@
   "chat.settings.code_image_tools.tip": "Enable preview tools for images rendered from code blocks such as mermaid",
   "chat.settings.code_theme.cherry_default": "Cherry (default)",
   "chat.settings.code_wrappable": "Code block wrappable",
+  "chat.settings.html_artifact_default_view.label": "Default HTML artifact view",
+  "chat.settings.html_artifact_default_view.tip": "Choose Code to load previews only when you request them.",
   "chat.settings.show_line_numbers": "Show line numbers in code",
   "chat.settings.thought_auto_collapse.label": "Collapse Thought Content",
   "chat.settings.thought_auto_collapse.tip": "Keep reasoning collapsed by default from the start",

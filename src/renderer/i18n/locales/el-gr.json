@@ -1371,6 +1371,8 @@
   "chat.settings.code_image_tools.tip": "Ενεργοποίηση εργαλείου προεπισκόπησης για εικόνες που αποδίδονται από blocks κώδικα όπως το mermaid",
   "chat.settings.code_theme.cherry_default": "Cherry (προεπιλογή)",
   "chat.settings.code_wrappable": "Οι κώδικες μπορούν να γράφονται σε διαφορετική γραμμή",
+  "chat.settings.html_artifact_default_view.label": "Προεπιλεγμένη προβολή τεχνουργημάτων HTML",
+  "chat.settings.html_artifact_default_view.tip": "Επιλέξτε «Κώδικας» για να φορτώνεται η προεπισκόπηση μόνο όταν τη ζητάτε.",
   "chat.settings.show_line_numbers": "Εμφάνιση αριθμού γραμμών στον κώδικα",
   "chat.settings.thought_auto_collapse.label": "Αυτόματη συμπίεση σκέψεων",
   "chat.settings.thought_auto_collapse.tip": "Το περιεχόμενο της συλλογιστικής εμφανίζεται συμπτυγμένο από την αρχή από προεπιλογή",
