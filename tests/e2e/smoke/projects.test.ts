@@ -390,7 +390,7 @@ test('enables a newly registered workspace and protects unsaved edits across win
   await setupProjectsShortcut(page)
   const settings = (win: Page) => win.getByRole('dialog', { name: 'Project settings', exact: true })
   const dialog = settings(page)
-  const picker = dialog.getByRole('combobox', { name: 'Select work directory' })
+  const picker = dialog.getByRole('combobox', { name: 'Select project' })
   const openExisting = async () => {
     await projectsView(page).getByRole('button', { name: 'Manage projects', exact: true }).click()
     await dialog.getByRole('button', { name: 'Use an existing workspace' }).click()
