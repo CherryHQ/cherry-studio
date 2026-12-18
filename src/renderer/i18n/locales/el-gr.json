@@ -4627,6 +4627,7 @@
   "scheduledTasks.conversation.ended": "Ολοκληρώθηκε",
   "scheduledTasks.conversation.manage": "Διαχείριση εργασίας",
   "scheduledTasks.conversation.queued": "Σε ουρά εκτέλεσης",
+  "scheduledTasks.conversation.queuedCount": "{{count}} σε αναμονή",
   "scheduledTasks.day.today": "Σήμερα",
   "scheduledTasks.day.yesterday": "Χθες",
   "scheduledTasks.detail.count.completed": "Ολοκληρωμένες: {{count}}",

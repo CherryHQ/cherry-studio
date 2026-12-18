@@ -4627,6 +4627,7 @@
   "scheduledTasks.conversation.ended": "Beendet",
   "scheduledTasks.conversation.manage": "Aufgabe verwalten",
   "scheduledTasks.conversation.queued": "In der Warteschlange",
+  "scheduledTasks.conversation.queuedCount": "{{count}} in der Warteschlange",
   "scheduledTasks.day.today": "Heute",
   "scheduledTasks.day.yesterday": "Gestern",
   "scheduledTasks.detail.count.completed": "{{count}} abgeschlossen",

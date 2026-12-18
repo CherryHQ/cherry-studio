@@ -4627,6 +4627,7 @@
   "scheduledTasks.conversation.ended": "Terminée",
   "scheduledTasks.conversation.manage": "Gérer la tâche",
   "scheduledTasks.conversation.queued": "En file d’attente",
+  "scheduledTasks.conversation.queuedCount": "{{count}} en file d’attente",
   "scheduledTasks.day.today": "Aujourd'hui",
   "scheduledTasks.day.yesterday": "Hier",
   "scheduledTasks.detail.count.completed": "{{count}} terminées",

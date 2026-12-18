@@ -4632,6 +4632,7 @@
   "scheduledTasks.conversation.ended": "Ukončeno",
   "scheduledTasks.conversation.manage": "Spravovat úlohu",
   "scheduledTasks.conversation.queued": "Ve frontě ke spuštění",
+  "scheduledTasks.conversation.queuedCount": "{{count}} ve frontě",
   "scheduledTasks.day.today": "Dnes",
   "scheduledTasks.day.yesterday": "Včera",
   "scheduledTasks.detail.count.completed": "Dokončeno: {{count}}",

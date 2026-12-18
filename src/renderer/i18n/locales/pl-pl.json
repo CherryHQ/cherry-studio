@@ -4697,6 +4697,7 @@
   "scheduledTasks.conversation.ended": "Zakończone",
   "scheduledTasks.conversation.manage": "Zarządzaj zadaniem",
   "scheduledTasks.conversation.queued": "W kolejce do uruchomienia",
+  "scheduledTasks.conversation.queuedCount": "{{count}} w kolejce",
   "scheduledTasks.day.today": "Dziś",
   "scheduledTasks.day.yesterday": "Wczoraj",
   "scheduledTasks.detail.count.completed": "Ukończone: {{count}}",

@@ -4697,6 +4697,7 @@
   "scheduledTasks.conversation.ended": "Завершена",
   "scheduledTasks.conversation.manage": "Управлять задачей",
   "scheduledTasks.conversation.queued": "В очереди на запуск",
+  "scheduledTasks.conversation.queuedCount": "{{count}} в очереди",
   "scheduledTasks.day.today": "Сегодня",
   "scheduledTasks.day.yesterday": "Вчера",
   "scheduledTasks.detail.count.completed": "Завершено: {{count}}",
