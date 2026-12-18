@@ -20,13 +20,8 @@
 const PT_TO_PX = 96 / 72
 const MAX_FLOW_PAGES = 1000
 
-export function parseCssLengthToPx(value: string | null | undefined): number | null {
-  if (value == null) return null
-  const trimmed = value.trim().toLowerCase()
-  if (trimmed === '' || trimmed === 'auto' || trimmed === 'none') return null
-  // Ignore calc()/var() — they cannot be resolved without full layout.
-  if (trimmed.includes('calc(') || trimmed.includes('var(')) return null
-  const match = trimmed.match(/^(-?\d*\.?\d+)(pt|px|pc|in|cm|mm|q|em|rem|%)?$/)
+function parseSingleLengthToPx(trimmed: string): number | null {
+  const match = trimmed.match(/^([+-]?\d*\.?\d+)(pt|px|pc|in|cm|mm|q|em|rem|%)?$/)
   if (!match) return null
   const num = Number(match[1])
   if (!Number.isFinite(num)) return null
@@ -57,6 +52,44 @@ export function parseCssLengthToPx(value: string | null | undefined): number | n
     default:
       return null
   }
+}
+
+export function parseCssLengthToPx(value: string | null | undefined): number | null {
+  if (value == null) return null
+  const trimmed = value.trim().toLowerCase()
+  if (trimmed === '' || trimmed === 'auto' || trimmed === 'none') return null
+  if (trimmed.includes('var(')) return null
+  if (trimmed.startsWith('calc(') && trimmed.endsWith(')')) {
+    // docx-preview expresses header/footer offsets as calc() (e.g.
+    // margin-top: calc(36pt - 72pt)); computed style may hand those back
+    // unresolved ("calc(-48px)"), so evaluate simple +/- sums of absolute
+    // lengths here. Anything unresolvable (%, nested calc) rejects the
+    // whole value rather than guessing.
+    const inner = trimmed.slice('calc('.length, -1).trim()
+    if (inner === '') return null
+    const terms: string[] = []
+    let depth = 0
+    let start = 0
+    for (let index = 0; index < inner.length; index += 1) {
+      const char = inner[index]
+      if (char === '(') depth += 1
+      else if (char === ')') depth -= 1
+      else if ((char === '+' || char === '-') && depth === 0 && index > start) {
+        terms.push(inner.slice(start, index))
+        start = index
+      }
+    }
+    terms.push(inner.slice(start))
+    let sum = 0
+    for (const term of terms) {
+      const parsed = parseSingleLengthToPx(term.trim().replace(/\s+/g, ''))
+      if (parsed == null) return null
+      sum += parsed
+    }
+    return sum
+  }
+  if (trimmed.includes('calc(')) return null
+  return parseSingleLengthToPx(trimmed)
 }
 
 function readLength(inline: string | null | undefined, computed: string | null | undefined): number | null {
@@ -95,8 +128,13 @@ function getLayoutHeight(element: HTMLElement): number {
 
 function readVerticalMargins(element: HTMLElement): { top: number; bottom: number } {
   const computed = getComputedStyleSafe(element)
-  const top = readLength(undefined, computed?.marginTop ?? null) ?? 0
-  const bottom = readLength(undefined, computed?.marginBottom ?? null) ?? 0
+  // Inline first: docx-preview sets paragraph and header/footer margins
+  // inline (header/footer offsets as calc()), which stays resolvable even
+  // where computed style hands calc() back unresolved. Unresolvable inline
+  // values (%, var()) fall through to the computed length.
+  const inline = element.style
+  const top = readLength(inline?.marginTop, computed?.marginTop ?? null) ?? 0
+  const bottom = readLength(inline?.marginBottom, computed?.marginBottom ?? null) ?? 0
   return { top, bottom }
 }
 
@@ -138,18 +176,9 @@ export function getSectionUsableHeight(section: HTMLElement): number | null {
     readLength(inlineStyle?.height, computed?.height ?? null)
 
   if (pageHeight == null || !(pageHeight > 0)) {
-    // Fall back to live layout when no explicit page size is set.
-    try {
-      const clientHeight = (section as { clientHeight?: number }).clientHeight ?? 0
-      if (clientHeight > 0) {
-        const paddingTop = readLength(inlineStyle?.paddingTop, computed?.paddingTop ?? null) ?? 0
-        const paddingBottom = readLength(inlineStyle?.paddingBottom, computed?.paddingBottom ?? null) ?? 0
-        const usable = clientHeight - paddingTop - paddingBottom
-        return usable > 0 ? usable : null
-      }
-    } catch {
-      // ignore
-    }
+    // No explicit page size: live clientHeight of a continuous section is
+    // the full content height, not a page height, so it cannot ground a
+    // per-page capacity. Treat the geometry as unmeasurable.
     return null
   }
 
@@ -275,6 +304,14 @@ function cloneEmptySection(section: HTMLElement): HTMLElement {
   return clone
 }
 
+/** Clone header/footer chrome for a flow page, dropping ids so repeating the chrome does not duplicate them. */
+function cloneChrome(source: HTMLElement): HTMLElement {
+  const clone = source.cloneNode(true) as HTMLElement
+  clone.removeAttribute('id')
+  clone.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'))
+  return clone
+}
+
 /**
  * Split a single continuous section into page-sized sections.
  * Returns the pages now in the DOM (original section when no split was needed).
@@ -348,10 +385,14 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
       parent: node.parentNode,
       next: node.nextSibling
     }))
+    const committedSections: HTMLElement[] = []
     restoreFlowNodes = () => {
+      for (let index = committedSections.length - 1; index >= 0; index -= 1) {
+        committedSections[index].remove()
+      }
       for (let index = placements.length - 1; index >= 0; index -= 1) {
         const { node, parent, next } = placements[index]
-        if (!parent || !parent.isConnected || node.parentNode === parent) continue
+        if (!parent || node.parentNode === parent) continue
         try {
           if (next && next.parentNode === parent) parent.insertBefore(node, next)
           else parent.appendChild(node)
@@ -389,14 +430,9 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     const pages: FlowPage[] = []
     const newPage = (): FlowPage => {
       const pageSection = sectionTemplate.cloneNode(false) as HTMLElement
-      if (headerSource) pageSection.appendChild(headerSource.cloneNode(true))
+      if (headerSource) pageSection.appendChild(cloneChrome(headerSource))
       const container = hasArticles && articleTemplate ? (articleTemplate.cloneNode(false) as HTMLElement) : pageSection
       if (hasArticles && articleTemplate) pageSection.appendChild(container)
-      if (footerSource) {
-        // Footer is appended after content; notes are inserted before it on
-        // the last page below.
-        pageSection.appendChild(footerSource.cloneNode(true))
-      }
       const page = { section: pageSection, container }
       pages.push(page)
       return page
@@ -410,6 +446,13 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
       while (pages.length <= pageIndex) newPage()
       pages[pageIndex].container.appendChild(node)
     })
+
+    // Footers come after the flow content on every page (notes are inserted
+    // before the footer on the last page below). Deferring the append keeps
+    // header/content/footer order intact for pages without an <article>.
+    for (const page of pages) {
+      if (footerSource) page.section.appendChild(cloneChrome(footerSource))
+    }
 
     // Keep footnotes/endnotes with the last page, before its footer.
     if (notesSources.length > 0 && pages.length > 0) {
@@ -427,6 +470,7 @@ export function paginateContinuousDocument(body: HTMLElement): HTMLElement[] {
     const parent = section.parentElement
     for (const page of pages) {
       parent.insertBefore(page.section, section)
+      committedSections.push(page.section)
     }
     parent.removeChild(section)
     restoreFlowNodes = null

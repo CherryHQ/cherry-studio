@@ -64,6 +64,16 @@ describe('parseCssLengthToPx', () => {
     expect(parseCssLengthToPx('calc(100% - 10px)')).toBeNull()
     expect(parseCssLengthToPx(null)).toBeNull()
   })
+
+  it('evaluates simple calc() sums of absolute lengths', () => {
+    // docx-preview header/footer offsets are calc() expressions, and
+    // computed style may return them unresolved (e.g. "calc(-48px)").
+    expect(parseCssLengthToPx('calc(36pt - 72pt)')).toBeCloseTo(-48, 5)
+    expect(parseCssLengthToPx('calc(-48px)')).toBe(-48)
+    expect(parseCssLengthToPx('calc(72pt - 36pt)')).toBeCloseTo(48, 5)
+    expect(parseCssLengthToPx('calc(1in + 96px)')).toBe(192)
+    expect(parseCssLengthToPx('calc(calc(10px) + 5px)')).toBeNull()
+  })
 })
 
 describe('paginateContinuousDocument', () => {
@@ -282,6 +292,63 @@ describe('paginateContinuousDocument', () => {
       expect(articles[0].style.columnCount).toBe('1')
       expect(articles[1].style.columnCount).toBe('2')
       expect(body.querySelectorAll('article > p')).toHaveLength(6)
+    } finally {
+      body.remove()
+    }
+  })
+
+  it('combines header/footer intrusion, collapsed margins and two-column packing', () => {
+    const body = document.createElement('div')
+    const paragraphs = Array.from(
+      { length: 25 },
+      (_, index) => `<p style="margin-top:8px;margin-bottom:8px" data-docx-index="${index}">Para ${index + 1}</p>`
+    ).join('')
+    body.innerHTML =
+      '<section style="min-height:550pt;padding-top:50pt;padding-bottom:50pt">' +
+      '<header style="margin-top:-20px"><p id="hdr-p">Header</p></header>' +
+      `<article style="column-count:2">${paragraphs}</article>` +
+      '<footer style="margin-bottom:-20px"><p id="ftr-p">Footer</p></footer>' +
+      '</section>'
+    document.body.appendChild(body)
+    try {
+      // Usable per column: (550pt - 100pt) = 600px, minus header intrusion
+      // (68 - 20 = 48px) and footer intrusion (48px) = 504px. A column holds
+      // 12 blocks (8 + 12*32 + 11*8 + 8 = 488px); a 13th needs 528px. So 25
+      // blocks fill two columns per page and spill one block to page 2.
+      setBlockHeight(body.querySelector<HTMLElement>('header')!, 68)
+      setBlockHeight(body.querySelector<HTMLElement>('footer')!, 68)
+      for (const p of body.querySelectorAll('article > p')) setBlockHeight(p as HTMLElement, 32)
+      const pages = paginateContinuousDocument(body)
+      expect(pages).toHaveLength(2)
+      const sections = body.querySelectorAll('section')
+      expect(sections[0].querySelectorAll('article > p')).toHaveLength(24)
+      expect(sections[1].querySelectorAll('article > p')).toHaveLength(1)
+      expect(sections[1].querySelector('article > p')?.getAttribute('data-docx-index')).toBe('24')
+      for (const page of sections) {
+        expect(page.querySelector('header')?.textContent).toContain('Header')
+        expect(page.querySelector('footer')?.textContent).toContain('Footer')
+      }
+      // Repeated chrome must not duplicate ids across flow pages.
+      expect(body.querySelectorAll('[id="hdr-p"], [id="ftr-p"]')).toHaveLength(0)
+    } finally {
+      body.remove()
+    }
+  })
+
+  it('keeps header/content/footer order when splitting a section without an article wrapper', () => {
+    const body = document.createElement('div')
+    body.innerHTML =
+      '<section style="min-height:800pt;padding-top:50pt;padding-bottom:50pt">' +
+      '<header><p>Header</p></header><p>One</p><p>Two</p><p>Three</p><footer><p>Footer</p></footer>' +
+      '</section>'
+    document.body.appendChild(body)
+    try {
+      for (const p of body.querySelectorAll('section > p')) setBlockHeight(p as HTMLElement, 400)
+      const pages = paginateContinuousDocument(body)
+      expect(pages).toHaveLength(2)
+      const sections = body.querySelectorAll('section')
+      expect(Array.from(sections[0].children).map((child) => child.tagName)).toEqual(['HEADER', 'P', 'P', 'FOOTER'])
+      expect(Array.from(sections[1].children).map((child) => child.tagName)).toEqual(['HEADER', 'P', 'FOOTER'])
     } finally {
       body.remove()
     }

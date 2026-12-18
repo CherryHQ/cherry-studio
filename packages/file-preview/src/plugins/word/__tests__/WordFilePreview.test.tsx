@@ -555,6 +555,74 @@ describe('WordFilePreview', () => {
     }
   })
 
+  it('paginates a real continuous DOCX from docx-preview when layout is measurable', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (this instanceof HTMLParagraphElement) return 400
+        return 0
+      }
+    })
+    try {
+      const zip = new JSZip()
+      zip.file(
+        '[Content_Types].xml',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+      )
+      zip.file(
+        '_rels/.rels',
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'
+      )
+      const paragraphs = Array.from(
+        { length: 60 },
+        (_, index) =>
+          `<w:p><w:pPr><w:spacing w:line="560" w:lineRule="exact"/></w:pPr><w:r><w:t>Paragraph ${index + 1}</w:t></w:r></w:p>`
+      ).join('')
+      zip.file(
+        'word/document.xml',
+        `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>`
+      )
+      const bytes = await zip.generateAsync({ type: 'uint8array' })
+      const { renderAsync } = await vi.importActual<typeof DocxPreview>('docx-preview')
+      mocks.renderAsync.mockImplementationOnce(renderAsync)
+      mocks.fsRead.mockResolvedValueOnce(bytes)
+      render(
+        <WordFilePreview
+          sourceId={filePath}
+          fileName="report.docx"
+          document={previewTestDocument(bytes.length, 7, mocks.fsRead)}
+        />
+      )
+
+      // The real renderer emits one continuous section; with measurable
+      // layout the preview paginates it instead of hiding the page count.
+      expect(await screen.findByText('Paragraph 60', undefined, { timeout: 5000 })).toBeVisible()
+      await waitFor(() => expect(screen.getByTestId('docx-preview-page-indicator').textContent).toMatch(/^1 \/ \d+$/), {
+        timeout: 5000
+      })
+      const match = /^1 \/ (\d+)$/.exec(screen.getByTestId('docx-preview-page-indicator').textContent ?? '')
+      expect(match).not.toBeNull()
+      const total = Number(match?.[1])
+      expect(total).toBeGreaterThan(1)
+      const pages = screen.getByTestId('docx-preview-content').querySelectorAll('.docx-preview-page')
+      expect(pages).toHaveLength(total)
+      expect(pages[pages.length - 1].textContent).toContain('Paragraph 60')
+
+      const scrolledToPageIds: string[] = []
+      vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+        scrolledToPageIds.push(this.id)
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'common.next' }))
+      await waitFor(() => expect(screen.getByTestId('docx-preview-page-indicator')).toHaveTextContent(`2 / ${total}`), {
+        timeout: 5000
+      })
+      expect(scrolledToPageIds).toContain('docx-preview-page-2')
+    } finally {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', descriptor)
+    }
+  })
+
   it('loads and renders DOCX pages', async () => {
     render(
       <WordFilePreview
