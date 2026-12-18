@@ -14,6 +14,8 @@ import MessageMcpTool from '../mcp/MessageMcpTool'
 import { projectToolCall } from '../model/projectToolCall'
 import type { ToolCallView, ToolExecutionState } from '../model/toolCallView'
 
+vi.unmock('@cherrystudio/ui')
+
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
 const mockTopicId = vi.hoisted(() => vi.fn<() => string | undefined>(() => undefined))
 const mockIsToolAutoApproved = vi.hoisted(() => vi.fn(() => false))
@@ -111,7 +113,8 @@ describe('MessageMcpTool', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps a lightweight copy action for completed tool payloads', async () => {
+  it('copies completed tool payloads from the keyboard', async () => {
+    const user = userEvent.setup()
     const copyText = vi.fn()
     mockActions.mockReturnValue({ copyText })
 
@@ -120,10 +123,14 @@ describe('MessageMcpTool', () => {
     const copyButton = screen.getByRole('button', { name: 'common.copy' })
     const triggerButton = screen.getByRole('button', { name: /CherryBrowser : execute/ })
 
-    expect(copyButton.tagName).toBe('BUTTON')
-    expect(triggerButton).not.toContainElement(copyButton)
+    // Visibility-hidden actions cannot receive keyboard focus before hover.
+    expect(copyButton).not.toHaveClass('invisible')
 
-    fireEvent.click(copyButton)
+    await user.tab()
+    expect(triggerButton).toHaveFocus()
+    await user.tab()
+    expect(copyButton).toHaveFocus()
+    await user.keyboard('{Enter}')
 
     await waitFor(() => {
       expect(copyText).toHaveBeenCalledWith(expect.stringContaining('"url": "https://example.com"'), {
