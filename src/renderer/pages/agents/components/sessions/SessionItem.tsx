@@ -32,6 +32,7 @@ import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessio
 import type { TaskConversation } from '@renderer/hooks/agent/useTaskRuns'
 import { useTopicRenameState } from '@renderer/hooks/chat/useTopicRenameState'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
+import { getAgentColorStyle } from '@renderer/utils/agentColor'
 import { getChannelTypeIcon } from '@renderer/utils/agentSession'
 import { getPrimarySessionWorkdir } from '@renderer/utils/chat/sessionListHelpers'
 import { cn } from '@renderer/utils/style'
@@ -303,7 +304,7 @@ const SessionItem = ({
       item={session}
       data-testid="agent-session-row"
       className="relative"
-      style={{ cursor: 'pointer' }}
+      style={{ cursor: 'pointer', ...getAgentColorStyle(session.agentId) }}
       onClick={handlePress}
       onMouseDown={handleMiddleMouseDown}
       onMouseUp={handleMiddleMouseUp}
