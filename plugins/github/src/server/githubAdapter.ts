@@ -2586,36 +2586,68 @@ export function createGhCliGitHubAdapter(
   const memoryCache = opts.memoryCache ?? createInMemoryCacheHandle()
   let cacheEpochSeq = 0
   let activeEpoch: string | null = null
-  const authInFlight = new Map<string, Promise<GhAuthStatus>>()
-  const workspaceInFlight = new Map<string, Promise<WorkspaceGitHubStatus>>()
-  const lastAuthIdentityByHost = new Map<string, string>()
+  let globalFlightSeq = 0
+  interface WorkspaceFlightToken {
+    readonly seq: number
+    invalidated: boolean
+  }
+  interface WorkspaceInFlightEntry {
+    readonly promise: Promise<WorkspaceGitHubStatus>
+    readonly seq: number
+  }
+  const workspaceInFlight = new Map<string, WorkspaceInFlightEntry>()
+  const activeWorkspaceFlights = new Set<WorkspaceFlightToken>()
+  const lastAuthIdentityByHost = new Map<string, { readonly identity: string; readonly seq: number }>()
   const activeCloneDirs = new Set<string>()
+
+  interface ManagedFlightContext {
+    readonly seq: number
+    readonly isCurrent: () => boolean
+    readonly syncAuthIdentity: (host: string, username: string | null | undefined, authenticated: boolean) => boolean
+  }
 
   interface ManagedCacheNamespace<T> {
     readonly getEntry: (key: string) => T | undefined
     readonly setEntry: (key: string, value: T, ttlMs: number) => void
-    readonly delete: (key: string) => void
+    readonly delete: (key: string, beforeSeq?: number) => void
     readonly clear: () => void
     readonly read: (
       key: string,
       ttlMs: number,
       force: boolean | undefined,
       signal: AbortSignal | undefined,
-      loader: (loadSignal?: AbortSignal) => Promise<T>,
+      loader: (loadSignal: AbortSignal | undefined, flight: ManagedFlightContext) => Promise<T>,
       opts?: {
         readonly shouldCache?: (value: T) => boolean
-        readonly onCommit?: (value: T) => void
-        readonly onError?: (error: unknown) => void
+        readonly onCommit?: (value: T, flight: ManagedFlightContext) => void
+        readonly onError?: (error: unknown, flight: ManagedFlightContext) => void
+        readonly overrideSeq?: number
       }
     ) => Promise<T>
   }
 
-  const namespaceCleanups: Array<() => void> = []
+  const namespaceCleanups: Array<(beforeSeq?: number) => void> = []
 
-  const clearLocalMirrorState = (): void => {
-    authInFlight.clear()
-    workspaceInFlight.clear()
-    lastAuthIdentityByHost.clear()
+  const cleanupWorkspaceFlights = (beforeSeq?: number): void => {
+    if (beforeSeq === undefined) {
+      for (const token of activeWorkspaceFlights) token.invalidated = true
+      activeWorkspaceFlights.clear()
+      workspaceInFlight.clear()
+      return
+    }
+    for (const token of activeWorkspaceFlights) {
+      if (token.seq < beforeSeq) token.invalidated = true
+    }
+    for (const [key, entry] of workspaceInFlight) {
+      if (entry.seq < beforeSeq) workspaceInFlight.delete(key)
+    }
+  }
+
+  const clearLocalMirrorState = (clearIdentities = true): void => {
+    cleanupWorkspaceFlights()
+    if (clearIdentities) {
+      lastAuthIdentityByHost.clear()
+    }
     for (const cleanup of namespaceCleanups) cleanup()
   }
 
@@ -2627,7 +2659,7 @@ export function createGhCliGitHubAdapter(
       return existing
     }
     if (activeEpoch !== null) {
-      clearLocalMirrorState()
+      clearLocalMirrorState(true)
     }
     cacheEpochSeq += 1
     const next = `epoch-${cacheEpochSeq}`
@@ -2639,7 +2671,17 @@ export function createGhCliGitHubAdapter(
   const invalidateCaches = (): void => {
     memoryCache.clear()
     activeEpoch = null
-    clearLocalMirrorState()
+    clearLocalMirrorState(false)
+  }
+
+  // Clear cached entries and fence older flights without revoking newer concurrent refreshes.
+  const invalidateCachesBefore = (beforeSeq: number): void => {
+    const currentEpoch = getCacheEpoch()
+    memoryCache.clear()
+    activeEpoch = currentEpoch
+    memoryCache.set(CACHE_EPOCH_KEY, currentEpoch)
+    cleanupWorkspaceFlights(beforeSeq)
+    for (const cleanup of namespaceCleanups) cleanup(beforeSeq)
   }
 
   function createManagedCacheNamespace<T>(namespace: string, maxEntries: number): ManagedCacheNamespace<T> {
@@ -2658,7 +2700,6 @@ export function createGhCliGitHubAdapter(
     const inFlight = new Map<string, InFlightEntry>()
     const activeFlights = new Map<string, Set<FlightToken>>()
     let namespaceGeneration = 0
-    let flightSeq = 0
 
     const invalidateKeyFlights = (key: string, beforeSeq?: number): void => {
       const flights = activeFlights.get(key)
@@ -2677,11 +2718,26 @@ export function createGhCliGitHubAdapter(
       activeFlights.clear()
     }
 
-    namespaceCleanups.push(() => {
-      namespaceGeneration += 1
-      invalidateAllFlights()
+    namespaceCleanups.push((beforeSeq) => {
       keys.clear()
-      inFlight.clear()
+      if (beforeSeq === undefined) {
+        namespaceGeneration += 1
+        invalidateAllFlights()
+        inFlight.clear()
+        return
+      }
+      for (const flights of activeFlights.values()) {
+        for (const token of flights) {
+          if (token.seq < beforeSeq) {
+            token.invalidated = true
+          }
+        }
+      }
+      for (const [key, entry] of inFlight) {
+        if (entry.seq < beforeSeq) {
+          inFlight.delete(key)
+        }
+      }
     })
 
     const fullKeyOf = (key: string): string => `${prefix}${key}`
@@ -2721,12 +2777,15 @@ export function createGhCliGitHubAdapter(
       writeEntry(key, value, ttlMs)
     }
 
-    const deleteKey = (key: string): void => {
+    const deleteKey = (key: string, beforeSeq?: number): void => {
       const fullKey = fullKeyOf(key)
       keys.delete(fullKey)
       memoryCache.delete(fullKey)
-      inFlight.delete(key)
-      invalidateKeyFlights(key)
+      const currentFlight = inFlight.get(key)
+      if (currentFlight && (beforeSeq === undefined || currentFlight.seq < beforeSeq)) {
+        inFlight.delete(key)
+      }
+      invalidateKeyFlights(key, beforeSeq)
     }
 
     const clear = (): void => {
@@ -2744,11 +2803,12 @@ export function createGhCliGitHubAdapter(
       ttlMs: number,
       force: boolean | undefined,
       signal: AbortSignal | undefined,
-      loader: (loadSignal?: AbortSignal) => Promise<T>,
+      loader: (loadSignal: AbortSignal | undefined, flight: ManagedFlightContext) => Promise<T>,
       readOpts?: {
         readonly shouldCache?: (value: T) => boolean
-        readonly onCommit?: (value: T) => void
-        readonly onError?: (error: unknown) => void
+        readonly onCommit?: (value: T, flight: ManagedFlightContext) => void
+        readonly onError?: (error: unknown, flight: ManagedFlightContext) => void
+        readonly overrideSeq?: number
       }
     ): Promise<T> => {
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
@@ -2769,7 +2829,7 @@ export function createGhCliGitHubAdapter(
       }
 
       const flightNsGen = namespaceGeneration
-      const token: FlightToken = { seq: ++flightSeq, invalidated: false }
+      const token: FlightToken = { seq: readOpts?.overrideSeq ?? ++globalFlightSeq, invalidated: false }
       let flights = activeFlights.get(key)
       if (!flights) {
         flights = new Set()
@@ -2784,22 +2844,36 @@ export function createGhCliGitHubAdapter(
         if (keyFlights.size === 0) activeFlights.delete(key)
       }
 
+      const isFlightCurrent = (): boolean =>
+        memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && namespaceGeneration === flightNsGen && !token.invalidated
+
+      const flight: ManagedFlightContext = {
+        seq: token.seq,
+        isCurrent: isFlightCurrent,
+        syncAuthIdentity: (host, username, authenticated) =>
+          syncAuthIdentityForSeq(host, username, authenticated, token.seq, () => {
+            token.invalidated = true
+          })
+      }
+
       let rawPending: Promise<T>
       try {
-        rawPending = loader(force ? signal : undefined)
+        rawPending = loader(force ? signal : undefined, flight)
       } catch (err) {
         releaseToken()
         throw err
       }
-
-      const isFlightCurrent = (): boolean =>
-        memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && namespaceGeneration === flightNsGen && !token.invalidated
 
       const pending = rawPending
         .then(
           (value) => {
             if (isFlightCurrent()) {
               const shouldCache = readOpts?.shouldCache?.(value) ?? true
+              // Run commit side effects first so stale-identity rejection fences this flight before writes.
+              readOpts?.onCommit?.(value, flight)
+              if (!isFlightCurrent()) {
+                return value
+              }
               if (shouldCache) {
                 // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
                 invalidateKeyFlights(key, token.seq)
@@ -2807,10 +2881,6 @@ export function createGhCliGitHubAdapter(
                 if (currentFlight && currentFlight.seq < token.seq) {
                   inFlight.delete(key)
                 }
-              }
-              // Run commit side effects before writeEntry so auth-identity invalidation does not drop this fresh entry.
-              readOpts?.onCommit?.(value)
-              if (shouldCache) {
                 writeEntry(key, value, ttlMs)
               }
             }
@@ -2818,7 +2888,7 @@ export function createGhCliGitHubAdapter(
           },
           (err) => {
             if (isFlightCurrent()) {
-              readOpts?.onError?.(err)
+              readOpts?.onError?.(err, flight)
             }
             throw err
           }
@@ -2839,6 +2909,7 @@ export function createGhCliGitHubAdapter(
     return { getEntry, setEntry, delete: deleteKey, clear, read }
   }
 
+  const authStatusCache = createManagedCacheNamespace<GhAuthStatus>('auth', 20)
   const prInboxCache = createManagedCacheNamespace<AccountPullRequestInbox>('prInbox', 20)
   const prDetailCache = createManagedCacheNamespace<AccountPullRequestDetail | null>('prDetail', 50)
   const prDiffCache = createManagedCacheNamespace<{
@@ -2953,19 +3024,39 @@ export function createGhCliGitHubAdapter(
   const reviewerCandidateCache = createManagedCacheNamespace<PrUserCandidate[]>('reviewerCandidates', 40)
   const labelCandidateCache = createManagedCacheNamespace<PrLabelCandidate[]>('labelCandidates', 40)
 
-  const syncAuthIdentity = (host: string, username: string | null | undefined, authenticated: boolean): void => {
+  const hydrateAuthIdentity = (host: string, username: string): void => {
+    const normalizedHost = normalizeGitHubHost(host)
+    const normalizedUser = username.trim().toLowerCase()
+    if (!normalizedUser || lastAuthIdentityByHost.has(normalizedHost)) return
+    lastAuthIdentityByHost.set(normalizedHost, { identity: normalizedUser, seq: 0 })
+  }
+
+  const syncAuthIdentityForSeq = (
+    host: string,
+    username: string | null | undefined,
+    authenticated: boolean,
+    sourceSeq: number,
+    invalidateSelf?: () => void
+  ): boolean => {
     const normalizedHost = normalizeGitHubHost(host)
     const nextIdentity = authenticated && username?.trim() ? username.trim().toLowerCase() : '__unauthenticated__'
-    const prevIdentity = lastAuthIdentityByHost.get(normalizedHost)
-    const identityChanged = prevIdentity !== undefined && prevIdentity !== nextIdentity
-    if (identityChanged || (!authenticated && prevIdentity !== nextIdentity)) {
-      invalidateCaches()
-      getCacheEpoch()
+    const prev = lastAuthIdentityByHost.get(normalizedHost)
+    if (prev !== undefined && sourceSeq < prev.seq) {
+      if (prev.identity !== nextIdentity) {
+        invalidateSelf?.()
+        return false
+      }
+      return true
+    }
+    const identityChanged = prev !== undefined && prev.identity !== nextIdentity
+    if (identityChanged || (!authenticated && prev?.identity !== nextIdentity)) {
+      invalidateCachesBefore(sourceSeq)
     }
     if (!authenticated || identityChanged) {
       clearPersistedRepoLists()
     }
-    lastAuthIdentityByHost.set(normalizedHost, nextIdentity)
+    lastAuthIdentityByHost.set(normalizedHost, { identity: nextIdentity, seq: sourceSeq })
+    return true
   }
 
   const runGhWithRetry = async (
@@ -3294,40 +3385,26 @@ export function createGhCliGitHubAdapter(
     host: string,
     ghExecutablePath: string,
     signal?: AbortSignal,
-    force?: boolean
+    force?: boolean,
+    parentFlight?: { readonly seq: number; readonly invalidate: () => void }
   ): Promise<GhAuthStatus> {
-    if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
     const normalizedHost = normalizeGitHubHost(host)
-    const cacheKey = `auth:${normalizedHost}\0${ghExecutablePath.trim()}`
-    const epoch = getCacheEpoch()
-    const flightKey = `${epoch}\0${cacheKey}`
-    if (!force) {
-      const cached = memoryCache.get<GhAuthStatus>(cacheKey)
-      if (cached) {
-        return Promise.resolve(cached)
-      }
-      const existingFlight = authInFlight.get(flightKey)
-      if (existingFlight) {
-        return withAbortSignal(existingFlight, signal)
-      }
-    }
-    const pending = readAuthStatus(normalizedHost, force ? signal : undefined)
-      .then((status) => {
-        if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch) {
-          syncAuthIdentity(normalizedHost, status.username, status.authenticated)
-          memoryCache.set(cacheKey, status, { ttlMs: AUTH_CACHE_TTL_MS })
+    const cacheKey = `${normalizedHost}\0${ghExecutablePath.trim()}`
+    return authStatusCache.read(
+      cacheKey,
+      AUTH_CACHE_TTL_MS,
+      force,
+      signal,
+      (loadSignal) => readAuthStatus(normalizedHost, loadSignal),
+      {
+        overrideSeq: parentFlight?.seq,
+        onCommit: (status, flight) => {
+          if (!flight.syncAuthIdentity(normalizedHost, status.username, status.authenticated)) {
+            parentFlight?.invalidate()
+          }
         }
-        return status
-      })
-      .finally(() => {
-        if (authInFlight.get(flightKey) === pending) {
-          authInFlight.delete(flightKey)
-        }
-      })
-    if (!force) {
-      authInFlight.set(flightKey, pending)
-    }
-    return withAbortSignal(pending, signal)
+      }
+    )
   }
 
   async function resolvePullRequestByHead(opts: {
@@ -3491,7 +3568,11 @@ export function createGhCliGitHubAdapter(
     workspacePath: string,
     configuredHost: string,
     ghExecutablePath: string,
-    opts?: { readonly signal?: AbortSignal; readonly sessionId?: string }
+    opts?: {
+      readonly signal?: AbortSignal
+      readonly sessionId?: string
+      readonly parentFlight?: { readonly seq: number; readonly invalidate: () => void }
+    }
   ): Promise<WorkspaceGitHubStatus> {
     const signal = opts?.signal
     const repo = await detectRepoContext(workspacePath, configuredHost, signal, opts?.sessionId)
@@ -3537,7 +3618,7 @@ export function createGhCliGitHubAdapter(
 
     const remote = repo.remote
     const host = remote.host
-    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal)
+    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight)
     let effectiveRemote = remote
     let effectiveAuth = auth
 
@@ -3577,7 +3658,7 @@ export function createGhCliGitHubAdapter(
             const candidateAuth =
               candidateHost === normalizeGitHubHost(host)
                 ? auth
-                : await cachedReadAuthStatus(candidateHost, ghExecutablePath, signal)
+                : await cachedReadAuthStatus(candidateHost, ghExecutablePath, signal, false, opts?.parentFlight)
             if (!candidateAuth.installed || !candidateAuth.authenticated) continue
             try {
               const res = await cli.runGh(
@@ -3679,28 +3760,33 @@ export function createGhCliGitHubAdapter(
       const flightKey = `${epoch}\0${cacheKey}`
       const existingFlight = workspaceInFlight.get(flightKey)
       if (!force && existingFlight) {
-        return withAbortSignal(existingFlight, signal).then(withSettingDefaults)
+        return withAbortSignal(existingFlight.promise, signal).then(withSettingDefaults)
       }
+      const workspaceToken: WorkspaceFlightToken = { seq: ++globalFlightSeq, invalidated: false }
+      activeWorkspaceFlights.add(workspaceToken)
       const pending = computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, {
         signal,
-        sessionId
+        sessionId,
+        parentFlight: {
+          seq: workspaceToken.seq,
+          invalidate: () => {
+            workspaceToken.invalidated = true
+          }
+        }
       })
         .then((status) => {
-          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch) {
+          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && !workspaceToken.invalidated) {
             memoryCache.set(cacheKey, status, { ttlMs: WORKSPACE_STATUS_CACHE_TTL_MS })
-          }
-          if (workspaceInFlight.get(flightKey) === pending) {
-            workspaceInFlight.delete(flightKey)
           }
           return status
         })
-        .catch((err) => {
-          if (workspaceInFlight.get(flightKey) === pending) {
+        .finally(() => {
+          activeWorkspaceFlights.delete(workspaceToken)
+          if (workspaceInFlight.get(flightKey)?.promise === pending) {
             workspaceInFlight.delete(flightKey)
           }
-          throw err
         })
-      workspaceInFlight.set(flightKey, pending)
+      workspaceInFlight.set(flightKey, { promise: pending, seq: workspaceToken.seq })
       return withAbortSignal(pending, signal).then(withSettingDefaults)
     },
 
@@ -4668,9 +4754,9 @@ export function createGhCliGitHubAdapter(
         },
         {
           shouldCache: (val) => !val.partialFailures?.length,
-          onCommit: (val) => {
+          onCommit: (val, flight) => {
             if (val.viewerLogin) {
-              syncAuthIdentity(host, val.viewerLogin, true)
+              flight.syncAuthIdentity(host, val.viewerLogin, true)
             }
           }
         }
@@ -4695,7 +4781,7 @@ export function createGhCliGitHubAdapter(
         30_000,
         force,
         signal,
-        async (loadSignal) => {
+        async (loadSignal, flight) => {
           try {
             const res = await runGhWithRetry(
               [
@@ -4786,6 +4872,11 @@ export function createGhCliGitHubAdapter(
                   } | null
                 } | null
               }
+            }
+            const viewerLogin = payload.data?.viewer?.login?.trim() || null
+            // Record viewer identity before check pagination so a later page failure still purges prior-account caches.
+            if (viewerLogin && flight.isCurrent()) {
+              flight.syncAuthIdentity(host, viewerLogin, true)
             }
             const repository = payload.data?.repository
             const pr = repository?.pullRequest
@@ -5002,10 +5093,10 @@ export function createGhCliGitHubAdapter(
           }
         },
         {
-          onCommit: (detail) => {
+          onCommit: (detail, flight) => {
             if (!detail) return
-            if (detail.viewerLogin) {
-              syncAuthIdentity(host, detail.viewerLogin, true)
+            if (detail.viewerLogin && !flight.syncAuthIdentity(host, detail.viewerLogin, true)) {
+              return
             }
             if (detail.id) {
               prNodeCache.setEntry(cacheKey, { id: detail.id, headRefOid: detail.headRefOid }, 300_000)
@@ -5916,7 +6007,7 @@ export function createGhCliGitHubAdapter(
         const persistedHit = readPersistedRepoList(persistKey, targetHost, reposRoot)
         if (persistedHit) {
           if (!lastAuthIdentityByHost.has(targetHost) && persistedHit.viewerLogin) {
-            syncAuthIdentity(targetHost, persistedHit.viewerLogin, true)
+            hydrateAuthIdentity(targetHost, persistedHit.viewerLogin)
           }
           return formatRepoListResponse(persistedHit, true)
         }
@@ -5998,22 +6089,25 @@ export function createGhCliGitHubAdapter(
           }
         },
         {
-          onCommit: (entry) => {
-            if (entry.viewerLogin) {
-              syncAuthIdentity(targetHost, entry.viewerLogin, true)
+          onCommit: (entry, flight) => {
+            if (entry.viewerLogin && !flight.syncAuthIdentity(targetHost, entry.viewerLogin, true)) {
+              return
             }
             if (!cursor) {
               writePersistedRepoList(persistKey, entry)
             }
           },
-          onError: (err) => {
+          onError: (err, flight) => {
             const code = err instanceof PluginError ? err.code : undefined
-            if (code === 'GH_NOT_INSTALLED' || code === 'GH_UNAUTHENTICATED') {
+            if (code === 'GH_UNAUTHENTICATED') {
+              if (!flight.syncAuthIdentity(targetHost, null, false)) return
               deletePersistedRepoList(persistKey)
-              repoListCache.delete(cacheKey)
-              if (code === 'GH_UNAUTHENTICATED') {
-                syncAuthIdentity(targetHost, null, false)
-              }
+              repoListCache.delete(cacheKey, flight.seq)
+            } else if (code === 'GH_NOT_INSTALLED') {
+              const latestIdentity = lastAuthIdentityByHost.get(targetHost)
+              if (latestIdentity && latestIdentity.seq > flight.seq) return
+              deletePersistedRepoList(persistKey)
+              repoListCache.delete(cacheKey, flight.seq)
             }
           }
         }
@@ -6108,9 +6202,9 @@ export function createGhCliGitHubAdapter(
           }
         },
         {
-          onCommit: (list) => {
+          onCommit: (list, flight) => {
             if (list.viewerLogin) {
-              syncAuthIdentity(host, list.viewerLogin, true)
+              flight.syncAuthIdentity(host, list.viewerLogin, true)
             }
           }
         }

@@ -5192,4 +5192,596 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     expect(detailCalls).toBe(2)
     expect(warmDetail?.title).toBe('Fresh Bob PR 19')
   })
+
+  it('invalidates previous account memory and persisted repos when PR detail check pagination fails after account switch', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-pr-checks-fail-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: memoryCache } = createMemoryCache()
+      const { handle: persistCache, store: persistStore } = createMemoryCache()
+      const { provider } = createMockVcs()
+
+      let currentUser = 'bob'
+      let repoCalls = 0
+      let detailCalls = 0
+
+      const { runner } = createMockGh((args) => {
+        const queryArg = getGraphqlField(args, 'query') ?? ''
+        if (queryArg.includes('repositories(first: $limit')) {
+          repoCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: currentUser,
+                  repositories: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [
+                      {
+                        name: `${currentUser}-app`,
+                        nameWithOwner: `${currentUser}/${currentUser}-app`,
+                        description: null,
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: `https://github.com/${currentUser}/${currentUser}-app`,
+                        owner: { login: currentUser, avatarUrl: null }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        if (args.includes('after=CHK_PAGE_2')) {
+          throw new CliCommandError('gh', args, 1, '', 'GraphQL: check pagination unavailable')
+        }
+        if (queryArg.includes('viewerPermission')) {
+          detailCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: { login: currentUser },
+                repository: {
+                  nameWithOwner: 'CherryHQ/cherry-studio',
+                  viewerPermission: 'WRITE',
+                  pullRequest: {
+                    id: `PR_21_${currentUser}`,
+                    number: 21,
+                    title: `PR 21 for ${currentUser}`,
+                    body: '',
+                    state: 'OPEN',
+                    isDraft: false,
+                    url: 'https://github.com/CherryHQ/cherry-studio/pull/21',
+                    updatedAt: '2026-12-03T00:00:00Z',
+                    headRefName: 'feat/21',
+                    baseRefName: 'main',
+                    baseRefOid: '1'.repeat(40),
+                    headRefOid: '2'.repeat(40),
+                    additions: 1,
+                    deletions: 0,
+                    changedFiles: 1,
+                    mergeable: 'MERGEABLE',
+                    mergeStateStatus: 'CLEAN',
+                    reviewDecision: null,
+                    author: { login: currentUser, avatarUrl: null },
+                    labels: { nodes: [] },
+                    reviewRequests: { nodes: [] },
+                    commits: {
+                      nodes: [
+                        {
+                          commit: {
+                            statusCheckRollup: {
+                              state: 'PENDING',
+                              contexts: {
+                                totalCount: 101,
+                                pageInfo: { hasNextPage: true, endCursor: 'CHK_PAGE_2' },
+                                nodes: []
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    commitList: { nodes: [] },
+                    reviews: { nodes: [] },
+                    comments: { nodes: [] },
+                    reviewThreads: { nodes: [] },
+                    files: { nodes: [] }
+                  }
+                }
+              }
+            })
+          }
+        }
+        return { stdout: JSON.stringify({ data: {} }) }
+      })
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache,
+        persistCache
+      })
+
+      // Warm Bob's repo list in memory and persistence.
+      const bobRepos = await adapter.listAccountRepos({})
+      expect(bobRepos.viewerLogin).toBe('bob')
+      expect(bobRepos.items[0]?.nameWithOwner).toBe('bob/bob-app')
+      expect(repoCalls).toBe(1)
+      expect(persistStore.size).toBe(1)
+
+      // Switch account to Alice; PR detail observes Alice on page 1 then fails on checks page 2.
+      currentUser = 'alice'
+      await expect(adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 21)).rejects.toThrow()
+      expect(detailCalls).toBe(1)
+
+      // Bob's persisted and in-memory repo snapshots must already be purged.
+      expect(persistStore.size).toBe(0)
+      const afterSwitch = await adapter.listAccountRepos({})
+      expect(repoCalls).toBe(2)
+      expect(afterSwitch.viewerLogin).toBe('alice')
+      expect(afterSwitch.stale).toBeFalsy()
+      expect(afterSwitch.items[0]?.nameWithOwner).toBe('alice/alice-app')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fences delayed cold-start PR detail check pagination against an intervening repo refresh for another account', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-cold-pr-race-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: memoryCache } = createMemoryCache()
+      const { handle: persistCache, store: persistStore } = createMemoryCache()
+      const { provider } = createMockVcs()
+
+      let currentUser = 'alice'
+      let repoCalls = 0
+      let detailCalls = 0
+      let page2Requested = false
+      let resolveCheckPage2!: (res: { stdout: string; stderr: string }) => void
+      let nodeQueryCalls = 0
+      const viewedMutations: string[] = []
+
+      const makeDetailPage1 = (viewerLogin: string, hasMoreChecks: boolean) =>
+        JSON.stringify({
+          data: {
+            viewer: { login: viewerLogin },
+            repository: {
+              nameWithOwner: 'CherryHQ/cherry-studio',
+              viewerPermission: 'WRITE',
+              pullRequest: {
+                id: `PR_22_${viewerLogin}`,
+                number: 22,
+                title: `PR 22 for ${viewerLogin}`,
+                body: '',
+                state: 'OPEN',
+                isDraft: false,
+                url: 'https://github.com/CherryHQ/cherry-studio/pull/22',
+                updatedAt: '2026-12-03T00:00:00Z',
+                headRefName: 'feat/22',
+                baseRefName: 'main',
+                baseRefOid: '1'.repeat(40),
+                headRefOid: '2'.repeat(40),
+                additions: 1,
+                deletions: 0,
+                changedFiles: 1,
+                mergeable: 'MERGEABLE',
+                mergeStateStatus: 'CLEAN',
+                reviewDecision: null,
+                author: { login: viewerLogin, avatarUrl: null },
+                labels: { nodes: [] },
+                reviewRequests: { nodes: [] },
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        statusCheckRollup: {
+                          state: 'SUCCESS',
+                          contexts: {
+                            totalCount: hasMoreChecks ? 101 : 1,
+                            pageInfo: { hasNextPage: hasMoreChecks, endCursor: hasMoreChecks ? 'CHK_PAGE_2' : null },
+                            nodes: []
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                commitList: { nodes: [] },
+                reviews: { nodes: [] },
+                comments: { nodes: [] },
+                reviewThreads: { nodes: [] },
+                files: { nodes: [] }
+              }
+            }
+          }
+        })
+
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args, opts) => {
+          const queryArg = getGraphqlField(args, 'query') ?? ''
+          if (args.includes('after=CHK_PAGE_2')) {
+            page2Requested = true
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveCheckPage2 = resolve
+            })
+          }
+          if (queryArg.includes('repositories(first: $limit')) {
+            repoCalls += 1
+            return {
+              stdout: JSON.stringify({
+                data: {
+                  viewer: {
+                    login: currentUser,
+                    repositories: {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: [
+                        {
+                          name: `${currentUser}-app`,
+                          nameWithOwner: `${currentUser}/${currentUser}-app`,
+                          description: null,
+                          isPrivate: false,
+                          isArchived: false,
+                          pushedAt: '2026-12-10T00:00:00Z',
+                          url: `https://github.com/${currentUser}/${currentUser}-app`,
+                          owner: { login: currentUser, avatarUrl: null }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }),
+              stderr: ''
+            }
+          }
+          if (queryArg.includes('viewerPermission')) {
+            detailCalls += 1
+            return { stdout: makeDetailPage1(currentUser, detailCalls === 1), stderr: '' }
+          }
+          if (queryArg.includes('headRefOid') && !queryArg.includes('viewerPermission')) {
+            nodeQueryCalls += 1
+            return {
+              stdout: JSON.stringify({
+                data: { repository: { pullRequest: { id: `PR_22_${currentUser}`, headRefOid: '2'.repeat(40) } } }
+              }),
+              stderr: ''
+            }
+          }
+          if (opts?.input) {
+            viewedMutations.push(opts.input)
+            return { stdout: JSON.stringify({ data: { markFileAsViewed: { clientMutationId: null } } }), stderr: '' }
+          }
+          return { stdout: JSON.stringify({ data: {} }), stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache,
+        persistCache
+      })
+
+      // Cold adapter: start Alice's PR detail and pause before checks page 2 resolves.
+      const aliceDetailPromise = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 22)
+      await vi.waitFor(() => expect(page2Requested).toBe(true))
+
+      // Switch to Bob and complete a forced repo refresh before Alice's page 2 resolves.
+      currentUser = 'bob'
+      const bobRepos = await adapter.listAccountRepos({ force: true })
+      expect(bobRepos.viewerLogin).toBe('bob')
+      expect(bobRepos.items[0]?.nameWithOwner).toBe('bob/bob-app')
+      expect(persistStore.size).toBe(1)
+
+      // Now let Alice's delayed checks page 2 finish.
+      resolveCheckPage2({
+        stdout: JSON.stringify({
+          data: {
+            repository: {
+              pullRequest: {
+                commits: {
+                  nodes: [
+                    {
+                      commit: {
+                        statusCheckRollup: {
+                          state: 'SUCCESS',
+                          contexts: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }),
+        stderr: ''
+      })
+      await aliceDetailPromise
+
+      // Bob's memory and persisted repo snapshots must remain intact.
+      expect(persistStore.size).toBe(1)
+      const bobReposWarm = await adapter.listAccountRepos({})
+      expect(repoCalls).toBe(1)
+      expect(bobReposWarm.viewerLogin).toBe('bob')
+      expect(bobReposWarm.stale).toBeFalsy()
+      expect(bobReposWarm.items[0]?.nameWithOwner).toBe('bob/bob-app')
+
+      // Alice's stale PR node must not be published into prNodeCache.
+      await adapter.setRepoFileViewed('CherryHQ', 'cherry-studio', 22, 'README.md', true)
+      expect(nodeQueryCalls).toBe(1)
+      expect(viewedMutations[0]).toContain('PR_22_bob')
+
+      // Alice's stale PR detail must not be cached in prDetailCache.
+      const bobDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 22)
+      expect(detailCalls).toBe(2)
+      expect(bobDetail?.title).toBe('PR 22 for bob')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves newer forced repo refresh when an older account-switch refresh finishes first', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-older-switch-order-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: memoryCache } = createMemoryCache()
+      const { handle: persistCache } = createMemoryCache()
+      const { provider } = createMockVcs()
+
+      const makeRepoPayload = (user: string) =>
+        JSON.stringify({
+          data: {
+            viewer: {
+              login: user,
+              repositories: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [
+                  {
+                    name: `${user}-app`,
+                    nameWithOwner: `${user}/${user}-app`,
+                    description: null,
+                    isPrivate: false,
+                    isArchived: false,
+                    pushedAt: '2026-12-10T00:00:00Z',
+                    url: `https://github.com/${user}/${user}-app`,
+                    owner: { login: user, avatarUrl: null }
+                  }
+                ]
+              }
+            }
+          }
+        })
+
+      // Seed Carol's persisted snapshot to hydrate a previously known identity.
+      persistCache.set(`repoList:v1:github.com:${reposDir}:50`, {
+        viewerLogin: 'carol',
+        host: 'github.com',
+        reposRoot: reposDir,
+        items: [
+          {
+            owner: 'carol',
+            repo: 'carol-app',
+            nameWithOwner: 'carol/carol-app',
+            ownerAvatarUrl: null,
+            description: null,
+            isPrivate: false,
+            isArchived: false,
+            defaultBranch: null,
+            pushedAt: '2026-12-10T00:00:00Z',
+            url: 'https://github.com/carol/carol-app',
+            localPath: path.join(reposDir, 'github.com', 'carol', 'carol-app')
+          }
+        ],
+        hasMore: false,
+        endCursor: null
+      })
+
+      let repoCalls = 0
+      let resolveAlice!: (res: { stdout: string; stderr: string }) => void
+      let resolveBob!: (res: { stdout: string; stderr: string }) => void
+
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async () => {
+          repoCalls += 1
+          if (repoCalls === 1) {
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveAlice = resolve
+            })
+          }
+          if (repoCalls === 2) {
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveBob = resolve
+            })
+          }
+          return { stdout: makeRepoPayload('unexpected'), stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache,
+        persistCache
+      })
+
+      // Hydrate Carol from persisted snapshot.
+      const hydrated = await adapter.listAccountRepos({})
+      expect(hydrated.stale).toBe(true)
+      expect(hydrated.viewerLogin).toBe('carol')
+      expect(repoCalls).toBe(0)
+
+      // Start overlapping forced refreshes: Alice first, then Bob.
+      const alicePromise = adapter.listAccountRepos({ force: true })
+      await vi.waitFor(() => expect(repoCalls).toBe(1))
+      const bobPromise = adapter.listAccountRepos({ force: true })
+      await vi.waitFor(() => expect(repoCalls).toBe(2))
+
+      // Settle in request order: Alice completes first, then Bob completes second.
+      resolveAlice({ stdout: makeRepoPayload('alice'), stderr: '' })
+      const aliceRes = await alicePromise
+      expect(aliceRes.viewerLogin).toBe('alice')
+
+      resolveBob({ stdout: makeRepoPayload('bob'), stderr: '' })
+      const bobRes = await bobPromise
+      expect(bobRes.viewerLogin).toBe('bob')
+
+      // Memory cache on the same adapter must serve Bob, not Alice.
+      const warm = await adapter.listAccountRepos({})
+      expect(repoCalls).toBe(2)
+      expect(warm.stale).toBeFalsy()
+      expect(warm.viewerLogin).toBe('bob')
+      expect(warm.items[0]?.nameWithOwner).toBe('bob/bob-app')
+
+      // Restarted adapter reading persistCache must also serve Bob, not Alice.
+      const restarted = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache
+      })
+      const persisted = await restarted.listAccountRepos({})
+      expect(repoCalls).toBe(2)
+      expect(persisted.stale).toBe(true)
+      expect(persisted.viewerLogin).toBe('bob')
+      expect(persisted.items[0]?.nameWithOwner).toBe('bob/bob-app')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fences cold-start PR detail whose initial response arrives after a newer account repo refresh finishes', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-cold-pr-page1-race-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: memoryCache } = createMemoryCache()
+      const { handle: persistCache, store: persistStore } = createMemoryCache()
+      const { provider } = createMockVcs()
+
+      let detailCalls = 0
+      let repoCalls = 0
+      let resolveAlicePage1!: (res: { stdout: string; stderr: string }) => void
+
+      const makeDetail = (viewerLogin: string) =>
+        JSON.stringify({
+          data: {
+            viewer: { login: viewerLogin },
+            repository: {
+              nameWithOwner: 'CherryHQ/cherry-studio',
+              viewerPermission: 'WRITE',
+              pullRequest: {
+                id: `PR_23_${viewerLogin}`,
+                number: 23,
+                title: `PR 23 for ${viewerLogin}`,
+                body: '',
+                state: 'OPEN',
+                isDraft: false,
+                url: 'https://github.com/CherryHQ/cherry-studio/pull/23',
+                updatedAt: '2026-12-03T00:00:00Z',
+                headRefName: 'feat/23',
+                baseRefName: 'main',
+                baseRefOid: '1'.repeat(40),
+                headRefOid: '2'.repeat(40),
+                additions: 1,
+                deletions: 0,
+                changedFiles: 1,
+                mergeable: 'MERGEABLE',
+                mergeStateStatus: 'CLEAN',
+                reviewDecision: null,
+                author: { login: viewerLogin, avatarUrl: null },
+                labels: { nodes: [] },
+                reviewRequests: { nodes: [] },
+                commits: { nodes: [] },
+                commitList: { nodes: [] },
+                reviews: { nodes: [] },
+                comments: { nodes: [] },
+                reviewThreads: { nodes: [] },
+                files: { nodes: [] }
+              }
+            }
+          }
+        })
+
+      const runner: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args) => {
+          const queryArg = getGraphqlField(args, 'query') ?? ''
+          if (queryArg.includes('viewerPermission')) {
+            detailCalls += 1
+            if (detailCalls === 1) {
+              return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+                resolveAlicePage1 = resolve
+              })
+            }
+            return { stdout: makeDetail('bob'), stderr: '' }
+          }
+          if (queryArg.includes('repositories(first: $limit')) {
+            repoCalls += 1
+            return {
+              stdout: JSON.stringify({
+                data: {
+                  viewer: {
+                    login: 'bob',
+                    repositories: {
+                      pageInfo: { hasNextPage: false, endCursor: null },
+                      nodes: [
+                        {
+                          name: 'bob-app',
+                          nameWithOwner: 'bob/bob-app',
+                          description: null,
+                          isPrivate: false,
+                          isArchived: false,
+                          pushedAt: '2026-12-10T00:00:00Z',
+                          url: 'https://github.com/bob/bob-app',
+                          owner: { login: 'bob', avatarUrl: null }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: JSON.stringify({ data: {} }), stderr: '' }
+        })
+      }
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache,
+        persistCache
+      })
+
+      const aliceDetail = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 23)
+      await vi.waitFor(() => expect(detailCalls).toBe(1))
+
+      // Bob completes a newer forced repo refresh on the cold adapter before Alice's page 1 arrives.
+      const bobRepos = await adapter.listAccountRepos({ force: true })
+      expect(bobRepos.viewerLogin).toBe('bob')
+      expect(persistStore.size).toBe(1)
+
+      resolveAlicePage1({ stdout: makeDetail('alice'), stderr: '' })
+      await aliceDetail
+
+      // Bob's memory and persisted snapshots must survive, and Alice's detail must not be cached.
+      expect(persistStore.size).toBe(1)
+      const warmBobRepos = await adapter.listAccountRepos({})
+      expect(repoCalls).toBe(1)
+      expect(warmBobRepos.viewerLogin).toBe('bob')
+      expect(warmBobRepos.stale).toBeFalsy()
+
+      const bobDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 23)
+      expect(detailCalls).toBe(2)
+      expect(bobDetail?.title).toBe('PR 23 for bob')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
 })
