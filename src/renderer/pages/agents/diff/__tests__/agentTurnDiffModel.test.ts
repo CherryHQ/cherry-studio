@@ -233,7 +233,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
         writtenPaths: ['/ws/src/updated.ts', '/ws/src/added.ts'],
         blocks: [
           { type: 'diff', path: '/ws/src/updated.ts', oldText: 'const v = 1', newText: 'const v = 2' },
-          { type: 'diff', path: '/ws/src/added.ts', newText: 'export const added = true\nline 2' }
+          { type: 'diff', path: '/ws/src/added.ts', changeKind: 'added', newText: 'export const added = true\nline 2' }
         ]
       }
     })
@@ -247,7 +247,9 @@ describe('buildAgentSessionTurnDiffModel', () => {
         title: '/ws/src/obsolete.ts',
         category: 'file',
         status: 'completed',
-        blocks: [{ type: 'diff', path: '/ws/src/obsolete.ts', oldText: 'old1\nold2', newText: '' }]
+        blocks: [
+          { type: 'diff', path: '/ws/src/obsolete.ts', changeKind: 'deleted', oldText: 'old1\nold2', newText: '' }
+        ]
       }
     })
 
@@ -353,6 +355,44 @@ describe('buildAgentSessionTurnDiffModel', () => {
       { oldString: '', newString: 'added line', oldStartLine: 1, newStartLine: 1 },
       { oldString: 'a', newString: 'b', oldStartLine: 20, newStartLine: 21 }
     ])
+  })
+
+  it('does not unwind edits across an overwrite with an unknown baseline', () => {
+    const edit = makeToolPart({
+      toolCallId: 'e',
+      toolName: 'Edit',
+      input: { file_path: '/ws/a.ts', old_string: 'old', new_string: 'new' }
+    })
+    const write = makeToolPart({
+      toolCallId: 'w',
+      toolName: 'Write',
+      input: {},
+      canonicalTool: { kind: 'write', filePath: '/ws/a.ts', content: 'new in unrelated text' }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit, write])], {}, '/ws')
+    expect(model.toolDiffById.has('w')).toBe(false)
+    expect(
+      reconstructScopedFileContents(model, TOOL_CALL_SCOPE_PREFIX + 'e', 'a.ts', 'new in unrelated text')
+    ).toBeNull()
+  })
+
+  it('keeps emptied files editable and hides totals for ambiguous additions', () => {
+    const edit = makeToolPart({
+      toolCallId: 'e',
+      toolName: 'fileChange',
+      input: {},
+      canonicalTool: {
+        kind: 'generic',
+        name: 'fileChange',
+        title: 'Edit files',
+        blocks: [
+          { type: 'diff', path: '/ws/a.ts', oldText: 'before', newText: '' },
+          { type: 'diff', path: '/ws/b.ts', changeKind: 'unknown', newText: 'replacement' }
+        ]
+      }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('turn', 'assistant', [edit])], {}, '/ws')
+    expect(model.sessionFiles).toMatchObject([{ path: 'a.ts', kind: 'modified', deletions: 1 }])
   })
 
   it('counts legacy edits without assuming an unqualified write created a file', () => {

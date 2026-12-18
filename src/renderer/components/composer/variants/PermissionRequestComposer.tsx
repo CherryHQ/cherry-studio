@@ -266,7 +266,9 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
     return (
       <div className="space-y-2 px-3 py-2">
         {typeof path === 'string' && <div className="break-all font-mono text-xs">{path}</div>}
-        <pre className="m-0 whitespace-pre-wrap break-all font-mono text-xs">{write.content}</pre>
+        <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
+          {write.content}
+        </pre>
       </div>
     )
   }

@@ -85,6 +85,7 @@ export const ToolContentBlockSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('diff'),
     path: z.string(),
+    changeKind: z.enum(['added', 'deleted', 'unknown']).optional(),
     oldText: z.string().nullish(),
     newText: z.string(),
     oldStartLine: z.number().int().positive().optional(),

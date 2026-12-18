@@ -220,6 +220,13 @@ export function buildAgentSessionTurnDiffModel(
       const toolMap = new Map<string, MutableFileAccumulator>()
       for (const payload of payloads) {
         const displayPath = normalizeDiffDisplayPath(payload.filePath, workspacePath)
+        // Keep unknown overwrites as reconstruction barriers without inventing a diff or line counts.
+        if (!payload.hunks.length) {
+          const list = fileTimeline.get(displayPath) ?? []
+          list.push({ turnId: message.id, toolCallId: view.id, changeKind: payload.changeKind, hunks: [] })
+          fileTimeline.set(displayPath, list)
+          continue
+        }
         let additions = 0
         let deletions = 0
         for (const hunk of payload.hunks) {
@@ -371,7 +378,7 @@ function reverseHunk(
 }
 
 function unwindStep(content: string, step: AgentFileEditStep): string | null {
-  if (step.replaceAll) return null
+  if (step.replaceAll || !step.hunks.length) return null
   let next = content
   for (let i = step.hunks.length - 1; i >= 0; i--) {
     const reversed = reverseHunk(next, step.hunks[i], step.changeKind, step.hunks.length === 1)

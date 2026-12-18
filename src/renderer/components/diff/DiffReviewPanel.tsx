@@ -132,10 +132,9 @@ function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string 
   const exact = files.find((file) => file.path === targetPath)
   if (exact) return exact
   const normalizedTarget = targetPath.replace(/\\/g, '/')
-  const normalizedMatch = files.find(
-    (file) => file.path === normalizedTarget || normalizedTarget.endsWith(`/${file.path}`)
-  )
-  return normalizedMatch ?? files[0]
+  const matches = files.filter((file) => file.path === normalizedTarget || normalizedTarget.endsWith('/' + file.path))
+  // A workspace can contain both tool.ts and src/tool.ts.
+  return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? files[0]
 }
 
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {

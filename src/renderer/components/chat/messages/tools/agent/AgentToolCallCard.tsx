@@ -147,7 +147,7 @@ export function AgentToolCallCard({
   const changes = useMemo(
     () =>
       phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
-        ? extractEditPayloads(canonicalTool, toolName ?? '', input)
+        ? extractEditPayloads(canonicalTool, toolName ?? '', input).filter((change) => change.hunks.length)
         : [],
     [canonicalTool, toolName, input, phase, isStreaming]
   )
@@ -251,13 +251,33 @@ export function AgentToolCallCard({
   const openDiffAction = showPanel && changes.length === 1 ? diffAction(changes[0]) : null
   let renderBody = presentation.renderBody
   if (showPanel && changes.length > 1) {
-    renderBody = () =>
-      changes.map((change) => (
-        <div key={change.filePath} className="flex items-center gap-2">
-          <ClickableFilePath compact path={change.filePath} interactive={change.changeKind !== 'deleted'} />
-          {diffAction(change)}
-        </div>
-      ))
+    const generic = canonicalTool?.kind === 'custom' ? canonicalTool.fallback : canonicalTool
+    const extras =
+      generic?.kind === 'generic'
+        ? resolveCanonicalToolPresentation(
+            {
+              ...generic,
+              blocks: generic.blocks?.filter((block) => block.type !== 'diff' || block.changeKind === 'unknown'),
+              locations: generic.locations?.filter(
+                (loc) => loc.line != null || !changes.some((change) => change.filePath === loc.path)
+              ),
+              output: undefined,
+              args: undefined
+            },
+            { toolCallId, hasError }
+          ).renderBody
+        : undefined
+    renderBody = () => (
+      <>
+        {changes.map((change) => (
+          <div key={change.filePath} className="flex items-center gap-2">
+            <ClickableFilePath compact path={change.filePath} interactive={change.changeKind !== 'deleted'} />
+            {diffAction(change)}
+          </div>
+        ))}
+        {extras?.()}
+      </>
+    )
   } else if (showPanel && fileMutation) {
     renderBody = undefined
   } else if (presentation.key === AgentToolsType.Write && changes.length) {

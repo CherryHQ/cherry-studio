@@ -170,7 +170,9 @@ export function extractEditPayloads(
     }
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()
-      if (!filePath || !canonical.created || canonical.content === undefined) return []
+      if (!filePath) return []
+      if (!canonical.created || canonical.content === undefined)
+        return [{ filePath, changeKind: 'modified', hunks: [] }]
       return [
         {
           filePath,
@@ -197,9 +199,14 @@ export function extractEditPayloads(
           newStartLine: block.newStartLine
         })
       )
-      const isAdded = hunks.every((h) => (h.oldString ?? '').length === 0 && (h.newString ?? '').length > 0)
-      const isDeleted = hunks.every((h) => (h.oldString ?? '').length > 0 && (h.newString ?? '').length === 0)
-      const changeKind: DiffFileChangeKind = isAdded ? 'added' : isDeleted ? 'deleted' : 'modified'
+      if (blocks.some((block) => block.changeKind === 'unknown')) {
+        return { filePath, changeKind: 'modified' as const, hunks: [] }
+      }
+      const changeKind: DiffFileChangeKind = blocks.every((b) => b.changeKind === 'added')
+        ? 'added'
+        : blocks.every((b) => b.changeKind === 'deleted')
+          ? 'deleted'
+          : 'modified'
       return { filePath, changeKind, hunks }
     })
   }
@@ -214,6 +221,7 @@ export function extractEditPayloads(
         : ''
   if (!filePath) return []
 
+  if (lowerName === 'write') return [{ filePath, changeKind: 'modified', hunks: [] }]
   if (lowerName === 'edit') {
     if (Array.isArray(input.edits)) {
       const hunks = collectLegacyEditsArray(input.edits)

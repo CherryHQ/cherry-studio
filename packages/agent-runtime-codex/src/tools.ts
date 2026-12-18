@@ -289,7 +289,6 @@ function formatFileChange(
     if (only.kind === 'add') {
       return {
         kind: 'write',
-        created: true,
         rawName: 'fileChange',
         title: only.path,
         status,
@@ -336,6 +335,9 @@ function formatFileChange(
       change.hunks.map((hunk) => ({
         type: 'diff' as const,
         path: change.path,
+        // Codex Add can overwrite an existing file without returning its previous contents.
+        ...(change.kind === 'add' && { changeKind: 'unknown' as const }),
+        ...(change.kind === 'delete' && { changeKind: 'deleted' as const }),
         ...(hunk.oldText !== undefined && { oldText: hunk.oldText }),
         newText: hunk.newText,
         ...(hunk.oldStartLine !== undefined && { oldStartLine: hunk.oldStartLine }),
