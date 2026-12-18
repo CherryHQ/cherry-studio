@@ -72,7 +72,11 @@ export function useMessageExportActions({
   }, [])
 
   const exportMessageAsMarkdown = useCallback(
-    async (message: MessageExportView, includeReasoning?: boolean) => {
+    async (message: MessageExportView, includeReasoning?: boolean, includeTools?: boolean) => {
+      if (includeTools) {
+        await exportContent([message], 'markdown-full')
+        return
+      }
       await exportContent([message], includeReasoning ? 'markdown-reason' : 'markdown')
     },
     [exportContent]

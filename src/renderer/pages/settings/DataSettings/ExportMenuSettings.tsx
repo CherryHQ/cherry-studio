@@ -23,6 +23,7 @@ const ExportMenuOptions: FC = () => {
     image: 'data.export.menus.image',
     markdown: 'data.export.menus.markdown',
     markdown_reason: 'data.export.menus.markdown_reason',
+    markdown_full: 'data.export.menus.markdown_full',
     notion: 'data.export.menus.notion',
     yuque: 'data.export.menus.yuque',
     joplin: 'data.export.menus.joplin',
@@ -73,6 +74,17 @@ const ExportMenuOptions: FC = () => {
             className="ml-auto"
             checked={exportMenuOptions.markdown_reason}
             onCheckedChange={(checked) => handleToggleOption('markdown_reason', checked)}
+          />
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+
+        <SettingRow>
+          <SettingRowTitle>{t('settings.data.export_menu.markdown_full')}</SettingRowTitle>
+          <Switch
+            className="ml-auto"
+            checked={exportMenuOptions.markdown_full}
+            onCheckedChange={(checked) => handleToggleOption('markdown_full', checked)}
+            aria-label={t('settings.data.export_menu.markdown_full')}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

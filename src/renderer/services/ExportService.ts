@@ -41,6 +41,7 @@ import {
   getToolCitationExport
 } from '@renderer/utils/message/find'
 import { getTopicMessages } from '@renderer/utils/message/getTopicMessages'
+import { getToolTranscriptMarkdown } from '@renderer/utils/message/toolExport'
 import type { ContentHash } from '@shared/data/types/file'
 import type { OutputFor } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema, type FileVersion } from '@shared/types/file'
@@ -280,8 +281,15 @@ const createBaseMarkdown = async (
   normalizeCitations: boolean = true,
   rawContentOverride?: string,
   attributeModel: boolean = false,
-  footnotePrefix?: string
-): Promise<{ titleSection: string; reasoningSection: string; contentSection: string; citation: string }> => {
+  footnotePrefix?: string,
+  includeTools: boolean = false
+): Promise<{
+  titleSection: string
+  reasoningSection: string
+  contentSection: string
+  citation: string
+  toolsSection: string
+}> => {
   const forceDollarMathInMarkdown = await preferenceService.get('data.export.markdown.force_dollar_math')
   const author = 'messageSnapshot' in message ? message.messageSnapshot : undefined
   // Fall back to the frozen author's model when the projection didn't populate a live `model`
@@ -354,7 +362,9 @@ const createBaseMarkdown = async (
     citation = formatCitationsAsFootnotes(citation, formatLabel)
   }
 
-  return { titleSection, reasoningSection, contentSection: processedContent, citation }
+  const toolsSection = includeTools ? getToolTranscriptMarkdown(message) : ''
+
+  return { titleSection, reasoningSection, contentSection: processedContent, citation, toolsSection }
 }
 
 export async function getMessageTitle(message: ExportableMessage, length = 30): Promise<string> {
@@ -395,24 +405,35 @@ const convertMessageToMarkdown = async (
   excludeCitations?: boolean,
   rawContentOverride?: string,
   attributeModel?: boolean,
-  footnotePrefix?: string
+  footnotePrefix?: string,
+  includeTools?: boolean
 ): Promise<string> => {
   const { excludeCitationsInExport, standardizeCitationsInExport } = await preferenceService.getMultiple({
     excludeCitationsInExport: 'data.export.markdown.exclude_citations',
     standardizeCitationsInExport: 'data.export.markdown.standardize_citations'
   })
-  const { titleSection, reasoningSection, contentSection, citation } = await createBaseMarkdown(
+  const { titleSection, reasoningSection, contentSection, citation, toolsSection } = await createBaseMarkdown(
     message,
     exportReasoning,
     excludeCitations ?? excludeCitationsInExport,
     standardizeCitationsInExport,
     rawContentOverride,
     attributeModel,
-    footnotePrefix
+    footnotePrefix,
+    includeTools
   )
-  return exportReasoning
-    ? [titleSection, '', reasoningSection, contentSection, citation].join('\n')
-    : [titleSection, '', contentSection, citation].join('\n')
+  // Preserve the legacy byte layout when tool export adds nothing: the base
+  // serializer always kept the empty reasoning spacer and the trailing
+  // newline from an empty citation, and `messagesToMarkdown` relies on that
+  // trailing newline for the `\n---\n` separator (`answer\n---\n` would parse
+  // as a Setext heading).
+  const baseSections = exportReasoning
+    ? [titleSection, '', reasoningSection, contentSection, citation]
+    : [titleSection, '', contentSection, citation]
+  if (toolsSection.trim()) {
+    baseSections.splice(baseSections.length - 1, 0, toolsSection)
+  }
+  return baseSections.join('\n')
 }
 
 export const messageToMarkdown = async (
@@ -429,12 +450,21 @@ export const messageToMarkdownWithReasoning = async (
   attributeModel?: boolean
 ): Promise<string> => convertMessageToMarkdown(message, true, excludeCitations, rawContentOverride, attributeModel)
 
+export const messageToMarkdownFull = async (
+  message: ExportableMessage,
+  excludeCitations?: boolean,
+  rawContentOverride?: string,
+  attributeModel?: boolean
+): Promise<string> =>
+  convertMessageToMarkdown(message, true, excludeCitations, rawContentOverride, attributeModel, undefined, true)
+
 export const messagesToMarkdown = async (
   messages: ExportableMessage[],
   exportReasoning?: boolean,
   excludeCitations?: boolean,
   rawContentOverrides?: Map<string, string>,
-  attributeModel?: boolean
+  attributeModel?: boolean,
+  includeTools?: boolean
 ): Promise<string> => {
   const markdowns = await Promise.all(
     messages.map((message, index) =>
@@ -444,12 +474,20 @@ export const messagesToMarkdown = async (
         excludeCitations,
         rawContentOverrides?.get(message.id),
         attributeModel,
-        messages.length > 1 ? String(index + 1) : undefined
+        messages.length > 1 ? String(index + 1) : undefined,
+        includeTools
       )
     )
   )
   return markdowns.join('\n---\n')
 }
+
+export const messagesToMarkdownFull = async (
+  messages: ExportableMessage[],
+  excludeCitations?: boolean,
+  rawContentOverrides?: Map<string, string>,
+  attributeModel?: boolean
+): Promise<string> => messagesToMarkdown(messages, true, excludeCitations, rawContentOverrides, attributeModel, true)
 
 export const topicToMarkdown = async (
   topic: Topic,
@@ -457,7 +495,8 @@ export const topicToMarkdown = async (
   excludeCitations?: boolean,
   rawContentOverrides?: Map<string, string>,
   messagesOverride?: ExportableMessage[],
-  attributeModel?: boolean
+  attributeModel?: boolean,
+  includeTools?: boolean
 ): Promise<string> => {
   const topicName = `# ${topic.name}`
 
@@ -469,12 +508,28 @@ export const topicToMarkdown = async (
     return (
       topicName +
       '\n\n' +
-      (await messagesToMarkdown(messages, exportReasoning, excludeCitations, rawContentOverrides, attributeModel))
+      (await messagesToMarkdown(
+        messages,
+        exportReasoning,
+        excludeCitations,
+        rawContentOverrides,
+        attributeModel,
+        includeTools
+      ))
     )
   }
 
   return topicName
 }
+
+export const topicToMarkdownFull = async (
+  topic: Topic,
+  excludeCitations?: boolean,
+  rawContentOverrides?: Map<string, string>,
+  messagesOverride?: ExportableMessage[],
+  attributeModel?: boolean
+): Promise<string> =>
+  topicToMarkdown(topic, true, excludeCitations, rawContentOverrides, messagesOverride, attributeModel, true)
 
 export const topicToPlainText = async (topic: Topic): Promise<string> => {
   const topicName = markdownToPlainText(topic.name).trim()
@@ -668,7 +723,8 @@ export const exportTopicAsMarkdown = async (
   topic: Topic,
   exportReasoning?: boolean,
   excludeCitations?: boolean,
-  chooseImageMode?: ImageModeChooser
+  chooseImageMode?: ImageModeChooser,
+  includeTools?: boolean
 ): Promise<void> => {
   if (getExportState()) {
     toast.warning(i18n.t('message.warn.export.exporting'))
@@ -684,7 +740,8 @@ export const exportTopicAsMarkdown = async (
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
-        (overrides) => topicToMarkdown(topic, exportReasoning, excludeCitations, overrides, messages ?? []),
+        (overrides) =>
+          topicToMarkdown(topic, exportReasoning, excludeCitations, overrides, messages ?? [], undefined, includeTools),
         chooseImageMode
       )
       if (!built) return
@@ -706,7 +763,8 @@ export const exportTopicAsMarkdown = async (
       const messages = await getTopicMessages(topic.id)
       const built = await buildMarkdownWithImages(
         messages ?? [],
-        (overrides) => topicToMarkdown(topic, exportReasoning, excludeCitations, overrides, messages ?? []),
+        (overrides) =>
+          topicToMarkdown(topic, exportReasoning, excludeCitations, overrides, messages ?? [], undefined, includeTools),
         chooseImageMode
       )
       if (!built) return
@@ -727,9 +785,10 @@ export const exportMessageAsMarkdown = async (
   message: ExportableMessage,
   exportReasoning?: boolean,
   excludeCitations?: boolean,
-  chooseImageMode?: ImageModeChooser
+  chooseImageMode?: ImageModeChooser,
+  includeTools?: boolean
 ): Promise<void> => {
-  await exportMessagesAsMarkdown([message], exportReasoning, undefined, chooseImageMode, excludeCitations)
+  await exportMessagesAsMarkdown([message], exportReasoning, undefined, chooseImageMode, excludeCitations, includeTools)
 }
 
 export const exportMessagesAsMarkdown = async (
@@ -737,7 +796,8 @@ export const exportMessagesAsMarkdown = async (
   exportReasoning?: boolean,
   title?: string,
   chooseImageMode?: ImageModeChooser,
-  excludeCitations?: boolean
+  excludeCitations?: boolean,
+  includeTools?: boolean
 ): Promise<boolean> => {
   if (messages.length === 0) return false
   if (getExportState()) {
@@ -754,7 +814,8 @@ export const exportMessagesAsMarkdown = async (
     const fileName = getMarkdownExportFilename(fileTitle, timestamp)
     const built = await buildMarkdownWithImages(
       messages,
-      (overrides) => messagesToMarkdown(messages, exportReasoning, excludeCitations, overrides),
+      (overrides) =>
+        messagesToMarkdown(messages, exportReasoning, excludeCitations, overrides, undefined, includeTools),
       chooseImageMode
     )
     if (!built) return false
@@ -788,8 +849,15 @@ export async function exportMessagesToTarget(
   options: { title?: string; exportToObsidian: ExportMessagesToObsidian; chooseImageMode: ImageModeChooser }
 ): Promise<boolean> {
   if (messages.length === 0) return false
-  if (target === 'markdown' || target === 'markdown-reason') {
-    return exportMessagesAsMarkdown(messages, target === 'markdown-reason', options.title, options.chooseImageMode)
+  if (target === 'markdown' || target === 'markdown-reason' || target === 'markdown-full') {
+    return exportMessagesAsMarkdown(
+      messages,
+      target === 'markdown-reason' || target === 'markdown-full',
+      options.title,
+      options.chooseImageMode,
+      undefined,
+      target === 'markdown-full'
+    )
   }
   const title = options.title ?? (await getMessageTitle(messages[0]))
   switch (target) {
