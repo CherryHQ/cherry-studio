@@ -1,5 +1,6 @@
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import { APICallError, generateText } from 'ai'
+import sharp from 'sharp'
 import { describe, expect, it, vi } from 'vitest'
 
 import { createRetryableWrap } from '../createRetryableWrap'
@@ -123,7 +124,7 @@ describe('reactiveMediaRetry', () => {
     expect(calls).toBe(2)
   })
 
-  it('isolates the newest bad media block on 400 corrupt-image rejection', async () => {
+  it('isolates the newest historical image block on 400 corrupt-image rejection', async () => {
     const prompts: LanguageModelV3CallOptions['prompt'][] = []
     let calls = 0
     const model = makeFakeModel(async (options) => {
@@ -147,25 +148,133 @@ describe('reactiveMediaRetry', () => {
       messages: [
         {
           role: 'user',
-          content: [{ type: 'file', data: Buffer.from('good'), mediaType: 'image/png', filename: 'good.png' }]
+          content: [{ type: 'file', data: Buffer.from('bad'), mediaType: 'image/png', filename: 'bad.png' }]
         },
         { role: 'assistant', content: [{ type: 'text', text: 'Ok' }] },
         {
           role: 'user',
-          content: [{ type: 'file', data: Buffer.from('bad'), mediaType: 'image/png', filename: 'bad.png' }]
+          content: [{ type: 'file', data: Buffer.from('good'), mediaType: 'image/png', filename: 'good.png' }]
         }
       ]
     })
 
     expect(result.text).toBe('isolated')
     expect(calls).toBe(2)
-    expect(prompts[1][0].content[0]).toMatchObject({ type: 'file', filename: 'good.png' })
-    expect(prompts[1][2].content[0]).toMatchObject({
+    expect(prompts[1][2].content[0]).toMatchObject({ type: 'file', filename: 'good.png' })
+    expect(prompts[1][0].content[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining(
         '[media omitted because the provider rejected this image payload (rejected by provider media validation); "bad.png"'
       )
     })
+  })
+
+  it('repairs user and tool WebP together without changing filenames or dropping images', async () => {
+    const webp = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'red' } })
+      .webp()
+      .toBuffer()
+    const base64 = webp.toString('base64')
+    const prompts: LanguageModelV3CallOptions['prompt'][] = []
+    const model = makeFakeModel(async ({ prompt }) => {
+      prompts.push(prompt)
+      if (prompts.length === 1)
+        throw new APICallError({
+          message: 'Unsupported image',
+          statusCode: 400,
+          url: 'https://provider.invalid',
+          requestBodyValues: {}
+        })
+      return okResult()
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    await generateText({
+      model: wrap(model),
+      maxRetries: 0,
+      messages: [
+        { role: 'user', content: [{ type: 'file', data: webp, mediaType: 'image/webp', filename: 'shot.webp' }] },
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c', toolName: 'read', input: {} }] },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 'c',
+              toolName: 'read',
+              output: {
+                type: 'content',
+                value: [
+                  { type: 'image-data', data: base64, mediaType: 'image/webp' },
+                  {
+                    type: 'file-data',
+                    data: `data:image/webp;base64,${base64}`,
+                    mediaType: 'image/webp',
+                    filename: 'tool.webp'
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    })
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1][0].content[0]).toMatchObject({
+      type: 'file',
+      filename: 'shot.webp',
+      mediaType: 'image/jpeg',
+      data: expect.any(Uint8Array)
+    })
+    expect(prompts[1][2].content[0]).toMatchObject({
+      output: {
+        value: [
+          { type: 'image-data', data: expect.stringMatching(/^\/9j\//), mediaType: 'image/jpeg' },
+          {
+            type: 'file-data',
+            data: expect.stringMatching(/^data:image\/jpeg;base64,\/9j\//),
+            mediaType: 'image/jpeg',
+            filename: 'tool.webp'
+          }
+        ]
+      }
+    })
+  })
+
+  it.each([
+    [400, 'Unsupported image'],
+    [400, 'Too many images'],
+    [413, 'Payload too large']
+  ] as const)('surfaces %s %s without removing current user or tool images', async (statusCode, message) => {
+    let calls = 0
+    const model = makeFakeModel(async () => {
+      if (++calls > 1) return okResult()
+      throw new APICallError({ message, statusCode, url: 'https://provider.invalid', requestBodyValues: {} })
+    })
+    const wrap = createRetryableWrap({ fallbacks: [], retryPolicy: policy(), requestRepairRetries: 2 })!
+    await expect(
+      generateText({
+        model: wrap(model),
+        maxRetries: 0,
+        messages: [
+          {
+            role: 'user',
+            content: [{ type: 'file', data: Buffer.from('bad'), mediaType: 'image/png', filename: 'bad.png' }]
+          },
+          { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'c', toolName: 'read', input: {} }] },
+          {
+            role: 'tool',
+            content: [
+              {
+                type: 'tool-result',
+                toolCallId: 'c',
+                toolName: 'read',
+                output: { type: 'content', value: [{ type: 'image-data', data: 'AAAA', mediaType: 'image/webp' }] }
+              }
+            ]
+          }
+        ]
+      })
+    ).rejects.toThrow(message)
+    expect(calls).toBe(1)
   })
 
   it('stops after 2 reactive retries and refuses unrelated 400, 409 conflict, and text-only prompts', async () => {
@@ -185,7 +294,15 @@ describe('reactiveMediaRetry', () => {
         model: wrap(persistent413),
         maxRetries: 0,
         messages: [
-          { role: 'user', content: [{ type: 'file', data: Buffer.from('h1'), mediaType: 'image/png' }] },
+          {
+            role: 'user',
+            content: [
+              { type: 'file', data: Buffer.from('h1'), mediaType: 'image/png' },
+              { type: 'file', data: Buffer.from('h2'), mediaType: 'image/png' },
+              { type: 'file', data: Buffer.from('h3'), mediaType: 'image/png' },
+              { type: 'file', data: Buffer.from('h4'), mediaType: 'image/png' }
+            ]
+          },
           { role: 'assistant', content: [{ type: 'text', text: 'Ok' }] },
           { role: 'user', content: [{ type: 'file', data: Buffer.from('c1'), mediaType: 'image/png' }] }
         ]
@@ -252,7 +369,9 @@ describe('reactiveMediaRetry', () => {
             { type: 'file', data: Buffer.from('pdf-1'), mediaType: 'application/pdf', filename: 'doc1.pdf' },
             { type: 'file', data: Buffer.from('pdf-2'), mediaType: 'application/pdf', filename: 'doc2.pdf' }
           ]
-        }
+        },
+        { role: 'assistant', content: 'OK' },
+        { role: 'user', content: 'Continue' }
       ]
     })
     expect(badRes.text).toBe('recovered-bad-image')

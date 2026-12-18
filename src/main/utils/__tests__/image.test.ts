@@ -7,6 +7,7 @@ import {
   cropPng,
   reencodeAsJpeg,
   reencodeImageSameDimensions,
+  reencodeImageToCompatibleFormat,
   transcodeToEntityWebp
 } from '../image'
 
@@ -127,6 +128,40 @@ describe('reencodeAsJpeg', () => {
   })
 })
 
+describe('outbound image compatibility', () => {
+  it.each([1, 0.5])('keeps transparency only when needed and within budget (alpha %s)', async (alpha) => {
+    const png = await sharp({
+      create: { width: 40, height: 20, channels: 4, background: { r: 255, g: 0, b: 0, alpha } }
+    })
+      .png()
+      .toBuffer()
+    expect((await sharp(png).metadata()).hasAlpha).toBe(true)
+    const current = await reencodeImageSameDimensions(png, 80, { targetWireBytes: 4096 })
+    const history = await compactHistoricalImage(png, { maxEdge: 20, targetWireBytes: 4096 })
+    const webp = await sharp(png).webp().toBuffer()
+    const retry = await reencodeImageToCompatibleFormat(webp)
+    const format = alpha === 1 ? 'jpeg' : 'png'
+    for (const [image, width] of [
+      [current, 40],
+      [history, 20],
+      [retry, 40]
+    ] as const) {
+      expect(image?.mimeType).toBe(`image/${format}`)
+      expect(await sharp(image!.data).metadata()).toMatchObject({ format, width, hasAlpha: alpha !== 1 })
+    }
+  })
+
+  it('flattens transparent pixels onto white when the PNG exceeds the wire budget', async () => {
+    const png = await sharp({ create: { width: 40, height: 20, channels: 4, background: '#00000000' } })
+      .png()
+      .toBuffer()
+    const history = await compactHistoricalImage(png, { maxEdge: 20, targetWireBytes: 1 })
+    expect(history?.mimeType).toBe('image/jpeg')
+    expect(await sharp(history!.data).metadata()).toMatchObject({ format: 'jpeg', width: 20 })
+    expect((await sharp(history!.data).stats()).channels.map((c) => c.min)).toEqual([255, 255, 255])
+  })
+})
+
 describe('animated image guards (Finding #11)', () => {
   it('skips reencodeImageSameDimensions and compactHistoricalImage for animated multi-frame WebP', async () => {
     const frame1 = await sharp({ create: { width: 16, height: 16, channels: 4, background: '#ff0000ff' } })
@@ -142,6 +177,7 @@ describe('animated image guards (Finding #11)', () => {
     expect(meta.pages).toBe(2)
 
     await expect(reencodeImageSameDimensions(animated)).resolves.toBeNull()
+    await expect(reencodeImageToCompatibleFormat(animated)).resolves.toBeNull()
     await expect(compactHistoricalImage(animated)).resolves.toBeNull()
   })
 })

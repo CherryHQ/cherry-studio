@@ -5,6 +5,7 @@ import type { CherryUIMessage } from '@shared/data/types/message'
 
 import {
   clearOutboundMediaVariantCacheForTest,
+  compactOutboundImageBase64,
   compactOutboundMedia,
   currentTurnMaxImageBytesFor,
   DEFAULT_UPSTREAM_BODY_LIMIT,
@@ -83,7 +84,19 @@ describe('outboundMediaBudget resolvers', () => {
 })
 
 describe('compactOutboundMedia', () => {
-  it('preserves current-turn dimensions (JPEG for opaque, WebP for alpha) while downscaling oversized historical images <= 1568px', async () => {
+  it('does not reuse a transparent PNG cached under a larger wire budget', async () => {
+    const png = await sharp({ create: { width: 256, height: 256, channels: 4, background: '#ff000080' } })
+      .png({ compressionLevel: 0 })
+      .toBuffer()
+    const data = png.toString('base64')
+    const large = await compactOutboundImageBase64(data, 'image/png', 'current-turn', 4096)
+    expect(large?.mimeType).toBe('image/png')
+    expect(large!.base64.length).toBeLessThanOrEqual(4096)
+    const small = await compactOutboundImageBase64(data, 'image/png', 'current-turn', large!.base64.length - 1)
+    expect(small?.mimeType).toBe('image/jpeg')
+  })
+
+  it('preserves current-turn dimensions (JPEG for opaque and over-budget alpha) while downscaling oversized historical images <= 1568px', async () => {
     const histUrl = await noisyPngDataUrl(2200, 1100, false)
     const currOpaqueUrl = await noisyPngDataUrl(1100, 1100, false)
     const currAlphaUrl = await noisyPngDataUrl(1100, 1100, true)
@@ -120,12 +133,15 @@ describe('compactOutboundMedia', () => {
     const currOpaqueMeta = await sharp(Buffer.from(currOpaquePart.url.split(',')[1], 'base64')).metadata()
     expect([currOpaqueMeta.width, currOpaqueMeta.height]).toEqual([1100, 1100])
 
-    expect(currAlphaPart.mediaType).toBe('image/webp')
+    expect(currAlphaPart.mediaType).toBe('image/jpeg')
+    expect(currAlphaPart.url.length).toBeLessThan(currAlphaUrl.length)
     const currAlphaMeta = await sharp(Buffer.from(currAlphaPart.url.split(',')[1], 'base64')).metadata()
+    expect(currAlphaMeta.format).toBe('jpeg')
     expect([currAlphaMeta.width, currAlphaMeta.height]).toEqual([1100, 1100])
 
     // Second pass hits the deterministic variant cache and produces byte-identical URLs.
     const second = await compactOutboundMedia(messages, { bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT })
+    expect((second.messages[2].parts[1] as { url: string }).url).toBe(currAlphaPart.url)
     expect((second.messages[0].parts[0] as { url: string }).url).toBe(histPart.url)
   })
 })

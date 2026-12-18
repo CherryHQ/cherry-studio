@@ -8,6 +8,8 @@ import {
   formatRejectedMediaPlaceholder,
   resolveProtectedMessageIndex
 } from '@main/ai/messages/outboundMediaBudget'
+import { type CompatibleImage, reencodeImageToCompatibleFormat } from '@main/utils/image'
+import { parseDataUrl } from '@shared/utils/dataUrl'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
@@ -40,24 +42,10 @@ function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined 
   return undefined
 }
 
-function modalityOf(mediaType: string): 'image' | 'pdf' | 'video' | 'audio' | 'media' {
-  if (mediaType.startsWith('image/')) return 'image'
-  if (mediaType === 'application/pdf') return 'pdf'
-  if (mediaType.startsWith('video/')) return 'video'
-  if (mediaType.startsWith('audio/')) return 'audio'
-  return 'media'
-}
-
 function isInlineDataContent(data: LanguageModelV3DataContent): boolean {
   if (data instanceof URL) return false
   if (typeof data === 'string') return !/^https?:\/\//i.test(data)
   return true
-}
-
-function inlineDataSize(data: LanguageModelV3DataContent): number {
-  if (typeof data === 'string') return data.length
-  if (data instanceof Uint8Array) return data.byteLength
-  return 0
 }
 
 function digestData(data: LanguageModelV3DataContent): string {
@@ -71,7 +59,7 @@ interface MediaLocation {
   mediaType: string
   filename?: string
   sha256: string
-  wireBytes: number
+  data: LanguageModelV3DataContent
 }
 
 function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocation[] {
@@ -87,7 +75,7 @@ function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocati
           mediaType: part.mediaType,
           filename: part.filename,
           sha256: digestData(part.data),
-          wireBytes: inlineDataSize(part.data)
+          data: part.data
         })
       })
     } else if (message.role === 'tool') {
@@ -102,7 +90,7 @@ function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocati
             mediaType: item.mediaType,
             filename: item.type === 'file-data' ? item.filename : undefined,
             sha256: digestData(item.data),
-            wireBytes: inlineDataSize(item.data)
+            data: item.data
           })
         })
       })
@@ -112,18 +100,37 @@ function collectPromptMediaLocations(prompt: LanguageModelV3Prompt): MediaLocati
   return locations
 }
 
-function rewritePromptWithPlaceholders(
+async function repairImage({ data, mediaType }: MediaLocation): Promise<CompatibleImage | null | undefined> {
+  if (mediaType === 'image/jpeg' || mediaType === 'image/png' || data instanceof URL) return
+  const parsed = typeof data === 'string' ? parseDataUrl(data) : null
+  if (parsed && !parsed.isBase64) return
+  const bytes = typeof data === 'string' ? Buffer.from(parsed?.data ?? data, 'base64') : data
+  return reencodeImageToCompatibleFormat(bytes).catch(() => null)
+}
+
+function encodeReplacement(original: string, image: CompatibleImage): string {
+  const base64 = image.data.toString('base64')
+  return parseDataUrl(original) ? `data:${image.mimeType};base64,${base64}` : base64
+}
+
+function rewritePrompt(
   prompt: LanguageModelV3Prompt,
-  replacements: ReadonlyMap<string, string>
+  replacements: ReadonlyMap<string, string | CompatibleImage>
 ): LanguageModelV3Prompt {
   return prompt.map((message, messageIndex) => {
     if (message.role === 'user') {
       let changed = false
       const content = message.content.map((part, partIndex) => {
-        const text = replacements.get(`u:${messageIndex}:${partIndex}`)
-        if (text === undefined) return part
+        const replacement = replacements.get(`u:${messageIndex}:${partIndex}`)
+        if (replacement === undefined || part.type !== 'file') return part
         changed = true
-        return { type: 'text' as const, text }
+        if (typeof replacement !== 'string')
+          return {
+            ...part,
+            mediaType: replacement.mimeType,
+            data: typeof part.data === 'string' ? encodeReplacement(part.data, replacement) : replacement.data
+          }
+        return { type: 'text' as const, text: replacement }
       })
       return changed ? { ...message, content } : message
     }
@@ -134,10 +141,12 @@ function rewritePromptWithPlaceholders(
         if (part.type !== 'tool-result' || part.output.type !== 'content') return part
         let valueChanged = false
         const value = part.output.value.map((item, valueIndex) => {
-          const text = replacements.get(`t:${messageIndex}:${partIndex}:${valueIndex}`)
-          if (text === undefined) return item
+          const replacement = replacements.get(`t:${messageIndex}:${partIndex}:${valueIndex}`)
+          if (replacement === undefined || (item.type !== 'image-data' && item.type !== 'file-data')) return item
           valueChanged = true
-          return { type: 'text' as const, text }
+          if (typeof replacement !== 'string')
+            return { ...item, mediaType: replacement.mimeType, data: encodeReplacement(item.data, replacement) }
+          return { type: 'text' as const, text: replacement }
         })
         if (!valueChanged) return part
         msgChanged = true
@@ -153,7 +162,7 @@ function rewritePromptWithPlaceholders(
 export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel> {
   const retryCap = Math.min(maxRetries, MAX_REACTIVE_MEDIA_RETRIES)
 
-  return ({ current, attempts }) => {
+  return async ({ current, attempts }) => {
     if (retryCap <= 0 || !isErrorAttempt(current) || current.options.abortSignal?.aborted) return
 
     const terminalError = getTerminalModelError(current.error)
@@ -175,57 +184,48 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
     if (candidates.length === 0) return
 
     const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
-    const replacements = new Map<string, string>()
+    const historical = candidates.filter((loc) => loc.messageIndex < protectedIndex)
+    const replacements = new Map<string, string | CompatibleImage>()
 
-    if (rejectionKind === 'payload-budget' || rejectionKind === 'image-budget') {
-      const historical = candidates.filter((loc) => loc.messageIndex < protectedIndex)
-      if (historical.length > 0) {
-        const removeCount = Math.max(1, Math.ceil(historical.length / 2))
-        for (const loc of historical.slice(0, removeCount)) {
-          replacements.set(
-            loc.id,
-            formatBudgetOmittedMediaPlaceholder({
-              name: loc.filename,
-              mimeType: loc.mediaType,
-              sha256: loc.sha256
-            })
-          )
-        }
-      } else {
-        const largest = [...candidates].sort((a, b) => b.wireBytes - a.wireBytes)[0]
+    if (rejectionKind === 'bad-image') {
+      for (const loc of candidates) {
+        if (current.options.abortSignal?.aborted) return
+        const image = await repairImage(loc)
+        if (image) replacements.set(loc.id, image)
+      }
+      const newest = historical.at(-1)
+      if (!replacements.size && newest) {
         replacements.set(
-          largest.id,
+          newest.id,
           formatRejectedMediaPlaceholder({
-            modality: modalityOf(largest.mediaType),
-            reason:
-              rejectionKind === 'image-budget' ? 'exceeds provider image limit' : 'exceeds provider payload limit',
-            name: largest.filename,
-            mimeType: largest.mediaType,
-            sha256: largest.sha256
+            modality: 'image',
+            reason: 'rejected by provider media validation',
+            name: newest.filename,
+            mimeType: newest.mediaType,
+            sha256: newest.sha256
           })
         )
       }
     } else {
-      const newest = candidates.at(-1)!
-      replacements.set(
-        newest.id,
-        formatRejectedMediaPlaceholder({
-          modality: modalityOf(newest.mediaType),
-          reason: 'rejected by provider media validation',
-          name: newest.filename,
-          mimeType: newest.mediaType,
-          sha256: newest.sha256
-        })
-      )
+      for (const loc of historical.slice(0, Math.ceil(historical.length / 2))) {
+        replacements.set(
+          loc.id,
+          formatBudgetOmittedMediaPlaceholder({
+            name: loc.filename,
+            mimeType: loc.mediaType,
+            sha256: loc.sha256
+          })
+        )
+      }
     }
 
-    if (replacements.size === 0) return
+    if (replacements.size === 0 || current.options.abortSignal?.aborted) return
 
     return {
       model: current.model,
       options: {
         ...current.options,
-        prompt: rewritePromptWithPlaceholders(current.options.prompt, replacements)
+        prompt: rewritePrompt(current.options.prompt, replacements)
       },
       maxAttempts: retryCap + 1
     }

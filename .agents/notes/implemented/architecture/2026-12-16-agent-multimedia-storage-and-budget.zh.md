@@ -37,8 +37,9 @@ Status: implemented
 ### L2 — 共享双区出站压缩与确定性缓存
 
 - `src/main/ai/messages/outboundMediaBudget.ts` 与 `src/main/utils/image.ts`（`reencodeImageSameDimensions`、`compactHistoricalImage`）按 `resolveProtectedMessageIndex` 区分两个区域：
-  - **当前轮：** 保持原始像素宽高不变；仅当图片超过 `currentTurnMaxBytes`（`min(1.5 MiB, bodyLimit / 8)`）时以质量 `80` 同尺寸重编码（不透明转 JPEG、含透明通道转 WebP），仅在更小时替换。
-  - **历史轮：** 对超出 `HISTORICAL_IMAGE_COMPACT_THRESHOLD`（线上 `256 KiB`）的图片按 `1568 px` 最长边缩小并按质量阶梯 `75 -> 60` 重编码（目标 `<= 384 KiB`），仅在更小时替换。
+  - **当前轮**仅在图片超过 `min(1.5 MiB, bodyLimit / 8)` 时同尺寸重编码，JPEG 质量为 `80`。
+  - **历史轮**将超过 `256 KiB` 的图片缩至最长边不超过 `1568 px`，目标为 `384 KiB`，JPEG 质量按 `75 -> 60` 调整。
+  - 两区均跳过动图，仅在编码结果更小时替换。全不透明的图片即使带 alpha 通道也转为 JPEG。实际透明的图片先尝试压缩级别为 `9` 的 PNG，若 base64 长度超过当前轮阈值或历史轮目标，则铺白底转 JPEG。这样可以避免把上游接受的 PNG 转成它可能拒绝的 WebP。缓存使用新版格式标识，当前轮标识还包含阈值。
 - 以 `${sha256(base64)}_${profile}` 为键在 64 项内存 LRU 与 `src/main/core/paths/pathRegistry.ts` 注册的可丢弃磁盘目录 `feature.ai.media_cache`（`Cache/AiMedia`）间确定性缓存变体，保障多轮重放 KV 缓存前缀一致。
 
 ### L3 — `pi-durable` 原生 `ContextEdit` 卸载、Chat 侧预算与无状态网关兜底
@@ -51,8 +52,9 @@ Status: implemented
 ### L4 — 拒单后自适应重试恢复（`reactiveMediaRetry.ts`）
 
 - `src/main/ai/runtime/aiSdk/retry/reactiveMediaRetry.ts` 接入 `createRetryableWrap.ts` 的 `requestRepairs`（单次调用最多触发 `MAX_REACTIVE_MEDIA_RETRIES = 2` 次，且绝不重放 Cherry Cloud 409 冲突）。
-- 收到 HTTP `413` 或可识别的超限 `400` 时，淘汰一半历史内联媒体（若无历史媒体则淘汰体积最大的一个）为 `[media omitted ...]` 占位文本后重试，不改写持久化历史。
-- 收到可识别的坏媒体 `400` 时，将最新的内联媒体块替换为 `[media omitted because the provider rejected this <modality> payload ...]` 后重试。
+- 收到 HTTP `413` 或可识别的超限 `400` 时，将一半符合条件的历史内联媒体替换为占位文本后重试。图片超限时只处理图片。
+- 收到可识别的坏图 `400` 时，先将能转码的非 PNG/JPEG 内联静态图片一起转为 PNG 或 JPEG 后重试。若没有图片可转码，仅隔离最新的历史内联图片。
+- 重试不改写持久化历史，也不删除当前轮的用户或工具媒体。无法修复或达到重试上限时，保留上游错误供现有 `data-error` 流程展示，避免模型在缺图时给出看似正常的回复。
 
 ## Alternatives considered
 
@@ -71,6 +73,6 @@ Status: implemented
 
 - Regression — `pnpm test:main`（19 个测试套件：`toolMediaStore`、`toolResultImageResources`、`mcpToolResources`、`outboundMediaBudget`、`multimediaPipeline.aimock.integration`、`utils` [mcp]、`mcpToolResourceRead`、`trimToolOutputs`、`AgentSessionMessageBackend`、`failureFacts`、`reactiveMediaRetry`、`createRetryableWrap`、`durableMediaExtension`、`anthropicAgent.integration`、`pathRegistry`、`image`、`AgentSessionMessageService`、`MessageService`、`applyMigrations.populated`）及 `AiService.test.ts`：在变基最新 `origin/main` 与 `0060_absent_boom_boom.sql` 后全部通过（666/666 + `AiService` 203/203）。
 - Regression — `pnpm exec vitest run src/shared/utils/__tests__/errorCategory.test.ts`：350/350 测试通过，覆盖 `err_http2_*` 流分类且保持既有错误分类稳定。
-- Regression — `pnpm test:main src/main/ai/messages/__tests__/multimediaPipeline.aimock.integration.test.ts`：基于 `@copilotkit/aimock` 的 3 个真实环回 HTTP 集成测试全部通过，端到端验证 `L2` 历史 JPEG 缩图（`1568x784`）、`L3` `cherry.image_offload` KV 前缀单调稳定性与非视觉切换降级/恢复、`L4` 真实 HTTP 413/400 重试及 Chat 出站裁剪。
+- Regression — `pnpm test:main src/main/ai/messages/__tests__/multimediaPipeline.aimock.integration.test.ts`：基于 `@copilotkit/aimock` 的 6 个真实环回 HTTP 集成测试全部通过，端到端验证 `L2` 历史 JPEG 缩图（`1568x784`）、`L3` `cherry.image_offload` KV 前缀单调稳定性与非视觉切换降级/恢复、`L4` 真实 HTTP 413/400 重试、Chat 出站裁剪、带 alpha 通道的 PNG 送达、WebP 转码重试及所有格式均被拒时显式失败。
 - Regression — `pnpm test:main src/main/ai/contextBuild/__tests__/toolMediaStore.test.ts`：7/7 测试通过，基于 `setupTestDatabase()` 与真实 `FileManager` 验证 `image`/`audio`/`video`/`resource.blob` 去重外置、`resource.blobRef` MCP 回读、`agent_session_message_part` 与 `agent_session_tool_output` 保存后外置，以及删消息并过 1 小时窗口期后 `fm.runEntryCleanup()` 清理数据库与磁盘文件。
 - Regression — `pnpm lint`、`pnpm db:migrations:check`、`pnpm docs:check` 与 `git diff --check` 全部 0 警告 0 错误通过。
