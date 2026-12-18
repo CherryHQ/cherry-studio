@@ -391,6 +391,22 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
     if (run && prev && prev.id === run.id && prev.running && !running) void refetch()
     prevRef.current = run ? { id: run.id, running } : null
   }, [run, running, refetch])
+  const closeButtonRef = useRef<HTMLButtonElement>(null)
+  const [taskNameElement, setTaskNameElement] = useState<HTMLSpanElement | null>(null)
+  const [taskNameTruncated, setTaskNameTruncated] = useState(false)
+  const taskName = run?.taskName ?? ''
+  useEffect(() => {
+    if (!taskNameElement || !taskName) {
+      setTaskNameTruncated(false)
+      return
+    }
+    const measure = () => setTaskNameTruncated(taskNameElement.scrollWidth > taskNameElement.clientWidth + 1)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(taskNameElement)
+    return () => observer.disconnect()
+  }, [taskNameElement, taskName])
   const lines: Array<{ text: string; tone?: 'mono' | 'error' }> = []
   if (data) {
     for (const step of data.steps) {
@@ -405,14 +421,32 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
   }
   return (
     <Dialog open={!!run} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent size="lg" className="flex max-h-[calc(100dvh-2rem)] flex-col">
+      <DialogContent
+        size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          closeButtonRef.current?.focus()
+        }}>
         <DialogHeader>
           <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             {t('scheduledTasks.process.title')}
             {run && (
               <>
                 {' '}
-                <span className="min-w-0 truncate font-normal text-muted-foreground">{run.taskName}</span>{' '}
+                <Tooltip
+                  asChild
+                  content={run.taskName}
+                  isDisabled={!taskNameTruncated}
+                  placement="bottom-start"
+                  className="max-h-60 max-w-md overflow-y-auto wrap-anywhere">
+                  <span
+                    ref={setTaskNameElement}
+                    tabIndex={taskNameTruncated ? 0 : undefined}
+                    className="min-w-0 truncate rounded-sm font-normal text-muted-foreground">
+                    {run.taskName}
+                  </span>
+                </Tooltip>{' '}
                 <span className="font-normal text-sm text-foreground-tertiary tabular-nums">
                   {formatRunWhen(run.startedAt, t)}
                 </span>
@@ -446,7 +480,7 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
           </p>
         )}
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button ref={closeButtonRef} variant="outline" onClick={onClose}>
             {t('common.close')}
           </Button>
         </DialogFooter>
