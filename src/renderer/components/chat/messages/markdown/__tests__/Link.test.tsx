@@ -259,6 +259,17 @@ describe('Link', () => {
     expect(screen.getAllByTestId('favicon')).toHaveLength(1)
   })
 
+  it('keeps the internal image label and navigates with the link query', async () => {
+    render(
+      <Link href="/settings/voice?tab=tts">
+        <img src="badge.png" alt="Custom Voice" />
+      </Link>
+    )
+    const button = screen.getByRole('button', { name: /Custom Voice/ })
+    await userEvent.click(within(button).getByRole('img', { name: 'Custom Voice' }))
+    expect(mocks.navigateToRoute).toHaveBeenCalledWith({ path: '/settings/voice', query: { tab: 'tts' } })
+  })
+
   it('keeps image links free of orphaned favicons', () => {
     render(
       <Link href="https://domain.com" node={imageLinkNode}>
