@@ -507,6 +507,97 @@ describe('resolveEffectiveEndpoint', () => {
     expect(resolveEffectiveEndpoint(poeDuplicate, resolved.model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
   })
 
+  it('routes a CherryIN Pi request through resolveGatewayRequest without losing Anthropic (#27513)', async () => {
+    // Production gateway path for the declaration order the helper-only tests
+    // cannot pin: CherryIN `anthropic/claude-sonnet-4.6` declares Anthropic
+    // first and Chat second with a Chat default, so preference-less
+    // resolution elects Chat while Pi's internal Anthropic request elects
+    // Anthropic. Deleting the `materializeGatewayModel` call in
+    // `resolveGatewayRequest` must fail this test (the returned model is
+    // what `buildAgentParams` re-resolves without the preference).
+    const cherryin = makeProvider({
+      id: 'cherryin',
+      presetProviderId: 'cherryin',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+          baseUrl: 'https://api.cherryin.com/v1',
+          adapterFamily: 'cherryin'
+        },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.cherryin.com', adapterFamily: 'cherryin' }
+      }
+    })
+    const model = makeModel({
+      id: 'cherryin::anthropic/claude-sonnet-4.6',
+      providerId: 'cherryin',
+      apiModelId: 'anthropic/claude-sonnet-4.6',
+      endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]
+    })
+    // The supported Chat default flips preference-less resolution onto Chat;
+    // that flip is exactly what materialization must protect against.
+    expect(resolveEffectiveEndpoint(cherryin, model).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
+    const incoming = readGatewayRequest({
+      params: { model: 'cherryin:anthropic/claude-sonnet-4.6' },
+      agentContext: {
+        agentSessionId: 'agent-session',
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const resolved = await resolveGatewayRequest({ params: {} }, incoming, undefined, {
+      providerId: 'cherryin',
+      apiModelId: 'anthropic/claude-sonnet-4.6',
+      uniqueModelId: createUniqueModelId('cherryin', 'anthropic/claude-sonnet-4.6'),
+      provider: cherryin,
+      model
+    })
+    expect(resolved.endpoint.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(resolved.model.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolveEffectiveEndpoint(cherryin, resolved.model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
+  it('routes a MiniMax Global Pi request through resolveGatewayRequest without losing Anthropic (#27513)', async () => {
+    // Production gateway path for the registry-variant order: MiniMax Global
+    // `DeepSeek-Flash` declares Chat first and Anthropic second under the
+    // `minimax` preset. Pi elects Anthropic; deleting the materialization
+    // call (or making the built-in variant relay-eligible) must fail here.
+    const minimaxGlobal = makeProvider({
+      id: 'minimax-global',
+      presetProviderId: 'minimax',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://api.minimax.io/v1/' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.minimax.io/anthropic' }
+      }
+    })
+    const model = makeModel({
+      id: 'minimax-global::DeepSeek-Flash',
+      providerId: 'minimax-global',
+      apiModelId: 'DeepSeek-Flash',
+      endpointTypes: [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, ENDPOINT_TYPE.ANTHROPIC_MESSAGES]
+    })
+    const incoming = readGatewayRequest({
+      params: { model: 'minimax-global:DeepSeek-Flash' },
+      agentContext: {
+        agentSessionId: 'agent-session',
+        reasoningEffort: 'default',
+        fastMode: false,
+        resolveUsage: () => undefined
+      }
+    })
+    const resolved = await resolveGatewayRequest({ params: {} }, incoming, undefined, {
+      providerId: 'minimax-global',
+      apiModelId: 'DeepSeek-Flash',
+      uniqueModelId: createUniqueModelId('minimax-global', 'DeepSeek-Flash'),
+      provider: minimaxGlobal,
+      model
+    })
+    expect(resolved.endpoint.endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+    expect(resolved.model.endpointTypes).toEqual([ENDPOINT_TYPE.ANTHROPIC_MESSAGES])
+    expect(resolveEffectiveEndpoint(minimaxGlobal, resolved.model).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
   it('honours a supported provider default over declaration order (#19688)', () => {
     const provider = makeProvider({
       id: 'deepseek',
@@ -805,6 +896,39 @@ describe('resolveEffectiveEndpoint', () => {
       })
       const preferred = resolveEffectiveEndpoint(dmxapi, materialized, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
       expect(preferred).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        providerOptionsKey: 'openai'
+      })
+    })
+
+    it('retains the gateway options namespace through resolveGatewayRequest (#27513)', async () => {
+      // Production gateway path (not the materialize helper in isolation):
+      // DMXAPI `gpt-5` carries no endpointTypes, so the gateway elects Chat
+      // with the `openai` namespace and materializes the model to `[chat]`.
+      // Deleting that projection must fail the collapsed-model assertion.
+      const model = makeModel({ id: 'dmxapi::gpt-5', providerId: 'dmxapi', apiModelId: 'gpt-5' })
+      const incoming = readGatewayRequest({
+        params: { model: 'dmxapi:gpt-5' },
+        agentContext: {
+          agentSessionId: 'agent-session',
+          reasoningEffort: 'default',
+          fastMode: false,
+          resolveUsage: () => undefined
+        }
+      })
+      const resolved = await resolveGatewayRequest({ params: {} }, incoming, undefined, {
+        providerId: 'dmxapi',
+        apiModelId: 'gpt-5',
+        uniqueModelId: createUniqueModelId('dmxapi', 'gpt-5'),
+        provider: dmxapi,
+        model
+      })
+      expect(resolved.endpoint).toMatchObject({
+        endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        providerOptionsKey: 'openai'
+      })
+      expect(resolved.model.endpointTypes).toEqual([ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS])
+      expect(resolveEffectiveEndpoint(dmxapi, resolved.model)).toMatchObject({
         endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
         providerOptionsKey: 'openai'
       })

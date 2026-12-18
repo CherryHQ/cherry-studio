@@ -204,6 +204,50 @@ describe('DeepSeek Harness config transaction', () => {
     })
   })
 
+  it('fails closed when the declared endpoint is unconfigured, and honors a valid relay override', () => {
+    // Responses-only model whose provider configures only a Chat default:
+    // canonical resolution preserves Responses (the relay override covers
+    // native Anthropic/Google protocols only), so the harness must reject
+    // instead of silently selecting the unrelated Chat endpoint. Saved
+    // direct selections reach this same projection, so the error is the
+    // fail-closed behavior for previously saved configurations too.
+    expect(() =>
+      resolveDeepSeekHarnessEndpoint(
+        provider({
+          id: 'my-relay',
+          presetProviderId: 'anthropic',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1' }
+          }
+        }),
+        model({ endpointTypes: [ENDPOINT_TYPE.OPENAI_RESPONSES] })
+      )
+    ).toThrow('has no DeepSeek Harness compatible endpoint')
+
+    // A genuine relay override (native-only Anthropic model, configured
+    // stale Anthropic URL, edited OpenAI default on a duplicated provider)
+    // remains valid and elects the Chat endpoint.
+    expect(
+      resolveDeepSeekHarnessEndpoint(
+        provider({
+          id: 'duplicated-anthropic',
+          presetProviderId: 'anthropic',
+          defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+          endpointConfigs: {
+            [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example/v1' },
+            [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com' }
+          }
+        }),
+        model({ endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] })
+      )
+    ).toEqual({
+      endpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      protocol: 'openai-completions',
+      baseUrl: 'https://relay.example/v1'
+    })
+  })
+
   it('preserves comments, unrelated routes, and old managed models while selecting the new default', async () => {
     const identity = createDeepSeekHarnessDirectIdentity('anthropic', 'anthropic-messages')
     await writeFile(path.join(dir, '.credentials.yaml'), '# credentials note\nOTHER_KEY: keep\n', { mode: 0o600 })
