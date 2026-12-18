@@ -837,16 +837,37 @@ describe('CherryCloudService', () => {
       },
       ...extra
     })
+    const guestPolicy = () => enabledPolicy({ scope: 'global', plan_id: null, revision: 2 })
+    const emptyCatalog = () => jsonResponse({ data: [] })
+    const guestModelCatalog = () => ({
+      data: [{ ...cloudModelCatalog.data[1], id: 'guest-model', standalone: true, requires_login: false }]
+    })
     const policyCalls = () => requestCalls(AUTO_POLICY_PATH)
+    /** The policy is read beside model sync; this waits for that read and returns what the receipt publishes. */
+    async function publishedPolicy(service: CherryCloudService) {
+      await service['autoPolicyRead']?.promise
+      const models = service.getAccountReceipt().models
+      return models.freshness === 'unknown' ? undefined : models.value.autoPolicy
+    }
+    async function withFakeClock(run: () => Promise<void>) {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+        await run()
+      } finally {
+        vi.useRealTimers()
+      }
+    }
 
     it('reads the guest policy with the client HMAC over an empty body', async () => {
       const service = await createService()
-      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse({ data: [] }))
-      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ scope: 'global', plan_id: null, revision: 2 })))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
 
-      const result = await service['syncEntitledModels']()
+      await service['syncEntitledModels']()
+      const policy = await publishedPolicy(service)
 
-      expect(result.autoPolicy).toMatchObject({
+      expect(policy).toMatchObject({
         version: 'global//2',
         policyHash: '36e4fbf5f848abe2',
         autoModel: { displayName: '默认', isDefault: true, availableFeatures: ['chat'] },
@@ -854,10 +875,8 @@ describe('CherryCloudService', () => {
         stickiness: { mode: 'upgrade_only', resetOnRevisionChange: false },
         fallback: { maxAttempts: 3, retryOnErrors: ['timeout', 'upstream_unavailable'] }
       })
-      expect(result.autoPolicy?.profiles.chat?.candidates.map((model) => model.modelId)).toEqual([
-        'flash-chat',
-        'reason-chat'
-      ])
+      expect(policy?.profiles.chat?.candidates.map((model) => model.modelId)).toEqual(['flash-chat', 'reason-chat'])
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy?.version).toBe('global//2')
       const headers = new Headers(policyCalls()[0][1].headers)
       expect(headers.has('Authorization')).toBe(false)
       expect(headers.get('X-Signature')).toBe(
@@ -871,56 +890,76 @@ describe('CherryCloudService', () => {
       const service = await createSignedInService()
       mockModelSync()
       mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
-      // As after an AMD activation: the sign-in's cached policy no longer describes the account.
+      // As after an AMD activation: the policy read at sign-in no longer describes the account.
       service['dropModelSnapshots']()
 
-      const result = await service['syncEntitledModels']()
+      await service['syncEntitledModels']()
 
-      expect(result.autoPolicy?.version).toBe(`plan/${planId}/4`)
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
       const headers = new Headers(policyCalls()[0][1].headers)
       expect(headers.get('Authorization')).toMatch(/^Bearer /)
       expect(headers.get('Cherry-Request-ID')).toBeTruthy()
       expect(headers.has('X-Signature')).toBe(false)
     })
 
-    it('reuses the policy until its refresh interval, then reads it again', async () => {
-      vi.useFakeTimers()
-      try {
-        vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
-        const service = await createService()
-        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse({ data: [] }), jsonResponse({ data: [] }))
-        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse({ data: [] }))
-        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 120 })))
-        await service['syncEntitledModels']()
+    it('publishes models without waiting for a slow policy read', async () => {
+      const service = await createService()
+      const policyRequest = deferred<Response>()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse(guestModelCatalog()))
+      mockCloudRoute(AUTO_POLICY_PATH, policyRequest.promise)
 
-        // The model snapshot expires after a minute; the policy keeps its own interval.
-        await vi.advanceTimersByTimeAsync(60_001)
-        expect((await service.syncEntitledModelsIfStale()).autoPolicy?.policyHash).toBe('36e4fbf5f848abe2')
+      await expect(service['syncEntitledModels']()).resolves.toMatchObject({
+        entitledModelIds: ['cherryai-subscription::guest-model'],
+        autoPolicy: null
+      })
+
+      policyRequest.resolve(jsonResponse(guestPolicy()))
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy?.version).toBe('global//2')
+    })
+
+    it('reads the policy again at its own interval, even while the model snapshot is still fresh', async () => {
+      await withFakeClock(async () => {
+        const service = await createService()
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 90 })))
+        await service['syncEntitledModels']()
+        await publishedPolicy(service)
+
+        // A new model snapshot at 61 s reuses the policy and stays fresh until 121 s.
+        await vi.advanceTimersByTimeAsync(61_000)
+        await service.syncEntitledModelsIfStale()
+        await publishedPolicy(service)
         expect(policyCalls()).toHaveLength(1)
 
         mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ policy_hash: 'ff1ab731f98de3c0' })))
-        await vi.advanceTimersByTimeAsync(60_000)
+        await vi.advanceTimersByTimeAsync(30_000)
+        await service.syncEntitledModelsIfStale()
+
+        expect((await publishedPolicy(service))?.policyHash).toBe('ff1ab731f98de3c0')
         expect((await service.syncEntitledModelsIfStale()).autoPolicy?.policyHash).toBe('ff1ab731f98de3c0')
         expect(policyCalls()).toHaveLength(2)
-      } finally {
-        vi.useRealTimers()
-      }
+      })
     })
 
     it('reads the policy again for the account that signs in', async () => {
       const service = await createService()
-      mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse({ data: [] }))
-      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ scope: 'global', plan_id: null, revision: 2 })))
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
       await service['syncEntitledModels']()
+      await publishedPolicy(service)
 
+      const accountPolicy = deferred<Response>()
       mockAuthorizationFlow()
       mockModelSync()
-      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      mockCloudRoute(AUTO_POLICY_PATH, accountPolicy.promise)
       await startAuthorization(service)
       await loopbackCallback()(portalCallback())
-      const result = await service.syncEntitledModelsIfStale()
 
-      expect(result.autoPolicy?.version).toBe(`plan/${planId}/4`)
+      // Until the account's own policy answers, the guest policy must not stand in for it.
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy).toBeNull()
+      accountPolicy.resolve(jsonResponse(enabledPolicy()))
+      expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
       expect(new Headers(policyCalls()[1][1].headers).get('Authorization')).toMatch(/^Bearer /)
     })
 
@@ -938,6 +977,47 @@ describe('CherryCloudService', () => {
         value: { autoPolicy: { version: `plan/${planId}/5` } }
       })
       expect(policyCalls()).toHaveLength(1)
+    })
+
+    it('publishes a withdrawal read during a refresh whose catalog read fails', async () => {
+      const service = await createSignedInService()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy()))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'initial' })
+      const refreshWithoutCatalog = async (policyReply: Response) => {
+        mockCloudRoute('/api/v1/account', jsonResponse(accountSnapshot))
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
+        mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+        mockCloudRoute(AUTO_POLICY_PATH, policyReply)
+        await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+      }
+      await refreshWithoutCatalog(jsonResponse(enabledPolicy()))
+      expect(service.getAccountReceipt().models).toMatchObject({ freshness: 'stale', value: { autoPolicy: {} } })
+
+      await refreshWithoutCatalog(cloudErrorResponse(404, 'NOT_FOUND'))
+
+      expect(service.getAccountReceipt().models).toMatchObject({ freshness: 'stale', value: { autoPolicy: null } })
+    })
+
+    it('never lets an older policy read replace a newer answer', async () => {
+      const service = await createSignedInService()
+      const olderRead = deferred<Response>()
+      mockModelSync()
+      mockCloudRoute(AUTO_POLICY_PATH, olderRead.promise)
+      service['dropModelSnapshots']()
+      await service['syncEntitledModels']()
+      mockModelSync()
+      mockCloudRoute('/api/v1/account/plans', accountPlansWith([]))
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' }))
+      await service.refreshAccount({ scopeId: service.getCurrentScopeId(), reason: 'notification' })
+
+      olderRead.resolve(jsonResponse(enabledPolicy()))
+      await vi.waitFor(() => expect(policyCalls()).toHaveLength(2))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(await publishedPolicy(service)).toBeNull()
+      expect((await service.syncEntitledModelsIfStale()).autoPolicy).toBeNull()
     })
 
     it.each([
@@ -959,55 +1039,70 @@ describe('CherryCloudService', () => {
       })
     })
 
-    it('keeps the last policy after a failed read and waits for Retry-After', async () => {
-      vi.useFakeTimers()
-      try {
-        vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+    it('keeps the last policy after a failed read and waits out Retry-After', async () => {
+      await withFakeClock(async () => {
         const service = await createService()
-        const catalog = () => jsonResponse({ data: [] })
-        mockCloudRoute('/v1/models?limit=1000&catalog=full', catalog(), catalog(), catalog(), catalog())
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog(), emptyCatalog())
         mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })))
         await service['syncEntitledModels']()
+        await publishedPolicy(service)
         const unavailable = cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE')
-        unavailable.headers.set('Retry-After', '120')
+        unavailable.headers.set('Retry-After', '1200')
         mockCloudRoute(AUTO_POLICY_PATH, unavailable)
 
         await vi.advanceTimersByTimeAsync(60_001)
-        expect((await service.syncEntitledModelsIfStale()).autoPolicy?.version).toBe(`plan/${planId}/4`)
-        await vi.advanceTimersByTimeAsync(60_001)
-        expect((await service.syncEntitledModelsIfStale()).autoPolicy?.version).toBe(`plan/${planId}/4`)
+        await service.syncEntitledModelsIfStale()
+        expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
+
+        // Twenty minutes requested: a read at eleven minutes still waits.
+        await vi.advanceTimersByTimeAsync(600_000)
+        await service.syncEntitledModelsIfStale()
+        expect((await publishedPolicy(service))?.version).toBe(`plan/${planId}/4`)
         expect(policyCalls()).toHaveLength(2)
 
-        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ enabled: false })))
-        await vi.advanceTimersByTimeAsync(60_001)
-        expect((await service.syncEntitledModelsIfStale()).autoPolicy).toBeNull()
+        mockCloudRoute(AUTO_POLICY_PATH, jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' }))
+        await vi.advanceTimersByTimeAsync(600_000)
+        await service.syncEntitledModelsIfStale()
+        expect(await publishedPolicy(service)).toBeNull()
         expect(policyCalls()).toHaveLength(3)
-      } finally {
-        vi.useRealTimers()
-      }
+      })
+    })
+
+    it('keeps the last policy when the read after a wake-up fails', async () => {
+      const service = await createService()
+      mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
+      mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(guestPolicy()))
+      await service['syncEntitledModels']()
+      await publishedPolicy(service)
+      mockCloudRoute(AUTO_POLICY_PATH, cloudErrorResponse(503, 'CLOUD_SERVICE_UNAVAILABLE'))
+
+      service['dropModelSnapshots']()
+      await service.syncEntitledModelsIfStale()
+
+      expect((await publishedPolicy(service))?.version).toBe('global//2')
+      expect(policyCalls()).toHaveLength(2)
     })
 
     it.each([
       ['switched off', jsonResponse({ schema_version: 1, enabled: false, router_mode: 'policy' })],
       ['a newer schema', jsonResponse(enabledPolicy({ schema_version: 2 }))],
+      ['a newer schema with another envelope', jsonResponse({ schema_version: 2 })],
       ['an unsupported router', jsonResponse(enabledPolicy({ router_mode: 'hybrid_classifier' }))],
       ['not served', cloudErrorResponse(404, 'NOT_FOUND')]
     ])('withdraws Auto when the policy becomes %s', async (_label, reply) => {
-      vi.useFakeTimers()
-      try {
-        vi.setSystemTime(new Date('2030-01-02T03:00:00Z'))
+      await withFakeClock(async () => {
         const service = await createService()
-        mockCloudRoute('/v1/models?limit=1000&catalog=full', jsonResponse({ data: [] }), jsonResponse({ data: [] }))
+        mockCloudRoute('/v1/models?limit=1000&catalog=full', emptyCatalog(), emptyCatalog())
         mockCloudRoute(AUTO_POLICY_PATH, jsonResponse(enabledPolicy({ refresh_interval_seconds: 60 })), reply)
-        expect((await service['syncEntitledModels']()).autoPolicy).not.toBeNull()
+        await service['syncEntitledModels']()
+        expect(await publishedPolicy(service)).not.toBeNull()
 
         await vi.advanceTimersByTimeAsync(60_001)
+        await service.syncEntitledModelsIfStale()
 
         // Unlike a failed read, an answer that turns Auto off must not leave the previous policy in place.
-        await expect(service.syncEntitledModelsIfStale()).resolves.toMatchObject({ autoPolicy: null })
-      } finally {
-        vi.useRealTimers()
-      }
+        expect(await publishedPolicy(service)).toBeNull()
+      })
     })
   })
 
