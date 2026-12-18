@@ -647,6 +647,40 @@ describe('resolveEffectiveEndpoint', () => {
     expect(resolveEffectiveEndpoint(customRelay, claude).endpointType).toBe(ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
   })
 
+  it('keeps a deliberately customized native URL on the native protocol (#25759 guard)', () => {
+    // The read-time merge marks a row baseUrl that differs from the preset
+    // (or any row URL on a preset-less custom provider) as customized. Such
+    // a native route was configured on purpose — distinct Chat/Anthropic
+    // hosts on a custom provider, or a duplicated provider whose Anthropic
+    // URL was edited away from its preset — so the relay must not collapse
+    // the model onto the Chat default. Unmarked stale preset URLs still
+    // relay (previous test).
+    const customDeliberate = makeProvider({
+      id: 'custom-deliberate',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://chat.example/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://anthropic.example', baseUrlCustomized: true }
+      }
+    })
+    const claude = { id: 'm', endpointTypes: [ENDPOINT_TYPE.ANTHROPIC_MESSAGES] } as never
+    expect(resolveEffectiveEndpoint(customDeliberate, claude)).toMatchObject({
+      endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES,
+      baseUrl: 'https://anthropic.example'
+    })
+
+    const duplicatedCustomized = makeProvider({
+      id: 'duplicated-anthropic-customized',
+      presetProviderId: 'anthropic',
+      defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      endpointConfigs: {
+        [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://relay.example.com/v1' },
+        [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://anthropic.example', baseUrlCustomized: true }
+      }
+    })
+    expect(resolveEffectiveEndpoint(duplicatedCustomized, claude).endpointType).toBe(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+  })
+
   it('keeps native multi-protocol providers on the model endpoint', () => {
     // Canonical Minimax (id == preset) is not relay-eligible: an Anthropic
     // model stays on Anthropic even though the default is OpenAI chat.

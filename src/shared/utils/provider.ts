@@ -248,13 +248,19 @@ function endpointBaseUrlOrigin(provider: CanonicalEndpointProvider, endpointType
  * model endpoint. Centralized so chat requests, CLI materialization, web-search
  * gating, and OpenClaw exports cannot disagree.
  *
- * Two preservation guards keep established per-protocol routes intact:
+ * Preservation guards keep established per-protocol routes intact:
  *
  * - Native-only models: a model that also declares an OpenAI endpoint already
  *   has a well-defined route (supported default, else declaration order), so
  *   the relay must not rewrite its first-declared native protocol. This covers
  *   e.g. Poe's Claude models (`[anthropic, chat]` on a Responses default),
  *   whose Anthropic route Pi explicitly elects.
+ * - Customized native URL: when the read-time merge marks the native
+ *   endpoint's `baseUrlCustomized` (a row URL differing from the preset's,
+ *   or any row URL on a preset-less custom provider), the user deliberately
+ *   configured that native route, so it wins over the default. Stale preset
+ *   leftovers (unmarked) still relay. Hand-built runtime rows without the
+ *   flag keep the pre-flag behavior.
  * - Same-origin endpoints: when the default and native configs share an
  *   origin, the provider was established with working per-protocol routes on
  *   one host (e.g. a Poe provider duplicated for a second account keeps
@@ -283,6 +289,9 @@ export function shouldUseRelayDefault(
   if (modelEndpointTypes?.some((endpointType) => OPENAI_RELAY_DEFAULT_ENDPOINTS.includes(endpointType))) {
     return false
   }
+  if (provider.endpointConfigs?.[first]?.baseUrlCustomized === true) {
+    return false
+  }
   const defaultOrigin = endpointBaseUrlOrigin(provider, defaultEndpoint)
   const nativeOrigin = endpointBaseUrlOrigin(provider, first)
   return !(defaultOrigin !== undefined && defaultOrigin === nativeOrigin)
@@ -294,8 +303,9 @@ export function shouldUseRelayDefault(
  *
  * 1. supported provider default (model declares it + configured) — #19688;
  * 2. OpenAI relay override (eligible provider + OpenAI-only default + configured
- *    native model endpoint, native-only model, native route not already
- *    established on the default origin — see `shouldUseRelayDefault`) —
+ *    native model endpoint, native-only model, native URL not customized and
+ *    native route not already established on the default origin — see
+ *    `shouldUseRelayDefault`) —
  *    #25759, even when the model does not declare the default. Requires the
  *    model's own endpoint to be configured so the new-api single-host fallback
  *    (unconfigured secondary → default host, protocol preserved) keeps working
