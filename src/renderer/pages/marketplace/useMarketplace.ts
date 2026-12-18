@@ -114,7 +114,7 @@ export interface MarketplaceUninstallPlan {
 
 export function useMarketplace(sourceId: string | null = null, active = true) {
   const { t, i18n } = useTranslation()
-  const { cache, mutate } = useSWRConfig()
+  const { mutate } = useSWRConfig()
   const [persistedCatalog, setPersistedCatalog] = usePersistCache('feature.marketplace.skill_catalog')
   const persistedCatalogRef = useRef(persistedCatalog)
   persistedCatalogRef.current = persistedCatalog
@@ -539,10 +539,6 @@ export function useMarketplace(sourceId: string | null = null, active = true) {
   )
 
   return {
-    curatedCount:
-      (cache.get('skill.marketplace.list')?.data as MarketplaceSkill[] | undefined)?.length ??
-      persistedCatalog?.length ??
-      null,
     catalog: {
       ...catalog,
       data: items,

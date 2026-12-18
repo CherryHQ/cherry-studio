@@ -248,8 +248,9 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     const user = userEvent.setup()
     render(<ExtensionsLayout />)
 
-    const nav = screen.getByRole('complementary')
-    expect(within(nav).getByText('Extensions')).toBeVisible()
+    const nav = screen.getByRole('complementary', { name: 'Extensions' })
+    expect(within(nav).getByText('Get Extensions')).toBeVisible()
+    expect(within(nav).getByRole('button', { name: 'Extensions settings' })).toBeVisible()
     expect(await within(nav).findByRole('button', { name: /^Plugins\s+2$/ })).toHaveAttribute('data-active', 'true')
     expect(within(nav).getByRole('button', { name: /^Skills\s+2$/ })).toBeVisible()
     expect(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ })).toBeVisible()
@@ -264,10 +265,10 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(within(nav).getByRole('button', { name: /^(ModelContextProtocol\s+)?MCP\s+2$/ }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/mcp' })
 
-    await user.click(within(nav).getByRole('button', { name: 'Sources' }))
+    await user.click(within(nav).getByRole('button', { name: 'Subscription Sources' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/sources' })
 
-    await user.click(within(nav).getByRole('button', { name: 'Scan local tools' }))
+    await user.click(within(nav).getByRole('button', { name: 'Local Import' }))
     expect(mocks.navigate).toHaveBeenCalledWith({ to: '/app/marketplace/scan' })
 
     await user.click(within(nav).getByRole('button', { name: 'Recent Skill' }))
@@ -485,7 +486,7 @@ describe('ExtensionsAddMenu', () => {
         <ExtensionsAddMenu context="sources" />
       </ExtensionsProvider>
     )
-    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
+    expect(screen.getByRole('button', { name: 'Add subscription source' })).toHaveTextContent(/^Add$/)
   })
 })
 
@@ -902,7 +903,7 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
 })
 
 describe('ExtensionsSourcesPage', () => {
-  it('renders Sources header, empty-state add CTA, and supports clicking a built-in registry row', async () => {
+  it('shows only the header add action and built-in registries when there are no custom sources', async () => {
     const user = userEvent.setup()
     render(
       <ExtensionsProvider>
@@ -910,10 +911,10 @@ describe('ExtensionsSourcesPage', () => {
       </ExtensionsProvider>
     )
 
-    expect(screen.getByRole('heading', { name: 'Sources' })).toBeVisible()
-    expect(screen.getByTestId('extensions-add-menu-trigger')).toHaveTextContent('Add subscription source')
-    expect(screen.getByText('No custom sources added')).toBeVisible()
-    expect(screen.getAllByRole('button', { name: 'Add subscription source' }).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByRole('heading', { name: 'Subscription Sources' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Custom sources' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add subscription source' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Built-in registries' })).toBeVisible()
     expect(screen.getByTestId('favicon-skills.sh')).toHaveAttribute('data-full-bleed', 'true')
     expect(screen.getByTestId('favicon-claude-plugins.dev')).toHaveAttribute('data-full-bleed', 'true')
     expect(screen.getByTestId('favicon-clawhub.ai')).toHaveAttribute('data-full-bleed', 'true')
@@ -940,12 +941,9 @@ describe('ExtensionsSourcesPage', () => {
     MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
       { id: 'team-feed', name: 'Team Feed', url: 'https://example.com/feed.json', kind: 'zip' }
     ])
-    render(
-      <ExtensionsProvider>
-        <ExtensionsSourcesPage />
-      </ExtensionsProvider>
-    )
+    const { rerender } = render(<ExtensionsSourcesPage />, { wrapper: ExtensionsProvider })
 
+    expect(screen.getByRole('heading', { name: 'Custom sources' })).toBeVisible()
     expect(screen.getByText('Team Feed')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
     const dialog = await screen.findByRole('dialog')
@@ -954,6 +952,10 @@ describe('ExtensionsSourcesPage', () => {
     await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('skill.subscription.remove', { sourceId: 'team-feed' })
     })
+    MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [])
+    rerender(<ExtensionsSourcesPage />)
+    expect(screen.queryByRole('heading', { name: 'Custom sources' })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Built-in registries' })).toBeVisible()
   })
 })
 
@@ -1052,20 +1054,12 @@ describe('ExtensionsScanPage', () => {
 
     render(<ExtensionsScanPage />)
 
-    expect(screen.getByRole('heading', { name: 'Scan local tools' })).toBeVisible()
-    expect(await screen.findByText('Alpha Tools')).toBeVisible()
-    expect(screen.getByText('claude-helper')).toBeVisible()
-    expect(screen.getByText('filesystem')).toBeVisible()
-
-    // Tabs and multi-category section headings render on All tab without comma-joined headers.
-    expect(screen.getByRole('tab', { name: /All/i })).toBeVisible()
-    expect(screen.getByRole('tab', { name: /Plugins/i })).toBeVisible()
-    expect(screen.getByRole('tab', { name: /Skills/i })).toBeVisible()
-    expect(screen.getByRole('tab', { name: /MCP/i })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Plugins' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'MCP' })).toBeVisible()
-    expect(screen.queryByRole('heading', { name: /Agent Skills, Claude Code/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Local Import' })).toBeVisible()
+    // Skills opens first; tabs show one category at a time in Skills, MCP, Plugins order with no All tab.
+    expect(await screen.findByText('claude-helper')).toBeVisible()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Skills1', 'MCP1', 'Plugins1'])
+    expect(screen.getByRole('tab', { name: /Skills/i })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('list', { name: 'Plugins' })).not.toBeInTheDocument()
 
     // Source tools render as accessible logos capped at 3 + +1 overflow badge.
     const skillsList = screen.getByRole('list', { name: 'Skills' })
@@ -1075,8 +1069,16 @@ describe('ExtensionsScanPage', () => {
     expect(within(skillsList).getByText('+1')).toBeVisible()
     expect(within(skillsList).queryByRole('img', { name: 'Qwen Code' })).not.toBeInTheDocument()
 
+    // Import Skill via useSystemSkills.
+    await user.click(within(skillsList).getByRole('button', { name: 'Import' }))
+    await waitFor(() => {
+      expect(mocks.importSystemSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'sys-1' }))
+    })
+
     // Import Plugin opens the review dialog (showing stdio command + diagnostics) before confirming.
+    await user.click(screen.getByRole('tab', { name: /Plugins/i }))
     const pluginsList = screen.getByRole('list', { name: 'Plugins' })
+    expect(within(pluginsList).getByText('Alpha Tools')).toBeVisible()
     await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
     await waitFor(() => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.preview', {
@@ -1093,13 +1095,8 @@ describe('ExtensionsScanPage', () => {
       expect(mocks.ipcRequest).toHaveBeenCalledWith('plugin.install.confirm', { previewId: 'prev-scan-1' })
     })
 
-    // Import Skill via useSystemSkills.
-    await user.click(within(skillsList).getByRole('button', { name: 'Import' }))
-    await waitFor(() => {
-      expect(mocks.importSystemSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'sys-1' }))
-    })
-
     // Import MCP with isActive: false and isTrusted: false; redundant transport badge stays omitted.
+    await user.click(screen.getByRole('tab', { name: /MCP/i }))
     const mcpList = screen.getByRole('list', { name: 'MCP' })
     expect(within(mcpList).queryByText('STDIO')).not.toBeInTheDocument()
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
@@ -1116,12 +1113,6 @@ describe('ExtensionsScanPage', () => {
         })
       )
     })
-
-    // Single-category tab hides the redundant section heading while keeping its list visible.
-    await user.click(screen.getByRole('tab', { name: /MCP/i }))
-    expect(screen.queryByRole('list', { name: 'Plugins' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'MCP' })).not.toBeInTheDocument()
-    expect(screen.getByRole('list', { name: 'MCP' })).toBeVisible()
 
     // Refresh re-triggers all three discovery channels.
     const refreshBtn = screen.getByRole('button', { name: 'Refresh' })
@@ -1140,7 +1131,7 @@ describe('ExtensionsScanPage', () => {
     })
   })
 
-  it('collapses All-tab categories to 2 items and expands/collapses in place via Show more / Show less', async () => {
+  it('lists every candidate in the selected tab without collapsing', async () => {
     const user = userEvent.setup()
     const fourPlugins = [1, 2, 3, 4].map((n) => ({
       id: `plug-${n}`,
@@ -1174,19 +1165,12 @@ describe('ExtensionsScanPage', () => {
 
     render(<ExtensionsScanPage />)
 
+    expect(await screen.findByText('claude-helper')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: /Plugins/i }))
     const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
-    expect(within(pluginsList).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(pluginsList).queryByText('Local Plugin 3')).not.toBeInTheDocument()
-    expect(within(pluginsList).queryByText('Local Plugin 4')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Show 2 more' }))
-    expect(screen.getByRole('list', { name: 'Skills' })).toBeVisible()
-    expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(4)
-    expect(screen.getByText('Local Plugin 4')).toBeVisible()
-
-    await user.click(screen.getAllByRole('button', { name: 'Show less' })[0])
-    expect(within(screen.getByRole('list', { name: 'Plugins' })).getAllByRole('listitem')).toHaveLength(2)
-    expect(within(screen.getByRole('list', { name: 'Plugins' })).queryByText('Local Plugin 4')).not.toBeInTheDocument()
+    expect(within(pluginsList).getAllByRole('listitem')).toHaveLength(4)
+    expect(within(pluginsList).getByText('Local Plugin 4')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Show .* more/ })).not.toBeInTheDocument()
   })
 
   it('cancels staged preview when dismissing plugin review dialog on scan page', async () => {
@@ -1240,6 +1224,7 @@ describe('ExtensionsScanPage', () => {
     })
 
     render(<ExtensionsScanPage />)
+    await user.click(screen.getByRole('tab', { name: /Plugins/i }))
     const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
     await user.click(within(pluginsList).getByRole('button', { name: 'Import' }))
 
@@ -1278,6 +1263,7 @@ describe('ExtensionsScanPage', () => {
     })
 
     render(<ExtensionsScanPage />)
+    await user.click(screen.getByRole('tab', { name: /MCP/i }))
 
     expect(await screen.findByText(/Auth relies on env vars \(API_TOKEN, ORG_HEADER_KEY\)/)).toBeVisible()
 
@@ -1322,6 +1308,7 @@ describe('ExtensionsScanPage', () => {
     })
 
     render(<ExtensionsScanPage />)
+    await user.click(screen.getByRole('tab', { name: /MCP/i }))
 
     const mcpList = await screen.findByRole('list', { name: 'MCP' })
     await user.click(within(mcpList).getByRole('button', { name: 'Import' }))
@@ -1376,6 +1363,7 @@ describe('ExtensionsScanPage', () => {
     })
 
     render(<ExtensionsScanPage />)
+    await user.click(screen.getByRole('tab', { name: /Plugins/i }))
     const pluginsList = await screen.findByRole('list', { name: 'Plugins' })
     const importButtons = within(pluginsList).getAllByRole('button', { name: 'Import' })
 

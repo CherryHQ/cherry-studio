@@ -15,6 +15,7 @@ import {
   MarketplaceCard,
   MarketplaceCardAction,
   MarketplaceCategoryFilter,
+  MarketplaceFilterBar,
   MarketplaceDetailBody,
   MarketplaceDetailFooter,
   MarketplaceDetailHeader,
@@ -204,12 +205,21 @@ export function MarketplaceTemplates({
   return (
     <div className={preview ? '' : 'flex h-full min-h-0 flex-col'}>
       {!preview && categories && onCategoryChange ? (
-        <MarketplaceCategoryFilter
-          categories={categories}
-          category={category ?? ''}
-          onCategoryChange={onCategoryChange}
-          categoryLabel={categoryLabel}
-        />
+        <div className="shrink-0 pr-4">
+          <MarketplaceFilterBar>
+            <MarketplaceCategoryFilter
+              categories={categories}
+              category={category ?? ''}
+              onCategoryChange={onCategoryChange}
+              categoryLabel={categoryLabel}
+            />
+          </MarketplaceFilterBar>
+          {filtered.length > 0 && (
+            <h2 className="mb-3 truncate text-sm font-medium">
+              {category ? categoryLabel(category) : t('agent.sidebar_title')}
+            </h2>
+          )}
+        </div>
       ) : null}
       <MarketplaceLoadState loading={loading} error={error} empty={!filtered.length} retry={retry} />
       <MarketplaceGrid

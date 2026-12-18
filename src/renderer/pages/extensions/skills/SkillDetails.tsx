@@ -188,8 +188,9 @@ export function SkillDetails({ skillId }: { skillId: string }) {
   if (isLoading) {
     return (
       <SettingsContentBody
+        width="wide"
         className="min-h-0 flex-1 overflow-hidden"
-        innerClassName="flex min-h-0 max-w-5xl flex-1 flex-col gap-4">
+        innerClassName="flex min-h-0 flex-1 flex-col gap-4 px-4">
         <Skeleton className="h-24 rounded-xl" />
         <Skeleton className="min-h-80 flex-1 rounded-xl" />
       </SettingsContentBody>
@@ -198,7 +199,7 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   if (!skill || error) {
     return (
-      <SettingsContentBody className="min-h-0 flex-1">
+      <SettingsContentBody width="wide" className="min-h-0 flex-1" innerClassName="px-4">
         <EmptyState
           title={t('settings.skills.notFound')}
           description={error?.message}
@@ -214,8 +215,9 @@ export function SkillDetails({ skillId }: { skillId: string }) {
 
   return (
     <SettingsContentBody
+      width="wide"
       className="min-h-0 flex-1 overflow-hidden pt-6"
-      innerClassName="flex min-h-0 max-w-5xl flex-1 flex-col gap-4">
+      innerClassName="flex min-h-0 flex-1 flex-col gap-4 px-4">
       <div data-ui="skill-detail-header" className="shrink-0">
         <div className="flex items-start justify-between gap-4 pb-4">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">

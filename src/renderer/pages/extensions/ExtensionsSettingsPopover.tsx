@@ -129,7 +129,7 @@ export function ExtensionsSettingsPopover() {
               aria-label={t('extensions.settings.title')}
               data-testid="extensions-settings-trigger"
               className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/40 hover:text-foreground">
-              <Settings className="size-4" aria-hidden />
+              <Settings className="size-3.25" aria-hidden />
             </button>
           </PopoverTrigger>
         </Tooltip>
