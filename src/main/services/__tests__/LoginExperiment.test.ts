@@ -75,6 +75,34 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 describe('login experiment', () => {
+  it('recovers a lost ticket response and a transient binding failure without another prompt', async () => {
+    ctx.attribution = true
+    const prompt = vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    server.mockRejectedValueOnce(new Error('lost response'))
+    const send = vi.fn(async () => new Response()).mockResolvedValueOnce(new Response(null, { status: 503 }))
+    await client.offerAttribution('cherryin', send)
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(prompt).toHaveBeenCalledTimes(1)
+    expect(server.mock.calls.filter(([url]) => url.endsWith('/ticket'))).toHaveLength(2)
+  })
+  it('stops retrying when consent is revoked', async () => {
+    ctx.attribution = true
+    vi.spyOn(dialog, 'showMessageBox').mockResolvedValue({ response: 1, checkboxChecked: false })
+    const client = new LoginExperiment()
+    await client.decide('prepare')
+    ctx.consent = true
+    await client.decide('accept')
+    const send = vi.fn(async () => {
+      ctx.consent = false
+      throw new Error('lost response')
+    })
+    await client.offerAttribution('cherryai', send)
+    expect(send).toHaveBeenCalledTimes(1)
+  })
   it.each(['cherryai', 'cherryin'] as const)(
     'only sends a consented %s ticket, regardless of initial route',
     async (source) => {

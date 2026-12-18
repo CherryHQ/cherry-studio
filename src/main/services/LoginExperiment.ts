@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { app, dialog } from 'electron'
 import * as z from 'zod'
@@ -279,15 +280,27 @@ export class LoginExperiment {
         detail: t('dialog.login_attribution.detail', { provider })
       })
       if (response !== 1 || !current()) return
-      const { ticket } = z.object({ ticket: z.string().min(1).max(512) }).parse(
-        await this.request('ticket', {
-          assignment_id: s.assignment.assignment_id,
-          source,
-          consent_version: 'login-attribution-v1'
-        })
-      )
-      if (!current()) return
-      await send(ticket, AbortSignal.any([this.controller.signal, AbortSignal.timeout(5000)]))
+      // Keep retries inside this login callback. Its provider verifies the original session.
+      const signal = this.controller.signal
+      let ticket: string | undefined
+      for (const wait of [0, 300, 1200]) {
+        if (wait) await delay(wait, undefined, { signal })
+        if (!current() || signal.aborted) return
+        try {
+          ticket ??= z.object({ ticket: z.string().min(1).max(512) }).parse(
+            await this.request('ticket', {
+              assignment_id: s.assignment.assignment_id,
+              source,
+              consent_version: 'login-attribution-v1'
+            })
+          ).ticket
+          if (!current() || signal.aborted) return
+          const result = await send(ticket, AbortSignal.any([signal, AbortSignal.timeout(5000)]))
+          if (result.ok || (result.status < 500 && result.status !== 429 && result.status !== 408)) return
+        } catch {
+          if (!current() || signal.aborted) return
+        }
+      }
     } catch {
       // Optional measurement must never interrupt sign-in or expose credentials in logs.
     }
