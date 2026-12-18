@@ -30,6 +30,12 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { encodeReasoningInvocation, resolveReasoningInvocation } from '@main/ai/utils/reasoningSerializers'
 import { createAiUsageCaptureContext, resolveUsageFreeQuota } from '@main/ai/utils/usageCapture'
 import {
+  automationPreferences,
+  genUiPlugin,
+  sessionMcpInstructions,
+  enabledServerPluginIds
+} from '@main/services/plugins/builtinAgentPlugins'
+import {
   createAgentProxyEnvironmentFingerprint,
   isAgentProxyEnvironmentKey,
   mergeAgentLoopbackProxyBypass
@@ -465,9 +471,10 @@ async function deriveConnectionConfigFromSnapshot(
       materialized?.promptModelName !== undefined
         ? materialized.promptModelName
         : resolvePromptModelName(uniqueModelId, agent),
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+    ...automationPreferences(),
+    enabledServerPlugins: enabledServerPluginIds(),
+    sessionMcpInstructions: sessionMcpInstructions(agent.disabledTools, true, notificationContext.channels.length > 0),
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
     builtinRole: agent.configuration?.builtin_role ?? null,
     bootstrapCompleted: agent.configuration?.bootstrap_completed ?? null,
     skills: [...skills].sort(),

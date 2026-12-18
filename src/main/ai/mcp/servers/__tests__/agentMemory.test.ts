@@ -4,6 +4,7 @@ import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
+import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockGetAgent = vi.fn()
@@ -60,6 +61,22 @@ describe('agent-memory MCP server', () => {
     await rm(agentsDataRoot, { recursive: true, force: true })
   })
 
+  it('blocks stale writes and preserves the existing journal across reactivation', async () => {
+    const client = await createServer()
+    await callTool(client, { action: 'append', text: 'first event' })
+    const journal = path.join(memoryPath, 'JOURNAL.jsonl')
+    const before = await readFile(journal, 'utf8')
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.memory'])
+    try {
+      const stale = await callTool(client, { action: 'append', text: 'should not persist' })
+      expect(stale.isError).toBe(true)
+      expect(stale.content[0].text).toContain('disabled')
+    } finally {
+      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+    }
+    expect(await readFile(journal, 'utf8')).toBe(before)
+    expect((await callTool(await createServer(), { action: 'append', text: 'next event' })).isError).toBeFalsy()
+  })
   it('delivers agent-specific memory instructions during MCP initialization', async () => {
     const client = await createServer()
 

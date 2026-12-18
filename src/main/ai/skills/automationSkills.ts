@@ -1,3 +1,4 @@
+import { automationPlugins } from '@main/services/plugins/builtinAgentPlugins'
 import type { InstalledSkill } from '@shared/data/api/schemas/skills'
 
 export function isAutomationSkillAvailable(
@@ -5,7 +6,8 @@ export function isAutomationSkillAvailable(
   access: { browser: boolean; computer: boolean }
 ): boolean {
   if (skill.source !== 'builtin') return true
-  if (skill.folderName === 'cherry-browser') return access.browser
-  if (skill.folderName === 'cherry-computer') return access.computer
-  return true
+  const owner = automationPlugins.find((plugin) =>
+    plugin.skills.some((folder) => folder === skill.folderName.toLowerCase())
+  )
+  return !owner || access[owner.surface]
 }

@@ -10,6 +10,7 @@ import {
 } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { collectAgentPluginContext } from '@main/ai/agents/prompt/pluginContext'
 import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
+import { enabledRoleSkills, allowsServerPlugin, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -72,13 +73,24 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     pluginContext: null
   })
   const agentDir = application.getPath('feature.agents.pi.root')
-  const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
+  const capabilities = resolveAgentCapabilities(agent)
+  const mcpInstructions = [
+    options.mcpInstructions,
+    !options.channelLinked &&
+    capabilities.hostTools?.doctor &&
+    allowsServerPlugin(doctorPlugin, [...options.disabledTools])
+      ? doctorPlugin.mcp.instructions()
+      : undefined
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+  const sealed = capabilities.environment === 'sealed'
   const isSystemWorkspace = options.workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
   const role = agent.configuration?.builtin_role
   const pluginDir = role && getBuiltinAgentPluginDirectory(role)
   const bundledSkills =
     role && pluginDir
-      ? (loadBuiltinAgentDefinition(role)?.skills ?? []).map((name) => path.join(pluginDir, 'skills', name))
+      ? enabledRoleSkills(loadBuiltinAgentDefinition(role)?.skills).map((name) => path.join(pluginDir, 'skills', name))
       : []
   const skillPaths = sealed ? bundledSkills : [...bundledSkills, ...options.skillPaths]
   const skills = pi.loadSkills({ cwd, agentDir, skillPaths, includeDefaults: false })
@@ -124,8 +136,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     },
     {
       key: 'mcp_instructions',
-      render: () =>
-        options.mcpInstructions ? { text: options.mcpInstructions, source: { kind: 'mcp-instructions' } } : undefined
+      render: () => (mcpInstructions ? { text: mcpInstructions, source: { kind: 'mcp-instructions' } } : undefined)
     },
     { key: 'cwd', render: () => cwd.replaceAll('\\', '/') },
     {
@@ -158,6 +169,7 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     instructions: [prompt.base.kind === 'custom' ? prompt.base.content : undefined, prompt.append]
       .filter(Boolean)
       .join('\n\n'),
+    mcpGuidance: prompt.mcpInstructions,
     blocks: prompt.blocks
   }
 }

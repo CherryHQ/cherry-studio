@@ -8,7 +8,7 @@ import { serveMcpTestServer } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
-import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
+import { buildAgentPrompt } from '@main/ai/agents/prompt/buildAgentPrompt'
 import { createAgentMemoryServer } from '@main/ai/mcp/servers/agentMemory'
 
 import { createClaudeCodeIdentityHooks } from './claudeCode/identityHooks'
@@ -95,6 +95,18 @@ describe('Identity delivered by the native SDKs', () => {
     await writeFile(path.join(root, 'memory', 'FACT.md'), `IDENTITY_FACT_${revision}`)
   }
 
+  const nativePrompt = async () =>
+    (
+      await buildAgentPrompt({
+        workspacePath: root,
+        agentDataPath: root,
+        agent: { name: 'Agent', instructions: '', configuration: { bootstrap_completed: true }, modelName: null },
+        nativeMcpInstructions: true,
+        pluginContext: null,
+        effectiveLanguage: null
+      })
+    ).append
+
   const lastMessages = () => JSON.stringify(requests.at(-1)?.messages)
   const lastSystem = () => JSON.stringify(requests.at(-1)?.system)
 
@@ -104,7 +116,7 @@ describe('Identity delivered by the native SDKs', () => {
       { type: 'claude-code', configuration: {}, disabledTools: disabled ? ['mcp__agent-memory__memory'] : [] },
       { channelLinked: false }
     )
-    const { context } = await new PromptBuilder().buildPromptParts(root, { bootstrap_completed: true })
+    const context = await nativePrompt()
     const stream = query({
       prompt: 'Say hello.',
       options: {
@@ -155,14 +167,14 @@ describe('Identity delivered by the native SDKs', () => {
       const guide = 'Use the memory tool for persistent memory'
       const requestContext = lastSystem() + lastMessages()
       if (disabled) expect(requestContext).not.toContain(guide)
-      else expect(requestContext).toContain(guide)
+      else expect(requestContext.split(guide)).toHaveLength(2)
     } finally {
       stream.close()
     }
   })
 
   it('refreshes a live Claude query, rehydrates after compaction, and reloads on resume', async () => {
-    const { context } = await new PromptBuilder().buildPromptParts(root, { bootstrap_completed: true })
+    const context = await nativePrompt()
     const options = {
       cwd: root,
       abortController,

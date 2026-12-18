@@ -10,6 +10,29 @@ import { ToolRegistry } from '../../registry'
 import { registerBuiltinTools } from '../registerBuiltinTools'
 
 describe('registerBuiltinTools', () => {
+  it('registers shared automation tools once even when both surfaces contribute them', () => {
+    const reg = new ToolRegistry()
+    const register = vi.spyOn(reg, 'register')
+    registerBuiltinTools(reg)
+    const names = register.mock.calls.map(([entry]) => entry.name)
+    expect(names.filter((name) => name.startsWith('automation_repl')).sort()).toEqual([
+      'automation_repl',
+      'automation_repl_reset'
+    ])
+    expect(names).toEqual(
+      expect.arrayContaining([
+        'web_search',
+        'web_fetch',
+        'kb_search',
+        'kb_read',
+        'kb_manage',
+        'kb_list',
+        'generate_image',
+        'render_ui'
+      ])
+    )
+  })
+
   it('gates read_file on file attachments', () => {
     const reg = new ToolRegistry()
     registerBuiltinTools(reg)

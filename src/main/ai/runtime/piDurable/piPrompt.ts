@@ -2,6 +2,7 @@ import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildAgentPrompt, type BuildAgentPromptOptions } from '@main/ai/agents/prompt/buildAgentPrompt'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { allowsServerPlugin, memoryPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 
 import { buildPiMcpToolName, isPiToolDisabled } from './piMcpExtension'
@@ -36,6 +37,9 @@ export function buildPiAgentPrompt({
     ...prompt,
     agent,
     channelLinked,
+    memoryAvailable:
+      allowsServerPlugin(memoryPlugin, [...disabledTools]) &&
+      !isPiToolDisabled(disabledTools, buildPiMcpToolName(memoryPlugin.mcp.name, 'memory')),
     ...resolvePiToolCallForm(disabledTools, { toolSearchLoadsMcp, allowsTool }),
     // Scripts cannot call render_ui, so the name is always the direct one.
     genUiTool: genUiOffered ? `\`${genUiName}\`` : undefined,

@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { buildAgentConfigInstructions } from '@main/services/plugins/builtin/agentManagement/agentConfigInstructions'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-
-import { buildAgentConfigInstructions } from './agentConfigInstructions'
 
 function configInstructions(
   agent: Parameters<typeof resolveAgentMcpToolExposure>[0],
@@ -56,21 +55,14 @@ describe('Agent configuration instructions', () => {
     expect(prompt).not.toContain('cherryApprovalExecution')
   })
 
-  // "创建一个定时任务" is the Agent's own scheduled work, not a request for a new Agent.
-  it.each([
-    ['a user-created Agent', {}],
-    ['Cherry Assistant', { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }]
-  ])('sends %s to cron for scheduled work instead of the create tools', (_name, configuration) => {
-    const prompt = configInstructions({ type: 'claude-code', configuration })
-
-    expect(prompt).toContain('<cherry-tools/cron>')
+  it('leaves recurring work to the independent Schedules instructions', () => {
+    expect(configInstructions({ type: 'claude-code', configuration: {} })).not.toContain('cron')
   })
 
   // Catches guidance naming a tool the Agent disabled, which the runtime refuses when the model calls it.
   it.each([
     ['config_update', 'cherry-tools/config_update', ['<cherry-tools/agent_create>', '<cherry-tools/assistant_create>']],
-    ['agent_create', 'cherry-tools/agent_create', ['<cherry-tools/assistant_create>', '<cherry-tools/config_update>']],
-    ['cron', 'cherry-tools/cron', ['<cherry-tools/agent_create>']]
+    ['agent_create', 'cherry-tools/agent_create', ['<cherry-tools/assistant_create>', '<cherry-tools/config_update>']]
   ])('leaves out a disabled %s and keeps the tools still available', (_tool, disabled, kept) => {
     const prompt = configInstructions({ type: 'pi-durable', configuration: {} }, { blocked: [disabled] }) ?? ''
 
@@ -85,16 +77,6 @@ describe('Agent configuration instructions', () => {
         { blocked: ['cherry-tools/agent_create', 'cherry-tools/assistant_create', 'cherry-tools/config_update'] }
       )
     ).toBeUndefined()
-  })
-
-  // Catches cron attached to every non-create request, which can persist a job for work meant to run now.
-  it('asks for cron only for a scheduled or recurring request', () => {
-    const prompt = configInstructions({ type: 'pi-durable', configuration: {} }) ?? ''
-    const sentences = prompt.split(/(?<=\.)\s+/)
-
-    expect(sentences.find((sentence) => sentence.includes('<cherry-tools/cron>'))).toMatch(
-      /^When the user asks for a scheduled or recurring task/
-    )
   })
 
   it('points Cherry Assistant at its host create and update tools', () => {

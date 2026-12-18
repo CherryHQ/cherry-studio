@@ -10,6 +10,7 @@ import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
 import { listBuiltinToolPolicies } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { automationPreferences, genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { autoDiscoverGitBash } from '@main/utils/commandResolver'
 import { getPathFromEnvironment, getShellEnv } from '@main/utils/shellEnv'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
@@ -68,8 +69,7 @@ export async function prepareDurableDesktop(
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
   const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
-    browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-    computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
+    ...automationPreferences(),
     channelLinked: snapshot.linkedChannel !== null
   })
   const mountedPolicies = listBuiltinToolPolicies({ mountedServers })
@@ -110,7 +110,7 @@ export async function prepareDurableDesktop(
     effectiveLanguage: snapshot.effectiveLanguage,
     modelName: snapshot.model.name ?? snapshot.model.id,
     channelLinked: snapshot.linkedChannel !== null,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
     disabledTools: disabled,
     knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
     skillPaths: snapshot.additionalSkillPaths,
@@ -127,7 +127,8 @@ export async function prepareDurableDesktop(
       input.knowledgeBaseIds,
       undefined,
       input.modelId,
-      root?.contextId
+      root?.contextId,
+      prompt.mcpGuidance
     ),
     {
       interactionContext: {

@@ -19,6 +19,7 @@ import { createMcpManagerServer } from '@main/ai/mcp/servers/mcpManager'
 import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import { genUiPlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -68,7 +69,8 @@ export function buildAgentMcpServers(
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
   effectiveModelId?: UniqueModelId | null,
-  contextId?: string
+  contextId?: string,
+  resolvedGuidance?: string
 ): Record<string, AgentMcpServer> {
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
@@ -86,7 +88,7 @@ export function buildAgentMcpServers(
     linkedChannelSnapshot === undefined ? notificationContext.sourceChannel !== null : linkedChannelSnapshot !== null
   const { hostTools, resourceCreateEnabled, selfConfigEnabled, genUiEnabled } = resolveAgentMcpToolExposure(agent, {
     channelLinked,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+    genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference)
   })
 
   const mountedMcpServerIds = new Map<string, string>()
@@ -138,6 +140,9 @@ export function buildAgentMcpServers(
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     connect: serveAgentMcpServer(() =>
       createCherryToolsServer({
+        channelLinked,
+        resolvedGuidance,
+        disabledTools: agent.disabledTools,
         agentId: agent.id,
         agentDataPath,
         sessionId: session.id,
@@ -162,7 +167,13 @@ export function buildAgentMcpServers(
   if (mountedServers.has(CHERRY_MCP_SERVER.AGENT_MEMORY)) {
     servers['agent-memory'] = {
       name: CHERRY_MCP_SERVER.AGENT_MEMORY,
-      connect: serveAgentMcpServer(() => createAgentMemoryServer({ agentId: agent.id, agentDataPath }))
+      connect: serveAgentMcpServer(() =>
+        createAgentMemoryServer({
+          agentId: agent.id,
+          agentDataPath,
+          instructions: agent.configuration?.prompt_overrides?.memories
+        })
+      )
     }
   }
   if (mountedServers.has(CHERRY_MCP_SERVER.SKILLS)) {
