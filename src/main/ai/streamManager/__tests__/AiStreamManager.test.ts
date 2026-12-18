@@ -777,6 +777,19 @@ describe('AiStreamManager', () => {
       expect(mockStreamText).toHaveBeenCalledWith(expect.objectContaining({ utilityTask: true }))
     })
 
+    it('keeps the Agent conversation without an active usage record', () => {
+      mgr.streamPrompt({
+        streamId: 'gateway-request-1',
+        conversationId: 'session-1',
+        uniqueModelId: 'provider-a::model-a',
+        prompt: 'hello',
+        listener: new FakeListener('gateway:request-1')
+      })
+      expect(mockStreamText).toHaveBeenCalledWith(
+        expect.objectContaining({ conversation: { id: 'session-1', topicId: 'gateway-request-1' } })
+      )
+    })
+
     it('keeps a trusted Agent SDK call in its agent session conversation', () => {
       mgr.streamPrompt({
         streamId: 'gateway-request-1',
