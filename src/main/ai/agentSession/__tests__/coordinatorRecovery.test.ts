@@ -124,6 +124,30 @@ describe('coordinator responsibility recovery', () => {
     expect(publications.work(a.assignmentRef)).toMatchObject({ blocker: 'needs_review' })
   })
 
+  it.each(['workspace', 'project'] as const)(
+    'keeps queued assignments and child deliveries after a %s rename',
+    async (via) => {
+      const rename = (name: string) => {
+        if (via === 'workspace') workspaces.update(project, { name })
+        else pa.updateProject(project, { name, expectedRevision: pa.resolveProject(project).revision })
+      }
+      const a = await coordinateProject(begin(), reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      rename('Editing')
+      await reconcileAssignments()
+      expect(state(a.deliveryId)).toMatchObject({ projectRevision: 2, needsReview: false })
+      assertCoordinatorReceipt(owner.sessionId, a.deliveryId)
+      const started = owner.receive(a.deliveryId)
+      const child = await dispatchWork(started, { message: text })
+      settle(started)
+      rename('Review')
+      await reconcileAssignments()
+      expect(state(a.deliveryId)).toMatchObject({ projectRevision: 3, needsReview: false })
+      pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+      expect(all()).toHaveLength(2)
+    }
+  )
+
   it('keeps the original unclaimed project and child inputs queued while paused and blocks archival', async () => {
     const a = await coordinateProject(begin(), reserve())
     const owner = seedCoordinatorTurn(dbh.db, project)
@@ -293,6 +317,7 @@ describe('coordinator responsibility recovery', () => {
     const owner = seedCoordinatorTurn(dbh.db, project)
     const active = owner.receive(a.deliveryId)
     pa.updateProject(project, { expectedRevision: 1, state: 'paused' })
+    workspaces.update(project, { name: 'Renamed during pause' })
     await expect(dispatchWork(active, { message: text })).rejects.toThrow()
     await replyToParent(active, done)
     expect(state(a.deliveryId)?.outcome).toBe('success')

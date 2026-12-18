@@ -4,6 +4,7 @@ import { alias } from 'drizzle-orm/sqlite-core'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import {
   assistantAssignmentTable as assignments,
+  assistantProjectTable as projects,
   assistantWorkTable as works,
   type AssistantWorkRow,
   type AssistantProjectRow,
@@ -204,26 +205,34 @@ export function activeAssignmentDeliveryTx(tx: DbOrTx, work: AssistantWorkRow) {
     .get()
 }
 
-/** Pausing preserves queued inputs. An active plan cannot inherit edited instructions. */
-export function advanceProjectAssignmentsTx(tx: DbOrTx, current: AssistantProjectRow, patch: UpdateProject) {
+/** Both settings entry points advance the project and its open assignments in the same transaction. */
+export function advanceProjectRevisionTx(
+  tx: DbOrTx,
+  current: AssistantProjectRow,
+  patch: Pick<UpdateProject, 'state' | 'instructions'> = {}
+) {
   const open = openAssignmentsTx(tx, { project: current.workspaceId })
-  if (!open.length) return
-  if (patch.state === 'archived')
+  if (open.length && patch.state === 'archived')
     throw DataApiErrorFactory.resourceLocked('Project', current.workspaceId, 'open project assignments')
   const changed = patch.instructions !== undefined && patch.instructions !== current.instructions
+  const revision = current.revision + 1
+  const paused = (patch.state ?? current.state) === 'paused'
   for (const { work, assignment } of open) {
-    const resumingHeld =
-      current.state === 'paused' && patch.state === 'active' && assignment.projectRevision + 1 === current.revision
-    if ((!resumingHeld && assignment.projectRevision !== current.revision) || assignment.needsReview) continue
+    const held = current.state === 'paused' && assignment.projectRevision + 1 === current.revision
+    if ((!held && assignment.projectRevision !== current.revision) || assignment.needsReview) continue
     const active = activeAssignmentDeliveryTx(tx, work)
-    // An already-running turn may settle during pause but cannot gain new dispatch authority.
-    if (!changed && active && patch.state === 'paused') continue
-    const obsolete = changed || !!(active && assignment.projectRevision !== current.revision)
+    const obsolete = changed || !!(active && held && !paused)
+    // A held turn stays one revision behind through renames. It may settle but cannot dispatch.
+    const projectRevision = paused && (held || active) ? current.revision : revision
     tx.update(assignments)
-      .set(obsolete ? { needsReview: true } : { projectRevision: current.revision + 1 })
+      .set(obsolete ? { needsReview: true } : { projectRevision })
       .where(eq(assignments.deliveryId, work.deliveryId))
       .run()
   }
+  tx.update(projects)
+    .set({ revision, instructions: patch.instructions, state: patch.state })
+    .where(eq(projects.workspaceId, current.workspaceId))
+    .run()
 }
 
 export function assertProjectClaimTx(tx: DbOrTx, work: AssistantWorkRow) {

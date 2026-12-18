@@ -1,4 +1,4 @@
-import { and, asc, eq, or, sql } from 'drizzle-orm'
+import { and, asc, eq, or } from 'drizzle-orm'
 
 import { agentTable as agents } from '@data/db/schemas/agent'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -98,14 +98,4 @@ export function findProjectCreationTx(tx: DbOrTx, request: CreateManagedProject)
   if (row.project.createdName !== request.name)
     throw DataApiErrorFactory.conflict('The project request has changed.', 'Project')
   return describeProject(row)
-}
-
-export function bumpProjectRevisionForWorkspaceRenameTx(tx: DbOrTx, workspaceId: string): boolean {
-  return (
-    tx
-      .update(projects)
-      .set({ revision: sql`${projects.revision} + 1` })
-      .where(eq(projects.workspaceId, workspaceId))
-      .run().changes > 0
-  )
 }

@@ -38,7 +38,7 @@ import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
-import { advanceProjectAssignmentsTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
+import { advanceProjectRevisionTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
 import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
@@ -144,16 +144,8 @@ class PersonalAssistantService {
       const current = readProjectTx(tx, workspaceId)
       if (input.expectedRevision !== current.revision)
         throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
-      advanceProjectAssignmentsTx(tx, current, input)
+      advanceProjectRevisionTx(tx, current, input)
       const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
-      tx.update(projects)
-        .set({
-          revision: current.revision + 1,
-          instructions: input.instructions,
-          state: input.state
-        })
-        .where(eq(projects.workspaceId, workspaceId))
-        .run()
       return {
         scope: readProjectTx(tx, workspaceId).scope,
         update,
