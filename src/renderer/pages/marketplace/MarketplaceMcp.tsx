@@ -1,33 +1,9 @@
-import {
-  BookOpen,
-  BrainCircuit,
-  Car,
-  CodeXml,
-  Database,
-  ExternalLink,
-  Film,
-  Folder,
-  Globe,
-  Loader2,
-  NotebookPen,
-  PackagePlus,
-  Plus,
-  Search,
-  SearchCode,
-  Settings2,
-  Workflow,
-  Wrench
-} from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { ExternalLink, Loader2, Plus, Settings2 } from 'lucide-react'
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from '@cherrystudio/ui'
-import { Dify } from '@cherrystudio/ui/icons/providers'
-import braveLogo from '@renderer/assets/images/mcp/brave.svg'
-import didiLogo from '@renderer/assets/images/mcp/didi.svg'
-import qverisLogo from '@renderer/assets/images/mcp/qveris.webp'
-import FallbackFavicon from '@renderer/components/icons/FallbackFavicon'
+import { BuiltinMcpIcon } from '@renderer/components/extensions/BuiltinMcpIcon'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import type { useBuiltinMcpCatalog } from '@renderer/hooks/useBuiltinMcpCatalog'
 import { useExitPresence } from '@renderer/hooks/useExitPresence'
@@ -57,63 +33,6 @@ import {
 } from './MarketplaceComponents'
 import MarketplaceMcpProvider from './MarketplaceMcpProvider'
 import { providers as providerConfigs } from './providers/config'
-
-const builtinMcpIcons: Partial<Record<McpServerPreset['name'], LucideIcon>> = {
-  [BuiltinMcpServerNames.flomo]: NotebookPen,
-  [BuiltinMcpServerNames.qveris]: SearchCode,
-  [BuiltinMcpServerNames.kling]: Film,
-  [BuiltinMcpServerNames.klingCn]: Film,
-  [BuiltinMcpServerNames.mcpAutoInstall]: PackagePlus,
-  [BuiltinMcpServerNames.sequentialThinking]: Workflow,
-  [BuiltinMcpServerNames.fetch]: Globe,
-  [BuiltinMcpServerNames.memory]: BrainCircuit,
-  [BuiltinMcpServerNames.filesystem]: Folder,
-  [BuiltinMcpServerNames.braveSearch]: Search,
-  [BuiltinMcpServerNames.difyKnowledge]: BookOpen,
-  [BuiltinMcpServerNames.python]: CodeXml,
-  [BuiltinMcpServerNames.didiMcp]: Car,
-  [BuiltinMcpServerNames.nowledgeMem]: Database
-}
-
-const builtinMcpBrandAssets: Partial<Record<McpServerPreset['name'], string>> = {
-  [BuiltinMcpServerNames.qveris]: qverisLogo,
-  [BuiltinMcpServerNames.braveSearch]: braveLogo,
-  [BuiltinMcpServerNames.didiMcp]: didiLogo
-}
-
-const builtinMcpBrandFaviconHosts: Partial<Record<McpServerPreset['name'], string>> = {
-  [BuiltinMcpServerNames.flomo]: 'flomoapp.com',
-  [BuiltinMcpServerNames.nowledgeMem]: 'mem.nowledge.co'
-}
-
-function BuiltinMcpIcon({ name, large = false }: { name: McpServerPreset['name']; large?: boolean }) {
-  const Icon = builtinMcpIcons[name] ?? Wrench
-  const brandAsset = builtinMcpBrandAssets[name]
-  const brandHost = builtinMcpBrandFaviconHosts[name]
-  const glyph =
-    name === BuiltinMcpServerNames.difyKnowledge ? (
-      <Dify className="size-full" aria-hidden />
-    ) : brandAsset ? (
-      <img src={brandAsset} alt="" className="size-full object-cover" aria-hidden />
-    ) : brandHost ? (
-      <FallbackFavicon
-        hostname={brandHost}
-        alt=""
-        fullBleed
-        fallback={<Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />}
-      />
-    ) : (
-      <Icon className={large ? 'size-10' : 'size-7'} strokeWidth={1.75} />
-    )
-
-  return (
-    <span
-      aria-hidden="true"
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-xl bg-muted text-foreground ${large ? 'size-14' : 'size-10'}`}>
-      {glyph}
-    </span>
-  )
-}
 
 function McpSourceIcon({ logo, name }: { logo: string; name: string }) {
   // Same 40px tile as the featured MCP icons, with the logo filling it.
