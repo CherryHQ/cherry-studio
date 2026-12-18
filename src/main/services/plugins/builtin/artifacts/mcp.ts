@@ -13,7 +13,7 @@ export function registerArtifacts(server: McpServer, context: ReportArtifactsCon
   // card; the handler indexes them for the Agent's Outputs and confirms.
   server.registerTool(
     REPORT_ARTIFACTS_TOOL_NAME,
-    { description: REPORT_ARTIFACTS_DESCRIPTION, inputSchema: reportArtifactsInputSchema },
+    { title: 'Report artifacts', description: REPORT_ARTIFACTS_DESCRIPTION, inputSchema: reportArtifactsInputSchema },
     ({ artifacts }) => {
       assertPluginEnabled(artifactsPlugin)
       recordReportedArtifacts(context, { artifacts })

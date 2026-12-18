@@ -437,6 +437,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_LIST_TOOL_NAME,
     {
+      title: 'List sessions',
       description:
         'List active Cherry Agent Sessions that can receive a message. Returns both agentId and sessionId for every address.',
       inputSchema: SessionListInputSchema
@@ -446,6 +447,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     AGENT_LIST_TOOL_NAME,
     {
+      title: 'List agents',
       description: 'List available Cherry Agents with their public identity and runtime readiness.',
       inputSchema: z.object({})
     },
@@ -454,6 +456,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_SEARCH_TOOL_NAME,
     {
+      title: 'Search sessions',
       description: 'Search visible Cherry Agent Sessions by metadata and message evidence.',
       inputSchema: SessionSearchInputSchema
     },
@@ -462,6 +465,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_READ_TOOL_NAME,
     {
+      title: 'Read session',
       description:
         'Read messages from a Chat topic, Agent Session, or temp chat. Use message_id for one message; attachments are omitted.',
       inputSchema: SessionReadInputSchema
@@ -471,6 +475,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_RENAME_TOOL_NAME,
     {
+      title: 'Rename session',
       description:
         'Rename the current Agent Session, or another Agent Session by id. The title is protected from automatic renaming.',
       inputSchema: SessionRenameInputSchema
@@ -480,6 +485,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_CREATE_TOOL_NAME,
     {
+      title: 'Create session',
       description:
         "Create a Session and send its first message. Omit target_agent_id for this Agent; it inherits the current workspace. With target_agent_id, the Session uses that Agent's own most recent workspace, falling back to the current workspace when the Agent has no Session.",
       inputSchema: SessionCreateInputSchema
@@ -489,6 +495,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     DELEGATION_CANCEL_TOOL_NAME,
     {
+      title: 'Cancel delegation',
       description:
         'Cancel one delegated task owned by this Session, using its requestId. Stopping a parent reply does not cancel its tasks.',
       inputSchema: z.strictObject({ request_id: z.string().trim().min(1) })
@@ -502,6 +509,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     AGENT_DELEGATE_TOOL_NAME,
     {
+      title: 'Delegate to agent',
       description:
         'Delegate a project task to an enabled local Agent in a new dedicated Session. Uses the current project unless workspace_id is provided. Returns a durable request immediately; one terminal result arrives asynchronously. Runtime availability does not prove CLI authentication or model access.',
       inputSchema: AgentDelegateInputSchema
@@ -511,6 +519,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_DELIVERIES_TOOL_NAME,
     {
+      title: 'View session deliveries',
       description: 'Inspect durable incoming or outgoing cross-Session requests, results, and delivery state.',
       inputSchema: SessionDeliveriesInputSchema
     },
@@ -519,6 +528,7 @@ export function registerAgentCollaboration(server: McpServer, ctx: AutonomyTools
   server.registerTool(
     SESSION_SEND_TOOL_NAME,
     {
+      title: 'Send to session',
       description:
         'Send a durable message to another Agent Session. Sender identity is injected by the runtime and cannot be set.',
       inputSchema: SessionSendInputSchema

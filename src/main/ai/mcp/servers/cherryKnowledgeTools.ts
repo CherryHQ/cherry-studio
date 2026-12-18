@@ -29,9 +29,13 @@ import type { McpServer } from '@modelcontextprotocol/server'
 import { loggerService } from '@logger'
 import { modelOutputToMcpResult } from '@main/ai/mcp/toolResult'
 import {
+  KNOWLEDGE_LIST_TITLE,
   KNOWLEDGE_LIST_DESCRIPTION,
+  KNOWLEDGE_MANAGE_TITLE,
   KNOWLEDGE_MANAGE_DESCRIPTION,
+  KNOWLEDGE_READ_TITLE,
   KNOWLEDGE_READ_DESCRIPTION,
+  KNOWLEDGE_SEARCH_TITLE,
   KNOWLEDGE_SEARCH_DESCRIPTION,
   knowledgeListModelOutput,
   knowledgeManageModelOutput,
@@ -117,7 +121,7 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // kb cores take no AbortSignal: KnowledgeService exposes no cancellation plumbing (see knowledgeLookup).
   server.registerTool(
     KB_SEARCH_TOOL_NAME,
-    { description: KNOWLEDGE_SEARCH_DESCRIPTION, inputSchema: kbSearchInputSchema },
+    { title: KNOWLEDGE_SEARCH_TITLE, description: KNOWLEDGE_SEARCH_DESCRIPTION, inputSchema: kbSearchInputSchema },
     async ({ query, baseIds }) =>
       modelOutputToMcpResult(
         knowledgeSearchModelOutput(await searchKnowledge(query, baseIds, allowedIds(KB_SEARCH_TOOL_NAME)))
@@ -126,14 +130,14 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   // kb_read has two modes (read the document / grep it for `pattern`); readOrGrepConcept routes by `pattern`.
   server.registerTool(
     KB_READ_TOOL_NAME,
-    { description: KNOWLEDGE_READ_DESCRIPTION, inputSchema: kbReadInputSchema },
+    { title: KNOWLEDGE_READ_TITLE, description: KNOWLEDGE_READ_DESCRIPTION, inputSchema: kbReadInputSchema },
     async (input) =>
       modelOutputToMcpResult(knowledgeReadModelOutput(await readOrGrepConcept(input, allowedIds(KB_READ_TOOL_NAME))))
   )
   // kb_list has two modes (list the bases / outline one base); listOrOutlineKnowledge routes by `baseId`.
   server.registerTool(
     KB_LIST_TOOL_NAME,
-    { description: KNOWLEDGE_LIST_DESCRIPTION, inputSchema: kbListInputSchema },
+    { title: KNOWLEDGE_LIST_TITLE, description: KNOWLEDGE_LIST_DESCRIPTION, inputSchema: kbListInputSchema },
     async (input) =>
       modelOutputToMcpResult(
         knowledgeListModelOutput(await listOrOutlineKnowledge(input, allowedIds(KB_LIST_TOOL_NAME)), input)
@@ -141,7 +145,7 @@ export function registerKnowledgeTools(server: McpServer, { getKnowledgeAccess }
   )
   server.registerTool(
     KB_MANAGE_TOOL_NAME,
-    { description: KNOWLEDGE_MANAGE_DESCRIPTION, inputSchema: kbManageInputSchema },
+    { title: KNOWLEDGE_MANAGE_TITLE, description: KNOWLEDGE_MANAGE_DESCRIPTION, inputSchema: kbManageInputSchema },
     async (input) => {
       const result = await manageKnowledge(input, allowedIds(KB_MANAGE_TOOL_NAME))
       // A successful create elevates the new base into this connection's scope (see the set above).

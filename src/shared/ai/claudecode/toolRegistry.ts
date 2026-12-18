@@ -10,6 +10,8 @@
  * and the renderer's tool metadata, which still coexist until those call sites are ported.
  */
 
+import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
+
 import type { ClaudeToolDescriptor } from './toolRules'
 
 export type ClaudeToolCategory = 'shell' | 'file' | 'search' | 'orchestration' | 'media' | 'context'
@@ -442,24 +444,10 @@ export interface ClaudeUserFacingTool {
   key: ClaudeToolKey
   /** Runtime tool name == write-back id into `disabledTools`. */
   name: string
-  /** Short human label for the catalog (interim English; → i18n key later). */
-  label: string
+  /** Unqualified tool name for localized presentation. */
+  localName: string
   category: ClaudeToolCategory
   description: string
-}
-
-/** Friendly labels for MCP wire tools whose `name` is an opaque `mcp__server__wire` id. */
-const MCP_TOOL_LABELS: Record<string, string> = {
-  'mcp__cherry-tools__web_search': 'Web Search',
-  'mcp__cherry-tools__web_fetch': 'Web Fetch',
-  'mcp__cherry-tools__kb_search': 'Knowledge Search',
-  'mcp__cherry-tools__kb_manage': 'Manage Knowledge',
-  'mcp__cherry-tools__to_markdown': 'File to Markdown',
-  'mcp__agent-memory__memory': 'Memory',
-  'mcp__cherry-tools__cron': 'Scheduler',
-  'mcp__cherry-tools__notify': 'Notify',
-  'mcp__cherry-tools__config': 'Configuration',
-  'mcp__cherry-tools__generate_image': 'Generate Image'
 }
 
 /**
@@ -472,7 +460,7 @@ export function claudeUserFacingTools(): ClaudeUserFacingTool[] {
     .map(([key, def]) => ({
       key,
       name: def.name,
-      label: isMcpTool(def) ? (MCP_TOOL_LABELS[def.name] ?? def.name) : def.name,
+      localName: parseFunctionCallToolName(def.name)?.toolPart ?? def.name,
       category: def.category,
       description: def.description
     }))

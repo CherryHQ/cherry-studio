@@ -162,7 +162,7 @@ export function registerDocumentTools(
 ): void {
   server.registerTool(
     TO_MARKDOWN_TOOL_NAME,
-    { description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
+    { title: 'Convert to Markdown', description: TO_MARKDOWN_DESCRIPTION, inputSchema: toMarkdownInputSchema },
     async ({ path: sourcePath }, ctx) => {
       assertPluginEnabled(office)
       const writeOutput = async (markdownText: string, signal: AbortSignal) => {

@@ -161,7 +161,11 @@ export function registerNotifications(server: McpServer, ctx: AutonomyToolsConte
   const recipients = ctx.trustedNotifyChannels.map((channel) => `${channel.type} (${channel.id})`).join(', ')
   server.registerTool(
     NOTIFY_TOOL_NAME,
-    { description: `${NOTIFY_DESCRIPTION} Configured recipients: ${recipients}.`, inputSchema: NotifyInputSchema },
+    {
+      title: 'Send notifications',
+      description: `${NOTIFY_DESCRIPTION} Configured recipients: ${recipients}.`,
+      inputSchema: NotifyInputSchema
+    },
     (args) => sendNotification(ctx, args)
   )
 }

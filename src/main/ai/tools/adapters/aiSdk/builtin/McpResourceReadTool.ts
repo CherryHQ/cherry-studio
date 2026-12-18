@@ -69,6 +69,7 @@ export async function mcpResourceReadModelOutput(output: McpResourceReadResult):
 }
 
 const mcpResourceReadTool = tool({
+  title: 'Read MCP resource',
   description: MCP_RESOURCE_READ_DESCRIPTION,
   inputSchema: mcpResourceReadInputSchema,
   outputSchema: mcpResourceReadResultSchema,

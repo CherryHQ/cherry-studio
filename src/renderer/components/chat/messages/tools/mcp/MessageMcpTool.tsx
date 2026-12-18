@@ -29,6 +29,7 @@ import {
   MAX_ARG_VALUE_LENGTH,
   parsePartialToolInput
 } from '../model/textBudget'
+import { toolDisplayTitle } from '../model/toolCallView'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSection } from '../shared/ArgsTable'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
@@ -242,8 +243,8 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   }
 
   const headerTitle = identity.mcp?.serverName
-    ? `${identity.mcp.serverName} : ${identity.mcp.toolName}`
-    : identity.displayName
+    ? `${identity.mcp.serverName} : ${toolDisplayTitle(identity, t)}`
+    : toolDisplayTitle(identity, t)
   const deniedApproval =
     approval ??
     (execution.phase === 'denied'

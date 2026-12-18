@@ -348,7 +348,7 @@ async function runCron(ctx: ScheduleContext, args: CronInput): Promise<CallToolR
 export function registerScheduleTools(server: McpServer, ctx: ScheduleContext) {
   server.registerTool(
     schedules.mcp.tools[0],
-    { description: CRON_DESCRIPTION, inputSchema: CronInputSchema },
+    { title: 'Manage schedules', description: CRON_DESCRIPTION, inputSchema: CronInputSchema },
     (args) => {
       if (!isBuiltinEnabled(schedules.id)) throw new Error('Schedules plugin disabled')
       return runCron(ctx, args)

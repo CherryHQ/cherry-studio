@@ -63,6 +63,7 @@ vi.mock('@main/utils/pdfText', () => ({
 }))
 
 vi.mock('@main/ai/tools/painting', () => ({
+  GENERATE_IMAGE_TITLE: 'Generate image',
   GENERATE_IMAGE_DESCRIPTION: 'Generate image',
   generateImageFromPrompt: mocks.generateImageFromPrompt,
   isPaintingError: (value: unknown) => !Array.isArray(value),

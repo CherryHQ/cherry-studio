@@ -31,6 +31,14 @@ const CHERRY_SERVER_ID_ALIASES = new Map<string, CherryMcpServerId>(
   })
 )
 
+export function isCherryMcpServer(serverId: string): boolean {
+  return CHERRY_SERVER_ID_ALIASES.has(serverId)
+}
+
+export function builtinToolLabelKey(name: string): string {
+  return `agent.tools.builtin.${name}.label`
+}
+
 /** Normalize Pi's underscore-sanitized Cherry MCP server IDs (e.g. `cherry_tools`) back to hyphenated IDs. */
 export function normalizeCherryMcpServerId(serverId: string | undefined): string | undefined {
   if (serverId === undefined) return undefined

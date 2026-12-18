@@ -10,6 +10,7 @@ import { isMcpToolForcePromptBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 import type { McpAppReference } from '@shared/types/mcpApp'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import { getRequestContext } from '../context'
 import { createMcpInputSchema } from '../mcpSchema'
@@ -47,6 +48,7 @@ function interactionContext(options: Parameters<NonNullable<Tool['execute']>>[1]
 /** Build the AI SDK Tool wrapper around a single McpTool. */
 function createMcpTool(mcpTool: McpTool, forcePrompt: boolean): Tool {
   const metadata = {
+    title: mcpToolTitle(mcpTool),
     description: mcpTool.description,
     name: mcpTool.name,
     serverId: mcpTool.serverId,

@@ -641,6 +641,7 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
     server.registerTool(
       'navigate',
       {
+        title: 'Navigate in Cherry Studio',
         description:
           'Create a clickable link to a Cherry Studio route from product_info. Prefer it over written UI steps.',
         inputSchema: NavigateInputSchema
@@ -654,6 +655,7 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
     server.registerTool(
       'diagnose',
       {
+        title: 'Run diagnostics',
         description:
           'Read Cherry Studio runtime state for troubleshooting: app info, providers, connectivity, logs, MCP status.',
         inputSchema: DiagnoseInputSchema
@@ -667,6 +669,7 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
     server.registerTool(
       'product_info',
       {
+        title: 'View product information',
         description: 'Read Cherry Studio product facts from the installed manifest. Request only the section you need.',
         inputSchema: ProductInfoInputSchema
       },
@@ -679,6 +682,7 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
     server.registerTool(
       'apply_setting',
       {
+        title: 'Apply setting',
         description: `Apply a low-risk setting from the whitelist below; destructive changes are never exposed.
 
 Supported settings:
@@ -696,6 +700,7 @@ ${Object.values(APPLY_SETTING_REGISTRY)
     server.registerTool(
       'create_agent',
       {
+        title: 'Create agent',
         description: CREATE_AGENT_TOOL_DESCRIPTION,
         inputSchema: CreateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
@@ -709,6 +714,7 @@ ${Object.values(APPLY_SETTING_REGISTRY)
     server.registerTool(
       'create_assistant',
       {
+        title: 'Create assistant',
         description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
         inputSchema: CreateAssistantToolInputSchema,
         outputSchema: AssistantCreateToolOutputSchema
@@ -722,6 +728,7 @@ ${Object.values(APPLY_SETTING_REGISTRY)
     server.registerTool(
       'update_agent',
       {
+        title: 'Update agent',
         description:
           'Change the settings of a user-created Agent when the user asks to edit one. Find its ID with agent_list and pass only the fields to change; the user approves every call. Built-in Agents are refused.',
         inputSchema: UpdateAgentToolInputSchema,
@@ -736,6 +743,7 @@ ${Object.values(APPLY_SETTING_REGISTRY)
     server.registerTool(
       'prepare_diagnostic_report',
       {
+        title: 'Prepare diagnostic report',
         description:
           'Prepare an editable diagnostic report draft for the user to review and submit; never opens UI or submits itself.',
         inputSchema: PrepareDiagnosticReportInputSchema,

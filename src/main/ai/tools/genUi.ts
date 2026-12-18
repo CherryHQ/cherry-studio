@@ -8,6 +8,7 @@ import { GEN_UI_ISSUES_HEADER } from '@shared/ai/genUi'
 
 export { GEN_UI_TOOL_NAME }
 
+export const GEN_UI_TOOL_TITLE = 'Render interactive UI'
 export const GEN_UI_TOOL_DESCRIPTION =
   "Render UI inline in your reply, built from Cherry Studio's design-system components. Use it when the content " +
   'needs something Markdown cannot show: figures to take in at a glance (metrics, charts, progress), status ' +

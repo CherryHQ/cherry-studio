@@ -135,6 +135,7 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
   server.registerTool(
     MCP_EVENTS_LIST_TOOL_NAME,
     {
+      title: 'List MCP events',
       description: 'Discover available SEP-3415 event types across active MCP servers and Cherry internal signals.',
       inputSchema: McpEventsListInputSchema
     },
@@ -147,6 +148,7 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
   server.registerTool(
     MCP_EVENTS_WATCH_TOOL_NAME,
     {
+      title: 'Subscribe to MCP events',
       description:
         'Subscribe to an MCP event type (push/poll). Requires interactive user approval; wakes the Session or runs as a standing trigger.',
       inputSchema: McpEventsWatchInputSchema
@@ -160,6 +162,7 @@ export function registerMcpEvents(server: McpServer, ctx: AutonomyToolsContext) 
   server.registerTool(
     MCP_EVENTS_UNWATCH_TOOL_NAME,
     {
+      title: 'Unsubscribe from MCP events',
       description: 'Unsubscribe and stop an active MCP event watch owned by this Agent or Session.',
       inputSchema: McpEventsUnwatchInputSchema
     },

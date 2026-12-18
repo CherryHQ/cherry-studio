@@ -7,6 +7,8 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities, resolveAutomationAccess } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import {
+  AUTOMATION_REPL_TITLE,
+  AUTOMATION_RESET_TITLE,
   automationReplInput,
   automationReplResetInput,
   buildAutomationReplDescription
@@ -133,12 +135,15 @@ export function createAutomationReplController(
   const createServer = (): McpServer => {
     const server = new McpServer({ name: 'automation', version: '1.0.0' })
     const description = buildAutomationReplDescription(capabilities())
-    server.registerTool('js', { description, inputSchema: automationReplInput }, async ({ code }, context) =>
-      toMcpResult(await (await currentRun()).execute(code, context.mcpReq.signal))
+    server.registerTool(
+      'js',
+      { title: AUTOMATION_REPL_TITLE, description, inputSchema: automationReplInput },
+      async ({ code }, context) => toMcpResult(await (await currentRun()).execute(code, context.mcpReq.signal))
     )
     server.registerTool(
       'reset',
       {
+        title: AUTOMATION_RESET_TITLE,
         description:
           'Clear automation JS state and release control leases. Does not close pages or resume user-stopped control.',
         inputSchema: automationReplResetInput

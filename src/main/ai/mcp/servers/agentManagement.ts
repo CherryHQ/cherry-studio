@@ -537,8 +537,10 @@ export function registerAgentManagement(
       : onboarding
         ? ConfigInputSchema
         : ConfigInputSchema.extend({ action: z.enum(managementActions) })
-    server.registerTool(CONFIG_TOOL_NAME, { description, inputSchema: schema }, (args, serverCtx) =>
-      runConfig(ctx, args, tasks, serverCtx)
+    server.registerTool(
+      CONFIG_TOOL_NAME,
+      { title: 'View configuration', description, inputSchema: schema },
+      (args, serverCtx) => runConfig(ctx, args, tasks, serverCtx)
     )
   }
   if (!isBuiltinEnabled(managementPlugin.id)) return
@@ -546,6 +548,7 @@ export function registerAgentManagement(
     server.registerTool(
       CONFIG_UPDATE_TOOL_NAME,
       {
+        title: 'Update configuration',
         description:
           'Change your own settings: avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language. Pass only the fields to change; the user approves every call.',
         inputSchema: SelfUpdateToolInputSchema,
@@ -562,6 +565,7 @@ export function registerAgentManagement(
     server.registerTool(
       AGENT_CREATE_TOOL_NAME,
       {
+        title: 'Create agent',
         description: CREATE_AGENT_TOOL_DESCRIPTION,
         inputSchema: CreateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
@@ -574,6 +578,7 @@ export function registerAgentManagement(
     server.registerTool(
       ASSISTANT_CREATE_TOOL_NAME,
       {
+        title: 'Create assistant',
         description: CREATE_ASSISTANT_TOOL_DESCRIPTION,
         inputSchema: CreateAssistantToolInputSchema,
         outputSchema: AssistantCreateToolOutputSchema

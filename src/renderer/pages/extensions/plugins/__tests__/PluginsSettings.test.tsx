@@ -458,6 +458,7 @@ describe('PluginsSettings lifecycle sync and Clear Data', () => {
     render(<PluginSettingsDetail pluginId={id} registry={new UiPluginRegistry()} />)
     const user = userEvent.setup()
     const server = await screen.findByRole('switch', { name: 'Knowledge Base · cherry-tools' })
+    expect(screen.getByText('Browse knowledge bases')).toBeVisible()
     const tool = () => screen.getByRole('switch', { name: /enable.*kb_list/i })
     const approval = () => screen.getByRole('switch', { name: /auto approve.*kb_manage/i })
     expect(approval()).not.toBeChecked()

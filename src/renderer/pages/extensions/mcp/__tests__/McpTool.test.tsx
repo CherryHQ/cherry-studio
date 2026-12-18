@@ -28,12 +28,12 @@ const tool: McpTool = {
 }
 let server: McpServer
 
-const panel = (searchText = '') => {
+const panel = (searchText = '', entry = tool) => {
   MockUseDataApiUtils.mockQueryData('/mcp-servers', { items: [server], total: 1, page: 1 })
   return (
     <I18nextProvider i18n={i18n}>
       <McpToolsSection
-        tools={[tool]}
+        tools={[entry]}
         server={server}
         searchText={searchText}
         onToggleTool={(entry, enabled) => {
@@ -79,4 +79,15 @@ it('retains schema expansion and search filtering', async () => {
   view.rerender(panel('missing'))
   expect(screen.queryByText('search', { exact: true })).not.toBeInTheDocument()
   expect(screen.getByText('No results')).toBeInTheDocument()
+})
+
+it('searches MCP titles, keeps wire names visible and falls back to annotation titles', async () => {
+  const entry = { ...tool, title: 'Browse library', annotations: { title: 'Explore library' } }
+  const view = render(panel('browse', entry))
+  expect(screen.getByText('Browse library')).toBeVisible()
+  expect(screen.getByText('search')).toBeVisible()
+  await userEvent.click(screen.getByRole('switch', { name: /enable tool.*browse library/i }))
+  expect(server.disabledTools).toEqual(['search'])
+  view.rerender(panel('search', { ...entry, title: '  ' }))
+  expect(screen.getByText('Explore library')).toBeVisible()
 })

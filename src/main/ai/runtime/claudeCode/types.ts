@@ -5,6 +5,7 @@ import type { ClaudeAgentToolPolicySnapshot } from '@main/ai/tools/adapters/clau
 import type { AgentRuntimeToolApprovalRequest } from '../types'
 
 export type McpToolDisplayMetadata = {
+  title?: string
   type: 'mcp'
   serverId: string
   serverName: string

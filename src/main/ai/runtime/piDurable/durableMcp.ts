@@ -13,6 +13,7 @@ import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { mcpToolTitle } from '@shared/utils/mcp'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { buildPiMcpToolName } from './piMcpExtension'
@@ -27,7 +28,10 @@ export async function createDurableMcp(
   const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
   const clients: Client[] = []
   const tasksExts: TasksClientExtension[] = []
-  const metadata = new Map<string, { type: 'mcp'; name: string; serverId: string; serverName: string }>()
+  const metadata = new Map<
+    string,
+    { type: 'mcp'; title?: string; name: string; serverId: string; serverName: string }
+  >()
   const close = () => {
     try {
       const taskService = application.get('McpTaskService')
@@ -110,7 +114,7 @@ export async function createDurableMcp(
         })
         continue
       }
-      metadata.set(name, { type: 'mcp', name: tool.name, serverId, serverName: server.name })
+      metadata.set(name, { type: 'mcp', title: mcpToolTitle(tool), name: tool.name, serverId, serverName: server.name })
       const parameters: Schema<Record<string, unknown>> = tool.inputSchema
       tools.push(
         defineTool({
