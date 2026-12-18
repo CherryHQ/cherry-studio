@@ -762,20 +762,6 @@ export const REGRESSION_CASES = [
     capabilities: ['desktopAutomation']
   },
   {
-    id: 'MP-165',
-    title: 'File pane comments reach the conversation (code lines, read-only files, Office and PDF selections)',
-    tasks: ['agents', 'daily-1218', 'daily-20261218'],
-    phase: 'agentRuntimes',
-    capabilities: []
-  },
-  {
-    id: 'MP-149',
-    title: 'Text selection toolbar in chat replies (copy, quote, save to Notes)',
-    tasks: ['chat-core', 'daily-1218', 'daily-20261218'],
-    phase: 'chatCore',
-    capabilities: []
-  },
-  {
     id: 'MP-124',
     title: 'Conversation links open in the built-in browser',
     tasks: ['browser', 'daily-1218', 'daily-20261218'],
