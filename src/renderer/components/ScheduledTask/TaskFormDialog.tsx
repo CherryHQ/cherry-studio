@@ -64,7 +64,7 @@ import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentType } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import { triggersEqual } from '@shared/data/api/schemas/jobs'
+import { type TimeTrigger, triggersEqual } from '@shared/data/api/schemas/jobs'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
 
@@ -244,7 +244,7 @@ const TaskScheduleRules: FC<{
                   aria-invalid={(invalid && !isScheduleRuleValid(rule)) || undefined}
                   onChange={(event) => update({ ...rule, expr: event.target.value })}
                 />
-                <span className="text-muted-foreground text-xs">Cron</span>
+                <span className="text-muted-foreground text-xs">{t('agent.tasks.schedule.cronLabel')}</span>
               </>
             )}
             {rules.length > 1 ? (
@@ -291,20 +291,23 @@ const TaskScheduleRules: FC<{
 
 const TaskScheduleControls: FC<{
   value: ScheduleFormState
+  /** The edited task's trigger, whose timezone and limit saving keeps. */
+  savedTrigger?: TimeTrigger
   disabled?: boolean
   invalid?: boolean
   onChange: (value: ScheduleFormState) => void
-}> = ({ value, disabled, invalid, onChange }) => {
+}> = ({ value, savedTrigger, disabled, invalid, onChange }) => {
   const { t, i18n } = useTranslation()
   const id = useId()
   const errors = invalid ? getScheduleErrors(value) : []
-  const upcomingRuns = useMemo(
-    () =>
-      value.mode === 'times'
-        ? getUpcomingRuns(formStateToTrigger({ ...value, rules: value.rules.filter(isScheduleRuleValid) }), 3)
-        : [],
-    [value]
-  )
+  const upcomingRuns = useMemo(() => {
+    if (value.mode !== 'times') return []
+    const trigger = formStateToTrigger({ ...value, rules: value.rules.filter(isScheduleRuleValid) })
+    return getUpcomingRuns(
+      trigger && savedTrigger ? preserveCompatibleTriggerMetadata(savedTrigger, trigger) : trigger,
+      3
+    )
+  }, [value, savedTrigger])
   const formatRun = (date: Date) =>
     date.toLocaleString(i18n.language, {
       month: 'short',
@@ -857,6 +860,7 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
 
             <TaskScheduleControls
               value={schedule}
+              savedTrigger={props.task?.trigger}
               disabled={saving}
               invalid={submitted && !resolvedTrigger}
               onChange={setSchedule}

@@ -611,6 +611,7 @@
   "agent.tasks.save": "Kaydet",
   "agent.tasks.schedule.addTime": "Saat ekle",
   "agent.tasks.schedule.cron": "Cron ifadesi",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "Örneğin, */20 8-12 * * *",
   "agent.tasks.schedule.daily": "Günlük",
   "agent.tasks.schedule.hour": "Saat",

@@ -133,4 +133,15 @@ describe('schedule summary and preview', () => {
       '2030-01-02T09:00:00.000Z'
     ])
   })
+
+  it('lists a seconds rule once per minute without crowding out later minutes', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'))
+    const runs = getUpcomingRuns({ kind: 'cron', exprs: ['*/10 * * * * *', '0 9 * * *'], timezone: 'UTC' }, 3)
+    expect(runs.map((date) => date.toISOString())).toEqual([
+      '2030-01-01T00:00:10.000Z',
+      '2030-01-01T00:01:00.000Z',
+      '2030-01-01T00:02:00.000Z'
+    ])
+  })
 })

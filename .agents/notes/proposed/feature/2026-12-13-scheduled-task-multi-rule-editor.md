@@ -22,7 +22,7 @@ The form also splits one idea, a time on some days of the week, across four freq
 - A rule a time row cannot show stays a cron row: a text field holding the expression. A time row shows `M H[,H…] * * DOW` with one numeric minute, numeric hours, and numeric days or day ranges.
 - "Add time" appends a time row one hour after the last time row, on the same days, so a new row never repeats the last one. "Cron expression" appends an empty cron row.
 - Each row has a remove button while the list has more than one row.
-- Below the rows, the next three runs across every rule preview the result. A row that cannot be saved yet is left out of the preview.
+- Below the rows, the next three runs across every rule preview the result, in the trigger's timezone and within its limit, as saving keeps both. A row that cannot be saved yet is left out of the preview.
 
 *Reading and saving.* Opening a task turns each stored rule into rows. A rule with several hours, such as `0 9,18 * * 1-5`, becomes one row per hour. Saving merges time rows with the same minute and days back into one expression at the position of the first such row, so an untouched `0 9,18 * * 1-5` saves back as written. A cron row saves its trimmed text. A schedule whose only rule is `0 * * * *` opens in Hourly.
 
@@ -52,7 +52,7 @@ Three layouts were prototyped in the task dialog with the same three samples: a 
 - AC3 — "Add time" appends a time row one hour after the last time row on its days, "Cron expression" appends an empty cron row, and a row can be removed while more than one remains. (verification: renderer unit and Electron, owner: this PR)
 - AC4 — A time row with no days or an invalid cron row blocks saving, and the form names each distinct problem. (verification: renderer unit and Electron, owner: this PR)
 - AC5 — The task list and other summaries show every rule of a task. (verification: renderer unit and Electron, owner: this PR)
-- AC6 — The preview lists the next three runs across every valid rule in time order, once per minute. (verification: renderer unit and Electron, owner: this PR)
+- AC6 — The preview lists the next three runs across every valid rule in time order, once per minute, in the trigger's timezone and within its limit. (verification: renderer unit and Electron, owner: this PR)
 - AC7 — Hourly, interval, and one-time schedules keep their current input and validation. (verification: renderer unit and Electron, owner: this PR)
 
 ## Risks

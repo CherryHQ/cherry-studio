@@ -611,6 +611,7 @@
   "agent.tasks.save": "Save",
   "agent.tasks.schedule.addTime": "Add time",
   "agent.tasks.schedule.cron": "Cron expression",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "For example, */20 8-12 * * *",
   "agent.tasks.schedule.daily": "Daily",
   "agent.tasks.schedule.hour": "Hour",

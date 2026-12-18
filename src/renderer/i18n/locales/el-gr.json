@@ -611,6 +611,7 @@
   "agent.tasks.save": "Αποθήκευση",
   "agent.tasks.schedule.addTime": "Προσθήκη ώρας",
   "agent.tasks.schedule.cron": "Έκφραση Cron",
+  "agent.tasks.schedule.cronLabel": "Cron",
   "agent.tasks.schedule.cronPlaceholder": "Για παράδειγμα, */20 8-12 * * *",
   "agent.tasks.schedule.daily": "Καθημερινά",
   "agent.tasks.schedule.hour": "Ώρα",
