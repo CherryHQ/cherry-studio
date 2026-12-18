@@ -96,7 +96,9 @@ volume × audience width**.
 ### Private conversation turns
 
 Personal Assistant inputs, coordinated deliveries and their queued
-continuations use the original persistence and terminal listeners. Main
+continuations use the original persistence and terminal listeners. The
+host stores project selections separately for each admitted input, even
+when several are steered into one turn. Main
 sets `privateConversationTurn` before opening the stream, which suppresses
 the shared status mirror, ordinary live projection, attachment by late
 observers and completion notifications. A runtime handoff across this

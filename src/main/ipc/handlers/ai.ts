@@ -18,6 +18,7 @@ import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssi
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
+import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
@@ -307,6 +308,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     exposeAiError('ai.provider.model.check', () => application.get('AiService').checkModel(request)),
 
   // ── Streaming chat — delegate to AiStreamManager, which owns the stream registry. ──
+  'ai.personal_assistant.projects.create': async (input, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    return createManagedProject(input)
+  },
   'ai.personal_assistant.submit': async ({ userMessageParts, ...selection }, { senderId }) => {
     const { windowId } = requirePersonalAssistantSender(senderId)
     const files = application.get('FileManager')

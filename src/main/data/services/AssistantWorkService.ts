@@ -4,12 +4,13 @@ import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
 import { agentTable as agents } from '@data/db/schemas/agent'
-import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
+import { agentSessionTable as sessions, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
 import {
   assistantLinkTable as links,
+  assistantProjectTable as projects,
   assistantWorkTable as works,
   type AssistantWorkRow,
   type InsertAssistantWorkRow
@@ -194,14 +195,21 @@ class AssistantWorkService {
     return { ...request, envelope: request.envelope }
   }
 
-  listCurrent(owner: string, db: DbOrTx = application.get('DbService').getDb()) {
+  listCurrent(owner: string, db: DbOrTx = application.get('DbService').getDb(), workspaceId?: string) {
     return db
-      .select({ work: works, status: messages.deliveryStatus, delivery: messages.delivery })
+      .select({
+        work: works,
+        status: messages.deliveryStatus,
+        delivery: messages.delivery,
+        projectId: projects.workspaceId
+      })
       .from(works)
+      .leftJoin(projects, eq(projects.workspaceId, works.workspaceId))
       .leftJoin(messages, and(eq(messages.id, works.deliveryId), eq(messages.sessionId, works.sessionId)))
       .where(
         and(
           eq(works.ownerSessionId, owner),
+          workspaceId === undefined ? undefined : eq(works.workspaceId, workspaceId),
           notExists(
             db
               .select({ id: newer.deliveryId })
@@ -217,10 +225,10 @@ class AssistantWorkService {
   listLinked(owner: string) {
     const db = application.get('DbService').getDb()
     return db
-      .select({ id: links.sessionId, name: sessions.name, grantId: links.grantId })
+      .select({ id: links.sessionId, name: sessions.name, grantId: links.grantId, workspaceId: links.workspaceId })
       .from(links)
       .innerJoin(sessions, eq(sessions.id, links.sessionId))
-      .where(and(eq(links.coordinatorId, owner), eq(sessions.purpose, 'ordinary'), isNull(sessions.deletedAt)))
+      .where(and(eq(links.coordinatorId, owner), ordinarySessionPurposeFilter, isNull(sessions.deletedAt)))
       .all()
   }
 

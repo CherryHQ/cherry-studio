@@ -3,11 +3,16 @@ import { alias } from 'drizzle-orm/sqlite-core'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
+import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable } from '@data/db/schemas/agent'
-import { type AgentSessionPurpose, agentSessionTable } from '@data/db/schemas/agentSession'
+import {
+  type AgentSessionPurpose,
+  agentSessionTable,
+  ordinarySessionPurposeFilter
+} from '@data/db/schemas/agentSession'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
-import { personalAssistantTable } from '@data/db/schemas/personalAssistant'
+import { assistantProjectTable as projects, personalAssistantTable } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { t } from '@main/i18n'
 import {
@@ -18,12 +23,22 @@ import {
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
-import type { PersonalAssistantBinding } from '@shared/data/api/schemas/personalAssistant'
+import type {
+  CreateManagedProject,
+  EnableProject,
+  PersonalAssistantBinding,
+  ProjectScope,
+  UpdateProject
+} from '@shared/data/api/schemas/personalAssistant'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import { isUniqueModelId } from '@shared/data/types/model'
 
 import definition from '../../../../resources/builtin-agents/personal-assistant/agent.json'
 import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
+import { listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 
@@ -84,7 +99,68 @@ function readReply(db: DbOrTx, sessionId: string, id: string) {
     .get()
 }
 
+export type CoordinatorBinding = PersonalAssistantBinding & { workspaceId?: string }
+
 class PersonalAssistantService {
+  listProjects(): ProjectScope[] {
+    return listProjectsTx(application.get('DbService').getDb())
+  }
+
+  resolveProject(workspaceId: string): ProjectScope {
+    return readProjectTx(application.get('DbService').getDb(), workspaceId).scope
+  }
+
+  enableProject({ workspaceId }: EnableProject): ProjectScope {
+    const result = application.get('DbService').withWriteTx((tx) => {
+      workspaces.getRowByIdTx(tx, workspaceId)
+      workspaces.assertWorkspaceCanEnableProject(workspaceId)
+      const created =
+        tx.insert(projects).values({ workspaceId }).onConflictDoNothing({ target: projects.workspaceId }).run()
+          .changes > 0
+      return { created, scope: readProjectTx(tx, workspaceId).scope }
+    })
+    if (result.created)
+      notifyDataApiDataChange([
+        { endpoint: '/pa/scopes', kind: 'membership' },
+        { endpoint: '/pa/conversation' },
+        { endpoint: '/pa/works', kind: 'membership' },
+        { endpoint: '/pa/works/:id' }
+      ])
+    return result.scope
+  }
+
+  createManagedProjectTx(tx: DbOrTx, request: CreateManagedProject, directory: string): ProjectScope {
+    const { id: workspaceId } = workspaces.createManagedProjectWorkspaceTx(tx, directory, { name: request.name })
+    tx.insert(projects)
+      .values({ workspaceId, managed: true, operationKey: request.operationKey, createdName: request.name })
+      .run()
+    return readProjectTx(tx, workspaceId).scope
+  }
+
+  updateProject(workspaceId: string, input: UpdateProject): ProjectScope {
+    const { scope, update } = application.get('DbService').withWriteTx((tx) => {
+      const current = readProjectTx(tx, workspaceId)
+      if (input.expectedRevision !== current.revision)
+        throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
+      const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
+      tx.update(projects)
+        .set({
+          revision: current.revision + 1,
+          instructions: input.instructions,
+          state: input.state
+        })
+        .where(eq(projects.workspaceId, workspaceId))
+        .run()
+      return { scope: readProjectTx(tx, workspaceId).scope, update }
+    })
+    const effects: DataApiDataChangeEffect[] = [
+      { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }
+    ]
+    if (update?.renamed) effects.push(...update.effects)
+    notifyDataApiDataChange(effects)
+    return scope
+  }
+
   getGlobalBinding(): PersonalAssistantBinding | undefined {
     return this.getGlobalBindingTx(application.get('DbService').getDb())
   }
@@ -93,34 +169,82 @@ class PersonalAssistantService {
     return this.readGlobalBinding(tx)
   }
 
+  getCoordinatorBinding(
+    sessionId: string,
+    tx: DbOrTx = application.get('DbService').getDb()
+  ): CoordinatorBinding | undefined {
+    const global = this.readGlobalBinding(tx, 'empty')
+    if (global?.mainSessionId === sessionId) return global
+    const project = projectForSessionTx(tx, sessionId)
+    if (!project || project.scope.binding !== 'bound' || !project.agentId || !project.mainSessionId) return
+    return { agentId: project.agentId, mainSessionId: project.mainSessionId, workspaceId: project.workspaceId }
+  }
+
   ensureGlobal(): PersonalAssistantBinding {
+    return this.ensureCoordinator()
+  }
+
+  ensureProjectCoordinator(workspaceId: string): PersonalAssistantBinding {
+    return this.ensureCoordinator(workspaceId)
+  }
+
+  private ensureCoordinator(workspaceId?: string): PersonalAssistantBinding {
     const role = BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
     const ensureInput = buildBuiltinAgentEnsureInput(
       role,
       parseBuiltinAgentDefaults(role, { ...definition, name: t('agent.builtin.personal_assistant.name') })
     )
     const result = application.get('DbService').withWriteTx((tx) => {
-      const existing = this.getGlobalBindingTx(tx)
-      if (existing) return { binding: existing }
-
+      if (workspaceId === undefined) {
+        const existing = this.getGlobalBindingTx(tx)
+        if (existing) return { binding: existing }
+      } else {
+        const project = readProjectTx(tx, workspaceId)
+        if (project.scope.binding === 'needs_repair')
+          throw DataApiErrorFactory.conflict(t('agent.builtin.personal_assistant.binding_invalid'), 'Project')
+        if (project.agentId && project.mainSessionId)
+          return { binding: { agentId: project.agentId, mainSessionId: project.mainSessionId } }
+        if (project.state !== 'active') throw DataApiErrorFactory.resourceLocked('Project', workspaceId, project.state)
+        workspaces.assertWorkspaceCanEnableProject(workspaceId)
+        const global = this.readGlobalBinding(tx, 'empty')
+        if (global) {
+          const selected = tx
+            .select({ model: agentTable.model })
+            .from(agentTable)
+            .where(eq(agentTable.id, global.agentId))
+            .get()
+          if (isUniqueModelId(selected?.model)) ensureInput.preferredModelId = selected.model
+        }
+      }
       const { agent } = agentService.ensureBuiltinAgentTx(tx, ensureInput, { createScopedIdentity: true })
       const mainSessionId = uuidv4()
       agentSessionService.createTx(
         tx,
         mainSessionId,
-        { agentId: agent.id, name: '', workspace: { type: AGENT_WORKSPACE_TYPE.SYSTEM } },
+        {
+          agentId: agent.id,
+          name: '',
+          workspace:
+            workspaceId === undefined
+              ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+              : { type: AGENT_WORKSPACE_TYPE.USER, workspaceId }
+        },
         { type: 'conversation', purpose: 'coordinator' }
       )
       const binding = { agentId: agent.id, mainSessionId }
-      tx.insert(personalAssistantTable)
-        .values({ scope: 'global', ...binding })
-        .run()
+      if (workspaceId === undefined)
+        tx.insert(personalAssistantTable)
+          .values({ scope: 'global', ...binding })
+          .run()
+      else tx.update(projects).set(binding).where(eq(projects.workspaceId, workspaceId)).run()
       return { binding, agent }
     })
 
     if (result.agent) {
       agentService.emitAgentCreated(result.agent)
       agentSessionService.notifyReadModelChange([result.binding.mainSessionId], 'membership')
+      if (workspaceId !== undefined)
+        notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }])
     }
     return result.binding
   }
@@ -129,6 +253,7 @@ class PersonalAssistantService {
     const existing = db
       .select({
         binding: personalAssistantTable,
+        project: projects.workspaceId,
         agent: {
           type: agentTable.type,
           configuration: agentTable.configuration,
@@ -143,6 +268,13 @@ class PersonalAssistantService {
         }
       })
       .from(personalAssistantTable)
+      .leftJoin(
+        projects,
+        or(
+          eq(projects.agentId, personalAssistantTable.agentId),
+          eq(projects.mainSessionId, personalAssistantTable.mainSessionId)
+        )
+      )
       .leftJoin(agentTable, eq(agentTable.id, personalAssistantTable.agentId))
       .leftJoin(agentSessionTable, eq(agentSessionTable.id, personalAssistantTable.mainSessionId))
       .where(eq(personalAssistantTable.scope, 'global'))
@@ -152,6 +284,7 @@ class PersonalAssistantService {
     const { agentId, mainSessionId } = existing.binding
     const { agent, session } = existing
     if (
+      existing.project ||
       !agentId ||
       !mainSessionId ||
       agent?.type !== 'pi-durable' ||
@@ -371,6 +504,16 @@ class PersonalAssistantService {
     )
       return undefined
     return source
+  }
+
+  isOrdinarySession(sessionId: string, tx: DbOrTx = application.get('DbService').getDb()): boolean {
+    return !!tx
+      .select({ id: agentSessionTable.id })
+      .from(agentSessionTable)
+      .where(
+        and(eq(agentSessionTable.id, sessionId), isNull(agentSessionTable.deletedAt), ordinarySessionPurposeFilter)
+      )
+      .get()
   }
 
   getPurpose(sessionId: string): AgentSessionPurpose {

@@ -79,5 +79,10 @@ export type InsertAgentSessionRow = typeof agentSessionTable.$inferInsert
 export type AgentSessionType = AgentSessionRow['type']
 export type AgentSessionPurpose = AgentSessionRow['purpose']
 
-export const ordinarySessionPurposeFilter = eq(agentSessionTable.purpose, 'ordinary')
+// Use SQL names to avoid a reverse dependency on the binding schemas, whose foreign keys reference this table.
+export const ordinarySessionPurposeFilter = and(
+  eq(agentSessionTable.purpose, 'ordinary'),
+  sql`NOT EXISTS (SELECT 1 FROM personal_assistant WHERE personal_assistant.main_session_id = ${agentSessionTable.id})`,
+  sql`NOT EXISTS (SELECT 1 FROM assistant_project WHERE assistant_project.main_session_id = ${agentSessionTable.id})`
+)!
 export const visibleConversationFilter = and(eq(agentSessionTable.type, 'conversation'), ordinarySessionPurposeFilter)!

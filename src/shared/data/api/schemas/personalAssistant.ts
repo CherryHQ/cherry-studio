@@ -1,5 +1,35 @@
 import * as z from 'zod'
 
+import { AgentWorkspaceNameSchema } from './agentWorkspaces'
+
+export const ProjectStateSchema = z.enum(['active', 'paused', 'archived'])
+export type ProjectScope = {
+  workspaceId: string
+  name: string
+  instructions: string
+  state: z.infer<typeof ProjectStateSchema>
+  revision: number
+  binding: 'unbound' | 'bound' | 'needs_repair'
+  managed: boolean
+}
+
+export const EnableProjectSchema = z.strictObject({ workspaceId: z.string().min(1) })
+export const CreateManagedProjectSchema = z.strictObject({ name: AgentWorkspaceNameSchema, operationKey: z.uuid() })
+export type CreateManagedProject = z.infer<typeof CreateManagedProjectSchema>
+export type EnableProject = z.infer<typeof EnableProjectSchema>
+export const UpdateProjectSchema = z
+  .strictObject({
+    expectedRevision: z.int().positive(),
+    name: AgentWorkspaceNameSchema.optional(),
+    instructions: z.string().optional(),
+    state: ProjectStateSchema.optional()
+  })
+  .refine(({ name, instructions, state }) => name !== undefined || instructions !== undefined || state !== undefined)
+export type UpdateProject = z.infer<typeof UpdateProjectSchema>
+
+export const ProjectQuerySchema = EnableProjectSchema.partial()
+export type ProjectQuery = z.infer<typeof ProjectQuerySchema>
+
 export type PersonalAssistantBinding = {
   agentId: string
   mainSessionId: string
@@ -9,6 +39,7 @@ export type WorkSelection = { workRef: string; expectedRevision: number }
 export type WorkArtifact = { fileEntryId: string; name: string; mediaType: string; position?: number }
 export type WorkCardData = {
   workRef: string
+  workspaceId?: string
   revision: number
   title: string
   owner: string
@@ -24,6 +55,7 @@ export interface AssistantEntry {
   text: string
   createdAt: number
   attachments: WorkArtifact[]
+  workspaceId?: string
   workRef?: string
   revision?: number
   state?: 'processing' | 'retry'
@@ -43,17 +75,22 @@ export type AssistantDestination =
 export const LinkConversationSchema = z.strictObject({ linked: z.boolean() })
 
 export type PersonalAssistantSchemas = {
+  '/pa/scopes': { GET: { response: ProjectScope[] } }
+  '/pa/projects': { POST: { body: EnableProject; response: ProjectScope } }
+  '/pa/projects/:workspaceId': {
+    PUT: { params: { workspaceId: string }; body: UpdateProject; response: ProjectScope }
+  }
   '/pa/scopes/ensure': {
-    POST: { response: PersonalAssistantBinding }
+    POST: { body: ProjectQuery | undefined; response: PersonalAssistantBinding }
   }
   '/pa/conversation': {
     GET: { response: AssistantConversation }
   }
   '/pa/works': {
-    GET: { response: WorkCardData[] }
+    GET: { query?: ProjectQuery; response: WorkCardData[] }
   }
   '/pa/works/:id': {
-    GET: { params: { id: string }; response: WorkCardData }
+    GET: { params: { id: string }; query?: ProjectQuery; response: WorkCardData }
   }
   '/pa/links': {
     GET: { response: Array<{ id: string; name: string }> }

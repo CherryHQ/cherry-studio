@@ -36,15 +36,18 @@ integrity boundary is described in [MCP Skills Client](./mcp-skills-client.md).
 ## Personal Assistant
 
 Pi Durable uses the fixed English instructions from the bundled Personal
-Assistant definition for the verified global root and its prompt preview.
+Assistant definition for verified global and project roots and their prompt previews.
 The role directs replies to follow the user's language. The Agent role alone
 does not establish a coordinator binding.
 
 Each real user input gets a short request reference in a separate reminder.
 When several inputs share a model turn, the coordinator selects the intended
 request for each work item and each public response. Selecting a card adds
-its current assignment reference and revision to that reminder. References
-carry no permission. If a submitted request reaches the end of a turn with
+its current assignment reference and revision to that reminder. When a
+project is selected, Main also records that project's per-input reference
+and original revision. The current instructions are available through
+`list_work`. Editing them leaves the existing reminders and the fixed
+role instructions intact. References carry no permission. If a submitted request reaches the end of a turn with
 no public answer or work card, the host can request one correction. The
 continuation names only the outstanding references and leaves the prefix
 unchanged.

@@ -6,6 +6,10 @@ sources:
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
+  - src/main/ai/agentSession/coordinatorProjects.ts
+  - src/main/data/services/assistantProjects.ts
+  - src/main/data/services/utils/coordinatorAgent.ts
+  - src/main/data/api/handlers/personalAssistant.ts
   - src/main/ai/agentSession/coordinatorPublication.ts
   - src/main/data/services/AssistantPublicationService.ts
   - src/main/data/services/coordinatedMessageVisibility.ts
@@ -203,6 +207,39 @@ same transaction as the binding. On later opens it checks their relationship and
 both identities. A missing, archived or mismatched target leaves the
 binding in place and returns a conflict. Opening the assistant never selects a replacement
 by role or recency.
+
+### Project configuration
+
+`GET /pa/scopes` lists the project settings attached to user workspaces. Enabling
+an existing workspace with `POST /pa/projects` is idempotent and leaves its sessions
+alone. Creating a named project uses the [desktop command](./ipc-transport.md#personal-assistant).
+Neither operation starts a model or allocates the project coordinator.
+
+The name belongs to the workspace. Instructions, state, revision and the optional
+coordinator binding belong to `assistant_project`. A settings change through
+`PUT /pa/projects/:workspaceId` must supply the last read revision. A rename through
+the ordinary workspace endpoint also advances that revision in the same transaction.
+Re-enabling an archived project keeps it archived. All windows can refresh their
+project list after the write commits.
+
+`POST /pa/scopes/ensure` with a `workspaceId` opens an enabled project's
+fixed coordinator. Missing or mismatched bindings are reported for repair.
+An unbound paused or archived project cannot start a coordinator. Each
+coordinator has a separate history and uses the same built-in role instructions.
+A new project coordinator takes the current global model when available.
+Subsequent model changes are local to that coordinator.
+
+A project selection in the global composer stays with that input. A Steer
+can carry another selection. The original project reference and revision
+remain stable in reminders. `list_work` returns current instructions and
+authorized destinations. Main rechecks the workspace on acceptance.
+`GET /pa/works` and `GET /pa/works/:id` accept a `workspaceId` query to
+read project-visible work, including direct global assignments. These
+reads do not start the coordinator or copy the global transcript. A
+project sees a work title only if the text appears in its handoff.
+Otherwise, its card uses an excerpt of the delivered text, including for
+work that predates project activation. Ordinary session queries exclude
+both kinds of bound coordinator even if the purpose field is damaged.
 
 ## Scheduled task runs
 

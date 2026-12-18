@@ -163,6 +163,29 @@ describe('previewAgentSystemPrompt', () => {
     expect(block(unbound, 'language')?.text).toContain('respond in Chinese')
   })
 
+  it('uses the same fixed coordinator instructions for global and project roots without moving project facts into the prefix', async () => {
+    const global = personalAssistantService.ensureGlobal()
+    const projectRoot = path.join(root, 'project')
+    await mkdir(projectRoot)
+    const ws = agentWorkspaceService.findOrCreateByPath(projectRoot)
+    const enabled = personalAssistantService.enableProject({ workspaceId: ws.id })
+    const local = personalAssistantService.ensureProjectCoordinator(ws.id)
+    const preview = (binding: typeof local) =>
+      previewAgentSystemPrompt(draft({ agentId: binding.agentId, sessionId: binding.mainSessionId }))
+    const [main, before] = await Promise.all([preview(global), preview(local)])
+    personalAssistantService.updateProject(ws.id, {
+      expectedRevision: enabled.revision,
+      instructions: 'Project scope only.'
+    })
+    const after = await preview(local)
+    const fixed = block(main, 'instructions')?.text
+    expect(fixed).toContain(loadBuiltinAgentDefinition(BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT)!.instructions!)
+    expect(block(before, 'instructions')?.text).toBe(fixed)
+    expect(block(after, 'instructions')?.text).toBe(fixed)
+    expect(JSON.stringify(after)).not.toContain('Project scope only.')
+    expect(block(after, 'cwd')?.text).toBe(projectRoot)
+  })
+
   it('uses the selected session workspace instead of the Agent’s latest workspace', async () => {
     const agent = agentService.createAgentWithId(randomUUID(), { type: 'pi-durable', name: 'Reviewer', model })
     const createSession = async (name: string) => {

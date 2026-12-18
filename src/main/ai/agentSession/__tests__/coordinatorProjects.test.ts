@@ -1,0 +1,539 @@
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { insertAgentSessionMessages, setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { personalAssistantHandlers as handlers } from '@data/api/handlers/personalAssistant'
+import * as change from '@data/dataApiDataChange'
+import { applyMigrations } from '@data/db/applyMigrations'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { BaseService } from '@main/core/lifecycle/BaseService'
+import { ErrorCode } from '@shared/data/api/errors'
+
+import { describeDispatchWork, dispatchWork, listWorkTargets } from '../coordinatorDispatch'
+import { createManagedProject, readProjectBrief } from '../coordinatorProjects'
+import { assertSessionAccess, readCoordinatorFacts } from '../paAccess'
+
+describe('project scopes', () => {
+  const dbh = setupTestDatabase({ wal: true })
+  let root: string
+  const getPath = vi.mocked(application.getPath)
+  const original = getPath.getMockImplementation()!
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'pa-projects-'))
+    BaseService.resetInstances()
+    const storage = new AgentWorkspaceStorageService()
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', storage)
+    getPath.mockImplementation((key, file) => {
+      if (key === 'feature.personal_assistant.project_workspaces') return path.join(root, 'projects')
+      if (key === 'feature.agents.builtin') return path.resolve('resources/builtin-agents')
+      return original(key, file)
+    })
+  })
+  afterEach(async () => {
+    getPath.mockImplementation(original)
+    vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
+    runtimeDriverRegistry.clearForTest()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const create = (name = 'Team') => createManagedProject({ name, operationKey: randomUUID() })
+
+  it('refreshes project order across windows for single and batched workspace moves without rewriting settings', () => {
+    const a = create('A')
+    const b = create('B')
+    const notify = vi.spyOn(change, 'notifyDataApiDataChange')
+    const expectOrder = (names: string[]) => {
+      expect(pa.listProjects().map(({ name, revision }) => [name, revision])).toEqual(names.map((name) => [name, 1]))
+      expect(notify).toHaveBeenCalledWith(
+        expect.arrayContaining([{ endpoint: '/pa/scopes', kind: 'order', dimension: 'orderKey' }])
+      )
+      notify.mockClear()
+    }
+    workspaces.reorder(b.workspaceId, { before: a.workspaceId })
+    expectOrder(['B', 'A'])
+    workspaces.reorderBatch([{ id: a.workspaceId, anchor: { position: 'first' } }])
+    expectOrder(['A', 'B'])
+  })
+
+  it('resolves distinct fixed project coordinators even when a project opens before the global scope', async () => {
+    const a = create()
+    const b = create()
+    const ensure = (workspaceId: string) => handlers['/pa/scopes/ensure'].POST({ body: { workspaceId } })
+    const [first, reopened] = await Promise.all([ensure(a.workspaceId), ensure(a.workspaceId)])
+    expect(first).toEqual(reopened)
+    expect(pa.resolveProject(b.workspaceId).binding).toBe('unbound')
+    const ownA = pa.ensureProjectCoordinator(a.workspaceId)
+    expect(first).toEqual(ownA)
+    const global = pa.ensureGlobal()
+    const ownB = pa.ensureProjectCoordinator(b.workspaceId)
+    expect(new Set([ownA.agentId, ownB.agentId, global.agentId]).size).toBe(3)
+    expect(new Set([ownA.mainSessionId, ownB.mainSessionId, global.mainSessionId]).size).toBe(3)
+    for (const [scope, binding] of [
+      [a, ownA],
+      [b, ownB]
+    ] as const) {
+      const session = sessions.getById(binding.mainSessionId)
+      expect(session).toMatchObject({ agentId: binding.agentId, workspace: { id: scope.workspaceId, type: 'user' } })
+      expect(pa.getPurpose(session.id)).toBe('coordinator')
+      expect(pa.getCoordinatorBinding(session.id)).toEqual({ ...binding, workspaceId: scope.workspaceId })
+      expect(pa.resolveProject(scope.workspaceId)).toMatchObject({ binding: 'bound', revision: 1 })
+    }
+    expect(pa.ensureGlobal()).toEqual(global)
+    expect(pa.getCoordinatorBinding(global.mainSessionId)).toEqual(global)
+    expect(agentService.listAgents().agents).toEqual([])
+    expect(dbh.db.select().from(agentTable).all()).toHaveLength(3)
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(3)
+  })
+
+  it('does not start a paused project or provision a replacement for a damaged binding', () => {
+    const scope = create()
+    const { workspaceId } = scope
+    const paused = pa.updateProject(workspaceId, { expectedRevision: 1, state: 'paused' })
+    expect(() => pa.ensureProjectCoordinator(workspaceId)).toThrow(
+      expect.objectContaining({ code: ErrorCode.RESOURCE_LOCKED })
+    )
+    expect(pa.resolveProject(workspaceId).binding).toBe('unbound')
+    const live = pa.updateProject(workspaceId, { expectedRevision: paused.revision, state: 'active' })
+    const first = pa.ensureProjectCoordinator(workspaceId)
+    const archived = pa.updateProject(workspaceId, { expectedRevision: live.revision, state: 'archived' })
+    expect(archived.binding).toBe('bound')
+    pa.updateProject(workspaceId, { expectedRevision: archived.revision, state: 'active' })
+    expect(pa.ensureProjectCoordinator(workspaceId)).toEqual(first)
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, first.mainSessionId))
+      .run()
+    expect(pa.resolveProject(workspaceId).binding).toBe('needs_repair')
+    expect(pa.getCoordinatorBinding(first.mainSessionId)).toBeUndefined()
+    expect(() => pa.ensureProjectCoordinator(workspaceId)).toThrow(
+      expect.objectContaining({ code: ErrorCode.CONFLICT })
+    )
+    expect(dbh.db.select().from(agentTable).all()).toHaveLength(1)
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(1)
+  })
+
+  it('rolls back the entire coordinator identity when its binding cannot be saved', () => {
+    const { workspaceId } = create()
+    dbh.sqlite.exec(
+      "CREATE TEMP TRIGGER fail_binding BEFORE UPDATE OF main_session_id ON assistant_project BEGIN SELECT RAISE(ABORT, 'project binding failed'); END;"
+    )
+    try {
+      expect(() => pa.ensureProjectCoordinator(workspaceId)).toThrow()
+      expect(pa.resolveProject(workspaceId).binding).toBe('unbound')
+      expect(dbh.db.select().from(agentTable).all()).toHaveLength(0)
+      expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(0)
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER fail_binding')
+    }
+    expect(pa.ensureProjectCoordinator(workspaceId)).toBeDefined()
+  })
+  it('derives project titles from the handoff for old and newly exposed work', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const workdir = workspaces.findOrCreateByPath(root)
+    const turn = host.next('before-enable', 'Write report. Private salary.')
+    const first = await dispatchWork(turn, {
+      message: 'Write report. Private salary.',
+      workspace_id: workdir.id,
+      source_excerpts: ['Write report.']
+    })
+    const tool = createCoordinatorTools().find(({ name }) => name === 'dispatch_work')!
+    const ref = listWorkTargets(turn).visible.workspaces.find(({ name }) => name === workdir.name)!.ref
+    const assigned = await tool.execute(
+      turn,
+      {
+        title: 'Report with private salary',
+        item: 2,
+        workspace: ref,
+        message: 'Write report.',
+        source_excerpts: ['Write report.']
+      },
+      new AbortController().signal
+    )
+    expect(assigned.isError).toBeFalsy()
+    expect(publications.work(first.workRef).workspaceId).toBeUndefined()
+    expect(publications.work(first.workRef).title).toContain('Private salary.')
+    pa.enableProject({ workspaceId: workdir.id })
+    const summary = readProjectBrief(turn, workdir.id)
+    expect(summary.map((card) => card.title)).toEqual(['Write report.', 'Write report.'])
+    expect(publications.work(first.workRef, workdir.id).title).toBe('Write report.')
+    const next = host.next('next', 'Show my work.')
+    publications.recordInputTx(dbh.db, next.sessionId, next.sourceRef, undefined, workdir.id)
+    expect(JSON.stringify(listWorkTargets(next).visible)).not.toMatch(/private salary/i)
+    expect(publications.work(first.workRef).title).toContain('Private salary.')
+    expect(publications.work(first.workRef).workspaceId).toBe(workdir.id)
+  })
+
+  it('refreshes existing global cards when project membership changes', () => {
+    const workspace = workspaces.findOrCreateByPath(root)
+    const changed = vi.spyOn(change, 'notifyDataApiDataChange')
+    pa.enableProject({ workspaceId: workspace.id })
+    expect(changed).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ endpoint: '/pa/scopes' }),
+        expect.objectContaining({ endpoint: '/pa/conversation' }),
+        expect.objectContaining({ endpoint: '/pa/works' }),
+        expect.objectContaining({ endpoint: '/pa/works/:id' })
+      ])
+    )
+  })
+
+  it('never opens a bound coordinator through the ordinary route after purpose corruption', () => {
+    const { workspaceId } = create()
+    const global = pa.ensureGlobal()
+    const local = pa.ensureProjectCoordinator(workspaceId)
+    for (const binding of [global, local]) {
+      dbh.db
+        .update(agentSessionTable)
+        .set({ purpose: 'ordinary' })
+        .where(eq(agentSessionTable.id, binding.mainSessionId))
+        .run()
+      expect(publications.destination(binding.mainSessionId)).toEqual({ kind: 'unavailable' })
+      expect(() => assertSessionAccess(binding.mainSessionId, { kind: 'ordinary' })).toThrow()
+      expect(pa.getCoordinatorBinding(binding.mainSessionId)).toBeUndefined()
+    }
+  })
+
+  it('keeps a corrupted coordinator out of ordinary message and session change signals', () => {
+    const binding = pa.ensureProjectCoordinator(create().workspaceId)
+    const sessionId = binding.mainSessionId
+    const input = messages.saveMessage({
+      sessionId,
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Private note' }] } }
+    })
+    dbh.db.update(agentSessionTable).set({ purpose: 'ordinary' }).where(eq(agentSessionTable.id, sessionId)).run()
+    const notify = vi.spyOn(change, 'notifyDataApiDataChange')
+    const sessionUpdate = vi.spyOn(sessions, 'notifySessionUpdated')
+    messages.publishDeliveryChanges([messages.getSessionMessage(sessionId, input.id)])
+    expect(JSON.stringify(notify.mock.calls)).not.toContain(input.id)
+    expect(JSON.stringify(notify.mock.calls)).not.toContain(sessionId)
+    expect(sessionUpdate).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ endpoint: '/pa/conversation' })])
+    )
+  })
+
+  it('rejects both sides of a project and global session identity collision', () => {
+    const { workspaceId } = create()
+    pa.ensureGlobal()
+    const local = pa.ensureProjectCoordinator(workspaceId)
+    dbh.sqlite.prepare("UPDATE personal_assistant SET main_session_id=? WHERE scope='global'").run(local.mainSessionId)
+    expect(() => pa.ensureGlobal()).toThrow()
+    expect(pa.resolveProject(workspaceId).binding).toBe('needs_repair')
+    expect(() => pa.ensureProjectCoordinator(workspaceId)).toThrow()
+  })
+
+  it('recovers only authorized direct work, without private input or lookalike project history', async () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const a = create()
+    const b = create()
+    const seed = async (workspaceId: string, key: string) => {
+      const origin = host.next(key, 'Write the report. Confidential user note.')
+      return dispatchWork(origin, { title: 'Report', message: 'Write the report.', workspace_id: workspaceId })
+    }
+    const original = await seed(a.workspaceId, 'first')
+    const different = await seed(b.workspaceId, 'second')
+    expect(pa.resolveProject(a.workspaceId).binding).toBe('unbound')
+    expect(pa.resolveProject(b.workspaceId).binding).toBe('unbound')
+    const aIdentity = pa.ensureProjectCoordinator(a.workspaceId)
+    const origin = host.next('inspect', 'Summarize A.')
+    const brief = readProjectBrief(origin, a.workspaceId)
+    expect(brief).toMatchObject([
+      { workRef: original.workRef, revision: 1, title: 'Write the report.', status: 'accepted' }
+    ])
+    expect(JSON.stringify(brief)).not.toContain('Confidential')
+    expect(JSON.stringify(brief)).not.toContain(different.workRef)
+    expect(JSON.stringify(brief)).not.toContain(original.sessionId)
+    expect(pa.resolveProject(b.workspaceId).binding).toBe('unbound')
+    await expect(handlers['/pa/works'].GET({ query: { workspaceId: a.workspaceId } })).resolves.toEqual(brief)
+    await expect(
+      handlers['/pa/works/:id'].GET({ params: { id: different.workRef }, query: { workspaceId: a.workspaceId } })
+    ).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND })
+    expect(pa.ensureProjectCoordinator(a.workspaceId)).toEqual(aIdentity)
+    await expect(handlers['/pa/scopes/ensure'].POST({ body: { workspaceId: 'missing' } })).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    expect(() => readProjectBrief({ ...origin }, a.workspaceId)).toThrow()
+    dbh.db
+      .update(agentSessionTable)
+      .set({ deletedAt: Date.now() })
+      .where(eq(agentSessionTable.id, original.sessionId))
+      .run()
+    expect(readProjectBrief(origin, a.workspaceId)).toEqual([])
+  })
+
+  it('keeps an admitted project selection on the global turn and never silently substitutes a different workspace', async () => {
+    const a = create('Reports')
+    const b = create('Reports')
+    const host = seedCoordinatorTurn(dbh.db)
+    const turn = host.next('scoped', 'Prepare the report.')
+    publications.recordInputTx(dbh.db, turn.sessionId, turn.sourceRef, undefined, a.workspaceId)
+    const facts = readCoordinatorFacts(turn.sessionId, turn.sourceRef)
+    const project = facts.find((f) => f.kind === 'project')
+    const targets = listWorkTargets(turn)
+    expect(targets.visible.workspaces).toHaveLength(1)
+    expect(project).toMatchObject({ ref: targets.visible.workspaces[0].ref, revision: 1 })
+    expect(targets.workspace(project!.ref)).toBe(a.workspaceId)
+    expect(JSON.stringify(facts)).not.toContain(a.workspaceId)
+    await expect(dispatchWork(turn, { message: 'Prepare the report.', workspace_id: b.workspaceId })).rejects.toThrow()
+    expect(() => readProjectBrief(turn, b.workspaceId)).toThrow()
+    const direct = await dispatchWork(turn, { message: 'Prepare the report.' })
+    expect(sessions.getById(direct.sessionId).workspace.id).toBe(a.workspaceId)
+    expect(pa.resolveProject(a.workspaceId).binding).toBe('unbound')
+    const next = pa.updateProject(a.workspaceId, { expectedRevision: 1, instructions: 'Use the new evidence.' })
+    expect(readCoordinatorFacts(turn.sessionId, turn.sourceRef)).toEqual(facts)
+    expect(listWorkTargets(turn).visible.project?.instructions).toBe('Use the new evidence.')
+    pa.updateProject(a.workspaceId, { expectedRevision: next.revision, state: 'paused' })
+    await expect(dispatchWork(turn, { item: 2, message: 'Prepare the report.' })).rejects.toThrow()
+    expect(host.kick.mock.calls).toEqual([[direct.sessionId]])
+  })
+
+  it('rejects a linked target or a selected card from a different project without creating a delivery', async () => {
+    const a = create()
+    const b = create()
+    const host = seedCoordinatorTurn(dbh.db)
+    const first = await dispatchWork(host.next('original', 'First.'), {
+      message: 'First.',
+      workspace_id: b.workspaceId
+    })
+    const agentId = sessions.getById(first.sessionId).agentId!
+    const ordinary = sessions.create({
+      agentId,
+      name: 'Related',
+      workspace: { type: 'user', workspaceId: b.workspaceId }
+    })
+    pa.setLinkedSession(ordinary.id, true)
+    const turn = host.next('restrict', 'Do more.')
+    expect(() =>
+      publications.recordInputTx(
+        dbh.db,
+        turn.sessionId,
+        turn.sourceRef,
+        { workRef: first.workRef, expectedRevision: 1 },
+        a.workspaceId
+      )
+    ).toThrow()
+    publications.recordInputTx(dbh.db, turn.sessionId, turn.sourceRef, undefined, a.workspaceId)
+    const visible = listWorkTargets(turn).visible
+    expect(visible.sessions).toEqual([])
+    expect(visible.work).toEqual([])
+    await expect(dispatchWork(turn, { message: 'Do more.', target_session_id: ordinary.id })).rejects.toThrow()
+    await expect(
+      dispatchWork(turn, { message: 'Do more.', workRef: first.workRef, expectedRevision: 1 })
+    ).rejects.toThrow()
+    expect(host.kick.mock.calls).toEqual([[first.sessionId]])
+  })
+
+  it('identifies project work in the global conversation and handles selected work without a project-level turn', async () => {
+    const project = create('Reports')
+    const host = seedCoordinatorTurn(dbh.db)
+    const task = await dispatchWork(host.next('first', 'Write the report'), {
+      message: 'Write the report',
+      workspace_id: project.workspaceId
+    })
+    expect(publications.conversation().work).toMatchObject([
+      { workRef: task.workRef, workspaceId: project.workspaceId }
+    ])
+    expect(publications.work(task.workRef).workspaceId).toBe(project.workspaceId)
+    expect(pa.resolveProject(project.workspaceId).binding).toBe('unbound')
+    const turn = host.next('edit', 'Shorten it.')
+    publications.recordInputTx(dbh.db, turn.sessionId, turn.sourceRef, { workRef: task.workRef, expectedRevision: 1 })
+    expect(publications.inputProjectTx(dbh.db, turn.sessionId, turn.sourceRef)?.workspaceId).toBe(project.workspaceId)
+    expect(pa.resolveProject(project.workspaceId).binding).toBe('unbound')
+  })
+
+  it('does not prepare a worker approval addressed to a project coordinator', () => {
+    const host = seedCoordinatorTurn(dbh.db)
+    const target = pa.ensureProjectCoordinator(create().workspaceId)
+    const origin = host.next('invalid-owner', 'Review the report.')
+    expect(() =>
+      describeDispatchWork(origin, { message: 'Review the report.', target_agent_id: target.agentId })
+    ).toThrow()
+    expect(host.kick).not.toHaveBeenCalled()
+  })
+
+  it('enables one existing workspace across windows and keeps project decisions lazy', async () => {
+    const folder = path.join(root, 'customer')
+    await mkdir(folder)
+    await writeFile(path.join(folder, 'report.md'), 'keep')
+    const workspace = workspaces.findOrCreateByPath(folder)
+    const body = { workspaceId: workspace.id }
+    const open = () => handlers['/pa/projects'].POST({ body })
+    const [a, b] = await Promise.all([open(), open()])
+    expect(a).toEqual(b)
+    expect(a).toMatchObject({
+      name: 'customer',
+      workspaceId: workspace.id,
+      revision: 1,
+      state: 'active',
+      binding: 'unbound',
+      managed: false
+    })
+    expect(await handlers['/pa/scopes'].GET({})).toEqual([a])
+    const edit = (patch: {
+      expectedRevision: number
+      name?: string
+      instructions?: string
+      state?: 'active' | 'archived' | 'paused'
+    }) => handlers['/pa/projects/:workspaceId'].PUT({ params: body, body: patch })
+    const archived = await edit({
+      expectedRevision: 1,
+      name: '客户资料',
+      instructions: 'Only use signed reports.',
+      state: 'archived'
+    })
+    expect(archived).toMatchObject({
+      name: '客户资料',
+      instructions: 'Only use signed reports.',
+      state: 'archived',
+      revision: 2
+    })
+    await expect(open()).resolves.toEqual(archived)
+    await expect(edit({ expectedRevision: 1, name: 'Stale' })).rejects.toMatchObject({ code: ErrorCode.CONFLICT })
+    expect(workspaces.getById(workspace.id).name).toBe('客户资料')
+    await expect(edit({ expectedRevision: 2, state: 'active' })).resolves.toMatchObject({
+      state: 'active',
+      revision: 3
+    })
+    expect(await readFile(path.join(folder, 'report.md'), 'utf8')).toBe('keep')
+    expect(dbh.db.select().from(agentTable).all()).toEqual([])
+    expect(dbh.db.select().from(agentSessionTable).all()).toEqual([])
+  })
+
+  it('advances the project revision only for a real name change from Workspace settings', async () => {
+    const { workspaceId } = createManagedProject({ name: 'Report', operationKey: randomUUID() })
+    workspaces.update(workspaceId, { icon: 'lucide:rocket' })
+    workspaces.update(workspaceId, { name: 'Report', icon: null })
+    await expect(handlers['/pa/scopes'].GET({})).resolves.toMatchObject([{ name: 'Report', revision: 1 }])
+    workspaces.update(workspaceId, { name: 'Latest', icon: 'lucide:rocket' })
+    await expect(handlers['/pa/scopes'].GET({})).resolves.toMatchObject([{ name: 'Latest', revision: 2 }])
+    pa.updateProject(workspaceId, { name: 'Revised', expectedRevision: 2 })
+    expect(workspaces.getById(workspaceId)).toMatchObject({ name: 'Revised', icon: 'lucide:rocket' })
+    await expect(handlers['/pa/scopes'].GET({})).resolves.toMatchObject([{ name: 'Revised', revision: 3 }])
+  })
+
+  it('replays a named creation by operation key after renaming and permits another project with the same name', async () => {
+    const operationKey = randomUUID()
+    const request = { name: 'A/../../Reports', operationKey }
+    const created = createManagedProject(request)
+    const original = workspaces.getById(created.workspaceId)
+    expect(path.dirname(original.path)).toBe(path.join(root, 'projects'))
+    expect(path.basename(original.path)).not.toContain('Reports')
+    await writeFile(path.join(original.path, 'report.md'), 'keep')
+    const updated = pa.updateProject(created.workspaceId, { name: 'Reports', expectedRevision: 1, state: 'paused' })
+    expect(createManagedProject(request)).toEqual(updated)
+    expect(() => createManagedProject({ ...request, name: 'Other' })).toThrow(
+      expect.objectContaining({ code: ErrorCode.CONFLICT })
+    )
+    const other = createManagedProject({ name: 'Reports', operationKey: randomUUID() })
+    expect(other.workspaceId).not.toBe(created.workspaceId)
+    expect(await readdir(path.join(root, 'projects'))).toHaveLength(2)
+    expect(await readFile(path.join(original.path, 'report.md'), 'utf8')).toBe('keep')
+    expect(await handlers['/pa/scopes'].GET({})).toHaveLength(2)
+    expect(Object.keys(other).sort()).toEqual([
+      'binding',
+      'instructions',
+      'managed',
+      'name',
+      'revision',
+      'state',
+      'workspaceId'
+    ])
+  })
+
+  it('rejects a transient directory and refuses to accept paths or identities as project configuration', async () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'temporary', name: 'Temporary', path: root, type: 'system', orderKey: 'a1' })
+      .run()
+    await expect(handlers['/pa/projects'].POST({ body: { workspaceId: 'temporary' } })).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND
+    })
+    for (const body of [
+      { name: 'Missing key' },
+      { workspaceId: 'temporary', agentId: 'untrusted' },
+      { name: 'Fake', operationKey: randomUUID(), path: root }
+    ]) {
+      await expect(handlers['/pa/projects'].POST({ body: body as never })).rejects.toThrow()
+    }
+    expect(await handlers['/pa/scopes'].GET({})).toEqual([])
+    expect(await readdir(root)).toEqual([])
+  })
+
+  it('rolls back the workspace and removes only the reserved empty directory on a failed insert', async () => {
+    const request = { name: 'Retry', operationKey: randomUUID() }
+    dbh.sqlite.exec(
+      "CREATE TEMP TRIGGER fail_project BEFORE INSERT ON assistant_project BEGIN SELECT RAISE(ABORT, 'project write failed'); END;"
+    )
+    try {
+      expect(() => createManagedProject(request)).toThrow()
+      expect(workspaces.list()).toEqual([])
+      expect(await readdir(path.join(root, 'projects'))).toEqual([])
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER fail_project')
+    }
+    expect(createManagedProject(request)).toMatchObject({ managed: true, revision: 1 })
+  })
+})
+
+describe('migration of previously registered workspaces', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0067_pa_projects' })
+  it('leaves populated workspaces ordinary until enabled and does not adopt their sessions', () => {
+    dbh.sqlite.exec(`
+     INSERT INTO agent_workspace (id,name,type,path,order_key,created_at,updated_at) VALUES('legacy','Old','user','/old','a0',1,1);
+     INSERT INTO agent_session(id,workspace_id,name,order_key,last_activity_at,created_at,updated_at) VALUES ('kept','legacy','Ordinary','a0',1,1,1)
+    `)
+    insertAgentSessionMessages(dbh.db, {
+      id: 'legacy-entry',
+      sessionId: 'kept',
+      role: 'user',
+      status: 'success',
+      data: { parts: [{ type: 'text', text: 'Retain this' }] }
+    })
+    dbh.sqlite
+      .prepare(
+        "INSERT INTO assistant_publication (id,session_id,source_id,kind,intent,text,created_at) VALUES('old-publication','kept','legacy-entry','input','input','Retain this',1)"
+      )
+      .run()
+    applyMigrations(dbh.db, path.resolve('migrations/sqlite-drizzle'))
+    expect(
+      dbh.sqlite.prepare('SELECT text,project FROM assistant_publication WHERE id=?').get('old-publication')
+    ).toEqual({ text: 'Retain this', project: null })
+    expect(pa.listProjects()).toEqual([])
+    expect(pa.enableProject({ workspaceId: 'legacy' })).toMatchObject({
+      name: 'Old',
+      state: 'active',
+      revision: 1,
+      binding: 'unbound'
+    })
+    expect(pa.getPurpose('kept')).toBe('ordinary')
+    expect(dbh.sqlite.pragma('foreign_key_check')).toEqual([])
+    expect(dbh.sqlite.pragma('integrity_check', { simple: true })).toBe('ok')
+    expect(() =>
+      dbh.sqlite.exec("UPDATE assistant_project SET main_session_id='kept' WHERE workspace_id='legacy'")
+    ).toThrow()
+    expect(() => dbh.sqlite.exec("DELETE FROM agent_workspace WHERE id='legacy'")).toThrow()
+    expect(pa.resolveProject('legacy').binding).toBe('unbound')
+    expect(pa.getPurpose('kept')).toBe('ordinary')
+  })
+})

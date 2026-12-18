@@ -116,11 +116,7 @@ export class ArtifactService {
     const changed = application.get('DbService').withWriteTx((tx) => {
       const session = this.getArtifactSession(tx, sessionId)
       if (!session) throw new Error('Artifact session does not exist')
-      if (
-        session.agentId !== agentId ||
-        session.purpose !== 'ordinary' ||
-        hasRunningCoordinatedDeliveryTx(tx, sessionId)
-      )
+      if (session.agentId !== agentId || !session.ordinary || hasRunningCoordinatedDeliveryTx(tx, sessionId))
         return false
       for (const artifact of artifacts) {
         this.upsertAgentArtifactTx(
@@ -194,7 +190,7 @@ export class ArtifactService {
       if (this.hasBackfilledPastOutputsTx(tx)) return false
       for (const report of reports) {
         const session = this.getArtifactSession(tx, report.sessionId)
-        if (!session?.agentId || session.purpose !== 'ordinary') continue
+        if (!session?.agentId || !session.ordinary) continue
         this.upsertAgentArtifactTx(
           tx,
           { agentId: session.agentId, sessionId: report.sessionId, workspacePath: session.workspacePath },
@@ -224,7 +220,7 @@ export class ArtifactService {
       .select({
         agentId: agentSessionTable.agentId,
         workspacePath: agentWorkspaceTable.path,
-        purpose: agentSessionTable.purpose
+        ordinary: sql`${ordinarySessionPurposeFilter}`.mapWith(Boolean)
       })
       .from(agentSessionTable)
       .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, agentSessionTable.workspaceId))

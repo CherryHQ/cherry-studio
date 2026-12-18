@@ -22,7 +22,7 @@ export const ordinarySessionAccess = { kind: 'ordinary' } as const
 export function assertSessionAccess(sessionId: string, access: SessionAccess): void {
   switch (access.kind) {
     case 'ordinary':
-      if (personalAssistantService.getPurpose(sessionId) === 'ordinary') return
+      if (personalAssistantService.isOrdinarySession(sessionId)) return
       break
     case 'coordinator-input':
       if (personalAssistantService.getGlobalBinding()?.mainSessionId === sessionId) return
@@ -80,8 +80,16 @@ export function readCoordinatorFacts(sessionId: string, inputId: string): readon
   const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
   if (!receipt) {
     if (!personalAssistantService.isCoordinatorUserInput(sessionId, inputId)) return []
-    const selected = publications.selectionTx(application.get('DbService').getDb(), sessionId, inputId)
+    const db = application.get('DbService').getDb()
+    const selected = publications.selectionTx(db, sessionId, inputId)
+    const project = publications.inputProjectTx(db, sessionId, inputId)
     const facts: CoordinatorFact[] = [{ kind: 'request', ref: coordinatorInputRef(sessionId, inputId) }]
+    if (project)
+      facts.push({
+        kind: 'project',
+        ref: coordinatorRef('p', sessionId, inputId, project.workspaceId, undefined),
+        revision: project.revision
+      })
     if (selected)
       facts.push({
         kind: 'assignment',

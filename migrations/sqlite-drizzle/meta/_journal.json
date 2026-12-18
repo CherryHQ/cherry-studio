@@ -469,6 +469,20 @@
       "when": 1797579804496,
       "tag": "0066_pa_publications",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1797580056780,
+      "tag": "0067_pa_projects",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1797580091172,
+      "tag": "0068_pa_project_bindings",
+      "breakpoints": true
     }
   ],
   "version": "7"

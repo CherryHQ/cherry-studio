@@ -43,6 +43,14 @@ export function readMaterialPartsTx(tx: DbOrTx, sessionId: string, messageId: st
     .map(({ part }) => part)
 }
 
+/** A global title can include text that the user never shared with the project. */
+export function projectWorkTitleTx(tx: DbOrTx, work: AssistantWorkRow): string {
+  const fragments = readMaterialPartsTx(tx, work.sessionId, work.deliveryId).flatMap((part) =>
+    part.type === 'text' ? [part.text] : []
+  )
+  return fragments.some((text) => text.includes(work.title)) ? work.title : (fragments[0]?.trim().slice(0, 140) ?? '')
+}
+
 export function readMaterialSourcePartsTx(tx: DbOrTx, source: MaterialSourceIdentity): CherryMessagePart[] {
   const row = tx
     .select({ id: messages.id })

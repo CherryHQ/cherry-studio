@@ -12,6 +12,7 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
 import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
 import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { persistToolOutputText } from '@main/ai/contextBuild/toolOutputStore'
@@ -53,6 +54,7 @@ describe('Personal Assistant command and approval boundaries', () => {
     directory = await mkdtemp(join(tmpdir(), 'pa-entry-'))
     const locations = {
       'app.userdata': join(directory, 'managed'),
+      'feature.personal_assistant.project_workspaces': join(directory, 'projects'),
       'feature.files.data': join(directory, 'managed', 'files'),
       'app.temp': join(directory, 'staging')
     } as const
@@ -97,6 +99,22 @@ describe('Personal Assistant command and approval boundaries', () => {
     MockApplicationUtils.resetServices()
     BaseService.resetInstances()
     await rm(directory, { recursive: true, force: true })
+  })
+
+  it('allocates one managed project only from a trusted window and a stable create request', async () => {
+    MockApplicationUtils.setService('AgentWorkspaceStorageService', new AgentWorkspaceStorageService())
+    const create = (body: unknown, sender: { senderId: string | null } = window) =>
+      router.dispatch('ai.personal_assistant.projects.create', body, sender)
+    const request = { name: 'Reports', operationKey: crypto.randomUUID() }
+    await expect(create(request, { senderId: null })).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+    await expect(create({ ...request, path: directory })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(create({ name: 'Report' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(create({ ...request, operationKey: 'unsafe' })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(personalAssistantService.listProjects()).toHaveLength(0)
+    const [a, b] = await Promise.all([create(request), create(request, otherWindow)])
+    expect(a).toEqual(b)
+    expect(a).toMatchObject({ name: 'Reports', managed: true, binding: 'unbound', state: 'active' })
+    expect(personalAssistantService.listProjects()).toEqual([a])
   })
 
   it('parses only explicit PA user input and projects the admission response before IPC', async () => {

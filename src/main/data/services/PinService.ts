@@ -20,12 +20,12 @@
  *   variant emits a single aggregated log line and a single SQL round trip.
  */
 
-import { and, asc, eq, inArray, ne, notExists, or } from 'drizzle-orm'
+import { and, asc, eq, inArray, ne, not, notExists, or } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
-import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionTable, ordinarySessionPurposeFilter } from '@data/db/schemas/agentSession'
 import { type PinRow, pinTable } from '@data/db/schemas/pin'
 import { classifySqliteError } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
@@ -50,7 +50,7 @@ function visiblePin(db: DbOrTx) {
       db
         .select({ id: agentSessionTable.id })
         .from(agentSessionTable)
-        .where(and(eq(agentSessionTable.id, pinTable.entityId), ne(agentSessionTable.purpose, 'ordinary')))
+        .where(and(eq(agentSessionTable.id, pinTable.entityId), not(ordinarySessionPurposeFilter)))
     )
   )
 }
@@ -149,7 +149,7 @@ export class PinService {
         const managed = tx
           .select({ id: agentSessionTable.id })
           .from(agentSessionTable)
-          .where(and(eq(agentSessionTable.id, dto.entityId), ne(agentSessionTable.purpose, 'ordinary')))
+          .where(and(eq(agentSessionTable.id, dto.entityId), not(ordinarySessionPurposeFilter)))
           .get()
         if (managed) throw DataApiErrorFactory.notFound('Session', dto.entityId)
       }

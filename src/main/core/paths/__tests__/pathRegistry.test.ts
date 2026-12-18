@@ -42,6 +42,14 @@ afterEach(() => {
 })
 
 describe('buildPathRegistry', () => {
+  it('keeps managed project directories outside the system workspace cleanup root', () => {
+    const registry = buildPathRegistry()
+    const projects = registry['feature.personal_assistant.project_workspaces']
+    expect(projects).toBe(path.join(registry['app.userdata.data'], 'PersonalAssistant', 'Projects'))
+    expect(path.relative(registry['feature.agents.system_workspaces'], projects).split(path.sep)[0]).toBe('..')
+    expect(shouldAutoEnsure('feature.personal_assistant.project_workspaces')).toBe(false)
+  })
+
   it('keeps the terminal executable outside asar while reading WASM assets through Electron', () => {
     getAppPathMock.mockReturnValue('/mock/app.asar')
     const registry = buildPathRegistry()

@@ -61,6 +61,7 @@ import {
   RegisterAgentWorkspaceSchema
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
+import { CreateManagedProjectSchema, type ProjectScope } from '@shared/data/api/schemas/personalAssistant'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -244,6 +245,7 @@ const personalAssistantSubmitInputSchema = z
         message: 'Expected text or an attachment'
       }),
     workRef: z.string().min(1).optional(),
+    workspaceId: z.string().min(1).optional(),
     expectedRevision: z.int().positive().optional()
   })
   .refine((value) => (value.workRef === undefined) === (value.expectedRevision === undefined), {
@@ -514,6 +516,10 @@ export const aiRequestSchemas = {
 
   // ── Streaming chat (AiStreamManager) ──
   // Requests are R→M; the produced chunk/done/error events ride the AiEventSchemas block below.
+  'ai.personal_assistant.projects.create': defineRoute({
+    input: CreateManagedProjectSchema,
+    output: z.custom<ProjectScope>()
+  }),
   'ai.personal_assistant.submit': defineRoute({
     input: personalAssistantSubmitInputSchema,
     output: z.discriminatedUnion('mode', [

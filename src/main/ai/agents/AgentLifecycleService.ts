@@ -11,6 +11,7 @@ import {
   initAgentWorkbenchTabGroupsStore
 } from '@data/services/agentWorkbenchTabGroupsStore'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
 import { assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
@@ -385,7 +386,9 @@ export class AgentLifecycleService extends BaseService {
   }
 
   deleteWorkspace(workspaceId: string) {
-    return this.runOperation('delete-workspace:' + workspaceId, () => this.deleteWorkspaceInternal(workspaceId))
+    return this.runOperation('delete-workspace:' + workspaceId, () =>
+      agentWorkspaceService.withWorkspaceDeletion(workspaceId, () => this.deleteWorkspaceInternal(workspaceId))
+    )
   }
 
   reuseOrCreateSession(input: ReuseOrCreateAgentSessionDto) {

@@ -11,8 +11,11 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { projectWorkTitleTx } from '@data/services/assistantMaterials'
+import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
+import { isCoordinatorAgentTx } from '@data/services/utils/coordinatorAgent'
 import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
 import {
   bindMaterialsTx,
@@ -29,6 +32,7 @@ import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessio
 import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import { assertMaterialReader } from './coordinatorMaterialAccess'
+import { selectedProjectTx } from './coordinatorProjects'
 import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
 
 export type WorkInput = {
@@ -87,6 +91,13 @@ function directoryIdentity(path: string) {
   return [canonical, String(info.dev), String(info.ino)]
 }
 
+function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInput {
+  const scope = selectedProjectTx(tx, origin)
+  if (!scope) return input
+  if (input.workspace_id && input.workspace_id !== scope) conflict()
+  return { ...input, workspace_id: scope }
+}
+
 function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
   const item = input.item ?? 1
   const title = (input.title ?? input.message.slice(0, 140)).trim()
@@ -125,9 +136,10 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
 }
 
 /** Read the exact recipient and selected material using the original native input's authority. */
-export function describeDispatchWork(origin: TrustedTurn, input: WorkInput) {
+export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) {
   assertAvailable(origin)
   const tx = application.get('DbService').getDb()
+  const input = scopedInput(tx, origin, requested)
   const accepted = dispatchIntent(origin, input).existing(tx)
   if (accepted) {
     return {
@@ -152,7 +164,10 @@ export function describeDispatchWork(origin: TrustedTurn, input: WorkInput) {
     conflict()
 
   if (prior) works.verifyTx(tx, prior, origin.sessionId, prior.sessionId)
+  const destination = target?.workspaceId ?? input.workspace_id
+  if (destination) assertProjectWorkAllowedTx(tx, destination)
   const agentId = target?.agentId ?? input.target_agent_id
+  if (agentId && isCoordinatorAgentTx(tx, agentId)) conflict()
   const agent = agentId
     ? agentService.getAgent(agentId)
     : agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)
@@ -225,14 +240,15 @@ export function describeDispatchWork(origin: TrustedTurn, input: WorkInput) {
 
 export async function dispatchWork(
   origin: TrustedTurn,
-  input: WorkInput,
+  requested: WorkInput,
   signal?: AbortSignal,
   approvedIdentity?: string
 ): Promise<WorkReceipt> {
   assertAvailable(origin)
   signal?.throwIfAborted()
-  const { item, title, message, fingerprint, existing } = dispatchIntent(origin, input)
   const db = application.get('DbService')
+  const input = scopedInput(db.getDb(), origin, requested)
+  const { item, title, message, fingerprint, existing } = dispatchIntent(origin, input)
   const accepted = existing(db.getDb())
   if (accepted) return receipt(accepted)
   const priorWork = input.workRef
@@ -318,6 +334,7 @@ export async function dispatchWork(
     )
       conflict()
 
+    assertProjectWorkAllowedTx(tx, target.workspaceId)
     if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
     const prior = previous && works.verifyTx(tx, previous, origin.sessionId, sessionId)
     const anchor = prior?.replyId ?? previous?.deliveryId ?? target.anchorId
@@ -398,7 +415,9 @@ export function listWorkTargets(origin: TrustedTurn) {
   const current = new Map<string, AssistantWorkRow>()
   const files = new Map<string, { deliveryId: string; fileEntryId: string }>()
   const db = application.get('DbService').getDb()
-  const work = works.listCurrent(origin.sessionId).flatMap(({ work, status, delivery }) => {
+  const scope = selectedProjectTx(db, origin)
+  const project = scope ? readProjectTx(db, scope).scope : undefined
+  const work = works.listCurrent(origin.sessionId, db, scope).flatMap(({ work, status, delivery }) => {
     try {
       works.verifyTx(db, work, origin.sessionId, work.sessionId)
     } catch (error) {
@@ -409,13 +428,21 @@ export function listWorkTargets(origin: TrustedTurn) {
     current.set(ref, work)
     const results =
       status === 'consumed' && delivery?.outcome === 'success'
-        ? publications.work(work.workRef).artifacts.map(({ fileEntryId, name }) => {
+        ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
             const ref = key('r', work.workRef, work.revision, fileEntryId)
             files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
             return { ref, name }
           })
         : []
-    return [{ ref, title: work.title, status, outcome: delivery?.outcome, ...(results.length ? { results } : {}) }]
+    return [
+      {
+        ref,
+        title: scope ? projectWorkTitleTx(db, work) : work.title,
+        status,
+        outcome: delivery?.outcome,
+        ...(results.length ? { results } : {})
+      }
+    ]
   })
   const agents = new Map<string, string>()
   const linked = new Map<string, string>()
@@ -428,6 +455,15 @@ export function listWorkTargets(origin: TrustedTurn) {
   }
   const locations = works.locations()
   const visible = {
+    ...(project && {
+      project: {
+        ref: key('p', scope, undefined),
+        name: project.name,
+        revision: project.revision,
+        state: project.state,
+        instructions: project.instructions
+      }
+    }),
     materials: coordinatorAttachmentLabels(messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts),
     requests: (origin.sourceRefs ?? [origin.sourceRef]).map((id) => coordinatorInputRef(origin.sessionId, id)),
     work,
@@ -437,11 +473,16 @@ export function listWorkTargets(origin: TrustedTurn) {
         (a) => runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
       )
       .map((a) => choice(agents, 'a', a)),
-    sessions: works.listLinked(origin.sessionId).map((s) => choice(linked, 's', s, s.grantId)),
-    workspaces: locations.workspaces.map((w) => ({
-      ...choice(workspace, 'p', w),
-      environments: locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
-    }))
+    sessions: works
+      .listLinked(origin.sessionId)
+      .filter((s) => !scope || s.workspaceId === scope)
+      .map((s) => choice(linked, 's', s, s.grantId)),
+    workspaces: locations.workspaces
+      .filter((w) => !scope || w.id === scope)
+      .map((w) => ({
+        ...choice(workspace, 'p', w),
+        environments: locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
+      }))
   }
   return {
     visible,

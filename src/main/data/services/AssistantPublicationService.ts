@@ -27,8 +27,10 @@ import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
   readMaterialFileEntryTx,
-  readMaterialPartsTx
+  readMaterialPartsTx,
+  projectWorkTitleTx
 } from './assistantMaterials'
+import { readProjectTx, findProjectTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { personalAssistantService as pa } from './PersonalAssistantService'
 
@@ -94,11 +96,12 @@ function resultsTx(tx: DbOrTx, work: AssistantWorkRow, receiptId: string): WorkA
   })
 }
 
-function currentCardTx(tx: DbOrTx, work: AssistantWorkRow): WorkCardData {
+function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | null): WorkCardData {
   const { workRef, revision, title, createdAt } = work
   const card: WorkCardData = { workRef, revision, title, owner: '', createdAt, status: 'blocked', artifacts: [] }
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
+    if (projectId) card.workspaceId = projectId
     card.owner = request.envelope.receiverSnapshot?.agentName ?? ''
     if (request.status === 'accepted') return { ...card, status: 'accepted' }
     if (request.status === 'delivering') return { ...card, status: 'running' }
@@ -131,13 +134,23 @@ function globalSession(tx: DbOrTx) {
 
 class AssistantPublicationService {
   /** Only the Main-owned admission can create this input marker. A user role alone proves nothing. */
-  recordInputTx(tx: DbOrTx, sessionId: string, sourceId: string, selection?: WorkSelection) {
+  recordInputTx(tx: DbOrTx, sessionId: string, sourceId: string, selection?: WorkSelection, workspaceId?: string) {
     if (globalSession(tx) !== sessionId || !pa.isCoordinatorUserInput(sessionId, sourceId, tx)) unavailable()
+    const selected = selection ? works.currentTx(tx, selection.workRef) : undefined
     if (selection) {
-      const work = works.currentTx(tx, selection.workRef)
-      if (!work || work.revision !== selection.expectedRevision) unavailable()
-      works.verifyTx(tx, work, sessionId, work.sessionId)
+      if (
+        !selected ||
+        selected.revision !== selection.expectedRevision ||
+        (workspaceId !== undefined && workspaceId !== selected.workspaceId)
+      )
+        unavailable()
+      works.verifyTx(tx, selected, sessionId, selected.sessionId)
     }
+    const effectiveWorkspace = workspaceId ?? selected?.workspaceId
+    const project = effectiveWorkspace === undefined ? undefined : findProjectTx(tx, effectiveWorkspace)
+    if (workspaceId !== undefined && !project) unavailable()
+    if (project && (project.state !== 'active' || project.scope.binding === 'needs_repair'))
+      throw DataApiErrorFactory.resourceLocked('Project', project.workspaceId, 'project unavailable')
     const parts = readMaterialPartsTx(tx, sessionId, sourceId)
     const text = parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])).join('\n')
     const files = parts.flatMap((p) => {
@@ -150,12 +163,17 @@ class AssistantPublicationService {
         sourceId,
         kind: 'input',
         intent: 'input',
+        project: project ? { workspaceId: project.workspaceId, revision: project.revision } : null,
         text,
         files,
         workRef: selection?.workRef,
         revision: selection?.expectedRevision
       })
       .run()
+  }
+
+  inputProjectTx(tx: DbOrTx, sessionId: string, sourceId: string) {
+    return inputTx(tx, sessionId, sourceId)?.project ?? undefined
   }
 
   selectionTx(tx: DbOrTx, sessionId: string, sourceId: string): WorkSelection | undefined {
@@ -294,6 +312,7 @@ class AssistantPublicationService {
         text,
         createdAt,
         attachments,
+        ...(row.project && { workspaceId: row.project.workspaceId }),
         ...(workRef && revision ? { workRef, revision } : {})
       }
       if (kind === 'input' && !covered.has(sourceId)) {
@@ -304,16 +323,46 @@ class AssistantPublicationService {
     return { entries, work }
   }
 
-  works() {
+  works(workspaceId?: string): WorkCardData[] {
     const tx = application.get('DbService').getDb()
-    return works.listCurrent(globalSession(tx), tx).map(({ work }) => currentCardTx(tx, work))
+    if (workspaceId === undefined)
+      return works.listCurrent(globalSession(tx), tx).map(({ work, projectId }) => currentCardTx(tx, work, projectId))
+    const project = readProjectTx(tx, workspaceId)
+    const global = pa.getGlobalBindingTx(tx)
+    const owners = [global?.mainSessionId, project.scope.binding === 'bound' ? project.mainSessionId : undefined]
+    return owners
+      .flatMap((owner) =>
+        owner
+          ? works.listCurrent(owner, tx, workspaceId).flatMap(({ work }) => {
+              const card = currentCardTx(tx, work)
+              return card.blocker === 'unavailable'
+                ? []
+                : [{ ...card, workspaceId, title: projectWorkTitleTx(tx, work) }]
+            })
+          : []
+      )
+      .sort((a, b) => b.createdAt - a.createdAt)
   }
 
-  work(workRef: string) {
+  work(workRef: string, workspaceId?: string) {
     const tx = application.get('DbService').getDb()
     const work = works.currentTx(tx, workRef)
-    if (!work || work.ownerSessionId !== globalSession(tx)) unavailable()
-    return currentCardTx(tx, work)
+    if (!work) unavailable()
+    if (workspaceId === undefined) {
+      if (work.ownerSessionId !== globalSession(tx)) unavailable()
+      return currentCardTx(tx, work, findProjectTx(tx, work.workspaceId)?.workspaceId)
+    }
+    const project = readProjectTx(tx, workspaceId)
+    const owner = pa.getCoordinatorBinding(work.ownerSessionId, tx)
+    if (
+      work.workspaceId !== workspaceId ||
+      !owner ||
+      (owner.workspaceId !== undefined && owner.mainSessionId !== project.mainSessionId)
+    )
+      unavailable()
+    const card = currentCardTx(tx, work)
+    if (card.blocker === 'unavailable') unavailable()
+    return { ...card, workspaceId, title: projectWorkTitleTx(tx, work) }
   }
 
   links() {
@@ -324,7 +373,7 @@ class AssistantPublicationService {
   destination(sessionId: string): AssistantDestination {
     const tx = application.get('DbService').getDb()
     try {
-      if (pa.getPurpose(sessionId) === 'ordinary') return { kind: 'ordinary' }
+      if (pa.isOrdinarySession(sessionId, tx)) return { kind: 'ordinary' }
       const owner = globalSession(tx)
       if (sessionId === owner) return { kind: 'personal-assistant' }
       const match = works.listCurrent(owner, tx).find(({ work }) => work.sessionId === sessionId)

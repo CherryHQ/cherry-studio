@@ -5,6 +5,7 @@ import { uuidPrimaryKeyOrdered } from './_columnHelpers'
 import { agentTable } from './agent'
 import { agentSessionTable } from './agentSession'
 import { agentSessionMessageTable } from './agentSessionMessage'
+import { agentWorkspaceTable } from './agentWorkspace'
 
 export const personalAssistantTable = sqliteTable(
   'personal_assistant',
@@ -16,6 +17,42 @@ export const personalAssistantTable = sqliteTable(
   },
   (table) => [check('personal_assistant_global_scope_check', sql`${table.scope} = 'global'`)]
 )
+
+/** A project is an optional extension of a persistent workspace. Activation does not create a coordinator. */
+export const assistantProjectTable = sqliteTable(
+  'assistant_project',
+  {
+    workspaceId: text()
+      .primaryKey()
+      .references(() => agentWorkspaceTable.id, { onDelete: 'restrict' }),
+    instructions: text().notNull().default(''),
+    state: text({ enum: ['active', 'paused', 'archived'] })
+      .notNull()
+      .default('active'),
+    revision: integer().notNull().default(1),
+    managed: integer({ mode: 'boolean' }).notNull().default(false),
+    operationKey: text().unique(),
+    createdName: text(),
+    agentId: text()
+      .unique()
+      .references(() => agentTable.id, { onDelete: 'restrict' }),
+    mainSessionId: text()
+      .unique()
+      .references(() => agentSessionTable.id, { onDelete: 'restrict' }),
+    createdAt: integer().notNull().$defaultFn(Date.now)
+  },
+  (t) => [
+    check('assistant_project_binding_check', sql`(${t.agentId} IS NULL) = (${t.mainSessionId} IS NULL)`),
+    check('assistant_project_state_check', sql`${t.state} IN ('active','paused','archived') AND ${t.revision} > 0`),
+    check(
+      'assistant_project_managed_check',
+      sql`(${t.managed} = 1 AND ${t.operationKey} IS NOT NULL AND ${t.createdName} IS NOT NULL)
+      OR (${t.managed} = 0 AND ${t.operationKey} IS NULL AND ${t.createdName} IS NULL)`
+    )
+  ]
+)
+export type AssistantProjectRow = typeof assistantProjectTable.$inferSelect
+export type InsertAssistantProjectRow = typeof assistantProjectTable.$inferInsert
 
 /** One row per accepted revision. Missing targets must not turn a replay into a new job. */
 export const assistantWorkTable = sqliteTable(
@@ -78,6 +115,7 @@ export const assistantPublicationTable = sqliteTable(
       .references(() => agentSessionMessageTable.id, { onDelete: 'cascade' }),
     kind: text({ enum: ['input', 'answer', 'progress', 'notice', 'correction'] }).notNull(),
     intent: text().notNull(),
+    project: text({ mode: 'json' }).$type<{ workspaceId: string; revision: number }>(),
     workRef: text(),
     revision: integer(),
     text: text().notNull().default(''),

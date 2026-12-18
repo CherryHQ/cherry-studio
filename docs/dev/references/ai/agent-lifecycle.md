@@ -295,6 +295,22 @@ group, preserves the group if any member is fresh or claimed by a user workspace
 and removes the operation record last. Runtime transcripts and Durable stores remain owned by the
 driver orphan sweep, post-cutover scoped autoGC, and active context/runtime token claims.
 
+## Project workspaces
+
+An enabled Personal Assistant project keeps a reference to its user workspace even
+when archived. Workspace deletion must reject that reference before cancelling
+work. While deletion owns the workspace, a concurrent enable request cannot attach
+a project. The database transaction checks again before deleting any rows. Removing
+the last ordinary session leaves the project and its files intact.
+
+The `feature.personal_assistant.project_workspaces` root stores directories allocated
+for named projects. These are persistent user workspaces with opaque directory
+names. The project name never determines the path. A failed create may remove
+only its own unchanged, empty and unclaimed directory. A hard exit before commit can
+leave an unregistered directory. Cleanup preserves anything it cannot attribute.
+Agent orphan cleanup also checks workspace claims before reclaiming an old
+per-agent directory.
+
 ## Workspace environments
 
 A workspace environment (`agent_workspace_environment`) is an isolated execution
