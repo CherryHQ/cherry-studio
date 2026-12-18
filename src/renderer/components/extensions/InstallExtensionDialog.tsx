@@ -360,7 +360,16 @@ export function InstallExtensionDialog({
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        {preview ? (
+        {isMissingRequiredSkills ? (
+          <DialogHeader>
+            <DialogTitle>{t('settings.skills.title')}</DialogTitle>
+            <DialogDescription role="alert" className="text-destructive">
+              {preview.mcpServers.length > 0
+                ? t('extensions.install.skill.no_skills_mcp_only')
+                : t('extensions.install.skill.no_skills')}
+            </DialogDescription>
+          </DialogHeader>
+        ) : preview ? (
           <PluginInstallReviewHeader preview={preview} />
         ) : (
           <DialogHeader>
@@ -532,20 +541,7 @@ export function InstallExtensionDialog({
             {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
           </div>
         ) : (
-          <>
-            {isMissingRequiredSkills && (
-              <Alert
-                type="error"
-                showIcon
-                description={
-                  preview.mcpServers.length > 0
-                    ? t('extensions.install.skill.no_skills_mcp_only')
-                    : t('extensions.install.skill.no_skills')
-                }
-              />
-            )}
-            <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
-          </>
+          <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}
 
         <DialogFooter>
