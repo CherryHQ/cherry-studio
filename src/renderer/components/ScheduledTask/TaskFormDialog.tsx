@@ -50,7 +50,7 @@ import PromptEditorField from '@renderer/components/PromptEditorField'
 import { PromptPolishActions } from '@renderer/components/resourceCatalog/dialogs/components/PromptPolishActions'
 import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCatalog/selectors'
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
-import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useDataChange, useInfiniteFlatItems, useInfiniteQuery, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
@@ -416,20 +416,37 @@ const TaskConversationPicker: FC<{
   onChange: (session: AgentSessionEntity | null) => void
 }> = ({ agentId, value, disabled, onChange }) => {
   const { t } = useTranslation()
-  // Another Agent's conversations cannot be bound, so none show while the chosen Agent's load.
-  const { data: sessions } = useQuery('/agent-sessions', {
-    query: { agentId: agentId ?? '', limit: 200 },
+  const [loadMoreElement, setLoadMoreElement] = useState<HTMLDivElement | null>(null)
+  const { pages, hasNext, loadNext, isLoading, isRefreshing, error, refresh } = useInfiniteQuery('/agent-sessions', {
+    query: { agentId: agentId ?? '' },
+    limit: 200,
     enabled: !!agentId,
     swrOptions: { keepPreviousData: false }
   })
-  const items = sessions?.items ?? []
+  const items = useInfiniteFlatItems(pages)
+
+  useEffect(() => {
+    if (!hasNext || isLoading || isRefreshing || error) return
+    if (value && !items.some((session) => session.id === value)) {
+      loadNext()
+      return
+    }
+    if (!loadMoreElement) return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) loadNext()
+    })
+    observer.observe(loadMoreElement)
+    return () => observer.disconnect()
+  }, [loadMoreElement, hasNext, loadNext, isLoading, isRefreshing, error, value, items])
 
   return (
     <Select
       value={value ?? NEW_CONVERSATION}
       disabled={disabled || !agentId}
       onValueChange={(next) =>
-        onChange(next === NEW_CONVERSATION ? null : (items.find((session) => session.id === next) ?? null))
+        next === '__retry__'
+          ? void refresh()
+          : onChange(next === NEW_CONVERSATION ? null : (items.find((session) => session.id === next) ?? null))
       }>
       <SelectTrigger className="w-full" aria-label={t('agent.tasks.runMode.conversation.label')}>
         <SelectValue />
@@ -441,6 +458,11 @@ const TaskConversationPicker: FC<{
             {session.name || t('common.unnamed')}
           </SelectItem>
         ))}
+        {error ? (
+          <SelectItem value="__retry__">{t('common.retry')}</SelectItem>
+        ) : (
+          hasNext && <div ref={setLoadMoreElement} aria-hidden className="h-px" />
+        )}
       </SelectContent>
     </Select>
   )
