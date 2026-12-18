@@ -56,6 +56,13 @@ const logger = loggerService.withContext('ExtensionsScanPage')
 
 type ScanCategoryTab = 'all' | 'plugins' | 'skills' | 'mcp'
 
+const emptyTitleByTab = {
+  all: 'extensions.scan.empty_title',
+  plugins: 'settings.plugins.emptyTitle',
+  skills: 'library.skill_marketplace.no_results_title',
+  mcp: 'settings.mcp.sync.noServersAvailable'
+} as const satisfies Record<ScanCategoryTab, string>
+
 const ALL_TAB_INITIAL_VISIBLE = 2
 
 const MAX_VISIBLE_SOURCE_LOGOS = 3
@@ -644,8 +651,8 @@ export function ExtensionsScanPage() {
               </div>
             ) : visibleCount === 0 ? (
               <EmptyState
-                title={t('extensions.scan.empty_title')}
-                description={t('extensions.scan.empty_description')}
+                title={t(emptyTitleByTab[activeTab])}
+                description={activeTab === 'all' ? t('extensions.scan.empty_description') : undefined}
                 className="min-h-64"
               />
             ) : (
