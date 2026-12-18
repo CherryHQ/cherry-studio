@@ -262,6 +262,70 @@ describe('cron rules', () => {
     expect(fires).toBe(1)
   })
 
+  it('skips due times passed while paused that no timer check has reached yet', async () => {
+    let fires = 0
+    vi.setSystemTime(at('08:59:55'))
+    scheduler.registerSchedule('r4b', { kind: 'cron', exprs: ['0 9 * * *', '30 9 * * *'], timezone: 'UTC' }, () => {
+      fires++
+    })
+    scheduler.pause('r4b')
+    // The wall clock passes 09:00 while the pending timer has not elapsed, as in system sleep.
+    vi.setSystemTime(at('09:05:00'))
+    scheduler.resume('r4b')
+    expect(scheduler.getNextRun('r4b')?.getTime()).toBe(at('09:30:00'))
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(fires).toBe(0)
+    await advanceTo(at('09:30:00'))
+    expect(fires).toBe(1)
+  })
+
+  it('does not repeat a fired due time when the wall clock moves back', async () => {
+    let fires = 0
+    scheduler.registerSchedule('r7', { kind: 'cron', exprs: ['0 9 * * *'], timezone: 'UTC' }, () => {
+      fires++
+    })
+    await advanceTo(at('09:00:00'))
+    expect(fires).toBe(1)
+
+    vi.setSystemTime(at('08:59:00'))
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(fires).toBe(1)
+    expect(scheduler.getNextRun('r7')?.getTime()).toBe(at('09:00:00', 1))
+  })
+
+  describe('across a DST fall-back hour', () => {
+    // On 2026-11-01 New York repeats 01:00-02:00: 01:30 EDT is 05:30Z, 01:30 EST is 06:30Z.
+    const timezone = 'America/New_York'
+
+    it('runs each due time once through the repeated hour', async () => {
+      vi.setSystemTime(new Date('2026-11-01T05:00:00Z'))
+      const fires: string[] = []
+      scheduler.registerSchedule('dst', { kind: 'cron', exprs: ['30 1 * * *', '*/20 * * * *'], timezone }, () => {
+        fires.push(new Date().toISOString())
+      })
+      await vi.advanceTimersByTimeAsync(2 * 60 * 60_000)
+      // Croner runs each wall-clock time once, so the repeated hour adds no due time.
+      expect(fires).toEqual([
+        '2026-11-01T05:20:00.000Z',
+        '2026-11-01T05:30:00.000Z',
+        '2026-11-01T05:40:00.000Z',
+        '2026-11-01T07:00:00.000Z'
+      ])
+    })
+
+    it('starts inside the repeated hour without running a due time already passed', async () => {
+      vi.setSystemTime(new Date('2026-11-01T06:10:00Z'))
+      let fires = 0
+      scheduler.registerSchedule('dst-start', { kind: 'cron', exprs: ['30 1 * * *'], timezone }, () => {
+        fires++
+      })
+      expect(scheduler.getNextRun('dst-start')?.toISOString()).toBe('2026-11-02T06:30:00.000Z')
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(fires).toBe(0)
+    })
+  })
+
   it('counts limit across rules, excluding paused due times and manual runs', async () => {
     let fires = 0
     scheduler.registerSchedule(
@@ -304,6 +368,7 @@ describe('cron rules', () => {
 
   it('validates every rule and names the one that fails', () => {
     expect(() => scheduler.validateTrigger({ kind: 'cron', exprs: [] })).toThrow(RangeError)
+    expect(() => scheduler.validateTrigger({ kind: 'cron', exprs: ['0 9 * * *', '0 9 * * *'] })).toThrow(RangeError)
     expect(() => scheduler.validateTrigger({ kind: 'cron', exprs: ['0 9 * * *', '0 0 31 2 *'] })).toThrow(
       '"0 0 31 2 *" has no future occurrence'
     )

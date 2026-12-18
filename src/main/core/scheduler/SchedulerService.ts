@@ -2,7 +2,7 @@ import { Cron } from 'croner'
 
 import { loggerService } from '@logger'
 import { BaseService, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import type { CronTrigger, TimeTrigger } from '@shared/data/api/schemas/jobs'
+import { type CronTrigger, CronExpressionsSchema, type TimeTrigger } from '@shared/data/api/schemas/jobs'
 
 const logger = loggerService.withContext('SchedulerService')
 
@@ -27,8 +27,8 @@ interface CronEntry {
   rules: Cron[]
   callback: ScheduleCallback
   handle: ReturnType<typeof setTimeout> | undefined
-  /** Due time the pending timer waits for. */
-  dueAt: number
+  /** Due time the pending timer waits for; `null` once none is left. */
+  dueAt: number | null
   runsLeft: number
   paused: boolean
   /** Callbacks in flight, natural or manual. */
@@ -92,8 +92,8 @@ export class SchedulerService extends BaseService {
    * timezone go through the same Croner construction path as `scheduleCron`
    * (constructed without a callback, so nothing is scheduled; `nextRun()`
    * forces the timezone conversion Croner otherwise defers; `.stop()` is
-   * defensive), surfacing parser errors and rejecting an empty rule list or a
-   * rule without a future run. Delays
+   * defensive), surfacing parser errors and rejecting an empty or repeating
+   * rule list or a rule without a future run. Delays
    * beyond the setTimeout limit are rejected — Node would fire the timer
    * immediately, turning a chained interval into a hot loop and a far-future
    * once into an early fire. The once bound only needs to hold at validation
@@ -103,12 +103,13 @@ export class SchedulerService extends BaseService {
    * @param trigger - Trigger config to validate
    * @throws `Error` naming the rule, wrapping the Croner / Intl parse error,
    *   for an invalid cron expression or unknown timezone; `RangeError` for an
-   *   empty rule list, a rule without a future run, or an out-of-range
-   *   interval / once
+   *   empty or repeating rule list, a rule without a future run, or an
+   *   out-of-range interval / once
    */
   validateTrigger(trigger: TimeTrigger): void {
     if (trigger.kind === 'cron') {
-      if (trigger.exprs.length === 0) throw new RangeError('Cron trigger has no expression')
+      const rules = CronExpressionsSchema.safeParse(trigger.exprs)
+      if (!rules.success) throw new RangeError(`Cron trigger rules: ${rules.error.issues[0].message}`)
       for (const expr of trigger.exprs) {
         let nextRun: Date | null
         try {
@@ -187,7 +188,12 @@ export class SchedulerService extends BaseService {
   resume(id: string): void {
     const cron = this.cronJobs.get(id)
     if (cron) {
-      cron.paused = false
+      if (cron.paused) {
+        cron.paused = false
+        // Skip the due times passed while paused, also those no timer check has reached yet.
+        clearTimeout(cron.handle)
+        this.armCron(id, cron)
+      }
       logger.debug('Resumed cron', { id })
       return
     }
@@ -244,15 +250,16 @@ export class SchedulerService extends BaseService {
    * Next automatic fire time for any registered schedule. A chained interval
    * installs its next timeout after the callback settles; while the callback
    * is running, this reports the due time it would receive if it settled at
-   * the query instant. A cron reports the earliest next run across its rules,
-   * also while paused, and `null` once its `limit` is spent.
+   * the query instant. A cron reports the due time its timer waits for, the
+   * earliest across its rules, also while paused, and `null` once its `limit`
+   * is spent.
    *
    * @param id - Schedule identifier passed to `registerSchedule`
    * @returns The next fire `Date`, or `null` for an unknown or consumed id
    */
   getNextRun(id: string): Date | null {
     const cron = this.cronJobs.get(id)
-    if (cron) return this.nextCronRun(cron)
+    if (cron) return cron.dueAt === null ? null : new Date(cron.dueAt)
     const timeout = this.intervalHandles.get(id)
     if (timeout) {
       const nextRunAt = timeout.kind === 'interval' && timeout.running ? Date.now() + timeout.ms : timeout.nextRunAt
@@ -276,7 +283,7 @@ export class SchedulerService extends BaseService {
       rules: trigger.exprs.map((expr) => new Cron(expr, { timezone: trigger.timezone })),
       callback,
       handle: undefined,
-      dueAt: 0,
+      dueAt: null,
       runsLeft: trigger.limit ?? Infinity,
       paused: false,
       running: 0
@@ -285,22 +292,32 @@ export class SchedulerService extends BaseService {
     this.armCron(id, entry)
   }
 
-  private nextCronRun(entry: CronEntry): Date | null {
+  /** Earliest due time after `after` across the rules, or `null` once none is left. */
+  private nextCronDue(entry: CronEntry, after: number): number | null {
     if (entry.runsLeft <= 0) return null
-    let next: Date | null = null
+    let next: number | null = null
     for (const rule of entry.rules) {
-      const candidate = rule.nextRun()
-      if (candidate && (!next || candidate < next)) next = candidate
+      let due = rule.nextRun(new Date(after))?.getTime() ?? null
+      // Inside a DST fall-back hour Croner 10 can answer with a due time already passed.
+      while (due !== null && due <= after) {
+        const later = rule.nextRun(new Date(due))?.getTime() ?? null
+        due = later !== null && later > due ? later : null
+      }
+      if (due !== null && (next === null || due < next)) next = due
     }
     return next
   }
 
-  /** Arm the timer for the next due time after now; no timer once none is left. */
+  /** Arm the timer for the first due time after now; no timer once none is left. */
   private armCron(id: string, entry: CronEntry): void {
-    const next = this.nextCronRun(entry)
+    entry.dueAt = this.nextCronDue(entry, Date.now())
+    this.waitCron(id, entry)
+  }
+
+  /** Wait for `entry.dueAt`, re-reading the wall clock at least every `CRON_RECHECK_MS`. */
+  private waitCron(id: string, entry: CronEntry): void {
     entry.handle = undefined
-    if (!next) return
-    entry.dueAt = next.getTime()
+    if (entry.dueAt === null) return
     const delay = Math.min(Math.max(0, entry.dueAt - Date.now()), CRON_RECHECK_MS)
     entry.handle = setTimeout(() => this.checkCron(id, entry), delay)
     entry.handle.unref?.()
@@ -308,14 +325,17 @@ export class SchedulerService extends BaseService {
 
   private checkCron(id: string, entry: CronEntry): void {
     // unregister() clears the timer, but a replaced entry must never fire.
-    if (this.cronJobs.get(id) !== entry) return
-    const due = Date.now() >= entry.dueAt
-    if (due && !entry.paused && entry.running === 0) {
-      entry.runsLeft--
-      void this.runCron(id, entry)
+    if (this.cronJobs.get(id) !== entry || entry.dueAt === null) return
+    if (Date.now() < entry.dueAt) {
+      // Keep the due time: recomputing it after the clock moved back would repeat a fired one.
+      this.waitCron(id, entry)
+      return
     }
-    // Re-arming from now skips the due times this timer passed while it slept.
-    if (this.cronJobs.get(id) === entry) this.armCron(id, entry)
+    const fire = !entry.paused && entry.running === 0
+    if (fire) entry.runsLeft--
+    // Arming from now skips the due times this timer passed while it slept; the callback reads the result.
+    this.armCron(id, entry)
+    if (fire) void this.runCron(id, entry)
   }
 
   private async runCron(id: string, entry: CronEntry): Promise<void> {
