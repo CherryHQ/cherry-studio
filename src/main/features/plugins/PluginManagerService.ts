@@ -1140,6 +1140,10 @@ export class PluginManagerService extends BaseService {
     if (!existing) {
       throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
     }
+    if (existing.source === 'official' && registry.getRuntime(pluginId).runtimeState === 'active') {
+      registry.clearPluginCache(pluginId)
+      return
+    }
     this.clearPersistedCacheEntries(pluginId)
     this.purgePluginDir('feature.plugins.cache', pluginId)
     registry.broadcastStorageCleared({ pluginId, scope: 'cache' })
@@ -1164,6 +1168,21 @@ export class PluginManagerService extends BaseService {
       const existing = pluginInstallationService.getById(pluginId)
       if (!existing) {
         throw new IpcError(IpcErrorCode.INTERNAL, `Unknown plugin "${pluginId}"`)
+      }
+      if (existing.source === 'official' && this.activation?.state(pluginId).runtimeState === 'active') {
+        await this.activation.disable(pluginId)
+        this.broadcastOfficial(pluginId)
+        try {
+          const generation = registry.purgePluginStorage(pluginId, options?.includeSecrets === true)
+          this.clearPersistedCacheEntries(pluginId)
+          registry.broadcastStorageCleared({ pluginId, scope: 'data', generation })
+          this.purgePluginDir('feature.plugins.cache', pluginId)
+          this.purgePluginDir('feature.plugins.data', pluginId)
+          await this.activation.enable(existing)
+        } finally {
+          this.broadcastOfficial(pluginId)
+        }
+        return
       }
       // A pending rollback may still own the only copy of the data being cleared.
       if (this.recoverUninstall(pluginId)) await skillService.relinkPluginSkillMirrors(pluginId)

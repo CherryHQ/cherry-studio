@@ -95,6 +95,68 @@ describe('PluginRegistryService', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true })
   })
 
+  it('keeps trial hooks, providers and writes private and fences a retired registration', async () => {
+    const id = 'cherry.sample'
+    let context!: ServerPluginContext
+    const mod = defineServerPlugin({
+      id,
+      hooks: [{ id: demoContextHook.id, onError: 'pass' }],
+      setup(ctx) {
+        context = ctx
+        ctx.hooks.tap(demoContextHook, async () => ({ id, content: 'ok' }))
+        ctx.registerProvider(fixtureDemoProviderToken, { id: 'sample', label: 'Test' })
+      }
+    })
+    const signal = new AbortController().signal
+    const staged = await service.preparePlugin(mod, 4, signal)
+    const collect = () => service.collect(demoContextHook, { target: 'test' })
+    expect(await collect()).toEqual([])
+    expect(service.getProviders(fixtureDemoProviderToken)).toEqual([])
+    expect(service.getProvider(fixtureDemoProviderToken, 'sample', id)).toBeUndefined()
+    expect(service.getProvider(fixtureDemoProviderToken, 'sample')).toBeUndefined()
+    await expect(context.storage.kv.set('draft', true)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    context.events.emit('status', {})
+    expect(broadcastSpy).not.toHaveBeenCalled()
+    staged.publish()
+    expect(await collect()).toMatchObject([{ content: 'ok' }])
+    expect(service.getProviders(fixtureDemoProviderToken)).toMatchObject([{ id: 'sample' }])
+    expect(service.getRuntime(id)).toMatchObject({ runtimeState: 'active', generation: 4 })
+    const retired = context
+    await staged.dispose()
+    const next = await service.preparePlugin(mod, 5, signal)
+    next.publish()
+    await staged.dispose()
+    expect(() => staged.publish()).toThrow('Stale')
+    await expect(retired.storage.kv.set('draft', true)).rejects.toMatchObject({ code: 'UNAVAILABLE' })
+    expect(await collect()).toHaveLength(1)
+    await next.dispose()
+    expect(await collect()).toEqual([])
+  })
+
+  it('releases the registration after setup failure or cancellation during preparation', async () => {
+    const id = 'cherry.retry'
+    const cleanup = vi.fn()
+    const controller = new AbortController()
+    const fail = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(cleanup)
+        throw new Error('trial failed')
+      }
+    })
+    await expect(service.preparePlugin(fail, 1, controller.signal)).rejects.toThrow('trial failed')
+    const cancel = defineServerPlugin({
+      id,
+      setup(ctx) {
+        ctx.onDispose(cleanup)
+        controller.abort()
+      }
+    })
+    await expect(service.preparePlugin(cancel, 2, controller.signal)).rejects.toThrow()
+    expect(cleanup).toHaveBeenCalledTimes(2)
+    expect((await service.registerPlugin(defineServerPlugin({ id }))).runtimeState).toBe('active')
+  })
+
   it('rejects undeclared hook taps and names the plugin if a declared hook fails closed', async () => {
     const id = 'fixture.restricted'
     const setup = (ctx: ServerPluginContext) => {
