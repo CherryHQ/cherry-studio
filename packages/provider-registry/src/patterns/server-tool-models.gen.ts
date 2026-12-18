@@ -694,6 +694,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon-fast',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-helium',
           'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
@@ -733,6 +734,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon-fast',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-helium',
           'gemini-pro-latest'
         ]
       }
@@ -1290,6 +1292,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon-fast',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-helium',
           'gemini-nano-banana-3',
           'gemini-pro-latest'
         ]
@@ -1330,6 +1333,7 @@ export const PROVIDER_SERVER_TOOL_MODEL_IDS: Readonly<
           'gemini-4-neon-fast',
           'gemini-flash-latest',
           'gemini-flash-lite-latest',
+          'gemini-helium',
           'gemini-pro-latest'
         ]
       }

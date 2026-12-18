@@ -24779,6 +24779,24 @@
       "providerId": "gateway"
     },
     {
+      "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "gemini"
+    },
+    {
       "endpointTypes": ["openai-image-generation"],
       "imageGeneration": {
         "modes": {
@@ -36856,6 +36874,26 @@
             ],
             "defaultEffort": "medium",
             "supportedEfforts": ["xhigh", "high", "medium", "low"]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "google/gemini-helium",
+      "modelId": "gemini-helium",
+      "providerId": "openrouter",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "medium",
+                "kind": "effort",
+                "values": ["xhigh", "high", "medium", "low", "minimal"]
+              }
+            ],
+            "defaultEffort": "medium",
+            "supportedEfforts": ["xhigh", "high", "medium", "low", "minimal"]
           }
         }
       }
@@ -58746,6 +58784,24 @@
       "providerId": "vertexai"
     },
     {
+      "modelId": "gemini-helium",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.075
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 1.5
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 7.5
+        }
+      },
+      "providerId": "vertexai"
+    },
+    {
       "apiModelId": "gemini-nano-banana-2.1",
       "limits": {
         "contextWindow": 131072,
@@ -59661,5 +59717,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "1cb92befc7ce5393"
+  "version": "2d2bb9cbdbca9705"
 }

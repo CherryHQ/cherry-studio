@@ -17,7 +17,8 @@ const geminiWebToolModels = [
   'gemini-flash-lite-latest',
   'gemini-4-hydrogen',
   'gemini-4-neon',
-  'gemini-4-carbon'
+  'gemini-4-carbon',
+  'gemini-helium'
 ]
 
 export default defineProvider({
@@ -35,6 +36,17 @@ export default defineProvider({
       adapterFamily: 'google-vertex'
     }
   },
+  overrides: [
+    {
+      apiModelId: 'gemini-helium',
+      // Standard PayGo rates for the global endpoint.
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 1.5 },
+        output: { currency: 'USD', perMillionTokens: 7.5 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.075 }
+      }
+    }
+  ],
   serverTools: [
     {
       id: 'web-search',

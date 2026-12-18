@@ -3251,7 +3251,11 @@ describe('buildAgentParams Gemini 4 requests', () => {
     ['gemini-4-hydrogen', 'xhigh'],
     ['gemini-4-hydrogen', undefined],
     ['gemini-4-neon', 'high', undefined, budget],
-    ['gemini-4-neon', 'medium', { thinkingLevel: 'low' }, budget]
+    ['gemini-helium', 'minimal', budget],
+    ['gemini-helium', 'high', { ...budget, thinkingLevel: 'low' }],
+    ['gemini-helium', 'medium', { thinkingLevel: 'low' }, budget],
+    ['gemini-helium', 'xhigh', undefined, budget],
+    ['gemini-helium', undefined, undefined, budget]
   ] as const)('serializes %s thinking=%s', async (...[id, effort, modelConfig, callConfig]) => {
     let body: Record<string, any> | undefined
     resolveProviderAiSdkConfigMock.mockResolvedValue({

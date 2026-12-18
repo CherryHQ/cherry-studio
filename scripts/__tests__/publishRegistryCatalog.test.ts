@@ -76,10 +76,18 @@ const publishOptions = {
   revision: 41
 }
 
+const currentCatalog = {
+  ...publishOptions,
+  sourceDirectory: path.resolve(COMPAT_DIRECTORY, '../data'),
+  currentVersion: REGISTRY_SCHEMA_VERSION,
+  minAppVersion: REGISTRY_MIN_APP_VERSION,
+  sourceAppVersion: REGISTRY_MIN_APP_VERSION
+}
+
 describe('publishRegistryCatalog', () => {
   it('keeps existing catalog streams available when the current schema advances', async () => {
     const { destinationDirectory } = makeDirectories()
-    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
+    const { sourceDirectory } = currentCatalog
     // Both lanes already exist in production; their floors must survive a newer current stream.
     for (const [schemaVersion, minAppVersion] of [
       [2, '2.0.13'],
@@ -93,14 +101,7 @@ describe('publishRegistryCatalog', () => {
       )
     }
 
-    const published = await publishRegistryCatalog({
-      ...publishOptions,
-      sourceDirectory,
-      destinationDirectory,
-      currentVersion: REGISTRY_SCHEMA_VERSION,
-      minAppVersion: REGISTRY_MIN_APP_VERSION,
-      sourceAppVersion: REGISTRY_MIN_APP_VERSION
-    })
+    const published = await publishRegistryCatalog({ ...currentCatalog, destinationDirectory })
 
     expect(published).toEqual(expect.arrayContaining(['v2', 'v3']))
     const v2Directory = path.join(destinationDirectory, 'v2')
@@ -141,17 +142,46 @@ describe('publishRegistryCatalog', () => {
     }
   })
 
+  it('omits xhigh only from the Gemini Helium model in v2–v4 catalogs', async () => {
+    const { destinationDirectory } = makeDirectories()
+    await publishRegistryCatalog({ ...currentCatalog, destinationDirectory })
+
+    for (const version of [2, 3, 4, 5]) {
+      const read = await readFrozenCatalog(version)
+      const directory = path.join(destinationDirectory, `v${version}`)
+      const { models } = read('models.json', JSON.parse(fs.readFileSync(path.join(directory, 'models.json'), 'utf8')))
+      const efforts = ['minimal', 'low', 'medium', 'high']
+      if (version === 5) efforts.push('xhigh')
+      expect(
+        models.find((model: { id: string }) => model.id === 'gemini-helium'),
+        `v${version}`
+      ).toMatchObject({
+        reasoning: {
+          controls: [{ kind: 'effort', default: 'high', values: efforts }],
+          defaultEffort: 'high',
+          supportedEfforts: efforts,
+          wireDialect: 'effort'
+        }
+      })
+      const hydrogen = models.find((model: { id: string }) => model.id === 'gemini-4-hydrogen')
+      expect(hydrogen.reasoning.supportedEfforts).toContain('xhigh')
+
+      const { overrides } = JSON.parse(fs.readFileSync(path.join(directory, 'provider-models.json'), 'utf8'))
+      const openRouter = overrides.find(
+        (offer: { providerId: string; modelId: string }) =>
+          offer.providerId === 'openrouter' && offer.modelId === 'gemini-helium'
+      )
+      const support = openRouter.reasoningContracts['openai-chat-completions'].support
+      expect(support.supportedEfforts).toContain('xhigh')
+      expect(support.controls).toContainEqual(
+        expect.objectContaining({ kind: 'effort', values: expect.arrayContaining(['xhigh']) })
+      )
+    }
+  })
+
   it('publishes the CherryIN Qwen4 Max offer only to the compatible catalog stream', async () => {
     const { destinationDirectory } = makeDirectories()
-    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
-    await publishRegistryCatalog({
-      ...publishOptions,
-      sourceDirectory,
-      destinationDirectory,
-      currentVersion: REGISTRY_SCHEMA_VERSION,
-      minAppVersion: REGISTRY_MIN_APP_VERSION,
-      sourceAppVersion: REGISTRY_MIN_APP_VERSION
-    })
+    await publishRegistryCatalog({ ...currentCatalog, destinationDirectory })
 
     function hasOffer(version: number) {
       const { overrides } = JSON.parse(
@@ -173,14 +203,7 @@ describe('publishRegistryCatalog', () => {
 
   it('gives legacy readers the paid canonical offer without losing callable alternatives', async () => {
     const { destinationDirectory } = makeDirectories()
-    const sourceDirectory = path.resolve(COMPAT_DIRECTORY, '../data')
-    await publishRegistryCatalog({
-      ...publishOptions,
-      sourceDirectory,
-      destinationDirectory,
-      currentVersion: REGISTRY_SCHEMA_VERSION,
-      minAppVersion: REGISTRY_MIN_APP_VERSION
-    })
+    await publishRegistryCatalog({ ...currentCatalog, destinationDirectory })
 
     const read = await readFrozenCatalog(4)
     const { overrides } = read(

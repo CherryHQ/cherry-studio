@@ -150,6 +150,20 @@ function projectLegacyImageParams(schemaVersion, file, document, catalog) {
 /** Prune until the frozen validator accepts, or `null` when a break is not droppable. */
 function downconvert(validateCatalogFile, file, document, schemaVersion, catalog, normalization) {
   let changed = projectLegacyImageParams(schemaVersion, file, document, catalog) > 0
+  if (schemaVersion >= 2 && schemaVersion <= 4 && file === 'models.json' && Array.isArray(document.models)) {
+    // These streams reach clients with @ai-sdk/google 3.0.132. Their catalog accepts
+    // xhigh, but the native SDK rejects it before sending the request.
+    const reasoning = document.models.find((model) => model?.id === 'gemini-helium')?.reasoning
+    const effort = reasoning?.controls?.find((control) => control.kind === 'effort')
+    for (const levels of [effort?.values, reasoning?.supportedEfforts]) {
+      if (!Array.isArray(levels)) continue
+      const index = levels.indexOf('xhigh')
+      if (index !== -1) {
+        levels.splice(index, 1)
+        changed = true
+      }
+    }
+  }
   if (schemaVersion <= 4 && file === 'provider-models.json' && Array.isArray(document.overrides)) {
     const { normalizeModelId, providerOfferCanonicalPriority: canonicalPriority } = normalization
     const groups = Map.groupBy(
