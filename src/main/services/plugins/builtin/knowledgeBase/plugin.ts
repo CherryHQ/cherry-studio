@@ -8,6 +8,7 @@ export const knowledgePlugin = {
   skills: ['cherry-knowledge-base'],
   runtimeOnly: true,
   mcp: {
+    promptTools: [KB_MANAGE_TOOL_NAME],
     register: 'registerKnowledgeTools',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     tools: [KB_LIST_TOOL_NAME, KB_SEARCH_TOOL_NAME, KB_READ_TOOL_NAME, KB_MANAGE_TOOL_NAME],

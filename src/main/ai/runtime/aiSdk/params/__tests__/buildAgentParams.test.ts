@@ -9,6 +9,7 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3CallOptions } from '@ai-sdk/provider'
 import type { ProviderOptions } from '@ai-sdk/provider-utils'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { generateText, InvalidToolInputError, type ModelMessage, type Tool, type ToolSet } from 'ai'
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -2578,10 +2579,10 @@ describe('buildAgentParams web-tool routing', () => {
       expectedRoute,
       disabled
     }) => {
+      mockBuiltinPlugins(disabled)
       const preferences = new Map<string, unknown>([
         ['app.developer_mode.enabled', false],
         ['chat.web_search.model_tools_preferred', modelToolsPreferred],
-        ['feature.plugins.disabled_ids', disabled],
         ['chat.web_search.default_search_keywords_provider', defaultSearchKeywordsProvider],
         ['chat.web_search.default_fetch_urls_provider', defaultFetchUrlsProvider],
         ['chat.web_search.provider_overrides', {}],

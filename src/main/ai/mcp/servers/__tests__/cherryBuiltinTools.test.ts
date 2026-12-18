@@ -1,4 +1,5 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -780,11 +781,12 @@ describe('createCherryToolsServer tool registration', () => {
   })
 
   it('revokes one lookup on an existing connection and filters new guidance without removing sibling tools', async () => {
-    const disabled: string[] = []
-    getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_components' ? disabled : undefined))
     try {
       const old = await connectCherryTools()
-      disabled.push('builtin.web-search/mcp/cherry-tools/web_fetch')
+      const disabledServers: string[] = []
+      mockBuiltinPlugins([], {
+        'builtin.web-search': { disabledServers, tools: { mcp: { web_fetch: { enabled: false } } } }
+      })
       const next = await connectCherryTools()
       const names = (await next.listTools()).tools.map((t) => t.name)
       expect(names).toContain('web_search')
@@ -793,9 +795,9 @@ describe('createCherryToolsServer tool registration', () => {
       expect((await old.callTool({ name: 'web_fetch', arguments: { urls: ['https://example.org'] } })).isError).toBe(
         true
       )
-      disabled.push('builtin.web-search/mcp/cherry-tools')
+      disabledServers.push('mcp')
       expect((await next.listTools()).tools.some((t) => t.name === 'web_search')).toBe(false)
-      disabled.pop()
+      disabledServers.pop()
       expect((await next.listTools()).tools.some((t) => t.name === 'web_fetch')).toBe(false)
     } finally {
       getPreference.mockReset()
@@ -832,11 +834,11 @@ describe('createCherryToolsServer tool registration', () => {
   })
 
   it('filters shared config actions by the owning component, even on stale calls', async () => {
-    const disabled: string[] = []
-    getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_components' ? disabled : undefined))
     try {
       const active = await connectCherryTools()
-      disabled.push('builtin.agent-management/mcp/cherry-tools/config')
+      mockBuiltinPlugins([], {
+        'builtin.agent-management': { tools: { mcp: { config: { enabled: false } } } }
+      })
       const next = await connectCherryTools()
       expect(
         (await next.listTools()).tools.find((tool) => tool.name === 'config')?.inputSchema.properties?.action
@@ -859,7 +861,7 @@ describe('createCherryToolsServer tool registration', () => {
     'restricts config actions after disabling %s, including on existing connections',
     async (id, action, remaining) => {
       const disabled: string[] = []
-      getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_ids' ? disabled : undefined))
+      mockBuiltinPlugins(disabled)
       try {
         const active = await connectCherryTools()
         disabled.push(id)
@@ -906,7 +908,7 @@ describe('createCherryToolsServer tool registration', () => {
     ['cli-manager', ['cli_list', 'cli_search', 'cli_install'], {}]
   ] as const)('withdraws only %s and rejects calls from existing connections', async (id, tools, args) => {
     const disabled: string[] = []
-    getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_ids' ? disabled : undefined))
+    mockBuiltinPlugins(disabled)
     try {
       const active = await connectCherryTools()
       const before = (await active.listTools()).tools.map((t) => t.name)
@@ -929,14 +931,12 @@ describe('createCherryToolsServer tool registration', () => {
   })
 
   it('withdraws schedule guidance and blocks stale cron calls when Schedules is disabled', async () => {
-    getPreference.mockImplementation((key) => (key === 'feature.plugins.disabled_ids' ? [] : undefined))
+    mockBuiltinPlugins()
     try {
       const active = await connectCherryTools()
       expect(active.getInstructions()).toContain('Use cron only when the user asks for scheduled or recurring work')
       expect((await active.listTools()).tools.some((tool) => tool.name === 'cron')).toBe(true)
-      getPreference.mockImplementation((key) =>
-        key === 'feature.plugins.disabled_ids' ? ['builtin.schedules'] : undefined
-      )
+      mockBuiltinPlugins(['builtin.schedules'])
       const stale = await active.callTool({ name: 'cron', arguments: { action: 'list' } })
       expect(stale).toMatchObject({
         isError: true,

@@ -1,4 +1,4 @@
-import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { describe, expect, it } from 'vitest'
 
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -57,10 +57,7 @@ describe('hostToolsEnabled', () => {
     const doctor = agentOf('pi-durable', BUILTIN_AGENT_ROLE.DOCTOR)
     expect(resolveMountedMcpServers(doctor, options).has('doctor')).toBe(true)
     expect(resolveMountedMcpServers(support, options).has('assistant-files')).toBe(true)
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [
-      'builtin.assistant-files',
-      'builtin.cherry-doctor'
-    ])
+    mockBuiltinPlugins(['builtin.assistant-files', 'builtin.cherry-doctor'])
     try {
       const exposure = resolveAgentMcpToolExposure(support, options)
       expect(exposure.allowsTool('assistant', 'navigate')).toBe(true)
@@ -68,7 +65,7 @@ describe('hostToolsEnabled', () => {
       expect(resolveMountedMcpServers(support, options).has('assistant-files')).toBe(false)
       expect(resolveMountedMcpServers(doctor, options).has('doctor')).toBe(false)
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
 
@@ -122,18 +119,14 @@ describe('Agent browser mounting', () => {
 
 describe('Agent memory mounting', () => {
   it('unmounts dedicated servers without losing the shared skill transport', () => {
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [
-      'builtin.memory',
-      'builtin.skill-manager',
-      'builtin.mcp-manager'
-    ])
+    mockBuiltinPlugins(['builtin.memory', 'builtin.skill-manager', 'builtin.mcp-manager'])
     try {
       const mounted = resolveMountedMcpServers(agentOf('pi-durable'), { channelLinked: false })
       expect(mounted.has('agent-memory')).toBe(false)
       expect(mounted.has('mcp-manager')).toBe(false)
       expect(mounted.has('skills')).toBe(true)
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
   it.each(AGENT_TYPES)('mounts memory by default on %s', (type) => {

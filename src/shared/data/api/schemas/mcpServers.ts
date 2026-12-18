@@ -104,7 +104,34 @@ export type ReorderMcpServersBody = z.infer<typeof ReorderMcpServersSchema>
 /**
  * MCP Server API Schema definitions
  */
+export const ComponentChangeSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('skill'), name: z.string().min(1), enabled: z.boolean() }),
+  z.object({ kind: z.literal('server'), server: z.string().min(1), enabled: z.boolean() }),
+  z.object({
+    kind: z.literal('tool'),
+    server: z.string().min(1),
+    name: z.string().min(1),
+    field: z.enum(['enabled', 'autoApprove']),
+    value: z.boolean().nullable()
+  })
+])
+export type ComponentChange = z.infer<typeof ComponentChangeSchema>
+export type BuiltinComponentOverrides = {
+  disabledSkills?: string[]
+  disabledServers?: string[]
+  tools?: Record<string, Record<string, { enabled?: boolean; autoApprove?: boolean }>>
+}
+export type McpComponentAccess = {
+  disabledSkills: string[]
+  servers: Record<string, { enabled: boolean; disabledTools: string[]; disabledAutoApproveTools: string[] }>
+}
+type AccessParams = { source: string; id: string }
 export type McpServerSchemas = {
+  '/mcp-access/:source/:id': {
+    GET: { params: AccessParams; response: McpComponentAccess }
+    PATCH: { params: AccessParams; body: ComponentChange; response: McpComponentAccess }
+  }
+
   /**
    * MCP servers collection endpoint
    * @example GET /mcp-servers?isActive=true

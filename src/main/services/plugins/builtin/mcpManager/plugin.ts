@@ -5,5 +5,5 @@ export const mcpManagerPlugin = {
   displayName: 'MCP Manager',
   skills: [],
   runtimeOnly: false,
-  mcp: { name: CHERRY_MCP_SERVER.MCP_MANAGER, tools: ['install_mcp_server'] }
+  mcp: { promptTools: ['install_mcp_server'], name: CHERRY_MCP_SERVER.MCP_MANAGER, tools: ['install_mcp_server'] }
 } as const

@@ -129,7 +129,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         return {
           get: (key: string) => {
             if (key === 'agent.skills.external_export.enabled') return false
-            if (key === 'feature.plugins.disabled_ids') return []
+
             return undefined
           },
           set: vi.fn()
@@ -686,7 +686,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
           return {
             get: (key: string) => {
               if (key === 'agent.skills.external_export.enabled') return true
-              if (key === 'feature.plugins.disabled_ids') return []
+
               return undefined
             },
             set: vi.fn()

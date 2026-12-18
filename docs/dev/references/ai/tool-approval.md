@@ -365,7 +365,13 @@ even when the channel uses Full Access.
 
 ## Persistent decisions
 
-MCP tool auto-approve opt-outs (`disabledAutoApproveTools`) apply **only for MCP tools**.
+Plugins and MCP Settings update individual tools through
+`PATCH /mcp-access/:source/:id`. For built-in plugins, Main merges the
+endpoint’s `promptTools` with sparse SQLite overrides before selecting tools.
+The user can opt in or out. Resetting the field restores the current preset.
+Agent data scope and unattended authorization are checked separately.
+
+External MCP tool auto-approve opt-outs use `disabledAutoApproveTools`.
 Users toggle them in MCP Settings
 (`src/renderer/pages/extensions/mcp/McpSettings.tsx`), which persists the server's
 `disabledAutoApproveTools` list, while chat message leaves read that setting through

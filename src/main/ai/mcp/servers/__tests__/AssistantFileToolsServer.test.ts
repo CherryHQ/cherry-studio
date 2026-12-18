@@ -1,6 +1,6 @@
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
-import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createAssistantFileAttachmentHandle } from '@main/ai/messages/assistantFileAttachments'
@@ -117,14 +117,14 @@ async function callTool(client: Client, name: string, args: Record<string, unkno
 describe('assistant-files MCP server', () => {
   it('refuses stale trash requests without touching the workspace', async () => {
     const client = await createServer()
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.assistant-files'])
+    mockBuiltinPlugins(['builtin.assistant-files'])
     try {
       const result = await callTool(client, 'move_to_trash', { path: 'old-draft.md' })
       expect(result.isError).toBe(true)
       expect(result.content[0].text).toContain('disabled')
       expect(mocks.moveWorkspaceItemToTrash).not.toHaveBeenCalled()
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
   })
 

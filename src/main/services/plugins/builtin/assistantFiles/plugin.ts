@@ -6,5 +6,9 @@ export const assistantFilesPlugin = {
   displayName: 'Assistant Files',
   skills: [],
   runtimeOnly: true,
-  mcp: { name: CHERRY_MCP_SERVER.ASSISTANT_FILES, tools: [READ_FILE_TOOL_NAME, 'move_to_trash', 'save_attachment'] }
+  mcp: {
+    promptTools: ['move_to_trash', 'save_attachment'],
+    name: CHERRY_MCP_SERVER.ASSISTANT_FILES,
+    tools: [READ_FILE_TOOL_NAME, 'move_to_trash', 'save_attachment']
+  }
 } as const

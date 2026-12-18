@@ -6,5 +6,5 @@ export const skillManagerPlugin = {
   skills: ['find-skills'],
   roleSkills: ['skills-manager', 'cherry-skill-marketplace'],
   runtimeOnly: false,
-  mcp: { name: CHERRY_MCP_SERVER.SKILLS, tools: ['search_skills', 'install_skill'] }
+  mcp: { promptTools: ['install_skill'], name: CHERRY_MCP_SERVER.SKILLS, tools: ['search_skills', 'install_skill'] }
 } as const

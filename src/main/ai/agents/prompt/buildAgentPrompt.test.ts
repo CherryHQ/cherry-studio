@@ -1,12 +1,13 @@
-import '@data/services/AgentGlobalSkillService'
 import { randomUUID } from 'node:crypto'
+
+import '@data/services/AgentGlobalSkillService'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { application } from '@application'
@@ -147,17 +148,17 @@ describe('Agent prompt onboarding', () => {
           nativeMcpInstructions: true
         })
       try {
-        MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.agent-management'])
+        mockBuiltinPlugins(['builtin.agent-management'])
         const setup = await prompt()
         expect(setup.mcpInstructions).toContain('complete_bootstrap')
         expect(setup.mcpInstructions).not.toContain('action: "rename"')
         expect(setup.append).not.toContain('## Bootstrap Mode')
-        MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.onboarding'])
+        mockBuiltinPlugins(['builtin.onboarding'])
         const managed = await prompt()
         expect(managed.mcpInstructions).not.toContain('complete_bootstrap')
         expect(managed.mcpInstructions).toContain('agent_create')
       } finally {
-        MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+        mockBuiltinPlugins([])
       }
     })
 

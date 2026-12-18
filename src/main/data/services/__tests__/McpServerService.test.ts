@@ -1,4 +1,4 @@
-import { setupTestDatabase } from '@test-helpers/db'
+import { replayMigration, setupTestDatabase } from '@test-helpers/db'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -6,6 +6,7 @@ import { application } from '@application'
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { mcpServerService } from '@data/services/McpServerService'
+import { buildMcpToolWireId } from '@main/utils/mcpToolId'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMcpServerSchema, UpdateMcpServerSchema } from '@shared/data/api/schemas/mcpServers'
 import { BuiltinMcpServerNames } from '@shared/utils/mcp'
@@ -28,6 +29,27 @@ describe('McpServerService', () => {
     await dbh.db.insert(mcpServerTable).values(values)
     return values
   }
+
+  it('patches one tool without replacing existing server choices or sibling rules', async () => {
+    const wireId = buildMcpToolWireId({ serverId: 'srv-1', serverName: 'test-server', toolName: 'write' })
+    const row = await seedServer({ disabledTools: ['old'], disabledAutoApproveTools: [wireId, 'delete'] })
+    dbh.sqlite.exec('DROP TABLE builtin_plugin')
+    replayMigration(dbh, '0064_bumpy_ogun')
+    const endpoint = mcpServerHandlers['/mcp-access/:source/:id']
+    const params = { source: 'server', id: row.id! }
+    await endpoint.PATCH({
+      params,
+      body: { kind: 'tool', server: row.name, name: 'write', field: 'autoApprove', value: true }
+    })
+    await endpoint.PATCH({
+      params,
+      body: { kind: 'tool', server: row.name, name: 'new', field: 'enabled', value: false }
+    })
+    expect(mcpServerService.getById(row.id!)).toMatchObject({
+      disabledTools: ['old', 'new'],
+      disabledAutoApproveTools: ['delete']
+    })
+  })
 
   describe('importMany', () => {
     const server = {

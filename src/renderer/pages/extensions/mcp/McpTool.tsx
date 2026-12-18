@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge, ColFlex, Flex, Markdown, RequiredMark, Switch, Tooltip } from '@cherrystudio/ui'
 import { useIsToolAutoApproved } from '@renderer/hooks/useMcpServer'
+import { isMcpToolDisabledBySource } from '@shared/ai/tools/mcpSourcePolicy'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpTool } from '@shared/types/mcp'
 
@@ -71,7 +72,7 @@ const McpToolsSection = ({ tools, server, searchText, onToggleTool, onToggleAuto
 
   // Check if a tool is enabled (not in the disabledTools array)
   const isToolEnabled = (tool: McpTool) => {
-    return !server.disabledTools?.includes(tool.name)
+    return !isMcpToolDisabledBySource(server, tool)
   }
 
   const getTypeBadgeClass = (type: string | undefined) => {

@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { serveStdio, type StdioServerHandle } from '@modelcontextprotocol/server/stdio'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { setupTestDatabase } from '@test-helpers/db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -22,7 +23,6 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
   let terminal: Emitter<{ sessionId: string; boundary: string }>
   let live: string
   let currentAccess: () => AutomationAccess
-  const disabled: string[] = []
   const enabled = new Set<string>()
   let trace: AutomationAccess['traceOperation']
   const recordComputerOperation = vi.fn()
@@ -43,7 +43,6 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
       .run()
     live = 'message'
     trace = undefined
-    disabled.length = 0
     enabled.clear()
     enabled.add('app.computer_use.agent_control.enabled')
     recordComputerOperation.mockClear()
@@ -51,8 +50,7 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     idle = new Emitter()
     const get = application.getContainer().get.bind(application.getContainer())
     vi.spyOn(application, 'get').mockImplementation(((name: string) => {
-      if (name === 'PreferenceService')
-        return { get: (key: string) => (key === 'feature.plugins.disabled_components' ? disabled : enabled.has(key)) }
+      if (name === 'PreferenceService') return { get: (key: string) => enabled.has(key) }
       if (name === 'AiStreamManager') return { recordComputerOperation }
       if (name === 'AutomationReplService')
         return {
@@ -112,9 +110,13 @@ describe.each(['modern', 'legacy'] as const)('Automation MCP output (%s)', (era)
     output = { content: [] }
     enabled.add('app.browser.agent_control.enabled')
     await client.callTool({ name: 'js', arguments: { code: '1' } })
-    disabled.push('builtin.computer-use/mcp/automation/js')
+    const reset = { enabled: true }
+    mockBuiltinPlugins([], {
+      'builtin.computer-use': { tools: { mcp: { js: { enabled: false } } } },
+      'builtin.browser': { tools: { mcp: { reset } } }
+    })
     expect(currentAccess()).toMatchObject({ browser: true, computer: false })
-    disabled.push('builtin.browser/mcp/automation/reset')
+    reset.enabled = false
     expect((await client.listTools()).tools.map((t) => t.name)).toEqual(['js'])
     expect((await client.callTool({ name: 'reset', arguments: {} })).isError).toBe(true)
   })

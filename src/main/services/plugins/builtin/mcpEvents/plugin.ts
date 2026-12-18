@@ -11,6 +11,7 @@ export const eventsPlugin = {
   skills: [],
   runtimeOnly: true,
   mcp: {
+    promptTools: [MCP_EVENTS_WATCH_TOOL_NAME],
     register: 'registerMcpEvents',
     name: CHERRY_MCP_SERVER.CHERRY_TOOLS,
     tools: [MCP_EVENTS_LIST_TOOL_NAME, MCP_EVENTS_WATCH_TOOL_NAME, MCP_EVENTS_UNWATCH_TOOL_NAME],

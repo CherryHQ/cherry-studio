@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 import type { Client } from '@modelcontextprotocol/client'
+import { mockBuiltinPlugins } from '@test-helpers/builtinPlugins'
 import { connectMcpTestClient } from '@test-helpers/mcp/client'
-import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockGetAgent = vi.fn()
@@ -66,13 +66,13 @@ describe('agent-memory MCP server', () => {
     await callTool(client, { action: 'append', text: 'first event' })
     const journal = path.join(memoryPath, 'JOURNAL.jsonl')
     const before = await readFile(journal, 'utf8')
-    MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', ['builtin.memory'])
+    mockBuiltinPlugins(['builtin.memory'])
     try {
       const stale = await callTool(client, { action: 'append', text: 'should not persist' })
       expect(stale.isError).toBe(true)
       expect(stale.content[0].text).toContain('disabled')
     } finally {
-      MockMainPreferenceServiceUtils.setPreferenceValue('feature.plugins.disabled_ids', [])
+      mockBuiltinPlugins([])
     }
     expect(await readFile(journal, 'utf8')).toBe(before)
     expect((await callTool(await createServer(), { action: 'append', text: 'next event' })).isError).toBeFalsy()

@@ -9,13 +9,13 @@ import { PLUGIN_ID_PATTERN, type PluginDescriptorSummary } from '@cherrystudio/p
 import type { ServerPluginModule } from '@cherrystudio/plugin-sdk/server'
 import type { PluginInstallationRow } from '@data/db/schemas/pluginInstallation'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService, type PluginMcpChanges } from '@data/services/McpServerService'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { pluginInstallationService } from '@data/services/PluginInstallationService'
 import { pluginStorageService } from '@data/services/PluginStorageService'
 import { loggerService } from '@logger'
 import { skillService, type PreparedPluginSkillsSync } from '@main/ai/skills/SkillService'
-import { BUILTIN_TOOL_POLICY_ENTRIES } from '@main/ai/toolApproval/builtinToolPolicyRegistry'
 import { BaseService, DependsOn, Injectable, LifecycleState, Phase, ServicePhase } from '@main/core/lifecycle'
 import {
   codeMatePlugin,
@@ -293,11 +293,6 @@ function builtinCatalogItem(mod: ServerPluginModule): PluginCatalogItem {
         ? [plugin.mcp, ...('hostMcp' in plugin ? [plugin.hostMcp] : [])].map((mcp) => ({
             key: mcp.tools[0],
             tools: [...mcp.tools],
-            autoApproveTools: mcp.tools.filter((tool) =>
-              BUILTIN_TOOL_POLICY_ENTRIES.some(
-                (policy) => policy.serverName === mcp.name && policy.toolName === tool && policy.approval === 'auto'
-              )
-            ),
             name: mcp.name,
             type: 'inMemory' as const,
             sourceFile: mod.id
@@ -379,6 +374,7 @@ export class PluginManagerService extends BaseService {
     await this.recoverPendingUninstalls()
     const registry = application.get('PluginRegistryService')
     const builtins = getBuiltinServerPlugins()
+    builtinPluginService.initialize(builtins.map((mod) => mod.id))
     for (const mod of builtins) {
       await registry.registerPlugin(mod, { activate: isBuiltinEnabled(mod.id) })
       const key = builtinPreference(mod.id)
@@ -985,12 +981,7 @@ export class PluginManagerService extends BaseService {
         if (key) {
           if (preferences.get(key) !== enabled) await preferences.set(key, enabled)
         } else {
-          const disabled = new Set(preferences.get('feature.plugins.disabled_ids'))
-          if (disabled.has(pluginId) === enabled) {
-            if (enabled) disabled.delete(pluginId)
-            else disabled.add(pluginId)
-            await preferences.set('feature.plugins.disabled_ids', [...disabled].sort())
-          }
+          builtinPluginService.update(pluginId, { kind: 'plugin', enabled })
         }
         return this.syncBuiltin(builtin)
       }

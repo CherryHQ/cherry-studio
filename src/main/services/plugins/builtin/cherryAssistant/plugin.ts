@@ -6,5 +6,9 @@ export const assistantPlugin = {
   skills: [],
   runtimeOnly: true,
   roleSkills: ['cherry-assistant-guide', 'faq-collector', 'claude-automation-recommender'],
-  mcp: { name: CHERRY_MCP_SERVER.ASSISTANT, tools: ['navigate', 'product_info', 'apply_setting'] }
+  mcp: {
+    promptTools: ['apply_setting'],
+    name: CHERRY_MCP_SERVER.ASSISTANT,
+    tools: ['navigate', 'product_info', 'apply_setting']
+  }
 } as const
