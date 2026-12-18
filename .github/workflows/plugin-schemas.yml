@@ -6,6 +6,11 @@ on:
     paths:
       - .github/workflows/plugin-schemas.yml
       - scripts/official-plugins/**
+      - plugins/github/**
+      - plugins/vcs/src/contract/**
+      - packages/plugin-sdk/src/**
+      - packages/ui/src/**
+      - vitest.config.ts
       - src/main/features/plugins/package/official/**
       - src/main/features/plugins/__tests__/officialManifest.test.ts
       - src/main/features/plugins/__tests__/officialArchive.test.ts
@@ -26,7 +31,20 @@ jobs:
       - uses: ./.github/actions/setup-validation
       - name: Check offline validation
         run: |
-          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive}.test.ts scripts/official-plugins/{schemas,package}.test.ts
+          pnpm exec vitest run src/main/features/plugins/__tests__/{officialManifest,officialArchive}.test.ts scripts/official-plugins/{schemas,package,build}.test.ts
+      - name: Load the workspace GitHub package against the host SDK
+        run: pnpm exec vitest run plugins/github/tests/officialPackage.test.ts
+      - name: Compare independent unsigned GitHub packages
+        run: |
+          for run in a b; do
+            pnpm plugin:build plugins/github "$RUNNER_TEMP/build-$run"
+            pnpm plugin:pack "$RUNNER_TEMP/build-$run" "$RUNNER_TEMP/pack-$run"
+          done
+          first=("$RUNNER_TEMP/pack-a/"*.cherry)
+          second="$RUNNER_TEMP/pack-b/$(basename "${first[0]}")"
+          cmp "${first[0]}" "$second"
+          digest=$(sha256sum "${first[0]}" | cut -d' ' -f1)
+          pnpm plugin:verify "$second" "$digest"
       - name: Compare independent builds and validate both examples
         run: |
           pnpm plugin:schemas "$RUNNER_TEMP/schemas"
