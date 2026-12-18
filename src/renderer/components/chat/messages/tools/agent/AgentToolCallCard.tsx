@@ -11,6 +11,7 @@ import {
   isFileMutationToolName
 } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
+import { isPlainRecord } from '@shared/utils/type'
 
 import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
