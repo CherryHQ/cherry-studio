@@ -3377,6 +3377,7 @@
   "message.group.delete.title": "Gruppenantworten löschen",
   "message.group.retry_failed": "Fehlgeschlagene Nachricht wiederholen",
   "message.group.retry_skipped_same_model": "{{count}} weitere fehlgeschlagene Antworten wurden übersprungen, da „Alle erneut versuchen“ höchstens einen erneuten Versuch pro Modell startet.",
+  "message.knowledge.no_matches": "In den ausgewählten Wissensdatenbanken wurden keine passenden Inhalte gefunden.",
   "message.loading.notion.exporting_progress": "Wird nach Notion exportiert ...",
   "message.loading.notion.preparing": "Export nach Notion wird vorbereitet...",
   "message.mention.title": "Modellantwort wechseln",

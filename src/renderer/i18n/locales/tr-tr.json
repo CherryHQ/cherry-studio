@@ -3377,6 +3377,7 @@
   "message.group.delete.title": "Grup Yanıtlarını Sil",
   "message.group.retry_failed": "Model başına bir başarısız mesajı yeniden dene",
   "message.group.retry_skipped_same_model": "Tümünü Yeniden Dene, model başına en fazla bir yeniden deneme başlattığı için {{count}} ek başarısız yanıt atlandı.",
+  "message.knowledge.no_matches": "Seçilen bilgi tabanlarında eşleşen içerik bulunamadı.",
   "message.loading.notion.exporting_progress": "Notion'a aktarılıyor ...",
   "message.loading.notion.preparing": "Notion'a aktarmaya hazırlanıyor...",
   "message.mention.title": "Model yanıtını değiştir",

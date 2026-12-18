@@ -3377,6 +3377,7 @@
   "message.group.delete.title": "Delete Group Replies",
   "message.group.retry_failed": "Retry one failed message per model",
   "message.group.retry_skipped_same_model": "Skipped {{count}} additional failed replies because Retry All starts at most one retry per model.",
+  "message.knowledge.no_matches": "No matching content was found in the requested knowledge bases.",
   "message.loading.notion.exporting_progress": "Exporting to Notion ...",
   "message.loading.notion.preparing": "Preparing to export to Notion...",
   "message.mention.title": "Switch model answer",

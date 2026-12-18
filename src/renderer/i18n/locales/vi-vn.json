@@ -3377,6 +3377,7 @@
   "message.group.delete.title": "Xóa câu trả lời theo nhóm",
   "message.group.retry_failed": "Thử lại các tin nhắn không gửi được",
   "message.group.retry_skipped_same_model": "Đã bỏ qua {{count}} phản hồi lỗi bổ sung vì Thử lại tất cả chỉ bắt đầu tối đa một lần thử lại cho mỗi mô hình.",
+  "message.knowledge.no_matches": "Không tìm thấy nội dung phù hợp trong các cơ sở kiến thức đã chọn.",
   "message.loading.notion.exporting_progress": "Đang xuất sang Notion...",
   "message.loading.notion.preparing": "Đang chuẩn bị xuất sang Notion...",
   "message.mention.title": "Chuyển đổi câu trả lời mô hình",

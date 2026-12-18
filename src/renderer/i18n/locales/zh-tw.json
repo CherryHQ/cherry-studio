@@ -3377,6 +3377,7 @@
   "message.group.delete.title": "刪除群組回覆",
   "message.group.retry_failed": "重試出錯的訊息",
   "message.group.retry_skipped_same_model": "已略過 {{count}} 個額外失敗回覆，因為「全部重試」每個模型最多只會啟動一次重試。",
+  "message.knowledge.no_matches": "在所選知識庫中找不到相符的結果。",
   "message.loading.notion.exporting_progress": "正在匯出到 Notion ...",
   "message.loading.notion.preparing": "正在準備匯出到 Notion...",
   "message.mention.title": "切換模型回答",
