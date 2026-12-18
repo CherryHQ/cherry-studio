@@ -7,6 +7,7 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { buildMcpInstructionsContext } from '@main/ai/mcp/serverInstructions'
 import {
   type McpServerSnapshotMap,
@@ -18,6 +19,12 @@ import { listPiSessionSkillSources } from '@main/ai/skills/piSessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
+import {
+  automationPreferences,
+  genUiPlugin,
+  sessionMcpInstructions,
+  enabledServerPluginIds
+} from '@main/services/plugins/builtinAgentPlugins'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { type Model, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
@@ -93,13 +100,22 @@ export async function capturePiConnectionSnapshot(
     return server ?? { idOrName }
   })
   const catalog = application.get('McpCatalogService')
-  const mcpInstructions = buildMcpInstructionsContext(
-    mcpServers.flatMap((server) => ('id' in server ? [server.id] : []))
-  )
+  const knowledgeBaseIds = resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds)
+  const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
+  const mcpInstructions =
+    [
+      sessionMcpInstructions(
+        agent.disabledTools,
+        resolveAgentCapabilities(agent).allKnowledgeBases || knowledgeBaseIds.length > 0,
+        notificationContext.channels.length > 0
+      ),
+      buildMcpInstructionsContext(mcpServers.flatMap((server) => ('id' in server ? [server.id] : [])))
+    ]
+      .filter(Boolean)
+      .join('\n\n') || undefined
   const mcpTools = mcpServers.flatMap((server) =>
     'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
   )
-  const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })
   const configuration = { ...agent.configuration, permission_mode: undefined }
   const effectiveLanguage = getEffectiveAgentLanguage(agent)
@@ -129,10 +145,10 @@ export async function capturePiConnectionSnapshot(
           mcpInstructions,
           linkedChannel,
           notificationContext,
-          browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
-          computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
-          genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
-          knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+          ...automationPreferences(),
+          enabledServerPlugins: enabledServerPluginIds(),
+          genUiEnabled: application.get('PreferenceService').get(genUiPlugin.preference),
+          knowledgeBaseIds,
           effectiveLanguage,
           modelTransport: 'gateway-objects'
         })

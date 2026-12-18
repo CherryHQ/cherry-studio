@@ -284,6 +284,16 @@ describe('doctor doctor_fix tool', () => {
 })
 
 describe('doctor server binding', () => {
+  it('provides failure triage and bounded fix instructions without a filesystem tool', async () => {
+    const client = await connect()
+    try {
+      expect(client.getInstructions()).toContain('configChangedSinceError')
+      expect(client.getInstructions()).toContain('mcp__doctor__doctor_fix')
+      expect(client.getInstructions()).toContain('InvalidToolInputError')
+    } finally {
+      await client.close()
+    }
+  })
   it('refuses read and probe tools outside an active doctor analysis', async () => {
     mocks.reportBinding.mockImplementation(() => {
       throw new Error('This session is not an active doctor analysis')

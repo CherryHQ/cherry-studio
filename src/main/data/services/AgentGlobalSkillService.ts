@@ -18,6 +18,12 @@ import { agentService } from '@data/services/AgentService'
 import { registerDataService } from '@data/services/dataServiceRegistry'
 import { pluginComponentService } from '@data/services/PluginComponentService'
 import { timestampToISO } from '@data/services/utils/rowMappers'
+import {
+  allowsBuiltinSkill,
+  builtinAgentPlugins,
+  builtinSkillOwner,
+  isBuiltinEnabled
+} from '@main/services/plugins/builtinAgentPlugins'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSkillUpdateDto } from '@shared/data/api/schemas/agents'
 import {
@@ -89,8 +95,8 @@ export class AgentGlobalSkillService {
   list(query: ListSkillsQuery = {}): InstalledSkill[] {
     const conditions: SQL[] = []
 
+    const agent = query.agentId ? agentService.getAgent(query.agentId) : undefined
     if (query.agentId) {
-      const agent = agentService.getAgent(query.agentId)
       if (!agent) throw DataApiErrorFactory.notFound('Agent', query.agentId)
       conditions.push(eq(agentGlobalSkillTable.isEnabled, true))
       const pluginEnabledClause = or(
@@ -120,11 +126,13 @@ export class AgentGlobalSkillService {
     if (!query.agentId) return skills
 
     const enabledMap = this.loadEnabledMap(query.agentId)
-    const isLocalAgent = agentService.getAgent(query.agentId)?.type === 'local'
-    return skills.map((s) => ({
-      ...s,
-      isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
-    }))
+    const isLocalAgent = agent?.type === 'local'
+    return skills
+      .filter((skill) => skill.isGlobalEnabled && allowsBuiltinSkill(skill, agent?.disabledTools))
+      .map((s) => ({
+        ...s,
+        isEnabled: enabledMap.get(s.id) ?? (isLocalAgent || s.source === 'builtin')
+      }))
   }
 
   /** Every row from `agent_global_skill`, ordered by createdAt. Used to seed new agents with builtins. */
@@ -134,6 +142,21 @@ export class AgentGlobalSkillService {
   }
 
   listBySourcePluginId(sourcePluginId: string): InstalledSkill[] {
+    const builtin = builtinAgentPlugins.find((plugin) => plugin.id === sourcePluginId)
+    if (builtin) {
+      if (!builtin.skills.length) return []
+      const rows = this.selectWithComponent(this.db)
+        .where(
+          and(
+            eq(agentGlobalSkillTable.source, 'builtin'),
+            inArray(sql`lower(${agentGlobalSkillTable.folderName})`, [...builtin.skills])
+          )
+        )
+        .all()
+      return rows
+        .map((row) => this.rowToInstalledSkill(row.skill, row.component, row.installation))
+        .filter((skill) => skill.sourcePluginId === sourcePluginId)
+    }
     const targetIds = pluginComponentService.listByPluginAndKind(sourcePluginId, 'skill').map((c) => c.targetId)
     const predicate =
       targetIds.length > 0
@@ -396,6 +419,7 @@ export class AgentGlobalSkillService {
     component: PluginComponentRow | null = null,
     installation: PluginInstallationRow | null = null
   ): InstalledSkill {
+    const owner = builtinSkillOwner(row)
     return {
       id: row.id,
       name: row.name,
@@ -403,14 +427,17 @@ export class AgentGlobalSkillService {
       folderName: row.folderName,
       source: row.source,
       sourceUrl: row.sourceUrl,
-      sourcePluginId: component?.pluginId ?? row.sourcePluginId,
+      sourcePluginId: component?.pluginId ?? row.sourcePluginId ?? owner?.id ?? null,
       sourcePluginSkillPath: component?.relativePath ?? null,
       namespace: row.namespace,
       author: row.author,
       version: row.version,
       sourceTags: row.tags,
       contentHash: row.contentHash,
-      isGlobalEnabled: row.isEnabled && (installation == null || installation.installState === 'installed-enabled'),
+      isGlobalEnabled:
+        row.isEnabled &&
+        (!owner || isBuiltinEnabled(owner.id)) &&
+        (installation == null || installation.installState === 'installed-enabled'),
       mirrorEnabled: row.mirrorEnabled,
       isEnabled: false,
       createdAt: timestampToISO(row.createdAt),

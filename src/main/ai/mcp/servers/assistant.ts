@@ -25,6 +25,14 @@ import {
 } from '@main/ai/agents/agentConfigToolSchemas'
 import { type AssistantToolName, DEFAULT_ASSISTANT_TOOL_NAMES } from '@main/ai/toolApproval/assistantToolNames'
 import { compareLogFileNames, type LogFileName, parseLogFileName } from '@main/core/logger/logFileName'
+import {
+  managementPlugin,
+  isAssistantToolEnabled,
+  assistantPlugin,
+  doctorPlugin,
+  feedbackPlugin,
+  assertPluginEnabled
+} from '@main/services/plugins/builtinAgentPlugins'
 import { readTailLines } from '@main/utils/file'
 import { providerChatBaseUrl } from '@main/utils/providerEndpoint'
 import { AgentConfigToolOutputSchema, AssistantCreateToolOutputSchema } from '@shared/ai/agentConfigToolOutput'
@@ -636,7 +644,10 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
           'Create a clickable link to a Cherry Studio route from product_info. Prefer it over written UI steps.',
         inputSchema: NavigateInputSchema
       },
-      async (args) => navigate(args)
+      async (args) => {
+        assertPluginEnabled(assistantPlugin)
+        return navigate(args)
+      }
     ),
   diagnose: (server) =>
     server.registerTool(
@@ -646,7 +657,10 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
           'Read Cherry Studio runtime state for troubleshooting: app info, providers, connectivity, logs, MCP status.',
         inputSchema: DiagnoseInputSchema
       },
-      async (args, ctx) => diagnose(args, ctx.mcpReq.signal)
+      async (args, ctx) => {
+        assertPluginEnabled(doctorPlugin)
+        return diagnose(args, ctx.mcpReq.signal)
+      }
     ),
   product_info: (server) =>
     server.registerTool(
@@ -655,7 +669,10 @@ const ASSISTANT_TOOLS: Record<AssistantToolName, (server: McpServer, defaultMode
         description: 'Read Cherry Studio product facts from the installed manifest. Request only the section you need.',
         inputSchema: ProductInfoInputSchema
       },
-      async (args) => productInfo(args)
+      async (args) => {
+        assertPluginEnabled(assistantPlugin)
+        return productInfo(args)
+      }
     ),
   apply_setting: (server) =>
     server.registerTool(
@@ -669,7 +686,10 @@ ${Object.values(APPLY_SETTING_REGISTRY)
   .join('\n')}`,
         inputSchema: ApplySettingInputSchema
       },
-      async (args) => applySetting(args)
+      async (args) => {
+        assertPluginEnabled(assistantPlugin)
+        return applySetting(args)
+      }
     ),
   create_agent: (server, defaultModel) =>
     server.registerTool(
@@ -679,7 +699,10 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         inputSchema: CreateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },
-      async (args) => toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
+      async (args) => {
+        assertPluginEnabled(managementPlugin)
+        return toolOutput(await createAgentFromTool(args, { fallbackModel: defaultModel }))
+      }
     ),
   create_assistant: (server, defaultModel) =>
     server.registerTool(
@@ -689,7 +712,10 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         inputSchema: CreateAssistantToolInputSchema,
         outputSchema: AssistantCreateToolOutputSchema
       },
-      async (args) => toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
+      async (args) => {
+        assertPluginEnabled(managementPlugin)
+        return toolOutput(createAssistantFromTool(args, { fallbackModel: defaultModel }))
+      }
     ),
   update_agent: (server) =>
     server.registerTool(
@@ -700,7 +726,10 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         inputSchema: UpdateAgentToolInputSchema,
         outputSchema: AgentConfigToolOutputSchema
       },
-      async ({ agentId, ...settings }) => toolOutput(updateAgentFromTool(agentId, settings, { self: false }))
+      async ({ agentId, ...settings }) => {
+        assertPluginEnabled(managementPlugin)
+        return toolOutput(updateAgentFromTool(agentId, settings, { self: false }))
+      }
     ),
   prepare_diagnostic_report: (server) =>
     server.registerTool(
@@ -711,7 +740,10 @@ ${Object.values(APPLY_SETTING_REGISTRY)
         inputSchema: PrepareDiagnosticReportInputSchema,
         outputSchema: PrepareDiagnosticReportOutputSchema
       },
-      async (args) => prepareDiagnosticReport(args)
+      async (args) => {
+        assertPluginEnabled(feedbackPlugin)
+        return prepareDiagnosticReport(args)
+      }
     )
 }
 
@@ -719,7 +751,13 @@ export function createAssistantServer(
   defaultModel?: UniqueModelId,
   enabledToolNames: readonly AssistantToolName[] = DEFAULT_ASSISTANT_TOOL_NAMES
 ): McpServer {
-  const server = new McpServer({ name: 'assistant', version: '1.0.0' })
-  for (const name of new Set(enabledToolNames)) ASSISTANT_TOOLS[name](server, defaultModel)
+  const names = new Set(enabledToolNames.filter(isAssistantToolEnabled))
+  const server = new McpServer(
+    { name: 'assistant', version: '1.0.0' },
+    {
+      instructions: names.has('prepare_diagnostic_report') ? feedbackPlugin.mcp.instructions : undefined
+    }
+  )
+  for (const name of names) ASSISTANT_TOOLS[name](server, defaultModel)
   return server
 }

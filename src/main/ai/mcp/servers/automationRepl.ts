@@ -12,6 +12,7 @@ import {
   buildAutomationReplDescription
 } from '@main/ai/tools/automationRepl'
 import type { AutomationAccess, AutomationRun } from '@main/services/automation'
+import { browserPlugin, computerUsePlugin } from '@main/services/plugins/builtinAgentPlugins'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 
 const logger = loggerService.withContext('AutomationReplAdapter')
@@ -53,14 +54,14 @@ export function createAutomationReplController(
     agent = agentService.getAgent(agentId),
     channelLinked = Boolean(agentChannelService.findBySessionId(sessionId))
   ) => {
-    const browserEnabled = application.get('PreferenceService').get('app.browser.agent_control.enabled')
+    const browserEnabled = application.get('PreferenceService').get(browserPlugin.preference)
     if (options?.browserOnly)
       return { browser: browserEnabled && (options.isBrowserAllowed?.() ?? true), computer: false }
     if (!agent) return { browser: false, computer: false }
     return resolveAutomationAccess(agent, {
       channelLinked,
       browserEnabled,
-      computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled')
+      computerUseEnabled: application.get('PreferenceService').get(computerUsePlugin.preference)
     })
   }
   const access = (): AutomationAccess => {

@@ -22,7 +22,8 @@ vi.mock('@application', () => ({
       if (name === 'AgentSessionRuntimeService') {
         return { getInteractionState: mocks.getInteractionState }
       }
-      if (name === 'PreferenceService') return { get: () => false }
+      if (name === 'PreferenceService')
+        return { get: (key: string) => (key === 'feature.plugins.disabled_ids' ? [] : false) }
       throw new Error(`Unexpected application.get(${name})`)
     }
   }

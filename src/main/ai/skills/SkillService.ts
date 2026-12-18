@@ -242,7 +242,7 @@ export class SkillService {
   }
 
   /** Remove an app-owned conditional builtin without touching a colliding user skill. */
-  async uninstallBuiltinSkill(folderName: string, namespace: string): Promise<boolean> {
+  async uninstallBuiltinSkill(folderName: string, namespace: string | null): Promise<boolean> {
     return this.mutationLock.runExclusive(async () => {
       const skill = this.findCatalogSkillCaseInsensitive(sanitizeFolderName(folderName))
       if (!skill) return false

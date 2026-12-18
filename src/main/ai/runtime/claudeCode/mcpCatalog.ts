@@ -35,7 +35,8 @@ export function buildMcpServers(
   agentDataPath = getSessionWorkingDirectory(session),
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext?: AgentNotificationContext,
-  effectiveModelId?: UniqueModelId | null
+  effectiveModelId?: UniqueModelId | null,
+  resolvedGuidance?: string
 ): Record<string, McpServerConfig> | undefined {
   const servers = buildAgentMcpServers(
     session,
@@ -46,7 +47,9 @@ export function buildMcpServers(
     agentDataPath,
     selectedKnowledgeBaseIds,
     notificationContext,
-    effectiveModelId
+    effectiveModelId,
+    undefined,
+    resolvedGuidance
   )
 
   return Object.fromEntries(

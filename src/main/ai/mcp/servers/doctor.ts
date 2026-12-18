@@ -3,6 +3,7 @@ import { type CallToolResult, fromJsonSchema, type JsonSchemaType, McpServer } f
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { DOCTOR_TOOLS, ToolError } from '@main/ai/agents/doctor/doctorTools'
+import { assertPluginEnabled, doctorPlugin } from '@main/services/plugins/builtinAgentPlugins'
 
 const logger = loggerService.withContext('DoctorServer')
 
@@ -13,7 +14,10 @@ function formatToolError(error: unknown): string {
 
 /** In-process MCP server mounted only for the doctor built-in Agent; see `agents/doctor/doctorTools`. */
 export function createDoctorServer(sessionId: string): McpServer {
-  const server = new McpServer({ name: 'doctor', version: '1.0.0' })
+  const server = new McpServer(
+    { name: doctorPlugin.mcp.name, version: '1.0.0' },
+    { instructions: doctorPlugin.mcp.instructions() }
+  )
   for (const tool of DOCTOR_TOOLS) {
     server.registerTool(
       tool.name,
@@ -23,6 +27,7 @@ export function createDoctorServer(sessionId: string): McpServer {
       },
       async (args): Promise<CallToolResult> => {
         try {
+          assertPluginEnabled(doctorPlugin)
           application.get('DoctorAgentService').reportBindingForSession(sessionId)
           return await tool.handler(args, { sessionId })
         } catch (error) {

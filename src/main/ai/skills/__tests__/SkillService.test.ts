@@ -1416,6 +1416,17 @@ describe('SkillService', () => {
       await expect(skillService.getByFolderName(FOLDER_NAME)).resolves.toBeNull()
     })
 
+    it('retires a default-namespace builtin exactly once without removing another owner', async () => {
+      const service = new SkillService()
+      await service.syncBuiltinSkill(FOLDER_NAME, sourcePath, APP_VERSION)
+      expect(await service.uninstallBuiltinSkill(FOLDER_NAME, null)).toBe(true)
+      expect(await service.getByFolderName(FOLDER_NAME)).toBeNull()
+      expect(await service.uninstallBuiltinSkill(FOLDER_NAME, null)).toBe(false)
+      await service.syncBuiltinSkill(FOLDER_NAME, sourcePath, APP_VERSION, 'code-cli:test')
+      await expect(service.uninstallBuiltinSkill(FOLDER_NAME, null)).rejects.toThrow(/not owned/)
+      expect(await service.getByFolderName(FOLDER_NAME)).not.toBeNull()
+    })
+
     it('rejects a cross-source builtin collision before overwriting user content', async () => {
       const skillService = new SkillService()
       await fs.promises.mkdir(destPath, { recursive: true })
