@@ -192,6 +192,66 @@ describe.skipIf(process.platform === 'win32').each([
     await rm(home, { recursive: true, force: true })
     if (customZdotdir) await rm(profiles, { recursive: true, force: true })
   })
+  it.skipIf((shell === 'powershell' && !powershell) || customZdotdir)(
+    'protects a background job at a prompt until the user reaps it',
+    async () => {
+      const item = create()
+      const id = terminalResourceId.parse(randomUUID())
+      const actor = { kind: 'user' } as const
+      const state = () => item.states.get(id)!
+      const close = () =>
+        item.run({
+          kind: 'stop',
+          id,
+          actor,
+          reason: 'user',
+          onlyIfIdle: true,
+          controlRevision: state().controlRevision,
+          cancelRevision: state().cancelRevision
+        })
+      const enter = async (data: string, ready = true) => {
+        const revision = state().editor!.revision
+        await item.run({ kind: 'input', id, actor, controlRevision: state().controlRevision, data: data + '\r' })
+        await waitForHost(() => {
+          expect(state().editor?.revision).toBeGreaterThan(revision)
+          expect(state().shellFacts?.kind).toBe('prompt')
+          if (ready) expect(state().editor?.kind).toBe('empty')
+        })
+      }
+      try {
+        await item.run({ kind: 'bind', context })
+        await item.run({
+          kind: 'start',
+          id,
+          context,
+          retention: { kind: 'session' },
+          launch: {
+            kind: 'pty',
+            shell,
+            file: shell === 'powershell' ? powershell! : `/bin/${shell}`,
+            args: [],
+            cwd: root,
+            env: { HOME: home, PATH: '/usr/bin:/bin', LC_ALL: 'C', skip_global_compinit: '1' },
+            cols: 80,
+            rows: 24
+          }
+        })
+        await waitForHost(() => expect(state()?.editor?.kind).toBe('empty'))
+        expect(state().shellFacts).toMatchObject({ kind: 'prompt', noJobs: true })
+        expect(await close()).toMatchObject({ kind: 'rejected', reason: 'busy' })
+        await item.run({ kind: 'control', id, actor, controlRevision: state().controlRevision, target: actor })
+        await waitForHost(() => expect(state().control.kind).toBe('user'))
+        await enter(shell === 'powershell' ? '$job = Start-Job { Start-Sleep 10 }' : 'sleep 10 & :')
+        expect(await close()).toMatchObject({ kind: 'rejected', reason: 'busy' })
+        await enter(shell === 'powershell' ? 'Stop-Job $job' : 'kill %1; wait', false)
+        await enter('echo done')
+        expect(await close()).toMatchObject({ kind: 'resource', resource: { cleanup: 'confirmed' } })
+      } finally {
+        await item.dispose()
+      }
+    }
+  )
+
   it.skipIf(shell !== 'bash')('keeps an interactive prompt when accept-line is unbound under errexit', async () => {
     const rc = path.join(home, '.bashrc')
     await writeFile(rc, `bind -u accept-line\nbind '"\\C-m": operate-and-get-next'\nset -e\n`)
