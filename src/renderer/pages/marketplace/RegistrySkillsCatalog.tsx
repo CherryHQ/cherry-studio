@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, ChevronRight, Download, Loader2 } from 'lucide-react'
+import { ChevronRight, Download, Loader2 } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -71,7 +71,7 @@ const RegistrySkillCard = memo(function RegistrySkillCard({
           aria-busy={busy}
           disabled={added || busy || !item.supported || installedUnavailable}
           onClick={() => onAdd(item)}>
-          {busy ? <Loader2 className="animate-spin" /> : added ? <Check /> : null}
+          {busy ? <Loader2 className="animate-spin" /> : undefined}
         </MarketplaceCardAction>
       }>
       <span className="mt-1 flex items-center gap-1 text-xs font-normal text-foreground-tertiary">

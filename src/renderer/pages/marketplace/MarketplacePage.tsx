@@ -45,6 +45,11 @@ type MarketplaceSearchParams = {
   type?: MarketplaceView
 }
 
+// Pill tabs matching the category filter, so Discover keeps one tab style.
+const mcpTabsListClassName = 'h-auto shrink-0 justify-start gap-1 border-0 bg-transparent p-0'
+const mcpTabClassName =
+  'h-8 flex-none rounded-full px-3 py-0 font-normal text-muted-foreground shadow-none after:hidden hover:bg-accent/60 hover:text-foreground data-[state=active]:bg-accent data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-none dark:data-[state=active]:bg-accent'
+
 export default function MarketplacePage() {
   const { t, i18n } = useTranslation()
   const navigate = useNavigate()
@@ -214,7 +219,7 @@ export default function MarketplacePage() {
             />
           )
         ) : resourceType === 'mcp' ? (
-          <div className="mb-3 flex shrink-0 items-center gap-2 border-b border-border-subtle">
+          <div className="mb-3 flex shrink-0 items-center gap-2">
             <Tabs
               variant="line"
               value={moreMcpSources ? 'sources' : 'curated'}
@@ -225,9 +230,13 @@ export default function MarketplacePage() {
                   replace: true
                 })
               }>
-              <TabsList>
-                <TabsTrigger value="curated">{t('marketplace.curated')}</TabsTrigger>
-                <TabsTrigger value="sources">{t('marketplace.more_sources')}</TabsTrigger>
+              <TabsList className={mcpTabsListClassName}>
+                <TabsTrigger value="curated" className={mcpTabClassName}>
+                  {t('marketplace.curated')}
+                </TabsTrigger>
+                <TabsTrigger value="sources" className={mcpTabClassName}>
+                  {t('marketplace.more_sources')}
+                </TabsTrigger>
               </TabsList>
             </Tabs>
             {!extensionsCtx && (

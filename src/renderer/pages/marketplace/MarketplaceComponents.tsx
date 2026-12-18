@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { Check, ChevronRight, Download, Loader2 } from 'lucide-react'
+import { Check, ChevronRight, Download, Loader2, Plus, X } from 'lucide-react'
 import { type ComponentProps, memo, type MouseEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -15,7 +15,8 @@ import {
   EmptyState,
   HorizontalScrollContainer,
   Spinner,
-  ScrollArea
+  ScrollArea,
+  Tooltip
 } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
@@ -231,51 +232,47 @@ export function SkillMemberRow({
 }
 
 /**
- * Card action. Icon-only by default; `label` renders an outlined text pill, and
- * `done` marks an installed item whose hover swaps in `doneHoverLabel`.
+ * Round icon-only card action whose label shows as a tooltip. `done` shows a check; when the
+ * action stays enabled, hovering previews removal with a neutral × instead of a red tint.
  */
 export function MarketplaceCardAction({
   className,
   label,
   done = false,
-  doneHoverLabel,
+  disabled,
   children,
   ...props
-}: ComponentProps<typeof Button> & { label?: string; done?: boolean; doneHoverLabel?: string }) {
-  if (label) {
-    return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className={cn(
-          'group/action h-7 min-w-15 shrink-0 gap-1 rounded-full border px-3 text-xs font-medium active:scale-[0.97] [&_svg]:size-3.5',
-          done
-            ? 'border-transparent bg-background-subtle text-muted-foreground'
-            : 'border-border text-foreground hover:bg-accent',
-          // Removal is previewed in text, not in alarm colors.
-          done && doneHoverLabel && 'hover:bg-accent hover:text-foreground',
-          className
-        )}
-        {...props}>
-        <span className={cn('inline-flex items-center gap-1', done && doneHoverLabel && 'group-hover/action:hidden')}>
-          {children}
-          {label}
-        </span>
-        {done && doneHoverLabel ? <span className="hidden group-hover/action:inline">{doneHoverLabel}</span> : null}
-      </Button>
-    )
-  }
-  return (
+}: ComponentProps<typeof Button> & { label?: string; done?: boolean }) {
+  const button = (
     <Button
       variant="ghost"
       size="icon-sm"
+      disabled={disabled}
+      aria-label={label}
       className={cn(
-        'size-7 shrink-0 rounded-full bg-foreground/7 text-muted-foreground hover:bg-foreground/12 hover:text-foreground',
+        'group/action size-7 shrink-0 rounded-full bg-foreground/7 text-muted-foreground hover:bg-foreground/12 hover:text-foreground [&_svg]:size-4',
         className
       )}
       {...props}>
-      {children}
+      {children ??
+        (done && !disabled ? (
+          <span className="grid place-items-center [&>svg]:col-start-1 [&>svg]:row-start-1 [&>svg]:transition-[opacity,scale] [&>svg]:duration-150 motion-reduce:[&>svg]:transition-none">
+            <Check className="group-hover/action:scale-60 group-hover/action:opacity-0" />
+            <X className="scale-60 opacity-0 group-hover/action:scale-100 group-hover/action:opacity-100" />
+          </span>
+        ) : done ? (
+          <Check />
+        ) : (
+          <Plus />
+        ))}
     </Button>
+  )
+  return label ? (
+    <Tooltip content={label} asChild>
+      {button}
+    </Tooltip>
+  ) : (
+    button
   )
 }
 

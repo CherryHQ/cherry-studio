@@ -197,14 +197,14 @@ export function MarketplaceMcp({
   }
   const action = (preset: McpServerPreset, installed: ReturnType<typeof catalog.findInstalled>, full = false) => {
     const adding = catalog.adding.has(preset.name)
-    const label = t(installed ? 'marketplace.configure' : full ? 'common.add' : 'settings.skills.install')
+    const label = t(installed ? 'marketplace.configure' : 'common.add')
     const icon = adding ? (
       <Loader2 className="size-4 animate-spin" />
     ) : installed ? (
       <Settings2 className="size-4" />
-    ) : full ? (
+    ) : (
       <Plus className="size-4" />
-    ) : null
+    )
     const props = {
       'aria-busy': adding,
       'aria-label': label + ': ' + preset.name,

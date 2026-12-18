@@ -94,53 +94,41 @@ describe('MarketplaceTemplates create', () => {
   })
 
   it('keeps the virtualized grid mounted when search query or category changes', () => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    )
     Element.prototype.scrollTo = vi.fn()
-    try {
-      const items: MarketplaceTemplate[] = [
-        { ...template, id: 'pm', name: 'Product manager', groups: ['General'] },
-        { ...template, id: 'dev', name: 'Code reviewer', groups: ['Coding'] }
-      ]
-      const { rerender } = render(
-        <MarketplaceTemplates
-          items={items}
-          query=""
-          category=""
-          categories={['General', 'Coding']}
-          onCategoryChange={vi.fn()}
-          loading={false}
-          error={null}
-          retry={vi.fn()}
-          active
-        />
-      )
-      const gridBefore = screen.getByTestId('marketplace-virtual-grid')
+    const items: MarketplaceTemplate[] = [
+      { ...template, id: 'pm', name: 'Product manager', groups: ['General'] },
+      { ...template, id: 'dev', name: 'Code reviewer', groups: ['Coding'] }
+    ]
+    const { rerender } = render(
+      <MarketplaceTemplates
+        items={items}
+        query=""
+        category=""
+        categories={['General', 'Coding']}
+        onCategoryChange={vi.fn()}
+        loading={false}
+        error={null}
+        retry={vi.fn()}
+        active
+      />
+    )
+    const gridBefore = screen.getByTestId('marketplace-virtual-grid')
 
-      rerender(
-        <MarketplaceTemplates
-          items={items}
-          query="Code"
-          category="Coding"
-          categories={['General', 'Coding']}
-          onCategoryChange={vi.fn()}
-          loading={false}
-          error={null}
-          retry={vi.fn()}
-          active
-        />
-      )
-      const gridAfter = screen.getByTestId('marketplace-virtual-grid')
-      expect(gridAfter).toBe(gridBefore)
-    } finally {
-      vi.unstubAllGlobals()
-    }
+    rerender(
+      <MarketplaceTemplates
+        items={items}
+        query="Code"
+        category="Coding"
+        categories={['General', 'Coding']}
+        onCategoryChange={vi.fn()}
+        loading={false}
+        error={null}
+        retry={vi.fn()}
+        active
+      />
+    )
+    const gridAfter = screen.getByTestId('marketplace-virtual-grid')
+    expect(gridAfter).toBe(gridBefore)
   })
 })
 
@@ -162,7 +150,7 @@ describe('MarketplaceTemplates description', () => {
 
   it('keeps the card to a single add action', () => {
     renderCard()
-    expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toHaveTextContent('common.add')
+    expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toBeVisible()
     expect(screen.queryByRole('button', { name: /copy_(description|instructions)/ })).not.toBeInTheDocument()
   })
 

@@ -1,4 +1,4 @@
-import { Check, ExternalLink, Loader2 } from 'lucide-react'
+import { ExternalLink, Loader2 } from 'lucide-react'
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -231,7 +231,7 @@ const MarketplaceMcpProvider: React.FC<Props> = ({ provider, existingServers }) 
                           }
                         }
                       }}>
-                      {isAdding ? <Loader2 className="animate-spin" /> : isAlreadyAdded ? <Check /> : null}
+                      {isAdding ? <Loader2 className="animate-spin" /> : undefined}
                     </MarketplaceCardAction>
                   )
                 })()}

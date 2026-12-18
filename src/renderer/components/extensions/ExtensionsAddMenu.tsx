@@ -36,7 +36,7 @@ export function ExtensionsAddMenu({
   if (context === 'plugins') {
     return (
       <Button
-        variant="outline"
+        variant="default"
         size="sm"
         className="h-8 gap-1.5"
         onClick={() => openInstallPackage()}
@@ -50,7 +50,7 @@ export function ExtensionsAddMenu({
   if (context === 'sources') {
     return (
       <Button
-        variant="outline"
+        variant="default"
         size="sm"
         className="h-8 gap-1.5"
         ref={triggerRef}
@@ -67,7 +67,7 @@ export function ExtensionsAddMenu({
       <DropdownMenuTrigger asChild>
         <Button
           ref={dropdownTriggerRef}
-          variant="outline"
+          variant="default"
           size="sm"
           className="h-8 gap-1.5"
           data-testid="extensions-add-menu-trigger">

@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Download, Loader2, Trash2 } from 'lucide-react'
+import { ChevronRight, Download, Loader2, Trash2 } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -60,7 +60,6 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
   uninstallDisabled,
   language,
   installLabel,
-  installedLabel,
   uninstallLabel,
   onOpen,
   onInstall,
@@ -74,7 +73,6 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
   uninstallDisabled: boolean
   language: string
   installLabel: string
-  installedLabel: string
   uninstallLabel: string
   onOpen: (skill: MarketplaceSkill, event: MouseEvent<HTMLButtonElement>) => void
   onInstall: (skill: MarketplaceSkill) => void
@@ -93,9 +91,8 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
       action={
         <>
           <MarketplaceCardAction
-            label={complete ? installedLabel : installLabel}
+            label={complete ? uninstallLabel : installLabel}
             done={complete}
-            doneHoverLabel={uninstallLabel}
             aria-label={(complete ? uninstallLabel : installLabel) + ': ' + name}
             disabled={installDisabled}
             aria-busy={busy}
@@ -104,13 +101,13 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
               else if (!skill.subscription && skill.isCollection) onOpen(skill, event)
               else onInstall(skill)
             }}>
-            {busy ? <Loader2 className="animate-spin" /> : complete ? <Check /> : null}
+            {busy ? <Loader2 className="animate-spin" /> : undefined}
           </MarketplaceCardAction>
           {count > 0 && !complete ? (
             <MarketplaceCardAction
               className="hover:bg-destructive/10 hover:text-destructive"
+              label={uninstallLabel}
               aria-label={uninstallLabel + ': ' + name}
-              title={uninstallLabel}
               disabled={uninstallDisabled}
               onClick={() => onRequestUninstall(skill)}>
               <Trash2 className="size-4" />
@@ -386,7 +383,6 @@ export function MarketplaceSkills({
   const uninstallStandaloneSkills = uninstallTarget?.plan.standaloneSkills ?? []
   const pluginReviewBusy = previewingSkillId !== null || pendingPluginReview !== null || confirmingPluginReview
   const installLabel = t('settings.skills.install')
-  const installedLabel = t('settings.skills.installed')
   const uninstallLabel = t('library.action.uninstall')
 
   const handleOpen = useCallback((skill: MarketplaceSkill, event: MouseEvent<HTMLButtonElement>) => {
@@ -435,7 +431,6 @@ export function MarketplaceSkills({
           uninstallDisabled={uninstallDisabled}
           language={i18n.language}
           installLabel={installLabel}
-          installedLabel={installedLabel}
           uninstallLabel={uninstallLabel}
           onOpen={handleOpen}
           onInstall={handleInstallCard}
@@ -450,7 +445,6 @@ export function MarketplaceSkills({
       handleRequestUninstall,
       i18n.language,
       installLabel,
-      installedLabel,
       installedCount,
       installedUnavailable,
       isGithubPluginPackage,
