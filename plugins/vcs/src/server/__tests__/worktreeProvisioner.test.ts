@@ -862,6 +862,51 @@ describe('createWorktreeProvisioner with settings', () => {
     expect(sh(repo, 'branch', '--list', created.state.branch)).toBe('')
   })
 
+  it('falls back to state.commonDir during missing-worktree inspectRelease when linked state.repoRoot loses or corrupts its .git file', async () => {
+    const linkedParent = path.join(tmp, 'linked-parent-invalid-git')
+    sh(repo, 'worktree', 'add', '-b', 'parent-wt-invalid-git', linkedParent)
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+    const created = (await p.provision(
+      { parentPath: linkedParent, options: { branch: 'feat/lost-linked-parent-git' }, onProgress: () => {} },
+      call()
+    )) as { path: string; state: WorktreeState }
+
+    await writeFile(path.join(created.path, 'lost.txt'), 'unpushed work')
+    sh(created.path, 'add', '.')
+    sh(created.path, 'commit', '-m', 'unpushed commit')
+    await rm(created.path, { recursive: true, force: true })
+
+    // Remove linked parent's .git file while keeping the directory present.
+    await rm(path.join(linkedParent, '.git'), { force: true })
+    const removedGitInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(removedGitInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(removedGitInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Corrupt linked parent's .git file while keeping the directory present.
+    await writeFile(path.join(linkedParent, '.git'), 'gitdir: /nonexistent/invalid/gitdir\n')
+    const corruptedGitInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(corruptedGitInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(corruptedGitInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+
+    // Replace linked parent with an unrelated Git repository at the same directory path.
+    await rm(path.join(linkedParent, '.git'), { force: true })
+    sh(linkedParent, 'init', '-b', 'main')
+    const unrelatedRepoInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
+    expect(unrelatedRepoInspect.risks).toEqual([{ messageKey: 'worktree.risk.unpushed', params: { count: 1 } }])
+    expect(unrelatedRepoInspect.options).toEqual([
+      { id: 'deleteBranch', labelKey: 'worktree.release.delete_branch', defaultChecked: false }
+    ])
+  })
+
   it('rejects filesystem and Windows drive roots at provision time before writing anything', async () => {
     expect(isFilesystemRootPath('/')).toBe(true)
     expect(isFilesystemRootPath('D:\\')).toBe(true)

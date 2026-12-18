@@ -241,28 +241,29 @@ export function createWorktreeProvisioner(deps: {
         )
         if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
         branchIsSafe = risks.length === 0
-      } else if (
-        state.branchCreatedByCherry &&
-        ((await isDirectory(state.repoRoot)) || (await isDirectory(state.commonDir)))
-      ) {
-        const runRepoGit = (args: readonly string[]) => runInRepo(state, args, signal)
-        const runRepoGitSucceeds = (args: readonly string[]) => runInRepoSucceeds(state, args, signal)
-        const stateBranchRef = `refs/heads/${state.branch}`
-        if (await runRepoGitSucceeds(['show-ref', '--verify', '--quiet', stateBranchRef])) {
-          const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
-            runRepoGit,
-            runRepoGitSucceeds,
-            state.baseRef,
-            state.branch
-          )
-          const unpushed = await findUnpushedCount(
-            runRepoGit,
-            runRepoGitSucceeds,
-            [{ tipRef: stateBranchRef, upstreamRef: `${state.branch}@{upstream}` }],
-            retainedBaseRef,
-            state.branch
-          )
-          if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
+      } else if (state.branchCreatedByCherry) {
+        const repoTarget = await resolveRepoRunTarget(state, signal)
+        if (repoTarget) {
+          const runRepoGit = (args: readonly string[]) => runInRepoTarget(state, repoTarget, args, signal)
+          const runRepoGitSucceeds = (args: readonly string[]) =>
+            runInRepoTargetSucceeds(state, repoTarget, args, signal)
+          const stateBranchRef = `refs/heads/${state.branch}`
+          if (await runRepoGitSucceeds(['show-ref', '--verify', '--quiet', stateBranchRef])) {
+            const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
+              runRepoGit,
+              runRepoGitSucceeds,
+              state.baseRef,
+              state.branch
+            )
+            const unpushed = await findUnpushedCount(
+              runRepoGit,
+              runRepoGitSucceeds,
+              [{ tipRef: stateBranchRef, upstreamRef: `${state.branch}@{upstream}` }],
+              retainedBaseRef,
+              state.branch
+            )
+            if (unpushed > 0) risks.push({ messageKey: 'worktree.risk.unpushed', params: { count: unpushed } })
+          }
         }
       }
       const defaultChecked =
@@ -346,13 +347,61 @@ export function createWorktreeProvisioner(deps: {
     throw new Error(`Refusing to remove a worktree outside ${activeWorktreesRoot}: ${worktreePath}`)
   }
 
-  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone. */
-  async function runInRepo(state: WorktreeState, args: readonly string[], signal?: AbortSignal): Promise<string> {
-    if (await isDirectory(state.repoRoot)) return git.run(args, { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
-    if (await isDirectory(state.commonDir)) {
-      return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs: 120_000 })
+  /** Resolves whether commands can run in `state.repoRoot` (verified against `state.commonDir`) or must fall back to `state.commonDir`. */
+  async function resolveRepoRunTarget(
+    state: WorktreeState,
+    signal?: AbortSignal
+  ): Promise<'repoRoot' | 'commonDir' | null> {
+    if (await isDirectory(state.repoRoot)) {
+      try {
+        const rawCommonDir = (
+          await git.run(['rev-parse', '--git-common-dir'], { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+        ).replace(/\r?\n$/, '')
+        if (rawCommonDir) {
+          const [actualCommonDir, expectedCommonDir] = await Promise.all([
+            canonicalizePath(path.resolve(state.repoRoot, rawCommonDir)),
+            canonicalizePath(state.commonDir)
+          ])
+          if (path.relative(actualCommonDir, expectedCommonDir) === '') return 'repoRoot'
+        }
+      } catch (error) {
+        if (!(error instanceof GitCommandError && error.exitCode !== null)) throw error
+      }
     }
-    throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+    if (await isDirectory(state.commonDir)) return 'commonDir'
+    return null
+  }
+
+  function runInRepoTarget(
+    state: WorktreeState,
+    target: 'repoRoot' | 'commonDir',
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<string> {
+    if (target === 'repoRoot') return git.run(args, { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+    return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs: 120_000 })
+  }
+
+  async function runInRepoTargetSucceeds(
+    state: WorktreeState,
+    target: 'repoRoot' | 'commonDir',
+    args: readonly string[],
+    signal?: AbortSignal
+  ): Promise<boolean> {
+    try {
+      await runInRepoTarget(state, target, args, signal)
+      return true
+    } catch (error) {
+      if (error instanceof GitCommandError && error.exitCode !== null) return false
+      throw error
+    }
+  }
+
+  /** Runs in the main checkout, or against the shared `.git` directory once that checkout is gone or invalid. */
+  async function runInRepo(state: WorktreeState, args: readonly string[], signal?: AbortSignal): Promise<string> {
+    const target = await resolveRepoRunTarget(state, signal)
+    if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+    return runInRepoTarget(state, target, args, signal)
   }
 
   async function runInRepoSucceeds(
