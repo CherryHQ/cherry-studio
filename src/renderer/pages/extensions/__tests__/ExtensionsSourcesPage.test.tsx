@@ -46,6 +46,7 @@ function page() {
 async function openDialog(from: 'header' | 'empty') {
   const user = userEvent.setup()
   const { rerender } = render(page())
+  await user.click(screen.getByRole('tab', { name: /Custom sources/ }))
   const [header, empty] = screen.getAllByRole('button', { name: 'Add subscription source' })
   const trigger = from === 'header' ? header : empty
   trigger.focus()
@@ -55,6 +56,25 @@ async function openDialog(from: 'header' | 'empty') {
   return { user, dialog, trigger, header, empty, rerender }
 }
 
+describe('Sources tabs', () => {
+  it('opens on built-in registries and shows counted Built-in / Custom tabs', async () => {
+    const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [source])
+    render(page())
+
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'Built-in registries4',
+      'Custom sources1'
+    ])
+    expect(screen.getByRole('button', { name: 'Cherry Studio Curated' })).toBeVisible()
+    expect(screen.queryByText('Team Feed')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /Custom sources/ }))
+    expect(screen.getByRole('list', { name: 'Custom sources' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Unsubscribe: Team Feed' })).toBeVisible()
+  })
+})
+
 describe('Add subscription source focus', () => {
   it.each([
     ['header', 'Escape'],
@@ -62,13 +82,15 @@ describe('Add subscription source focus', () => {
     ['header', 'Close'],
     ['empty', 'Escape'],
     ['empty', 'Cancel']
-  ] as const)('returns to the %s action on %s and continues in tab order', async (from, action) => {
-    const { user, dialog, trigger, empty } = await openDialog(from)
+  ] as const)('returns to the %s action on %s', async (from, action) => {
+    const { user, dialog, trigger } = await openDialog(from)
     if (action === 'Escape') await user.keyboard('{Escape}')
     else await user.click(dialog.getByRole('button', { name: action }))
     await waitFor(() => expect(trigger).toHaveFocus())
-    await user.tab()
-    expect(from === 'header' ? empty : screen.getByRole('button', { name: 'Cherry Studio Curated' })).toHaveFocus()
+    if (from === 'header') {
+      await user.tab()
+      expect(screen.getByRole('tab', { name: /Custom sources/ })).toHaveFocus()
+    }
   })
 
   it.each([

@@ -651,7 +651,8 @@ function assertSafeFetchArg(value: string, label: string): void {
 }
 
 async function listLocalBranches(git: Git, cwd: string, signal: AbortSignal): Promise<readonly string[]> {
-  const out = await git.run(['for-each-ref', '--format=%(refname:short)', 'refs/heads'], { cwd, signal })
+  // Strip `refs/heads/` directly; `%(refname:short)` prepends `heads/` when a tag shares the branch name.
+  const out = await git.run(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], { cwd, signal })
   return out
     .split(/\r?\n/)
     .map((line) => line.trim())

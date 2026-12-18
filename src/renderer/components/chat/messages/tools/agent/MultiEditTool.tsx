@@ -43,7 +43,7 @@ export function MultiEditTool({
   return {
     key: AgentToolsType.MultiEdit,
     header: <MultiEditToolHeader input={input} />,
-    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} compact /> : undefined,
+    headerLink: input?.file_path ? <ClickableFilePath path={input.file_path} /> : undefined,
     headerTrailing:
       input?.file_path && hasReplaceAll ? (
         <span className="shrink-0 font-mono text-[11px] text-muted-foreground">replace_all</span>

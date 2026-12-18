@@ -1,5 +1,5 @@
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Profiler, useEffect, useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -90,6 +90,11 @@ function Composer({
 }
 
 const getPlusButton = () => within(screen.getByRole('toolbar', { name: 'Tools' })).getByRole('button')
+
+async function waitForEditorFocus() {
+  // TipTap returns focus to the editor on the next animation frame.
+  await waitFor(() => expect(document.activeElement).toHaveAttribute('contenteditable', 'true'))
+}
 
 function focusEditor(container: HTMLElement) {
   const input = container.querySelector<HTMLElement>('[contenteditable=true]')!
@@ -242,6 +247,7 @@ it('hides the Tab suggestion as soon as the menu takes over the key', async () =
   await user.click(getPlusButton())
   expect(screen.getByText('Alpha')).toBeVisible()
   expect(hasOverlappingHints).toBe(false)
+  await waitForEditorFocus()
   await user.keyboard('{Tab}')
   expect(select).toHaveBeenCalledExactlyOnceWith('Alpha')
 })
@@ -252,6 +258,7 @@ it('keeps keyboard focus but replaces a changed action with the same label while
   const next = vi.fn()
   const { rerender } = render(createFixture(previous))
   await user.click(getPlusButton())
+  await waitForEditorFocus()
   await user.keyboard('{ArrowDown}')
   rerender(createFixture(next, { version: 2 }))
   await user.keyboard('{Enter}')
@@ -331,6 +338,7 @@ it('reveals an offscreen submenu selection at the same index as its parent', asy
   const panel = within(screen.getByTestId('quick-panel'))
   const viewport = mockViewportScroll()
 
+  await waitForEditorFocus()
   await user.keyboard('{ArrowDown}'.repeat(targetIndex))
   expect(panel.getByRole('button', { current: true })).toHaveTextContent(`Tool ${targetIndex + 1}`)
   await user.keyboard('{Enter}')

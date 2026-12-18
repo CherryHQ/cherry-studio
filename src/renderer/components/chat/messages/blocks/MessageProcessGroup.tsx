@@ -31,6 +31,7 @@ type Props = BaseProps &
     | {
         phase: 'completed'
         outcome: 'success' | 'error'
+        collapsedContent?: React.ReactNode
         defaultExpanded?: boolean
         /**
          * Preference-driven sync target for histories that contain reasoning.
@@ -275,6 +276,7 @@ const MessageProcessGroup = React.memo(function MessageProcessGroup(props: Props
           </AccordionContent>
         </AccordionItem>
       </Accordion>
+      {!isExpanded && props.collapsedContent}
     </div>
   )
 })

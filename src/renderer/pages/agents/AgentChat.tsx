@@ -352,6 +352,7 @@ const AgentChat = ({
     modelId: activeModel?.id,
     agentType: activeAgent?.type,
     agentName: activeAgent?.name,
+    localPresetId,
     permissionRequestComponent: AgentPermissionRequestComposer,
     sessionMessagesEnabled,
     sessionHistoryFetchOnMount: shouldFetchSessionHistoryOnMount,

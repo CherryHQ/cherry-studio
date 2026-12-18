@@ -252,31 +252,52 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
 
     const contents = Array.isArray(params.contents) ? params.contents : []
 
+    // Pre-collect explicit functionCall IDs so Pass 1 can assign final synthetic IDs once and
+    // label relocated tool-response media with the exact call ID emitted for the paired call.
+    const explicitCallIds = new Set<string>()
+    for (const content of contents) {
+      if (!Array.isArray(content.parts)) continue
+      for (const part of content.parts) {
+        if (part.functionCall?.id !== undefined) explicitCallIds.add(part.functionCall.id)
+      }
+    }
+
     // Pair responses against already-seen pending calls in document order so a later explicit id
     // cannot steal an earlier client-backfilled response, while avoiding synthetic toolCallId collisions.
-    const pendingCallsById = new Map<string, string[]>()
-    const pendingIdlessCallsByName = new Map<string, string[]>()
-    const explicitCallIds = new Set<string>()
+    type PendingCall = { partKey: string; toolCallId: string }
+    const pendingCallsById = new Map<string, PendingCall[]>()
+    const pendingIdlessCallsByName = new Map<string, PendingCall[]>()
+    const assignedCallIds = new Map<string, string>()
     const matchedOutputs = new Map<string, string>()
-    const responseConversions = new WeakMap<GeminiFunctionResponse, FunctionResponseConversion>()
+    const responseConversions = new Map<string, FunctionResponseConversion>()
     const responseSequenceByName = new Map<string, number>()
-    const enqueueCall = (map: Map<string, string[]>, key: string, partKey: string) => {
+    const enqueueCall = (map: Map<string, PendingCall[]>, key: string, call: PendingCall) => {
       const queue = map.get(key)
-      if (queue) queue.push(partKey)
-      else map.set(key, [partKey])
+      if (queue) queue.push(call)
+      else map.set(key, [call])
+    }
+    let toolCallSeq = 0
+    const nextSyntheticCallId = (toolName: string): string => {
+      let candidate: string
+      do {
+        candidate = `${toolName}-${toolCallSeq++}`
+      } while (explicitCallIds.has(candidate))
+      return candidate
     }
 
     for (const [contentIndex, content] of contents.entries()) {
       if (!Array.isArray(content.parts)) continue
       for (const [partIndex, part] of content.parts.entries()) {
+        const partKey = `${contentIndex}:${partIndex}`
         const functionCall = part.functionCall
         if (functionCall) {
-          const partKey = `${contentIndex}:${partIndex}`
+          const toolName = functionCall.name ?? 'unknown'
+          const toolCallId = functionCall.id ?? nextSyntheticCallId(toolName)
+          assignedCallIds.set(partKey, toolCallId)
           if (functionCall.id !== undefined) {
-            explicitCallIds.add(functionCall.id)
-            enqueueCall(pendingCallsById, functionCall.id, partKey)
+            enqueueCall(pendingCallsById, functionCall.id, { partKey, toolCallId })
           } else if (functionCall.name !== undefined) {
-            enqueueCall(pendingIdlessCallsByName, functionCall.name, partKey)
+            enqueueCall(pendingIdlessCallsByName, functionCall.name, { partKey, toolCallId })
           }
         }
         const functionResponse = part.functionResponse
@@ -284,22 +305,23 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
         const name = functionResponse.name ?? 'unknown'
         const responseIndex = (responseSequenceByName.get(name) ?? 0) + 1
         responseSequenceByName.set(name, responseIndex)
-        const association =
-          functionResponse.id !== undefined
-            ? `call_id=${JSON.stringify(functionResponse.id)}`
-            : `call_name=${JSON.stringify(name)} response_index=${responseIndex}`
-        const conversion = functionResponseToConversion(functionResponse, association)
-        responseConversions.set(functionResponse, conversion)
-        const matchedPartKey =
+        const matchedCall =
           (functionResponse.id !== undefined ? pendingCallsById.get(functionResponse.id)?.shift() : undefined) ??
           (functionResponse.name !== undefined
             ? pendingIdlessCallsByName.get(functionResponse.name)?.shift()
             : undefined)
-        if (matchedPartKey !== undefined) matchedOutputs.set(matchedPartKey, conversion.output)
+        const association =
+          matchedCall !== undefined
+            ? `call_id=${JSON.stringify(matchedCall.toolCallId)}`
+            : functionResponse.id !== undefined
+              ? `call_id=${JSON.stringify(functionResponse.id)}`
+              : `call_name=${JSON.stringify(name)} response_index=${responseIndex}`
+        const conversion = functionResponseToConversion(functionResponse, association)
+        responseConversions.set(partKey, conversion)
+        if (matchedCall !== undefined) matchedOutputs.set(matchedCall.partKey, conversion.output)
       }
     }
 
-    let toolCallSeq = 0
     for (const [contentIndex, content] of contents.entries()) {
       const role = content.role === 'model' ? 'assistant' : 'user'
       if (!Array.isArray(content.parts)) continue
@@ -339,14 +361,10 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
           }
           parts.push(file)
         } else if (part.functionCall) {
+          const partKey = `${contentIndex}:${partIndex}`
           const toolName = part.functionCall.name ?? 'unknown'
-          let toolCallId = part.functionCall.id
-          if (toolCallId === undefined) {
-            do {
-              toolCallId = `${toolName}-${toolCallSeq++}`
-            } while (explicitCallIds.has(toolCallId))
-          }
-          const output = matchedOutputs.get(`${contentIndex}:${partIndex}`)
+          const toolCallId = assignedCallIds.get(partKey)!
+          const output = matchedOutputs.get(partKey)
           const base = {
             type: 'dynamic-tool' as const,
             toolName,
@@ -361,7 +379,7 @@ export class GeminiMessageConverter implements IMessageConverter<GeminiGenerateC
         } else if (part.functionResponse) {
           // The string output is absorbed into the matching functionCall part above;
           // relocated media surface here with a stable call/response anchor.
-          parts.push(...(responseConversions.get(part.functionResponse)?.relocatedParts ?? []))
+          parts.push(...(responseConversions.get(`${contentIndex}:${partIndex}`)?.relocatedParts ?? []))
         }
       }
 

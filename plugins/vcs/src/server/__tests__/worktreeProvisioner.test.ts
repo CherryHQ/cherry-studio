@@ -1582,4 +1582,60 @@ describe('createWorktreeProvisioner with settings', () => {
       p.provision({ parentPath: repo, options: { branch: 'feat/fix.lock' }, onProgress: () => {} }, call())
     ).rejects.toThrow(/Invalid branch name/)
   })
+
+  it('falls back to non-conflicting branches when blocking local branches share names with tags', async () => {
+    sh(repo, 'branch', 'pr')
+    const originalPrRef = sh(repo, 'rev-parse', 'refs/heads/pr')
+    sh(repo, 'tag', 'pr')
+    sh(repo, 'branch', 'cherry')
+    const originalCherryRef = sh(repo, 'rev-parse', 'refs/heads/cherry')
+    sh(repo, 'tag', 'cherry')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    const autoCreated = (await p.provision({ parentPath: repo, options: {}, onProgress: () => {} }, call())) as {
+      path: string
+      state: WorktreeState
+    }
+    expect(autoCreated.state.branch).toMatch(/^cherry-worktree-[0-9a-f]{6}$/)
+
+    const fallbackCreated = (await p.provision(
+      {
+        parentPath: repo,
+        options: { branch: 'pr/42-fix', allowBranchFallback: true },
+        onProgress: () => {}
+      },
+      call()
+    )) as { path: string; state: WorktreeState }
+    expect(fallbackCreated.state.branch).not.toMatch(/^pr\//)
+    expect(fallbackCreated.state.branch).not.toMatch(/^cherry\//)
+
+    expect(sh(repo, 'rev-parse', 'refs/heads/pr')).toBe(originalPrRef)
+    expect(sh(repo, 'rev-parse', 'refs/heads/cherry')).toBe(originalCherryRef)
+  })
+
+  it('rejects conflicting requested branches cleanly when the blocking local branch shares its name with a tag', async () => {
+    sh(repo, 'branch', 'pr')
+    sh(repo, 'tag', 'pr')
+    sh(repo, 'branch', 'release/v1')
+    sh(repo, 'tag', 'release/v1')
+
+    const p = createWorktreeProvisioner({
+      git,
+      worktreesRoot,
+      logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
+    })
+
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'pr/42' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Branch pr\/42 conflicts with an existing Git ref/)
+
+    await expect(
+      p.provision({ parentPath: repo, options: { branch: 'release' }, onProgress: () => {} }, call())
+    ).rejects.toThrow(/Branch release conflicts with an existing Git ref/)
+  })
 })
