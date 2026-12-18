@@ -523,7 +523,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await placeCaretOnLine(editor, movedLine)
     const draftSurvivedDeletion = await commentBox.isVisible()
     await editor.press('Home')
-    await editor.press('Shift+Down')
+    await editor.press('Shift+ArrowDown')
     await editor.press('Backspace')
     const afterDelete = [...codeLines.slice(0, target - 1), insertedLine, ...codeLines.slice(target)]
     await expect.poll(() => readFile(codePath, 'utf8'), { timeout: 30_000 }).toBe(`${afterDelete.join('\n')}\n`)
