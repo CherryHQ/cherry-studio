@@ -23,10 +23,6 @@ Each reply has its own language selection. Completed results in multiple languag
 
 Only complete, successful answer text and its code content are translated. Thinking, tool results, and errors are excluded. Remote desktop conversations currently have no message translation action.
 
-<div data-mobile-gallery="single">
-<figure data-mobile-shot="phone"><a href="../../../assets/mobile/en/reply-translate.webp"><img src="../../../assets/mobile/en/reply-translate.webp" alt="Tap Translate under a reply and choose a language; the translation appears below"></a><figcaption><p><strong>iPhone walkthrough</strong> · Tap Translate under a reply and choose a language; the translation appears below</p></figcaption></figure>
-</div>
-
 ## Include a translation when sharing
 
 Expand the translation and select its language before opening **the original message's share action**. Select that original message in the sharing flow. Image, HTML, and Markdown exports include the translation that was expanded when sharing began.
