@@ -77,6 +77,16 @@ describe('ai IPC schemas — uniqueModelId validation', () => {
   })
 })
 
+it('limits image recovery to bounded HTTP batches without caller-supplied credentials', () => {
+  const input = aiRequestSchemas['ai.image.download'].input
+  const args = { requestId: 'retry', urls: ['https://example.com/image'], cleanupPolicy: 'delete_when_unreferenced' }
+  expect(input.safeParse(args).success).toBe(true)
+  for (const urls of [[], ['file:///image'], Array(11).fill(args.urls[0])]) {
+    expect(input.safeParse({ ...args, urls }).success).toBe(false)
+  }
+  expect(input.safeParse({ ...args, apiKey: 'key' }).success).toBe(false)
+})
+
 describe('ai.stream.open IPC schema', () => {
   const openStream = aiRequestSchemas['ai.stream.open'].input
 

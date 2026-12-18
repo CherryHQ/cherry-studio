@@ -2,7 +2,7 @@ import { buildParamsSchema } from '@cherrystudio/provider-registry'
 import { ipcApi } from '@renderer/ipc'
 import { type FileMetadata } from '@renderer/types/file'
 import { normalizeImageSize } from '@shared/ai/imageSize'
-import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { createPaintingGenerateError, type PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
 import { isSeedream5xTargetModel, sanitizeSeedreamImageParams } from '@shared/ai/seedreamImageContract'
 import type { ImageGenerationMode, ImageGenerationSupport } from '@shared/data/types/model'
 import { FILE_TYPE } from '@shared/types/file'
@@ -30,6 +30,7 @@ function bytesToDataUrl(bytes: Uint8Array, mime: string): string {
 }
 
 export interface PaintingGenerationResult {
+  failedDownloads?: PaintingFailedDownload[]
   files: FileMetadata[]
   requestedSize?: string
 }
@@ -208,7 +209,11 @@ export async function canonicalGenerate<T extends PaintingData>(
 
   const submittedParams = isSeedream5xTargetModel(modelId) ? sanitizeSeedreamImageParams(paramValues) : paramValues
   const requestedSize = requestedSizeFromParams(submittedParams)
+  let failedDownloads: PaintingFailedDownload[] | undefined
   const files = await generatePainting({
+    onFailedDownloads: (items) => {
+      failedDownloads = items
+    },
     provider,
     signal: abortController.signal,
     modelId,
@@ -219,5 +224,5 @@ export async function canonicalGenerate<T extends PaintingData>(
     ...(inputImages && { inputImages }),
     ...(mask && { mask })
   })
-  return { files, requestedSize }
+  return { files, requestedSize, ...(failedDownloads && { failedDownloads }) }
 }

@@ -188,6 +188,22 @@ describe('Artboard', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: mockWriteText } })
   })
 
+  it('keeps the viewer available alongside recovery for a partial result', () => {
+    const url = 'https://example.com/expired'
+    const retry = vi.fn()
+    render(
+      <Artboard
+        painting={makePainting({ generationStatus: 'failed', failedDownloads: [{ url }] })}
+        isLoading={false}
+        onRetryDownload={retry}
+      />
+    )
+    expect(screen.getByTestId('artboard-viewer')).toBeInTheDocument()
+    expect(screen.getByText(url)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'paintings.retry_download' }))
+    expect(retry).toHaveBeenCalledOnce()
+  })
+
   it('renders the shimmer skeleton while generating', () => {
     render(<Artboard painting={makePainting()} isLoading={true} />)
 

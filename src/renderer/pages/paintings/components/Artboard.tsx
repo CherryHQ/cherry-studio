@@ -30,6 +30,7 @@ import CopyButton from '@renderer/components/CopyButton'
 import ImageViewer from '@renderer/components/ImageViewer'
 import { useModels } from '@renderer/hooks/useModel'
 import { toast } from '@renderer/services/toast'
+import { openExternalWebsite } from '@renderer/services/website'
 
 import { deriveChipLabel } from '../form/sizeLabel'
 import { usePaintingFileDisplayUrl } from '../hooks/usePaintingFileDisplayUrl'
@@ -75,6 +76,7 @@ type RevealState =
   | { status: 'ready'; fileId: string; imageUrl: string; naturalWidth: number; naturalHeight: number }
 
 export interface ArtboardProps {
+  onRetryDownload?: () => void
   painting: PaintingData
   isLoading: boolean
   imageCover?: ReactNode
@@ -254,7 +256,7 @@ const ArtboardToolButton: FC<{
   )
 }
 
-const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputModel }) => {
+const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputModel, onRetryDownload }) => {
   const { t } = useTranslation()
   const [currentImageIndex, setCurrentImageIndex] = useState(0)
   const [imageScale, setImageScale] = useState(DEFAULT_IMAGE_SCALE)
@@ -598,8 +600,31 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
       />
     ) : undefined
 
+  const recovery =
+    !isLoading && !activeReveal && painting.failedDownloads?.length ? (
+      <section className="mx-auto max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-border-subtle bg-background p-3 text-sm">
+        <div className="flex items-center justify-between gap-3">
+          <p role="alert">{painting.generationError || t('paintings.image_download_failed')}</p>
+          <Button size="sm" onClick={onRetryDownload} disabled={!onRetryDownload}>
+            {t('paintings.retry_download')}
+          </Button>
+        </div>
+        {painting.failedDownloads.map(({ url, httpStatus }) => (
+          <div key={url} className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate select-text">{url}</span>
+            {httpStatus && <span>{`HTTP ${httpStatus}`}</span>}
+            <CopyButton textToCopy={url} aria-label={t('webview.tabs.copy_link')} successFeedback="icon" />
+            <Button variant="ghost" size="sm" onClick={() => void openExternalWebsite(url)}>
+              {t('chat.artifacts.button.openExternal')}
+            </Button>
+          </div>
+        ))}
+      </section>
+    ) : null
+
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col p-2">
+      {painting.files.length > 0 && recovery && <div className="max-h-[35%] overflow-y-auto">{recovery}</div>}
       <div className="[container-type:size] relative flex min-h-0 flex-1 flex-col items-center justify-center">
         {isLoading || activeReveal ? (
           <PaintingImageSkeleton
@@ -720,6 +745,8 @@ const Artboard: FC<ArtboardProps> = ({ painting, isLoading, imageCover, outputMo
               )}
             </div>
           </div>
+        ) : !painting.files.length && recovery ? (
+          recovery
         ) : imageCover ? (
           imageCover
         ) : (

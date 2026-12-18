@@ -1,4 +1,5 @@
 import type { FileMetadata } from '@renderer/types/file'
+import type { PaintingFailedDownload } from '@shared/ai/paintingGenerateError'
 import type { FileEntry } from '@shared/data/types/file'
 import type { PaintingMode } from '@shared/data/types/painting'
 
@@ -28,6 +29,8 @@ export type PaintingGenerationStatus = 'running' | 'failed' | 'canceled'
  * custom protocol cleanup tracked at TODO #15353 lands.
  */
 export interface PaintingData {
+  failedDownloads?: PaintingFailedDownload[] | null
+  downloadSource?: { providerId: string; modelId?: string } | null
   id: string
   providerId: string
   mode: PaintingMode

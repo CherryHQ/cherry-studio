@@ -168,7 +168,10 @@ describe('imageGenerationJobHandler.execute', () => {
     )
     expect(ctx.reportProgress).toHaveBeenCalledWith(50, { stage: 'polling' })
     expect(ctx.reportProgress).toHaveBeenCalledWith(100, { stage: 'done' })
-    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/a.png')
+    expect(downloadMock).toHaveBeenCalledWith(
+      'https://cdn.example.com/a.png',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(recordRequestMock).toHaveBeenCalledWith({
       requestId: 'custom-image:img-job-1',
       context: expect.objectContaining({
@@ -427,7 +430,10 @@ describe('imageGenerationJobHandler.execute', () => {
     const result = (await imageGenerationJobHandler.execute(createCtx())) as { files: Array<{ id: string }> }
     expect(result.files).toEqual([{ id: 'file-inline' }, { id: 'file-b' }])
     expect(downloadMock).toHaveBeenCalledTimes(1)
-    expect(downloadMock).toHaveBeenCalledWith('https://cdn.example.com/b.png')
+    expect(downloadMock).toHaveBeenCalledWith(
+      'https://cdn.example.com/b.png',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    )
     expect(createInternalEntryMock).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({ source: 'base64', data: inline })

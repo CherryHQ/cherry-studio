@@ -1,20 +1,89 @@
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { MockUseDataApiUtils, mockUseMutation } from '@test-mocks/renderer/useDataApi'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
+import { cacheService } from '@data/CacheService'
 import type { FileMetadata } from '@renderer/types/file'
+import { createPaintingGenerateError } from '@shared/ai/paintingGenerateError'
+import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { generatePainting } from '../../model/generatePainting'
 import type { PaintingData } from '../../model/types/paintingData'
+import { cacheToPaintingGenerationState } from '../../model/utils/paintingGenerationParams'
 import { usePaintingGeneration } from '../usePaintingGeneration'
 
+const request = vi.hoisted(() => vi.fn())
+vi.mock('@renderer/ipc', () => ({ ipcApi: { request } }))
 vi.mock('../../model/generatePainting', () => ({ generatePainting: vi.fn() }))
 vi.mock('../usePaintingProviderRuntime', () => ({
   usePaintingProviderRuntime: (id: string) => ({ provider: { id, isEnabled: true, getApiKey: async () => 'key' } })
 }))
 
 describe('usePaintingGeneration', () => {
+  it('retries downloads with schema-valid input when provider and model IDs are empty', async () => {
+    MockUseDataApiUtils.resetMocks()
+    const failedDownloads = [{ url: 'https://example.com/image' }]
+    const painting: PaintingData = {
+      id: 'legacy',
+      providerId: '',
+      model: '',
+      mode: 'generate',
+      prompt: 'A garden',
+      files: [],
+      failedDownloads
+    }
+    request.mockResolvedValueOnce({ files: [], failedDownloads })
+    const { result } = renderHook(() => usePaintingGeneration({ painting, onPaintingChange: vi.fn() }))
+    await act(async () => result.current.retryDownload())
+    const input = request.mock.calls.find(([route]) => route === 'ai.image.download')?.[1]
+    expect(aiRequestSchemas['ai.image.download'].input.parse(input)).toMatchObject({ urls: [failedDownloads[0].url] })
+  })
+
+  it('clears stale download recovery fields when the cache has no failed downloads', () => {
+    const cleared = { failedDownloads: null, downloadSource: null }
+    expect(cacheToPaintingGenerationState(null)).toMatchObject(cleared)
+    expect(
+      cacheToPaintingGenerationState({ status: 'running', taskId: null, error: null, progress: null })
+    ).toMatchObject(cleared)
+  })
+
+  it('keeps failed downloads after generation and allows another generation on a new record', async () => {
+    MockUseDataApiUtils.resetMocks()
+    const initial: PaintingData = {
+      id: 'recover',
+      providerId: 'openai',
+      model: 'gpt-image-1',
+      mode: 'generate',
+      prompt: 'A garden',
+      files: [],
+      persistedAt: '2026-11-28T00:00:00Z'
+    }
+    const failedDownloads = [{ url: 'https://example.com/image' }]
+    const persist = vi.fn().mockResolvedValue({ createdAt: initial.persistedAt })
+    mockUseMutation.mockReturnValue({ trigger: persist, isLoading: false, error: undefined })
+    vi.mocked(generatePainting)
+      .mockRejectedValueOnce(
+        createPaintingGenerateError('REMOTE_ERROR', { message: 'Download failed', data: { failedDownloads } })
+      )
+      .mockResolvedValueOnce([{ id: 'second' } as FileMetadata])
+    const { result } = renderHook(() => {
+      const [painting, setPainting] = useState(initial)
+      return { painting, ...usePaintingGeneration({ painting, onPaintingChange: setPainting }) }
+    })
+    await act(async () => result.current.generate([], () => {}))
+    expect(result.current.painting).toMatchObject({
+      generationStatus: 'failed',
+      persistedAt: initial.persistedAt,
+      generationError: 'Download failed',
+      failedDownloads
+    })
+    await act(async () => result.current.generate([], () => {}))
+    expect(result.current.painting.files).toEqual([{ id: 'second' }])
+    expect(result.current.painting.id).not.toBe(initial.id)
+    expect(cacheService.get('painting.generation.recover')).toMatchObject({ status: 'failed', failedDownloads })
+  })
+
   it.each([
     [{ resolution: '2.5K' }, '2.5K'],
     [{ aspectRatio: 'auto' }, null]

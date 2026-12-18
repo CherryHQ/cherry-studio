@@ -20,6 +20,17 @@ import { runPainting } from '../runPainting'
 describe('runPainting error surfacing', () => {
   const fail = (error: unknown) => runPainting(() => Promise.reject(error))
 
+  it('preserves download recovery data across the IPC boundary', async () => {
+    const data = { failedDownloads: [{ url: 'https://example.com/image?signature=123', httpStatus: 503 }] }
+    const err = new IpcError(aiErrorCodes.AI_REQUEST_FAILED, '', {
+      name: 'PaintingGenerateError',
+      message: 'Download failed',
+      stack: null,
+      data
+    })
+    await expect(fail(err)).rejects.toMatchObject({ code: 'REMOTE_ERROR', data })
+  })
+
   it('surfaces the provider detail message from an AI_REQUEST_FAILED IpcError', async () => {
     const detail = { name: 'AI_APICallError', message: '503 Service unavailable', stack: null, statusCode: 503 }
     // Empty top-level message (the message-less case the user hit): the detail must win.

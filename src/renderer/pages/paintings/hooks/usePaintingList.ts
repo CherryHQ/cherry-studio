@@ -2,6 +2,7 @@ import { omit } from 'es-toolkit'
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { dataApiService } from '@renderer/data/DataApiService'
 import { usePaintings } from '@renderer/hooks/usePaintings'
@@ -64,7 +65,9 @@ export function usePaintingList({
       // The record's model attributes its existing output; generation rewrites it.
       await updatePainting(
         current.id,
-        current.files.length > 0 ? omit(dto, ['files', 'providerId', 'modelId']) : omit(dto, ['files'])
+        current.files.length > 0 || cacheService.get(`painting.generation.${current.id}`)?.failedDownloads?.length
+          ? omit(dto, ['files', 'providerId', 'modelId'])
+          : omit(dto, ['files'])
       )
       return true
     } catch (error) {
@@ -122,8 +125,10 @@ export function usePaintingList({
       cancelGeneration(target.id)
       try {
         await deletePainting(target.id)
+        cacheService.set(`painting.generation.${target.id}`, null)
       } catch (error) {
         if (isDataApiNotFoundError(error)) {
+          cacheService.set(`painting.generation.${target.id}`, null)
           if (target.id === paintingRef.current.id) {
             selectNextAfterDelete(target.id)
           }

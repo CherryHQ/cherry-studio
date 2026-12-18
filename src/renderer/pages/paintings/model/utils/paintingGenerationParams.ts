@@ -4,7 +4,12 @@ import type { PaintingData } from '../types/paintingData'
 
 export type PaintingGenerationState = Pick<
   PaintingData,
-  'generationStatus' | 'generationTaskId' | 'generationError' | 'generationProgress'
+  | 'generationStatus'
+  | 'generationTaskId'
+  | 'generationError'
+  | 'generationProgress'
+  | 'failedDownloads'
+  | 'downloadSource'
 >
 
 /**
@@ -15,6 +20,10 @@ export type PaintingGenerationState = Pick<
 export function paintingGenerationStateToCache(state: PaintingGenerationState): CachePaintingGenerationState | null {
   if (!state.generationStatus) return null
   return {
+    ...(state.failedDownloads?.length && {
+      failedDownloads: state.failedDownloads,
+      downloadSource: state.downloadSource
+    }),
     status: state.generationStatus,
     taskId: state.generationTaskId ?? null,
     error: state.generationError ?? null,
@@ -24,13 +33,13 @@ export function paintingGenerationStateToCache(state: PaintingGenerationState): 
 
 /** Inverse of `paintingGenerationStateToCache` for hydrating the painting view. */
 export function cacheToPaintingGenerationState(cached: CachePaintingGenerationState | null): PaintingGenerationState {
-  if (!cached) {
-    return { generationStatus: null, generationTaskId: null, generationError: null, generationProgress: null }
-  }
+  const failedDownloads = cached?.failedDownloads?.length ? cached.failedDownloads : null
   return {
-    generationStatus: cached.status,
-    generationTaskId: cached.taskId,
-    generationError: cached.error,
-    generationProgress: cached.progress
+    failedDownloads,
+    downloadSource: failedDownloads ? (cached?.downloadSource ?? null) : null,
+    generationStatus: cached?.status ?? null,
+    generationTaskId: cached?.taskId ?? null,
+    generationError: cached?.error ?? null,
+    generationProgress: cached?.progress ?? null
   }
 }

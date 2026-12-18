@@ -63,7 +63,7 @@ export function usePaintingGenerationSubmit({
     painting,
     ensureCurrentCatalog
   })
-  const { generate, cancel, generating } = usePaintingGeneration({
+  const { generate, retryDownload, cancel, generating } = usePaintingGeneration({
     painting,
     model,
     onPaintingChange
@@ -110,5 +110,5 @@ export function usePaintingGenerationSubmit({
     [generate, generating, painting, provider, validateBeforeGenerate]
   )
 
-  return { generating, submitting, preparing, submit, cancel }
+  return { generating, submitting, preparing, submit, cancel, retryDownload }
 }
