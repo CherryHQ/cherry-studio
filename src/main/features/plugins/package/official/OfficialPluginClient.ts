@@ -52,6 +52,7 @@ async function readCheckpoint() {
 }
 
 async function download(
+  request: typeof fetch,
   url: string,
   limit: number,
   signal: AbortSignal,
@@ -60,7 +61,7 @@ async function download(
   let target = url
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted()
-    const response = await fetch(target, {
+    const response = await request(target, {
       redirect: 'manual',
       credentials: 'omit',
       signal,
@@ -114,7 +115,8 @@ export class OfficialPluginClient {
   private refreshing?: Promise<Release[]>
   constructor(
     private readonly host: OfficialHost,
-    private readonly keys: ReleaseKeys = pinnedReleaseKeys()
+    private readonly keys: ReleaseKeys = pinnedReleaseKeys(),
+    private readonly request: typeof fetch = fetch
   ) {}
 
   close() {
@@ -131,7 +133,7 @@ export class OfficialPluginClient {
   private async refreshOnce() {
     const previous = await readCheckpoint()
     const signal = AbortSignal.any([this.stop.signal, AbortSignal.timeout(30000)])
-    const result = await download(catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
+    const result = await download(this.request, catalogUrl, maxCatalogBytes, signal, { etag: previous?.etag })
     return this.policy.runExclusive(async () => {
       const raw = result?.raw ?? previous?.raw
       if (!raw) throw new Error('Missing catalog')
@@ -163,8 +165,8 @@ export class OfficialPluginClient {
         !semver.satisfies(request.cherry, release.engines.cherry)
       )
         throw new Error('Incompatible release')
-      const pkg = await download(release.assetUrl, release.length, signal, { progress: options.progress })
-      const signature = await download(release.assetUrl + '.jws', maxSignatureBytes, signal)
+      const pkg = await download(this.request, release.assetUrl, release.length, signal, { progress: options.progress })
+      const signature = await download(this.request, release.assetUrl + '.jws', maxSignatureBytes, signal)
       if (!pkg || !signature) throw new Error('Missing release assets')
       return this.withVerified(pluginId, version, { bytes: pkg.raw, signature: signature.raw }, (verified) => {
         signal.throwIfAborted()
