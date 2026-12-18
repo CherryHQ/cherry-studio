@@ -324,11 +324,11 @@ export function AgentSubscriptionUsage({
             }
 
             return (
-              <div key={group} className="flex items-center justify-between gap-2 py-0.5">
+              <div key={group} className="flex flex-wrap items-center justify-between gap-2 py-0.5">
                 <h4 title={group} className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
                   {group}
                 </h4>
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                <div className="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5">
                   {sortedWindows.map((window) => renderQuotaChip({ window, group }))}
                 </div>
               </div>
