@@ -1,4 +1,5 @@
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
+import { getMonogram } from '@renderer/utils/monogram'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import { isBuiltinMcpServerName } from '@shared/utils/mcp'
 
@@ -30,8 +31,7 @@ export function getMcpServerRepoAvatarUrl(server: McpServerIconSource): string |
 export function McpServerIcon({ server }: { server: McpServerIconSource }) {
   if (isBuiltinMcpServerName(server.name)) return <BuiltinMcpIcon name={server.name} />
   const src = server.logoUrl || getMcpServerRepoAvatarUrl(server)
-  const label = server.name.split('/').pop() || server.name
-  const monogram = ([...label.replace(/^[^\p{L}\p{N}]+/u, '')][0] ?? '?').toLocaleUpperCase()
+  const monogram = getMonogram(server.name.split('/').pop() || server.name)
   return (
     <Avatar className="size-10 shrink-0 rounded-xl border border-border-subtle" aria-hidden="true">
       {src ? <AvatarImage src={src} alt="" className="object-cover" /> : null}

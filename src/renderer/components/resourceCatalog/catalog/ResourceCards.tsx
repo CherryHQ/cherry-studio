@@ -14,13 +14,14 @@ import {
 import { useSkillMutationsById } from '@renderer/hooks/resourceCatalog'
 import { toast } from '@renderer/services/toast'
 import type { ResourceItem } from '@renderer/types/resourceCatalog'
+import { getMonogram } from '@renderer/utils/monogram'
 import { RESOURCE_TYPE_META } from '@renderer/utils/resourceCatalog'
 import { getSkillSourceAvatarUrl } from '@renderer/utils/skillSourceAvatar'
 import { cn } from '@renderer/utils/style'
 import type { Group } from '@shared/data/types/group'
 import { isPluginManagedSkill, resolveEffectiveSkillSource } from '@shared/utils/pluginClassification'
 
-import { getMonogram, MarketplaceSkillIcon } from './MarketplaceSkillIcon'
+import { MarketplaceSkillIcon } from './MarketplaceSkillIcon'
 import { ResourceCardMenu } from './ResourceCardMenu'
 import { SkillSourceBadge } from './SkillSourceBadge'
 
