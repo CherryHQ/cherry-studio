@@ -76,7 +76,7 @@ export function createPaScheduleDeliveryTools(
       native.defineTool({
         name,
         description:
-          'Record the decision for this scheduled run. A requested notice is eligible for the plan’s existing local outlet after the run succeeds. Use unable if a required source or comparison could not be checked.',
+          'Record the decision for this scheduled run. A requested notice is eligible for the plan’s existing local outlet after the run succeeds. Use notify for every always plan. Only conditional plans accept no-change or unable.',
         parameters: Type.Union([
           Type.Object(
             {

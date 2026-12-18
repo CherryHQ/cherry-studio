@@ -64,6 +64,7 @@ function recordToolDecision(origin: TrustedTurn, decision: ManagedPlanDelivery):
   application.get('DbService').withWriteTx((tx) => {
     const current = readScheduledTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
     if (!current || current.run.id !== authenticated.id || current.plan.delivery === 'silent') unavailable()
+    if (current.plan.delivery === 'always' && decision.kind !== 'requested') unavailable()
     const prior = current.run.requestedDelivery
     if (prior && JSON.stringify(prior) === JSON.stringify(decision)) return
     if (!runs.requestManagedDeliveryTx(tx, current.run, decision)) unavailable()
@@ -125,15 +126,15 @@ function deliveryDecisionTx(tx: DbOrTx, run: AgentTaskRunRow, plan: PaPlan): Man
     return null
   if (run.requestedDelivery) {
     const decision = run.requestedDelivery
-    return provenDecisionTx(tx, run, decision) &&
-      (decision.kind !== 'requested' || validFilesTx(tx, run, decision.attachments))
-      ? decision
-      : null
+    if (!provenDecisionTx(tx, run, decision)) return null
+    if (decision.kind === 'requested') return validFilesTx(tx, run, decision.attachments) ? decision : null
+    if (plan.delivery === 'conditional') return decision
   }
 
   if (plan.delivery !== 'always') return null
+  // Ignore a stale suppression decision on an always plan, but never publish pre-tool draft text.
   const part = readMaterialPartsTx(tx, run.targetSessionId, run.assistantMessageId).findLast(
-    (part) => part.type === 'text' && part.text.trim()
+    (part) => isToolUIPart(part) || (part.type === 'text' && part.text.trim())
   )
   return part?.type === 'text' ? { kind: 'automatic', text: part.text, attachments: [] } : null
 }

@@ -99,7 +99,9 @@ function scheduledInstruction(plan: PaPlan, initialization: boolean) {
     !initialization &&
       (delivery === 'silent'
         ? 'Keep this work private. Do not request delivery.'
-        : 'Use schedule_request_delivery once. Choose notify with a message for a report due to the user, no-change for a checked but unmet condition, or unable when you could not check.'),
+        : delivery === 'always'
+          ? 'When you have the final result, use schedule_request_delivery once with notify. Report the result even if nothing changed. If a check was impossible, explain what you could not verify.'
+          : 'When you have the final result, use schedule_request_delivery once. Choose notify with a message for a report due to the user, no-change for a checked but unmet condition, or unable when you could not check.'),
     JSON.stringify({ instruction, condition, delivery, sources: sources.map(({ ref, name }) => ({ ref, name })) })
   ]
     .filter(Boolean)

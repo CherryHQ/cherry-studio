@@ -209,6 +209,50 @@ describe('managed schedule settlement', () => {
     expect(notices()).toMatchObject([{ text }])
   })
 
+  it.each(['no-change', 'unable'] as const)('respects report-after-each-run despite a saved %s decision', (kind) => {
+    updatePlan({ delivery: 'always', condition: undefined })
+    const text = kind === 'no-change' ? 'No new issues.' : 'The report source was unavailable.'
+    const run = seedRun('completed', {
+      parts: [
+        {
+          type: 'dynamic-tool',
+          toolName: 'schedule_request_delivery',
+          toolCallId: 'decision',
+          state: 'output-available',
+          input: { outcome: kind },
+          output: { queued: true }
+        },
+        { type: 'text', text }
+      ]
+    })
+    expect(runs.requestManagedDeliveryTx(dbh.db, record(run.id)!, { kind, callId: 'decision' })).toBe(true)
+    expect(settle(run.id, 'completed')).toBe(true)
+    expect(record(run.id)).toMatchObject({ report: 'pending', requestedDelivery: { kind: 'automatic', text } })
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(true)
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(notices()).toMatchObject([{ text }])
+  })
+
+  it('does not publish a pre-tool draft as the final text of an always plan', () => {
+    updatePlan({ delivery: 'always', condition: undefined })
+    const run = seedRun('completed', {
+      parts: [
+        { type: 'text', text: 'Private notes before the check' },
+        {
+          type: 'dynamic-tool',
+          toolName: 'schedule_request_delivery',
+          toolCallId: 'check',
+          state: 'output-error',
+          input: { outcome: 'unable' },
+          errorText: 'Rejected'
+        }
+      ]
+    })
+    expect(settle(run.id, 'completed')).toBe(true)
+    expect(flushScheduledPublications(plan.reportSessionId)).toBe(false)
+    expect(notices()).toEqual([])
+  })
+
   it('does not publish silent output or a conditional request without the matching approved tool result', () => {
     const conditional = seedRun('completed', { parts: [{ type: 'text', text: 'Internal result' }] })
     application.get('DbService').withWriteTx((tx) =>
