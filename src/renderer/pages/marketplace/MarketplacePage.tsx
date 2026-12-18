@@ -178,7 +178,7 @@ export default function MarketplacePage() {
                 }>
                 <Icon className="size-3.5" strokeWidth={1.5} />
                 <span>{t(label)}</span>
-                <span className="text-foreground-tertiary text-xs font-normal tabular-nums">{counts[id] ?? '—'}</span>
+                <span className="text-xs font-normal tabular-nums">{counts[id] ?? '—'}</span>
               </Button>
             ))}
           </nav>
