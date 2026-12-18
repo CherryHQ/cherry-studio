@@ -9,11 +9,13 @@ import { serializeError } from '@main/ai/utils/serializeError'
 import { toExecutionFailure } from '@shared/ai/executionFailure'
 import { classifyErrorCategory } from '@shared/utils/errorCategory'
 
+import { classifyAiSdkFailure } from '../../failureFacts'
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
 import {
   createToolCallLimitStopCondition,
   getLastTerminalToolFailure,
   resolveContentFilterTerminalError,
+  resolveOutputTokenLimitTerminalError,
   resolveToolLoopTerminalError,
   stopOnTerminalToolFailure,
   trackSteerYieldStopCondition
@@ -159,6 +161,27 @@ describe('tool-loop termination', () => {
     await Promise.all(stopWhen.map(async (condition) => condition({ steps })))
 
     expect(resolveToolLoopTerminalError({ steps, stopWhen })).toBeUndefined()
+  })
+})
+
+describe('resolveOutputTokenLimitTerminalError', () => {
+  it('classifies only a truncated final step as an expected provider failure', () => {
+    const stop = { finishReason: 'stop' } as StepResult<ToolSet>
+    const length = { finishReason: 'length' } as StepResult<ToolSet>
+    expect(resolveOutputTokenLimitTerminalError([length, stop], 'length')).toBeUndefined()
+    const error = resolveOutputTokenLimitTerminalError([stop, length], 'stop')
+    expect(classifyAiSdkFailure(error)).toMatchObject({
+      source: 'provider',
+      kind: 'expected',
+      reason: 'output_token_limit_reached',
+      outcome: 'failed'
+    })
+    const serialized = serializeError(error)
+    expect(serialized).toMatchObject({ finishReason: 'length', i18nKey: 'output_token_limit_reached' })
+    const catalog = JSON.parse(
+      readFileSync(new URL('../../../../../../renderer/i18n/locales/en-us.json', import.meta.url), 'utf8')
+    )
+    expect(catalog).toHaveProperty([`error.${serialized.i18nKey}`])
   })
 })
 

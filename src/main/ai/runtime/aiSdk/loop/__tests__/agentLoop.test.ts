@@ -4,6 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type * as AiCore from '@cherrystudio/ai-core'
+import { PersistenceListener } from '@main/ai/streamManager/listeners/PersistenceListener'
+import { pipeStreamLoop } from '@main/ai/streamManager/pipeStreamLoop'
+import { serializeError } from '@main/ai/utils/serializeError'
 import { getSentryLogContext } from '@shared/utils/sentry'
 
 import { markTrustedLocalToolTerminalFailure } from '../localToolTerminalOutcome'
@@ -21,6 +24,7 @@ const TEST_USAGE = {
 
 vi.mock('@cherrystudio/ai-core', async (importOriginal) => ({
   ...(await importOriginal<typeof AiCore>()),
+  createExecutor: async () => ({ streamText: (await mockCreateAgent()).stream }),
   createAgent: (...args: unknown[]) => mockCreateAgent(...args)
 }))
 
@@ -373,6 +377,56 @@ describe('Agent', () => {
     await expect(agent.stream([], new AbortController().signal).getReader().read()).rejects.toMatchObject({
       name: 'ToolLoopTerminalError',
       i18nKey: 'tool_call_limit_reached'
+    })
+  })
+
+  it.each(['length', 'stop'] as const)(
+    'persists streamed text with the correct %s outcome without SDK steps',
+    async (finishReason) => {
+      mockStream(
+        [
+          { type: 'text-start', id: 'a' },
+          { type: 'text-delta', id: 'a', delta: 'Answer' },
+          { type: 'text-end', id: 'a' },
+          { type: 'finish', finishReason }
+        ],
+        { finishReason }
+      )
+      const onFinish = vi.fn()
+      const agent = await makeAgent({ hookParts: [{ onFinish }] })
+      const signal = new AbortController().signal
+      const { finalMessage, threw } = await pipeStreamLoop(agent.stream([], signal), signal, { onChunk: vi.fn() })
+      const persistAssistant = vi.fn()
+      const listener = new PersistenceListener({
+        topicId: 'topic',
+        backend: { kind: 'sqlite', persistAssistant },
+        onPersistFailed: vi.fn()
+      })
+      if (threw) await listener.onError({ status: 'error', finalMessage, error: serializeError(threw.error) })
+      else await listener.onDone({ status: 'success', finalMessage })
+
+      const text = { type: 'text', text: 'Answer' }
+      if (finishReason === 'length') {
+        const data = { name: 'OutputTokenLimitTerminalError', finishReason, i18nKey: 'output_token_limit_reached' }
+        expect(persistAssistant.mock.calls[0][0]).toMatchObject({
+          status: 'error',
+          finalMessage: { parts: [text, { type: 'data-error', data }] }
+        })
+        expect(onFinish).not.toHaveBeenCalled()
+      } else {
+        expect(persistAssistant.mock.calls[0][0]).toMatchObject({ status: 'success', finalMessage: { parts: [text] } })
+        expect(onFinish).toHaveBeenCalledOnce()
+      }
+    }
+  )
+
+  it('forwards length to the caller that owns the loop', async () => {
+    const finish = { type: 'finish', finishReason: 'length' } as const
+    mockStream([finish], { steps: [{ finishReason: 'length', toolResults: [] }], finishReason: 'length' })
+    const agent = await makeAgent({ contextOwner: 'caller' })
+    await expect(agent.stream([], new AbortController().signal).getReader().read()).resolves.toEqual({
+      value: finish,
+      done: false
     })
   })
 
