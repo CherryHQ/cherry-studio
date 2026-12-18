@@ -263,16 +263,11 @@ export async function prepareDurableDesktop(
       approvalRequiredTools: policies('required'),
       nonBypassableApprovalTools: policies('required', true),
       delegationTools: policies('delegation'),
-      ...(schedules &&
-        !restricted &&
+      ...(!restricted &&
         durableRoot && {
           canReadScheduleStatus: (name: string) =>
-            name === PA_SCHEDULE_STATUS_TOOL && !!durableRoot.getNativeRootThreadId()
-        }),
-      ...(!restricted &&
-        durableRoot && { canUseScheduleObservation: () => currentPaScheduleObservationAllowed(durableRoot) }),
-      ...(!restricted &&
-        durableRoot && {
+            name === PA_SCHEDULE_STATUS_TOOL && !!durableRoot.getNativeRootThreadId(),
+          canUseScheduleObservation: () => currentPaScheduleObservationAllowed(durableRoot),
           canStageScheduleNotice: (name: string) =>
             name === PA_SCHEDULE_DELIVERY_TOOL && currentPaScheduleNoticeAllowed(scheduledNoticeScope, session.id)
         }),
