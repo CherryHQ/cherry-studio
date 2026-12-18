@@ -365,7 +365,6 @@ export const PROVIDER_ICON_META_CATALOG = {
   'z-ai': zAiMeta,
   'zero-one': zeroOneMeta,
   zhida: zhidaMeta,
-  xapikey: xapikeyMeta,
   zhipu: zhipuMeta
 } as const satisfies Record<string, IconMeta>
 

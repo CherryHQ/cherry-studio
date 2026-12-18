@@ -368,7 +368,6 @@ export const PROVIDER_ICON_CATALOG = {
   'z-ai': ZAiIcon,
   'zero-one': ZeroOneIcon,
   zhida: ZhidaIcon,
-  xapikey: XapikeyIcon,
   zhipu: ZhipuIcon
 } as const satisfies Record<ProviderIconKey, CompoundIcon>
 

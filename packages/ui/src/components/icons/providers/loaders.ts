@@ -188,7 +188,6 @@ export const PROVIDER_ICON_LOADERS = {
   'z-ai': () => import('./z-ai').then(({ ZAiIcon }) => ZAiIcon),
   'zero-one': () => import('./zero-one').then(({ ZeroOneIcon }) => ZeroOneIcon),
   zhida: () => import('./zhida').then(({ ZhidaIcon }) => ZhidaIcon),
-  xapikey: () => import('./xapikey/xapikey').then(({ XapikeyIcon }) => XapikeyIcon),
   zhipu: () => import('./zhipu').then(({ ZhipuIcon }) => ZhipuIcon)
 } as const satisfies Record<ProviderIconKey, () => Promise<CompoundIcon>>
 
