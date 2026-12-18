@@ -22,6 +22,7 @@ import { gatewayClientOrigin, INTERNAL_CREDENTIAL_PREFIX } from '@shared/utils/a
 import { REDACTED } from '@shared/utils/redaction'
 
 import { isGatewayBindPermissionError, mapGatewayBindError } from './bindError'
+import type { GatewayAutoAttempt } from './gatewayRequest'
 import { isValidToken } from './middleware/auth'
 import { createGatewayObjectTransports } from './objectStream'
 import { getInterfaceMetadata, getRemoteAddressOptions } from './remoteAddresses'
@@ -616,6 +617,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
     traceContext?: InProcessUsageContext['traceContext']
     onRetryEvent?: (event: RetryPartData) => void
     onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+    autoAttempt?: GatewayAutoAttempt
   }) {
     const headers = new Headers()
     for (const [name, value] of Object.entries(input.headers ?? {})) {
@@ -632,6 +634,7 @@ export class ApiGatewayService extends BaseService implements Activatable {
         omitGeminiSignaturesFor: input.omitGeminiSignaturesFor,
         onRetryEvent: input.onRetryEvent,
         onModelTransportFailure: input.onModelTransportFailure,
+        autoAttempt: input.autoAttempt,
         reasoningEffort: input.reasoningEffort ?? 'default',
         serviceTier: input.serviceTier,
         fastMode: input.fastMode === true,
