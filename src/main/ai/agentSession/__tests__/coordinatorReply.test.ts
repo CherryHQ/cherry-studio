@@ -1,0 +1,291 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
+import {
+  assistantAssignmentTable as assignments,
+  assistantWorkTable as works
+} from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+import { coordinateProject } from '../coordinatorAssignments'
+import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
+import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
+import { listParentAssignments, replyToParent } from '../coordinatorReply'
+import { assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
+describe('scoped project replies', () => {
+  const dbh = setupTestDatabase()
+  let host: ReturnType<typeof seedCoordinatorTurn>
+  let root: string
+  let project: string
+  const text = 'Prepare the report. Verify risks.'
+  const reserve = (item = 1) => ({
+    project,
+    item,
+    title: 'Prepare the report.',
+    message: text,
+    acceptance: 'Verify risks.'
+  })
+  const all = () => dbh.db.select().from(works).all()
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'pa-assign-'))
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
+      key === 'feature.agents.builtin' ? path.resolve('resources/builtin-agents', file ?? '') : original(key, file)
+    )
+    host = seedCoordinatorTurn(dbh.db)
+    project = workspaces.findOrCreateByPath(root).id
+    pa.enableProject({ workspaceId: project })
+  })
+  afterEach(async () => {
+    runtimeDriverRegistry.clearForTest()
+    vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const replies = () =>
+    dbh.db
+      .select()
+      .from(inputs)
+      .all()
+      .filter((row) => row.delivery?.projectEvent)
+  const state = (id: string) => dbh.db.select().from(assignments).where(eq(assignments.deliveryId, id)).get()
+  const done = { message: 'Verified', final: true, outcome: 'success' as const }
+  const progress = { message: 'First pass', final: false }
+  function settle(turn: TrustedTurn) {
+    dbh.db.update(inputs).set({ status: 'success' }).where(eq(inputs.id, turn.turnRef)).run()
+    return messages.finalizeSessionDelivery({
+      requestSessionId: turn.sessionId,
+      requestMessageId: turn.sourceRef,
+      assistantMessageId: turn.turnRef,
+      outcome: 'success'
+    })
+  }
+  function begin() {
+    const origin = host.next('request', text)
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
+    return origin
+  }
+
+  it('releases the start, receives a worker completion and reports only the accepted result upwards', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const projectHost = seedCoordinatorTurn(dbh.db, project)
+    assertCoordinatorReceipt(projectHost.sessionId, a.deliveryId)
+    const turn = projectHost.receive(a.deliveryId)
+    expect(listParentAssignments(turn)).toMatchObject([{ acceptance: 'Verify risks.', revision: 1 }])
+    await expect(publishToUser(turn, { message: 'I should not publish' })).rejects.toThrow()
+    await expect(coordinateProject(turn, reserve(2))).rejects.toThrow()
+    const child = await dispatchWork(turn, { message: text })
+    expect(all().find((row) => row.deliveryId === child.deliveryId)).toMatchObject({
+      workspaceId: project,
+      ownerSessionId: turn.sessionId,
+      parentDeliveryId: a.deliveryId
+    })
+    expect(await dispatchWork(turn, { message: text })).toEqual(child)
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+    expect(settle(turn)).toBeNull()
+    expect(messages.getSessionMessage(turn.sessionId, a.deliveryId).delivery).toMatchObject({
+      status: 'consumed',
+      turnRef: null
+    })
+    expect(state(a.deliveryId)?.outcome).toBeNull()
+    expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'running' })
+    const answer = messages.saveMessage({
+      sessionId: child.sessionId,
+      parentId: child.deliveryId,
+      message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'details' }] } }
+    })
+    messages.linkReply(child.sessionId, [child.deliveryId], answer.id)
+    messages.claimSessionDeliveryTx(dbh.db, child.sessionId, child.deliveryId, answer.id)
+    const returned = messages.finalizeSessionDelivery({
+      requestSessionId: child.sessionId,
+      requestMessageId: child.deliveryId,
+      assistantMessageId: answer.id,
+      outcome: 'success'
+    })!
+    const feedback = projectHost.receive(returned.id)
+    expect(state(a.deliveryId)?.outcome).toBeNull()
+    expect(claimMissingResponses([feedback])).toEqual([])
+    const notice = await replyToParent(feedback, done)
+    expect(await replyToParent(feedback, done)).toEqual(notice)
+    expect(state(a.deliveryId)).toMatchObject({ outcome: 'success', finalDeliveryId: notice.deliveryId })
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([a.deliveryId])
+    expect(settle(feedback)).toBeNull()
+    expect(publications.conversation().entries.map((e) => e.kind)).toEqual(['input'])
+    const global = host.receive(notice.deliveryId)
+    expect(publications.work(a.assignmentRef).status).toBe('completed')
+    await publishToUser(global, { message: 'Final report' })
+    expect(publications.conversation().entries.map((e) => e.text)).toEqual([text, 'Final report'])
+  })
+
+  it('requires a current named choice when two assignments are open and never routes by the last input', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const b = await coordinateProject(origin, { ...reserve(2), title: 'Verify risks.' })
+    const projectHost = seedCoordinatorTurn(dbh.db, project)
+    const active = projectHost.receive(a.deliveryId)
+    const options = listParentAssignments(active)
+    expect(options).toHaveLength(2)
+    const first = options.find((row) => row.title === 'Prepare the report.')!.ref
+    await expect(replyToParent(active, done)).rejects.toMatchObject({ code: 'AMBIGUOUS_TARGET', choices: options })
+    expect(replies()).toHaveLength(0)
+    settle(active)
+    const next = projectHost.receive(b.deliveryId)
+    await expect(replyToParent(next, { ...done, assignment: first })).rejects.toThrow()
+    const assignment = listParentAssignments(next).find((row) => row.title === 'Prepare the report.')!.ref
+    const before = state(a.deliveryId)?.deadlineAt
+    const info = await replyToParent(next, { ...progress, assignment })
+    expect(await replyToParent(next, { ...progress, assignment })).toEqual(info)
+    expect(state(a.deliveryId)).toMatchObject({ outcome: null, deadlineAt: before })
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null])
+    const latest = host.next('later', 'A separate user request')
+    const end = await replyToParent(next, { ...done, assignment })
+    expect(await replyToParent(next, { ...done, assignment })).toEqual(end)
+    await expect(replyToParent(next, { ...progress, assignment, message: 'Late' })).rejects.toThrow()
+    await expect(replyToParent(next, { ...done, assignment, outcome: 'failed' })).rejects.toThrow()
+    expect(state(b.deliveryId)?.outcome).toBeNull()
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null, a.deliveryId])
+    expect(latest.sourceRef).not.toBe(origin.sourceRef)
+    expect(pa.readCoordinatorReceipt(host.sessionId, info.deliveryId)).toMatchObject({
+      kind: 'progress',
+      requestId: a.deliveryId
+    })
+    expect(pa.readCoordinatorReceipt(host.sessionId, end.deliveryId)).toMatchObject({
+      kind: 'final',
+      requestId: a.deliveryId
+    })
+    expect(publications.work(b.assignmentRef).status).toBe('running')
+  })
+
+  it('rolls back a failed final, races cancellation, and will not claim success for an unrelated branch', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const turn = owner.receive(a.deliveryId)
+    dbh.sqlite.exec(
+      "CREATE TEMP TRIGGER no_final BEFORE UPDATE OF final_delivery_id ON assistant_assignment BEGIN SELECT RAISE(ABORT,'fail at commit'); END;"
+    )
+    try {
+      await expect(replyToParent(turn, done)).rejects.toThrow()
+      expect(state(a.deliveryId)?.outcome).toBeNull()
+      expect(replies()).toHaveLength(0)
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER no_final')
+    }
+    await Promise.allSettled([cancelWork(origin, a.deliveryId), replyToParent(turn, done)])
+    const rows = replies()
+    expect(rows).toHaveLength(1)
+    expect(state(a.deliveryId)?.finalDeliveryId).toBe(rows[0].id)
+    expect(['success', 'cancelled']).toContain(state(a.deliveryId)?.outcome)
+    dbh.db.update(inputs).set({ parentId: origin.sourceRef }).where(eq(inputs.id, rows[0].id)).run()
+    expect(pa.readCoordinatorReceipt(host.sessionId, rows[0].id)).toBeUndefined()
+  })
+
+  it('closes a cancelled start once, rejects late work and does not interrupt a different active turn', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const turn = owner.receive(a.deliveryId)
+    owner.setWorkerTurn('something-else')
+    await cancelWork(origin, a.deliveryId)
+    await cancelWork(origin, a.deliveryId)
+    expect(state(a.deliveryId)?.outcome).toBe('cancelled')
+    await expect(replyToParent(turn, done)).rejects.toThrow()
+    await expect(dispatchWork(turn, { message: text })).rejects.toThrow()
+    expect(replies().map((r) => r.deliveryInReplyTo)).toEqual([a.deliveryId])
+    expect(owner.abort).not.toHaveBeenCalled()
+    expect(publications.work(a.assignmentRef).status).toBe('cancelled')
+  })
+
+  it('binds the advertised project command to the approved workspace, material and current revision', async () => {
+    const origin = begin()
+    const tool = (name: string) => createCoordinatorTools().find((t) => t.name === name)!
+    const projectTool = tool('coordinate_project')
+    const targets = listWorkTargets(origin).visible
+    const args = { ...reserve(), project: targets.workspaces.find((location) => location.project)!.ref }
+    const approved = projectTool.describeApproval!(origin, args)
+    expect(approved.preview).toMatchObject({
+      kind: 'dispatch-work',
+      scope: 'workspace',
+      excerpts: [text, 'Verify risks.']
+    })
+    const signal = new AbortController().signal
+    pa.updateProject(project, { expectedRevision: pa.resolveProject(project).revision, instructions: 'New scope' })
+    expect(await projectTool.execute(origin, args, signal, approved.identity)).toMatchObject({ isError: true })
+    expect(pa.resolveProject(project).binding).toBe('unbound')
+    const refresh = projectTool.describeApproval!(origin, args)
+    const accepted = await projectTool.execute(origin, args, signal, refresh.identity)
+    expect(JSON.parse(accepted.output)).toMatchObject({ accepted: true })
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const turn = owner.receive(all()[0].deliveryId)
+    const reply = tool('reply')
+    expect(await reply.execute(turn, { ...done, sessionId: host.sessionId }, signal)).toMatchObject({ isError: true })
+    expect(await reply.execute(turn, { message: 'missing outcome', final: true }, signal)).toMatchObject({
+      isError: true
+    })
+    expect(replies()).toHaveLength(0)
+    const committed = await reply.execute(turn, done, signal)
+    expect(JSON.parse(committed.output)).toMatchObject({ reported: true })
+    expect(replies()).toHaveLength(1)
+  })
+
+  it('never upgrades an internal progress event to a public completion or repeats a closed outcome', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const info = await replyToParent(start, progress)
+    const event = host.receive(info.deliveryId)
+    expect(claimMissingResponses([event])).toEqual([])
+    await expect(publishToUser(event, { message: 'Complete' })).rejects.toThrow()
+    await publishToUser(event, { message: 'Checking the numbers', kind: 'progress' })
+    expect(publications.conversation().entries.map((entry) => entry.kind)).toEqual(['input', 'progress'])
+    const final = await replyToParent(start, done)
+    await expect(publishToUser(event, { message: 'Stale progress', kind: 'progress' })).rejects.toThrow()
+    expect(state(a.deliveryId)?.finalDeliveryId).toBe(final.deliveryId)
+  })
+
+  it('gives a later project decision a scoped summary of earlier direct work without the other project or private title', async () => {
+    const earlier = host.next('previous', text + ' unrelated salary')
+    const previous = await dispatchWork(earlier, { title: 'unrelated salary', message: text, workspace_id: project })
+    await dispatchWork(earlier, { message: 'unrelated salary', item: 2 })
+    const item = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const turn = owner.receive(item.deliveryId)
+    const visible = listWorkTargets(turn).visible
+    expect(visible.previousWork).toEqual([{ title: text, status: 'accepted' }])
+    expect(JSON.stringify(visible)).not.toContain('unrelated salary')
+    expect(JSON.stringify(visible)).not.toContain(previous.sessionId)
+  })
+
+  it('rejects project peer work, a custom executor, and a forged start before spending any slot', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const turn = owner.receive(a.deliveryId)
+    await expect(dispatchWork(turn, { message: text, workspace_id: 'foreign' })).rejects.toThrow()
+    await expect(dispatchWork(turn, { message: text, target_agent_id: origin.agentId })).rejects.toThrow()
+    await expect(replyToParent(origin, done)).rejects.toThrow()
+    expect(listWorkTargets(turn).visible.sessions).toEqual([])
+    expect(all()).toHaveLength(1)
+    dbh.db.update(assignments).set({ replyAnchor: 'unrelated' }).where(eq(assignments.deliveryId, a.deliveryId)).run()
+    expect(pa.readCoordinatorReceipt(turn.sessionId, a.deliveryId)).toBeUndefined()
+    await expect(replyToParent(turn, done)).rejects.toThrow()
+    expect(replies()).toHaveLength(0)
+  })
+})

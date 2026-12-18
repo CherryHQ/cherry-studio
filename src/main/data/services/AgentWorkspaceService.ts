@@ -32,7 +32,8 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 
-import { bumpProjectRevisionForWorkspaceRenameTx } from './assistantProjects'
+import { advanceProjectRevisionTx } from './assistantAssignments'
+import { findProjectTx } from './assistantProjects'
 
 type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
 export type FindOrCreateAgentWorkspaceResult = { workspace: AgentWorkspaceEntity; created: boolean }
@@ -370,7 +371,9 @@ export class AgentWorkspaceService {
       () =>
         application.get('DbService').withWriteTx((tx) => {
           const result = this.updateTx(tx, id, dto)
-          if (result.renamed && bumpProjectRevisionForWorkspaceRenameTx(tx, id)) {
+          const project = result.renamed ? findProjectTx(tx, id) : undefined
+          if (project) {
+            advanceProjectRevisionTx(tx, project)
             result.effects.push({ endpoint: '/pa/scopes', kind: 'projection', entityIds: [id] })
           }
           return result

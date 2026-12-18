@@ -11,10 +11,18 @@ import { agentSessionMessageService as messages } from '@data/services/AgentSess
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
 import { agentWorkspaceEnvironmentService } from '@data/services/AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import {
+  activeAssignmentDeliveryTx,
+  currentChildWorkTx,
+  MAX_WORK_ITEMS,
+  readAssignmentTx,
+  readJointWorkTx
+} from '@data/services/assistantAssignments'
 import { projectWorkTitleTx } from '@data/services/assistantMaterials'
 import { assertProjectWorkAllowedTx, readProjectTx } from '@data/services/assistantProjects'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService as works } from '@data/services/AssistantWorkService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { isCoordinatorAgentTx } from '@data/services/utils/coordinatorAgent'
 import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
 import {
@@ -33,6 +41,7 @@ import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
 
 import { assertMaterialReader } from './coordinatorMaterialAccess'
 import { selectedProjectTx } from './coordinatorProjects'
+import { closeCancelledAssignment, listParentAssignments } from './coordinatorReply'
 import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
 
 export type WorkInput = {
@@ -41,6 +50,8 @@ export type WorkInput = {
   source_excerpts?: readonly string[]
   title?: string
   item?: number
+  group?: { items: string[] }
+  transfer?: boolean
   target_agent_id?: string
   target_session_id?: string
   workspace_id?: string
@@ -51,7 +62,7 @@ export type WorkInput = {
 
 export type WorkReceipt = Pick<AssistantWorkRow, 'workRef' | 'revision' | 'sessionId' | 'deliveryId'>
 
-function digest(parts: readonly unknown[]) {
+export function digest(parts: readonly unknown[]) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('base64url')
 }
 
@@ -64,7 +75,8 @@ function conflict(): never {
 }
 
 function assertAvailable(origin: TrustedTurn) {
-  assertCoordinatorTurn(origin, { interactiveOnly: true })
+  const project = pa.getCoordinatorBinding(origin.sessionId)?.workspaceId
+  assertCoordinatorTurn(origin, { interactiveOnly: !project })
   if (
     application.get('AgentSessionDeliveryService').isWriteQuiesced ||
     application.get('AiStreamManager').isWriteQuiesced
@@ -72,7 +84,7 @@ function assertAvailable(origin: TrustedTurn) {
     throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
 }
 
-function assertSelectedWork(tx: DbOrTx, origin: TrustedTurn, ref?: string, revision?: number) {
+export function assertSelectedWork(tx: DbOrTx, origin: TrustedTurn, ref?: string, revision?: number) {
   const selected = publications.selectionTx(tx, origin.sessionId, origin.sourceRef)
   if (selected && (selected.workRef !== ref || selected.expectedRevision !== revision)) conflict()
 }
@@ -84,15 +96,33 @@ function currentWork(tx: DbOrTx, owner: string, ref: string, revision?: number) 
   return work
 }
 
-function directoryIdentity(path: string) {
+export function directoryIdentity(path: string) {
   const canonical = realpathSync(path)
   const info = statSync(canonical, { bigint: true })
   if (!info.isDirectory()) conflict()
   return [canonical, String(info.dev), String(info.ino)]
 }
 
+function projectHandoffTx(tx: DbOrTx, origin: TrustedTurn) {
+  const binding = pa.getCoordinatorBindingTx(tx, origin.sessionId)
+  if (!binding?.workspaceId) return
+  const parent = pa.readProjectHandoffTx(tx, origin.sessionId, origin.sourceRef)
+  if (!parent) conflict()
+  return parent
+}
+
 function scopedInput(tx: DbOrTx, origin: TrustedTurn, input: WorkInput): WorkInput {
   const scope = selectedProjectTx(tx, origin)
+  const parent = projectHandoffTx(tx, origin)
+  if (
+    parent &&
+    (input.target_agent_id ||
+      input.target_session_id ||
+      input.transfer ||
+      input.environment ||
+      (input.workRef && works.currentTx(tx, input.workRef)?.parentDeliveryId !== parent.deliveryId))
+  )
+    conflict()
   if (!scope) return input
   if (input.workspace_id && input.workspace_id !== scope) conflict()
   return { ...input, workspace_id: scope }
@@ -108,7 +138,8 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     title.length > 140 ||
     !Number.isSafeInteger(item) ||
     item < 1 ||
-    item > 64 ||
+    item > MAX_WORK_ITEMS ||
+    (input.transfer && (!input.workRef || !input.target_session_id)) ||
     (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
     (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
   )
@@ -123,10 +154,12 @@ function dispatchIntent(origin: TrustedTurn, input: WorkInput) {
     input.workRef,
     input.expectedRevision,
     input.attachments ?? [],
-    input.source_excerpts ?? []
+    input.source_excerpts ?? [],
+    ...(input.group || input.transfer ? [input.group?.items, input.transfer] : [])
   ])
   function existing(tx: DbOrTx) {
-    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
+    const parentId = input.workRef ? undefined : projectHandoffTx(tx, origin)?.deliveryId
+    const row = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item, parentId)
     if (!row) return undefined
     if (row.fingerprint !== fingerprint) conflict()
     works.verifyTx(tx, row, origin.sessionId, row.sessionId, false)
@@ -149,8 +182,18 @@ export function describeDispatchWork(origin: TrustedTurn, requested: WorkInput) 
   }
   assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
   const prior = input.workRef ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision) : undefined
-  const sessionId = prior?.sessionId ?? input.target_session_id
-  const target = sessionId ? works.resolveTargetTx(tx, origin.sessionId, sessionId, prior) : undefined
+  const sessionId = input.transfer ? input.target_session_id : (prior?.sessionId ?? input.target_session_id)
+  const target = sessionId
+    ? works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : prior)
+    : undefined
+  if (
+    input.transfer &&
+    (!target?.grantId ||
+      prior?.workspaceId !== target.workspaceId ||
+      prior.sessionId === sessionId ||
+      readAssignmentTx(tx, prior.deliveryId))
+  )
+    conflict()
   if (
     (!prior && sessionId && !target?.grantId) ||
     (prior && input.target_session_id && sessionId !== input.target_session_id)
@@ -288,13 +331,15 @@ export async function dispatchWork(
     assertAvailable(origin)
     const replay = existing(tx)
     if (replay) return { row: replay }
+    const parent = projectHandoffTx(tx, origin)
     if (approvedIdentity && describeDispatchWork(origin, input).identity !== approvedIdentity) conflict()
     assertSelectedWork(tx, origin, input.workRef, input.expectedRevision)
     const previous = input.workRef
       ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
       : undefined
-    const existingId = previous?.sessionId ?? input.target_session_id
+    const existingId = input.transfer ? input.target_session_id : (previous?.sessionId ?? input.target_session_id)
     const sessionId = existingId ?? uuidv4()
+    if (existingId && application.getExisting('AgentLifecycleService')?.isAssignmentTargetLocked(existingId)) conflict()
     const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
     if (!existingId) {
       const agentId =
@@ -323,9 +368,17 @@ export async function dispatchWork(
         input.environment ?? null
       )
     }
-    const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, previous)
+    const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, input.transfer ? undefined : previous)
     if (
-      (existingId && !previous && (!target.grantId || linked?.grantId !== target.grantId)) ||
+      input.transfer &&
+      (!previous ||
+        previous.sessionId === sessionId ||
+        previous.workspaceId !== target.workspaceId ||
+        readAssignmentTx(tx, previous.deliveryId))
+    )
+      conflict()
+    if (
+      (existingId && (!previous || input.transfer) && (!target.grantId || linked?.grantId !== target.grantId)) ||
       (input.target_session_id && input.target_session_id !== sessionId) ||
       (input.target_agent_id && input.target_agent_id !== target.agentId) ||
       (input.workspace_id && target.workspaceId !== input.workspace_id) ||
@@ -336,8 +389,8 @@ export async function dispatchWork(
 
     assertProjectWorkAllowedTx(tx, target.workspaceId)
     if (input.attachments?.length) assertMaterialReader(sessionId, target.agentId)
-    const prior = previous && works.verifyTx(tx, previous, origin.sessionId, sessionId)
-    const anchor = prior?.replyId ?? previous?.deliveryId ?? target.anchorId
+    const prior = previous && works.verifyTx(tx, previous, origin.sessionId, previous.sessionId)
+    const anchor = input.transfer ? target.anchorId : (prior?.replyId ?? previous?.deliveryId ?? target.anchorId)
     const request = messages.acceptCoordinatorDeliveryTx(tx, {
       senderAgentId: origin.agentId,
       senderSessionId: origin.sessionId,
@@ -360,7 +413,9 @@ export async function dispatchWork(
       agentId: target.agentId,
       workspaceId: target.workspaceId,
       environmentId: target.environmentId,
-      grantId: target.grantId
+      grantId: target.grantId,
+      parentDeliveryId: parent?.deliveryId,
+      jointItems: input.group?.items
     })
     if (materials.length) bindMaterialsTx(tx, request.id, materials)
     return { row, request, seeded }
@@ -381,12 +436,27 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
   const work = works.byDeliveryTx(db, deliveryId)
   if (!work || work.ownerSessionId !== origin.sessionId) throw DataApiErrorFactory.notFound('Work')
   const { sessionId } = work
+  let stopChildren = false
   await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
     assertAvailable(origin)
     assertSelectedWork(db, origin, work.workRef, work.revision)
     works.verifyTx(db, work, origin.sessionId, sessionId)
     const request = messages.getSessionMessage(sessionId, deliveryId)
     const delivery = request.delivery
+    if (readAssignmentTx(db, deliveryId)) {
+      closeCancelledAssignment(origin, work)
+      if (readAssignmentTx(db, deliveryId)?.outcome !== 'cancelled') return
+      stopChildren = true
+      const active = activeAssignmentDeliveryTx(db, work)
+      if (active?.turnRef)
+        await application.get('AgentSessionRuntimeService').interruptDelivery(sessionId, active.turnRef)
+      if (delivery?.status === 'accepted')
+        messages.failSessionDelivery(request, {
+          code: 'CANCELLED',
+          message: 'Project assignment cancelled before start'
+        })
+      return
+    }
     if (delivery?.status === 'accepted') {
       const reply = messages.failSessionDelivery(request, { code: 'CANCELLED', message: 'Work cancelled before start' })
       if (reply) application.get('AgentSessionDeliveryService').kick(reply.sessionId)
@@ -399,6 +469,22 @@ export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promi
     )
       throw DataApiErrorFactory.resourceLocked('Work', work.workRef, 'unconfirmed turn ownership')
   })
+  if (!stopChildren) return
+  // A parent lock is never held while waiting for a child topic.
+  for (const child of currentChildWorkTx(db, deliveryId)) {
+    await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(child.sessionId), async () => {
+      if (
+        readAssignmentTx(db, deliveryId)?.outcome !== 'cancelled' ||
+        works.currentTx(db, child.workRef)?.deliveryId !== child.deliveryId
+      )
+        return
+      const request = messages.getSessionMessage(child.sessionId, child.deliveryId)
+      if (request.delivery?.status === 'accepted')
+        messages.failSessionDelivery(request, { code: 'CANCELLED', message: 'Project assignment cancelled' })
+      if (request.delivery?.status === 'delivering' && request.delivery.turnRef)
+        await application.get('AgentSessionRuntimeService').interruptDelivery(child.sessionId, request.delivery.turnRef)
+    })
+  }
 }
 
 function resolve<T>(entries: Map<string, T>, ref?: string) {
@@ -417,6 +503,7 @@ export function listWorkTargets(origin: TrustedTurn) {
   const db = application.get('DbService').getDb()
   const scope = selectedProjectTx(db, origin)
   const project = scope ? readProjectTx(db, scope).scope : undefined
+  const asProject = !!pa.getCoordinatorBindingTx(db, origin.sessionId)?.workspaceId
   const work = works.listCurrent(origin.sessionId, db, scope).flatMap(({ work, status, delivery }) => {
     try {
       works.verifyTx(db, work, origin.sessionId, work.sessionId)
@@ -425,21 +512,32 @@ export function listWorkTargets(origin: TrustedTurn) {
       throw error
     }
     const ref = key('w', work.workRef, work.revision)
+    const assignment = readAssignmentTx(db, work.deliveryId)
+    const joint = readJointWorkTx(db, work.deliveryId)
     current.set(ref, work)
-    const results =
-      status === 'consumed' && delivery?.outcome === 'success'
-        ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
-            const ref = key('r', work.workRef, work.revision, fileEntryId)
-            files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
-            return { ref, name }
-          })
-        : []
+    const results = (
+      assignment ? assignment.outcome === 'success' : status === 'consumed' && delivery?.outcome === 'success'
+    )
+      ? publications.work(work.workRef, scope).artifacts.map(({ fileEntryId, name }) => {
+          const ref = key('r', work.workRef, work.revision, fileEntryId)
+          files.set(ref, { deliveryId: work.deliveryId, fileEntryId })
+          return { ref, name }
+        })
+      : []
     return [
       {
         ref,
         title: scope ? projectWorkTitleTx(db, work) : work.title,
-        status,
-        outcome: delivery?.outcome,
+        status: assignment
+          ? assignment.outcome
+            ? 'consumed'
+            : status === 'accepted'
+              ? 'accepted'
+              : 'delivering'
+          : status,
+        outcome: assignment ? assignment.outcome : delivery?.outcome,
+        ...(assignment && { projectAssignment: true }),
+        ...(joint && { joint: { ready: joint.ready, missing: joint.missing } }),
         ...(results.length ? { results } : {})
       }
     ]
@@ -454,6 +552,21 @@ export function listWorkTargets(origin: TrustedTurn) {
     return { ref, name: row.name }
   }
   const locations = works.locations()
+  const projects = new Map(pa.listProjects().map((item) => [item.workspaceId, item]))
+  const global = asProject && scope ? pa.getGlobalBindingTx(db) : undefined
+  const previousWork =
+    global && scope
+      ? works.listCurrent(global.mainSessionId, db, scope).flatMap(({ work }) => {
+          if (readAssignmentTx(db, work.deliveryId)) return []
+          try {
+            const card = publications.work(work.workRef, scope)
+            return [{ title: card.title, status: card.status }]
+          } catch (error) {
+            if (isDataApiError(error)) return []
+            throw error
+          }
+        })
+      : undefined
   const visible = {
     ...(project && {
       project: {
@@ -464,24 +577,38 @@ export function listWorkTargets(origin: TrustedTurn) {
         instructions: project.instructions
       }
     }),
-    materials: coordinatorAttachmentLabels(messages.getSessionMessage(origin.sessionId, origin.sourceRef).data.parts),
+    ...(asProject && { assignments: listParentAssignments(origin), previousWork }),
+    materials: coordinatorAttachmentLabels(
+      messages.getSessionMessage(
+        origin.sessionId,
+        pa.readProjectHandoffTx(db, origin.sessionId, origin.sourceRef)?.deliveryId ?? origin.sourceRef
+      ).data.parts
+    ),
     requests: (origin.sourceRefs ?? [origin.sourceRef]).map((id) => coordinatorInputRef(origin.sessionId, id)),
     work,
-    agents: agentService
-      .listAgents()
-      .agents.filter(
-        (a) => runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
-      )
-      .map((a) => choice(agents, 'a', a)),
-    sessions: works
-      .listLinked(origin.sessionId)
-      .filter((s) => !scope || s.workspaceId === scope)
-      .map((s) => choice(linked, 's', s, s.grantId)),
+    agents: asProject
+      ? []
+      : agentService
+          .listAgents()
+          .agents.filter(
+            (a) =>
+              runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
+          )
+          .map((a) => choice(agents, 'a', a)),
+    sessions: asProject
+      ? []
+      : works
+          .listLinked(origin.sessionId)
+          .filter((s) => !scope || s.workspaceId === scope)
+          .map((s) => choice(linked, 's', s, s.grantId)),
     workspaces: locations.workspaces
       .filter((w) => !scope || w.id === scope)
       .map((w) => ({
         ...choice(workspace, 'p', w),
-        environments: locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
+        ...(projects.has(w.id) && { project: projects.get(w.id)!.state }),
+        environments: asProject
+          ? []
+          : locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
       }))
   }
   return {
@@ -496,7 +623,12 @@ export function listWorkTargets(origin: TrustedTurn) {
     },
     file: (ref: string, work: AssistantWorkRow) => {
       const file = files.get(ref)
-      if (!file || file.deliveryId !== work.deliveryId) throw DataApiErrorFactory.notFound('Work file')
+      if (!file) throw DataApiErrorFactory.notFound('Work file')
+      if (file.deliveryId !== work.deliveryId) {
+        const joint = readJointWorkTx(db, work.deliveryId)
+        if (!joint?.ready || !joint.members.some((member) => member.deliveryId === file.deliveryId))
+          throw DataApiErrorFactory.notFound('Work file')
+      }
       return file.fileEntryId
     },
     agent: (ref?: string) => resolve(agents, ref),

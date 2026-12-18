@@ -78,6 +78,20 @@ describe('buildAgentUserContent', () => {
     expect(body).toContain('to_markdown')
   })
 
+  it.each(['progress', 'review'] as const)('identifies %s without disclosing private routing identifiers', (kind) => {
+    const content = buildAgentUserContent({
+      ...message([{ type: 'text', text: 'Check current work' }]),
+      delivery: {
+        ...delivery,
+        inReplyTo: null,
+        coordinated: true,
+        projectEvent: { kind, startId: 'private-start', sourceId: 'private-source', fingerprint: 'private-checksum' }
+      }
+    } as AgentSessionMessageEntity)
+    expect(content).toContain('"kind":"' + kind + '"')
+    expect(content).not.toContain('private-')
+  })
+
   it('frames an ordinary delivery without the report notice', () => {
     const content = buildAgentUserContent({
       id: 'delivery-1',

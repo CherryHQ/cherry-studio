@@ -45,6 +45,7 @@ export type WorkCardData = {
   owner: string
   status: 'accepted' | 'running' | 'completed' | 'failed' | 'cancelled' | 'blocked'
   blocker?: 'unavailable' | 'needs_review' | 'execution_failed' | 'approval'
+  missingItems?: string[]
   artifacts: WorkArtifact[]
   createdAt: number
 }

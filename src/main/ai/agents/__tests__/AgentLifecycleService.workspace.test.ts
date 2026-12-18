@@ -15,7 +15,8 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
-import { assistantProjectTable } from '@data/db/schemas/personalAssistant'
+import { assistantAssignmentTable, assistantProjectTable, assistantWorkTable } from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -164,6 +165,137 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
 
     await expect(lifecycle.archiveAgentSessions('agent')).resolves.toEqual({ deletedIds: ['user'] })
     expect(agentSessionService.getById('system').id).toBe('system')
+  })
+
+  it('rejects archive and reassignment for an ordinary session still used by a project assignment before stopping work', async () => {
+    const messages = agentSessionMessageService
+    const pa = personalAssistantService
+    const global = pa.ensureGlobal()
+    pa.enableProject({ workspaceId: 'user' })
+    const project = pa.ensureProjectCoordinator('user')
+    const source = messages.saveMessage({
+      sessionId: global.mainSessionId,
+      message: { role: 'user', data: { parts: [{ type: 'text', text: 'Keep the workspace result' }] } }
+    })
+    const reply = messages.saveMessage({
+      sessionId: global.mainSessionId,
+      message: { role: 'assistant', data: { parts: [] } }
+    })
+    const start = dbh.db.transaction((tx) =>
+      messages.acceptCoordinatorNoticeTx(tx, {
+        senderAgentId: global.agentId,
+        senderSessionId: global.mainSessionId,
+        senderMessageId: reply.id,
+        receiverSessionId: project.mainSessionId,
+        content: 'Keep the workspace result'
+      })
+    )
+    const projectReply = messages.saveMessage({
+      sessionId: project.mainSessionId,
+      message: { role: 'assistant', data: { parts: [] } }
+    })
+    const child = dbh.db.transaction((tx) =>
+      messages.acceptCoordinatorDeliveryTx(tx, {
+        senderAgentId: project.agentId,
+        senderSessionId: project.mainSessionId,
+        senderMessageId: projectReply.id,
+        receiverSessionId: 'user',
+        receiverPurpose: 'ordinary',
+        content: 'Retain the result'
+      })
+    )
+    dbh.db
+      .insert(assistantWorkTable)
+      .values([
+        {
+          deliveryId: start.id,
+          workRef: 'project',
+          revision: 1,
+          ownerSessionId: global.mainSessionId,
+          sourceId: source.id,
+          item: 1,
+          fingerprint: 'project',
+          title: 'Project',
+          sessionId: project.mainSessionId,
+          agentId: project.agentId,
+          workspaceId: 'user'
+        },
+        {
+          deliveryId: child.id,
+          workRef: 'child',
+          revision: 1,
+          ownerSessionId: project.mainSessionId,
+          sourceId: start.id,
+          item: 1,
+          fingerprint: 'child',
+          title: 'Child',
+          sessionId: 'user',
+          agentId: 'agent',
+          workspaceId: 'user',
+          parentDeliveryId: start.id
+        }
+      ])
+      .run()
+    dbh.db
+      .insert(assistantAssignmentTable)
+      .values({
+        deliveryId: start.id,
+        acceptance: 'Retain result',
+        replyAnchor: reply.id,
+        projectRevision: 1,
+        deadlineAt: Date.now() + 1000
+      })
+      .run()
+    messages.transitionSessionDelivery(project.mainSessionId, start.id, 'consumed', { expected: ['accepted'] })
+    messages.transitionSessionDelivery('user', child.id, 'consumed', { expected: ['accepted'] })
+    expect(messages.listRecoverableSessionDeliveries()).toEqual([])
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'replacement',
+        name: 'Replacement',
+        type: 'claude-code',
+        instructions: '',
+        orderKey: 'a1'
+      })
+      .run()
+    const cancelOwnedBy = vi.mocked(application.get('AgentDelegationService').cancelOwnedBy)
+    cancelOwnedBy.mockClear()
+    mocks.abortAndDrain.mockClear()
+    mocks.closeSessionForArchive.mockClear()
+    const locked = { code: 'RESOURCE_LOCKED' }
+    await expect(lifecycle.archiveSessions(['user'])).rejects.toMatchObject(locked)
+    await expect(lifecycle.deleteActiveSessionsPermanently(['user'])).rejects.toMatchObject(locked)
+    await expect(lifecycle.reassignSession('user', { agentId: 'replacement' })).rejects.toMatchObject(locked)
+    expect(() => agentSessionService.update('user', { agentId: 'replacement' })).toThrow(
+      expect.objectContaining(locked)
+    )
+    expect(cancelOwnedBy).not.toHaveBeenCalled()
+    expect(mocks.abortAndDrain).not.toHaveBeenCalled()
+    expect(mocks.closeSessionForArchive).not.toHaveBeenCalled()
+    expect(agentSessionService.getById('user').agentId).toBe('agent')
+    await expect(readFile(path.join(root, '2026-10-12', 'user', 'output.txt'), 'utf8')).resolves.toBe('user output')
+    expect(agentSessionService.update('user', { name: 'Renamed' }).name).toBe('Renamed')
+    await expect(lifecycle.archiveSessions(['system'])).resolves.toEqual({ deletedIds: ['system'] })
+  })
+
+  it('exposes only the overlapping assignment target while an archive waits for cancellation', async () => {
+    const entered = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.mocked(application.get('AgentDelegationService').cancelOwnedBy).mockImplementationOnce(async () => {
+      entered.resolve()
+      await release.promise
+    })
+    const archive = lifecycle.archiveSessions(['user'])
+    try {
+      await entered.promise
+      expect(lifecycle.isAssignmentTargetLocked('user')).toBe(true)
+      expect(lifecycle.isAssignmentTargetLocked('system')).toBe(false)
+    } finally {
+      release.resolve()
+    }
+    await expect(archive).resolves.toEqual({ deletedIds: ['user'] })
+    expect(lifecycle.isAssignmentTargetLocked('user')).toBe(false)
   })
 
   it.each(['active', 'paused', 'archived'] as const)(

@@ -23,6 +23,7 @@ import type {
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 
+import { readAssignmentTx, readJointWorkTx } from './assistantAssignments'
 import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
@@ -78,6 +79,34 @@ function receiptTx(tx: DbOrTx, work: AssistantWorkRow) {
     .get()
 }
 
+function jointResponseTx(tx: DbOrTx, sessionId: string, sourceId: string, work?: AssistantWorkRow) {
+  const deliveryId =
+    work?.deliveryId ??
+    tx
+      .select({ id: assignments.deliveryId })
+      .from(assignments)
+      .where(and(eq(assignments.ownerSessionId, sessionId), eq(assignments.sourceId, sourceId)))
+      .get()?.id
+  if (!deliveryId) return
+  const group = readJointWorkTx(tx, deliveryId)
+  if (!group) return
+  const intent = 'joint:' + group.members.map((row) => row.deliveryId).join(',')
+  const sent =
+    group.ready &&
+    !!tx
+      .select({ id: publications.id })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.sessionId, sessionId),
+          eq(publications.sourceId, group.sourceId),
+          eq(publications.intent, intent)
+        )
+      )
+      .get()
+  return { ...group, intent, sent }
+}
+
 function fileTx(tx: DbOrTx, id: string): WorkArtifact | undefined {
   const file = readMaterialFileEntryTx(tx, id)
   if (!file) return
@@ -102,16 +131,31 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
   try {
     const request = works.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
     if (projectId) card.workspaceId = projectId
+    const missing = readJointWorkTx(tx, work.deliveryId)?.missing
+    if (missing?.length) card.missingItems = missing
     card.owner = request.envelope.receiverSnapshot?.agentName ?? ''
-    if (request.status === 'accepted') return { ...card, status: 'accepted' }
-    if (request.status === 'delivering') return { ...card, status: 'running' }
+    const assignment = readAssignmentTx(tx, work.deliveryId)
+    if (assignment) {
+      if (assignment.needsReview) return { ...card, blocker: 'needs_review' }
+      if (assignment.outcome === 'cancelled') return { ...card, status: 'cancelled' }
+      if (assignment.outcome === 'failed') return { ...card, status: 'failed', blocker: 'execution_failed' }
+      if (assignment.outcome === 'partial') return { ...card, blocker: 'needs_review' }
+      if (!assignment.outcome) {
+        if (request.status === 'failed') return { ...card, blocker: 'needs_review' }
+        return { ...card, status: request.status === 'accepted' ? 'accepted' : 'running' }
+      }
+    }
+    if (!assignment && request.status === 'accepted') return { ...card, status: 'accepted' }
+    if (!assignment && request.status === 'delivering') return { ...card, status: 'running' }
     const code = request.envelope.error?.code
     if (code === 'EXTERNAL_OUTCOME_UNKNOWN') return { ...card, blocker: 'needs_review' }
-    if (code === 'CANCELLED' || request.envelope.outcome === 'interrupted') return { ...card, status: 'cancelled' }
-    if (request.status === 'failed' || request.envelope.outcome === 'failed') {
+    if (!assignment && (code === 'CANCELLED' || request.envelope.outcome === 'interrupted'))
+      return { ...card, status: 'cancelled' }
+    if (!assignment && (request.status === 'failed' || request.envelope.outcome === 'failed')) {
       return { ...card, status: 'failed', blocker: code?.includes('APPROVAL') ? 'approval' : 'execution_failed' }
     }
     const receipt = receiptTx(tx, work)
+    const joint = jointResponseTx(tx, work.ownerSessionId, work.sourceId, work)
     if (!receipt || pa.readCoordinatorReceipt(work.ownerSessionId, receipt.id, tx)?.outcome !== 'success') {
       return { ...card, blocker: 'needs_review' }
     }
@@ -120,6 +164,7 @@ function currentCardTx(tx: DbOrTx, work: AssistantWorkRow, projectId?: string | 
       status: 'completed',
       artifacts: resultsTx(tx, work, receipt.id),
       ...(receipt.status === 'consumed' &&
+        (!joint || (joint.ready && !joint.sent)) &&
         !answeredTx(tx, work.ownerSessionId, receipt.id) && { blocker: 'needs_review' as const })
     }
   } catch (error) {
@@ -192,12 +237,16 @@ class AssistantPublicationService {
     const work = works.byDeliveryTx(tx, receipt.requestId)
     if (!work || work.ownerSessionId !== sessionId) return
     const owner = inputTx(tx, sessionId, work.sourceId)
-    return owner ? { input: owner, work } : undefined
+    const progress = receipt.kind === 'progress'
+    if (progress && readAssignmentTx(tx, work.deliveryId)?.outcome) return
+    return owner ? { input: owner, work, progress } : undefined
   }
 
   claimMissingTx(tx: DbOrTx, sessionId: string, sourceId: string) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || answeredTx(tx, sessionId, sourceId)) return false
+    if (!target || target.progress || answeredTx(tx, sessionId, sourceId)) return false
+    const group = jointResponseTx(tx, sessionId, sourceId, target.work)
+    if (group && (!group.ready || group.sent)) return false
     if (
       !target.work &&
       tx
@@ -217,29 +266,43 @@ class AssistantPublicationService {
 
   publishTx(tx: DbOrTx, sessionId: string, sourceId: string, response: Response) {
     const target = this.recipientTx(tx, sessionId, sourceId)
-    if (!target || !response.text.trim()) unavailable()
-    const work = target.work ?? response.work
-    if (work) {
-      if (response.work && response.work.deliveryId !== work.deliveryId) unavailable()
-      if (!target.work && target.input.workRef) {
-        const { workRef, revision } = target.input
-        const ownRevision = work.sourceId === sourceId && revision !== null && work.revision === revision + 1
-        if (workRef !== work.workRef || (revision !== work.revision && !ownRevision)) unavailable()
-      }
-      works.verifyTx(tx, work, sessionId, work.sessionId)
+    if (!target || !response.text.trim() || (target.progress && response.kind !== 'progress')) unavailable()
+    const joint = response.kind === 'progress' ? undefined : jointResponseTx(tx, sessionId, sourceId, target.work)
+    if (joint && !joint.ready) unavailable()
+    const selected = target.work ?? response.work
+    const members = joint
+      ? joint.members.map((member) => {
+          const row = member.deliveryId && works.byDeliveryTx(tx, member.deliveryId)
+          if (!row) unavailable()
+          return row
+        })
+      : selected
+        ? [selected]
+        : []
+    const allowed = (row: AssistantWorkRow) => members.some((member) => member.deliveryId === row.deliveryId)
+    if ((response.work && !allowed(response.work)) || (target.work && !allowed(target.work))) unavailable()
+    if (selected && !target.work && target.input.workRef) {
+      const { workRef, revision } = target.input
+      const ownRevision = selected.sourceId === sourceId && revision !== null && selected.revision === revision + 1
+      if (workRef !== selected.workRef || (revision !== selected.revision && !ownRevision)) unavailable()
     }
+    for (const row of members) works.verifyTx(tx, row, sessionId, row.sessionId)
+    // Anchor a joint response to the same first item regardless of receipt order.
+    const work = members[0]
+    if (joint) sourceId = joint.sourceId
     const files: string[] = []
     if (response.attachments?.length) {
       if (!work) unavailable()
-      const card = currentCardTx(tx, work)
+      const artifacts = members.flatMap((row) => currentCardTx(tx, row).artifacts)
       for (const label of response.attachments) {
-        const file = card.artifacts.find((artifact) => artifact.fileEntryId === label)
+        const file = artifacts.find((artifact) => artifact.fileEntryId === label)
         if (!file || files.includes(file.fileEntryId)) unavailable()
         files.push(file.fileEntryId)
       }
     }
     const { kind, text } = response
-    const intent = kind === 'progress' ? (work ? `progress:${work.workRef}:${work.revision}` : kind) : 'response'
+    const intent =
+      kind === 'progress' ? (work ? `progress:${work.workRef}:${work.revision}` : kind) : (joint?.intent ?? 'response')
     const workRef = work?.workRef ?? null
     const revision = work?.revision ?? null
     const row = tx
@@ -292,13 +355,24 @@ class AssistantPublicationService {
     for (const { row, replyId, status, data } of rows) {
       if (row.kind === 'correction') continue
       const { id, kind, text, createdAt, workRef, revision, sourceId } = row
+      const sources =
+        row.files.length && row.intent.startsWith('joint:')
+          ? row.intent
+              .slice('joint:'.length)
+              .split(',')
+              .flatMap((id) => {
+                const member = works.byDeliveryTx(tx, id)
+                return member?.ownerSessionId === sessionId ? [member] : []
+              })
+          : [{ workRef, revision }]
       const attachments = row.files.flatMap((id, index) => {
         if (kind === 'input' && !hasMaterialFileRefTx(tx, sourceId, id)) return []
         if (
           kind !== 'input' &&
           !work.some(
             (card) =>
-              card.workRef === workRef && card.revision === revision && card.artifacts.some((a) => a.fileEntryId === id)
+              sources.some((member) => member.workRef === card.workRef && member.revision === card.revision) &&
+              card.artifacts.some((artifact) => artifact.fileEntryId === id)
           )
         )
           return []
@@ -337,7 +411,7 @@ class AssistantPublicationService {
               const card = currentCardTx(tx, work)
               return card.blocker === 'unavailable'
                 ? []
-                : [{ ...card, workspaceId, title: projectWorkTitleTx(tx, work) }]
+                : [{ ...card, missingItems: undefined, workspaceId, title: projectWorkTitleTx(tx, work) }]
             })
           : []
       )
@@ -362,7 +436,7 @@ class AssistantPublicationService {
       unavailable()
     const card = currentCardTx(tx, work)
     if (card.blocker === 'unavailable') unavailable()
-    return { ...card, workspaceId, title: projectWorkTitleTx(tx, work) }
+    return { ...card, missingItems: undefined, workspaceId, title: projectWorkTitleTx(tx, work) }
   }
 
   links() {

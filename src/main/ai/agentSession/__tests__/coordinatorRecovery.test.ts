@@ -1,0 +1,337 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
+import {
+  assistantAssignmentTable as assignments,
+  assistantWorkTable as works
+} from '@data/db/schemas/personalAssistant'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+
+import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
+import { coordinateProject } from '../coordinatorAssignments'
+import { dispatchWork, cancelWork, listWorkTargets } from '../coordinatorDispatch'
+import { listParentAssignments, replyToParent } from '../coordinatorReply'
+import { coordinatorService } from '../CoordinatorService'
+import { coordinatorRef, assertCoordinatorReceipt, type TrustedTurn } from '../paAccess'
+
+describe('coordinator responsibility recovery', () => {
+  const dbh = setupTestDatabase()
+  let host: ReturnType<typeof seedCoordinatorTurn>
+  let root: string
+  let project: string
+  const text = 'Prepare the report. Verify risks.'
+  const reserve = (item = 1) => ({
+    project,
+    item,
+    title: 'Prepare the report.',
+    message: text,
+    acceptance: 'Verify risks.'
+  })
+  const all = () => dbh.db.select().from(works).all()
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'pa-assign-'))
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
+      key === 'feature.agents.builtin' ? path.resolve('resources/builtin-agents', file ?? '') : original(key, file)
+    )
+    host = seedCoordinatorTurn(dbh.db)
+    project = workspaces.findOrCreateByPath(root).id
+    pa.enableProject({ workspaceId: project })
+  })
+  afterEach(async () => {
+    runtimeDriverRegistry.clearForTest()
+    vi.restoreAllMocks()
+    MockApplicationUtils.resetServices()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  const replies = () =>
+    dbh.db
+      .select()
+      .from(inputs)
+      .all()
+      .filter((row) => row.delivery?.projectEvent)
+  const state = (id: string) => dbh.db.select().from(assignments).where(eq(assignments.deliveryId, id)).get()
+  const done = { message: 'Verified', final: true, outcome: 'success' as const }
+  function settle(turn: TrustedTurn) {
+    dbh.db.update(inputs).set({ status: 'success' }).where(eq(inputs.id, turn.turnRef)).run()
+    return messages.finalizeSessionDelivery({
+      requestSessionId: turn.sessionId,
+      requestMessageId: turn.sourceRef,
+      assistantMessageId: turn.turnRef,
+      outcome: 'success'
+    })
+  }
+  function begin() {
+    const origin = host.next('request', text)
+    publications.recordInputTx(dbh.db, origin.sessionId, origin.sourceRef)
+    return origin
+  }
+
+  it('rechecks a consumed start once despite concurrent startup and a later sweep, then exposes missing evidence', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    settle(start)
+    expect(messages.listRecoverableSessionDeliveries(owner.sessionId)).toEqual([])
+    await Promise.all([reconcileAssignments(), reconcileAssignments()])
+    const review = state(a.deliveryId)?.reviewDeliveryId
+    expect(review).toBeTruthy()
+    expect(replies().map((row) => row.id)).toEqual([review])
+    assertCoordinatorReceipt(owner.sessionId, review!)
+    expect(messages.getSessionMessage(owner.sessionId, a.deliveryId).delivery?.status).toBe('consumed')
+    const follow = owner.receive(review!)
+    expect(listWorkTargets(follow).visible.assignments).toHaveLength(1)
+    settle(follow)
+    await reconcileAssignments()
+    expect(publications.work(a.assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
+    expect(replies()).toHaveLength(1)
+    expect(all()).toHaveLength(1)
+  })
+
+  it('never restarts a task while a child or a still unread receipt explains the wait', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    await reconcileAssignments()
+    expect(replies()).toHaveLength(0)
+    const pending = messages.getSessionMessage(child.sessionId, child.deliveryId)
+    const receipt = messages.failSessionDelivery(pending, { code: 'TARGET_UNAVAILABLE', message: 'Not reachable' })!
+    await reconcileAssignments()
+    expect(replies()).toHaveLength(0)
+    expect(state(a.deliveryId)?.outcome).toBeNull()
+    const report = owner.receive(receipt.id)
+    await replyToParent(report, { ...done, outcome: 'partial' })
+    settle(report)
+    await reconcileAssignments()
+    expect(state(a.deliveryId)).toMatchObject({ outcome: 'partial', reviewDeliveryId: null })
+    expect(replies()).toHaveLength(1)
+    expect(publications.work(a.assignmentRef)).toMatchObject({ blocker: 'needs_review' })
+  })
+
+  it.each(['workspace', 'project'] as const)(
+    'keeps queued assignments and child deliveries after a %s rename',
+    async (via) => {
+      const rename = (name: string) => {
+        if (via === 'workspace') workspaces.update(project, { name })
+        else pa.updateProject(project, { name, expectedRevision: pa.resolveProject(project).revision })
+      }
+      const a = await coordinateProject(begin(), reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      rename('Editing')
+      await reconcileAssignments()
+      expect(state(a.deliveryId)).toMatchObject({ projectRevision: 2, needsReview: false })
+      assertCoordinatorReceipt(owner.sessionId, a.deliveryId)
+      const started = owner.receive(a.deliveryId)
+      const child = await dispatchWork(started, { message: text })
+      settle(started)
+      rename('Review')
+      await reconcileAssignments()
+      expect(state(a.deliveryId)).toMatchObject({ projectRevision: 3, needsReview: false })
+      pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+      expect(all()).toHaveLength(2)
+    }
+  )
+
+  it('keeps the original unclaimed project and child inputs queued while paused and blocks archival', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const update = (state: 'paused' | 'active' | 'archived') =>
+      pa.updateProject(project, { state, expectedRevision: pa.resolveProject(project).revision })
+    update('paused')
+    expect(() => assertCoordinatorReceipt(owner.sessionId, a.deliveryId)).toThrow()
+    await reconcileAssignments()
+    expect(replies()).toHaveLength(0)
+    expect(messages.listAcceptedSessionDeliveries(owner.sessionId).map((row) => row.id)).toEqual([a.deliveryId])
+    expect(() => update('archived')).toThrow()
+    update('active')
+    assertCoordinatorReceipt(owner.sessionId, a.deliveryId)
+    const started = owner.receive(a.deliveryId)
+    const child = await dispatchWork(started, { message: text })
+    settle(started)
+    update('paused')
+    expect(() => pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)).toThrow()
+    expect(messages.getSessionMessage(child.sessionId, child.deliveryId).delivery?.status).toBe('accepted')
+    update('active')
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+    expect(state(a.deliveryId)?.projectRevision).toBe(pa.resolveProject(project).revision)
+    expect(all()).toHaveLength(2)
+  })
+
+  it('retains missing joint items and refuses to run an old project plan after the instructions change', async () => {
+    const a = await coordinateProject(begin(), { ...reserve(), group: { items: ['Report', 'Resume'] } })
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    pa.updateProject(project, { expectedRevision: 1, instructions: 'Use a different source.' })
+    await reconcileAssignments()
+    expect(() => assertCoordinatorReceipt(owner.sessionId, a.deliveryId)).toThrow()
+    expect(publications.work(a.assignmentRef)).toMatchObject({
+      status: 'blocked',
+      blocker: 'needs_review',
+      missingItems: ['Resume']
+    })
+    expect(messages.listAcceptedSessionDeliveries(owner.sessionId).map((row) => row.id)).toEqual([a.deliveryId])
+    expect(all()).toHaveLength(1)
+  })
+
+  it('does not renew an expired assignment or interrupt a newer turn during cancellation', async () => {
+    const origin = begin()
+    const a = await coordinateProject(origin, reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    settle(start)
+    dbh.db.update(assignments).set({ deadlineAt: 1 }).where(eq(assignments.deliveryId, a.deliveryId)).run()
+    await reconcileAssignments()
+    expect(replies()).toHaveLength(0)
+    expect(state(a.deliveryId)?.needsReview).toBe(true)
+    expect(() => pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)).toThrow()
+    await cancelWork(origin, a.deliveryId)
+    expect(messages.getSessionMessage(child.sessionId, child.deliveryId).delivery?.error?.code).toBe('CANCELLED')
+    expect(owner.abort).not.toHaveBeenCalled()
+    expect(state(a.deliveryId)?.outcome).toBe('cancelled')
+    expect(replies()).toHaveLength(1)
+  })
+
+  it('reuses the same child item on a later receipt turn and fills only the missing delivery', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const group = { items: ['Report', 'Risks'] }
+    const first = { message: 'Prepare the report.', group, item: 1 }
+    const child = await dispatchWork(start, first)
+    settle(start)
+    const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
+      code: 'TARGET_UNAVAILABLE',
+      message: 'Unavailable'
+    })!
+    const next = owner.receive(receipt.id)
+    const repeated = await dispatchWork(next, first)
+    expect(repeated).toEqual(child)
+    await expect(replyToParent(next, done)).rejects.toThrow()
+    const second = await dispatchWork(next, { message: 'Verify risks.', group, item: 2 })
+    expect(all().filter((work) => work.parentDeliveryId === a.deliveryId)).toHaveLength(2)
+    const items = listWorkTargets(next).visible.work
+    expect(items.map((item) => item.joint?.missing)).toEqual([[], []])
+    expect(items.every((item) => item.joint?.ready === false)).toBe(true)
+    expect(messages.listAcceptedSessionDeliveries(second.sessionId)).toHaveLength(1)
+  })
+
+  it('checks the lifecycle hold at the destination after preparation and before admission', async () => {
+    const origin = begin()
+    const owner = pa.ensureProjectCoordinator(project)
+    MockApplicationUtils.setService('AgentLifecycleService', {
+      isAssignmentTargetLocked: (id: string) => id === owner.mainSessionId
+    })
+    await expect(coordinateProject(origin, reserve())).rejects.toThrow()
+    expect(all()).toEqual([])
+    expect(messages.listAcceptedSessionDeliveries(owner.mainSessionId)).toHaveLength(0)
+    await dispatchWork(origin, { message: text, workspace_id: project })
+    expect(all()).toHaveLength(1)
+  })
+
+  it('keeps a held request queued without starving a later authorized decision on the same branch', async () => {
+    const first = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    pa.updateProject(project, { expectedRevision: 1, instructions: 'Use signed evidence.' })
+    const independent = host.next('other', text)
+    const later = await coordinateProject(independent, reserve())
+    const accepted = messages.listAcceptedSessionDeliveries(owner.sessionId)
+    expect(accepted.map((row) => row.id)).toEqual([first.deliveryId, later.deliveryId])
+    expect(coordinatorService.nextReceipt(owner.sessionId, accepted)?.id).toBe(later.deliveryId)
+    expect(messages.getSessionMessage(owner.sessionId, first.deliveryId).delivery?.status).toBe('accepted')
+  })
+
+  it.each(['review', 'receipt', 'unconfirmed receipt'] as const)(
+    'keeps the other assignment open after cancellation during a %s',
+    async (kind) => {
+      const origin = begin()
+      const a = await coordinateProject(origin, reserve())
+      const b = await coordinateProject(origin, reserve(2))
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      const initial = owner.receive(a.deliveryId)
+      const worker = kind !== 'review' ? await dispatchWork(initial, { message: text }) : null
+      settle(initial)
+      settle(owner.receive(b.deliveryId))
+      let next: string
+      if (worker) {
+        const child = messages.getSessionMessage(worker.sessionId, worker.deliveryId)
+        next = messages.failSessionDelivery(child, { code: 'TARGET_UNAVAILABLE', message: 'Needs a decision' })!.id
+      } else {
+        await reconcileAssignments()
+        next = state(a.deliveryId)!.reviewDeliveryId!
+      }
+      const active = owner.receive(next)
+      const confirmed = kind !== 'unconfirmed receipt'
+      owner.setWorkerTurn(confirmed ? active.turnRef : 'different-turn')
+      await cancelWork(origin, a.deliveryId)
+      await expect(replyToParent(active, done)).rejects.toThrow()
+      expect(state(a.deliveryId)?.outcome).toBe('cancelled')
+      expect(state(b.deliveryId)?.outcome).toBeNull()
+      if (confirmed) expect(owner.abort).toHaveBeenCalledExactlyOnceWith(owner.sessionId, active.turnRef)
+      else expect(owner.abort).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['expired', 'changed', 'flagged'] as const)(
+    'keeps a %s obligation out of new project turns',
+    async (reason) => {
+      const a = await coordinateProject(begin(), reserve())
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      settle(owner.receive(a.deliveryId))
+      if (reason === 'changed')
+        pa.updateProject(project, { expectedRevision: 1, instructions: 'Revised project instructions' })
+      else
+        dbh.db
+          .update(assignments)
+          .set(reason === 'expired' ? { deadlineAt: 1 } : { needsReview: true })
+          .where(eq(assignments.deliveryId, a.deliveryId))
+          .run()
+      const b = await coordinateProject(host.next('next', text), reserve())
+      const active = owner.receive(b.deliveryId)
+      const forged = coordinatorRef('d', owner.sessionId, active.sourceRef, a.assignmentRef, a.revision)
+      expect(listParentAssignments(active).map((choice) => choice.ref)).not.toContain(forged)
+      await expect(replyToParent(active, { ...done, assignment: forged })).rejects.toThrow()
+      expect(state(a.deliveryId)?.outcome).toBeNull()
+      await replyToParent(active, done)
+      expect(state(b.deliveryId)?.outcome).toBe('success')
+    }
+  )
+
+  it('allows a confirmed terminal settlement during pause without authorizing another dispatch', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const active = owner.receive(a.deliveryId)
+    pa.updateProject(project, { expectedRevision: 1, state: 'paused' })
+    workspaces.update(project, { name: 'Renamed during pause' })
+    await expect(dispatchWork(active, { message: text })).rejects.toThrow()
+    await replyToParent(active, done)
+    expect(state(a.deliveryId)?.outcome).toBe('success')
+  })
+
+  it('holds a damaged branch for review without recreating either side', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    settle(owner.receive(a.deliveryId))
+    dbh.db.update(inputs).set({ replyId: null }).where(eq(inputs.id, 'request')).run()
+    await reconcileAssignments()
+    expect(replies()).toHaveLength(0)
+    expect(state(a.deliveryId)?.needsReview).toBe(true)
+    expect(publications.work(a.assignmentRef).status).toBe('blocked')
+    expect(pa.ensureProjectCoordinator(project).mainSessionId).toBe(owner.sessionId)
+  })
+})

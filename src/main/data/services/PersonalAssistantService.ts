@@ -38,6 +38,8 @@ import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
+import { advanceProjectRevisionTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
+import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
@@ -138,25 +140,28 @@ class PersonalAssistantService {
   }
 
   updateProject(workspaceId: string, input: UpdateProject): ProjectScope {
-    const { scope, update } = application.get('DbService').withWriteTx((tx) => {
+    const { scope, update, resumed } = application.get('DbService').withWriteTx((tx) => {
       const current = readProjectTx(tx, workspaceId)
       if (input.expectedRevision !== current.revision)
         throw DataApiErrorFactory.conflict('The project has changed.', 'Project')
+      advanceProjectRevisionTx(tx, current, input)
       const update = input.name === undefined ? undefined : workspaces.updateTx(tx, workspaceId, { name: input.name })
-      tx.update(projects)
-        .set({
-          revision: current.revision + 1,
-          instructions: input.instructions,
-          state: input.state
-        })
-        .where(eq(projects.workspaceId, workspaceId))
-        .run()
-      return { scope: readProjectTx(tx, workspaceId).scope, update }
+      return {
+        scope: readProjectTx(tx, workspaceId).scope,
+        update,
+        resumed: current.state !== 'active' && input.state === 'active'
+      }
     })
     const effects: DataApiDataChangeEffect[] = [
       { endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }
     ]
     if (update?.renamed) effects.push(...update.effects)
+    if (resumed) application.getExisting('AgentSessionDeliveryService')?.kick()
+    effects.push(
+      { endpoint: '/pa/conversation' },
+      { endpoint: '/pa/works', kind: 'projection' },
+      { endpoint: '/pa/works/:id' }
+    )
     notifyDataApiDataChange(effects)
     return scope
   }
@@ -173,6 +178,10 @@ class PersonalAssistantService {
     sessionId: string,
     tx: DbOrTx = application.get('DbService').getDb()
   ): CoordinatorBinding | undefined {
+    return this.getCoordinatorBindingTx(tx, sessionId)
+  }
+
+  getCoordinatorBindingTx(tx: DbOrTx, sessionId: string): CoordinatorBinding | undefined {
     const global = this.readGlobalBinding(tx, 'empty')
     if (global?.mainSessionId === sessionId) return global
     const project = projectForSessionTx(tx, sessionId)
@@ -339,10 +348,44 @@ class PersonalAssistantService {
     })
   }
 
+  projectTurnTx(tx: DbOrTx, sessionId: string, inputId: string, turnRef?: string) {
+    const receipt = this.readCoordinatorReceipt(sessionId, inputId, tx)
+    if (receipt?.status !== 'delivering' || (turnRef && receipt.turnRef !== turnRef)) return
+    const work = works.byDeliveryTx(tx, receipt.requestId)
+    if (!work) return
+    const parent = work.parentDeliveryId ? works.byDeliveryTx(tx, work.parentDeliveryId) : work
+    if (!parent || parent.sessionId !== sessionId) return
+    const assignment = readAssignmentTx(tx, parent.deliveryId)
+    if (!assignment) return
+    works.verifyTx(tx, parent, parent.ownerSessionId, sessionId)
+    const project = readProjectTx(tx, parent.workspaceId)
+    if (assignment.finalDeliveryId) {
+      const final = readDelivery(tx, parent.ownerSessionId, assignment.finalDeliveryId)
+      if (final?.replyAnchor !== receipt.turnRef || final?.envelope.projectEvent?.sourceId !== inputId) return
+      return { parent, project, mode: 'replay' as const }
+    }
+    if (assignment.needsReview || assignment.deadlineAt <= Date.now()) return
+    if (project.state === 'paused' && project.revision === assignment.projectRevision + 1)
+      return { parent, project, mode: 'settle' as const }
+    if (project.state !== 'active' || project.revision !== assignment.projectRevision) return
+    return { parent, project, mode: 'active' as const }
+  }
+
+  readProjectHandoffTx(tx: DbOrTx, sessionId: string, inputId: string) {
+    const active = this.projectTurnTx(tx, sessionId, inputId)
+    return active?.mode === 'active' ? active.parent : undefined
+  }
+
   assertWorkDeliveryTx(tx: DbOrTx, sessionId: string, id: string) {
     const work = works.byDeliveryTx(tx, id)
-    const binding = this.getGlobalBindingTx(tx)
-    if (!work || !binding) throw DataApiErrorFactory.notFound('Work')
+    const binding = work && this.getCoordinatorBindingTx(tx, work.ownerSessionId)
+    if (!work || !binding || readAssignmentTx(tx, id)) throw DataApiErrorFactory.notFound('Work')
+    assertProjectClaimTx(tx, work)
+    if (binding.workspaceId) {
+      const parent = work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)
+      if (!parent || parent.outcome || work.workspaceId !== binding.workspaceId)
+        throw DataApiErrorFactory.notFound('Project assignment')
+    }
     const request = works.verifyTx(tx, work, binding.mainSessionId, sessionId)
     if (
       request.status !== 'accepted' ||
@@ -353,27 +396,111 @@ class PersonalAssistantService {
       throw DataApiErrorFactory.notFound('Delivery')
   }
 
-  readCoordinatorReceipt(sessionId: string, inputId: string, db: DbOrTx = application.get('DbService').getDb()) {
-    const binding = this.readGlobalBinding(db, 'empty')
-    if (binding?.mainSessionId !== sessionId) return undefined
+  assertCoordinatorClaimTx(tx: DbOrTx, sessionId: string, inputId: string) {
+    const receipt = this.readCoordinatorReceipt(sessionId, inputId, tx)
+    if (receipt?.status !== 'accepted') throw DataApiErrorFactory.notFound('Delivery', inputId)
+    const work = works.byDeliveryTx(tx, receipt.requestId)
+    if (!work) return
+    if (receipt.kind === 'final') assertProjectWorkAllowedTx(tx, work.workspaceId)
+    else assertProjectClaimTx(tx, work)
+    if (work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)?.outcome)
+      throw DataApiErrorFactory.notFound('Project assignment')
+  }
 
+  readCoordinatorReceipt(sessionId: string, inputId: string, db: DbOrTx = application.get('DbService').getDb()) {
+    const binding = this.getCoordinatorBindingTx(db, sessionId)
+    if (!binding) return undefined
     const receipt = readDelivery(db, sessionId, inputId)
     if (
-      !receipt?.requestId ||
+      !receipt ||
       (receipt.status !== 'accepted' && receipt.status !== 'delivering' && receipt.status !== 'consumed') ||
+      receipt.purpose !== 'coordinator' ||
+      receipt.agentId !== binding.agentId ||
       !matchesIdentity(receipt.envelope.receiver, sessionId, binding.agentId) ||
       receipt.envelope.replyPolicy !== 'none' ||
       receipt.envelope.delegation ||
       hasOtherDeliveryAuthority(receipt.envelope)
     )
       return undefined
-
-    const { sender } = receipt.envelope
+    if (receipt.status === 'delivering' && (receipt.replyId !== receipt.turnRef || !receipt.turnRef)) return undefined
+    if (receipt.status !== 'accepted') {
+      const reply = receipt.replyId && readReply(db, sessionId, receipt.replyId)
+      if (!reply || (receipt.status === 'consumed' && reply.status === 'pending')) return undefined
+    }
+    const { sender, projectEvent } = receipt.envelope
+    if (!receipt.requestId || projectEvent) {
+      if (!receipt.envelope.coordinated || receipt.envelope.sourceMessageId !== null || !receipt.replyAnchor) return
+      const kind = projectEvent?.kind ?? 'start'
+      const projectInput = kind === 'start' || kind === 'review'
+      const startId = projectEvent?.startId ?? inputId
+      const work = works.byDeliveryTx(db, startId)
+      const assignment = readAssignmentTx(db, startId)
+      if (!work || !assignment || receipt.requestId !== (kind === 'final' ? startId : null)) return
+      const global = this.readGlobalBinding(db, 'empty')
+      const project = this.getCoordinatorBindingTx(db, work.sessionId)
+      if (
+        !global ||
+        !project ||
+        global.mainSessionId !== work.ownerSessionId ||
+        project.workspaceId !== work.workspaceId
+      )
+        return
+      const remote = projectInput ? global : project
+      if (
+        (projectInput ? project : global).mainSessionId !== sessionId ||
+        !matchesIdentity(sender, remote.mainSessionId, remote.agentId)
+      )
+        return
+      try {
+        const start = works.verifyTx(
+          db,
+          work,
+          global.mainSessionId,
+          project.mainSessionId,
+          receipt.status !== 'consumed'
+        )
+        if (
+          start.envelope.sender.agentId !== global.agentId ||
+          hasOtherDeliveryAuthority(start.envelope) ||
+          start.envelope.delegation
+        )
+          return
+      } catch (error) {
+        if (isDataApiError(error)) return
+        throw error
+      }
+      if (projectInput) {
+        if (kind === 'review' && assignment.reviewDeliveryId !== inputId) return
+        if (receipt.status === 'accepted' && assignment.outcome) return
+      } else {
+        if (kind === 'final' && assignment.finalDeliveryId !== inputId) return
+        if (!readAgentSessionAncestry(db, sessionId, inputId).some((row) => row.id === assignment.replyAnchor)) return
+        const original = projectEvent && readDelivery(db, project.mainSessionId, projectEvent.sourceId)
+        const cancellation =
+          kind === 'final' &&
+          assignment.outcome === 'cancelled' &&
+          receipt.replyAnchor === startId &&
+          projectEvent?.sourceId === startId
+        if (!cancellation && (!original || original.replyId !== receipt.replyAnchor)) return
+      }
+      const outcome = kind === 'final' ? assignment.outcome : null
+      return {
+        kind,
+        requestId: startId,
+        workRef: work.workRef,
+        revision: work.revision,
+        outcome: outcome === 'cancelled' ? ('interrupted' as const) : outcome,
+        status: receipt.status,
+        turnRef: receipt.turnRef
+      }
+    }
+    if (binding.workspaceId && !receipt.envelope.coordinated) return undefined
     const request = readDelivery(db, sender.sessionId, receipt.requestId)
     if (
       !request ||
       (request.purpose !== 'worker' && !(request.purpose === 'ordinary' && request.envelope.coordinated)) ||
       request.envelope.coordinated !== receipt.envelope.coordinated ||
+      request.envelope.projectEvent ||
       request.agentId !== sender.agentId ||
       (request.status !== 'consumed' && request.status !== 'failed') ||
       request.requestId !== null ||
@@ -389,7 +516,8 @@ class PersonalAssistantService {
 
     const work = request.envelope.coordinated ? works.byDeliveryTx(db, receipt.requestId) : undefined
     if (request.envelope.coordinated) {
-      if (!work) return undefined
+      if (!work || (binding.workspaceId && (binding.workspaceId !== work.workspaceId || !work.parentDeliveryId)))
+        return undefined
       try {
         works.verifyTx(db, work, sessionId, sender.sessionId, receipt.status !== 'consumed')
       } catch (error) {
@@ -408,12 +536,6 @@ class PersonalAssistantService {
     }
     if (!readAgentSessionAncestry(db, sessionId, inputId).some((row) => row.id === request.replyAnchor))
       return undefined
-
-    if (receipt.status === 'delivering' && (receipt.replyId !== receipt.turnRef || !receipt.turnRef)) return undefined
-    if (receipt.status !== 'accepted') {
-      const reply = receipt.replyId && readReply(db, sessionId, receipt.replyId)
-      if (!reply || (receipt.status === 'consumed' && reply.status === 'pending')) return undefined
-    }
 
     return {
       requestId: receipt.requestId,

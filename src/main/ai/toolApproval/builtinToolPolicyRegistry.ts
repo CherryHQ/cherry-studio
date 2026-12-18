@@ -108,6 +108,8 @@ const BUILTIN_TOOL_POLICIES = {
   cherryConfigUpdate: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, CONFIG_UPDATE_TOOL_NAME, 'required', 'enforce'),
   cherrySessionDeliveries: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, SESSION_DELIVERIES_TOOL_NAME, 'auto'),
   cherryDispatchWork: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'dispatch_work', 'delegation'),
+  cherryCoordinateProject: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'coordinate_project', 'delegation'),
+  cherryReplyToCoordinator: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'reply', 'auto'),
   cherrySendToUser: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'send_to_user', 'auto'),
   cherryListWork: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'list_work', 'auto'),
   cherryCancelWork: tool(CHERRY_MCP_SERVER.CHERRY_TOOLS, 'cancel_work', 'auto'),

@@ -255,7 +255,10 @@ export function createPiInteractionPorts(
       )
         return undefined
       const root = options.root()
-      const work = name === coordinatorToolRuntimeName('dispatch_work') && options.workApprovals?.get(call.key)
+      const work =
+        (name === coordinatorToolRuntimeName('dispatch_work') ||
+          name === coordinatorToolRuntimeName('coordinate_project')) &&
+        options.workApprovals?.get(call.key)
       const preview =
         call.thread === root
           ? (work && work.view.preview) || coordinatorApprovalPreview(name, args, approval)

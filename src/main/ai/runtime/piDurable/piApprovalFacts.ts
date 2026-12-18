@@ -36,6 +36,7 @@ export interface PiApprovalContext {
   approvalRequiredTools: ReadonlySet<string>
   nonBypassableApprovalTools: ReadonlySet<string>
   delegationTools: ReadonlySet<string>
+  canDispatchProjectWork?(name: string): boolean
   builtinRole?: string
   getExternalMcpApproval?(toolName: string): 'auto' | 'prompt' | undefined
   /** Contained `bash` calls run in the connection's shell sandbox. */
@@ -55,6 +56,10 @@ const BEHAVIOR_META_TOOLS = new Set([
   'message_subagent',
   'stop_subagent'
 ])
+
+function disabledProjectTarget(input: Record<string, JsonValue>) {
+  return ['agent', 'session', 'environment', 'transfer'].some((key) => input[key] !== undefined)
+}
 
 /** Gather environment facts; the shared behavior gate decides whether the call may run. */
 export async function readPiApprovalFacts(
@@ -80,7 +85,15 @@ export async function readPiApprovalFacts(
   const externalMcpApproval = ctx.getExternalMcpApproval?.(name)
   const isNativeFileTool = category === 'read' || category === 'edit'
   const mcpApprovalRequired = externalMcpApproval === 'prompt'
-  const allowUnattended = headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool)
+  const projectDispatch =
+    !call.fromSubagent &&
+    interaction.currentTurn === 'headless' &&
+    interaction.userResponse === 'unavailable' &&
+    !interaction.readonlyEventTurn &&
+    !disabledProjectTarget(input) &&
+    ctx.canDispatchProjectWork?.(name) === true
+  const allowUnattended =
+    projectDispatch || (headlessToolsAuthorized && (externalMcpApproval === 'auto' || isNativeFileTool))
   const terminal =
     name === 'terminal_send' && typeof input.terminal_id === 'string'
       ? application
@@ -208,7 +221,7 @@ export async function readPiApprovalFacts(
           }
         }
       : {}),
-    ...(ctx.delegationTools.has(name)
+    ...(ctx.delegationTools.has(name) && !projectDispatch
       ? {
           delegation:
             interaction.currentTurn === 'headless' || interaction.userResponse === 'unavailable'

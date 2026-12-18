@@ -1,6 +1,7 @@
 import type { Schema } from '@earendil-works/pi-schema'
 import * as z from 'zod'
 
+import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
   describeDispatchWork,
@@ -9,6 +10,7 @@ import {
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
+import { AssignmentChoiceRequired, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
 export interface CoordinatorTool {
@@ -50,6 +52,8 @@ function tool<S extends z.ZodObject>(
         return { output: JSON.stringify(await execute(origin, parsed.data, signal, approvedIdentity)) }
       } catch (error) {
         signal.throwIfAborted()
+        if (error instanceof AssignmentChoiceRequired)
+          return { isError: true, output: JSON.stringify({ code: error.code, choices: error.choices }) }
         if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
         return {
           isError: true,
@@ -93,6 +97,18 @@ const dispatch = z.strictObject({
     .positive()
     .max(64)
     .describe('Stable position of this deliverable in the request, starting at 1. Reuse the same position on retry.'),
+  group: z
+    .strictObject({ items: z.array(z.string().trim().min(1).max(140)).min(2).max(64) })
+    .optional()
+    .describe(
+      'Only when the user requires a joint result. Give the same complete ordered list of deliverables on every item.'
+    ),
+  transfer: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Use only for an explicit transfer to another linked session in the same workspace. Supply both work and session.'
+    ),
   work: ref.optional().describe('Current work reference for a revision. Keep its original owner.'),
   agent: ref.optional().describe('Explicitly requested agent. Omit to use Cherry Assistant.'),
   session: ref.optional().describe('Only a session explicitly linked by the user.'),
@@ -108,6 +124,8 @@ function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatc
       message: args.message,
       title: args.title,
       item: args.item,
+      group: args.group,
+      transfer: args.transfer,
       attachments: args.attachments,
       source_excerpts: args.source_excerpts,
       target_agent_id: targets.agent(args.agent),
@@ -117,6 +135,33 @@ function resolveDispatchInput(origin: TrustedTurn, args: z.output<typeof dispatc
       workRef: work?.workRef,
       expectedRevision: work?.revision
     }
+  }
+}
+
+const projectRequest = dispatch
+  .omit({ transfer: true, session: true, agent: true, workspace: true, environment: true })
+  .extend({
+    project: ref.describe('An active project reference from list_work.'),
+    acceptance: z
+      .string()
+      .trim()
+      .min(1)
+      .describe('Use the exact part of the user request that defines the expected result.')
+  })
+function resolveProject(origin: TrustedTurn, args: z.output<typeof projectRequest>) {
+  const targets = listWorkTargets(origin)
+  const work = targets.work(args.work, args.item)
+  return {
+    project: targets.workspace(args.project)!,
+    message: args.message,
+    title: args.title,
+    item: args.item,
+    group: args.group,
+    acceptance: args.acceptance,
+    attachments: args.attachments,
+    source_excerpts: args.source_excerpts,
+    workRef: work?.workRef,
+    expectedRevision: work?.revision
   }
 }
 
@@ -143,6 +188,36 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         return describeDispatchWork(origin, resolveDispatchInput(origin, dispatch.parse(args)).input)
       }
     },
+    {
+      ...tool(
+        'coordinate_project',
+        'Ask a project coordinator to manage related work and report back. Use only for a project decision or coordination across work, with selected user excerpts.',
+        projectRequest,
+        async (origin, args, signal, approvedIdentity) => {
+          const receipt = await coordinateProject(origin, resolveProject(origin, args), signal, approvedIdentity)
+          return { accepted: true, work: listWorkTargets(origin).referenceFor(receipt.assignmentRef) }
+        }
+      ),
+      describeApproval(origin, args) {
+        return describeProjectAssignment(origin, resolveProject(origin, projectRequest.parse(args)))
+      }
+    },
+    tool(
+      'reply',
+      'Report to the assigning coordinator. A progress update leaves the assignment open. Send one final outcome only after checking the result. Use list_work to disambiguate assignments.',
+      z.strictObject({
+        request,
+        assignment: ref.optional(),
+        message: z.string().trim().min(1),
+        final: z.boolean(),
+        outcome: z.enum(['success', 'partial', 'failed', 'cancelled']).optional(),
+        attachments: z.array(ref).min(1).optional()
+      }),
+      async (origin, args) => {
+        await replyToParent(origin, args)
+        return { reported: true, final: args.final }
+      }
+    ),
     tool(
       'send_to_user',
       'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. To attach completed results supply the work and its file references from list_work. This never contacts a third party.',

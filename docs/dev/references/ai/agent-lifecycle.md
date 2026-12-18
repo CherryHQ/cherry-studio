@@ -99,7 +99,11 @@ to interrupt their generation.
 Clearing an Agent's conversations selects only active, ordinary-purpose conversations.
 An internal Personal Assistant worker can keep running under the same Agent. An
 explicit batch containing a managed Session fails before cancellation or runtime
-teardown. Main also protects the Agent and main Session in the global binding.
+teardown. Main protects global and project coordinator identities. A current
+open assignment also protects an ordinary linked destination and the related
+message anchors. The lifecycle owner checks the selected sessions before
+cancelling or closing work, holds only those destinations until cleanup ends,
+and checks the write again in SQLite. Unrelated sessions remain available.
 See [session visibility](agent-session-runtime.md#background-sessions-and-conversation-navigation).
 
 The Session menu separates recoverable **Archive** from red **Delete Permanently**.

@@ -483,6 +483,13 @@
       "when": 1797580091172,
       "tag": "0068_pa_project_bindings",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1797580113525,
+      "tag": "0069_pa_project_assignments",
+      "breakpoints": true
     }
   ],
   "version": "7"

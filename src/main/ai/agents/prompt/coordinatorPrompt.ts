@@ -1,4 +1,4 @@
-const RESULT_STATUSES = ['completed', 'failed', 'cancelled'] as const
+const RESULT_STATUSES = ['completed', 'failed', 'cancelled', 'partial'] as const
 
 export type CoordinatorFact =
   | { readonly kind: 'request'; readonly ref: string }

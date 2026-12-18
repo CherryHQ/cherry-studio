@@ -52,6 +52,12 @@ no public answer or work card, the host can request one correction. The
 continuation names only the outstanding references and leaves the prefix
 unchanged.
 
+A project start and a progress report each add a pending reference. A
+project at a decision point can use `list_work` to see the scoped titles and
+statuses of earlier direct work. This lookup leaves the global transcript
+in its own conversation. A final project report carries the outcome committed
+by the current project owner, even if the start turn has already ended.
+
 The original work receipt stays in native history. Its input ID locates the
 receipt even when two messages have identical text. For each model request,
 Main verifies the receipt and adds the same work reference used by `list_work` and its status

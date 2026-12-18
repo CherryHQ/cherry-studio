@@ -5,6 +5,11 @@ sources:
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
+  - src/main/ai/agentSession/coordinatorAssignments.ts
+  - src/main/ai/agentSession/coordinatorAssignmentRecovery.ts
+  - src/main/data/services/assistantAssignmentAnchors.ts
+  - src/main/ai/agentSession/coordinatorReply.ts
+  - src/main/data/services/assistantAssignments.ts
   - src/main/ai/agentSession/coordinatorMaterialAccess.ts
   - src/main/ai/agentSession/coordinatorProjects.ts
   - src/main/data/services/assistantProjects.ts
@@ -521,16 +526,21 @@ inputs are excluded from this fallback.
 
 ### Personal Assistant work requests
 
-Only the live Pi root of a bound coordinator receives `list_work`,
-`dispatch_work`, `cancel_work` and `send_to_user`. Main checks the native conversation, input,
+The global Pi root can discover `list_work`, `dispatch_work`, `coordinate_project`,
+`cancel_work` and `send_to_user`. A project handling a delegation has
+`list_work`, `dispatch_work` and `reply`. Main checks the native conversation, input,
 tool call, pending reply and permission policy at execution. A model uses short
 references from the current turn to select an authorized target. A turn can
 contain multiple user messages. Each keeps its own request reference.
 Dispatch, cancellation and publication require that reference when several
 requests are active. A read-only listing can recover missing references.
 A fork, a script or a guessed tool name cannot grant access. The host rejects a
-call when its approval policy changes before execution. Work dispatch and
-cancellation require an interactive coordinator turn.
+call when its approval policy changes before execution. New global dispatches
+and cancellations require an interactive coordinator turn. A project may
+dispatch within an approved, live assignment using the default worker in
+that workspace. This authority excludes custom agents, linked conversations,
+worktrees, other projects and child threads. Ordinary unattended turns keep
+their delegation restrictions.
 
 Main keys each accepted item by coordinator, original input and position in
 that request. Repeating identical input returns its receipt. Conflicting
@@ -538,6 +548,11 @@ parameters fail. Main creates a worker and its first `completion` delivery
 together with the work revision. The default executor is Cherry Assistant.
 An explicit workspace or worktree takes precedence over recent activity.
 An unscoped new worker receives a separate managed directory.
+Each accepted slot, including work assigned by the project, counts toward
+the original request's limit of 64. A transaction that rolls back leaves the
+slot available. A transfer to another linked session in the same workspace
+requires the exact current revision, the new grant and its original branch.
+It sends only the selected new instructions.
 
 Revisions retain the original branch, executor, workspace and environment.
 Linking an existing conversation records the user's selected anchor and a
@@ -559,6 +574,46 @@ active snapshot identifies the unfinished input on reopen. Main confirms
 the pending root only when the stored input binding, store and thread all
 match. The resumed worker must still pass the live tool and material checks.
 
+### Project assignments and replies
+
+`coordinate_project` commits a private `none` delivery, the accepted work
+revision and an `assistant_assignment` row. The start records the original
+reply anchor, project revision and acceptance criteria. Consuming the
+start releases the runtime turn. A later worker result can wake the same
+project session to decide what to report.
+
+`reply` uses the current assignment when there is one choice. Multiple
+choices require a fresh, named reference. A progress notice leaves
+`deliveryInReplyTo` empty and keeps the original deadline. Only the final
+notice references the start there. The final outcome and its delivery
+commit together. An identical retry returns that delivery, while a
+conflicting final or a late progress update fails. Public answers still
+require an authorized `send_to_user` call at the original entry.
+
+For an explicitly joint result, the first accepted item stores the ordered
+list of all deliverables. A later read can identify a missing item after a
+restart. The final publication waits for every current revision to reach a
+terminal outcome. A failure counts as an outcome. A new revision replaces
+only its own item. The original request and the ordered result identities
+deduplicate publication across separate receipt turns.
+
+A project's initial worker items retain their positions across later
+receipt and review turns. Main checks the new turn's identity while
+matching an earlier item's arguments and receipt. A changed item requires
+a new revision. Project pause keeps accepted work queued. A changed
+instruction or an older active decision that crossed the pause boundary
+requires review. Other eligible inputs on the branch can still run.
+
+After native recovery and on the existing delivery sweep, Main reconciles
+open project assignments. A pending worker or unread receipt explains
+the wait. When a successful start has neither, the owner may receive
+one review notice on the original branch. An unanswered review, lost
+evidence or the 24-hour review deadline marks the card for review.
+Progress cannot extend this deadline. Recovery never resubmits a consumed
+start. A pending assignment protects its source, target and branch anchors
+during archive, reassignment, deletion and editing. The lifecycle owner
+checks before teardown and the database checks again before mutation.
+
 ### Selected work materials
 
 The coordinator can enumerate the files attached to one request through
@@ -573,7 +628,9 @@ delivery, source, destination grant and attachment references together.
 A managed Pi delivery presents file handles for `read_file` and `to_markdown`.
 The active root tool call must still own the delivery. The host verifies each
 handle against that input, without scanning older attachments. Uploaded files
-retain their stored bytes. A directly referenced workspace file is read at
+retain their stored bytes. A second handoff rechecks the first delivery and
+the user's original selection. A project can return only the selected output
+files of the assignment's current workers. A directly referenced workspace file is read at
 its authorized path at execution time without relying on cached text. A changed
 binding, escaping symlink,
 removed source or revoked grant prevents another authorized read. Saving a

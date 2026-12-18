@@ -3,6 +3,7 @@ import { MockApplicationUtils } from '@test-mocks/main/application'
 import { eq } from 'drizzle-orm'
 import { vi } from 'vitest'
 
+import { application } from '@application'
 import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
@@ -12,11 +13,17 @@ import { createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
 /** Seed only the native call boundary. Work, deliveries and authorization use production services. */
-export function seedCoordinatorTurn(db: DbType) {
-  const { mainSessionId: sessionId, agentId } = personalAssistantService.ensureGlobal()
-  const contextId = 'native-context'
-  const nativeRoot = '4123'
-  db.insert(agentDurableStoreTable).values({ id: 'native-store', fileName: 'fixture.sqlite', state: 'bound' }).run()
+export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
+  const { mainSessionId: sessionId, agentId } = workspaceId
+    ? personalAssistantService.ensureProjectCoordinator(workspaceId)
+    : personalAssistantService.ensureGlobal()
+  const suffix = workspaceId ? '-' + sessionId : ''
+  const contextId = 'native-context' + suffix
+  const nativeRoot = workspaceId ? '5123' : '4123'
+  const previous = workspaceId ? application.getExisting('AgentSessionRuntimeService') : undefined
+  db.insert(agentDurableStoreTable)
+    .values({ id: 'native-store' + suffix, fileName: 'fixture' + suffix + '.sqlite', state: 'bound' })
+    .run()
   db.insert(agentSessionContextTable)
     .values({
       id: contextId,
@@ -24,7 +31,7 @@ export function seedCoordinatorTurn(db: DbType) {
       runtimeKind: 'pi-durable',
       status: 'active',
       nativeThreadId: nativeRoot,
-      durableStoreId: 'native-store'
+      durableStoreId: 'native-store' + suffix
     })
     .run()
   const kick = vi.fn()
@@ -37,8 +44,12 @@ export function seedCoordinatorTurn(db: DbType) {
     withDispatchLock: async (_topic: string, run: () => Promise<void>) => run()
   })
   MockApplicationUtils.setService('AgentSessionRuntimeService', {
-    inspect: (id: string) => (id === sessionId ? { status: 'active', assistantMessageId: active } : undefined),
-    getInteractionState: () => ({ currentTurn: headless ? 'headless' : 'interactive' }),
+    inspect: (id: string) =>
+      id === sessionId ? { status: 'active', assistantMessageId: active } : previous?.inspect(id),
+    getInteractionState: (id: string) =>
+      previous && id !== sessionId
+        ? previous.getInteractionState(id)
+        : { currentTurn: headless ? 'headless' : 'interactive' },
     getLiveAssistantMessageId: () => liveWorker,
     interruptDelivery: async (session: string, turn: string) => {
       if (liveWorker !== turn) return false

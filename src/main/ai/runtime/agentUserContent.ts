@@ -68,7 +68,7 @@ export function wrapAgentSessionDeliveryContent(message: AgentSessionMessageEnti
     message.delivery.coordinated
       ? {
           schema: 'cherry.work.v1',
-          kind: message.delivery.inReplyTo ? 'result' : 'request',
+          kind: message.delivery.inReplyTo ? 'result' : (message.delivery.projectEvent?.kind ?? 'request'),
           outcome: message.delivery.outcome
         }
       : {

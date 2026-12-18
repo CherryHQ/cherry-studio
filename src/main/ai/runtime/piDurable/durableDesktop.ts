@@ -2,7 +2,9 @@ import type { AgentChange, Storage } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { isGenUiToolName } from '@cherrystudio/gen-ui-protocol'
+import { readCoordinatedMaterialDeliveryTx } from '@data/services/assistantMaterials'
 import { mcpServerService } from '@data/services/McpServerService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
@@ -88,6 +90,8 @@ export async function prepareDurableDesktop(
     computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
     channelLinked: snapshot.linkedChannel !== null
   })
+  const projectRoot =
+    getCoordinatorRootThreadId && personalAssistantService.getCoordinatorBinding(session.id)?.workspaceId
   const coordinatorTools = createCoordinatorTools()
   const workApprovals = new Map<string, CoordinatorWorkApproval>()
   const coordinatorToolNames = new Set(coordinatorTools.map(({ name }) => coordinatorToolRuntimeName(name)))
@@ -221,7 +225,16 @@ export async function prepareDurableDesktop(
       autoApprovedTools: policies('auto'),
       approvalRequiredTools: policies('required'),
       nonBypassableApprovalTools: policies('required', true),
-      delegationTools: policies('delegation')
+      delegationTools: policies('delegation'),
+      ...(projectRoot && {
+        canDispatchProjectWork: (name: string) => {
+          if (name !== coordinatorToolRuntimeName('dispatch_work')) return false
+          const turn = application.get('AgentSessionRuntimeService').getLiveAssistantMessageId(session.id)
+          const tx = application.get('DbService').getDb()
+          const input = turn && readCoordinatedMaterialDeliveryTx(tx, session.id, turn)
+          return !!input && !!personalAssistantService.readProjectHandoffTx(tx, session.id, input.id)
+        }
+      })
     }
     const registry = native.createRegistry()
     const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
@@ -256,7 +269,11 @@ export async function prepareDurableDesktop(
     registry.install(createToolSearchExtension())
     registry.install(mcp.extension)
     if (durableRoot && getCoordinatorRootThreadId) {
-      registry.install(createDurableCoordinatorTools(native, durableRoot, approval, coordinatorTools, workApprovals))
+      // Reserve the entire namespace, but expose only the directions this fixed root can use.
+      const available = coordinatorTools.filter((tool) =>
+        projectRoot ? ['list_work', 'dispatch_work', 'reply'].includes(tool.name) : tool.name !== 'reply'
+      )
+      registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))
     }
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'

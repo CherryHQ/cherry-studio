@@ -314,7 +314,8 @@ requires approval.
 ## Personal Assistant approvals
 
 The existing Pi policy decides whether a call needs a decision. Under
-the default policy, `dispatch_work` waits for a reviewed delegation.
+the default policy, the global coordinator waits for a reviewed
+delegation for both `dispatch_work` and `coordinate_project`.
 Main shows the authorized destination, selected material and work
 revision. Linked conversations have a matching short label in the picker
 and preview. File numbers refer to the original input, even when only
@@ -326,6 +327,15 @@ An exact replay of previously accepted work reads its receipt without
 asking again. Main checks the original sender, input, item, argument
 fingerprint and current grant before returning it. A changed request
 cannot reuse the receipt.
+
+An approved project assignment lets the fixed project root use
+`dispatch_work` for its default executor in that workspace. Main verifies
+the active input, assignment, project revision and selected excerpts at
+the point of use. A custom executor, linked conversation, separate
+worktree or changed project needs a new user decision. Ordinary background
+turns, child threads and calls from Code Mode have no such authority.
+The project's `reply` tool can return a result only to its verified
+direct caller.
 
 The local publication tool `send_to_user` cannot address an external
 recipient. It does not satisfy a separate tool's approval requirement.

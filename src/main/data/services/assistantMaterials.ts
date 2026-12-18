@@ -17,6 +17,7 @@ import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
 import { withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
+import { readAssignmentTx } from './assistantAssignments'
 import { assistantWorkService } from './AssistantWorkService'
 import { personalAssistantService } from './PersonalAssistantService'
 
@@ -53,19 +54,23 @@ export function projectWorkTitleTx(tx: DbOrTx, work: AssistantWorkRow): string {
 
 export function readMaterialSourcePartsTx(tx: DbOrTx, source: MaterialSourceIdentity): CherryMessagePart[] {
   const row = tx
-    .select({ id: messages.id })
+    .select({ id: messages.id, status: messages.deliveryStatus })
     .from(messages)
     .where(
       and(
         eq(messages.sessionId, source.sessionId),
         eq(messages.id, source.sourceRef),
         eq(messages.role, 'user'),
-        eq(messages.status, 'success'),
-        isNull(messages.deliveryStatus)
+        eq(messages.status, 'success')
       )
     )
     .get()
   if (!row) throw unavailableMaterial()
+  if (row.status) {
+    const root = authorizedMaterialWorkTx(tx, source.sourceRef)
+    if (!root || root.sessionId !== source.sessionId || !readAssignmentTx(tx, source.sourceRef))
+      throw unavailableMaterial()
+  }
   return readMaterialPartsTx(tx, source.sessionId, source.sourceRef)
 }
 
@@ -117,8 +122,14 @@ export function readCoordinatedMaterialDeliveryTx(tx: DbOrTx, sessionId: string,
 
 export function verifyMaterialWorkTx(tx: DbOrTx, work: AssistantWorkRow): void {
   const request = assistantWorkService.verifyTx(tx, work, work.ownerSessionId, work.sessionId)
-  const binding = personalAssistantService.getGlobalBindingTx(tx)
-  if (binding?.mainSessionId !== work.ownerSessionId || binding.agentId !== request.envelope.sender.agentId)
+  const binding = personalAssistantService.getCoordinatorBindingTx(tx, work.ownerSessionId)
+  const parent = readAssignmentTx(tx, work.parentDeliveryId ?? work.deliveryId)
+  if (parent?.outcome === 'cancelled') throw unavailableMaterial()
+  if (
+    binding?.mainSessionId !== work.ownerSessionId ||
+    binding.agentId !== request.envelope.sender.agentId ||
+    (binding.workspaceId && (work.workspaceId !== binding.workspaceId || !work.parentDeliveryId))
+  )
     throw unavailableMaterial()
 }
 
@@ -136,7 +147,7 @@ export function authorizedMaterialWorkTx(tx: DbOrTx, requestId: string): Assista
 
 export function recordCoordinatorArtifactsTx(
   tx: DbOrTx,
-  request: NonNullable<ReturnType<typeof readCoordinatedMaterialDeliveryTx>>,
+  request: Pick<NonNullable<ReturnType<typeof readCoordinatedMaterialDeliveryTx>>, 'id' | 'data'>,
   artifacts: readonly CoordinatorArtifactRegistration[]
 ): void {
   const paths = new Set(artifacts.map(({ path }) => path))
