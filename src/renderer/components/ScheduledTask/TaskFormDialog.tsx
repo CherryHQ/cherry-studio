@@ -55,7 +55,7 @@ import { useChannels } from '@renderer/hooks/agent/useChannels'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentType } from '@shared/data/api/schemas/agents'
-import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
+import { getSessionWorkingDirectory, type AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { ScheduledTaskEntity } from '@shared/data/types/agent'
 import type { AgentTaskForm, AgentTaskPatch } from '@shared/ipc/schemas/ai'
@@ -423,6 +423,11 @@ const TaskConversationPicker: FC<{
     swrOptions: { keepPreviousData: false }
   })
   const items = sessions?.items ?? []
+  const nameCounts = new Map<string, number>()
+  for (const session of items) {
+    const name = session.name || t('common.unnamed')
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+  }
 
   return (
     <Select
@@ -439,6 +444,9 @@ const TaskConversationPicker: FC<{
         {items.map((session) => (
           <SelectItem key={session.id} value={session.id}>
             {session.name || t('common.unnamed')}
+            {(nameCounts.get(session.name || t('common.unnamed')) ?? 0) > 1 && getSessionWorkingDirectory(session) && (
+              <span className="ml-2 text-muted-foreground">{getSessionWorkingDirectory(session)}</span>
+            )}
           </SelectItem>
         ))}
       </SelectContent>
