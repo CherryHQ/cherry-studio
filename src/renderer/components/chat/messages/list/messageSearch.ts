@@ -1,8 +1,12 @@
 /** Coarse data matching for loaded messages outside the virtualized DOM. */
 
 import MarkdownIt from 'markdown-it'
+import rehypeParse from 'rehype-parse'
+import { unified } from 'unified'
+import { SKIP, visit } from 'unist-util-visit'
 
 import { findTextMatches } from '@renderer/utils/contentSearch'
+import { parseFileLinkTarget } from '@renderer/utils/filePath'
 import { markdownToPlainText } from '@renderer/utils/markdown'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -65,7 +69,23 @@ interface CachedSearchText {
 const partMatchCache = new WeakMap<object, CachedPartMatches>()
 const searchTextCache = new WeakMap<object, CachedSearchText>()
 const markdownParser = new MarkdownIt({ html: true })
+// This parser only projects visible text; link destinations are never rendered or opened.
+const validateMarkdownLink = markdownParser.validateLink
+markdownParser.validateLink = (url) => validateMarkdownLink(url) || (/^file:/i.test(url) && !!parseFileLinkTarget(url))
+const htmlParser = unified().use(rehypeParse, { fragment: true })
 const HTML_BREAK = /^<br[\s/>]/i
+
+function htmlBlockSearchText(source: string): string {
+  const chunks: string[] = []
+  visit(htmlParser.parse(source), (node) => {
+    if (node.type === 'text') chunks.push(node.value)
+    if (node.type === 'element') {
+      if (node.tagName === 'script' || node.tagName === 'style') return SKIP
+      if (node.tagName === 'br') chunks.push('\n')
+    }
+  })
+  return chunks.join('')
+}
 
 function markdownSearchText(source: string): string {
   if (!/<br[\s/>]/i.test(source)) return markdownToPlainText(source)
@@ -75,7 +95,7 @@ function markdownSearchText(source: string): string {
     .parse(source, {})
     .flatMap((block) => {
       if (block.type === 'fence' || block.type === 'code_block') return [block.content]
-      if (block.type === 'html_block') return [markdownToPlainText(block.content)]
+      if (block.type === 'html_block') return [htmlBlockSearchText(block.content)]
       if (!block.children) return []
       return [
         block.children
