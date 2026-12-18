@@ -63,6 +63,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
       if (key === 'agent.toolPermission.reasonLabel') return 'Reason'
       if (key === 'message.tools.cancelled') return 'Cancelled'
       if (key === 'message.tools.error') return 'Failed'
+      if (key === 'message.tools.labels.taskGet') return 'View task'
       if (key === 'message.tools.completed') return 'Completed'
       if (key === 'message.tools.invoking') return 'Running'
       if (key === 'message.tools.noData') return 'No data available for this tool'
@@ -670,7 +671,7 @@ describe('plan failure feedback', () => {
         : { kind: 'todo_write', todos: [], rawName: toolName }
       const view = buildView({ ...failure, toolName, callProviderMetadata: { cherry: { canonicalTool } } })
       render(<ToolPartRenderer view={view} />)
-      expect(screen.getByText(toolName)).toBeVisible()
+      expect(screen.getByText(toolName === 'TaskGet' ? 'View task' : toolName)).toBeVisible()
       expect(screen.getByText('Failed')).toBeVisible()
       expect(screen.getByRole('alert')).toHaveTextContent('Cannot save')
     }

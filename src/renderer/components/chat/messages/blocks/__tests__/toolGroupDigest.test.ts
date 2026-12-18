@@ -263,6 +263,21 @@ describe('toolGroupDigest', () => {
       expect(formatToolGroupDigest(digest, t)).toEqual({ summary: undefined, errorLabel: undefined })
     })
 
+    it('counts TaskGet as a visible call without an Updated plan summary', () => {
+      for (const item of [
+        makeToolItem('legacy', { name: 'TaskGet' }),
+        makeToolItem('canonical', { canonicalTool: { kind: 'task_control', action: 'get' } })
+      ]) {
+        expect(classifyToolActivity(item.view).bucket).toBe('extension')
+        expect(formatToolGroupDigest(digestToolItems([item]), t).summary).toBeUndefined()
+      }
+      for (const action of ['create', 'update', 'list', 'output', 'stop'] as const) {
+        expect(
+          classifyToolActivity(makeToolItem(action, { canonicalTool: { kind: 'task_control', action } }).view).bucket
+        ).toBe('silent')
+      }
+    })
+
     it('formats silent-only tool calls as Updated plan', () => {
       const digest = digestToolItems([
         makeToolItem('t1', { canonicalTool: { kind: 'todo_write', todos: [] } }),

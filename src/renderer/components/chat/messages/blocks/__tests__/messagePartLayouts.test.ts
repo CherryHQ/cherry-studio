@@ -750,6 +750,39 @@ it('renders markdown agent plans inline while hiding entries-only and removed pl
   expect(liveHidden).toEqual([])
 })
 
+it.each(['TaskGet', 'lookup'])(
+  'shows settled %s queries and approvals in activity while honoring explicit hiding',
+  (toolName) => {
+    const query = {
+      type: 'dynamic-tool',
+      toolName,
+      toolCallId: 'get',
+      state: 'output-available',
+      input: { taskId: '7' },
+      output: { task: null },
+      ...(toolName === 'lookup' && {
+        callProviderMetadata: { cherry: { canonicalTool: { kind: 'task_control', action: 'get' } } }
+      })
+    }
+    const hidden = [
+      { ...query, state: 'input-streaming' },
+      { ...query, state: 'input-available' },
+      { ...query, preliminary: true },
+      { ...query, providerMetadata: { cherry: { hidden: true } } }
+    ]
+    expect(projectLiveMessageParts(entries(hidden))).toEqual([])
+    const completed = projectCompletedMessageParts(
+      entries([
+        query,
+        { ...query, toolCallId: 'approve', state: 'approval-requested', approval: { id: 'approval' } },
+        ...hidden,
+        { type: 'text', text: 'Query completed.' }
+      ])
+    )
+    expect(indexes(historyEntries(completed.items))).toEqual([0, 1])
+  }
+)
+
 it('hides task-list and todo tool calls from live and completed layouts while keeping approvals and TaskOutput/TaskStop visible', () => {
   const hiddenTools = [
     { type: 'dynamic-tool', toolCallId: 't1', toolName: 'TodoWrite', state: 'output-available', input: { todos: [] } },
@@ -776,7 +809,7 @@ it('hides task-list and todo tool calls from live and completed layouts while ke
       input: { taskId: '1' }
     },
     { type: 'dynamic-tool', toolCallId: 't5', toolName: 'TaskList', state: 'output-available', input: {} },
-    { type: 'dynamic-tool', toolCallId: 't6', toolName: 'TaskGet', state: 'output-available', input: { taskId: '1' } }
+    { type: 'dynamic-tool', toolCallId: 't6', toolName: 'TaskGet', state: 'input-available', input: { taskId: '1' } }
   ]
   const approvalTodo = {
     type: 'dynamic-tool',
@@ -1029,11 +1062,15 @@ describe.each(['TodoWrite', 'todo_write', 'SetTodoList', 'TaskCreate', 'TaskUpda
         true
       )
     })
-    it('hides successful, running and explicitly hidden calls', () => {
+    it('shows successful lookups and hides successful plan writes', () => {
+      checkLayouts(
+        [{ output: { success: true } }, { output: { success: true, content: 'Updated' } }],
+        toolName === 'TaskGet'
+      )
+    })
+    it('hides running and explicitly hidden calls', () => {
       checkLayouts(
         [
-          { output: { success: true } },
-          { output: { success: true, content: 'Updated' } },
           { state: 'input-available' },
           { state: 'input-streaming' },
           { state: 'approval-responded', approval: { id: 'a', approved: true } },
