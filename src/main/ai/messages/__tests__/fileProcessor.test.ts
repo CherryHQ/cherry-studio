@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { inflateSync } from 'node:zlib'
 
 import sharp from 'sharp'
 import type * as SharpModule from 'sharp'
@@ -180,6 +181,19 @@ describe('attachment image padding', () => {
       mediaType: 'image/png',
       filename: 'strip.png'
     })
+
+  it('keeps both frames of a 4×4 APNG instead of padding only the default image', async () => {
+    const part = partFor(
+      inflateSync(
+        Buffer.from(
+          'eNrrDPBz5+WS4mJgYOD19HAJAtIsIMzBBCTVJnNqAimOxOQQHyANEmL43Du5AEhJpUHEGGAaGGCAkQFoWHgR80Mg297TxTGkgpHRhOH0f4b/DAhEJGfdZP6PhVu1/JEsZMRu4RnGl6ZAtnNaimMIyKkwSxlIt7ZvM//HulTftSCzPV39XNY5JTQBAOpEQVY=',
+          'base64'
+        )
+      )
+    )
+    const original = part.url
+    expect((await materializeNativeFilePart(part))?.url).toBe(original)
+  })
 
   it.each([
     [1000, 4, 1000, 15, 0, 5],
@@ -438,6 +452,34 @@ describe('compressImagePayload — CherryIN image compression', () => {
     expect(await sharp(outBytes).metadata()).toMatchObject({ format: 'jpeg', width: 2200, height: 1400 })
   })
 
+  // Deflated copies of uncompressed red/blue APNGs keep the fixtures small in source.
+  const apng = inflateSync(
+    Buffer.from(
+      'eNrt1bFKQmEYgOHvlwhR3Jq8ggYvQsNQSSrCobEwHJpqcwtyamhq7B7aG8JG6RaqJegKagmJ0x/hNRj4HB7O93PgnOGDl3O1v9upVeqViKj1uu2DiNTI51m5lO+vDzu/o3w8HPTz/D3Hx/XNWR710d+zWLwQiytF/tjL/flGlKbfvXZrME4xL9YiCmCprABECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBBFaAYgQRAiIEEQIiBBECP/AV7EeSgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIEEVoBiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIhwxaXPabVpDUoERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgRECCIErABECCIERAgiBJZl723SjfeLZs6xPhoO+nmmrJHnLBZXikpE5+n2MUqPaXTSGuRnpXGKebEWOgY/UxAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQISBCECEgQhAhIEIQIWAFIEIQISBCECEgQhAhIEL4KtaVCIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIIgRECCIERAgiBEQIIgRECCIERAgiBEQIIgREuOrS57TatAYlAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEQIiBBECIgQRAiIEEYIIrQBECCIElqW3PemeHj5v5hijt73bvts6uvwBzU01ew==',
+      'base64'
+    )
+  )
+  const wideApng = inflateSync(
+    Buffer.from(
+      'eNrt2rFKQlEYwPHvRJAIgmP5CEFCgzQnSgkiEneOwnBoatPZqYKmoMFXCFoD38KpGnqKpnCwE+Eb5BD9Dj/uJwfuHb7xjzf93lGlXCtHRKVz3DqJ2Jrn39XSRn7WX7Z38yidD4punt9X8XF3f5VHbfhzF6sXYnVS5I9NPt8fIo36ndZhMU6xWG5GLAEAAAAAgN9gBQAAAAAAoLkDAAAAAIDmDgAAAAAAmjsAAAAAAKC5AwAAAACA5g4AAAAAAJo7AAAAAABo7gAAAAAAgOYOAAAAAACaOwAAAADAH5bao9m1NQjvAAAAAACA5g4AAAAAAJo7AAAAAABo7gAAAAAAgOYOAAAAAABrU3meNvqvl/WIqA0HRTfPFLE1z7Maq5OiHLFze9CMNCqGF4dFvtsYp1gsN0O2BwAAAAAAf5UHAAAAAADNHQAAAAAANHcAAAAAAEBzBwAAAAAAzR0AAAAAADR3AAAAAADQ3AEAAAAAAM0dAAAAAAA0dwAAAAAA0NwBAAAAAP691B7Nrq1BeLcCAAAAAADQ3AEAAAAAQHMHAAAAAADNHQAAAAAA0NwBAAAAAGBt3vanjb3O6WPk02n3Wk/Ns8kXKG1dFg==',
+      'base64'
+    )
+  )
+  it.each([
+    ['full', apng],
+    ['preserve-geometry', apng],
+    ['full', wideApng]
+  ] as const)('skips APNG re-encoding in %s mode (case %#) and caches the decision', async (mode, bytes) => {
+    expect(bytes.length).toBeGreaterThan(128 * 1024)
+    const cache = new CompressedImageCache()
+    const result = await compressImagePayload(bytes, 'image/png', mode, { cache })
+    expect(result?.mediaType ?? null).toBeNull()
+    expect(cache.unchangedSize).toBe(1)
+    const calls = sharpCalls.count
+    expect(await compressImagePayload(bytes, 'image/png', mode, { cache })).toBeNull()
+    expect(sharpCalls.count).toBe(calls)
+  })
+
   it('preserves animated GIF frames, timing, and content when input exceeds size and dimension triggers', async () => {
     const width = 2200
     const frameHeight = 48
@@ -448,6 +490,9 @@ describe('compressImagePayload — CherryIN image compression', () => {
     expect(gif.length).toBeGreaterThanOrEqual(64 * 1024)
 
     const out = await compressImagePayload(gif, 'image/gif', 'full')
+    await expect(
+      compressImagePayload(gif, 'image/png', 'full', { cache: new CompressedImageCache() })
+    ).resolves.toBeNull()
     expect(out).toBeNull()
 
     const meta = await sharp(gif, { animated: true }).metadata()
@@ -466,6 +511,9 @@ describe('compressImagePayload — CherryIN image compression', () => {
     expect(webp.length).toBeGreaterThanOrEqual(64 * 1024)
 
     const out = await compressImagePayload(webp, 'image/webp', 'full')
+    await expect(
+      compressImagePayload(webp, 'image/png', 'full', { cache: new CompressedImageCache() })
+    ).resolves.toBeNull()
     expect(out).toBeNull()
 
     const meta = await sharp(webp, { animated: true }).metadata()

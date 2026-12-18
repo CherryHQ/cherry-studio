@@ -22,6 +22,7 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
+import { isAnimatedPng } from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -310,9 +311,8 @@ export async function compressImagePayload(
   try {
     const sharp = (await import('sharp')).default
     const decodeOptions = { failOn: 'error', limitInputPixels: MAX_ATTACHMENT_IMAGE_PIXELS } as const
-    const animated = /^image\/(?:gif|webp)$/i.test(mediaType)
-    const metadata = await sharp(bytes, { ...decodeOptions, animated }).metadata()
-    if ((metadata.pages ?? 1) > 1) {
+    const metadata = await sharp(bytes, { ...decodeOptions, animated: true }).metadata()
+    if ((metadata.pages ?? 1) > 1 || isAnimatedPng(bytes)) {
       cache.recordUnchanged(cacheKey)
       return null
     }
@@ -435,6 +435,7 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
       await image.stats()
     }
     try {
+      if (isAnimatedPng(bytes)) return prepared
       const animated = /^image\/(?:gif|webp)$/i.test(prepared.mediaType)
       const metadata = await sharp(bytes, {
         ...decodeOptions,
