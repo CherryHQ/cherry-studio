@@ -210,11 +210,7 @@ it('toggles the task sidebar through the command only while its tab is active', 
   expect(pane()).toHaveAttribute('aria-expanded', 'false')
 })
 
-it('requests includeRunId when deep-linking to a run on the task page', () => {
-  const scrollIntoView = vi.fn()
-  const originalScrollIntoView = Element.prototype.scrollIntoView
-  Element.prototype.scrollIntoView = scrollIntoView
-  state.search = { taskId: 'task', runId: 'older-run' }
+function selectTask() {
   state.selectedTask = {
     id: 'task',
     agentId: 'agent',
@@ -234,6 +230,39 @@ it('requests includeRunId when deep-linking to a run on the task page', () => {
     lastRun: null,
     recentOutcomes: { completed: 0, failed: 0, missed: 0 }
   }
+}
+
+it.each([false, true])('explains a missing linked run (has newer run: %s)', (hasNewer) => {
+  selectTask()
+  state.search.runId = 'expired'
+  const items = hasNewer ? [run({ id: 'newer', result: 'Newer report' })] : []
+  queryData.set('/agent-task-runs', { items, total: items.length, page: 1 })
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  expect(screen.getByText(i18next.t('agent.session_delivery.scheduled_run.expired'))).toHaveAttribute('role', 'status')
+  expect(screen.queryByText(i18next.t('scheduledTasks.recent.empty'))).not.toBeInTheDocument()
+  if (hasNewer) expect(screen.getByText('Newer report')).toBeVisible()
+})
+
+it('keeps the ordinary empty state without a linked run', () => {
+  selectTask()
+  render(
+    <TabIdContext value="task-tab">
+      <ScheduledTasksPage />
+    </TabIdContext>
+  )
+  expect(screen.getByText(i18next.t('scheduledTasks.recent.empty'))).toBeVisible()
+})
+
+it('requests includeRunId when deep-linking to a run on the task page', () => {
+  const scrollIntoView = vi.fn()
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scrollIntoView
+  state.search = { taskId: 'task', runId: 'older-run' }
+  selectTask()
   queryData.set('/agent-task-runs', {
     items: [run({ id: 'older-run', result: 'Older report' })],
     total: 80,
@@ -253,6 +282,7 @@ it('requests includeRunId when deep-linking to a run on the task page', () => {
       })
     )
     expect(screen.getByText('Older report')).toBeInTheDocument()
+    expect(screen.queryByText(i18next.t('agent.session_delivery.scheduled_run.expired'))).not.toBeInTheDocument()
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center' })
   } finally {
     Element.prototype.scrollIntoView = originalScrollIntoView

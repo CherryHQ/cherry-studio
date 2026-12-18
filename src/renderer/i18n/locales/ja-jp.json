@@ -495,6 +495,8 @@
   "agent.session.workspace_selector.select_failed": "フォルダーを選択できませんでした。",
   "agent.session.workspace_status.inaccessible": "ワークスペースパスにアクセスできません: {{path}}",
   "agent.session_delivery.from": "{{agent}} / {{session}} から",
+  "agent.session_delivery.scheduled_run.expired": "この実行記録は有効期限が切れているか、利用できなくなりました。",
+  "agent.session_delivery.scheduled_run.expiredLabel": "記録の期限切れ",
   "agent.session_delivery.scheduled_run.label": "スケジュールタスク",
   "agent.session_delivery.scheduled_run.open": "実行を表示",
   "agent.session_delivery.status.accepted": "受付済み",

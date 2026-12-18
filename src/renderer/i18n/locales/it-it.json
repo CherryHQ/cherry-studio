@@ -495,6 +495,8 @@
   "agent.session.workspace_selector.select_failed": "Impossibile selezionare la cartella.",
   "agent.session.workspace_status.inaccessible": "Il percorso dell'area di lavoro non è accessibile: {{path}}",
   "agent.session_delivery.from": "Da {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.expired": "Il registro di questa esecuzione è scaduto o non è più disponibile.",
+  "agent.session_delivery.scheduled_run.expiredLabel": "Registro scaduto",
   "agent.session_delivery.scheduled_run.label": "Attività pianificata",
   "agent.session_delivery.scheduled_run.open": "Visualizza esecuzione",
   "agent.session_delivery.status.accepted": "Accettato",

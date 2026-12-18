@@ -522,6 +522,38 @@ describe('useAgentMessageListProviderValue', () => {
     }
   )
 
+  it.each([
+    ['opened', ['newer', 'original']],
+    ['unavailable', []],
+    ['unavailable', ['newer']],
+    ['error', null]
+  ] as const)('checks the reported run before navigating: %s for %j', async (expected, ids) => {
+    const { result } = renderHook(() =>
+      useAgentMessageListProviderValue({
+        topic: { id: 'agent-session:bound', assistantId: 'agent-1', name: 'Bound', messages: [] } as unknown as Topic,
+        messages: [],
+        partsByMessageId: {},
+        isLoading: false,
+        messageNavigation: 'anchor'
+      })
+    )
+    expect(result.current.actions.openScheduledTaskRun).toBeDefined()
+    if (ids) dataApiMocks.get.mockResolvedValueOnce({ items: ids.map((id) => ({ id })) })
+    else dataApiMocks.get.mockRejectedValueOnce(new Error('Connection failed'))
+    const target = { taskId: 'task', runId: 'original' }
+    expect(await result.current.actions.openScheduledTaskRun?.(target)).toBe(expected)
+    expect(dataApiMocks.get).toHaveBeenCalledWith('/agent-task-runs', {
+      query: expect.objectContaining({ taskId: 'task', includeRunId: 'original' })
+    })
+    if (expected === 'opened') expect(openRouteMock).toHaveBeenCalledWith('/app/scheduled-tasks', target)
+    else expect(openRouteMock).not.toHaveBeenCalled()
+    if (expected === 'unavailable') {
+      expect(leafCapabilitiesMock.notifyInfo).toHaveBeenCalledWith('agent.session_delivery.scheduled_run.expired')
+    } else expect(leafCapabilitiesMock.notifyInfo).not.toHaveBeenCalled()
+    if (expected === 'error') expect(leafCapabilitiesMock.notifyError).toHaveBeenCalledWith('Connection failed')
+    else expect(leafCapabilitiesMock.notifyError).not.toHaveBeenCalled()
+  })
+
   it.each(['success', 'not-found', 'failure'] as const)(
     'opens the fork source only after a successful lookup: %s',
     async (scenario) => {

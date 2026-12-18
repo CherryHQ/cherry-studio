@@ -47,6 +47,7 @@ export function useTaskRuns(options: {
   const runs = data?.items ?? []
   return {
     runs,
+    loaded: data !== undefined,
     total: data?.total ?? 0,
     error,
     isLoading,

@@ -495,6 +495,8 @@
   "agent.session.workspace_selector.select_failed": "Ordnerauswahl fehlgeschlagen.",
   "agent.session.workspace_status.inaccessible": "Arbeitsbereichspfad ist nicht zugänglich: {{path}}",
   "agent.session_delivery.from": "Von {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.expired": "Dieser Ausführungseintrag ist abgelaufen oder nicht mehr verfügbar.",
+  "agent.session_delivery.scheduled_run.expiredLabel": "Eintrag abgelaufen",
   "agent.session_delivery.scheduled_run.label": "Geplante Aufgabe",
   "agent.session_delivery.scheduled_run.open": "Ausführung anzeigen",
   "agent.session_delivery.status.accepted": "Angenommen",

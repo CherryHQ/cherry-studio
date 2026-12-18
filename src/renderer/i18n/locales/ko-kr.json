@@ -495,6 +495,8 @@
   "agent.session.workspace_selector.select_failed": "폴더를 선택하지 못했습니다.",
   "agent.session.workspace_status.inaccessible": "워크스페이스 경로에 접근할 수 없습니다: {{path}}",
   "agent.session_delivery.from": "{{agent}} / {{session}}에서",
+  "agent.session_delivery.scheduled_run.expired": "이 실행 기록은 만료되었거나 더 이상 사용할 수 없습니다.",
+  "agent.session_delivery.scheduled_run.expiredLabel": "기록 만료",
   "agent.session_delivery.scheduled_run.label": "예약 작업",
   "agent.session_delivery.scheduled_run.open": "실행 보기",
   "agent.session_delivery.status.accepted": "수락됨",

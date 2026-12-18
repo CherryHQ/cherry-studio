@@ -495,6 +495,8 @@
   "agent.session.workspace_selector.select_failed": "Failed to select folder.",
   "agent.session.workspace_status.inaccessible": "Workspace path is not accessible: {{path}}",
   "agent.session_delivery.from": "From {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.expired": "This run record has expired or is no longer available.",
+  "agent.session_delivery.scheduled_run.expiredLabel": "Run expired",
   "agent.session_delivery.scheduled_run.label": "Scheduled task",
   "agent.session_delivery.scheduled_run.open": "View run",
   "agent.session_delivery.status.accepted": "Accepted",

@@ -225,6 +225,7 @@ export function TaskDetailView({
   task: ScheduledTaskDetail
   agentLabel: ReactNode
   runs: AgentTaskRunListItem[]
+  loaded: boolean
   focusRunId?: string
   onOpenConversation: (conversationId: string) => void
 }) {

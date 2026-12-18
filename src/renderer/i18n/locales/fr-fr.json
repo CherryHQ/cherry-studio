@@ -495,6 +495,8 @@
   "agent.session.workspace_selector.select_failed": "Échec de la sélection du dossier.",
   "agent.session.workspace_status.inaccessible": "Le chemin de l'espace de travail n'est pas accessible : {{path}}",
   "agent.session_delivery.from": "De {{agent}} / {{session}}",
+  "agent.session_delivery.scheduled_run.expired": "L’enregistrement de cette exécution a expiré ou n’est plus disponible.",
+  "agent.session_delivery.scheduled_run.expiredLabel": "Enregistrement expiré",
   "agent.session_delivery.scheduled_run.label": "Tâche planifiée",
   "agent.session_delivery.scheduled_run.open": "Voir l'exécution",
   "agent.session_delivery.status.accepted": "Accepté",

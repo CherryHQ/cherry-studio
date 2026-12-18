@@ -1,5 +1,6 @@
 import { MockCacheUtils } from '@test-mocks/renderer/CacheService'
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { ComponentProps, ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -1363,15 +1364,19 @@ describe('MessageGroup', () => {
 
   // AC4: a run's report is written for the Agent; the user sees a collapsed marker linked to the run record and can expand it.
   it.each([
-    ['consumed', 'success', false, false],
-    ['failed', 'failed', true, false],
-    ['consumed', 'success', false, true]
+    ['consumed', 'success', false, false, 'opened'],
+    ['consumed', 'success', false, false, 'unavailable'],
+    ['consumed', 'success', false, false, 'error'],
+    ['failed', 'failed', true, false, 'fallback'],
+    ['consumed', 'success', false, true, 'fallback']
   ] as const)(
-    'renders a %s/%s scheduled run report collapsed by default and expands on click (failed: %s, multi-select: %s)',
-    (status, outcome, failed, multiSelect) => {
+    'expands a %s/%s scheduled report (failed: %s, multi-select: %s, run lookup: %s)',
+    async (status, outcome, failed, multiSelect, lookup) => {
       if (multiSelect) mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+      const user = userEvent.setup()
       const navigateToRoute = vi.fn()
-      mocks.messageListActions.mockReturnValue({ navigateToRoute, updateMessageUiState: vi.fn() })
+      const openScheduledTaskRun = lookup === 'fallback' ? undefined : vi.fn().mockResolvedValue(lookup)
+      mocks.messageListActions.mockReturnValue({ navigateToRoute, openScheduledTaskRun, updateMessageUiState: vi.fn() })
       mocks.settings.mockReturnValue({
         multiModelMessageStyle: 'vertical',
         gridColumns: 2,
@@ -1430,7 +1435,7 @@ describe('MessageGroup', () => {
       if (multiSelect) return
 
       const trigger = within(marker).getByRole('button', { expanded: false })
-      fireEvent.click(trigger)
+      await user.click(trigger)
       expect(trigger).toHaveAttribute('aria-expanded', 'true')
       const content = screen.getByTestId('scheduled-run-report-content')
       expect(content).toBeVisible()
@@ -1439,11 +1444,24 @@ describe('MessageGroup', () => {
         expect(within(content).getByText('No model')).toBeInTheDocument()
       }
 
-      fireEvent.click(within(marker).getByRole('button', { name: 'agent.session_delivery.scheduled_run.open' }))
-      expect(navigateToRoute).toHaveBeenCalledWith({
-        path: '/app/scheduled-tasks',
-        query: { taskId: 'task-1', runId: 'run-1' }
-      })
+      const open = { name: 'agent.session_delivery.scheduled_run.open' }
+      const target = { taskId: 'task-1', runId: 'run-1' }
+      await user.click(within(marker).getByRole('button', open))
+      if (!openScheduledTaskRun) {
+        expect(navigateToRoute).toHaveBeenCalledWith({ path: '/app/scheduled-tasks', query: target })
+        return
+      }
+      expect(navigateToRoute).not.toHaveBeenCalled()
+      expect(openScheduledTaskRun).toHaveBeenCalledWith(target)
+      expect(within(content).getByText(/PR #12 needs your review/)).toBeVisible()
+      if (lookup === 'unavailable') {
+        expect(within(marker).getByRole('status')).toHaveTextContent(
+          'agent.session_delivery.scheduled_run.expiredLabel'
+        )
+        expect(within(marker).queryByRole('button', open)).not.toBeInTheDocument()
+      } else {
+        expect(within(marker).getByRole('button', open)).toBeEnabled()
+      }
     }
   )
 

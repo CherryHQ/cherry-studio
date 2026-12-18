@@ -257,6 +257,7 @@ export default function ScheduledTasksPage() {
         runs={taskRuns.runs}
         focusRunId={runId}
         hasMore={taskRuns.hasMore}
+        loaded={taskRuns.loaded}
         loading={taskRuns.isLoading}
         error={taskRuns.error}
         onRetry={() => void taskRuns.refetch()}
