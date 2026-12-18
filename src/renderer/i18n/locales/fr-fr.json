@@ -2017,6 +2017,7 @@
   "error.provider": "fournisseur",
   "error.providerId": "ID du fournisseur",
   "error.provider_disabled": "Le fournisseur de modèles n'est pas activé",
+  "error.provider_request_headers_invalid": "Un en-tête de requête contient un caractère hors de la plage U+0000–U+00FF. Vérifiez la clé API du fournisseur et les en-têtes de requête personnalisés.",
   "error.reason": "raison",
   "error.render.block": "Ce bloc de contenu n'a pas pu être affiché",
   "error.render.description": "La formule n'a pas été rendue avec succès, veuillez vérifier si le format de la formule est correct",

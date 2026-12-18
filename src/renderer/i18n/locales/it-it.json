@@ -2017,6 +2017,7 @@
   "error.provider": "Fornitore",
   "error.providerId": "ID fornitore",
   "error.provider_disabled": "Il fornitore del modello non è abilitato",
+  "error.provider_request_headers_invalid": "Un’intestazione della richiesta contiene un carattere al di fuori di U+0000–U+00FF. Controlla la chiave API del fornitore e le intestazioni personalizzate.",
   "error.reason": "Motivo",
   "error.render.block": "Impossibile visualizzare questo blocco di contenuto",
   "error.render.description": "Impossibile visualizzare il contenuto del messaggio. Verifica che il formato sia corretto",

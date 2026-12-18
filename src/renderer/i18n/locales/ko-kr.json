@@ -2017,6 +2017,7 @@
   "error.provider": "제공자",
   "error.providerId": "제공자 ID",
   "error.provider_disabled": "모델 제공자가 활성화되지 않았습니다",
+  "error.provider_request_headers_invalid": "요청 헤더에 U+0000–U+00FF 범위를 벗어난 문자가 포함되어 있습니다. 공급자의 API 키와 사용자 지정 요청 헤더를 확인하세요.",
   "error.reason": "이유",
   "error.render.block": "이 콘텐츠 블록을 렌더링하지 못했습니다",
   "error.render.description": "메시지 내용을 렌더링하지 못했습니다. 메시지 내용 형식이 올바른지 확인하세요",

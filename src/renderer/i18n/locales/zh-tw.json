@@ -2017,6 +2017,7 @@
   "error.provider": "供應商",
   "error.providerId": "供應商 ID",
   "error.provider_disabled": "模型供應商未啟用",
+  "error.provider_request_headers_invalid": "請求標頭包含超出 U+0000–U+00FF 範圍的字元。請檢查供應商的 API Key 和自訂請求標頭。",
   "error.reason": "原因",
   "error.render.block": "此內容區塊渲染失敗",
   "error.render.description": "訊息內容渲染失敗，請檢查訊息內容格式是否正確",

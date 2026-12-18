@@ -2017,6 +2017,7 @@
   "error.provider": "Nhà cung cấp",
   "error.providerId": "ID nhà cung cấp",
   "error.provider_disabled": "Nhà cung cấp mô hình chưa được kích hoạt",
+  "error.provider_request_headers_invalid": "Một tiêu đề yêu cầu chứa ký tự nằm ngoài phạm vi U+0000–U+00FF. Hãy kiểm tra khóa API của nhà cung cấp và các tiêu đề yêu cầu tùy chỉnh.",
   "error.reason": "Lý do",
   "error.render.block": "Khối nội dung này không thể hiển thị",
   "error.render.description": "Không thể hiển thị nội dung tin nhắn. Vui lòng kiểm tra xem định dạng nội dung tin nhắn có đúng không",
