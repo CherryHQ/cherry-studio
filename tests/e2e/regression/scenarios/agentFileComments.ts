@@ -170,6 +170,8 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
   const chipWithLabel = (fileName: string, label: string) =>
     references.filter({ has: page.getByText(`${fileName} · ${label}`, { exact: true }) })
   const line = (editor: Locator, number: number) => editor.locator(`[data-line="${number}"]`)
+  // Pierre renders the open comment box as the annotation row of the line it belongs to.
+  const annotationRows = overlay.locator('diffs-container [data-content] [data-line-annotation]')
   const revealLine = async (editor: Locator, number: number) => {
     for (let attempt = 0; attempt < 6 && !(await line(editor, number).count()); attempt += 1) {
       await editor.hover({ position: { x: 40, y: 40 } })
@@ -191,17 +193,28 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
       .toBe(true)
     await expect(line(editor, number)).toBeVisible()
   }
-  const placeCaretOnLine = async (editor: Locator, number: number) => {
+  const clickLineText = async (editor: Locator, number: number) => {
     const targetLine = line(editor, number)
     const token = targetLine.locator('span').filter({ visible: true }).first()
     if (await token.count()) await token.click()
     else await targetLine.click({ position: { x: 80, y: 8 } })
   }
+  const placeCaretOnLine = async (editor: Locator, number: number) => {
+    // Clicking in blurs the open comment box, and dropping its annotation row re-renders every line before
+    // the browser places the caret. That first click only moves focus, so the caret is placed again after it.
+    await revealLine(editor, number)
+    await clickLineText(editor, number)
+    await expect(editor).toBeFocused()
+    await revealLine(editor, number)
+    await clickLineText(editor, number)
+    // Typing follows Pierre's own selection rather than the browser caret; it flags the line that holds it.
+    await expect(line(editor, number), `The editor caret did not land on line ${number}`).toHaveAttribute(
+      'data-editor-active-line',
+      ''
+    )
+  }
   const attachedLine = async () => {
-    // Pierre renders the open comment box as the annotation row of the line it belongs to.
-    const annotation = overlay
-      .locator('diffs-container [data-content] [data-line-annotation]')
-      .filter({ visible: true })
+    const annotation = annotationRows.filter({ visible: true })
     await expect(annotation).toHaveCount(1)
     const value = (await annotation.getAttribute('data-line-annotation'))?.split(',')[1]
     expect(value).toMatch(/^\d+$/)
@@ -477,9 +490,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await treeItem(codeName).click()
     await expect(editor).toBeEditable()
     await openLineComment(editor, target)
-    await revealLine(editor, target - 1)
     await placeCaretOnLine(editor, target - 1)
-    await expect(editor).toBeFocused()
     const draftSurvivedFocus = await commentBox.isVisible()
     if (!draftSurvivedFocus) {
       testInfo.annotations.push({

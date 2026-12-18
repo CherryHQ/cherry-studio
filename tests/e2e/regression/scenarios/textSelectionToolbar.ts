@@ -218,20 +218,38 @@ async function dragSelect(page: Page, scope: Locator, text: string, start = 0, e
   throw new Error(`MP-149 drag selected ${JSON.stringify(last)} instead of ${JSON.stringify(text.slice(start, end))}`)
 }
 
-async function shiftSelect(page: Page, scope: Locator, text: string, length = text.length): Promise<string> {
-  const points = await selectionPoints(scope, text, 0, 1)
-  await page.mouse.click(points.from.x, points.from.y)
+/**
+ * Extends a one-character drag with Shift+ArrowRight. Chromium ignores Shift+Arrow on a bare caret in
+ * non-editable text (`EnabledVisibleSelection` needs an editable caret or an existing range), so a click
+ * alone cannot start a keyboard selection inside a reply.
+ */
+async function shiftSelect(
+  page: Page,
+  scope: Locator,
+  text: string,
+  collapse: () => Promise<void>,
+  length = text.length
+): Promise<string> {
+  await collapse()
+  await dragSelect(page, scope, text, 0, 1)
   await page.keyboard.down('Shift')
   try {
-    for (let index = 0; index < length; index += 1) await page.keyboard.press('ArrowRight')
+    // One verified character per press pins a failure to the key press that caused it.
+    for (let index = 1; index < length; index += 1) {
+      await page.keyboard.press('ArrowRight')
+      await expect.poll(() => selectedText(page), { timeout: 3000 }).toBe(text.slice(0, index + 1))
+    }
   } finally {
     await page.keyboard.up('Shift')
   }
-  await expect.poll(() => selectedText(page)).toBe(text.slice(0, length))
   return text.slice(0, length)
 }
 
-/** Finds a point inside the visible chat surface that is neither message, composer, list row nor control. */
+/**
+ * Finds a point inside the visible chat surface that is neither message, composer, list row nor control.
+ * Chromium only moves the selection on a mousedown whose target can start one (`Node::CanStartSelection`):
+ * clicks on `user-select: none` areas, which cover everything outside the list, leave it untouched.
+ */
 async function blankPoint(page: Page): Promise<Point | null> {
   return page.evaluate(() => {
     const visible = (element: Element) => element.getBoundingClientRect().width > 0
@@ -239,6 +257,15 @@ async function blankPoint(page: Page): Promise<Point | null> {
     const composer = [...document.querySelectorAll<HTMLElement>('[data-ui~="chat.composer"]')].find(visible)
     const list = [...document.querySelectorAll<HTMLElement>('[data-ui~="chat.message-list"]')].find(visible)
     if (!chat || !composer || !list) throw new Error('MP-149 chat surface is not rendered')
+    const canStartSelection = (element: Element) => {
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        if (node instanceof HTMLElement && node.isContentEditable) return true
+        const userSelect = getComputedStyle(node).userSelect
+        if (userSelect === 'none') return false
+        if (userSelect === 'text' || userSelect === 'all') return true
+      }
+      return true
+    }
     const blockers = [
       '[data-ui~="chat.message"]',
       '[data-ui~="chat.message.group"]',
@@ -256,7 +283,7 @@ async function blankPoint(page: Page): Promise<Point | null> {
     ].join(',')
     const accept = (x: number, y: number) => {
       const target = document.elementFromPoint(x, y)
-      return target && chat.contains(target) && !target.closest(blockers) ? { x, y } : null
+      return target && chat.contains(target) && !target.closest(blockers) && canStartSelection(target) ? { x, y } : null
     }
     const composerRect = composer.getBoundingClientRect()
     for (const share of [0.5, 0.25, 0.75]) {
@@ -465,10 +492,27 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     }
     const collapseSelection = async () => {
       const point = await blankPoint(page)
-      if (!point) throw new Error('MP-149 found no blank area in the chat view')
+      if (!point) throw new Error('MP-149 found no selectable blank area in the chat view')
       await page.mouse.click(point.x, point.y)
-      await expect.poll(() => selectedText(page)).toBe('')
+      const collapsed = await expect
+        .poll(() => selectedText(page), { timeout: 5000 })
+        .toBe('')
+        .then(
+          () => true,
+          () => false
+        )
+      if (!collapsed) {
+        const target = await page.evaluate(
+          ({ x, y }) => document.elementFromPoint(x, y)?.outerHTML.slice(0, 160) ?? 'nothing',
+          point
+        )
+        throw new Error(
+          `MP-149 clicking the blank point ${JSON.stringify(point)} on ${target} left ${JSON.stringify(await selectedText(page))} selected`
+        )
+      }
     }
+    // Clicking blank space would close the expanded reply; clearing the ranges keeps it open.
+    const clearSelection = () => page.evaluate(() => window.getSelection()?.removeAllRanges())
     const expectToolbarActions = async () => {
       await expect(toolbar).toBeVisible()
       await expect(toolbar.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
@@ -579,7 +623,7 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     await composer.fill('Draft text in composer')
     await dragSelect(page, composer, 'Draft text in composer', 0, 5)
     await expectToolbarClosed()
-    expect(await shiftSelect(page, composer, 'Draft text in composer', 5)).toBe('Draft')
+    expect(await shiftSelect(page, composer, 'Draft text in composer', collapseSelection, 5)).toBe('Draft')
     await expectToolbarClosed()
     await collapseSelection()
     const editorBox = await composer.boundingBox()
@@ -629,7 +673,7 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
 
     // 6. Keyboard selection shows the toolbar too and the context menu Copy / Quote keep working.
     const secondParagraph = secondReply.getByText('MP149 second reply.', { exact: true })
-    const keyboardSelection = await shiftSelect(page, secondParagraph, 'MP149 second reply.')
+    const keyboardSelection = await shiftSelect(page, secondParagraph, 'MP149 second reply.', collapseSelection)
     await expect(toolbar).toBeVisible()
     await expect(toolbar.getByRole('button', { name: SAVE_TO_NOTES, exact: true })).toBeVisible()
     await attachScreenshot('MP-149 toolbar after Shift+Arrow selection')
@@ -641,7 +685,7 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     const menuCopiedToast = page.getByRole('status').filter({ hasText: 'Copied!' })
     await menuCopiedToast.getByRole('button', { name: 'Close', exact: true }).click()
     await expect(menuCopiedToast).toBeHidden()
-    await shiftSelect(page, secondParagraph, 'MP149 second reply.')
+    await shiftSelect(page, secondParagraph, 'MP149 second reply.', collapseSelection)
     await expect(toolbar).toBeVisible()
     await secondParagraph.click({ button: 'right' })
     await expectToolbarClosed()
@@ -682,8 +726,7 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
       .filter({ has: page.locator('[data-ui~="chat.message"].in-popover') })
     await expect(expandedReply).toBeVisible()
     const expandedParagraph = expandedReply.getByText(firstGridReply, { exact: true })
-    // Clicking blank space would close the expanded reply, so clear leftover selections directly.
-    await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    await clearSelection()
     await dragSelect(page, expandedParagraph, firstGridReply, ...within(firstGridReply, 'grid reply from the first'))
     await expectToolbarActions()
     await attachScreenshot('MP-149 toolbar inside the expanded grid reply')
@@ -693,7 +736,7 @@ export async function textSelectionToolbar(app: RegressionApp, page: Page, testI
     // Interacting with the toast would count as an outside click for the popover; let it expire.
     await expect(page.getByRole('status').filter({ hasText: 'Copied!' })).toBeHidden({ timeout: 10_000 })
     await expect(expandedReply).toBeVisible()
-    await shiftSelect(page, expandedParagraph, firstGridReply, 'grid reply'.length)
+    await shiftSelect(page, expandedParagraph, firstGridReply, clearSelection, 'grid reply'.length)
     await expect(toolbar).toBeVisible()
     await toolbar.getByRole('button', { name: 'Quote', exact: true }).click()
     await expectToolbarClosed()
