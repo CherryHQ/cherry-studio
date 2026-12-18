@@ -15,7 +15,7 @@ import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecyc
 import { notifyDataApiDataChange } from '@main/data/dataApiDataChange'
 import { providerRegistryService } from '@main/data/services/ProviderRegistryService'
 import { probeOverrideSnapshot, readActiveOverrideManifest } from '@main/data/services/utils/registryDataPaths'
-import { writeProviderRegistrySnapshot } from '@main/services/providerRegistrySnapshot'
+import { writeRegistryFetchMetadata, writeProviderRegistrySnapshot } from '@main/services/providerRegistrySnapshot'
 import { regionService } from '@main/services/RegionService'
 import { generateUserAgent } from '@main/utils/systemInfo'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
@@ -104,18 +104,21 @@ export class ProviderRegistryUpdaterService extends BaseService {
       if (!result) return
       const { staged, manifest, manifestBody } = result
       const currentManifest = readActiveOverrideManifest()
-      if (
-        !this.hasChanges(staged) &&
-        !hasOverrideFallback() &&
-        !probeOverrideSnapshot() &&
-        (!currentManifest || currentManifest.revision === manifest.revision)
-      ) {
-        logger.debug('registry update: catalog already current')
-        return
+      const current =
+        staged === null ||
+        (!this.hasChanges(staged) && !hasOverrideFallback() && !probeOverrideSnapshot() && !currentManifest)
+      if (!current) {
+        const files = Object.fromEntries(staged.map((s) => [s.file, s.body])) as Record<RemoteRegistryFileName, string>
+        await writeProviderRegistrySnapshot(files, manifestBody)
       }
-      const files = Object.fromEntries(staged.map((s) => [s.file, s.body])) as Record<RemoteRegistryFileName, string>
-      await writeProviderRegistrySnapshot(files, manifestBody)
-      notifyDataApiDataChange(REGISTRY_DATA_CHANGE_EFFECTS)
+      try {
+        await writeRegistryFetchMetadata(manifest.files)
+      } catch (error) {
+        logger.warn('registry update: could not record fetch time', error as Error)
+        if (current) return
+      }
+      notifyDataApiDataChange(current ? [{ endpoint: '/models', kind: 'projection' }] : REGISTRY_DATA_CHANGE_EFFECTS)
+      if (current) return
       logger.info(`registry update: applied ${staged.map((s) => `${s.file}@${s.version}`).join(', ')}`)
     } catch (error) {
       logger.warn('registry update: cycle failed', error as Error)
@@ -127,7 +130,7 @@ export class ProviderRegistryUpdaterService extends BaseService {
    * compatibility, monotonic revision, download, or validation checks fail.
    */
   private async fetchAndValidate(): Promise<{
-    staged: StagedFile[]
+    staged: StagedFile[] | null
     manifest: CatalogManifest
     manifestBody: string
   } | null> {
@@ -157,17 +160,20 @@ export class ProviderRegistryUpdaterService extends BaseService {
       return null
     }
     const activeManifest = readActiveOverrideManifest()
-    if (
-      activeManifest &&
-      (manifest.revision < activeManifest.revision ||
-        (manifest.revision === activeManifest.revision &&
-          providerRegistryService.getCatalogVersion('models.json') !== null &&
-          !hasOverrideFallback()))
-    ) {
+    if (activeManifest && manifest.revision < activeManifest.revision) {
       logger.debug(
-        `registry update: remote revision ${manifest.revision} is not newer than active revision ${activeManifest.revision}, skipping`
+        `registry update: remote revision ${manifest.revision} is older than active revision ${activeManifest.revision}, skipping`
       )
       return null
+    }
+    if (
+      activeManifest &&
+      manifest.revision === activeManifest.revision &&
+      providerRegistryService.getCatalogVersion('models.json') !== null &&
+      !hasOverrideFallback() &&
+      REMOTE_REGISTRY_FILES.every((file) => manifest.files[file] === activeManifest.files[file])
+    ) {
+      return { staged: null, manifest, manifestBody }
     }
 
     const staged: StagedFile[] = []

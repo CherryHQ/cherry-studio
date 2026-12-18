@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, statSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import { resolve } from 'node:path'
 
@@ -15,7 +15,12 @@ vi.mock('@application', async () => {
 import { application } from '@application'
 import { REGISTRY_SCHEMA_VERSION } from '@cherrystudio/provider-registry/node'
 
-import { probeOverrideSnapshot, readActiveOverrideManifest, resolveRegistryPaths } from '../registryDataPaths'
+import {
+  probeOverrideSnapshot,
+  readActiveOverrideManifest,
+  readPricingFetchedAt,
+  resolveRegistryPaths
+} from '../registryDataPaths'
 
 const FILES = { 'models.json': 'a', 'provider-models.json': 'c' }
 const MANIFEST_DATA = {
@@ -70,6 +75,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks()
   rmSync(fixtureRoot, { recursive: true, force: true })
+})
+
+it('dates only matching catalogs and falls back to the active legacy manifest', () => {
+  expect(readPricingFetchedAt('a', 'c', false)).toBeNull()
+  writeCompleteOverride()
+  const fetchedAt = '2026-10-16T00:00:00.000Z'
+  writeFileSync(resolve(overrideRoot, 'fetch-meta.json'), JSON.stringify({ files: FILES, fetchedAt }))
+  expect(readPricingFetchedAt('a', 'c', false)).toBe(fetchedAt)
+  expect(readPricingFetchedAt('a', 'changed', false)).toBeNull()
+  expect(readPricingFetchedAt('other', 'c', false)).toBeNull()
+  writeFileSync(resolve(overrideRoot, 'fetch-meta.json'), '{')
+  expect(readPricingFetchedAt('a', 'c', true)).toBe(
+    statSync(resolve(overrideRoot, 'manifest.json')).mtime.toISOString()
+  )
 })
 
 describe('registryDataPaths.resolveRegistryPaths', () => {

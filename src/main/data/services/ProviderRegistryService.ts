@@ -70,7 +70,7 @@ import type { EndpointConfig, Provider, ProviderWebsites } from '@shared/data/ty
 import { projectModelParameterSupport } from '@shared/utils/model'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
-import { resolveRegistryPaths } from './utils/registryDataPaths'
+import { readPricingFetchedAt, resolveRegistryPaths } from './utils/registryDataPaths'
 import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 
 const logger = loggerService.withContext('DataApi:ProviderRegistryService')
@@ -843,6 +843,20 @@ class ProviderRegistryService {
     }
     this.retryOverrideAt = 0
     return override
+  }
+
+  /** Reads only the active catalog, without querying the database during model projection. */
+  getPricingFetchedAtTx(): string | null {
+    try {
+      const loader = this.getModelLoader()
+      return readPricingFetchedAt(
+        loader.getModelsVersion(),
+        loader.getProviderModelsVersion(),
+        loader === this.overrideLoader
+      )
+    } catch {
+      return null
+    }
   }
 
   clearCache(): void {

@@ -3,7 +3,7 @@ import type React from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Tooltip } from '@cherrystudio/ui'
+import { Button, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
 import { ProviderBillingButton } from '../BillingSettings/ProviderBillingButton'
@@ -16,6 +16,9 @@ export interface ModelListHeaderProps {
   hasNoModels: boolean
   searchText: string
   setSearchText: (text: string) => void
+  freeOnly: boolean
+  setFreeOnly: (value: boolean) => void
+  freeModelCount: number
   selectedFilter: ModelListFilter
   setSelectedFilter: (filter: ModelListFilter) => void
   typeCounts: ModelListCapabilityCounts
@@ -32,6 +35,9 @@ const ModelListHeader: React.FC<ModelListHeaderProps> = ({
   hasNoModels,
   searchText,
   setSearchText,
+  freeOnly,
+  setFreeOnly,
+  freeModelCount,
   selectedFilter,
   setSelectedFilter,
   typeCounts,
@@ -48,7 +54,7 @@ const ModelListHeader: React.FC<ModelListHeaderProps> = ({
   const [filterOpen, setFilterOpen] = useState(false)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const isSearchExpanded = searchOpen || Boolean(searchText)
-  const isFilterActive = selectedFilter !== 'all'
+  const isFilterActive = selectedFilter !== 'all' || freeOnly
   const GroupExpansionIcon = groupsExpanded ? ChevronsDownUp : ChevronsUpDown
 
   useEffect(() => {
@@ -150,22 +156,33 @@ const ModelListHeader: React.FC<ModelListHeaderProps> = ({
         </div>
       </div>
       {filterOpen ? (
-        <ModelTypeFilterTabs
-          value={selectedFilter}
-          onValueChange={(next) => setSelectedFilter(next as ModelListFilter)}
-          counts={typeCounts}
-          extraTabs={
-            failedModelCount > 0
-              ? [
-                  {
-                    value: 'failed',
-                    label: t('settings.models.check.filter_failed'),
-                    count: failedModelCount
-                  }
-                ]
-              : []
-          }
-        />
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={freeOnly ? 'default' : 'outline'}
+            aria-pressed={freeOnly}
+            onClick={() => setFreeOnly(!freeOnly)}>
+            {t('settings.models.filter.free')} <span aria-hidden>{freeModelCount}</span>
+          </Button>
+          <ModelTypeFilterTabs
+            className="min-w-0 flex-1"
+            value={selectedFilter}
+            onValueChange={(next) => setSelectedFilter(next as ModelListFilter)}
+            counts={typeCounts}
+            extraTabs={
+              failedModelCount > 0
+                ? [
+                    {
+                      value: 'failed',
+                      label: t('settings.models.check.filter_failed'),
+                      count: failedModelCount
+                    }
+                  ]
+                : []
+            }
+          />
+        </div>
       ) : null}
     </>
   )

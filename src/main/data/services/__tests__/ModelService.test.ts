@@ -33,6 +33,7 @@ import { createUniqueModelId, MODEL_CAPABILITY, ModelSchema } from '@shared/data
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
 
+const getPricingFetchedAtTx = vi.hoisted(() => vi.fn<() => string | null>(() => null))
 const { resolveModelMock } = vi.hoisted(() => ({
   // Default to no registry match; individual cases supply the preset contract
   // needed to verify stored overrides and resolved model behavior.
@@ -77,6 +78,7 @@ vi.mock('@data/services/ProviderRegistryService', async (importOriginal) => {
   return {
     ...actual,
     providerRegistryService: {
+      getPricingFetchedAtTx,
       resolveModel: resolveModelMock
     }
   }
@@ -412,6 +414,31 @@ describe('ModelService.update', () => {
     } as const
     modelService.update('openai', 'gpt-4o', { pricing: zeroPricing })
     expect(storedPricing()).toEqual(zeroPricing)
+  })
+
+  it('dates only automatic catalog prices and drops the timestamp on manual zero', async () => {
+    await seedExistingModel()
+    const fetchedAt = '2026-10-16T00:00:00.000Z'
+    const read = () => modelService.getByKey('openai', 'gpt-4o')
+    getPricingFetchedAtTx.mockReturnValueOnce(fetchedAt)
+    expect(read().pricingFetchedAt ?? null).toBeNull()
+    resolveModelMock.mockReturnValue({
+      presetModel: {
+        id: 'gpt-4o',
+        name: 'GPT-4o',
+        pricing: { input: { perMillionTokens: 5 }, output: { perMillionTokens: 15 } }
+      },
+      registryOverride: null,
+      reasoningProfile: OPENAI_CHAT_REASONING_PROFILE
+    })
+    expect(read().pricingFetchedAt).toBeNull()
+    getPricingFetchedAtTx.mockReturnValueOnce(fetchedAt)
+    expect(read()).toMatchObject({ pricingFetchedAt: fetchedAt, hasCustomPricing: false })
+    modelService.update('openai', 'gpt-4o', {
+      pricing: { input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } }
+    })
+    getPricingFetchedAtTx.mockReturnValueOnce(fetchedAt)
+    expect(read()).toMatchObject({ pricingFetchedAt: null, hasCustomPricing: true })
   })
 
   it('does not freeze registry pricing when the edit drawer adds the default currency', async () => {

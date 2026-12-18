@@ -51,6 +51,20 @@ describe('useProviderModelList', () => {
     deleteModelsMock.mockResolvedValue(undefined)
   })
 
+  it('excludes unpriced models until Free is cleared or the provider changes', () => {
+    const { result, rerender } = renderHook((providerId: string) => useProviderModelList({ providerId }), {
+      initialProps: 'openai'
+    })
+    expect(result.current.header.modelCount).toBe(2)
+    act(() => result.current.header.setFreeOnly(true))
+    expect(result.current.header.modelCount).toBe(0)
+    act(() => result.current.header.setFreeOnly(false))
+    expect(result.current.header.modelCount).toBe(2)
+    act(() => result.current.header.setFreeOnly(true))
+    rerender('other')
+    expect(result.current.header.freeOnly).toBe(false)
+  })
+
   it('opens local edit drawer state when editing a model', () => {
     const { result } = renderHook(() => useProviderModelList({ providerId: 'openai' }))
 

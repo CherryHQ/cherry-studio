@@ -53,6 +53,35 @@ const models = [
 ] as any[]
 
 describe('modelListDerivedState', () => {
+  it('intersects search, official free pricing and type or failure filters', () => {
+    const pricing = { input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } }
+    const list = [
+      models[0],
+      { ...models[1], pricing, hasCustomPricing: true },
+      { ...models[2], pricing },
+      { ...models[3], pricing },
+      { ...models[4], pricing: { ...pricing, output: { perMillionTokens: 2 } } }
+    ]
+    const input = {
+      models: list,
+      searchText: 'Alpha',
+      freeOnly: true,
+      failedModelIds: new Set([list[0].id, list[2].id])
+    }
+    const result = calculateModelListDerivedState({ ...input, selectedFilter: 'embedding' })
+    expect(result.freeModelCount).toBe(1)
+    expect(result.filteredModels).toEqual([list[2]])
+    expect(calculateModelListDerivedState({ ...input, selectedFilter: 'text' }).filteredModels).toEqual([])
+    expect(calculateModelListDerivedState({ ...input, selectedFilter: 'failed' }).filteredModels).toEqual([list[2]])
+    expect(calculateModelListDerivedState({ ...input, searchText: '', selectedFilter: 'all' }).filteredModels).toEqual([
+      list[2],
+      list[3]
+    ])
+    expect(calculateModelListDerivedState({ ...input, freeOnly: false, selectedFilter: 'all' }).filteredModels).toEqual(
+      list.slice(0, 3)
+    )
+  })
+
   it('groups filtered models into sorted unified groups', () => {
     const groups = groupModels(applyModelFilters(models as any, '', 'all'))
 

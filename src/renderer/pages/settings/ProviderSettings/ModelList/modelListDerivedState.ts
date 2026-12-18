@@ -12,6 +12,7 @@ import {
   isRerankModel,
   isSpeechToTextModel
 } from '@shared/utils/model'
+import { isOfficiallyFreeModel } from '@shared/utils/modelPricingStatus'
 
 import { normalizeModelGroupName } from './grouping'
 import { filterProviderSettingModelsByKeywords, getDuplicateProviderSettingModelNames } from './utils'
@@ -43,6 +44,7 @@ export type ModelListDerivedState = {
   filteredModels: Model[]
   capabilityOptions: readonly ModelListCapabilityFilter[]
   capabilityModelCounts: ModelListCapabilityCounts
+  freeModelCount: number
   failedModelCount: number
   duplicateModelNames: Set<string>
   modelCount: number
@@ -53,6 +55,7 @@ export type ModelListDerivedState = {
 type CalculateModelListDerivedStateInput = {
   models: Model[]
   searchText: string
+  freeOnly?: boolean
   selectedFilter: ModelListFilter
   failedModelIds: ReadonlySet<string>
 }
@@ -183,11 +186,14 @@ export const calculateModelListDerivedState = ({
   models,
   searchText,
   selectedFilter,
+  freeOnly = false,
   failedModelIds
 }: CalculateModelListDerivedStateInput): ModelListDerivedState => {
   const searchedModels = applyModelFilters(models, searchText, 'all')
+  const freeModels = searchedModels.filter(isOfficiallyFreeModel)
+  const pricedModels = freeOnly ? freeModels : searchedModels
   const capabilityFilteredModels =
-    selectedFilter === 'failed' ? searchedModels : applyModelFilters(searchedModels, '', selectedFilter)
+    selectedFilter === 'failed' ? pricedModels : applyModelFilters(pricedModels, '', selectedFilter)
   const filteredModels =
     selectedFilter === 'failed'
       ? capabilityFilteredModels.filter((model) => failedModelIds.has(model.id))
@@ -195,9 +201,10 @@ export const calculateModelListDerivedState = ({
 
   return {
     filteredModels,
+    freeModelCount: freeModels.length,
     capabilityOptions: MODEL_LIST_CAPABILITY_FILTERS,
-    capabilityModelCounts: getCapabilityModelCounts(searchedModels),
-    failedModelCount: searchedModels.filter((model) => failedModelIds.has(model.id)).length,
+    capabilityModelCounts: getCapabilityModelCounts(pricedModels),
+    failedModelCount: pricedModels.filter((model) => failedModelIds.has(model.id)).length,
     duplicateModelNames: getDuplicateProviderSettingModelNames(models),
     modelCount: filteredModels.length,
     hasVisibleModels: filteredModels.length > 0,

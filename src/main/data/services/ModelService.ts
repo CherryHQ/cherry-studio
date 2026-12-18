@@ -798,6 +798,7 @@ class ModelService {
       tx,
       rows.map((row) => row.providerId)
     )
+    const catalogPricingFetchedAt = providerRegistryService.getPricingFetchedAtTx()
     const models = rows.flatMap((row) => {
       const providerContext = providerContexts.get(row.providerId)
       if (!providerContext) return []
@@ -821,6 +822,7 @@ class ModelService {
             serviceTierControl
           )
           const resolved = applyStoredPresetDeltas(baseline, row)
+          resolved.pricingFetchedAt = baseline.pricing && !row.pricing ? catalogPricingFetchedAt : null
           const imageGeneration = registryOverride?.imageGeneration ?? presetModel.imageGeneration
           return applyStoredModelState(imageGeneration ? { ...resolved, imageGeneration } : resolved, row)
         } catch (error) {
@@ -879,6 +881,7 @@ class ModelService {
         }
         if (model.pricing === undefined && registryModel?.pricing !== undefined) {
           updates.pricing = registryModel.pricing
+          updates.pricingFetchedAt = catalogPricingFetchedAt
         }
         if (registryOverride?.supportsFastMode) updates.supportsFastMode = true
         if (serviceTierControl) {

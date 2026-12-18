@@ -69,6 +69,32 @@ describe('ModelListItem', () => {
     })
   })
 
+  it('labels unknown and manual prices and exposes automatic freshness without editing', () => {
+    const model = {
+      id: 'openai::free',
+      name: 'Free',
+      providerId: 'openai',
+      supportsStreaming: true,
+      isHidden: false,
+      isEnabled: true
+    } as const
+    const pricing = { input: { perMillionTokens: 0 }, output: { perMillionTokens: 0 } }
+    const props = { onEdit: vi.fn(), onDelete: vi.fn() }
+    const { rerender } = render(<ModelListItem {...props} model={{ ...model, capabilities: [] }} />)
+    const row = screen.getByText('Free').closest('[data-pricing-status]')
+    expect(row).toHaveAttribute('data-pricing-status', 'unknown')
+    expect(row).toHaveAttribute('data-pricing-fetched-at', '')
+    expect(screen.getByText('settings.models.pricing.unknown')).toBeVisible()
+    rerender(<ModelListItem {...props} model={{ ...model, capabilities: [], pricing, hasCustomPricing: true }} />)
+    expect(row).toHaveAttribute('data-pricing-manual', 'true')
+    expect(screen.getByText('settings.models.pricing.manual')).toBeVisible()
+    expect(screen.queryByText('settings.models.filter.free')).toBeNull()
+    const pricingFetchedAt = '2026-10-16T00:00:00.000Z'
+    rerender(<ModelListItem {...props} model={{ ...model, capabilities: [], pricing, pricingFetchedAt }} />)
+    expect(row).toHaveAttribute('data-pricing-fetched-at', pricingFetchedAt)
+    expect(screen.getByText('settings.models.filter.free')).toBeVisible()
+  })
+
   it('opens the model drawer only from the settings button', async () => {
     const onEdit = vi.fn()
     const onDelete = vi.fn()

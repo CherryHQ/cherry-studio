@@ -6,6 +6,7 @@ import { getModelLogoRef } from '@renderer/utils/model'
 import { cn } from '@renderer/utils/style'
 
 interface ModelListRowProps {
+  [key: `data-${string}`]: string | undefined
   ref?: Ref<HTMLDivElement>
   model: NonNullable<Parameters<typeof getModelLogoRef>[0]>
   detail?: string
@@ -16,11 +17,12 @@ interface ModelListRowProps {
 const avatarClassName =
   'inline-flex size-6.5 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border [&_*]:overflow-hidden [&_*]:rounded-[inherit] [&_img]:rounded-[inherit] [&_svg]:rounded-[inherit]'
 
-export default function ModelListRow({ ref, model, detail, children, className }: ModelListRowProps) {
+export default function ModelListRow({ ref, model, detail, children, className, ...data }: ModelListRowProps) {
   const Icon = useIcon(getModelLogoRef(model))
 
   return (
     <div
+      {...data}
       ref={ref}
       className={cn(
         'group flex min-h-[42px] min-w-0 items-center gap-2.5 px-4 py-1 leading-none text-foreground',
