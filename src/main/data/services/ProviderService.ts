@@ -292,15 +292,13 @@ function projectEndpointConfigOverrides(
     // co-hosted inheritance from the stored primary, else the preset. An
     // echoed sibling equal to that value was not edited in this PATCH.
     const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? storedPrimaryBaseUrl ?? presetConfig?.baseUrl
-    // Historical beta-era rows froze a complete snapshot: the sibling row
-    // mirrors the primary row (both at the seed-time catalog host). Mirroring
-    // is not divergence — distinguish it from a stored pin that differs.
-    const effectiveStoredPrimaryBaseUrl = storedPrimaryBaseUrl ?? presetPrimaryBaseUrl
+    // Mirroring requires a stored primary row: a sibling-only preset pin
+    // (no primary row stored) is an explicit pin, not a frozen snapshot.
     const storedSiblingMirrorsPrimary =
       storedSiblingBaseUrl !== undefined &&
-      effectiveStoredPrimaryBaseUrl !== undefined &&
+      storedPrimaryBaseUrl !== undefined &&
       normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) ===
-        normalizePresetBaseUrlForComparison(effectiveStoredPrimaryBaseUrl)
+        normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl)
     // Explicitly re-selecting the preset host for a co-hosted sibling while
     // the primary stays custom is an intentional split (Request Configuration
     // drawer): the delta would otherwise drop it as catalog-equal and the
@@ -357,7 +355,8 @@ function projectEndpointConfigOverrides(
         // A diverged stored pin, or a sibling changed in this PATCH, is kept.
         incomingPrimaryBaseUrl !== undefined &&
         storedPrimaryBaseUrl !== undefined &&
-        config.baseUrl === storedSiblingBaseUrl &&
+        normalizePresetBaseUrlForComparison(config.baseUrl) ===
+          normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) &&
         normalizePresetBaseUrlForComparison(override.baseUrl) ===
           normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl) &&
         normalizePresetBaseUrlForComparison(incomingPrimaryBaseUrl) !==

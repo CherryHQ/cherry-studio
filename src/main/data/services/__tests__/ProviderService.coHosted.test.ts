@@ -260,6 +260,40 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     expect(provider.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
   })
 
+  it('drops a frozen sibling snapshot differing only by trailing slash when the primary moves', () => {
+    // Read-time mirroring normalizes the stored slash variant away, so the
+    // Host editor echoes the primary row's exact string. That echo is still
+    // unchanged and must drop, not pin the previous host.
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: `${CUSTOM_A}/` } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('preserves a stored preset sibling pin with no stored primary row across a primary move', () => {
+    // A Responses-only replacement can store the vendor sibling while the
+    // wholesale replace drops the primary row. With no primary row stored,
+    // the sibling mirrors nothing — it is a pin, not a frozen snapshot.
+    seedRow({ [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[CHAT]?.baseUrl).toBe(PRESET_BASE)
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(PRESET_BASE)
+  })
+
   it('preserves a stored explicit preset pin across later primary edits', () => {
     seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
     const runtime = providerService.getByProviderId('cohost')

@@ -12,7 +12,7 @@ Status: implemented
 
 - 在 `getCoHostedSiblingEndpoints`（`src/main/data/services/utils/coHostedEndpoints.ts`，按 `docs/dev/references/architecture/shared-layer.md` 仅归属 main）中识别同宿同级端点：规范化 `baseUrl`（去首尾空格、忽略末尾斜杠）与有效主要端点预设主机名相同的预设端点。
 - 在 `ProviderRegistryService.mergeEndpointConfigs` 中读取时继承：没有分叉行 `baseUrl` 的同宿同级端点使用行的主要端点覆盖值，包括仅 dialect 的行，以及同级值与主要行相同的行（历史冻结快照将两者都冻结在种子时的目录主机，与主要端点相同不等于分叉）。主机名不同的端点（例如 dashscope 的 `anthropic-messages`）永不继承。
-- 在 `ProviderService.projectEndpointConfigOverrides` 中写入时裁剪：仅当 PATCH 包含主要端点（`incomingPrimaryBaseUrl` 存在）时才丢弃与主要端点相同的回显值和过期继承值，因此仅含 Responses 的替换 PATCH 会保留其 URL（#27843/1）；保留显式分叉的同级端点（已存储的同级覆盖存在，或传入值与当前及已存储的主要端点均不同），并仅当显式选择的预设同级端点与其写入前运行时值不同（已存储覆盖、否则为已存储主要端点主机、否则为预设值），或已存储同级固定与已存储主要端点分叉时才保留，使请求配置中拆分回目录 URL 的选择得以保留，而首次 Host 编辑中仅回显未触碰预设同级端点的写入仍会被丢弃（#27843/3）。未变更且与旧主要行相同的同级回显在主要端点移动时被丢弃，使历史冻结快照（如 beta 时代的 dashscope 行，位于 `dashscope.aliyuncs.com`）跟随新主要主机，不再把请求泄漏到旧目录主机。
+- 在 `ProviderService.projectEndpointConfigOverrides` 中写入时裁剪：仅当 PATCH 包含主要端点（`incomingPrimaryBaseUrl` 存在）时才丢弃与主要端点相同的回显值和过期继承值，因此仅含 Responses 的替换 PATCH 会保留其 URL（#27843/1）；保留显式分叉的同级端点（已存储的同级覆盖存在，或传入值与当前及已存储的主要端点均不同），并仅当显式选择的预设同级端点与其写入前运行时值不同（已存储覆盖、否则为已存储主要端点主机、否则为预设值）、已存储同级固定与已存储主要端点分叉、或已存储预设同级固定存在但无主要端点行时才保留（镜像必须以主要端点行为前提；仅同级固定不是快照），使请求配置中拆分回目录 URL 的选择得以保留，而首次 Host 编辑中仅回显未触碰预设同级端点的写入仍会被丢弃（#27843/3）。未变更（规范化比较）且与旧主要行相同的同级回显在主要端点移动时被丢弃，使历史冻结快照（如 beta 时代的 dashscope 行，位于 `dashscope.aliyuncs.com`）跟随新主要主机，不再把请求泄漏到旧目录主机。
 - 在 `useProviderEndpointActions` 中通过入队时同步登记的单一队列串行化重叠的 Host 保存：入队前同步认领 `lastPersistedApiHostRef`，失败时回滚，使去抖自动保存与失焦提交在主机名相同时不会重复持久化过期同级快照（#27843/2），且同主机失焦沿用待处理持久化的结果、失败后不重试；沿用的失败向上传播，使失焦通过其 catch 记录并提示保存失败，而无调用方可提示的去抖自动保存则只记录自身失败，不泄漏未处理的 rejection。不同主机的排队保存等待排在前面的保存（而非仅第一个进行中的保存）落地，再基于最新行记录重建载荷，使修正后的主机（如自动保存 A 与失焦 B、C 竞态）携带写入后的同级值（写入时裁剪本就会丢弃），而非重新固定预设同级端点。该最新行读取失败时，排队保存直接终止，不回退到过期快照。最新操作在落地后仍保留，因此下一次保存也会基于最新行记录重建，而不是使用尚未刷新的供应商快照（在前次保存落地后回显过期的预设同级端点会被写入时裁剪当作显式拆分保留）；保存失败时，认领值恢复为上一个真正持久化的主机名，并考虑其前序操作的结果。重置通过同一队列入队并强制读取最新行记录，因此进行中的自动保存不会在重置之后落地。
 - 将有效的 `defaultChatEndpoint` 透传到合并与裁剪调用方（`rowToRuntimeProvider`、`rowToReasoningProviderContext`、`create`、`update`）。
 
@@ -24,12 +24,12 @@ Status: implemented
 
 ## Consequences
 
-不新增数据库迁移或目录重新生成；新行立即继承。与主要行相同的同级行——包括冻结在旧目录 URL 的完整历史快照（如 beta 时代的 `dashscope.aliyuncs.com`）——被视为继承而非显式固定：读取时继承，并在主要主机编辑移动主要端点时被丢弃，同一次 PATCH 中被修改的同级值则保留。与主要行分叉的同级行仍为显式固定，读取时继承跳过它们，后续主要端点编辑或重置也保留它们；继承同级（无存储覆盖，或镜像主要行的冻结行）随主要端点在重置时一并恢复。未改动预设 `packages/provider-registry/src/providers/*.ts`，因此 `data/*.json` 保持不变。
+不新增数据库迁移或目录重新生成；新行立即继承。与主要行相同的同级行——包括冻结在旧目录 URL 的完整历史快照（如 beta 时代的 `dashscope.aliyuncs.com`）——被视为继承而非显式固定：读取时继承，并在主要主机编辑移动主要端点时被丢弃，同一次 PATCH 中被修改的同级值则保留。与主要行分叉的同级行与无主要行时保存的预设同级固定仍为显式固定，读取时继承跳过它们，后续主要端点编辑或重置也保留它们；继承同级（无存储覆盖，或镜像主要行的冻结行）随主要端点在重置时一并恢复。未改动预设 `packages/provider-registry/src/providers/*.ts`，因此 `data/*.json` 保持不变。
 
 ## Verification
 
-- Regression — `src/main/data/services/__tests__/ProviderService.coHosted.test.ts`（13 个测试）：继承、分叉保留、过期值丢弃、显式值在编辑后保留、重置恢复、仅 dialect 行继承、仅 Responses 替换保留 URL（#27843/1）、主要端点不变时显式预设同级端点保留（#27843/3）、首次 Host 编辑丢弃未触碰的预设同级端点、已存储的显式预设固定在后续主要端点编辑后保留、历史冻结快照（两端点均为旧目录主机）在主要端点移动时丢弃、冻结在当前预设主机的同级在首次主要端点移动时丢弃、与主要行镜像的同级行在读取时继承。
+- Regression — `src/main/data/services/__tests__/ProviderService.coHosted.test.ts`（15 个测试）：继承、分叉保留、过期值丢弃、显式值在编辑后保留、重置恢复、仅 dialect 行继承、仅 Responses 替换保留 URL（#27843/1）、主要端点不变时显式预设同级端点保留（#27843/3）、首次 Host 编辑丢弃未触碰的预设同级端点、已存储的显式预设固定在后续主要端点编辑后保留、历史冻结快照（两端点均为旧目录主机）在主要端点移动时丢弃、冻结在当前预设主机的同级在首次主要端点移动时丢弃、与主要行镜像的同级行在读取时继承、仅尾斜杠不同的冻结同级行在主要端点移动时丢弃、无已存储主要行时已存储预设同级固定在主要端点移动后保留。
 - Regression — `src/main/data/services/utils/__tests__/coHostedEndpoints.test.ts`（3 个测试，仅 main）：分组、末尾斜杠、空值用例。
 - Regression — `src/renderer/pages/settings/ProviderSettings/hooks/providerSetting/__tests__/useProviderEndpointActions.test.tsx`：相同主机名的重叠提交合并为一次变更，竞态失焦沿用待处理持久化的结果且失败的自动保存不重试（#27843/2）；三个不同主机的重叠保存经队列串行化（`patch:A → get → patch:B → get → patch:C`）；排队保存的最新行读取失败时不基于过期快照发出 PATCH，显式重试随后成功；排队保存与其前序操作均失败时，认领值恢复到未持久化的前序主机之前；前序操作落地但快照尚未刷新时保存仍读取最新行；重置排队等待进行中的 Host 保存；失焦沿用失败的去抖自动保存时提示保存失败。
-- Regression — `ProviderService.readMerge.test.ts`、`ProviderRegistryService.test.ts`、`ProviderService.updateEndpoints.test.ts`（含 CherryIN Responses 替换回归）、`endpoint.test.ts`、`provider.test.ts`、`providerTopology.test.ts`：既有合并与路由行为不变（所列 9 个文件含同宿套件共 234 通过）。
+- Regression — `ProviderService.readMerge.test.ts`、`ProviderRegistryService.test.ts`、`ProviderService.updateEndpoints.test.ts`（含 CherryIN Responses 替换回归）、`endpoint.test.ts`、`provider.test.ts`、`providerTopology.test.ts`：既有合并与路由行为不变。
 - Regression — `tsc --noEmit -p tsconfig.json` 通过；相关文件的 `oxlint` 通过。
