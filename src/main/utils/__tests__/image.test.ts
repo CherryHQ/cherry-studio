@@ -331,4 +331,17 @@ describe('animated image guards (Finding #11)', () => {
     await expect(reencodeImageSameDimensions(animated)).resolves.toBeNull()
     await expect(compactHistoricalImage(animated)).resolves.toBeNull()
   })
+
+  it('skips reencodeImageSameDimensions and compactHistoricalImage for animated PNGs', async () => {
+    // Sharp reports one page for APNG input, so a still re-encode would keep
+    // only the first frame. The guards must reject APNG input outright.
+    const base = await sharp({ create: { width: 40, height: 20, channels: 3, background: '#00ff00' } })
+      .png()
+      .toBuffer()
+    const apng = withAnimationHeader(base, 2)
+    expect((await sharp(apng).metadata()).pages ?? 1).toBe(1)
+
+    await expect(reencodeImageSameDimensions(apng)).resolves.toBeNull()
+    await expect(compactHistoricalImage(apng)).resolves.toBeNull()
+  })
 })

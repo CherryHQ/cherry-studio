@@ -22,7 +22,12 @@ import mime from 'mime'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { read as fsRead } from '@main/utils/file'
-import { clampImageToByteBudget, ImageByteBudgetExceededError, MODEL_IMAGE_MAX_BYTES } from '@main/utils/image'
+import {
+  clampImageToByteBudget,
+  ImageByteBudgetExceededError,
+  MODEL_IMAGE_MAX_BYTES,
+  reencodeImageSameDimensions
+} from '@main/utils/image'
 import type { FileUIPart } from '@shared/data/types/message'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -512,20 +517,55 @@ async function validateImage(normalized: FileUIPart): Promise<FileUIPart | null>
     // compression middleware) own edge policy, so a universal resize here
     // would defeat their fallback isolation, tall-screenshot protection, and
     // caller-owned preserve-geometry handling.
+    //
+    // Over-cap still images first try a same-dimension re-encode (JPEG/WebP):
+    // fitting the cap that way keeps the presented geometry — which
+    // coordinate-based callers read pixels against — instead of losing a
+    // resize step before downstream layers can re-encode at full size. Only
+    // when that still exceeds the cap does the format-preserving downscale
+    // below shrink dimensions. Animated images skip the re-encode (it
+    // returns null) and keep their animation through the resize path.
     const originalBytes = bytes.length
-    try {
-      const clamped = await clampImageToByteBudget(bytes, MODEL_IMAGE_MAX_BYTES, Number.POSITIVE_INFINITY)
-      if (clamped) {
-        bytes = Buffer.from(clamped)
-        prepared = {
-          ...prepared,
-          url: `data:${prepared.mediaType};base64,${bytes.toString('base64')}`
+    let reencodedAtSameDimensions = false
+    if (originalBytes > MODEL_IMAGE_MAX_BYTES) {
+      try {
+        const reencoded = await reencodeImageSameDimensions(bytes)
+        if (reencoded && reencoded.data.length <= MODEL_IMAGE_MAX_BYTES && reencoded.data.length < originalBytes) {
+          bytes = Buffer.from(reencoded.data)
+          prepared = {
+            ...prepared,
+            mediaType: reencoded.mimeType,
+            url: `data:${reencoded.mimeType};base64,${bytes.toString('base64')}`
+          }
+          reencodedAtSameDimensions = true
+          logger.debug('Re-encoded oversized image attachment at same dimensions', {
+            filename: normalized.filename,
+            originalBytes,
+            finalBytes: bytes.length
+          })
         }
-        logger.debug('Downscaled oversized image attachment', {
+      } catch (error) {
+        logger.warn('Failed same-dimension re-encode of oversized image attachment; falling back to resize', {
           filename: normalized.filename,
-          originalBytes,
-          finalBytes: bytes.length
+          reason: error instanceof Error ? error.message : String(error)
         })
+      }
+    }
+    try {
+      if (!reencodedAtSameDimensions) {
+        const clamped = await clampImageToByteBudget(bytes, MODEL_IMAGE_MAX_BYTES, Number.POSITIVE_INFINITY)
+        if (clamped) {
+          bytes = Buffer.from(clamped)
+          prepared = {
+            ...prepared,
+            url: `data:${prepared.mediaType};base64,${bytes.toString('base64')}`
+          }
+          logger.debug('Downscaled oversized image attachment', {
+            filename: normalized.filename,
+            originalBytes,
+            finalBytes: bytes.length
+          })
+        }
       }
     } catch (error) {
       if (error instanceof ImageByteBudgetExceededError) {

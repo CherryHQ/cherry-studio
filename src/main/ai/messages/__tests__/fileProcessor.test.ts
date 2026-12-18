@@ -370,7 +370,7 @@ describe('compressImagePayload — CherryIN image compression', () => {
     return raw
   }
 
-  it('does not CherryIN-compress a large PNG in materializeNativeFilePart', async () => {
+  it('re-encodes an over-cap PNG at same dimensions in materializeNativeFilePart, without CherryIN edge resizing', async () => {
     const png = await makeTexturedPng(2200, 1400)
     expect(png.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
     const part = filePart({
@@ -379,18 +379,20 @@ describe('compressImagePayload — CherryIN image compression', () => {
       filename: 'screenshot.png'
     })
     const out = await materializeNativeFilePart(part)
-    // Materialize applies only the format-preserving per-image byte-cap clamp
-    // (this fixture exceeds the cap); the CherryIN JPEG re-encode stays in
-    // `compressImagePayload`, so the part remains PNG.
-    expect(out?.mediaType).toBe('image/png')
+    // Materialize enforces only the per-image byte cap. For an over-cap still
+    // image the same-dimension re-encode fits the cap, so the presented
+    // geometry survives materialization untouched; CherryIN edge policy
+    // (full-mode resize to 2000px) stays in `compressImagePayload`. This
+    // RGBA fixture re-encodes to WebP (alpha-aware), not JPEG.
+    expect(out?.mediaType).toBe('image/webp')
     expect(out?.filename).toBe('screenshot.png')
     const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
     expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
     expect(bytes.length).toBeLessThan(png.length)
     const meta = await sharp(bytes).metadata()
-    expect(meta.format).toBe('png')
-    expect(meta.width).toBeLessThanOrEqual(2200)
-    expect(meta.height).toBeLessThanOrEqual(1400)
+    expect(meta.format).toBe('webp')
+    expect(meta.width).toBe(2200)
+    expect(meta.height).toBe(1400)
   })
 
   it('resizes and re-encodes opaque Retina screenshot to JPEG under full mode without modifying disk file', async () => {
@@ -650,7 +652,7 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
       .toBuffer()
   }
 
-  it('downscales an image over the byte cap but within the edge cap, preserving type and filename', async () => {
+  it('re-encodes an over-cap still image at same dimensions instead of downscaling, preserving filename', async () => {
     const noisy = await makeNoisyPng(2000)
     expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
 
@@ -661,13 +663,45 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
     })
     const out = await materializeNativeFilePart(part)
 
+    // The same-dimension JPEG re-encode fits the cap for this fixture, so
+    // materialization must keep the presented 2000x2000 geometry (a resize
+    // would have shrunk it below 2000px) while preserving the filename.
     expect(out).not.toBeNull()
-    expect(out?.mediaType).toBe('image/png')
+    expect(out?.mediaType).toBe('image/jpeg')
     expect(out?.filename).toBe('photo.png')
     const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
     expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
     const meta = await sharp(bytes).metadata()
-    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThanOrEqual(2000)
+    expect(meta.format).toBe('jpeg')
+    expect(meta.width).toBe(2000)
+    expect(meta.height).toBe(2000)
+  })
+
+  it('falls back to format-preserving downscale when the same-dimension re-encode fails', async () => {
+    const noisy = await makeNoisyPng(2000)
+    expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
+    const jpegSpy = vi.spyOn(sharp.prototype, 'jpeg').mockImplementationOnce(() => {
+      throw new Error('jpeg encode failed')
+    })
+    try {
+      const part = filePart({
+        url: `data:image/png;base64,${noisy.toString('base64')}`,
+        mediaType: 'image/png',
+        filename: 'photo.png'
+      })
+      const out = await materializeNativeFilePart(part)
+
+      expect(out).not.toBeNull()
+      expect(out?.mediaType).toBe('image/png')
+      expect(out?.filename).toBe('photo.png')
+      const bytes = Buffer.from(out!.url.split(',')[1], 'base64')
+      expect(bytes.length).toBeLessThanOrEqual(MODEL_IMAGE_MAX_BYTES)
+      const meta = await sharp(bytes).metadata()
+      expect(meta.format).toBe('png')
+      expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBeLessThan(2000)
+    } finally {
+      jpegSpy.mockRestore()
+    }
   })
 
   it('passes an over-edge but byte-fitting image through unchanged', async () => {
@@ -708,11 +742,43 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
     expect(Buffer.from(out!.url.split(',')[1], 'base64')).toEqual(apng)
   })
 
+  it('fails closed for an animated PNG over the byte cap through materialization, naming the file and numeric limit', async () => {
+    // Real entrypoint (not a constructed error): an over-cap APNG cannot be
+    // shrunk without dropping frames, so materialization must reject it with
+    // the caller's filename and the numeric per-image limit instead of
+    // dispatching a first-frame still or the oversized original.
+    const noisy = await makeNoisyPng(2000)
+    const apng = withAnimationHeader(noisy, 2)
+    expect(apng.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
+
+    const part = filePart({
+      url: `data:image/png;base64,${apng.toString('base64')}`,
+      mediaType: 'image/png',
+      filename: 'anim-big.png'
+    })
+    const error = await materializeNativeFilePart(part).catch((e: unknown) => e)
+
+    expect(error).toBeInstanceOf(AttachmentImageTooLargeError)
+    expect(error).toMatchObject({
+      filename: 'anim-big.png',
+      originalBytes: apng.length,
+      maxBytes: MODEL_IMAGE_MAX_BYTES
+    })
+    expect((error as Error).message).toContain('anim-big.png')
+    expect((error as Error).message).toContain('10 MiB')
+  })
+
   it('caches a too-large rejection by digest and reconstructs it per filename', async () => {
     const noisy = await makeNoisyPng(2000)
     expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
     const url = `data:image/png;base64,${noisy.toString('base64')}`
-    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockRejectedValueOnce(new Error('Input pixels exceed limit'))
+    // Two probes run before the fail-closed throw: the same-dimension
+    // re-encode probe and the byte-budget clamp probe. Reject both so the
+    // first call exercises the real failure path instead of recovering.
+    const metadata = vi
+      .spyOn(sharp.prototype, 'metadata')
+      .mockRejectedValueOnce(new Error('Input pixels exceed limit'))
+      .mockRejectedValueOnce(new Error('Input pixels exceed limit'))
     try {
       const first = await materializeNativeFilePart(
         filePart({ url, mediaType: 'image/png', filename: 'first.png' })
@@ -730,6 +796,8 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
       expect((second as AttachmentImageTooLargeError).originalBytes).toBe(
         (first as AttachmentImageTooLargeError).originalBytes
       )
+      expect((first as AttachmentImageTooLargeError).maxBytes).toBe(MODEL_IMAGE_MAX_BYTES)
+      expect((second as AttachmentImageTooLargeError).maxBytes).toBe(MODEL_IMAGE_MAX_BYTES)
     } finally {
       metadata.mockRestore()
     }
@@ -745,7 +813,12 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
   it('fails closed when clamping an over-cap image throws', async () => {
     const noisy = await makeNoisyPng(2000)
     expect(noisy.length).toBeGreaterThan(MODEL_IMAGE_MAX_BYTES)
-    const metadata = vi.spyOn(sharp.prototype, 'metadata').mockRejectedValueOnce(new Error('Input pixels exceed limit'))
+    // Reject the re-encode probe and the clamp probe alike (see the cache
+    // test above); a single rejection would now be absorbed by the fallback.
+    const metadata = vi
+      .spyOn(sharp.prototype, 'metadata')
+      .mockRejectedValueOnce(new Error('Input pixels exceed limit'))
+      .mockRejectedValueOnce(new Error('Input pixels exceed limit'))
     try {
       const part = filePart({
         url: `data:image/png;base64,${noisy.toString('base64')}`,
@@ -755,6 +828,7 @@ describe('materializeNativeFilePart — per-image byte cap (#27254)', () => {
       const error = await materializeNativeFilePart(part).catch((e: unknown) => e)
       expect(error).toBeInstanceOf(AttachmentImageTooLargeError)
       expect((error as AttachmentImageTooLargeError).filename).toBe('huge.png')
+      expect((error as AttachmentImageTooLargeError).maxBytes).toBe(MODEL_IMAGE_MAX_BYTES)
     } finally {
       metadata.mockRestore()
     }

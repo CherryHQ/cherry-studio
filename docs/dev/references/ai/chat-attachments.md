@@ -78,8 +78,11 @@ Decided per file part in `prepareChatMessages`
   Locally decoded PNG, JPEG, WebP, and GIF images are byte-clamped in
   `validateImage` before the request bytes leave the main process: sizes over
   the raw per-image byte cap (`MODEL_IMAGE_MAX_BYTES`, the observed
-  OpenAI-compatible limit) are downscaled until they fit (EXIF orientation
-  applied; GIF/WebP animation preserved), with a short edge below the 15 px
+  OpenAI-compatible limit) first try a same-dimension JPEG/WebP re-encode
+  (`reencodeImageSameDimensions`, EXIF orientation applied) and use it when
+  it fits the cap, preserving the presented geometry; only when that still
+  exceeds the cap are they downscaled until they fit (format-preserving,
+  GIF/WebP animation preserved), with a short edge below the 15 px
   attachment compatibility target padded with opaque white. Stored FileEntry
   and persisted message part bytes remain unchanged. Edge sizing is
   deliberately not applied in `validateImage`: the downstream
@@ -123,8 +126,9 @@ Decided per file part in `prepareChatMessages`
   payloads live in a separate 32 MiB byte-bounded LRU (skipping single outputs
   above 4 MiB, with a separate 512-entry lightweight cache for unchanged
   decisions). The middleware compresses whatever inline bytes reach it, so on
-  paths that pass through `materializeNativeFilePart` the format-preserving
-  byte-cap clamp has already applied and the CherryIN re-encode is a second,
+  paths that pass through `materializeNativeFilePart` the byte-cap clamp has
+  already applied (same-dimension re-encode first, format-preserving
+  downscale only as fallback) and any CherryIN re-encode is a second,
   provider-specific pass.
 - Unknown extensions undergo a conservative content sniff (binary detection +
   encoding confidence). Binary bytes or ambiguous legacy encodings get a short

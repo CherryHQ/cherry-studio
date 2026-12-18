@@ -194,12 +194,14 @@ export async function reencodeAsJpeg(bytes: Uint8Array, quality = 80): Promise<B
 /**
  * Re-encode static image bytes at the same pixel dimensions, choosing WebP for images with an alpha
  * channel and flattened JPEG otherwise. Returns `null` for animated multi-frame images so animations
- * pass through intact. Throws on undecodable input.
+ * pass through intact — including animated PNGs, whose frames sharp's single-page probe cannot see
+ * and a still re-encode would silently drop. Throws on undecodable input.
  */
 export async function reencodeImageSameDimensions(
   bytes: Uint8Array,
   quality = 80
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
+  if (isAnimatedPng(bytes)) return null
   const sharp = (await import('sharp')).default
   const { hasAlpha, pages } = await sharp(bytes, { failOn: 'none', pages: -1 }).metadata()
   if ((pages ?? 1) > 1) return null
@@ -222,12 +224,14 @@ function base64WireLength(byteLength: number): number {
 /**
  * Downscale a static historical image inside `maxEdge` and re-encode via alpha-aware quality ladder
  * (`75 -> 60`) targeting at most `targetWireBytes` base64 length. Returns `null` for animated
- * multi-frame images so animations pass through intact. Throws on undecodable input.
+ * multi-frame images so animations pass through intact — including animated PNGs, whose frames
+ * sharp's single-page probe cannot see. Throws on undecodable input.
  */
 export async function compactHistoricalImage(
   bytes: Uint8Array,
   options?: { maxEdge?: number; targetWireBytes?: number }
 ): Promise<{ data: Buffer; mimeType: 'image/jpeg' | 'image/webp' } | null> {
+  if (isAnimatedPng(bytes)) return null
   const maxEdge = options?.maxEdge ?? 1568
   const targetWireBytes = options?.targetWireBytes ?? 384 * 1024
   const sharp = (await import('sharp')).default
