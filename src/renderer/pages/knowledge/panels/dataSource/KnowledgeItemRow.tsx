@@ -28,7 +28,7 @@ export interface KnowledgeItemRowProps {
   onToggleSelect: (next: boolean) => void
   onClick: () => void
   onDelete: () => void | Promise<unknown>
-  onPreviewSource: () => void | Promise<unknown>
+  onPreviewSource: (variant?: 'processed') => void | Promise<unknown>
   onReindex: () => void | Promise<unknown>
   onViewChunks: () => void
 }
@@ -188,6 +188,17 @@ const KnowledgeItemRow = ({
       })
     }
 
+    if (canViewChunks && item.type === 'file' && item.data.indexedRelativePath) {
+      items.push({
+        type: 'command',
+        id: 'preview-processed',
+        label: t('knowledge.data_source.actions.preview_processed'),
+        icon: <BookOpen className="size-3.5" />,
+        run: () => {
+          void onPreviewSource('processed')
+        }
+      })
+    }
     if (canViewChunks) {
       items.push({
         type: 'command',
@@ -227,7 +238,7 @@ const KnowledgeItemRow = ({
     })
 
     return items
-  }, [canReindex, canViewChunks, item.type, onDelete, onPreviewSource, onReindex, onViewChunks, t])
+  }, [canReindex, canViewChunks, item, onDelete, onPreviewSource, onReindex, onViewChunks, t])
 
   // Keyboard equivalent for the row's primary click action. Only handle keys raised on the row
   // itself so Enter/Space on the checkbox (which bubble up) don't also open chunks.

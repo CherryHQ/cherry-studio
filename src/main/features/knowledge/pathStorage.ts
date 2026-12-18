@@ -17,6 +17,7 @@ import {
 } from '@main/utils/file'
 import { nextFreeKnowledgeRelativePath } from '@main/utils/knowledge'
 import { getFileExt } from '@main/utils/legacyFile'
+import { markdownAssetsPath, ownsMarkdownAssets, rewriteMarkdownImages } from '@main/utils/markdownAssets'
 import { KnowledgeRelativePathSchema } from '@shared/data/types/knowledge'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import {
@@ -139,6 +140,40 @@ export function getProcessedMarkdownRelativePath(relativePath: string): PosixRel
   return processed
 }
 
+export function getProcessedMarkdownAssetsRelativeDir(relativePath: string): PosixRelativeFilePath {
+  assertSafeKnowledgeRelativePath(relativePath)
+  const dir = markdownAssetsPath(relativePath)
+  assertSafeKnowledgeRelativePath(dir)
+  return dir
+}
+
+export async function deleteProcessedMarkdownAssets(baseId: string, indexed: string) {
+  const assets = getKnowledgeBaseFilePath(baseId, getProcessedMarkdownAssetsRelativeDir(indexed))
+  if (await ownsMarkdownAssets(assets)) await removeDir(assets)
+}
+
+export async function restoreMarkdownAssets(source: string, destination: AbsoluteFilePath) {
+  const from = markdownAssetsPath(source)
+  if (!(await ownsMarkdownAssets(from))) return
+  const to = markdownAssetsPath(destination)
+  await fs.mkdir(to)
+  try {
+    const names = new Map<string, string>()
+    for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      await fs.copyFile(path.join(from, entry.name), path.join(to, entry.name))
+      names.set(entry.name, entry.name)
+    }
+    if (path.basename(from) !== path.basename(to)) {
+      const markdown = await fs.readFile(destination, 'utf8')
+      await write(destination, rewriteMarkdownImages(markdown, path.basename(from), to, names))
+    }
+  } catch (error) {
+    await fs.rm(to, { recursive: true, force: true })
+    throw error
+  }
+}
+
 /**
  * Reserve a free relative path for an imported material (auto-renaming on collision via
  * a `_N` suffix) and return it. When `reserveProcessedArtifact`, the prospective
@@ -157,7 +192,9 @@ export function reserveImportedFileRelativePath(
     if (reservedPaths.has(candidate)) {
       return false
     }
-    return !reserveProcessedArtifact || !reservedPaths.has(getProcessedMarkdownRelativePath(candidate))
+    if (!reserveProcessedArtifact) return true
+    const processed = getProcessedMarkdownRelativePath(candidate)
+    return !reservedPaths.has(processed) && !reservedPaths.has(getProcessedMarkdownAssetsRelativeDir(processed))
   })
 
   // `nextFreeKnowledgeRelativePath` derives the suffixed name itself, so the
@@ -166,7 +203,9 @@ export function reserveImportedFileRelativePath(
   assertSafeKnowledgeRelativePath(chosen)
   reservedPaths.add(chosen)
   if (reserveProcessedArtifact) {
-    reservedPaths.add(getProcessedMarkdownRelativePath(chosen))
+    const processed = getProcessedMarkdownRelativePath(chosen)
+    reservedPaths.add(processed)
+    reservedPaths.add(getProcessedMarkdownAssetsRelativeDir(processed))
   }
   return chosen
 }
@@ -249,12 +288,13 @@ export function needsProcessedArtifactReservation(
  * - `fileProcessorId`: also reserve the *prospective* processed-markdown slot of a
  *   file whose artifact isn't pinned yet (so a name chosen now can't collide with
  *   the `.md` a later index will emit). Omit it when only on-disk paths matter.
+ * - `filesOnly`: omit companion directories when enumerating files to unlink.
  * - `excludeItemId`: skip that item's own paths — used to test a candidate path
  *   against every *other* item in the base.
  */
 export function collectKnowledgeReservedRelativePaths(
   items: Array<{ id?: string; type: string; data: unknown }>,
-  options: { fileProcessorId?: string | null; excludeItemId?: string } = {}
+  options: { fileProcessorId?: string | null; excludeItemId?: string; filesOnly?: boolean } = {}
 ): Set<string> {
   const reserved = new Set<string>()
   for (const item of items) {
@@ -272,11 +312,15 @@ export function collectKnowledgeReservedRelativePaths(
         typeof data.indexedRelativePath !== 'string' &&
         needsProcessedArtifactReservation(options.fileProcessorId, data.relativePath)
       ) {
-        reserved.add(getProcessedMarkdownRelativePath(data.relativePath))
+        const processed = getProcessedMarkdownRelativePath(data.relativePath)
+        reserved.add(processed)
+        if (!options.filesOnly) reserved.add(getProcessedMarkdownAssetsRelativeDir(processed))
       }
     }
     if (typeof data.indexedRelativePath === 'string') {
       reserved.add(data.indexedRelativePath)
+      if (!options.filesOnly && item.type === 'file' && /\.md$/i.test(data.indexedRelativePath))
+        reserved.add(getProcessedMarkdownAssetsRelativeDir(data.indexedRelativePath))
     }
   }
   return reserved
@@ -303,7 +347,13 @@ export async function deleteKnowledgeItemFiles(
   // are excluded here — `remove` is unlink-only and would EISDIR on a directory; the
   // removeDir above already took their files with them.
   const directoryPrefixSet = new Set(directoryPrefixes)
-  const paths = collectKnowledgeReservedRelativePaths(items)
+  const paths = collectKnowledgeReservedRelativePaths(items, { filesOnly: true })
+  for (const item of items) {
+    const indexed = (item.data as { indexedRelativePath?: unknown } | null)?.indexedRelativePath
+    if (item.type === 'file' && typeof indexed === 'string' && /\.md$/i.test(indexed)) {
+      await deleteProcessedMarkdownAssets(baseId, indexed)
+    }
+  }
   await Promise.all(
     [...paths]
       .filter((relativePath) => !directoryPrefixSet.has(relativePath))

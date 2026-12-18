@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react'
 
 import { useMultiplePreferences, usePreference } from '@data/hooks/usePreference'
 import type {
+  FileProcessorCapabilityOverride,
   FileProcessorFeature,
   FileProcessorId,
   FileProcessorOverride
@@ -64,19 +65,19 @@ export function useFileProcessingPreferences() {
   )
 
   const setCapabilityField = useCallback(
-    async (
+    async <K extends keyof FileProcessorCapabilityOverride>(
       processorId: FileProcessorId,
       feature: FileProcessorFeature,
-      field: 'apiHost' | 'modelId' | 'formulaLevel' | 'mergeCrossPageForms',
-      value: string | number | boolean
+      field: K,
+      value: FileProcessorCapabilityOverride[K]
     ) => {
+      const capability = { ...overrides[processorId]?.capabilities?.[feature] }
+      if (value === undefined) delete capability[field]
+      else capability[field] = value
       await updateProcessor(processorId, {
         capabilities: {
           ...overrides[processorId]?.capabilities,
-          [feature]: {
-            ...overrides[processorId]?.capabilities?.[feature],
-            [field]: value
-          }
+          [feature]: capability
         }
       })
     },

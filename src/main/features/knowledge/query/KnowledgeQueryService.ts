@@ -146,10 +146,15 @@ export class KnowledgeQueryService {
     return knowledgeItemService.getRootItemsByBaseId(baseId)
   }
 
-  /** Absolute on-disk path of a file/url item's stored source bytes, for previewing the original source. */
-  getFilePath(itemId: string): AbsoluteFilePath {
+  /** Absolute on-disk path of a file/url item's stored source bytes, for previewing the source or its processed Markdown. */
+  getFilePath(itemId: string, variant: 'source' | 'processed' = 'source'): AbsoluteFilePath {
     const item = knowledgeItemService.getById(itemId)
 
+    if (variant === 'processed') {
+      if (item.type !== 'file' || item.status !== 'completed' || !item.data.indexedRelativePath)
+        throw DataApiErrorFactory.invalidOperation('getFilePath', 'No processed Markdown available')
+      return getKnowledgeBaseFilePath(item.baseId, item.data.indexedRelativePath)
+    }
     if (item.type === 'file') {
       // A `preparing` file has not been copied into raw/ yet; its original is the only copy.
       if (item.status === 'preparing') {

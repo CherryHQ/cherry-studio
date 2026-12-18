@@ -37,11 +37,6 @@ const comboboxMockState = vi.hoisted(() => ({
   options: [] as Array<{ value: string; label: string }>,
   value: undefined as string | string[] | undefined
 }))
-const selectMockState = vi.hoisted(() => ({
-  disabled: false,
-  onValueChange: undefined as ((value: string) => void) | undefined,
-  value: undefined as string | undefined
-}))
 const preferencesMock = vi.hoisted(() => ({
   defaultDocumentProcessor: null as string | null,
   defaultImageProcessor: null as string | null
@@ -98,6 +93,10 @@ vi.mock('@renderer/services/popup', async (importOriginal) => await importOrigin
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<typeof CherryStudioUi>()
+  const { createContext, use } = await import('react')
+  const SelectContext = createContext<{ disabled?: boolean; onValueChange?: (value: string) => void; value?: string }>(
+    {}
+  )
 
   return {
     ...actual,
@@ -219,24 +218,29 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
       onValueChange?: (value: string) => void
       value?: string
     }) => {
-      selectMockState.disabled = disabled ?? false
-      selectMockState.onValueChange = onValueChange
-      selectMockState.value = value
-      return <div data-value={value}>{children}</div>
+      return (
+        <SelectContext value={{ disabled, onValueChange, value }}>
+          <div data-value={value}>{children}</div>
+        </SelectContext>
+      )
     },
     SelectContent: ({ children, ...props }: React.HTMLAttributes<HTMLDivElement>) => <div {...props}>{children}</div>,
-    SelectItem: ({ children, value, ...props }: React.HTMLAttributes<HTMLButtonElement> & { value: string }) => (
-      <button
-        type="button"
-        {...props}
-        disabled={selectMockState.disabled}
-        onClick={() => selectMockState.onValueChange?.(value)}>
-        {children}
-      </button>
-    ),
+    SelectItem: ({ children, value, ...props }: React.HTMLAttributes<HTMLButtonElement> & { value: string }) => {
+      const selectMockState = use(SelectContext)
+      return (
+        <button
+          type="button"
+          {...props}
+          disabled={selectMockState.disabled}
+          onClick={() => selectMockState.onValueChange?.(value)}>
+          {children}
+        </button>
+      )
+    },
     SelectTrigger: (
       props: React.ButtonHTMLAttributes<HTMLButtonElement> & { selectedValue?: string; size?: string; variant?: string }
     ) => {
+      const selectMockState = use(SelectContext)
       const { children, selectedValue, size, variant, ...buttonProps } = props
       void size
       void variant
@@ -275,9 +279,6 @@ describe('processing settings pages', () => {
     comboboxMockState.onChange = undefined
     comboboxMockState.options = []
     comboboxMockState.value = undefined
-    selectMockState.onValueChange = undefined
-    selectMockState.disabled = false
-    selectMockState.value = undefined
     setPreferencesMock.mockReset()
     setPreferencesMock.mockResolvedValue(undefined)
     setOverridesMock.mockReset()
@@ -452,6 +453,51 @@ describe('processing settings pages', () => {
     }
   )
 
+  it('loads saved MinerU controls and clears only the page override', async () => {
+    preferencesMock.defaultDocumentProcessor = 'mineru'
+    const options = { modelId: 'vlm', language: 'en', isOcr: true, enableTable: false, extraFormats: ['docx'] }
+    overridesMock.value = { mineru: { capabilities: { document_to_markdown: { ...options, pageRanges: '3-6' } } } }
+    const user = userEvent.setup()
+    render(<DocumentProcessingSettings />)
+    expect(
+      await screen.findByRole('textbox', { name: 'settings.tool.file_processing.processors.mineru.fields.pages' })
+    ).toHaveValue('3-6')
+    expect(
+      screen.getByRole('switch', { name: 'settings.tool.file_processing.processors.mineru.fields.ocr' })
+    ).toBeChecked()
+    expect(
+      screen.getByRole('switch', { name: 'settings.tool.file_processing.processors.mineru.fields.table' })
+    ).not.toBeChecked()
+    expect(
+      screen.getByRole('switch', { name: 'settings.tool.file_processing.processors.mineru.fields.images' })
+    ).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'docx' })).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'common.clear' }))
+    expect(setOverridesMock.mock.calls.at(-1)?.[0]).toStrictEqual({
+      mineru: { capabilities: { document_to_markdown: options } }
+    })
+  })
+
+  it('saves a global MinerU page range and blocks invalid input', async () => {
+    preferencesMock.defaultDocumentProcessor = 'mineru'
+    const user = userEvent.setup()
+    render(<DocumentProcessingSettings />)
+    const range = await screen.findByRole('textbox', {
+      name: 'settings.tool.file_processing.processors.mineru.fields.pages'
+    })
+    await user.type(range, '5-2')
+    await user.tab()
+    expect(range).toHaveAttribute('aria-invalid', 'true')
+    expect(setOverridesMock).not.toHaveBeenCalled()
+    await user.clear(range)
+    await user.type(range, '1-5, 8')
+    await user.tab()
+    expect(setOverridesMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mineru: expect.objectContaining({ capabilities: { document_to_markdown: { pageRanges: '1-5,8' } } })
+      })
+    )
+  })
   it('sets the document default only after the local model download succeeds', async () => {
     preferencesMock.defaultDocumentProcessor = 'mineru'
     publishLocalModelStatus(OCR, { status: 'not_downloaded', percent: 0 })

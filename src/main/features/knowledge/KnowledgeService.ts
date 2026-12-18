@@ -162,9 +162,9 @@ export class KnowledgeService extends BaseService {
     return this.queryService.listRootItems(baseId)
   }
 
-  /** Absolute on-disk path of a file/url item's stored source bytes, for previewing (see KnowledgeQueryService.getFilePath). */
-  getFilePath(itemId: string): AbsoluteFilePath {
-    return this.queryService.getFilePath(itemId)
+  /** Resolve a preview path for the original source or processed Markdown. */
+  getFilePath(itemId: string, variant?: 'source' | 'processed'): AbsoluteFilePath {
+    return this.queryService.getFilePath(itemId, variant)
   }
 
   async search(baseId: string, query: string): Promise<KnowledgeSearchResult[]> {

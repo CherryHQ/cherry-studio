@@ -188,6 +188,7 @@ vi.mock('react-i18next', () => ({
         'knowledge.data_source.status.pending': '等待中',
         'knowledge.data_source.status.reading': '读取文档中',
         'knowledge.status.processing': '处理中',
+        'knowledge.data_source.actions.preview_processed': '预览解析结果',
         'knowledge.data_source.actions.preview_source': '预览原文',
         'knowledge.data_source.actions.view_chunks': '查看 Chunks',
         'knowledge.data_source.actions.reindex': '重新索引',
@@ -514,6 +515,16 @@ describe('KnowledgeItemRow', () => {
     expect(screen.queryByRole('button', { name: '查看 Chunks' })).not.toBeInTheDocument()
   })
 
+  it('offers processed preview alongside the original for converted files', () => {
+    const item = createFileItem({ id: 'file-1' })
+    item.data.indexedRelativePath = 'report.md' as typeof item.data.relativePath
+    const preview = vi.fn()
+    render(<KnowledgeItemRow item={item} {...defaultHandlers} onPreviewSource={preview} />)
+    fireEvent.contextMenu(screen.getByRole('row'))
+    expect(screen.getByRole('button', { name: '预览原文' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '预览解析结果' }))
+    expect(preview).toHaveBeenCalledWith('processed')
+  })
   it('omits the preview-original action for notes while keeping chunk viewing when completed', () => {
     render(<KnowledgeItemRow item={createNoteItem({ id: 'note-1' })} {...defaultHandlers} />)
 

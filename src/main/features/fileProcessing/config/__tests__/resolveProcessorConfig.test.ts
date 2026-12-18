@@ -264,3 +264,19 @@ describe('resolveProcessorConfig', () => {
     expect(isLocalModelReadyMock).not.toHaveBeenCalled()
   })
 })
+
+it('merges MinerU options including explicit false values', () => {
+  const options = {
+    isOcr: true,
+    language: 'en',
+    enableFormula: false,
+    enableTable: false,
+    keepExtractedImages: false,
+    pageRanges: '2',
+    extraFormats: ['html' as const]
+  }
+  MockMainPreferenceServiceUtils.setPreferenceValue('feature.file_processing.overrides', {
+    mineru: { capabilities: { document_to_markdown: options } }
+  })
+  expect(getFileProcessorConfigById('mineru').capabilities[0]).toMatchObject(options)
+})

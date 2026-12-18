@@ -91,7 +91,10 @@ describe('to_markdown with MinerU as default processor', () => {
       return server
     })
 
-    const zip = await new JSZip().file('full.md', markdown).generateAsync({ type: 'arraybuffer' })
+    const zip = await new JSZip()
+      .file('full.md', markdown + '![](images/a.png)')
+      .file('images/a.png', 'image')
+      .generateAsync({ type: 'arraybuffer' })
     fetchMock
       .mockReset()
       .mockResolvedValueOnce(Response.json({ code: 0, data: { batch_id: 'batch-123', file_urls: [uploadUrl] } }))
@@ -127,11 +130,15 @@ describe('to_markdown with MinerU as default processor', () => {
     const output = JSON.parse(text)
     const content = await readFile(output.path, 'utf8')
     expect(output).toEqual({ path: expect.stringMatching(/\.md$/), chars: content.length })
-    return content
+    return { output, content }
   }
 
   it('converts a textless PDF with a generated data_id and polls by batch ID', async () => {
-    expect(await convert('scan.pdf', await pdf())).toBe(markdown)
+    const { output, content } = await convert('scan.pdf', await pdf())
+    const assets = path.basename(output.path, '.md') + '.assets'
+    expect(content).toBe(markdown + '![](' + assets + '/a.png)')
+    expect(await readFile(path.join(path.dirname(output.path), assets, 'a.png'), 'utf8')).toBe('image')
+
     expect(isUuid(batchDataId())).toBe(true)
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/api\/v4\/extract-results\/batch\/batch-123$/),
@@ -143,6 +150,22 @@ describe('to_markdown with MinerU as default processor', () => {
   })
 
   it('preserves the caller data_id in the batch request and job input', async () => {
+    MockMainPreferenceServiceUtils.setPreferenceValue('feature.file_processing.overrides', {
+      mineru: {
+        apiKeys: ['test-key'],
+        capabilities: {
+          document_to_markdown: {
+            modelId: 'vlm',
+            isOcr: true,
+            enableFormula: false,
+            enableTable: false,
+            language: 'en',
+            pageRanges: '1-3',
+            extraFormats: ['latex']
+          }
+        }
+      }
+    })
     const input = AbsoluteFilePathSchema.parse(path.join(workspacePath, 'item.pdf'))
     const output = AbsoluteFilePathSchema.parse(path.join(root, 'item.md'))
     await writeFile(input, await pdf())
@@ -154,13 +177,23 @@ describe('to_markdown with MinerU as default processor', () => {
       output: { kind: 'path', path: output }
     })
     expect(await done).toMatchObject({ status: 'completed' })
-    expect(batchDataId()).toBe('kb-item-001')
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      files: [{ name: 'item.pdf', data_id: 'kb-item-001', is_ocr: true, page_ranges: '1-3' }],
+      model_version: 'vlm',
+      enable_formula: false,
+      enable_table: false,
+      language: 'en',
+      extra_formats: ['latex']
+    })
     expect(remoteJobs()).toMatchObject([{ input: { context: { dataId: 'kb-item-001' } } }])
-    expect(await readFile(output, 'utf8')).toBe(markdown)
+    expect(await readFile(output, 'utf8')).toBe(markdown + '![](item.assets/a.png)')
   })
 
   it.skipIf(isWinArm64).each(['text.pdf', 'report.docx'])('converts %s locally', async (filename) => {
-    const content = await convert(filename, filename.endsWith('.pdf') ? await pdf('Text layer') : Buffer.from('docx'))
+    const { content } = await convert(
+      filename,
+      filename.endsWith('.pdf') ? await pdf('Text layer') : Buffer.from('docx')
+    )
     expect(fetchMock).not.toHaveBeenCalled()
     expect(remoteJobs()).toHaveLength(0)
     expect(content).toBe('# Local')

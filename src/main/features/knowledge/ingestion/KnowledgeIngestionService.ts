@@ -35,9 +35,11 @@ import {
   deleteKnowledgeItemFilesBestEffort,
   getKnowledgeBaseFilePath,
   getKnowledgeSourceRelativePath,
+  getProcessedMarkdownAssetsRelativeDir,
   getProcessedMarkdownRelativePath,
   needsProcessedArtifactReservation,
-  reserveImportedFileRelativePath
+  reserveImportedFileRelativePath,
+  restoreMarkdownAssets
 } from '../pathStorage'
 import { type KnowledgeSourcePlanOptions, planKnowledgeItemSource } from '../pipeline/sources/sourcePlanning'
 import type { KnowledgeSourceCopy } from '../tasks/jobTypes'
@@ -168,6 +170,17 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
             // (the add-side twin of the delete-side leak fixed in deleteKnowledgeItemFiles).
             if (copies.length > 0) {
               copiedFileItems.push(createInput)
+              if (
+                input.type === 'file' &&
+                input.data.indexedPath &&
+                createInput.type === 'file' &&
+                createInput.data.indexedRelativePath
+              ) {
+                await restoreMarkdownAssets(
+                  input.data.indexedPath,
+                  getKnowledgeBaseFilePath(base.id, createInput.data.indexedRelativePath)
+                )
+              }
             }
           }
           const pendingCopies = options.copyInline ? [] : copies
@@ -427,7 +440,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
         knowledgeItemService.clearIndexedRelativePath(itemId)
         await deleteKnowledgeItemFilesBestEffort(
           baseId,
-          [{ type: 'file', data: { relativePath: staleRelativePath } }],
+          [{ type: 'file', data: { indexedRelativePath: staleRelativePath } }],
           {
             baseId,
             itemId,
@@ -779,7 +792,7 @@ export class KnowledgeIngestionService implements KnowledgeItemScheduler {
     // A deleting row's pending cleanup still unlinks its paths, so the processed output must not claim them.
     const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
     const reserved = collectKnowledgeReservedRelativePaths(items, { fileProcessorId, excludeItemId: itemId })
-    if (reserved.has(relativePath)) {
+    if (reserved.has(relativePath) || reserved.has(getProcessedMarkdownAssetsRelativeDir(relativePath))) {
       throw new Error(t('knowledge.file.already_exists', { path: relativePath }))
     }
   }

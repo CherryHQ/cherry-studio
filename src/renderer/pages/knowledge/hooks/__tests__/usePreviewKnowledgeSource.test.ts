@@ -81,6 +81,13 @@ describe('usePreviewKnowledgeSource', () => {
     expect(mockOpenExternal).not.toHaveBeenCalled()
   })
 
+  it('opens the processed path with a Markdown file name', async () => {
+    mockIpcRequest.mockResolvedValue('/raw/report.md')
+    const { result } = renderHook(() => usePreviewKnowledgeSource(previewFileMock))
+    await result.current.previewSource(createFileItem({ id: 'file-1' }), 'processed')
+    expect(mockIpcRequest).toHaveBeenCalledWith('knowledge.get_file_path', { itemId: 'file-1', variant: 'processed' })
+    expect(previewFileMock).toHaveBeenCalledWith({ fileName: 'report.md', filePath: '/raw/report.md' })
+  })
   it('discards an older file preview request when a newer one is started', async () => {
     const firstRequest = createDeferred<string>()
     const secondRequest = createDeferred<string>()

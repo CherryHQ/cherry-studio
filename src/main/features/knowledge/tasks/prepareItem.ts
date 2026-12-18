@@ -16,10 +16,14 @@ const EMPTY_DIRECTORY_ERROR = 'Directory contains no indexable files'
  * the whole shell (orphan bytes are always a subset of `raw/<pathPrefix>`). The UI also shows the
  * on-disk name (e.g. `docs_2`) and delete removes the shell by it.
  */
-export function pinDirectoryPathPrefix(baseId: string, item: KnowledgeItemOf<'directory'>): string {
+export function pinDirectoryPathPrefix(
+  baseId: string,
+  item: KnowledgeItemOf<'directory'>,
+  fileProcessorId?: string | null
+): string {
   // Exclude this container itself: on reindex it already owns its `relativePath`
   // prefix, and counting it as reserved would self-collide it to `_1` every time.
-  const reservedTopLevelNames = collectReservedTopLevelNames(baseId, item.id)
+  const reservedTopLevelNames = collectReservedTopLevelNames(baseId, item.id, fileProcessorId)
   const pathPrefix = chooseDirectoryPathPrefix(item, reservedTopLevelNames)
   knowledgeItemService.updateDirectoryRelativePath(item.id, pathPrefix)
   return pathPrefix
@@ -54,11 +58,15 @@ export async function createExpandedDirectoryChildren(
  * directory's namespace (`docs/sub/a.pdf` → `docs`). Runs inside the base mutation
  * lock, so the read-then-dedupe-then-write is free of concurrent expansions.
  */
-function collectReservedTopLevelNames(baseId: string, excludeItemId?: string): Set<string> {
+function collectReservedTopLevelNames(
+  baseId: string,
+  excludeItemId?: string,
+  fileProcessorId?: string | null
+): Set<string> {
   // A deleting directory's pending cleanup still removes its whole prefix, so it stays reserved.
   const items = knowledgeItemService.getItemsByBaseId(baseId, { includeDeleting: true })
   const names = new Set<string>()
-  for (const relativePath of collectKnowledgeReservedRelativePaths(items, { excludeItemId })) {
+  for (const relativePath of collectKnowledgeReservedRelativePaths(items, { excludeItemId, fileProcessorId })) {
     const topSegment = relativePath.split('/')[0]
     if (topSegment) {
       names.add(topSegment)

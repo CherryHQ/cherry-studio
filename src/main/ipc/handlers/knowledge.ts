@@ -45,9 +45,9 @@ export const knowledgeHandlers: IpcHandlersFor<typeof knowledgeRequestSchemas> =
   'knowledge.enable_embedding_model': async ({ baseId, patch }) =>
     application.get('KnowledgeService').enableEmbeddingModel(baseId, patch),
   'knowledge.search': async ({ baseId, query }) => application.get('KnowledgeService').search(baseId, query),
-  'knowledge.get_file_path': async ({ itemId }) => {
+  'knowledge.get_file_path': async ({ itemId, variant }) => {
     try {
-      return application.get('KnowledgeService').getFilePath(itemId)
+      return application.get('KnowledgeService').getFilePath(itemId, variant)
     } catch (error) {
       if (isDataApiError(error) && (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.INVALID_OPERATION)) {
         throw new IpcError(knowledgeErrorCodes.SOURCE_PATH_UNAVAILABLE, 'Knowledge source path is unavailable', {

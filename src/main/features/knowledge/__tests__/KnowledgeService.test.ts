@@ -1661,7 +1661,7 @@ describe('KnowledgeService', () => {
     // import of that name collides with an orphan.
     expect(deleteKnowledgeItemFilesBestEffortMock).toHaveBeenCalledWith(
       'kb-1',
-      [{ type: 'file', data: { relativePath: 'source.md' } }],
+      [{ type: 'file', data: { indexedRelativePath: 'source.md' } }],
       expect.objectContaining({ itemId: 'file-1', staleRelativePath: 'source.md' })
     )
     expect(fileProcessingStartTaskMock).not.toHaveBeenCalled()
@@ -2086,6 +2086,7 @@ describe('KnowledgeService', () => {
       }
     })
 
+    expect(service.getFilePath('file-1', 'processed')).toBe(knowledgeDataPath('kb-1', 'raw', 'stored-report.md'))
     expect(service.getFilePath('file-1')).toBe(knowledgeDataPath('kb-1', 'raw', 'stored-report.pdf'))
   })
 
