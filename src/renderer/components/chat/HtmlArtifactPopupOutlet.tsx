@@ -33,6 +33,7 @@ export function HtmlArtifactPopupOutlet() {
         // Maximize opens the interactive tier directly (upstream for documents, this
         // PR's extension for active fragments); the card path defers to View webpage.
         canCapturePreview={!requiresInteractivePreview}
+        restrictCaptureToLocalResources
         renderPreview={(iframeRef) => (
           <HtmlArtifactPreviewSurface
             html={popupSession.html}
