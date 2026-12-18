@@ -816,6 +816,44 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     )
   })
 
+  it('keeps batch Kling diagnostics scrollable with both actions outside the scroll area', async () => {
+    const user = userEvent.setup()
+    const aliases = Array.from({ length: 8 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    render(
+      <ExtensionsProvider>
+        <ExtensionsAddMenu context="mcp" />
+      </ExtensionsProvider>
+    )
+    await user.click(screen.getByTestId('extensions-add-menu-trigger'))
+    await user.click(screen.getByTestId('extensions-add-mcp-json'))
+    const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+    fireEvent.change(within(dialog).getByTestId('mock-code-editor'), {
+      target: { value: JSON.stringify({ mcpServers }) }
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    expect(error.textContent?.split('\n').slice(1)).toEqual(
+      aliases.map(
+        (alias) =>
+          `mcpServers.${alias}: Server type is inMemory, but this is a built-in MCP preset that only supports the HTTP (streamableHttp) transport type`
+      )
+    )
+    expect(mocks.importMcpServers).not.toHaveBeenCalled()
+
+    // #28451: jsdom cannot measure clipping, so check the viewport bound and scroll boundary.
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    expect(error.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(footer).toContainElement(cancel)
+    expect(footer).toContainElement(screen.getByRole('button', { name: 'Add' }))
+    await user.click(cancel)
+    await waitFor(() => expect(dialog).not.toBeInTheDocument())
+  })
+
   it('keeps AddCustomMcpDialog JSON imports untrusted/inactive on cancel and strips dxt fields', async () => {
     const user = userEvent.setup()
     mocks.popupConfirm.mockResolvedValueOnce(false)
