@@ -36,7 +36,7 @@ export function BoundTaskDeleteOption({
   const several = taskNames.length > 1
   return (
     <div className="space-y-2">
-      <p className="text-muted-foreground text-xs">
+      <p className="wrap-anywhere text-muted-foreground text-xs">
         <Trans
           i18nKey={
             several

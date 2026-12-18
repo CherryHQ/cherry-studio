@@ -49,6 +49,15 @@ describe('archiving a bound conversation', () => {
     await expect(result).resolves.toBeNull()
   })
 
+  it('allows a long unbroken task name to wrap within the archive dialog', async () => {
+    const taskName = 'DailyDigest'.repeat(16)
+    void open([taskName])
+
+    const name = await screen.findByText(taskName)
+    // jsdom cannot measure layout, so check the wrapping rule that prevents the name from overflowing.
+    expect(name.closest('p')).toHaveClass('wrap-anywhere')
+  })
+
   describe.each([
     {
       language: 'en-US',
