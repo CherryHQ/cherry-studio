@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "967b7d83-af27-440e-b1a6-11354e763a81",
-  "prevId": "e7c6a541-d9fe-46b6-8e2f-2318ba539c5a",
+  "id": "f93b032c-63ae-468c-b3d3-7d94de41202f",
+  "prevId": "acdc9129-d75b-4e71-9301-8d35841352e3",
   "tables": {
     "agent": {
       "name": "agent",
@@ -6588,8 +6588,8 @@
         }
       }
     },
-    "mcp_tool_override": {
-      "name": "mcp_tool_override",
+    "mcp_tool": {
+      "name": "mcp_tool",
       "columns": {
         "server_id": {
           "name": "server_id",
@@ -6622,9 +6622,9 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "mcp_tool_override_server_id_mcp_server_id_fk": {
-          "name": "mcp_tool_override_server_id_mcp_server_id_fk",
-          "tableFrom": "mcp_tool_override",
+        "mcp_tool_server_id_mcp_server_id_fk": {
+          "name": "mcp_tool_server_id_mcp_server_id_fk",
+          "tableFrom": "mcp_tool",
           "tableTo": "mcp_server",
           "columnsFrom": [
             "server_id"
@@ -6637,12 +6637,12 @@
         }
       },
       "compositePrimaryKeys": {
-        "mcp_tool_override_server_id_tool_name_pk": {
+        "mcp_tool_server_id_tool_name_pk": {
           "columns": [
             "server_id",
             "tool_name"
           ],
-          "name": "mcp_tool_override_server_id_tool_name_pk"
+          "name": "mcp_tool_server_id_tool_name_pk"
         }
       },
       "uniqueConstraints": {},

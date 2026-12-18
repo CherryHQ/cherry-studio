@@ -2679,7 +2679,7 @@ describe('desktop Pi Durable connection', () => {
       const server = mcpServerService.create({
         name: 'Approval Fixture',
         isActive: true,
-        disabledAutoApproveTools: [restricted]
+        toolSettings: { [restricted]: { autoApprove: false } }
       })
       snapshot.agent.configuration = { ...snapshot.agent.configuration, permission_mode: 'auto' }
       snapshot.agent.mcps = [server.id]
@@ -2869,7 +2869,7 @@ describe('desktop Pi Durable connection', () => {
       expect(approvalEvents()).toHaveLength(2)
 
       events.length = 0
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      mcpServerService.update(server.id, { toolSettings: {} })
       await connection.send({ message: message('Use the newly allowed tool') })
       await done(events, APPROVAL_WAIT.timeout)
       expect(events.filter((event) => event.type === 'error')).toEqual([])
@@ -2877,7 +2877,7 @@ describe('desktop Pi Durable connection', () => {
       expect(counts.restricted).toBe(2)
 
       events.length = 0
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [allowed] })
+      mcpServerService.update(server.id, { toolSettings: { [allowed]: { autoApprove: false } } })
       await connection.send({ message: message('Use the newly restricted tool') })
       await expect.poll(() => approvalEvents().length, APPROVAL_WAIT).toBe(1)
       expect(approvalEvents()[0].request).toMatchObject({
@@ -2936,7 +2936,7 @@ describe('desktop Pi Durable connection', () => {
           )
         }
         expect(readFileSync(join(directory, path), 'utf8')).toBe('edited')
-        expect(mcpServerService.getById(server.id).disabledAutoApproveTools).toEqual(['restricted_tool'])
+        expect(mcpServerService.getById(server.id).toolSettings?.restricted_tool.autoApprove).toBe(false)
       }
     )
 

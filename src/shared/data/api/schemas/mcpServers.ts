@@ -7,7 +7,7 @@
 
 import * as z from 'zod'
 
-import { type McpServer, McpServerSchema, McpServerTypeSchema } from '../../types/mcpServer'
+import { type McpServer, type McpToolSettings, McpServerSchema, McpServerTypeSchema } from '../../types/mcpServer'
 import type { OffsetPaginationResponse } from '../types'
 
 /**
@@ -37,8 +37,7 @@ const MCP_SERVER_MUTABLE_FIELDS = {
   reference: true,
   searchKey: true,
   configSample: true,
-  disabledTools: true,
-  disabledAutoApproveTools: true,
+  toolSettings: true,
   skillPermissions: true,
   shouldConfig: true,
   sortOrder: true,
@@ -119,11 +118,11 @@ export type ComponentChange = z.infer<typeof ComponentChangeSchema>
 export type BuiltinComponentOverrides = {
   disabledSkills?: string[]
   disabledServers?: string[]
-  tools?: Record<string, Record<string, { enabled?: boolean; autoApprove?: boolean }>>
+  tools?: Record<string, McpToolSettings>
 }
 export type McpComponentAccess = {
   disabledSkills: string[]
-  servers: Record<string, { enabled: boolean; disabledTools: string[]; disabledAutoApproveTools: string[] }>
+  servers: Record<string, { enabled: boolean; toolSettings: McpToolSettings }>
 }
 type AccessParams = { source: string; id: string }
 export type McpServerSchemas = {

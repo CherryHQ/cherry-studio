@@ -35,8 +35,11 @@ component keeps its own switch when its parent is disabled.
 At registration, `BuiltinPluginService` resolves the preset keys and loads a
 snapshot for synchronous session filters. Each MCP component has a stable
 `mcp_server` ID even when two components use the same session transport.
-`mcp_tool_override` stores each changed tool field under that ID. A null field
+`mcp_tool` stores each changed tool field under that ID. A null field
 inherits its default, and resetting both fields removes the row.
+`McpToolService` merges presets with these fields and returns `toolSettings`
+keyed by tool name. Discovery owns the title, description and input schema.
+The import boundary translates legacy lists. Agent-level restrictions remain separate.
 
 The existing Browser, Computer Use and Gen UI application switches remain authoritative. The component
 keys `mcp` and `hostMcp` stay stable across transport renames. A parent switch

@@ -2,7 +2,7 @@ import { setupTestDatabase } from '@test-helpers/db'
 import { describe, it, expect } from 'vitest'
 
 import { mcpServerHandlers } from '@data/api/handlers/mcpServers'
-import { mcpToolOverrideTable } from '@data/db/schemas/mcpToolOverride'
+import { mcpToolTable } from '@data/db/schemas/mcpTool'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
 import { mcpServerService } from '@data/services/McpServerService'
@@ -55,7 +55,7 @@ describe('built-in plugin presets', () => {
 
   it('persists only overrides across registration and keeps session servers out of the external list', async () => {
     initializeBuiltinPlugins([id])
-    expect((await read()).servers[server].disabledAutoApproveTools).toEqual(['kb_manage'])
+    expect((await read()).servers[server].toolSettings.kb_manage.autoApprove).toBe(false)
     await patch({ ...approval, value: true })
     await patch({ kind: 'skill', name: 'cherry-knowledge-base', enabled: false })
     await patch({ kind: 'server', server, enabled: false })
@@ -65,13 +65,13 @@ describe('built-in plugin presets', () => {
     builtinPluginService.update(id, { kind: 'plugin', enabled: true })
     const restored = await patch({ kind: 'server', server, enabled: true })
     expect(restored.disabledSkills).toEqual(['cherry-knowledge-base'])
-    expect(restored.servers[server].disabledAutoApproveTools).toEqual([])
+    expect(restored.servers[server].toolSettings.kb_manage.autoApprove).toBe(true)
     expect(findBuiltinToolPolicy('mcp__cherry-tools__kb_manage', new Set([server]))?.approval).toBe('auto')
     expect(mcpServerService.list({}).items).toHaveLength(0)
     await patch({ ...approval, value: null })
     await patch({ kind: 'skill', name: 'cherry-knowledge-base', enabled: true })
-    expect(dbh.db.select().from(mcpToolOverrideTable).all()).toEqual([])
-    expect((await read()).servers[server].disabledAutoApproveTools).toEqual(['kb_manage'])
+    expect(dbh.db.select().from(mcpToolTable).all()).toEqual([])
+    expect((await read()).servers[server].toolSettings.kb_manage.autoApprove).toBe(false)
   })
   it('keeps host and primary components separate and restores the preset after reset', async () => {
     const owner = 'builtin.agent-management'
@@ -86,7 +86,7 @@ describe('built-in plugin presets', () => {
     })
     expect(findBuiltinToolPolicy('mcp__assistant__update_agent', new Set(['assistant']))?.approval).toBe('auto')
     await endpoint.PATCH({ params: { ...params, id: owner }, body: { ...change, value: null } })
-    expect((await read(owner)).servers.assistant.disabledAutoApproveTools).toContain('update_agent')
+    expect((await read(owner)).servers.assistant.toolSettings.update_agent.autoApprove).toBe(false)
   })
 
   it('rejects components outside the plugin and shares a single approval for the automation REPL', async () => {
@@ -96,6 +96,6 @@ describe('built-in plugin presets', () => {
       params: { ...params, id: 'builtin.computer-use' },
       body: { ...approval, server: 'automation', name: 'js', value: false }
     })
-    expect((await read('builtin.browser')).servers.automation.disabledAutoApproveTools).toEqual(['js'])
+    expect((await read('builtin.browser')).servers.automation.toolSettings.js.autoApprove).toBe(false)
   })
 })

@@ -123,7 +123,7 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       type: 'mcp',
       inputSchema: { type: 'object', properties: {} }
     }))
-    mcpServerService.update(server.id, { disabledAutoApproveTools: [catalogTools[1].id] })
+    mcpServerService.update(server.id, { toolSettings: { [catalogTools[1].id]: { autoApprove: false } } })
     const agent = agentService.createAgentWithId('mcp-approval-agent', {
       type: 'pi-durable',
       name: 'MCP approval agent',
@@ -178,12 +178,12 @@ describe('Pi Durable desktop tools of a user Agent', () => {
       expect(initialSafe).toMatchObject({ approvalRequired: false })
       expect(initialSafe).not.toHaveProperty('unattendedReason')
 
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [] })
+      mcpServerService.update(server.id, { toolSettings: {} })
       const newlyAllowed = await facts(dangerousPiName)
       expect(newlyAllowed).toMatchObject({ approvalRequired: false })
       expect(newlyAllowed).not.toHaveProperty('unattendedReason')
 
-      mcpServerService.update(server.id, { disabledAutoApproveTools: [safeRead] })
+      mcpServerService.update(server.id, { toolSettings: { [safeRead]: { autoApprove: false } } })
       expect(await facts(safePiName)).toMatchObject(restrictedFacts)
       expect(await facts('mcp__cherry_tools__web_search')).toMatchObject({
         autoApproved: true,

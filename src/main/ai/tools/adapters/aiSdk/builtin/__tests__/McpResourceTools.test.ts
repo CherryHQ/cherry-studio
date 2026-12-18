@@ -145,7 +145,9 @@ describe('mcp_resource_list', () => {
   })
 
   it('skips a server whose tools are disabled server-wide by the source policy', async () => {
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { enabled: false } } })]
+    })
     getConnectedServerCapabilities.mockReturnValue({ resources: {} })
 
     const result = (await callExecute(listEntry, {}, { assistant: makeAssistant() })) as { resources: unknown[] }
@@ -502,13 +504,15 @@ describe('mcp_resource_read', () => {
     listServers.mockReturnValue({ items: [makeServer('s1')] })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(false)
 
-    listServers.mockReturnValue({ items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] })] })
+    listServers.mockReturnValue({
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } })]
+    })
     expect(await callNeedsApproval({ serverId: 's1' }, { assistant: makeAssistant() })).toBe(true)
   })
 
   it('does not let one gated server force approval for reads from another', async () => {
     listServers.mockReturnValue({
-      items: [makeServer('s1', { disabledAutoApproveTools: ['mcp__s1Name__*'] }), makeServer('s2')]
+      items: [makeServer('s1', { toolSettings: { 'mcp__s1Name__*': { autoApprove: false } } }), makeServer('s2')]
     })
 
     expect(await callNeedsApproval({ serverId: 's2' }, { assistant: makeAssistant() })).toBe(false)

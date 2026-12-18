@@ -38,8 +38,13 @@ function mcpTool(serverId: string, name: string, description = '') {
   }
 }
 
-function activeServer(id: string, disabledAutoApproveTools: string[] = []) {
-  return { id, name: id, isActive: true, disabledAutoApproveTools }
+function activeServer(id: string, prompt: string[] = []) {
+  return {
+    id,
+    name: id,
+    isActive: true,
+    toolSettings: Object.fromEntries(prompt.map((name) => [name, { autoApprove: false }]))
+  }
 }
 
 /** Register a single tool via the production sync path and return its SDK execute fn. */

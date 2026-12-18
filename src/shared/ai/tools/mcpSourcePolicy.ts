@@ -24,21 +24,23 @@ export function buildMcpWireWildcard(serverName: string): string {
   return `mcp__${toCamelCase(serverName)}__*`
 }
 
-export function matchesMcpSourceToolRule(value: string, server: McpServer, tool: McpPolicyTool): boolean {
+function hasRestriction(server: McpServer, tool: McpPolicyTool, field: 'enabled' | 'autoApprove') {
+  const settings = server.toolSettings
+  if (!settings) return false
   return (
-    value === tool.name ||
-    value === tool.id ||
-    value === buildMcpWireToolId(server.name, tool.name) ||
-    value === buildMcpWireWildcard(server.name)
+    settings[tool.name]?.[field] === false ||
+    (tool.id !== undefined && settings[tool.id]?.[field] === false) ||
+    settings[buildMcpWireToolId(server.name, tool.name)]?.[field] === false ||
+    settings[buildMcpWireWildcard(server.name)]?.[field] === false
   )
 }
 
 export function isMcpToolDisabledBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return server.disabledTools?.some((value) => matchesMcpSourceToolRule(value, server, tool)) ?? false
+  return hasRestriction(server, tool, 'enabled')
 }
 
 export function isMcpToolForcePromptBySource(server: McpServer, tool: McpPolicyTool): boolean {
-  return server.disabledAutoApproveTools?.some((value) => matchesMcpSourceToolRule(value, server, tool)) ?? false
+  return hasRestriction(server, tool, 'autoApprove')
 }
 
 export function resolveMcpSourceToolAccess(server: McpServer, tool: McpPolicyTool): McpSourceToolAccess {

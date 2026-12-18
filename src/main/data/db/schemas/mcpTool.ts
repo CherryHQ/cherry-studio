@@ -3,8 +3,8 @@ import { integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { mcpServerTable } from './mcpServer'
 
 // Null inherits the declaration. A session server is scoped to its owning plugin component.
-export const mcpToolOverrideTable = sqliteTable(
-  'mcp_tool_override',
+export const mcpToolTable = sqliteTable(
+  'mcp_tool',
   {
     serverId: text()
       .notNull()

@@ -85,8 +85,7 @@ describe('MCP export transfer', () => {
         reference: '',
         searchKey: '',
         configSample: { command: 'node', args: [] },
-        disabledTools: ['write'],
-        disabledAutoApproveTools: [],
+        toolSettings: { write: { enabled: false } },
         shouldConfig: false,
         sortOrder: 3,
         createdAt: '2026-11-03T00:00:00Z',
@@ -121,8 +120,7 @@ describe('MCP export transfer', () => {
           reference: '',
           searchKey: '',
           configSample: { command: 'node', args: [] },
-          disabledTools: ['write'],
-          disabledAutoApproveTools: [],
+          toolSettings: { write: { enabled: false } },
           shouldConfig: false
         },
         遠端: { name: '遠端', type: 'sse', url: 'https://user:synthetic@example.test/sse?key=synthetic' },
@@ -242,5 +240,16 @@ describe('MCP export transfer', () => {
 
   it('rejects configuration that cannot pass the unchanged strict importer', () => {
     expect(() => serializeMcpServersForExport([server('bad', { timeout: NaN })])).toThrow()
+  })
+})
+
+it('imports legacy tool lists without losing overlapping restrictions', () => {
+  const parsed = safeValidateMcpConfig({
+    mcpServers: { docs: { command: 'docs', disabledTools: ['write'], disabledAutoApproveTools: ['write', 'edit'] } }
+  })
+  if (!parsed.success) throw parsed.error
+  expect(parsed.data.mcpServers.docs.toolSettings).toEqual({
+    write: { enabled: false, autoApprove: false },
+    edit: { autoApprove: false }
   })
 })

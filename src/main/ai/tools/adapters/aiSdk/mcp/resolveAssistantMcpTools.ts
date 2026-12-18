@@ -57,7 +57,7 @@ export function resolveServersForAssistant(assistant: Assistant, mode: McpMode):
 }
 
 /**
- * Resources have no per-item entry in a server's `disabledTools` / `disabledAutoApproveTools` (those
+ * Resources have no per-item entry in a server's `toolSettings` (those
  * hold tool names), so a resource inherits the server-wide rule — the `mcp__{server}__*` wildcard
  * that already governs every tool on that server. A server whose tools are all disabled must not
  * become readable through the back door of its resources.

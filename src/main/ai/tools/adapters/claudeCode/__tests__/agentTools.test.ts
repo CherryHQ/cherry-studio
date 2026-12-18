@@ -150,7 +150,7 @@ describe('createClaudeAgentToolPolicySnapshot — live disabledTools', () => {
   })
 
   describe('two attached servers sharing one display name', () => {
-    const docsA = { id: 'mcp-a', name: 'docs', disabledAutoApproveTools: ['mcp__docs__search'] }
+    const docsA = { id: 'mcp-a', name: 'docs', toolSettings: { mcp__docs__search: { autoApprove: false } } }
     const docsB = { id: 'mcp-b', name: 'docs' }
 
     beforeEach(() => {

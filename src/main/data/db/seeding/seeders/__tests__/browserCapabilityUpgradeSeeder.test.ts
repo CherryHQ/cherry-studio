@@ -6,7 +6,7 @@ import { agentTable } from '@data/db/schemas/agent'
 import { assistantTable } from '@data/db/schemas/assistant'
 import { assistantMcpServerTable, agentMcpServerTable } from '@data/db/schemas/assistantRelations'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
-import { mcpToolOverrideTable } from '@data/db/schemas/mcpToolOverride'
+import { mcpToolTable } from '@data/db/schemas/mcpTool'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 
 import { BrowserCapabilityUpgradeSeeder } from '../browserCapabilityUpgradeSeeder'
@@ -26,7 +26,7 @@ describe('browser capability upgrade', () => {
         { id: 'remote', name: '@cherry/browser', type: 'streamableHttp', isActive: true }
       ])
       .run()
-    db.insert(mcpToolOverrideTable).values({ serverId: 'builtin', toolName: 'click', autoApprove: false }).run()
+    db.insert(mcpToolTable).values({ serverId: 'builtin', toolName: 'click', autoApprove: false }).run()
     db.insert(assistantTable)
       .values({ id: 'assistant', name: 'Assistant', emoji: '', orderKey: 'a0', settings: DEFAULT_ASSISTANT_SETTINGS })
       .run()

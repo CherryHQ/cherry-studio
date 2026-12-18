@@ -1,5 +1,6 @@
 import { application } from '@application'
 import { builtinPluginService } from '@data/services/BuiltinPluginService'
+import { mcpToolService } from '@data/services/McpToolService'
 import { KB_LIST_TOOL_NAME, KB_READ_TOOL_NAME, KB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER } from '@shared/ai/tools/cherryToolIdentity'
 
@@ -206,7 +207,7 @@ export function isSkillDisabled(id: string, name: string) {
 function allowsComponent(id: string, server: string, tool: string) {
   const { disabledServers, tools } = builtinPluginService.get(id).components
   const key = builtinServerKey(id, server)
-  return !disabledServers?.includes(key) && tools?.[key]?.[tool]?.enabled !== false
+  return !disabledServers?.includes(key) && mcpToolService.resolve(tools?.[key]?.[tool]).enabled
 }
 
 export function isPluginToolEnabled(plugin: PluginWithMcp, tool: string) {
@@ -217,7 +218,8 @@ export function pluginAutoApproval(server: string, tool: string) {
   const preset = builtinToolDefaults.get(server + '/' + tool)
   if (!preset) return undefined
   const key = builtinServerKey(preset.owner, server)
-  return builtinPluginService.get(preset.owner).components.tools?.[key]?.[tool]?.autoApprove ?? preset.autoApprove
+  return mcpToolService.resolve(builtinPluginService.get(preset.owner).components.tools?.[key]?.[tool], preset)
+    .autoApprove
 }
 
 export function isAssistantToolEnabled(name: string) {
