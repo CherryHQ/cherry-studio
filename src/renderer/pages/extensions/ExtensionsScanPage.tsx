@@ -20,6 +20,7 @@ import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
 import {
+  ExtensionsRowAction,
   extensionsListGridClassName,
   extensionsPillTabClassName,
   extensionsPillTabsListClassName
@@ -196,19 +197,9 @@ function ScanCandidateRow({
           {statusBadge}
         </Badge>
       ) : (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={importing || disabled}
-          className="h-8 shrink-0 gap-1.5"
-          onClick={onImport}>
-          {importing ? (
-            <Loader2 className="size-3.5 animate-spin" aria-hidden />
-          ) : (
-            <Import className="size-3.5" aria-hidden />
-          )}
-          <span>{importLabel}</span>
-        </Button>
+        <ExtensionsRowAction label={importLabel} disabled={importing || disabled} onClick={onImport}>
+          {importing ? <Loader2 className="animate-spin" aria-hidden /> : <Import aria-hidden />}
+        </ExtensionsRowAction>
       )}
     </div>
   )
