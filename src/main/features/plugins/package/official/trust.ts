@@ -1,4 +1,4 @@
-import { createHash, type KeyObject } from 'node:crypto'
+import { createHash, createPublicKey, type KeyObject } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
 import { Ajv2020 } from 'ajv/dist/2020'
@@ -27,6 +27,15 @@ type Archive = ReturnType<typeof inspectOfficialArchive>
 export interface ReleaseKeys {
   readonly native: KeyObject
   readonly catalog: KeyObject
+}
+
+// Changes to these SPKI pins require a reviewed host release. Neither the catalog nor CI can replace them.
+export function pinnedReleaseKeys(): ReleaseKeys {
+  const spki = (base64: string) => createPublicKey({ key: Buffer.from(base64, 'base64'), format: 'der', type: 'spki' })
+  return {
+    native: spki('MCowBQYDK2VwAyEAWrAWl/O/Da9/U4AvzF1NB3giKJYUN+G4wcg6U0S8M5M='),
+    catalog: spki('MCowBQYDK2VwAyEAVgLKZ55ZNxeQJaPazl/LMjiWDdGqFjRuUdkBqzEbwV0=')
+  }
 }
 
 export function releaseTag({ pluginId, version }: Pick<Release, 'pluginId' | 'version'>) {

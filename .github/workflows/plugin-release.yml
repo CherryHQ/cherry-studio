@@ -69,6 +69,8 @@ jobs:
       - uses: ./.github/actions/setup-validation
         with:
           build-workspace: "false"
+      - name: Check both host pins before package signing
+        run: node --import tsx scripts/official-plugins/release.ts verify-pins
       - uses: actions/download-artifact@v8
         with:
           name: unsigned-github
@@ -104,6 +106,8 @@ jobs:
       - uses: ./.github/actions/setup-validation
         with:
           build-workspace: "false"
+      - name: Check both host pins before publishing assets or changing the catalog
+        run: node --import tsx scripts/official-plugins/release.ts verify-pins
       - name: Read the current public catalog at a fixed commit
         run: bash scripts/official-plugins/publish.sh prepare
       - uses: actions/download-artifact@v8

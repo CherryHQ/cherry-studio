@@ -13,6 +13,7 @@ import {
   catalogUrl,
   maxCatalogBytes,
   maxSignatureBytes,
+  pinnedReleaseKeys,
   type ReleaseKeys,
   type ReleaseRequest,
   selectRelease,
@@ -109,8 +110,8 @@ export class OfficialPluginClient {
   private readonly stop = new AbortController()
   private refreshing?: Promise<Release[]>
   constructor(
-    private readonly keys: ReleaseKeys,
-    private readonly host: OfficialHost
+    private readonly host: OfficialHost,
+    private readonly keys: ReleaseKeys = pinnedReleaseKeys()
   ) {}
 
   close() {

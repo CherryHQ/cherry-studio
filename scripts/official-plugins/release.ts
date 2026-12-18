@@ -14,6 +14,7 @@ import {
   maxCatalogBytes,
   maxSignatureBytes,
   nativePayload,
+  pinnedReleaseKeys,
   readCatalogCheckpoint,
   releaseTag,
   verifyCatalog,
@@ -37,7 +38,8 @@ function publicKeys() {
 // Each protected job supplies just its own signing key. Never accept key material on the command line.
 async function sign(role: keyof typeof headers, payload: Buffer) {
   const key = createPrivateKey(required('PLUGIN_SIGNING_KEY'))
-  if (key.asymmetricKeyType !== 'ed25519') throw new Error('Expected Ed25519 signing key')
+  if (key.asymmetricKeyType !== 'ed25519' || !createPublicKey(key).equals(publicKeys()[role]))
+    throw new Error(`Wrong ${role} signing key`)
   return new FlattenedSign(payload).setProtectedHeader(headers[role]).sign(key)
 }
 
@@ -110,6 +112,14 @@ async function updateCatalog(action: string, previous: string, out: string, args
 }
 
 async function run([command, ...args]: string[]) {
+  if (command === 'verify-pins' && args.length === 0) {
+    const pins = pinnedReleaseKeys()
+    const configured = publicKeys()
+    for (const role of ['native', 'catalog'] as const) {
+      if (!configured[role].equals(pins[role])) throw new Error(`Unexpected ${role} public key`)
+    }
+    return { verified: true }
+  }
   const [first, second, ...rest] = args
   if ((command === 'sign' || command === 'check') && args.length === 2) {
     const release = await packageRelease(first, second, command === 'sign')
@@ -119,7 +129,7 @@ async function run([command, ...args]: string[]) {
     return updateCatalog(command, first, second, rest)
   }
   throw new Error(
-    'Expected sign|check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
+    'Expected verify-pins, sign|check <archive> <source-sha> or append|renew|revoke|floor <previous-catalog|-> <output> [args]'
   )
 }
 
