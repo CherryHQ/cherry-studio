@@ -318,6 +318,38 @@ describe('headless Ghostty engine', () => {
     expect(index.summaries()[0]).toMatchObject({ outputEmpty: true, status: 'completed' })
     index.dispose()
   })
+  it.each([
+    { cols: 80, x: 0, y: 2 },
+    { cols: 100, x: 80, y: 1 }
+  ])('highlights aligned block output at $cols columns', ({ cols, x, y }) => {
+    const core = terminal()
+    core.resize(cols, 8, 8, 16)
+    const index = new TerminalBlockIndex(core, 'aligned-output')
+    index.boundary({ kind: 'prompt', revision: 1, exitCode: 0, cwd: '/tmp' })
+    core.write('❯ run\r\n')
+    index.boundary({ kind: 'program', revision: 2, command: 'run' })
+    const output = `ABC${' '.repeat(77)}ZZZ`
+    core.write(`${output}   \r\n`)
+    index.written()
+    index.boundary({ kind: 'prompt', revision: 3, exitCode: 0, cwd: '/tmp' })
+    const blockId = index.summaries()[0].id
+    const query = new TerminalSearch('aligned-output-query', 1, { kind: 'block', blockId }, 'ZZZ', core, index)
+    try {
+      expect(index.read(blockId, 'output')).toMatchObject({ kind: 'content', text: output })
+      const range = { start: { x, y }, end: { x: x + 2, y } }
+      expect(query.step(core.revision)).toMatchObject({
+        status: 'caught-up',
+        count: 1,
+        selected: { index: 0, range },
+        matches: [range],
+        highlightsLimited: false
+      })
+    } finally {
+      query.close()
+      index.dispose()
+    }
+  })
+
   it('refreshes block search geometry after reflow and refuses navigation using its old result revision', () => {
     const core = terminal()
     core.resize(80, 10, 8, 16)

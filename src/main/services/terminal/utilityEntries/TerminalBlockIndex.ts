@@ -247,7 +247,8 @@ export class TerminalBlockIndex {
             }
             line += value
           }
-          line = line.trimEnd()
+          // Ghostty preserves spaces inside an unwrapped logical line.
+          if (!row.wrapsToNext) line = line.trimEnd()
           for (const span of lineMapping) {
             if (span.end <= mapped.length + line.length) mapping.push(span)
             else mappingBytes -= size(span)
