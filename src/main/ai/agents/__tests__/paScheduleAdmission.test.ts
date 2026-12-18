@@ -18,7 +18,8 @@ import { verifyPaPlanTx } from '../paSchedulePolicy'
 vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
 
-const readyAt = Date.parse('2026-12-18T01:00:00Z')
+// The one-shot must belong to this process or admission correctly expires it.
+const readyAt = Date.now()
 const plan: PaPlan = {
   revision: 1,
   operationKey: 'create-schedule',
