@@ -1,0 +1,170 @@
+import { resolve } from 'node:path'
+
+import { setupTestDatabase } from '@test-helpers/db'
+import { eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { applyMigrations } from '@data/db/applyMigrations'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
+import { ErrorCode } from '@shared/data/api/errors'
+
+import { personalAssistantService } from '../PersonalAssistantService'
+
+const bindingsSql = 'SELECT agent_id, main_session_id FROM personal_assistant WHERE scope = ?'
+
+describe('Personal Assistant global identity', () => {
+  const dbh = setupTestDatabase({ wal: true })
+
+  const getPath = vi.mocked(application.getPath)
+  const originalGetPath = getPath.getMockImplementation()!
+
+  beforeEach(() => {
+    getPath.mockImplementation((key, filename) =>
+      key === 'feature.agents.builtin' ? resolve('resources/builtin-agents') : originalGetPath(key, filename)
+    )
+  })
+
+  afterEach(() => {
+    getPath.mockImplementation(originalGetPath)
+  })
+
+  it('converges simultaneous opens without adopting an unrelated coordinator', async () => {
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'project-coordinator',
+        type: 'pi-durable',
+        name: 'Unrelated coordinator',
+        instructions: '',
+        configuration: { builtin_role: 'personal-assistant' },
+        orderKey: 'a0'
+      })
+      .run()
+    const ordinaryA = createBuiltinAssistantSession()
+    const ordinaryB = createBuiltinAssistantSession()
+
+    const open = () => Promise.resolve().then(() => personalAssistantService.ensureGlobal())
+    const [first, second] = await Promise.all([open(), open()])
+
+    expect(first.agentId).not.toBe('project-coordinator')
+    expect(second).toEqual(first)
+    expect(() => dbh.sqlite.prepare("INSERT INTO personal_assistant (scope) VALUES ('global')").run()).toThrow(
+      expect.objectContaining({ code: 'SQLITE_CONSTRAINT_PRIMARYKEY' })
+    )
+    expect(agentService.getAgent(first.agentId)).toMatchObject({
+      type: 'pi-durable',
+      configuration: { builtin_role: 'personal-assistant', permission_mode: 'default' }
+    })
+    expect(dbh.db.select().from(agentTable).all()).toHaveLength(3)
+    expect(
+      dbh.db
+        .select()
+        .from(agentSessionTable)
+        .all()
+        .map(({ id }) => id)
+        .sort()
+    ).toEqual([ordinaryA.id, ordinaryB.id, first.mainSessionId].sort())
+    expect(ordinaryA.id).not.toBe(ordinaryB.id)
+    expect(personalAssistantService.getPurpose(ordinaryA.id)).toBe('ordinary')
+    expect(personalAssistantService.getPurpose(first.mainSessionId)).toBe('coordinator')
+  })
+
+  it('retains the binding after editing the selected model', () => {
+    const initial = personalAssistantService.ensureGlobal()
+
+    const modelId = 'anthropic::claude-sonnet'
+    dbh.db.insert(userProviderTable).values({ providerId: 'anthropic', name: 'Anthropic', orderKey: 'a0' }).run()
+    dbh.db
+      .insert(userModelTable)
+      .values({
+        id: modelId,
+        providerId: 'anthropic',
+        modelId: 'claude-sonnet',
+        name: 'Claude Sonnet',
+        capabilities: [],
+        supportsStreaming: true,
+        orderKey: 'a0'
+      })
+      .run()
+    agentService.updateAgent(initial.agentId, { model: modelId })
+
+    expect(agentService.getAgent(initial.agentId)?.model).toBe(modelId)
+    expect(personalAssistantService.ensureGlobal()).toEqual(initial)
+  })
+
+  it('preserves a binding to a removed main session and refuses to replace it', () => {
+    const { agentId, mainSessionId } = personalAssistantService.ensureGlobal()
+    dbh.db.delete(agentSessionTable).where(eq(agentSessionTable.id, mainSessionId)).run()
+
+    expect(() => personalAssistantService.getPurpose(mainSessionId)).toThrow(
+      expect.objectContaining({ code: ErrorCode.NOT_FOUND })
+    )
+    expect(() => personalAssistantService.ensureGlobal()).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+    expect(dbh.sqlite.prepare(bindingsSql).get('global')).toEqual({ agent_id: agentId, main_session_id: null })
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(0)
+    expect(dbh.db.select().from(agentTable).all()).toHaveLength(1)
+  })
+
+  it('refuses to promote an ordinary session when a binding points to it', () => {
+    const { agentId } = personalAssistantService.ensureGlobal()
+    const ordinary = agentSessionService.create({ agentId, name: '', workspace: { type: 'system' } })
+    dbh.sqlite.prepare('UPDATE personal_assistant SET main_session_id = ? WHERE scope = ?').run(ordinary.id, 'global')
+
+    expect(() => personalAssistantService.ensureGlobal()).toThrow(expect.objectContaining({ code: ErrorCode.CONFLICT }))
+    expect(personalAssistantService.getPurpose(ordinary.id)).toBe('ordinary')
+    expect(dbh.sqlite.prepare(bindingsSql).get('global')).toEqual({ agent_id: agentId, main_session_id: ordinary.id })
+    expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(2)
+  })
+
+  it('rolls back the agent, session and workspace if saving the binding fails', () => {
+    dbh.sqlite.exec(`
+      CREATE TEMP TRIGGER fail_global_binding
+      BEFORE INSERT ON personal_assistant
+      BEGIN SELECT RAISE(ABORT, 'global binding write failed'); END;
+    `)
+    try {
+      expect(() => personalAssistantService.ensureGlobal()).toThrow()
+      expect(dbh.sqlite.prepare(bindingsSql).get('global')).toBeUndefined()
+      expect(dbh.db.select().from(agentTable).all()).toHaveLength(0)
+      expect(dbh.db.select().from(agentSessionTable).all()).toHaveLength(0)
+      expect(dbh.db.select().from(agentWorkspaceTable).all()).toHaveLength(0)
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER fail_global_binding')
+    }
+    expect(personalAssistantService.getPurpose(personalAssistantService.ensureGlobal().mainSessionId)).toBe(
+      'coordinator'
+    )
+  })
+})
+
+describe('migration of existing sessions', () => {
+  const dbh = setupTestDatabase({ beforeMigration: '0064_personal_assistant_identity' })
+
+  it('preserves old session IDs and treats existing sessions as ordinary', () => {
+    dbh.sqlite
+      .prepare(
+        "INSERT INTO agent_workspace (id, name, type, path, order_key, created_at, updated_at) VALUES ('docs', 'Docs', 'user', '/tmp/docs', 'a0', 1, 1)"
+      )
+      .run()
+    dbh.sqlite
+      .prepare(
+        "INSERT INTO agent_session (id, workspace_id, name, order_key, last_activity_at, created_at, updated_at) VALUES ('existing', 'docs', 'Existing', 'a0', 1, 1, 1)"
+      )
+      .run()
+
+    applyMigrations(dbh.db, resolve('migrations/sqlite-drizzle'))
+
+    expect(personalAssistantService.getPurpose('existing')).toBe('ordinary')
+    expect(dbh.db.select().from(agentSessionTable).all()).toMatchObject([
+      { id: 'existing', name: 'Existing', workspaceId: 'docs' }
+    ])
+  })
+})

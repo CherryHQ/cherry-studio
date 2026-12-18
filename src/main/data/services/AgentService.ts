@@ -23,7 +23,7 @@ import {
 import { type ArchivedSystemWorkspacesHook, agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { aiUsageRecordService } from '@data/services/AiUsageRecordService'
-import type { BuiltinAgentDefaults } from '@data/services/builtinAgentDefaults'
+import type { BuiltinAgentDefaults, EnsureBuiltinAgentInput } from '@data/services/builtinAgentDefaults'
 import { getDataService } from '@data/services/dataServiceRegistry'
 import { modelService } from '@data/services/ModelService'
 import { pinService } from '@data/services/PinService'
@@ -86,11 +86,6 @@ type AgentCreateInput = Omit<AgentBase, 'model'> & {
   skillIds?: string[]
   channels?: AgentChannelDraft[]
   localRuntime?: CreateLocalAgentBindingDto & { encryptedEnv?: string | null }
-}
-
-interface EnsureBuiltinAgentInput extends BuiltinAgentDefaults {
-  builtinRole: BuiltinAgentRole
-  preferredModelId: UniqueModelId | null
 }
 
 export interface EnsureBuiltinAgentResult {
@@ -618,7 +613,15 @@ export class AgentService {
    * read-before-write transaction makes repeated or concurrent ensure commands
    * converge on one active system Agent.
    */
-  ensureBuiltinAgentTx(tx: DbOrTx, input: EnsureBuiltinAgentInput): EnsureBuiltinAgentResult {
+  ensureBuiltinAgentTx(
+    tx: DbOrTx,
+    input: EnsureBuiltinAgentInput,
+    options?: { createScopedIdentity: true }
+  ): EnsureBuiltinAgentResult {
+    const scoped = input.builtinRole === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT
+    if (scoped && !options?.createScopedIdentity) {
+      throw DataApiErrorFactory.invalidOperation('ensure built-in Agent', 'Personal Assistant requires a scope binding')
+    }
     let restored = false
     if (input.builtinRole === BUILTIN_AGENT_ROLE.SUPPORT) {
       this.clearUntrustedBuiltinSupportRolesTx(tx)
@@ -633,7 +636,8 @@ export class AgentService {
       this.claimBuiltinSupportIdentityTx(tx, { restoreDeleted: true })
       restored = preClaim?.deletedAt != null
     }
-    const existing = this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
+    // The caller owns Personal Assistant's binding and checks it before creating a scoped identity.
+    const existing = scoped ? null : this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
 
     if (existing) {
       const mcps = fetchMcpsForAgents(tx, [existing.id]).get(existing.id) ?? []

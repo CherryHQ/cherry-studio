@@ -2,6 +2,8 @@
   "agent.builtin.cherry_assistant.description": "Consulente integrato di Cherry Studio. Diagnostica problemi, guida le operazioni, raccoglie FAQ, invia segnalazioni di bug e richieste di funzionalità, cerca e crea Skills",
   "agent.builtin.cherry_doctor.description": "Analista integrato di diagnostica di sistema. Legge il rapporto diagnostico e lo stato di esecuzione, spiega la causa del problema e propone correzioni circoscritte",
   "agent.builtin.cherry_support.description": "Agente di supporto ufficiale di Cherry Studio per la configurazione, la risoluzione dei problemi, le FAQ e i commenti",
+  "agent.builtin.personal_assistant.binding_invalid": "La sessione principale dell’assistente personale non è disponibile. Occorre ripristinare il collegamento esistente.",
+  "agent.builtin.personal_assistant.name": "Assistente personale",
   "agent.config_tool.field.avatar": "Avatar",
   "agent.config_tool.field.description": "Descrizione",
   "agent.config_tool.field.disabled_tools": "Strumenti integrati disattivati",
