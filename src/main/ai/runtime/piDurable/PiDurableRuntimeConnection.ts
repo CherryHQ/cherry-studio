@@ -315,7 +315,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.active ||
       this.compacting ||
       this.editingFollowups.size > 0 ||
-      toolApprovalRegistry.hasSession(this.input.sessionId) ||
       this.hasActiveChildren() ||
       this.hasActiveBackgroundWork()
 

@@ -29,11 +29,13 @@ import {
   TabsList,
   TabsTrigger
 } from '@cherrystudio/ui'
-import { dataApiService } from '@data/DataApiService'
 import { useInvalidateCache } from '@data/hooks/useDataApi'
 import { usePreference } from '@data/hooks/usePreference'
-import { loggerService } from '@logger'
 import { LazyCodeEditor } from '@renderer/components/LazyCodeEditor'
+import {
+  confirmAndActivateImportedMcpServers,
+  toManualImportedMcpServerDto
+} from '@renderer/components/mcp/confirmMcpImportTrust'
 import {
   buildMcpSchema,
   MCP_FORM_DEFAULT_VALUES,
@@ -46,18 +48,15 @@ import {
   toMcpServerFields,
   useMcpRegistryState
 } from '@renderer/components/mcp/McpServerFields'
-import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
 import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
-import { toCreateMcpServerDto } from '@renderer/utils/mcpServerDraft'
+import { mcpImportConflictMessage } from '@renderer/utils/mcpServerDraft'
 import { objectKeys } from '@renderer/utils/object'
 import { cn } from '@renderer/utils/style'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
 import type { McpServer, McpServerType } from '@shared/data/types/mcpServer'
-
-const logger = loggerService.withContext('AddCustomMcpDialog')
 
 export type CustomMcpDialogTab = 'form' | 'json'
 
@@ -67,6 +66,7 @@ export interface AddCustomMcpDialogProps {
   readonly initialTab?: CustomMcpDialogTab
   readonly initialJson?: string
   readonly onCreateServers: (dtos: CreateMcpServerDto[]) => Promise<McpServer[]>
+  readonly onImportServers?: (dtos: CreateMcpServerDto[]) => Promise<McpServer[]>
   readonly onCreated?: (servers: McpServer[], opts?: { openDetail?: boolean }) => void
   readonly onHandoffArchive?: (file: File) => void
 }
@@ -92,6 +92,7 @@ export function AddCustomMcpDialog({
   initialTab = 'form',
   initialJson = '',
   onCreateServers,
+  onImportServers = onCreateServers,
   onCreated,
   onHandoffArchive
 }: AddCustomMcpDialogProps) {
@@ -131,14 +132,6 @@ export function AddCustomMcpDialog({
     setDragOver(false)
     jsonForm.reset({ serverConfig: initialJson })
   }, [open, initialTab, initialJson, form, jsonForm, resetRegistryState])
-
-  const activateImportedServer = async (server: McpServer) => {
-    await dataApiService.patch(`/mcp-servers/${server.id}`, { body: { isActive: true } })
-    await invalidateCache('/mcp-servers').catch((error) =>
-      logger.warn('Failed to refresh MCP server list after import', error as Error)
-    )
-    await ipcApi.request('mcp.server.refresh_tools', { serverId: server.id })
-  }
 
   const handleSubmitForm = async () => {
     if (submitting) return
@@ -192,30 +185,23 @@ export function AddCustomMcpDialog({
     try {
       const installTimestamp = Date.now()
       const dtos = serversToAdd.map((serverToAdd) =>
-        toCreateMcpServerDto({
-          ...serverToAdd,
-          name: serverToAdd.name || t('settings.mcp.newServer'),
-          baseUrl: serverToAdd.baseUrl ?? (serverToAdd as { url?: string }).url ?? '',
-          isActive: false,
-          installSource: 'manual' as const,
-          isTrusted: true,
-          installedAt: installTimestamp,
-          trustedAt: installTimestamp
-        })
+        toManualImportedMcpServerDto(serverToAdd, t('settings.mcp.newServer'), installTimestamp)
       )
-      const created = await onCreateServers(dtos)
+      const created = await onImportServers(dtos)
       toast.success(t('settings.mcp.addSuccess'))
       onOpenChange(false)
       onCreated?.(created, { openDetail: false })
 
-      for (const createdServer of created) {
-        activateImportedServer(createdServer).catch((connError: unknown) => {
-          logger.error(`Failed to start imported server ${createdServer.name}:`, connError as Error)
-          toast.error(createdServer.name + t('settings.mcp.addServer.importFrom.connectionFailed'))
-        })
-      }
+      void confirmAndActivateImportedMcpServers({
+        servers: created,
+        t,
+        invalidateCache,
+        context: 'AddCustomMcpDialog'
+      })
     } catch (submitError) {
-      toast.error(submitError instanceof Error ? submitError.message : String(submitError))
+      const conflict = mcpImportConflictMessage(submitError, t)
+      if (conflict) jsonForm.setError('serverConfig', { type: 'manual', message: conflict })
+      toast.error(conflict ?? (submitError instanceof Error ? submitError.message : String(submitError)))
     } finally {
       setSubmitting(false)
     }

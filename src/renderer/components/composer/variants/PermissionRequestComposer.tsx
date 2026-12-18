@@ -35,6 +35,7 @@ import type { AgentConfigChangePreview as ConfigPreview } from '@shared/ai/agent
 import { KB_MANAGE_TOOL_NAME, kbManageInputSchema } from '@shared/ai/builtinTools'
 import { joinCommandRuleLabels } from '@shared/ai/commandApproval'
 import { getPermissionRiskEffects, type PermissionRiskEffect } from '@shared/ai/permissionRisk'
+import { CHERRY_MCP_SERVER, normalizeCherryMcpServerId } from '@shared/ai/tools/cherryToolIdentity'
 import { isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getKnowledgeItemDisplayTitle } from '@shared/data/types/knowledge'
 import type { CommandApprovalDetails } from '@shared/data/types/uiParts'
@@ -257,6 +258,20 @@ function BuiltinPermissionPreview({ toolCall }: { toolCall: ToolCallView }) {
       ? resolveAgentToolPresentation(toolName, input)
       : UnknownToolRenderer({ toolName, input })
 
+  // Approval must expose the proposed contents even when a completed Write has no verified diff.
+  const write =
+    canonicalTool?.kind === 'write' ? canonicalTool : toolName === 'Write' && isPlainRecord(input) ? input : undefined
+  if (write && typeof write.content === 'string') {
+    const path = 'file_path' in write ? write.file_path : write.filePath
+    return (
+      <div className="space-y-2 px-3 py-2">
+        {typeof path === 'string' && <div className="break-all font-mono text-xs">{path}</div>}
+        <pre className="m-0 max-h-60 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">
+          {write.content}
+        </pre>
+      </div>
+    )
+  }
   const hasCustomLabel = canonicalTool?.kind === 'generic' || canonicalTool?.kind === 'custom'
   const canonicalDescription =
     canonicalTool && 'filePath' in canonicalTool
@@ -520,7 +535,7 @@ function PermissionPreview({
   const isKnowledgeTool =
     identity.displayName === KB_MANAGE_TOOL_NAME &&
     (identity.toolType === 'builtin' ||
-      (identity.mcp !== undefined && ['cherry-tools', 'cherry_tools'].includes(identity.mcp.serverId)))
+      normalizeCherryMcpServerId(identity.mcp?.serverId) === CHERRY_MCP_SERVER.CHERRY_TOOLS)
   const knowledgeInput = isKnowledgeTool ? kbManageInputSchema.safeParse(input).data : undefined
   const baseId = knowledgeInput?.action === 'add' ? knowledgeInput.baseId : undefined
   const groupIds = knowledgeInput?.items?.map((item) => item.groupId ?? knowledgeInput.groupId) ?? [

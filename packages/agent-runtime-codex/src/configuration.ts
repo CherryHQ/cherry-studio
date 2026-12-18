@@ -16,6 +16,8 @@ export interface SessionOptions {
   headless: boolean
   signal: AbortSignal
   mcp?: { name: string; url: string; tokenEnv: string; approvedTools: readonly string[] }
+  /** JSON Schema object the final answer of every prompt turn must match; slash commands are exempt. */
+  outputSchema?: object
 }
 export type CodexMode = (typeof CODEX_PERMISSION_MODES.options)[number]['value']
 

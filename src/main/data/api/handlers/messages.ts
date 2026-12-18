@@ -8,6 +8,7 @@
  */
 
 import { messageService } from '@data/services/MessageService'
+import { projectMessagePartsForRenderer } from '@main/utils/messageOutputProjection'
 import {
   BranchMessagesQuerySchema,
   CreateMessageSchema,
@@ -19,7 +20,14 @@ import {
   UpdateMessageSchema
 } from '@shared/data/api/schemas/messages'
 import type { HandlersFor } from '@shared/data/api/types'
-import { MessageDataSchema } from '@shared/data/types/message'
+import { type Message, MessageDataSchema } from '@shared/data/types/message'
+
+function projectChatMessageForRenderer(message: Message): Message {
+  const parts = message.data.parts
+  if (!parts?.length) return message
+  const projected = projectMessagePartsForRenderer(parts, message.topicId, message.id)
+  return projected === parts ? message : { ...message, data: { ...message.data, parts: projected } }
+}
 
 export const messageHandlers: HandlersFor<MessageSchemas> = {
   '/messages/:id/branch': {
@@ -44,12 +52,19 @@ export const messageHandlers: HandlersFor<MessageSchemas> = {
   '/topics/:topicId/messages': {
     GET: async ({ params, query }) => {
       const q = BranchMessagesQuerySchema.parse(query ?? {})
-      return messageService.getBranchMessages(params.topicId, {
+      const response = messageService.getBranchMessages(params.topicId, {
         nodeId: q.nodeId,
         cursor: q.cursor,
         limit: q.limit,
         includeSiblings: q.includeSiblings
       })
+      return {
+        ...response,
+        items: response.items.map((item) => ({
+          message: projectChatMessageForRenderer(item.message),
+          ...(item.siblingsGroup ? { siblingsGroup: item.siblingsGroup.map(projectChatMessageForRenderer) } : {})
+        }))
+      }
     },
 
     POST: async ({ params, body }) => {
@@ -65,13 +80,13 @@ export const messageHandlers: HandlersFor<MessageSchemas> = {
   '/topics/:topicId/path': {
     GET: async ({ params, query }) => {
       const q = PathThroughQuerySchema.parse(query ?? {})
-      return messageService.getPathThrough(params.topicId, q.nodeId)
+      return messageService.getPathThrough(params.topicId, q.nodeId).map(projectChatMessageForRenderer)
     }
   },
 
   '/messages/:id': {
     GET: async ({ params }) => {
-      return messageService.getById(params.id)
+      return projectChatMessageForRenderer(messageService.getById(params.id))
     },
 
     PATCH: async ({ params, body }) => {

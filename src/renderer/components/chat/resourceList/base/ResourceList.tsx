@@ -104,7 +104,7 @@ function Frame({ className, presentation = 'left-panel', active = true, ref, ...
           data-resource-list-presentation={presentation}
           data-resource-list-variant={meta.variant}
           className={cn(
-            'flex min-h-0 flex-1 flex-col overflow-hidden p-1.5 text-foreground',
+            'flex min-h-0 flex-1 flex-col overflow-hidden py-1.5 text-foreground',
             presentationClassNames.frame,
             className
           )}
@@ -166,7 +166,14 @@ function Header({ actions, children, className, count, icon, ref, title, ...prop
   const presentationClassNames = RESOURCE_LIST_PRESENTATION_CLASS_NAMES[presentation]
 
   return (
-    <div ref={ref} className={cn('flex shrink-0 flex-col gap-1', presentationClassNames.header, className)} {...props}>
+    <div
+      ref={ref}
+      className={cn(
+        'relative z-10 flex shrink-0 flex-col gap-1 px-1.5 [&+*]:[--list-overlap:2rem]',
+        presentationClassNames.header,
+        className
+      )}
+      {...props}>
       {(title || actions) && (
         <div className="flex h-5 items-center gap-1.5">
           {icon && (
@@ -726,7 +733,7 @@ const RESOURCE_LIST_LOADING_GROUPS = [
 
 function LoadingState({ className, ref, ...props }: LoadingStateProps) {
   return (
-    <div ref={ref} className={cn('flex flex-col px-1 py-1.5', className)} {...props}>
+    <div ref={ref} className={cn('flex flex-col px-2.5 py-1.5', className)} {...props}>
       {RESOURCE_LIST_LOADING_GROUPS.map((group) => (
         <div key={group.id} data-resource-list-loading-group="true" className="flex flex-col pb-1">
           <div

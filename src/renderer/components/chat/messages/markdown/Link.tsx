@@ -57,7 +57,7 @@ const Link: React.FC<LinkProps> = (props) => {
   if (props.href && isKnownNavigationPath(props.href)) {
     const [path, search] = props.href.split('?', 2)
     const query = search ? Object.fromEntries(new URLSearchParams(search)) : undefined
-    return <NavigateToolInline input={{ path, query }} />
+    return <NavigateToolInline input={{ path, query }}>{props.children}</NavigateToolInline>
   }
 
   // 包含<sup>标签表示是一个引用链接。
