@@ -4745,4 +4745,451 @@ describe('PR review regressions — adapter & inbox contracts', () => {
     expect(detail10Calls).toBe(2)
     expect(cachedDetail10?.title).toBe('Fresh PR 10')
   })
+
+  it('retains memory cache entries after account switch across repos, PR inbox, PR detail, and issues', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-switch-cache-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { handle: memoryCache } = createMemoryCache()
+      const { handle: persistCache } = createMemoryCache()
+      const { provider } = createMockVcs()
+
+      let currentUser = 'alice'
+      let repoCalls = 0
+      let prInboxCalls = 0
+      let prDetailCalls = 0
+      let issueCalls = 0
+
+      const { runner } = createMockGh((args) => {
+        const queryArg = getGraphqlField(args, 'query') ?? ''
+        if (queryArg.includes('repositories(first: $limit')) {
+          repoCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: {
+                  login: currentUser,
+                  repositories: {
+                    pageInfo: { hasNextPage: false, endCursor: null },
+                    nodes: [
+                      {
+                        name: `${currentUser}-app`,
+                        nameWithOwner: `${currentUser}/${currentUser}-app`,
+                        description: `${currentUser} repo`,
+                        isPrivate: false,
+                        isArchived: false,
+                        pushedAt: '2026-12-10T00:00:00Z',
+                        url: `https://github.com/${currentUser}/${currentUser}-app`,
+                        owner: { login: currentUser, avatarUrl: null }
+                      }
+                    ]
+                  }
+                }
+              }
+            })
+          }
+        }
+        if (queryArg.includes('issues: search')) {
+          issueCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: { login: currentUser, avatarUrl: null, repositories: { nodes: [] } },
+                issues: {
+                  issueCount: 1,
+                  nodes: [
+                    {
+                      id: `I_${currentUser}`,
+                      number: 42,
+                      title: `Issue for ${currentUser}`,
+                      url: 'https://github.com/CherryHQ/cherry-studio/issues/42',
+                      state: 'OPEN',
+                      stateReason: null,
+                      createdAt: '2026-12-01T00:00:00Z',
+                      updatedAt: '2026-12-02T00:00:00Z',
+                      repository: {
+                        nameWithOwner: 'CherryHQ/cherry-studio',
+                        name: 'cherry-studio',
+                        owner: { login: 'CherryHQ' }
+                      },
+                      author: { login: currentUser, avatarUrl: null },
+                      assignees: { nodes: [] },
+                      labels: { nodes: [] },
+                      comments: { totalCount: 0 }
+                    }
+                  ]
+                }
+              }
+            })
+          }
+        }
+        if (queryArg.includes('viewerPermission')) {
+          prDetailCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: { login: currentUser },
+                repository: {
+                  nameWithOwner: 'CherryHQ/cherry-studio',
+                  viewerPermission: 'WRITE',
+                  pullRequest: {
+                    id: `PR_11_${currentUser}`,
+                    number: 11,
+                    title: `PR 11 for ${currentUser}`,
+                    body: '',
+                    state: 'OPEN',
+                    isDraft: false,
+                    url: 'https://github.com/CherryHQ/cherry-studio/pull/11',
+                    updatedAt: '2026-12-03T00:00:00Z',
+                    headRefName: 'feat/11',
+                    baseRefName: 'main',
+                    baseRefOid: '1'.repeat(40),
+                    headRefOid: '2'.repeat(40),
+                    additions: 1,
+                    deletions: 0,
+                    changedFiles: 1,
+                    mergeable: 'MERGEABLE',
+                    mergeStateStatus: 'CLEAN',
+                    reviewDecision: null,
+                    author: { login: currentUser, avatarUrl: null },
+                    labels: { nodes: [] },
+                    reviewRequests: { nodes: [] },
+                    commits: { nodes: [] },
+                    commitList: { nodes: [] },
+                    reviews: { nodes: [] },
+                    comments: { nodes: [] },
+                    reviewThreads: { nodes: [] },
+                    files: { nodes: [] }
+                  }
+                }
+              }
+            })
+          }
+        }
+        if (args.some((a) => a.startsWith('q='))) {
+          prInboxCalls += 1
+          return {
+            stdout: JSON.stringify({
+              data: {
+                viewer: { login: currentUser, avatarUrl: null },
+                search: {
+                  issueCount: 1,
+                  nodes: [
+                    {
+                      id: `PR_11_${currentUser}`,
+                      number: 11,
+                      title: `Inbox PR for ${currentUser}`,
+                      url: 'https://github.com/CherryHQ/cherry-studio/pull/11',
+                      state: 'OPEN',
+                      isDraft: false,
+                      createdAt: '2026-12-01T00:00:00Z',
+                      updatedAt: '2026-12-02T00:00:00Z',
+                      baseRefName: 'main',
+                      headRefName: 'feat/11',
+                      additions: 1,
+                      deletions: 0,
+                      changedFiles: 1,
+                      reviewDecision: null,
+                      mergeable: 'MERGEABLE',
+                      repository: {
+                        nameWithOwner: 'CherryHQ/cherry-studio',
+                        name: 'cherry-studio',
+                        owner: { login: 'CherryHQ' }
+                      },
+                      author: { login: currentUser, avatarUrl: null },
+                      labels: { nodes: [] },
+                      comments: { totalCount: 0 },
+                      reviewRequests: { nodes: [] },
+                      commits: { nodes: [] }
+                    }
+                  ]
+                }
+              }
+            })
+          }
+        }
+        return { stdout: JSON.stringify({ data: {} }) }
+      })
+
+      const adapter = createGhCliGitHubAdapter(runner, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache,
+        persistCache
+      })
+
+      // Warm caches as alice.
+      await adapter.listAccountRepos({})
+      await adapter.listAccountPullRequests({ filter: 'authored' })
+      await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 11)
+      await adapter.listAccountIssues({})
+      expect([repoCalls, prInboxCalls, prDetailCalls, issueCalls]).toEqual([1, 1, 1, 1])
+
+      // Switch to bob via forced refreshes and confirm each namespace retains bob's fresh memory entry.
+      currentUser = 'bob'
+      const bobRepos = await adapter.listAccountRepos({ force: true })
+      expect(bobRepos.viewerLogin).toBe('bob')
+      expect(bobRepos.stale).toBeFalsy()
+      const bobReposWarm = await adapter.listAccountRepos({})
+      expect(repoCalls).toBe(2)
+      expect(bobReposWarm.stale).toBeFalsy()
+      expect(bobReposWarm.items[0]?.nameWithOwner).toBe('bob/bob-app')
+
+      // Trigger account switch directly from PR inbox, PR detail, and issues respectively.
+      currentUser = 'carol'
+      const carolInbox = await adapter.listAccountPullRequests({ filter: 'authored', force: true })
+      expect(carolInbox.items[0]?.title).toBe('Inbox PR for carol')
+      const carolInboxWarm = await adapter.listAccountPullRequests({ filter: 'authored' })
+      expect(prInboxCalls).toBe(2)
+      expect(carolInboxWarm.items[0]?.title).toBe('Inbox PR for carol')
+
+      currentUser = 'dave'
+      const daveDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 11, undefined, true)
+      expect(daveDetail?.title).toBe('PR 11 for dave')
+      const daveDetailWarm = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 11)
+      expect(prDetailCalls).toBe(2)
+      expect(daveDetailWarm?.title).toBe('PR 11 for dave')
+
+      currentUser = 'erin'
+      const erinIssues = await adapter.listAccountIssues({ force: true })
+      expect(erinIssues.items[0]?.title).toBe('Issue for erin')
+      const erinIssuesWarm = await adapter.listAccountIssues({})
+      expect(issueCalls).toBe(2)
+      expect(erinIssuesWarm.items[0]?.title).toBe('Issue for erin')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fences stale in-flight repo list writes, auth-error purges, and cold-start logout races', async () => {
+    const tempDir = await mkdtemp(path.join(tmpdir(), 'gh-repo-race-'))
+    const reposDir = path.join(tempDir, 'repos')
+    try {
+      const { provider } = createMockVcs()
+
+      const makeRepoPayload = (user: string, repoName: string) =>
+        JSON.stringify({
+          data: {
+            viewer: {
+              login: user,
+              repositories: {
+                pageInfo: { hasNextPage: false, endCursor: null },
+                nodes: [
+                  {
+                    name: repoName,
+                    nameWithOwner: `${user}/${repoName}`,
+                    description: null,
+                    isPrivate: false,
+                    isArchived: false,
+                    pushedAt: '2026-12-10T00:00:00Z',
+                    url: `https://github.com/${user}/${repoName}`,
+                    owner: { login: user, avatarUrl: null }
+                  }
+                ]
+              }
+            }
+          }
+        })
+
+      // 1. Stale forced reload must not overwrite persistCache after a faster forced reload completes.
+      const { handle: persist1 } = createMemoryCache()
+      let calls1 = 0
+      let resolveSlow1!: (res: { stdout: string; stderr: string }) => void
+      const runner1: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async () => {
+          calls1 += 1
+          if (calls1 === 1) {
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveSlow1 = resolve
+            })
+          }
+          return { stdout: makeRepoPayload('alice', 'new-repo'), stderr: '' }
+        })
+      }
+      const adapter1 = createGhCliGitHubAdapter(runner1, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache: persist1
+      })
+
+      const slow1 = adapter1.listAccountRepos({ force: true })
+      await vi.waitFor(() => expect(calls1).toBe(1))
+      const fast1 = await adapter1.listAccountRepos({ force: true })
+      expect(fast1.items[0]?.nameWithOwner).toBe('alice/new-repo')
+
+      resolveSlow1({ stdout: makeRepoPayload('alice', 'old-repo'), stderr: '' })
+      await slow1
+
+      const restarted1 = createGhCliGitHubAdapter(runner1, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache: persist1
+      })
+      const persisted1 = await restarted1.listAccountRepos({})
+      expect(calls1).toBe(2)
+      expect(persisted1.stale).toBe(true)
+      expect(persisted1.items[0]?.nameWithOwner).toBe('alice/new-repo')
+
+      // 2. Stale GH_UNAUTHENTICATED failure must not purge a newer account's memory or persistCache.
+      const { handle: persist2, store: persistStore2 } = createMemoryCache()
+      let calls2 = 0
+      let rejectSlow2!: (err: Error) => void
+      const runner2: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args) => {
+          calls2 += 1
+          if (calls2 === 1) {
+            return new Promise<{ stdout: string; stderr: string }>((_resolve, reject) => {
+              rejectSlow2 = reject
+            })
+          }
+          if (args.includes('graphql')) {
+            return { stdout: makeRepoPayload('bob', 'bob-repo'), stderr: '' }
+          }
+          return { stdout: '', stderr: '' }
+        })
+      }
+      const adapter2 = createGhCliGitHubAdapter(runner2, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache: persist2
+      })
+
+      const slow2 = adapter2.listAccountRepos({ force: true })
+      await vi.waitFor(() => expect(calls2).toBe(1))
+      const fast2 = await adapter2.listAccountRepos({ force: true })
+      expect(fast2.items[0]?.nameWithOwner).toBe('bob/bob-repo')
+
+      rejectSlow2(new CliCommandError('gh', ['api'], 1, '', 'You are not logged into any GitHub hosts.'))
+      await expect(slow2).rejects.toMatchObject({ code: 'GH_UNAUTHENTICATED' })
+
+      const warm2 = await adapter2.listAccountRepos({})
+      expect(calls2).toBe(2)
+      expect(warm2.stale).toBeFalsy()
+      expect(warm2.items[0]?.nameWithOwner).toBe('bob/bob-repo')
+      expect(persistStore2.size).toBe(1)
+
+      // 3. Cold-start logout via getAuthStatus must fence an already in-flight repo list read.
+      const { handle: persist3, store: persistStore3 } = createMemoryCache()
+      let repoCalls3 = 0
+      let resolveSlow3!: (res: { stdout: string; stderr: string }) => void
+      const runner3: GhCliRunner = {
+        findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+        runGh: vi.fn(async (args) => {
+          if (args[0] === '--version') return { stdout: 'gh version 2.65.0', stderr: '' }
+          if (args[0] === 'auth' && args[1] === 'status') {
+            throw new CliCommandError('gh', args, 1, '', 'You are not logged into any GitHub hosts.')
+          }
+          repoCalls3 += 1
+          if (repoCalls3 === 1) {
+            return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+              resolveSlow3 = resolve
+            })
+          }
+          return { stdout: makeRepoPayload('carol', 'carol-repo'), stderr: '' }
+        })
+      }
+      const adapter3 = createGhCliGitHubAdapter(runner3, {
+        getVcsProvider: () => provider,
+        reposDir,
+        memoryCache: createMemoryCache().handle,
+        persistCache: persist3
+      })
+
+      const slow3 = adapter3.listAccountRepos({})
+      await vi.waitFor(() => expect(repoCalls3).toBe(1))
+      const auth = await adapter3.getAuthStatus(undefined, true)
+      expect(auth.authenticated).toBe(false)
+
+      resolveSlow3({ stdout: makeRepoPayload('alice', 'leaked-repo'), stderr: '' })
+      await slow3
+
+      expect(persistStore3.size).toBe(0)
+      const afterLogout = await adapter3.listAccountRepos({})
+      expect(repoCalls3).toBe(2)
+      expect(afterLogout.items[0]?.nameWithOwner).toBe('carol/carol-repo')
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fences stale PR detail responses from reverting auth identity or wiping newer entries', async () => {
+    const { handle: memoryCache } = createMemoryCache()
+    const { provider } = createMockVcs()
+
+    let detailCalls = 0
+    let resolveSlowDetail!: (res: { stdout: string; stderr: string }) => void
+
+    const makeDetailPayload = (viewerLogin: string, title: string) =>
+      JSON.stringify({
+        data: {
+          viewer: { login: viewerLogin },
+          repository: {
+            nameWithOwner: 'CherryHQ/cherry-studio',
+            viewerPermission: 'WRITE',
+            pullRequest: {
+              id: `PR_19_${viewerLogin}`,
+              number: 19,
+              title,
+              body: '',
+              state: 'OPEN',
+              isDraft: false,
+              url: 'https://github.com/CherryHQ/cherry-studio/pull/19',
+              updatedAt: '2026-12-03T00:00:00Z',
+              headRefName: 'feat/19',
+              baseRefName: 'main',
+              baseRefOid: '1'.repeat(40),
+              headRefOid: '2'.repeat(40),
+              additions: 1,
+              deletions: 0,
+              changedFiles: 1,
+              mergeable: 'MERGEABLE',
+              mergeStateStatus: 'CLEAN',
+              reviewDecision: null,
+              author: { login: viewerLogin, avatarUrl: null },
+              labels: { nodes: [] },
+              reviewRequests: { nodes: [] },
+              commits: { nodes: [] },
+              commitList: { nodes: [] },
+              reviews: { nodes: [] },
+              comments: { nodes: [] },
+              reviewThreads: { nodes: [] },
+              files: { nodes: [] }
+            }
+          }
+        }
+      })
+
+    const runner: GhCliRunner = {
+      findGh: vi.fn(async () => '/opt/homebrew/bin/gh'),
+      runGh: vi.fn(async () => {
+        detailCalls += 1
+        if (detailCalls === 1) {
+          return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+            resolveSlowDetail = resolve
+          })
+        }
+        return { stdout: makeDetailPayload('bob', 'Fresh Bob PR 19'), stderr: '' }
+      })
+    }
+
+    const adapter = createGhCliGitHubAdapter(runner, { getVcsProvider: () => provider, memoryCache })
+
+    const slowDetail = adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 19)
+    await vi.waitFor(() => expect(detailCalls).toBe(1))
+
+    const freshDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 19, undefined, true)
+    expect(freshDetail?.title).toBe('Fresh Bob PR 19')
+
+    resolveSlowDetail({ stdout: makeDetailPayload('alice', 'Stale Alice PR 19'), stderr: '' })
+    await slowDetail
+
+    const warmDetail = await adapter.getRepoPullRequestDetail('CherryHQ', 'cherry-studio', 19)
+    expect(detailCalls).toBe(2)
+    expect(warmDetail?.title).toBe('Fresh Bob PR 19')
+  })
 })

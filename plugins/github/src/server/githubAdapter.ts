@@ -2602,7 +2602,11 @@ export function createGhCliGitHubAdapter(
       force: boolean | undefined,
       signal: AbortSignal | undefined,
       loader: (loadSignal?: AbortSignal) => Promise<T>,
-      opts?: { readonly shouldCache?: (value: T) => boolean }
+      opts?: {
+        readonly shouldCache?: (value: T) => boolean
+        readonly onCommit?: (value: T) => void
+        readonly onError?: (error: unknown) => void
+      }
     ) => Promise<T>
   }
 
@@ -2741,7 +2745,11 @@ export function createGhCliGitHubAdapter(
       force: boolean | undefined,
       signal: AbortSignal | undefined,
       loader: (loadSignal?: AbortSignal) => Promise<T>,
-      readOpts?: { readonly shouldCache?: (value: T) => boolean }
+      readOpts?: {
+        readonly shouldCache?: (value: T) => boolean
+        readonly onCommit?: (value: T) => void
+        readonly onError?: (error: unknown) => void
+      }
     ): Promise<T> => {
       if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('Aborted'))
       const epoch = getCacheEpoch()
@@ -2784,24 +2792,37 @@ export function createGhCliGitHubAdapter(
         throw err
       }
 
+      const isFlightCurrent = (): boolean =>
+        memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && namespaceGeneration === flightNsGen && !token.invalidated
+
       const pending = rawPending
-        .then((value) => {
-          if (
-            memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch &&
-            namespaceGeneration === flightNsGen &&
-            !token.invalidated &&
-            (readOpts?.shouldCache?.(value) ?? true)
-          ) {
-            // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
-            invalidateKeyFlights(key, token.seq)
-            const currentFlight = inFlight.get(key)
-            if (currentFlight && currentFlight.seq < token.seq) {
-              inFlight.delete(key)
+        .then(
+          (value) => {
+            if (isFlightCurrent()) {
+              const shouldCache = readOpts?.shouldCache?.(value) ?? true
+              if (shouldCache) {
+                // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
+                invalidateKeyFlights(key, token.seq)
+                const currentFlight = inFlight.get(key)
+                if (currentFlight && currentFlight.seq < token.seq) {
+                  inFlight.delete(key)
+                }
+              }
+              // Run commit side effects before writeEntry so auth-identity invalidation does not drop this fresh entry.
+              readOpts?.onCommit?.(value)
+              if (shouldCache) {
+                writeEntry(key, value, ttlMs)
+              }
             }
-            writeEntry(key, value, ttlMs)
+            return value
+          },
+          (err) => {
+            if (isFlightCurrent()) {
+              readOpts?.onError?.(err)
+            }
+            throw err
           }
-          return value
-        })
+        )
         .finally(() => {
           releaseToken()
           if (inFlight.get(key)?.promise === pending) {
@@ -2936,11 +2957,12 @@ export function createGhCliGitHubAdapter(
     const normalizedHost = normalizeGitHubHost(host)
     const nextIdentity = authenticated && username?.trim() ? username.trim().toLowerCase() : '__unauthenticated__'
     const prevIdentity = lastAuthIdentityByHost.get(normalizedHost)
-    if (prevIdentity !== undefined && prevIdentity !== nextIdentity) {
+    const identityChanged = prevIdentity !== undefined && prevIdentity !== nextIdentity
+    if (identityChanged || (!authenticated && prevIdentity !== nextIdentity)) {
       invalidateCaches()
       getCacheEpoch()
     }
-    if (!authenticated || (prevIdentity !== undefined && prevIdentity !== nextIdentity)) {
+    if (!authenticated || identityChanged) {
       clearPersistedRepoLists()
     }
     lastAuthIdentityByHost.set(normalizedHost, nextIdentity)
@@ -4614,10 +4636,6 @@ export function createGhCliGitHubAdapter(
               }
             }
 
-            if (viewer?.login) {
-              syncAuthIdentity(host, viewer.login, true)
-            }
-
             const rawItems = [...byKey.values()]
             const sortedItems =
               fulfilled.length <= 1
@@ -4648,7 +4666,14 @@ export function createGhCliGitHubAdapter(
             mapAdapterError(err, 'Failed to load GitHub pull request inbox')
           }
         },
-        { shouldCache: (val) => !val.partialFailures?.length }
+        {
+          shouldCache: (val) => !val.partialFailures?.length,
+          onCommit: (val) => {
+            if (val.viewerLogin) {
+              syncAuthIdentity(host, val.viewerLogin, true)
+            }
+          }
+        }
       )
     },
 
@@ -4665,312 +4690,329 @@ export function createGhCliGitHubAdapter(
       const host = normalizeGitHubHost(explicitHost?.trim() || settings.githubHost)
       const cacheKey = `${host}:${owner}/${repo}#${number}`
 
-      return prDetailCache.read(cacheKey, 30_000, force, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            [
-              'api',
-              'graphql',
-              '-f',
-              `query=${REPO_PR_DETAIL_QUERY}`,
-              '-f',
-              `owner=${owner}`,
-              '-f',
-              `name=${repo}`,
-              '-F',
-              `number=${number}`
-            ],
-            { host, signal: loadSignal, timeoutMs: 30_000 }
-          )
-          const payload = JSON.parse(res.stdout) as {
-            data?: {
-              viewer?: { login?: string } | null
-              repository?: {
-                nameWithOwner?: string
-                viewerPermission?: string | null
-                mergeCommitAllowed?: boolean
-                squashMergeAllowed?: boolean
-                rebaseMergeAllowed?: boolean
-                pullRequest?: {
-                  id?: string
-                  number?: number
-                  title?: string
-                  body?: string
-                  state?: string
-                  isDraft?: boolean
-                  url?: string
-                  updatedAt?: string
-                  headRefName?: string
-                  baseRefOid?: string
-                  headRefOid?: string
-                  headRef?: { id?: string } | null
-                  isCrossRepository?: boolean
-                  baseRefName?: string
-                  additions?: number
-                  deletions?: number
-                  changedFiles?: number
-                  mergeable?: string
-                  mergeStateStatus?: string
-                  reviewDecision?: string | null
-                  viewerCanUpdate?: boolean
-                  viewerCanUpdateBranch?: boolean
-                  viewerCanEnableAutoMerge?: boolean
-                  viewerCanDisableAutoMerge?: boolean
-                  autoMergeRequest?: { mergeMethod?: string; enabledBy?: { login?: string } | null } | null
-                  author?: { login?: string; avatarUrl?: string | null } | null
-                  labels?: { nodes?: unknown[] }
-                  reviewRequests?: { nodes?: unknown[] }
-                  commits?: {
-                    nodes?: Array<{
-                      commit?: {
-                        statusCheckRollup?: {
-                          state?: string | null
-                          contexts?: RawRollupContextsCounts & {
-                            readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
-                          }
-                        } | null
-                      }
-                    }>
-                  }
-                  commitList?: {
-                    nodes?: Array<{
-                      commit?: {
-                        oid?: string
-                        messageHeadline?: string
-                        committedDate?: string
-                        author?: { name?: string | null; user?: { login?: string } | null } | null
-                      }
-                    }>
-                  }
-                  reviews?: { nodes?: Array<Record<string, unknown>> }
-                  comments?: { nodes?: unknown[] }
-                  files?: {
-                    nodes?: Array<{
-                      path?: string
-                      additions?: number
-                      deletions?: number
-                      changeType?: string
-                      viewerViewedState?: string
-                    }>
-                  }
-                } | null
-              } | null
-            }
-          }
-          const repository = payload.data?.repository
-          const pr = repository?.pullRequest
-          if (!pr?.number) return null
-          if (payload.data?.viewer?.login) {
-            syncAuthIdentity(host, payload.data.viewer.login, true)
-          }
-          if (pr.id) prNodeCache.setEntry(cacheKey, { id: pr.id, headRefOid: pr.headRefOid ?? '' }, 300_000)
-
-          const rawRollup = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup
-          const initialContexts = rawRollup?.contexts
-          const allCheckNodes: unknown[] = [...(initialContexts?.nodes ?? [])]
-          let hasMoreChecks = Boolean(initialContexts?.pageInfo?.hasNextPage)
-          let checkCursor = initialContexts?.pageInfo?.endCursor ?? null
-          let rollupState = rawRollup?.state ?? null
-
-          for (let checkPage = 1; hasMoreChecks && checkCursor && checkPage < MAX_CHECK_CONTEXT_PAGES; checkPage += 1) {
-            const checkRes = await runGhWithRetry(
+      return prDetailCache.read(
+        cacheKey,
+        30_000,
+        force,
+        signal,
+        async (loadSignal) => {
+          try {
+            const res = await runGhWithRetry(
               [
                 'api',
                 'graphql',
                 '-f',
-                `query=${PR_CHECK_CONTEXTS_PAGE_QUERY}`,
+                `query=${REPO_PR_DETAIL_QUERY}`,
                 '-f',
                 `owner=${owner}`,
                 '-f',
                 `name=${repo}`,
                 '-F',
-                `number=${number}`,
-                '-f',
-                `after=${checkCursor}`
+                `number=${number}`
               ],
               { host, signal: loadSignal, timeoutMs: 30_000 }
             )
-            const checkPayload = parseGraphqlPayload<{
-              readonly repository?: {
-                readonly pullRequest?: {
-                  readonly commits?: {
-                    readonly nodes?: ReadonlyArray<{
-                      readonly commit?: { readonly statusCheckRollup?: unknown } | null
-                    }>
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: { login?: string } | null
+                repository?: {
+                  nameWithOwner?: string
+                  viewerPermission?: string | null
+                  mergeCommitAllowed?: boolean
+                  squashMergeAllowed?: boolean
+                  rebaseMergeAllowed?: boolean
+                  pullRequest?: {
+                    id?: string
+                    number?: number
+                    title?: string
+                    body?: string
+                    state?: string
+                    isDraft?: boolean
+                    url?: string
+                    updatedAt?: string
+                    headRefName?: string
+                    baseRefOid?: string
+                    headRefOid?: string
+                    headRef?: { id?: string } | null
+                    isCrossRepository?: boolean
+                    baseRefName?: string
+                    additions?: number
+                    deletions?: number
+                    changedFiles?: number
+                    mergeable?: string
+                    mergeStateStatus?: string
+                    reviewDecision?: string | null
+                    viewerCanUpdate?: boolean
+                    viewerCanUpdateBranch?: boolean
+                    viewerCanEnableAutoMerge?: boolean
+                    viewerCanDisableAutoMerge?: boolean
+                    autoMergeRequest?: { mergeMethod?: string; enabledBy?: { login?: string } | null } | null
+                    author?: { login?: string; avatarUrl?: string | null } | null
+                    labels?: { nodes?: unknown[] }
+                    reviewRequests?: { nodes?: unknown[] }
+                    commits?: {
+                      nodes?: Array<{
+                        commit?: {
+                          statusCheckRollup?: {
+                            state?: string | null
+                            contexts?: RawRollupContextsCounts & {
+                              readonly pageInfo?: { readonly hasNextPage?: boolean; readonly endCursor?: string | null }
+                            }
+                          } | null
+                        }
+                      }>
+                    }
+                    commitList?: {
+                      nodes?: Array<{
+                        commit?: {
+                          oid?: string
+                          messageHeadline?: string
+                          committedDate?: string
+                          author?: { name?: string | null; user?: { login?: string } | null } | null
+                        }
+                      }>
+                    }
+                    reviews?: { nodes?: Array<Record<string, unknown>> }
+                    comments?: { nodes?: unknown[] }
+                    files?: {
+                      nodes?: Array<{
+                        path?: string
+                        additions?: number
+                        deletions?: number
+                        changeType?: string
+                        viewerViewedState?: string
+                      }>
+                    }
                   } | null
                 } | null
-              } | null
-            }>(checkRes.stdout)
-            const nextRollup = extractGraphqlCheckRollup(
-              checkPayload.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup
-            )
-            allCheckNodes.push(...nextRollup.nodes)
-            hasMoreChecks = nextRollup.hasNextPage
-            checkCursor = nextRollup.endCursor
-            if (nextRollup.state) rollupState = nextRollup.state
-          }
-
-          const checks = mapRawChecks(allCheckNodes)
-          const hasCountBuckets = Boolean(
-            (initialContexts?.checkRunCountsByState?.length ?? 0) > 0 ||
-            (initialContexts?.statusContextCountsByState?.length ?? 0) > 0
-          )
-          const rollupCounts = hasCountBuckets
-            ? summarizeRollupCounts(initialContexts)
-            : {
-                ...summarizePrChecks(checks),
-                checksTotal: initialContexts?.totalCount ?? checks.length
               }
-          let { checksTotal, checksFailed, checksPending } = rollupCounts
-          const { checksPassed } = rollupCounts
-          if (hasMoreChecks && !hasCountBuckets) {
-            const stateUpper = rollupState?.toUpperCase()
-            if ((stateUpper === 'FAILURE' || stateUpper === 'ERROR') && checksFailed === 0) {
-              checksFailed += 1
-              checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
-            } else if ((stateUpper === 'PENDING' || stateUpper === 'EXPECTED') && checksPending === 0) {
-              checksPending += 1
-              checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
+            }
+            const repository = payload.data?.repository
+            const pr = repository?.pullRequest
+            if (!pr?.number) return null
+
+            const rawRollup = pr.commits?.nodes?.[0]?.commit?.statusCheckRollup
+            const initialContexts = rawRollup?.contexts
+            const allCheckNodes: unknown[] = [...(initialContexts?.nodes ?? [])]
+            let hasMoreChecks = Boolean(initialContexts?.pageInfo?.hasNextPage)
+            let checkCursor = initialContexts?.pageInfo?.endCursor ?? null
+            let rollupState = rawRollup?.state ?? null
+
+            for (
+              let checkPage = 1;
+              hasMoreChecks && checkCursor && checkPage < MAX_CHECK_CONTEXT_PAGES;
+              checkPage += 1
+            ) {
+              const checkRes = await runGhWithRetry(
+                [
+                  'api',
+                  'graphql',
+                  '-f',
+                  `query=${PR_CHECK_CONTEXTS_PAGE_QUERY}`,
+                  '-f',
+                  `owner=${owner}`,
+                  '-f',
+                  `name=${repo}`,
+                  '-F',
+                  `number=${number}`,
+                  '-f',
+                  `after=${checkCursor}`
+                ],
+                { host, signal: loadSignal, timeoutMs: 30_000 }
+              )
+              const checkPayload = parseGraphqlPayload<{
+                readonly repository?: {
+                  readonly pullRequest?: {
+                    readonly commits?: {
+                      readonly nodes?: ReadonlyArray<{
+                        readonly commit?: { readonly statusCheckRollup?: unknown } | null
+                      }>
+                    } | null
+                  } | null
+                } | null
+              }>(checkRes.stdout)
+              const nextRollup = extractGraphqlCheckRollup(
+                checkPayload.data?.repository?.pullRequest?.commits?.nodes?.[0]?.commit?.statusCheckRollup
+              )
+              allCheckNodes.push(...nextRollup.nodes)
+              hasMoreChecks = nextRollup.hasNextPage
+              checkCursor = nextRollup.endCursor
+              if (nextRollup.state) rollupState = nextRollup.state
+            }
+
+            const checks = mapRawChecks(allCheckNodes)
+            const hasCountBuckets = Boolean(
+              (initialContexts?.checkRunCountsByState?.length ?? 0) > 0 ||
+              (initialContexts?.statusContextCountsByState?.length ?? 0) > 0
+            )
+            const rollupCounts = hasCountBuckets
+              ? summarizeRollupCounts(initialContexts)
+              : {
+                  ...summarizePrChecks(checks),
+                  checksTotal: initialContexts?.totalCount ?? checks.length
+                }
+            let { checksTotal, checksFailed, checksPending } = rollupCounts
+            const { checksPassed } = rollupCounts
+            if (hasMoreChecks && !hasCountBuckets) {
+              const stateUpper = rollupState?.toUpperCase()
+              if ((stateUpper === 'FAILURE' || stateUpper === 'ERROR') && checksFailed === 0) {
+                checksFailed += 1
+                checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
+              } else if ((stateUpper === 'PENDING' || stateUpper === 'EXPECTED') && checksPending === 0) {
+                checksPending += 1
+                checksTotal = Math.max(checksTotal, checksPassed + checksFailed + checksPending)
+              }
+            }
+            const summaryTotal = Math.max(checksTotal, checks.length)
+            const summaryState = normalizeRollupChecksState(
+              { state: rollupState ?? undefined, contexts: { totalCount: summaryTotal } },
+              { checksTotal: summaryTotal, checksFailed, checksPending }
+            )
+            const checksSummary =
+              summaryTotal > 0
+                ? {
+                    state: summaryState,
+                    total: summaryTotal,
+                    passed: checksPassed,
+                    failed: checksFailed,
+                    pending: checksPending,
+                    ...(checks.length < summaryTotal || hasMoreChecks ? { truncated: true } : {})
+                  }
+                : undefined
+
+            const reviewThreads = mapGraphqlReviewThreads(payload)
+            const reviews = mapRawReviews(pr.reviews?.nodes)
+            const comments = mapRawComments(pr.comments?.nodes)
+
+            const requestedReviewers = mapRequestedReviewers(pr.reviewRequests?.nodes)
+            // Merge latest non-pending reviewer states with still-pending requested reviewers.
+            const reviewerMap = new Map<string, PrReviewer>()
+            for (const req of requestedReviewers) {
+              reviewerMap.set(req.login, req)
+            }
+            for (const revNode of pr.reviews?.nodes ?? []) {
+              const r = revNode as { author?: { login?: string; avatarUrl?: string | null } | null; state?: string }
+              const login = r.author?.login
+              if (!login) continue
+              reviewerMap.set(login, {
+                login,
+                avatarUrl: r.author?.avatarUrl ?? reviewerMap.get(login)?.avatarUrl ?? null,
+                state: r.state ?? null
+              })
+            }
+
+            const files: PrChangedFile[] = (pr.files?.nodes ?? [])
+              .filter(
+                (
+                  f
+                ): f is {
+                  path: string
+                  additions?: number
+                  deletions?: number
+                  changeType?: string
+                  viewerViewedState?: string
+                } => Boolean(f?.path)
+              )
+              .map((f) => ({
+                path: f.path,
+                additions: f.additions ?? 0,
+                deletions: f.deletions ?? 0,
+                changeType: f.changeType ?? 'MODIFIED',
+                viewerViewedState:
+                  f.viewerViewedState === 'VIEWED' || f.viewerViewedState === 'DISMISSED'
+                    ? (f.viewerViewedState as PrFileViewedState)
+                    : 'UNVIEWED'
+              }))
+
+            const commits: PrCommitSummary[] = (pr.commitList?.nodes ?? [])
+              .map((entry) => entry.commit)
+              .filter((c): c is NonNullable<typeof c> => Boolean(c?.oid))
+              .map((c) => ({
+                oid: c.oid!,
+                messageHeadline: c.messageHeadline ?? '',
+                committedDate: c.committedDate ?? '',
+                author: c.author?.user?.login ?? c.author?.name ?? 'ghost'
+              }))
+
+            const permission = repository?.viewerPermission ?? null
+            const allowedMergeMethods: PrMergeMethod[] = [
+              ...(repository?.mergeCommitAllowed === false ? [] : (['merge'] as const)),
+              ...(repository?.squashMergeAllowed === false ? [] : (['squash'] as const)),
+              ...(repository?.rebaseMergeAllowed === false ? [] : (['rebase'] as const))
+            ]
+            const autoMergeMethod = pr.autoMergeRequest?.mergeMethod?.toLowerCase()
+
+            return {
+              host,
+              owner,
+              repo,
+              nameWithOwner: repository?.nameWithOwner ?? `${owner}/${repo}`,
+              number: pr.number,
+              title: pr.title ?? '',
+              body: pr.body ?? '',
+              state: normalizePrState(pr.state),
+              isDraft: Boolean(pr.isDraft),
+              url: pr.url ?? '',
+              headRefName: pr.headRefName ?? '',
+              baseRefName: pr.baseRefName ?? '',
+              author: pr.author?.login ?? 'ghost',
+              authorAvatarUrl: pr.author?.avatarUrl ?? null,
+              updatedAt: pr.updatedAt ?? '',
+              additions: pr.additions ?? 0,
+              deletions: pr.deletions ?? 0,
+              changedFiles: pr.changedFiles ?? 0,
+              mergeable: pr.mergeable ?? 'UNKNOWN',
+              mergeStateStatus: pr.mergeStateStatus ?? 'UNKNOWN',
+              reviewDecision: normalizeReviewDecision(pr.reviewDecision),
+              labels: mapRawLabels(pr.labels?.nodes),
+              reviewers: [...reviewerMap.values()],
+              requestedReviewers,
+              ...(checksSummary ? { checksSummary } : {}),
+              files,
+              commits,
+              checks,
+              reviews,
+              reviewThreads,
+              comments,
+              id: pr.id ?? '',
+              baseRefOid: pr.baseRefOid ?? '',
+              headRefOid: pr.headRefOid ?? '',
+              headRefExists: pr.headRef !== null,
+              isCrossRepository: Boolean(pr.isCrossRepository),
+              viewerLogin: payload.data?.viewer?.login ?? null,
+              viewerCanWrite: permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE',
+              viewerCanUpdate: Boolean(pr.viewerCanUpdate),
+              viewerCanUpdateBranch: Boolean(pr.viewerCanUpdateBranch),
+              viewerCanEnableAutoMerge: Boolean(pr.viewerCanEnableAutoMerge),
+              viewerCanDisableAutoMerge: Boolean(pr.viewerCanDisableAutoMerge),
+              autoMerge: pr.autoMergeRequest
+                ? {
+                    method:
+                      autoMergeMethod === 'merge' || autoMergeMethod === 'squash' || autoMergeMethod === 'rebase'
+                        ? autoMergeMethod
+                        : null,
+                    enabledBy: pr.autoMergeRequest.enabledBy?.login ?? null
+                  }
+                : null,
+              allowedMergeMethods: allowedMergeMethods.length > 0 ? allowedMergeMethods : ['merge', 'squash', 'rebase']
+            }
+          } catch (err) {
+            if (isNoPrFoundError(err)) return null
+            mapAdapterError(err, `Failed to load pull request #${number} in ${owner}/${repo}`)
+          }
+        },
+        {
+          onCommit: (detail) => {
+            if (!detail) return
+            if (detail.viewerLogin) {
+              syncAuthIdentity(host, detail.viewerLogin, true)
+            }
+            if (detail.id) {
+              prNodeCache.setEntry(cacheKey, { id: detail.id, headRefOid: detail.headRefOid }, 300_000)
             }
           }
-          const summaryTotal = Math.max(checksTotal, checks.length)
-          const summaryState = normalizeRollupChecksState(
-            { state: rollupState ?? undefined, contexts: { totalCount: summaryTotal } },
-            { checksTotal: summaryTotal, checksFailed, checksPending }
-          )
-          const checksSummary =
-            summaryTotal > 0
-              ? {
-                  state: summaryState,
-                  total: summaryTotal,
-                  passed: checksPassed,
-                  failed: checksFailed,
-                  pending: checksPending,
-                  ...(checks.length < summaryTotal || hasMoreChecks ? { truncated: true } : {})
-                }
-              : undefined
-
-          const reviewThreads = mapGraphqlReviewThreads(payload)
-          const reviews = mapRawReviews(pr.reviews?.nodes)
-          const comments = mapRawComments(pr.comments?.nodes)
-
-          const requestedReviewers = mapRequestedReviewers(pr.reviewRequests?.nodes)
-          // Merge latest non-pending reviewer states with still-pending requested reviewers.
-          const reviewerMap = new Map<string, PrReviewer>()
-          for (const req of requestedReviewers) {
-            reviewerMap.set(req.login, req)
-          }
-          for (const revNode of pr.reviews?.nodes ?? []) {
-            const r = revNode as { author?: { login?: string; avatarUrl?: string | null } | null; state?: string }
-            const login = r.author?.login
-            if (!login) continue
-            reviewerMap.set(login, {
-              login,
-              avatarUrl: r.author?.avatarUrl ?? reviewerMap.get(login)?.avatarUrl ?? null,
-              state: r.state ?? null
-            })
-          }
-
-          const files: PrChangedFile[] = (pr.files?.nodes ?? [])
-            .filter(
-              (
-                f
-              ): f is {
-                path: string
-                additions?: number
-                deletions?: number
-                changeType?: string
-                viewerViewedState?: string
-              } => Boolean(f?.path)
-            )
-            .map((f) => ({
-              path: f.path,
-              additions: f.additions ?? 0,
-              deletions: f.deletions ?? 0,
-              changeType: f.changeType ?? 'MODIFIED',
-              viewerViewedState:
-                f.viewerViewedState === 'VIEWED' || f.viewerViewedState === 'DISMISSED'
-                  ? (f.viewerViewedState as PrFileViewedState)
-                  : 'UNVIEWED'
-            }))
-
-          const commits: PrCommitSummary[] = (pr.commitList?.nodes ?? [])
-            .map((entry) => entry.commit)
-            .filter((c): c is NonNullable<typeof c> => Boolean(c?.oid))
-            .map((c) => ({
-              oid: c.oid!,
-              messageHeadline: c.messageHeadline ?? '',
-              committedDate: c.committedDate ?? '',
-              author: c.author?.user?.login ?? c.author?.name ?? 'ghost'
-            }))
-
-          const permission = repository?.viewerPermission ?? null
-          const allowedMergeMethods: PrMergeMethod[] = [
-            ...(repository?.mergeCommitAllowed === false ? [] : (['merge'] as const)),
-            ...(repository?.squashMergeAllowed === false ? [] : (['squash'] as const)),
-            ...(repository?.rebaseMergeAllowed === false ? [] : (['rebase'] as const))
-          ]
-          const autoMergeMethod = pr.autoMergeRequest?.mergeMethod?.toLowerCase()
-
-          return {
-            host,
-            owner,
-            repo,
-            nameWithOwner: repository?.nameWithOwner ?? `${owner}/${repo}`,
-            number: pr.number,
-            title: pr.title ?? '',
-            body: pr.body ?? '',
-            state: normalizePrState(pr.state),
-            isDraft: Boolean(pr.isDraft),
-            url: pr.url ?? '',
-            headRefName: pr.headRefName ?? '',
-            baseRefName: pr.baseRefName ?? '',
-            author: pr.author?.login ?? 'ghost',
-            authorAvatarUrl: pr.author?.avatarUrl ?? null,
-            updatedAt: pr.updatedAt ?? '',
-            additions: pr.additions ?? 0,
-            deletions: pr.deletions ?? 0,
-            changedFiles: pr.changedFiles ?? 0,
-            mergeable: pr.mergeable ?? 'UNKNOWN',
-            mergeStateStatus: pr.mergeStateStatus ?? 'UNKNOWN',
-            reviewDecision: normalizeReviewDecision(pr.reviewDecision),
-            labels: mapRawLabels(pr.labels?.nodes),
-            reviewers: [...reviewerMap.values()],
-            requestedReviewers,
-            ...(checksSummary ? { checksSummary } : {}),
-            files,
-            commits,
-            checks,
-            reviews,
-            reviewThreads,
-            comments,
-            id: pr.id ?? '',
-            baseRefOid: pr.baseRefOid ?? '',
-            headRefOid: pr.headRefOid ?? '',
-            headRefExists: pr.headRef !== null,
-            isCrossRepository: Boolean(pr.isCrossRepository),
-            viewerLogin: payload.data?.viewer?.login ?? null,
-            viewerCanWrite: permission === 'ADMIN' || permission === 'MAINTAIN' || permission === 'WRITE',
-            viewerCanUpdate: Boolean(pr.viewerCanUpdate),
-            viewerCanUpdateBranch: Boolean(pr.viewerCanUpdateBranch),
-            viewerCanEnableAutoMerge: Boolean(pr.viewerCanEnableAutoMerge),
-            viewerCanDisableAutoMerge: Boolean(pr.viewerCanDisableAutoMerge),
-            autoMerge: pr.autoMergeRequest
-              ? {
-                  method:
-                    autoMergeMethod === 'merge' || autoMergeMethod === 'squash' || autoMergeMethod === 'rebase'
-                      ? autoMergeMethod
-                      : null,
-                  enabledBy: pr.autoMergeRequest.enabledBy?.login ?? null
-                }
-              : null,
-            allowedMergeMethods: allowedMergeMethods.length > 0 ? allowedMergeMethods : ['merge', 'squash', 'rebase']
-          }
-        } catch (err) {
-          if (isNoPrFoundError(err)) return null
-          mapAdapterError(err, `Failed to load pull request #${number} in ${owner}/${repo}`)
         }
-      })
+      )
     },
 
     async getRepoPullRequestDiff(owner, repo, number, commitOid, signal, force, revision) {
@@ -5918,9 +5960,6 @@ export function createGhCliGitHubAdapter(
             }
             const viewer = payload.data?.viewer
             const viewerLogin = viewer?.login?.trim() || null
-            if (viewerLogin) {
-              syncAuthIdentity(targetHost, viewerLogin, true)
-            }
 
             const items: Array<Omit<AccountRepoItem, 'isCloned'>> = []
             for (const node of viewer?.repositories?.nodes ?? []) {
@@ -5953,24 +5992,28 @@ export function createGhCliGitHubAdapter(
               endCursor: viewer?.repositories?.pageInfo?.endCursor?.trim() || null
             }
 
+            return entry
+          } catch (err) {
+            mapAdapterError(err, 'Failed to load GitHub repositories')
+          }
+        },
+        {
+          onCommit: (entry) => {
+            if (entry.viewerLogin) {
+              syncAuthIdentity(targetHost, entry.viewerLogin, true)
+            }
             if (!cursor) {
               writePersistedRepoList(persistKey, entry)
             }
-
-            return entry
-          } catch (err) {
-            try {
-              mapAdapterError(err, 'Failed to load GitHub repositories')
-            } catch (mapped) {
-              const code = mapped instanceof PluginError ? mapped.code : undefined
-              if (code === 'GH_NOT_INSTALLED' || code === 'GH_UNAUTHENTICATED') {
-                deletePersistedRepoList(persistKey)
-                repoListCache.delete(cacheKey)
-                if (code === 'GH_UNAUTHENTICATED') {
-                  syncAuthIdentity(targetHost, null, false)
-                }
+          },
+          onError: (err) => {
+            const code = err instanceof PluginError ? err.code : undefined
+            if (code === 'GH_NOT_INSTALLED' || code === 'GH_UNAUTHENTICATED') {
+              deletePersistedRepoList(persistKey)
+              repoListCache.delete(cacheKey)
+              if (code === 'GH_UNAUTHENTICATED') {
+                syncAuthIdentity(targetHost, null, false)
               }
-              throw mapped
             }
           }
         }
@@ -5986,82 +6029,92 @@ export function createGhCliGitHubAdapter(
       const q = buildIssueSearchString(input)
       const cacheKey = JSON.stringify([host, limit, q])
 
-      return issueListCache.read(cacheKey, 30_000, input.force, signal, async (loadSignal) => {
-        try {
-          const res = await runGhWithRetry(
-            ['api', 'graphql', '-f', `query=${ACCOUNT_ISSUES_QUERY}`, '-f', `q=${q}`, '-F', `limit=${limit}`],
-            { host, signal: loadSignal, timeoutMs: 30_000 }
-          )
-          const payload = JSON.parse(res.stdout) as {
-            data?: {
-              viewer?: {
-                login?: string
-                avatarUrl?: string | null
-                repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
-              } | null
-              issues?: { issueCount?: number; nodes?: unknown[] }
+      return issueListCache.read(
+        cacheKey,
+        30_000,
+        input.force,
+        signal,
+        async (loadSignal) => {
+          try {
+            const res = await runGhWithRetry(
+              ['api', 'graphql', '-f', `query=${ACCOUNT_ISSUES_QUERY}`, '-f', `q=${q}`, '-F', `limit=${limit}`],
+              { host, signal: loadSignal, timeoutMs: 30_000 }
+            )
+            const payload = JSON.parse(res.stdout) as {
+              data?: {
+                viewer?: {
+                  login?: string
+                  avatarUrl?: string | null
+                  repositories?: { nodes?: Array<{ nameWithOwner?: string }> }
+                } | null
+                issues?: { issueCount?: number; nodes?: unknown[] }
+              }
+            }
+            const viewer = payload.data?.viewer
+            const repositories = (viewer?.repositories?.nodes ?? [])
+              .map((r) => r?.nameWithOwner)
+              .filter((name): name is string => Boolean(name))
+
+            const items: AccountIssueItem[] = []
+            for (const rawNode of payload.data?.issues?.nodes ?? []) {
+              const node = (rawNode ?? {}) as {
+                id?: string
+                number?: number
+                title?: string
+                url?: string
+                state?: string
+                stateReason?: string | null
+                createdAt?: string
+                updatedAt?: string
+                repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
+                author?: { login?: string; avatarUrl?: string | null } | null
+                assignees?: { nodes?: unknown[] }
+                labels?: { nodes?: unknown[] }
+                comments?: { totalCount?: number }
+              }
+              const owner = node.repository?.owner?.login
+              const repo = node.repository?.name
+              if (!node.number || !owner || !repo) continue
+              const nameWithOwner = node.repository?.nameWithOwner ?? `${owner}/${repo}`
+              items.push({
+                id: node.id ?? `${nameWithOwner}#${node.number}`,
+                owner,
+                repo,
+                nameWithOwner,
+                number: node.number,
+                title: node.title ?? '',
+                url: node.url ?? '',
+                state: node.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+                stateReason: node.stateReason ?? null,
+                createdAt: node.createdAt ?? '',
+                updatedAt: node.updatedAt ?? '',
+                author: node.author?.login ?? 'ghost',
+                authorAvatarUrl: node.author?.avatarUrl ?? null,
+                assignees: mapIssueAssignees(node.assignees?.nodes),
+                labels: mapRawLabels(node.labels?.nodes),
+                commentsCount: node.comments?.totalCount ?? 0
+              })
+            }
+
+            return {
+              viewerLogin: viewer?.login ?? null,
+              viewerAvatarUrl: viewer?.avatarUrl ?? null,
+              repositories,
+              totalCount: payload.data?.issues?.issueCount ?? items.length,
+              items
+            }
+          } catch (err) {
+            mapAdapterError(err, 'Failed to load GitHub issues')
+          }
+        },
+        {
+          onCommit: (list) => {
+            if (list.viewerLogin) {
+              syncAuthIdentity(host, list.viewerLogin, true)
             }
           }
-          const viewer = payload.data?.viewer
-          if (viewer?.login) {
-            syncAuthIdentity(host, viewer.login, true)
-          }
-          const repositories = (viewer?.repositories?.nodes ?? [])
-            .map((r) => r?.nameWithOwner)
-            .filter((name): name is string => Boolean(name))
-
-          const items: AccountIssueItem[] = []
-          for (const rawNode of payload.data?.issues?.nodes ?? []) {
-            const node = (rawNode ?? {}) as {
-              id?: string
-              number?: number
-              title?: string
-              url?: string
-              state?: string
-              stateReason?: string | null
-              createdAt?: string
-              updatedAt?: string
-              repository?: { nameWithOwner?: string; name?: string; owner?: { login?: string } }
-              author?: { login?: string; avatarUrl?: string | null } | null
-              assignees?: { nodes?: unknown[] }
-              labels?: { nodes?: unknown[] }
-              comments?: { totalCount?: number }
-            }
-            const owner = node.repository?.owner?.login
-            const repo = node.repository?.name
-            if (!node.number || !owner || !repo) continue
-            const nameWithOwner = node.repository?.nameWithOwner ?? `${owner}/${repo}`
-            items.push({
-              id: node.id ?? `${nameWithOwner}#${node.number}`,
-              owner,
-              repo,
-              nameWithOwner,
-              number: node.number,
-              title: node.title ?? '',
-              url: node.url ?? '',
-              state: node.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
-              stateReason: node.stateReason ?? null,
-              createdAt: node.createdAt ?? '',
-              updatedAt: node.updatedAt ?? '',
-              author: node.author?.login ?? 'ghost',
-              authorAvatarUrl: node.author?.avatarUrl ?? null,
-              assignees: mapIssueAssignees(node.assignees?.nodes),
-              labels: mapRawLabels(node.labels?.nodes),
-              commentsCount: node.comments?.totalCount ?? 0
-            })
-          }
-
-          return {
-            viewerLogin: viewer?.login ?? null,
-            viewerAvatarUrl: viewer?.avatarUrl ?? null,
-            repositories,
-            totalCount: payload.data?.issues?.issueCount ?? items.length,
-            items
-          }
-        } catch (err) {
-          mapAdapterError(err, 'Failed to load GitHub issues')
         }
-      })
+      )
     },
 
     async getRepoIssueDetail(owner, repo, number, signal, force): Promise<AccountIssueDetail | null> {
