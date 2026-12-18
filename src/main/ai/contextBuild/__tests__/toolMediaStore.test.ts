@@ -854,4 +854,80 @@ describe('toolMediaStore', () => {
     expect(serializedNonVision).not.toContain(b64)
     expect(serializedNonVision).toContain('[Image: image/png — the model cannot see this content]')
   })
+
+  it('safely relocates or gates hydrated tool images on OpenAI/Ollama wires even when the historical tool is absent', async () => {
+    const b64 = PNG_BYTES.toString('base64')
+    const [part] = await externalizeToolOutputMediaInParts([
+      {
+        type: 'tool-mcp_disabled_shot',
+        toolCallId: 'call_disabled',
+        state: 'output-available',
+        input: { path: '/tmp/disabled.png' },
+        output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+      }
+    ])
+
+    const messages: UIMessage[] = [
+      { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'take a screenshot' }] },
+      { id: 'a0', role: 'assistant', parts: [part] },
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'what is in that screenshot?' }] }
+    ]
+
+    const modelCaps = { image: true, audio: false, video: false }
+    const openaiToolCaps = resolveToolResultMediaCapabilities(modelCaps, 'openai')
+    const routedMessages = await toModelMessages(messages, modelCaps, undefined, openaiToolCaps, {
+      mediaBudget: {
+        bodyLimit: DEFAULT_UPSTREAM_BODY_LIMIT,
+        budget: outboundMediaBudgetFor(DEFAULT_UPSTREAM_BODY_LIMIT)
+      }
+    })
+
+    const toolMessages = routedMessages.filter((m) => m.role === 'tool')
+    expect(toolMessages).toHaveLength(1)
+    expect(JSON.stringify(toolMessages)).not.toContain(b64)
+    expect(JSON.stringify(toolMessages)).toContain('attached in the following user message')
+
+    const syntheticUsers = routedMessages.filter(
+      (m) =>
+        m.role === 'user' &&
+        (m.providerOptions as { cherry?: { toolResultMedia?: boolean } } | undefined)?.cherry?.toolResultMedia === true
+    )
+    expect(syntheticUsers).toHaveLength(1)
+    expect(syntheticUsers[0].content).toEqual([
+      { type: 'text', text: '[tool-result attachment call_id="call_disabled" image=1]' },
+      { type: 'image', image: b64, mediaType: 'image/png' }
+    ])
+
+    const nonVisionMessages = await toModelMessages(messages, { image: false, audio: false, video: false }, undefined, {
+      image: false,
+      audio: false,
+      video: false
+    })
+    expect(JSON.stringify(nonVisionMessages)).not.toContain(b64)
+    expect(JSON.stringify(nonVisionMessages)).toContain('"type":"image_ref"')
+
+    const inlineNonVisionMessages = await toModelMessages(
+      [
+        { id: 'u0', role: 'user', parts: [{ type: 'text', text: 'take a screenshot' }] },
+        {
+          id: 'a0',
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-mcp_disabled_shot',
+              toolCallId: 'call_inline_disabled',
+              state: 'output-available',
+              input: {},
+              output: { content: [{ type: 'image', mimeType: 'image/png', data: b64 }] }
+            }
+          ]
+        }
+      ],
+      { image: false, audio: false, video: false },
+      undefined,
+      { image: false, audio: false, video: false }
+    )
+    expect(JSON.stringify(inlineNonVisionMessages)).not.toContain(b64)
+    expect(JSON.stringify(inlineNonVisionMessages)).toContain('image attachment omitted')
+  })
 })

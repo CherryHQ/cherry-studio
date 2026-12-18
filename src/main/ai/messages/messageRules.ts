@@ -25,7 +25,13 @@ import {
 } from '@shared/ai/toolMediaRef'
 
 import { isSignedGeminiWhitespace } from './geminiTextSignature'
-import { ALL_MEDIA, type MediaCapabilities, routeToolResultMedia, stripUnsupportedMedia } from './messageCapabilities'
+import {
+  ALL_MEDIA,
+  type MediaCapabilities,
+  normalizeUnformattedToolMediaOutputs,
+  routeToolResultMedia,
+  stripUnsupportedMedia
+} from './messageCapabilities'
 import {
   compactOutboundImageBase64,
   computeBudgetOmissionTargets,
@@ -637,6 +643,7 @@ export async function toModelMessages(
     ignoreIncompleteToolCalls: true,
     tools
   })
-  const gated = routeToolResultMedia(model, modelCaps, effectiveToolCaps)
+  const normalized = normalizeUnformattedToolMediaOutputs(model)
+  const gated = routeToolResultMedia(normalized, modelCaps, effectiveToolCaps)
   return ensureNonEmptyAssistantContent(coalesceConsecutiveSameRole(gated))
 }
