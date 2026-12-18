@@ -1,6 +1,7 @@
 import { asc, desc, sql } from 'drizzle-orm'
 import { type AnySQLiteColumn, check, index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
+import type { AgentSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 
 import { createUpdateDeleteTimestamps, orderKeyColumns, orderKeyIndex, uuidPrimaryKey } from './_columnHelpers'
@@ -26,6 +27,8 @@ export const agentSessionTable = sqliteTable(
     model: text().references(() => userModelTable.id, { onDelete: 'set null' }),
     /** Per-session Local Agent model override; null follows the Local Agent's default. */
     localModel: text({ mode: 'json' }).$type<LocalAgentModelSelection>(),
+    /** Per-session delegated subagent roster and model/reasoning-effort overrides. */
+    subagentDelegation: text({ mode: 'json' }).$type<AgentSubagentDelegation>(),
     name: text().notNull(),
     // Whether the name was manually edited by user.
     isNameManuallyEdited: integer({ mode: 'boolean' }).notNull().default(false),

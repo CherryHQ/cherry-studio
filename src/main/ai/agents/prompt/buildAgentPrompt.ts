@@ -1,3 +1,4 @@
+import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
@@ -7,6 +8,13 @@ import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { PICTURE_INSTRUCTIONS } from '@main/ai/utils/pictureInstructions'
 import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
+import { AGENT_DELEGATE_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
+import {
+  type AgentSubagentDelegation,
+  buildSubagentRosterPrompt,
+  normalizeSubagentDelegation,
+  type ResolvedSubagentMember
+} from '@shared/ai/agentSubagentDelegation'
 import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
@@ -52,7 +60,7 @@ export interface BuildAgentPromptOptions {
   workspacePath: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
-  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
+  agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'> & { id?: string }
   /** Formats a model-facing call reference when the session can reach the tool. */
   referenceTool?: (server: string, tool: string) => string | undefined
   toolCallHint?: string
@@ -74,6 +82,8 @@ export interface BuildAgentPromptOptions {
   overrides?: AgentPromptOverrides
   /** Pre-collected plugin context (`null` omits the block; when omitted, `collectAgentPluginContext` runs). */
   pluginContext?: string | null
+  /** Session-level delegated subagent roster and per-subagent overrides. */
+  subagentDelegation?: AgentSubagentDelegation | null
 }
 
 const promptBuilder = new PromptBuilder()
@@ -95,7 +105,8 @@ export async function buildAgentPrompt({
   modelName,
   instructionsSlot,
   overrides = agent.configuration?.prompt_overrides,
-  pluginContext
+  pluginContext,
+  subagentDelegation
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const isAssistant = builtinRole === 'assistant'
@@ -141,6 +152,9 @@ export async function buildAgentPrompt({
   const canLookUpPictures =
     !channelLinked &&
     [WEB_SEARCH_TOOL_NAME, WEB_FETCH_TOOL_NAME].some((tool) => referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, tool))
+  const subagentsPrompt = referenceTool?.(CHERRY_MCP_SERVER.CHERRY_TOOLS, AGENT_DELEGATE_TOOL_NAME)
+    ? resolveSubagentPrompt(subagentDelegation, agent.id)
+    : undefined
 
   // Stable prefix first for prompt-cache sharing; deferential language stays last so persona/workspace win.
   const blocks: AgentPromptBlock[] = (
@@ -174,6 +188,7 @@ export async function buildAgentPrompt({
             : await collectAgentPluginContext(workspacePath)
       ],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
+      ['subagents', 'live', subagentsPrompt],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]
   ).flatMap(([key, kind, text]) => (text ? [{ key, kind, text }] : []))
@@ -196,6 +211,28 @@ The following Agent System Prompt is the authoritative user-configured definitio
 <agent_instructions>
 ${instructions}
 </agent_instructions>`
+}
+
+function resolveSubagentPrompt(
+  rawDelegation: AgentSubagentDelegation | null | undefined,
+  agentId?: string
+): string | undefined {
+  const delegation = normalizeSubagentDelegation(rawDelegation ?? undefined, agentId)
+  if (!delegation) return undefined
+  const members: ResolvedSubagentMember[] = []
+  for (const member of delegation.members) {
+    const target = agentService.getAgent(member.agentId)
+    if (!target || (agentId && target.id === agentId)) continue
+    if (target.type === 'local' && !target.localRuntime?.enabled) continue
+    members.push({
+      id: target.id,
+      name: target.name,
+      type: target.type,
+      ...(member.role ? { role: member.role } : {}),
+      isDefault: delegation.defaultAgentId === target.id
+    })
+  }
+  return members.length > 0 ? buildSubagentRosterPrompt(members) : undefined
 }
 
 function getLanguageInstruction(agent: Pick<AgentEntity, 'configuration'>, effectiveLanguage?: string | null): string {

@@ -8,16 +8,33 @@ import type { responses } from './responses'
 
 export type CodexThreadRestore = { threadId: string; kind: 'required' | 'empty-prewarm' }
 
+export type CodexMcpServerConfig = {
+  name: string
+  url: string
+  tokenEnv: string
+  approvedTools: readonly string[]
+  normalizedTools?: readonly string[]
+}
+
 export interface SessionOptions {
   cwd: string
   restore?: CodexThreadRestore
   model?: string
   modelProvider?: string | null
+  developerInstructions?: string
   headless: boolean
   signal: AbortSignal
-  mcp?: { name: string; url: string; tokenEnv: string; approvedTools: readonly string[] }
+  mcp?: CodexMcpServerConfig
+  mcpServers?: readonly CodexMcpServerConfig[]
   /** JSON Schema object the final answer of every prompt turn must match; slash commands are exempt. */
   outputSchema?: object
+}
+
+export function resolveCodexMcpServers(options: Pick<SessionOptions, 'mcp' | 'mcpServers'>): CodexMcpServerConfig[] {
+  const servers: CodexMcpServerConfig[] = []
+  if (options.mcp) servers.push(options.mcp)
+  if (options.mcpServers) servers.push(...options.mcpServers)
+  return servers
 }
 export type CodexMode = (typeof CODEX_PERMISSION_MODES.options)[number]['value']
 
@@ -116,20 +133,23 @@ function codexEffortControl(
   }
 }
 
-export function chatArgs({ headless, mcp }: SessionOptions): string[] {
+export function chatArgs({ headless, mcp, mcpServers }: SessionOptions): string[] {
   if (headless)
     return ['-c', 'web_search="disabled"', '--disable', 'plugins', '--disable', 'apps', '--disable', 'hooks']
-  if (!mcp) return []
-  const prefix = `mcp_servers.${mcp.name}`
-  return [
-    '-c',
-    `${prefix}.url=${JSON.stringify(mcp.url)}`,
-    '-c',
-    `${prefix}.bearer_token_env_var=${JSON.stringify(mcp.tokenEnv)}`,
-    '-c',
-    `${prefix}.enabled=true`,
-    ...mcp.approvedTools.flatMap((name) => ['-c', `${prefix}.tools.${name}.approval_mode="approve"`])
-  ]
+  const servers = resolveCodexMcpServers({ mcp, mcpServers })
+  if (servers.length === 0) return []
+  return servers.flatMap((server) => {
+    const prefix = `mcp_servers.${server.name}`
+    return [
+      '-c',
+      `${prefix}.url=${JSON.stringify(server.url)}`,
+      '-c',
+      `${prefix}.bearer_token_env_var=${JSON.stringify(server.tokenEnv)}`,
+      '-c',
+      `${prefix}.enabled=true`,
+      ...server.approvedTools.flatMap((name) => ['-c', `${prefix}.tools.${name}.approval_mode="approve"`])
+    ]
+  })
 }
 
 export async function openThread(
@@ -137,13 +157,15 @@ export async function openThread(
   options: SessionOptions,
   bind: (thread: OpenThread) => void
 ) {
-  const { cwd, model, modelProvider, restore, headless, mcp } = options
+  const { cwd, model, modelProvider, developerInstructions, restore, headless, mcp, mcpServers } = options
   const models = await server.listModels()
   const params: CodexRequestParams['thread/start'] = {
     cwd,
     ...(model && { model }),
-    ...(modelProvider && { modelProvider })
+    ...(modelProvider && { modelProvider }),
+    ...(developerInstructions && { developerInstructions })
   }
+  const configuredServers = resolveCodexMcpServers({ mcp, mcpServers })
   if (headless) {
     options.signal.throwIfAborted()
     const { config } = await server.request('config/read', { cwd })
@@ -152,13 +174,17 @@ export async function openThread(
     params.config = Object.fromEntries(
       Object.keys(config.mcp_servers ?? {}).map((name) => [`mcp_servers.${name}.enabled`, false])
     )
-  } else if (mcp) {
-    const prefix = `mcp_servers.${mcp.name}`
-    params.config = {
-      [prefix + '.url']: mcp.url,
-      [prefix + '.bearer_token_env_var']: mcp.tokenEnv,
-      [prefix + '.enabled']: true
-    }
+  } else if (configuredServers.length > 0) {
+    params.config = Object.fromEntries(
+      configuredServers.flatMap((entry) => {
+        const prefix = `mcp_servers.${entry.name}`
+        return [
+          [`${prefix}.url`, entry.url],
+          [`${prefix}.bearer_token_env_var`, entry.tokenEnv],
+          [`${prefix}.enabled`, true]
+        ]
+      })
+    )
   }
   options.signal.throwIfAborted()
   const bindReply = (thread: ThreadResponse, configuredReviewer?: ThreadResponse['approvalsReviewer']) => {

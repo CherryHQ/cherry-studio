@@ -8,6 +8,7 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
+import { type AgentSubagentDelegation, normalizeSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import {
   getLocalAgentModelSelection,
   localAgentModelConfig,
@@ -25,6 +26,7 @@ export type LocalLaunchTarget = {
   env: LocalAgentConfiguration['env']
   account?: LocalAgentAccount
   encryptedEnv: string | null
+  subagentDelegation?: AgentSubagentDelegation
 } & (
   | {
       kind: 'new'
@@ -69,13 +71,18 @@ export function resolveLocalLaunch(
   const db = application.get('DbService').getDb()
   const sessionModel = !options?.headless && sessionId ? agentSessionService.getLocalModelTx(db, sessionId) : undefined
   const model = sessionModel ?? getLocalAgentModelSelection(binding)
+  const subagentDelegation =
+    !options?.headless && sessionId
+      ? normalizeSubagentDelegation(agentSessionService.getSubagentDelegationTx(db, sessionId), agentId)
+      : undefined
   const identity = {
     providerId,
     model,
     sessionModelOverride: Boolean(sessionModel),
     env: provider.env,
     account: provider.account,
-    encryptedEnv: provider.encryptedEnv
+    encryptedEnv: provider.encryptedEnv,
+    ...(subagentDelegation ? { subagentDelegation } : {})
   }
   const ownership = sessionId ? resolveLocalOwnershipTx(db, sessionId, head) : undefined
   const plan =

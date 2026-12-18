@@ -2878,4 +2878,61 @@ describe('AgentSessionService local session models', () => {
     expect(agentSessionService.getLocalModel(dshCherryId)).toBeUndefined()
     expect(agentSessionService.getLocalModel(dshNativeId)).toBeUndefined()
   })
+
+  it('persists session-level subagentDelegation independently per session of the same agent', async () => {
+    await dbh.db.insert(agentTable).values([
+      {
+        id: 'subagent-test-1',
+        type: 'pi-durable',
+        name: 'Primary Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'z1'
+      },
+      { id: 'subagent-test-2', type: 'local', name: 'Target Subagent', instructions: '', model: null, orderKey: 'z2' }
+    ])
+    const sessionA = agentSessionService.create({
+      agentId: 'subagent-test-1',
+      name: 'Session A',
+      workspace: { type: 'system' }
+    })
+    const sessionB = agentSessionService.create({
+      agentId: 'subagent-test-1',
+      name: 'Session B',
+      workspace: { type: 'system' }
+    })
+
+    const updatedA = agentSessionService.update(sessionA.id, {
+      subagentDelegation: {
+        members: [
+          {
+            agentId: 'subagent-test-2',
+            localModel: { kind: 'native', modelId: 'gemini-4-neon' },
+            reasoningEffort: 'high'
+          },
+          { agentId: 'subagent-test-1' }
+        ],
+        defaultAgentId: 'subagent-test-2'
+      }
+    })
+
+    expect(updatedA.subagentDelegation).toEqual({
+      members: [
+        {
+          agentId: 'subagent-test-2',
+          localModel: { kind: 'native', modelId: 'gemini-4-neon' },
+          reasoningEffort: 'high'
+        }
+      ],
+      defaultAgentId: 'subagent-test-2'
+    })
+    expect(agentSessionService.getSubagentDelegation(sessionA.id)).toEqual(updatedA.subagentDelegation)
+    expect(agentSessionService.getById(sessionB.id).subagentDelegation).toBeUndefined()
+    expect(agentSessionService.getSubagentDelegation(sessionB.id)).toBeUndefined()
+    expect(agentService.getAgent('subagent-test-1')?.configuration).not.toHaveProperty('subagent_delegation')
+
+    const clearedA = agentSessionService.update(sessionA.id, { subagentDelegation: null })
+    expect(clearedA.subagentDelegation).toBeUndefined()
+    expect(agentSessionService.getSubagentDelegation(sessionA.id)).toBeUndefined()
+  })
 })

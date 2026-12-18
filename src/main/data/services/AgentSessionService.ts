@@ -44,6 +44,11 @@ import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
+import {
+  type AgentSubagentDelegation,
+  AgentSubagentDelegationSchema,
+  normalizeSubagentDelegation
+} from '@shared/ai/agentSubagentDelegation'
 import { type LocalAgentModelSelection, LocalAgentModelSelectionSchema } from '@shared/ai/localAgent'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { DataApiError, DataApiErrorFactory } from '@shared/data/api/errors'
@@ -160,12 +165,14 @@ export type ReuseOrCreateAgentSessionOutcome = ReusableAgentSessionPlaceholdersR
 
 function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
   const clean = nullsToUndefined(row.session)
+  const subagentDelegation = parseNormalizedSessionDelegation(row.session.subagentDelegation, row.session.agentId)
   return {
     id: clean.id,
     // agentId is legitimately nullable (orphans only via cascade) — preserve T | null.
     agentId: row.session.agentId,
     groupId: row.session.groupId ?? null,
     model: (row.session.model ?? null) as UniqueModelId | null,
+    ...(subagentDelegation ? { subagentDelegation } : {}),
     name: clean.name,
     isNameManuallyEdited: clean.isNameManuallyEdited,
     description: clean.description,
@@ -181,6 +188,15 @@ function rowToSession(row: JoinedSessionRow): AgentSessionEntity {
     updatedAt: timestampToISO(row.session.updatedAt),
     deletedAt: row.session.deletedAt != null ? timestampToISO(row.session.deletedAt) : undefined
   }
+}
+
+function parseNormalizedSessionDelegation(
+  raw: unknown,
+  agentId: string | null | undefined
+): AgentSubagentDelegation | undefined {
+  if (!raw) return undefined
+  const parsed = AgentSubagentDelegationSchema.safeParse(raw)
+  return parsed.success ? normalizeSubagentDelegation(parsed.data, agentId ?? undefined) : undefined
 }
 
 function validateSessionGroupTx(tx: Pick<DbOrTx, 'select'>, groupId: string | null | undefined): void {
@@ -476,7 +492,8 @@ export class AgentSessionService {
     createdAt = Date.now(),
     taskId: string | null = null,
     localModel: LocalAgentModelSelection | null = null,
-    environmentId: string | null = null
+    environmentId: string | null = null,
+    ownerSessionId: string | null = null
   ): void {
     this.assertAgentExistsTx(tx, dto.agentId)
     if (dto.model !== undefined && dto.model !== null && !isUniqueModelId(dto.model)) {
@@ -541,6 +558,7 @@ export class AgentSessionService {
     this.insertTx(tx, {
       id,
       type,
+      ...(ownerSessionId ? { ownerSessionId } : {}),
       agentId: dto.agentId,
       name: dto.name,
       description: dto.description,
@@ -645,6 +663,19 @@ export class AgentSessionService {
     return parsed.success && parsed.data.kind !== 'native-default' ? parsed.data : undefined
   }
 
+  getSubagentDelegation(sessionId: string): AgentSubagentDelegation | undefined {
+    return this.getSubagentDelegationTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  getSubagentDelegationTx(tx: Pick<DbOrTx, 'select'>, sessionId: string): AgentSubagentDelegation | undefined {
+    const row = tx
+      .select({ subagentDelegation: sessionsTable.subagentDelegation, agentId: sessionsTable.agentId })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.deletedAt)))
+      .get()
+    return row ? parseNormalizedSessionDelegation(row.subagentDelegation, row.agentId) : undefined
+  }
+
   clearLocalModelsForAgentTx(tx: DbOrTx, agentId: string, kind?: 'cherry' | 'native'): string[] {
     return tx
       .update(sessionsTable)
@@ -676,6 +707,17 @@ export class AgentSessionService {
         .where(and(eq(sessionsTable.id, id), conversationFilter, isNull(sessionsTable.deletedAt)))
         .get()
     )
+  }
+
+  isOwnedChildSession(id: string): boolean {
+    const row = application
+      .get('DbService')
+      .getDb()
+      .select({ ownerSessionId: sessionsTable.ownerSessionId })
+      .from(sessionsTable)
+      .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
+      .get()
+    return Boolean(row?.ownerSessionId)
   }
 
   isOneOffTaskSession(id: string): boolean {
@@ -1405,6 +1447,7 @@ export class AgentSessionService {
     if (dto.agentId !== undefined) patch.agentId = dto.agentId
     if (dto.groupId !== undefined) patch.groupId = dto.groupId
     if (dto.model !== undefined) patch.model = dto.model
+    if (dto.subagentDelegation !== undefined) patch.subagentDelegation = dto.subagentDelegation
     if (Object.keys(patch).length === 0) return this.getById(id)
 
     const result = withSqliteErrors(
@@ -1429,7 +1472,8 @@ export class AgentSessionService {
     const [current] = tx
       .select({
         agentId: sessionsTable.agentId,
-        model: sessionsTable.model
+        model: sessionsTable.model,
+        subagentDelegation: sessionsTable.subagentDelegation
       })
       .from(sessionsTable)
       .where(and(eq(sessionsTable.id, id), isNull(sessionsTable.deletedAt)))
@@ -1493,6 +1537,14 @@ export class AgentSessionService {
         }
       }
     }
+    if (patch.subagentDelegation !== undefined) {
+      const effectiveAgentId = patch.agentId ?? current.agentId
+      patch.subagentDelegation =
+        normalizeSubagentDelegation(patch.subagentDelegation ?? undefined, effectiveAgentId ?? undefined) ?? null
+    } else if (reassigned && current.subagentDelegation) {
+      patch.subagentDelegation =
+        normalizeSubagentDelegation(current.subagentDelegation, patch.agentId ?? undefined) ?? null
+    }
     // The previous Agent's tasks can no longer run in it; their links stay as history.
     const clearedTaskScheduleIds = reassigned ? this.getTaskScheduleIdsForSessionIdsTx(tx, [id]) : []
     if (reassigned) agentTaskConversationService.unbindSessionsTx(tx, [id])
@@ -1504,7 +1556,11 @@ export class AgentSessionService {
       .all()
     let artifactOwnershipChanged = false
     if (reassigned) {
-      tx.update(sessionsTable).set({ agentId: patch.agentId }).where(eq(sessionsTable.ownerSessionId, id)).run()
+      // Only reassign owned background archives; delegated conversation sessions keep their target subagent.
+      tx.update(sessionsTable)
+        .set({ agentId: patch.agentId })
+        .where(and(eq(sessionsTable.ownerSessionId, id), eq(sessionsTable.type, 'background')))
+        .run()
       const result = tx
         .update(artifactTable)
         .set({ agentId: patch.agentId })
@@ -1874,7 +1930,7 @@ export class AgentSessionService {
           .where(
             and(
               inArray(sessionsTable.id, idChunk),
-              isNull(sessionsTable.ownerSessionId),
+              or(isNull(sessionsTable.ownerSessionId), eq(sessionsTable.type, 'conversation')),
               eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM)
             )
           )
@@ -2223,7 +2279,7 @@ export class AgentSessionService {
         .where(
           and(
             eq(agentWorkspaceTable.type, AGENT_WORKSPACE_TYPE.SYSTEM),
-            isNull(sessionsTable.ownerSessionId),
+            or(isNull(sessionsTable.ownerSessionId), eq(sessionsTable.type, 'conversation')),
             idChunk ? inArray(sessionsTable.id, idChunk) : undefined
           )
         )
@@ -2316,7 +2372,11 @@ export class AgentSessionService {
   ): SystemWorkspaceRelease {
     const held = new Map<string, { path: string; keptLive: boolean }>()
     for (const row of rows) {
-      if (row.session.ownerSessionId !== null || row.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM) continue
+      if (
+        (row.session.ownerSessionId !== null && row.session.type !== 'conversation') ||
+        row.workspace.type !== AGENT_WORKSPACE_TYPE.SYSTEM
+      )
+        continue
       const current = held.get(row.workspace.id)
       held.set(row.workspace.id, {
         path: row.workspace.path,

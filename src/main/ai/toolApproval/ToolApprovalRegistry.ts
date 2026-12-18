@@ -39,6 +39,16 @@ type PendingApprovalRegistration = Omit<PendingApproval, 'abortListener' | 'pres
   presentation?: PendingApproval['presentation']
 }
 
+export type RegisteredApproval = {
+  approvalId: string
+  sessionId: string
+  contextId?: string
+  toolCallId: string
+  toolName: string
+  input: Record<string, unknown>
+  presentation: PendingApproval['presentation']
+}
+
 /** An approval killed without a user decision — see `ToolApprovalRegistry.onAborted`. */
 export type AbortedApproval = ApprovalRegistration & {
   approvalId: string
@@ -60,8 +70,11 @@ export type ResolvedApproval = ApprovalRegistration & {
  */
 class ToolApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>()
+  private readonly _onRegistered = new Emitter<RegisteredApproval>()
   private readonly _onAborted = new Emitter<AbortedApproval>()
   private readonly _onAutoResolved = new Emitter<ResolvedApproval>()
+
+  public readonly onRegistered: Event<RegisteredApproval> = this._onRegistered.event
 
   /**
    * Fired once for each pending approval cancelled by its signal or registry cleanup.
@@ -103,6 +116,15 @@ class ToolApprovalRegistry {
     }
 
     this.pending.set(approvalId, stored)
+    this._onRegistered.fire({
+      approvalId,
+      sessionId: stored.sessionId,
+      contextId: stored.contextId,
+      toolCallId: stored.toolCallId,
+      toolName: stored.toolName,
+      input: stored.originalInput,
+      presentation: stored.presentation
+    })
     return true
   }
 

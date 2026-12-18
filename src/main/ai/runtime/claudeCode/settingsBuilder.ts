@@ -64,6 +64,7 @@ import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
+import type { AgentSubagentDelegation } from '@shared/ai/agentSubagentDelegation'
 import { claudeToolRequiresUserInteraction } from '@shared/ai/claudecode/toolRegistry'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -292,7 +293,8 @@ export async function buildClaudeCodeSessionSettings(
     linkedChannelSnapshot !== null,
     skillRoots,
     sandboxPolicy !== undefined,
-    session.workspace?.type
+    session.workspace?.type,
+    session.subagentDelegation
   )
 
   // 6. MCP servers (session + built-in)
@@ -979,7 +981,8 @@ export async function buildSystemPrompt(
   channelLinked = false,
   skillRoots: readonly string[] = [],
   sandboxed = false,
-  workspaceType?: AgentWorkspaceType
+  workspaceType?: AgentWorkspaceType,
+  subagentDelegation?: AgentSubagentDelegation | null
 ): Promise<ClaudeCodeSettings['systemPrompt']> {
   const prompt = await buildClaudeAgentPrompt({
     agent,
@@ -991,7 +994,8 @@ export async function buildSystemPrompt(
     effectiveLanguage,
     promptModelName,
     channelLinked,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled')
+    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+    subagentDelegation
   })
 
   const skillGuidance = skillRoots.length
@@ -1025,12 +1029,13 @@ export function buildClaudeAgentPrompt({
   promptModelName,
   channelLinked = false,
   genUiEnabled = false,
-  instructionsSlot
+  instructionsSlot,
+  subagentDelegation
 }: {
   agent: Pick<
     AgentEntity,
     'type' | 'name' | 'instructions' | 'configuration' | 'modelName' | 'disabledTools' | 'knowledgeBaseIds'
-  >
+  > & { id?: string }
   cwd: string
   workspaceType?: AgentWorkspaceType
   agentDataPath: string
@@ -1042,6 +1047,7 @@ export function buildClaudeAgentPrompt({
   /** The `chat.gen_ui.enabled` switch. */
   genUiEnabled?: boolean
   instructionsSlot?: string
+  subagentDelegation?: AgentSubagentDelegation | null
 }) {
   const { allowsTool } = resolveAgentMcpToolExposure(agent, { channelLinked, genUiEnabled })
   const genUiName = toMcpRuntimeName({ serverName: CHERRY_MCP_SERVER.CHERRY_TOOLS, toolName: GEN_UI_TOOL_NAME })
@@ -1069,7 +1075,8 @@ export function buildClaudeAgentPrompt({
     nativeBaseEnabled: agent.configuration?.claude_code_native_prompt_enabled !== false,
     instructionsSlot,
     effectiveLanguage,
-    modelName: promptModelName
+    modelName: promptModelName,
+    subagentDelegation
   })
 }
 

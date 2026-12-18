@@ -114,7 +114,8 @@ export async function capturePiConnectionSnapshot(
             workspaceId: session.workspaceId,
             workspace: session.workspace,
             environmentId: session.environmentId ?? null,
-            environment: session.environment ?? null
+            environment: session.environment ?? null,
+            subagentDelegation: session.subagentDelegation ?? null
           },
           compactionPercent,
           taskRunResult,

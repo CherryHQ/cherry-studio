@@ -1,6 +1,7 @@
 import type { RuntimeAccountAccess, RuntimeAccountResult } from '@cherrystudio/agent-runtime'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { resolveConfiguredSubagents } from '@main/ai/mcp/localAgentSubagentBridge'
 import type { CodeCliService } from '@main/services/cliHost'
 import {
   authenticateViaCli,
@@ -9,6 +10,7 @@ import {
   resolveCliAuthCommand
 } from '@main/services/localRuntime'
 import { replacePromptVariables } from '@main/utils/prompt'
+import { buildSubagentRosterPrompt } from '@shared/ai/agentSubagentDelegation'
 import {
   getLocalAgentLaunchMode,
   getLocalAgentPreset,
@@ -171,7 +173,12 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const resolvedInstructions = agent?.instructions?.trim()
       ? await replacePromptVariables(agent.instructions, promptModelName)
       : undefined
-    const instructions = resolvedInstructions?.trim() ? resolvedInstructions : undefined
+    const subagentRoster = !input.headless && agent ? resolveConfiguredSubagents(session.id, agent.id) : []
+    const subagentPrompt = subagentRoster.length > 0 ? buildSubagentRosterPrompt(subagentRoster) : undefined
+    const instructionBlocks = [resolvedInstructions?.trim(), subagentPrompt].filter((part): part is string =>
+      Boolean(part)
+    )
+    const instructions = instructionBlocks.length > 0 ? instructionBlocks.join('\n\n') : undefined
     const adapter = await localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined
@@ -179,7 +186,8 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
         {
           ...input,
           localTarget,
-          ...(instructions ? { systemPrompt: instructions } : {}),
+          ...(instructions ? { optionalSystemPrompt: instructions } : {}),
+          ...(subagentPrompt ? { optionalSubagentPrompt: subagentPrompt } : {}),
           resumeToken: saved?.status === 'active' ? (saved.nativeThreadId ?? undefined) : undefined,
           nativeSessionId: saved?.nativeThreadId ?? undefined
         },

@@ -381,6 +381,7 @@ type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   serviceTier: ServiceTierSelection
   fastMode: boolean
   headless?: boolean
+  deliveryResult?: boolean
   useAgentDefaultModel?: boolean
   permissionModeOverride?: AgentPermissionMode
 }
@@ -2790,6 +2791,10 @@ export class AgentSessionRuntimeService extends BaseService {
           knowledgeBaseIds: turn.knowledgeBaseIds,
           fastMode: turn.fastMode,
           headless: turn.headless === true,
+          deliveryResult:
+            turn.headless === true &&
+            turn.userMessage.delivery?.replyPolicy === 'none' &&
+            Boolean(turn.userMessage.delivery.sourceMessageId),
           useAgentDefaultModel: turn.headless === true && !turn.userMessage.delivery,
           ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
           trustedNotifyChannels: turn.trustedNotifyChannels
@@ -3058,6 +3063,13 @@ export class AgentSessionRuntimeService extends BaseService {
         return false
       }
       if (localOverrides && !(await this.restoreLocalSessionOverrides(entry, connection, attemptId, localOverrides))) {
+        await this.closeRuntimeConnection(connection, entry, false, interrupt)
+        return false
+      }
+      if (
+        !localOverrides?.thoughtLevel &&
+        !(await this.applyRequestedLocalThoughtLevel(entry, connection, attemptId, target.reasoningEffort))
+      ) {
         await this.closeRuntimeConnection(connection, entry, false, interrupt)
         return false
       }
@@ -5441,6 +5453,42 @@ export class AgentSessionRuntimeService extends BaseService {
         if (!this.isCurrentGeneration(entry, attemptId) || entry.closing) {
           return false
         }
+      }
+    }
+    return this.isCurrentGeneration(entry, attemptId) && !entry.closing
+  }
+
+  private async applyRequestedLocalThoughtLevel(
+    entry: AgentSessionRuntimeEntry,
+    connection: AgentRuntimeConnection,
+    attemptId: string,
+    effort: ReasoningEffortOption
+  ): Promise<boolean> {
+    if (entry.agentType !== 'local' || !effort || effort === 'default') return true
+    const thoughtInfo = connection.localSessionInfo?.thoughtLevel
+    if (!thoughtInfo || !connection.setThoughtLevel) return true
+
+    const aliasMap: Record<string, readonly string[]> = {
+      off: ['off', 'none', 'disabled'],
+      minimal: ['minimal', 'min'],
+      low: ['low'],
+      medium: ['medium', 'balanced', 'normal', 'default'],
+      high: ['high', 'deep'],
+      xhigh: ['xhigh', 'extra_high', 'very_high'],
+      max: ['max', 'ultra'],
+      auto: ['auto', 'default']
+    }
+    const candidates = aliasMap[effort.toLowerCase()] ?? [effort.toLowerCase()]
+    const matched = thoughtInfo.options.find((option) => candidates.includes(option.value.toLowerCase()))
+    if (matched && thoughtInfo.currentValue !== matched.value) {
+      try {
+        await connection.setThoughtLevel(thoughtInfo.id, matched.value)
+      } catch (error) {
+        logger.warn('Failed to apply local session reasoning effort', error as Error, {
+          sessionId: entry.sessionId,
+          configId: thoughtInfo.id,
+          value: matched.value
+        })
       }
     }
     return this.isCurrentGeneration(entry, attemptId) && !entry.closing

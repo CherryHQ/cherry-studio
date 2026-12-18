@@ -81,6 +81,7 @@ import {
 import { AgentSessionCostSnapshotSchema, type AgentSessionCostSnapshot } from '@shared/ai/agentSessionCost'
 import {
   AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES,
+  type AgentSessionDeliveryApprovalReview,
   type AgentSessionDeliveryEnvelope,
   type AgentSessionDeliveryError,
   type AgentSessionDeliveryOutcome,
@@ -91,6 +92,8 @@ import {
   type DeliveryPayload
 } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { MAX_CONSECUTIVE_DELEGATION_ROUNDS } from '@shared/ai/agentSubagentDelegation'
+import type { LocalAgentModelSelection } from '@shared/ai/localAgent'
 import type { LocalAgentTurnUsage } from '@shared/ai/localAgentUsage'
 import { NativeInteractionInputSchema } from '@shared/ai/nativeInteraction'
 import { getSafeProviderErrorMessage } from '@shared/ai/providerError'
@@ -126,12 +129,14 @@ import {
   coerceSearchRole,
   type MessageRuntimeStatsInput
 } from '@shared/data/types/message'
+import type { UniqueModelId } from '@shared/data/types/model'
 import {
   createScheduledRunReportPart,
   readCherryMeta,
   SCHEDULED_RUN_REPORT_PART_TYPE,
   ScheduledRunReportPartDataSchema
 } from '@shared/data/types/uiParts'
+import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 
 import { agentSessionContextService, type RootProjectionCheckpoint } from './AgentSessionContextService'
 import { AgentSessionEditError } from './AgentSessionEditError'
@@ -3950,6 +3955,7 @@ export class AgentSessionMessageService {
    */
   acceptSessionDelivery(
     input: {
+      delegation?: true
       senderAgentId: string
       senderSessionId: string
       senderMessageId?: string
@@ -3959,6 +3965,7 @@ export class AgentSessionMessageService {
       autoApproveHeadlessTools?: boolean
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      approvalReview?: AgentSessionDeliveryApprovalReview
       beforePersist?: (tx: DbOrTx) => void
       onPersist?: (tx: DbOrTx, message: AgentSessionMessageEntity) => void
       scheduledRun?: AgentSessionScheduledRun
@@ -4021,6 +4028,32 @@ export class AgentSessionMessageService {
     }
   }
 
+  /** Count consecutive inline subagent reply deliveries since the last human user input. */
+  countConsecutiveDelegationReplies(sessionId: string): number {
+    const rows = application
+      .get('DbService')
+      .getDb()
+      .select({ delivery: sessionMessagesTable.delivery, inReplyTo: sessionMessagesTable.deliveryInReplyTo })
+      .from(sessionMessagesTable)
+      .where(and(eq(sessionMessagesTable.sessionId, sessionId), eq(sessionMessagesTable.role, 'user')))
+      .orderBy(desc(sessionMessagesTable.pos), desc(sessionMessagesTable.id))
+      .limit(MAX_CONSECUTIVE_DELEGATION_ROUNDS + 5)
+      .all()
+    let count = 0
+    for (const row of rows) {
+      if (row.delivery?.approvalReview) continue
+      const hasReplyRef = Boolean(
+        row.inReplyTo || (row.delivery && 'inReplyTo' in row.delivery && row.delivery.inReplyTo)
+      )
+      if (row.delivery?.delegation && hasReplyRef) {
+        count += 1
+        continue
+      }
+      break
+    }
+    return count
+  }
+
   /** Atomically create a Session and persist its first durable delivery. */
   createSessionWithDelivery(
     input: {
@@ -4032,6 +4065,9 @@ export class AgentSessionMessageService {
       sessionName: string
       workspace: CreateAgentSessionInput['workspace']
       environmentId?: string | null
+      model?: UniqueModelId | null
+      localModel?: LocalAgentModelSelection | null
+      reasoningEffort?: ReasoningEffortOption
       replyPolicy?: AgentSessionDeliveryReplyPolicy
       scheduledRun?: AgentSessionScheduledRun
     } & DeliveryPayload
@@ -4065,13 +4101,15 @@ export class AgentSessionMessageService {
             {
               agentId: input.targetAgentId ?? input.senderAgentId,
               name: input.sessionName,
-              workspace: input.workspace
+              workspace: input.workspace,
+              ...(input.model ? { model: input.model } : {})
             },
             'conversation',
             Date.now(),
             null,
-            null,
-            input.environmentId ?? null
+            input.localModel ?? null,
+            input.environmentId ?? null,
+            input.delegation ? input.senderSessionId : null
           )
           const message = this.acceptSessionDeliveryTx(tx, {
             senderAgentId: input.senderAgentId,
@@ -4081,6 +4119,9 @@ export class AgentSessionMessageService {
             parts,
             replyPolicy: input.replyPolicy ?? 'completion',
             ...(input.delegation ? { delegation: true as const } : {}),
+            ...(input.reasoningEffort && input.reasoningEffort !== 'default'
+              ? { reasoningEffort: input.reasoningEffort }
+              : {}),
             ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {})
           })
           return { sessionId: requestedSessionId, message, created: true }
@@ -4121,6 +4162,8 @@ export class AgentSessionMessageService {
       autoApproveHeadlessTools?: boolean
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
+      approvalReview?: AgentSessionDeliveryApprovalReview
+      reasoningEffort?: ReasoningEffortOption
       scheduledRun?: AgentSessionScheduledRun
     }
   ): AgentSessionMessageEntity {
@@ -4179,6 +4222,10 @@ export class AgentSessionMessageService {
       version: 1,
       ...(input.delegation ? { delegation: true } : {}),
       ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
+      ...(input.approvalReview ? { approvalReview: input.approvalReview } : {}),
+      ...(input.reasoningEffort && input.reasoningEffort !== 'default'
+        ? { reasoningEffort: input.reasoningEffort }
+        : {}),
       sender: senderIdentity,
       receiver: {
         agentId: receiverSession.agentId,
@@ -4516,6 +4563,7 @@ export class AgentSessionMessageService {
         }
         const resultEnvelope: AgentSessionDeliveryEnvelope = {
           version: 1,
+          ...(request.delivery.delegation ? { delegation: true as const } : {}),
           sender: request.delivery.receiver,
           receiver: request.delivery.sender,
           senderSnapshot: request.delivery.receiverSnapshot,

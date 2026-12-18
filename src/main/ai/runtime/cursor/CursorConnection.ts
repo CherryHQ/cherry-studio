@@ -13,8 +13,9 @@ import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
 import { getShellEnv } from '@main/utils/shellEnv'
 import { buildCherryProviderMetadata } from '@shared/data/types/uiParts'
 
-import { acquireLocalAgentBrowserLease } from '../../mcp/localAgentBrowserBridge'
-import type { LocalAgentBrowserLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentBrowserLease, LOCAL_AGENT_AUTOMATION_SERVER_NAME } from '../../mcp/localAgentBrowserBridge'
+import type { LocalAgentBrowserLease, LocalAgentMcpLease } from '../../mcp/LocalAgentMcpBridgeService'
+import { acquireLocalAgentSubagentLease, LOCAL_AGENT_SUBAGENT_SERVER_NAME } from '../../mcp/localAgentSubagentBridge'
 import { LocalAgentSessionRestoreError } from '../LocalAgentSessionRestoreError'
 import { LocalConnection } from '../LocalConnection'
 import { localContent } from '../localContent'
@@ -26,6 +27,7 @@ export class CursorConnection extends LocalConnection {
   private agent?: SDKAgent
   private modelForEffort?: NonNullable<Awaited<ReturnType<typeof openCursorSession>>['effort']>['modelFor']
   private browser?: LocalAgentBrowserLease
+  private subagent?: LocalAgentMcpLease
   private get mode() {
     const currentValue = this.localSessionInfo.mode?.currentValue
     return (
@@ -63,15 +65,42 @@ export class CursorConnection extends LocalConnection {
     if (!this.headless)
       this.localSessionInfo.mode = { ...CURSOR_PERMISSION_MODES, options: [...CURSOR_PERMISSION_MODES.options] }
     this.supportedCommands = []
-    this.browser = await acquireLocalAgentBrowserLease({
-      sessionId: this.sessionId,
-      agentId: this.agentId,
-      config: this.config,
-      headless: this.headless,
-      signal: this.abort.signal,
-      isReadOnly: () => this.mode.permissionMode === 'plan'
-    })
+    const [browser, subagent] = await Promise.all([
+      acquireLocalAgentBrowserLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        config: this.config,
+        headless: this.headless,
+        signal: this.abort.signal,
+        isReadOnly: () => this.mode.permissionMode === 'plan'
+      }),
+      acquireLocalAgentSubagentLease({
+        sessionId: this.sessionId,
+        agentId: this.agentId,
+        headless: this.headless,
+        signal: this.abort.signal,
+        isReadOnly: () => this.mode.permissionMode === 'plan'
+      })
+    ])
+    this.browser = browser
+    this.subagent = subagent
     this.abort.signal.throwIfAborted()
+    const mcpServers = {
+      ...(this.browser && {
+        [LOCAL_AGENT_AUTOMATION_SERVER_NAME]: {
+          type: 'http' as const,
+          url: this.browser.url,
+          headers: this.browser.headers
+        }
+      }),
+      ...(this.subagent && {
+        [LOCAL_AGENT_SUBAGENT_SERVER_NAME]: {
+          type: 'http' as const,
+          url: this.subagent.url,
+          headers: this.subagent.headers
+        }
+      })
+    }
     const { agent, effort } = await openCursorSession({
       cwd,
       env: this.config.env,
@@ -81,7 +110,7 @@ export class CursorConnection extends LocalConnection {
       agentId: resume,
       headless: this.headless,
       signal: this.abort.signal,
-      browser: this.browser && { type: 'http', url: this.browser.url, headers: this.browser.headers }
+      ...(Object.keys(mcpServers).length > 0 && { mcpServers })
     }).catch((error: unknown) => {
       if (resume && error instanceof Error && 'code' in error && error.code === 'agent_not_found')
         throw new LocalAgentSessionRestoreError(error.message, { cause: error })
@@ -283,7 +312,7 @@ export class CursorConnection extends LocalConnection {
       }
     } finally {
       this.agent?.close()
-      await this.browser?.dispose()
+      await Promise.all([this.browser?.dispose(), this.subagent?.dispose()])
     }
   }
 }

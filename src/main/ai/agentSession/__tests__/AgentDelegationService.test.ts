@@ -25,7 +25,11 @@ describe('delegation ownership and terminal results', () => {
   let running: ReturnType<typeof messages.createSessionWithDelivery> | undefined
   let stopped = false
 
-  function create() {
+  function create(
+    overrides: Partial<
+      Pick<Parameters<typeof messages.createSessionWithDelivery>[0], 'localModel' | 'reasoningEffort'>
+    > = {}
+  ) {
     return messages.createSessionWithDelivery({
       senderAgentId: 'caller',
       senderSessionId: owner,
@@ -33,7 +37,8 @@ describe('delegation ownership and terminal results', () => {
       sessionName: 'Delegated',
       workspace: { type: 'user', workspaceId },
       content: 'Task',
-      delegation: true
+      delegation: true,
+      ...overrides
     })
   }
   function start(task: ReturnType<typeof create>, status: 'pending' | 'success' = 'pending') {
@@ -235,5 +240,216 @@ describe('delegation ownership and terminal results', () => {
     } finally {
       await service._doStop()
     }
+  })
+
+  it('routes subagent approvals to main agent first, supports approve/deny/ask_user, and escalates when settled', async () => {
+    const task = create()
+    start(task)
+    const acceptSpy = vi.fn((input: { receiverSessionId: string; approvalReview?: unknown; content?: string }) =>
+      messages.acceptSessionDelivery({
+        delegation: true,
+        senderAgentId: 'target',
+        senderSessionId: task.session.id,
+        receiverSessionId: input.receiverSessionId,
+        approvalReview: input.approvalReview as never,
+        content: input.content ?? 'Review'
+      })
+    )
+    MockApplicationUtils.setService('AgentSessionDeliveryService', {
+      kick: () => {},
+      isWriteQuiesced: false,
+      accept: acceptSpy
+    })
+    await service._doInit()
+    try {
+      const decisions: Array<{ approved: boolean; reason?: string }> = []
+      toolApprovalRegistry.register({
+        approvalId: 'app-approve',
+        sessionId: task.session.id,
+        toolCallId: 'tool-1',
+        toolName: 'Bash',
+        originalInput: { command: 'ls' },
+        resolve: (d) => decisions.push(d)
+      })
+      expect(acceptSpy).toHaveBeenCalledTimes(1)
+      expect(service.read(owner, task.message.id)).toMatchObject({
+        approvals: [],
+        reviewingApprovals: [{ approvalId: 'app-approve', toolName: 'Bash' }]
+      })
+      expect(service.arbitrate(owner, task.message.id, 'app-approve', 'approve')).toEqual({
+        ok: true,
+        decision: 'approved'
+      })
+      expect(decisions[0]).toMatchObject({ approved: true })
+      expect(service.read(owner, task.message.id).reviewingApprovals).toBeUndefined()
+
+      toolApprovalRegistry.register({
+        approvalId: 'app-escalate',
+        sessionId: task.session.id,
+        toolCallId: 'tool-2',
+        toolName: 'Bash',
+        originalInput: { command: 'rm -rf tmp' },
+        resolve: (d) => decisions.push(d)
+      })
+      expect(service.read(owner, task.message.id).approvals).toEqual([])
+      expect(service.arbitrate(owner, task.message.id, 'app-escalate', 'ask_user')).toEqual({
+        ok: true,
+        decision: 'escalated'
+      })
+      expect(service.read(owner, task.message.id).approvals).toMatchObject([
+        { approvalId: 'app-escalate', toolName: 'Bash' }
+      ])
+      expect(service.respond(owner, task.message.id, 'app-escalate', { approved: false, reason: 'No' })).toBe(true)
+      expect(decisions[1]).toMatchObject({ approved: false, reason: 'No' })
+
+      toolApprovalRegistry.register({
+        approvalId: 'app-settled-fallback',
+        sessionId: task.session.id,
+        toolCallId: 'tool-3',
+        toolName: 'Write',
+        originalInput: { path: 'a.txt' },
+        resolve: () => {}
+      })
+      expect(service.read(owner, task.message.id).approvals).toEqual([])
+      service.onApprovalReviewSettled('app-settled-fallback')
+      expect(service.read(owner, task.message.id).approvals).toMatchObject([
+        { approvalId: 'app-settled-fallback', toolName: 'Write' }
+      ])
+    } finally {
+      await service._doStop()
+    }
+  })
+
+  it('lists delegated child requests for an origin session and skips replies or unknown sessions', () => {
+    expect(service.list('missing-session')).toEqual([])
+    const task = create({
+      localModel: { kind: 'native', modelId: 'gemini-3-flash' }
+    })
+    const assistantId = start(task, 'success')
+    messages.finalizeSessionDelivery({
+      requestSessionId: task.session.id,
+      requestMessageId: task.message.id,
+      assistantMessageId: assistantId,
+      outcome: 'success'
+    })
+
+    const items = service.list(owner)
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      requestId: task.message.id,
+      originSessionId: owner,
+      targetSessionId: task.session.id,
+      agentId: 'target',
+      agentName: 'Codex',
+      sessionName: 'Delegated',
+      taskTitle: 'Delegated',
+      localModel: { kind: 'native', modelId: 'gemini-3-flash' },
+      activity: { kind: 'completed', detail: 'Partial work retained' }
+    })
+    expect(items[0].startedAt).toBeTruthy()
+  })
+
+  it('populates activeModelName from persisted localTurnUsage on cold sessions without session model overrides', () => {
+    const task = create()
+    const assistant = messages.saveMessage({
+      sessionId: task.session.id,
+      localTurnUsage: {
+        nativeSessionId: 'native-1',
+        model: 'cherry-gateway/cherryin:openai/gpt-6.1-sol',
+        reportedAt: Date.now(),
+        correlation: 'gateway',
+        usage: { inputTokens: 3, outputTokens: 7, totalTokens: 10 }
+      },
+      message: {
+        role: 'assistant',
+        status: 'success',
+        data: {
+          parts: [{ type: 'text', text: 'MID_SWITCH_OK' }]
+        }
+      }
+    })
+    messages.transitionSessionDelivery(task.session.id, task.message.id, 'delivering', {
+      expected: ['accepted'],
+      turnRef: assistant.id
+    })
+    messages.finalizeSessionDelivery({
+      requestSessionId: task.session.id,
+      requestMessageId: task.message.id,
+      assistantMessageId: assistant.id,
+      outcome: 'success'
+    })
+
+    const snapshot = service.read(owner, task.message.id)
+    expect(snapshot.activeModelName).toBe('cherry-gateway/cherryin:openai/gpt-6.1-sol')
+    expect(snapshot.activity).toEqual({ kind: 'completed', detail: 'MID_SWITCH_OK' })
+
+    const projectionSpy = vi.spyOn(agentProviderService, 'getProjection').mockImplementation((agentId) =>
+      agentId === 'target'
+        ? {
+            presetId: 'codex-cli',
+            enabled: true,
+            providerId: 'cherryin',
+            args: [],
+            env: {},
+            sourceModelViaGateway: true,
+            sourceModelId: 'openai::gpt-5'
+          }
+        : undefined
+    )
+    try {
+      const items = service.list(owner)
+      expect(items).toHaveLength(1)
+      expect(items[0]).toMatchObject({
+        requestId: task.message.id,
+        localModel: { kind: 'cherry', modelId: 'openai::gpt-5' },
+        activeModelName: 'cherry-gateway/cherryin:openai/gpt-6.1-sol'
+      })
+    } finally {
+      projectionSpy.mockRestore()
+    }
+  })
+
+  it('falls back to configured subagent role when delegation sessionName matches agentName', () => {
+    agentSessionService.update(owner, {
+      subagentDelegation: {
+        members: [{ agentId: 'target', role: '代码审查专家' }],
+        defaultAgentId: 'target'
+      }
+    })
+    const task = messages.createSessionWithDelivery({
+      senderAgentId: 'caller',
+      senderSessionId: owner,
+      targetAgentId: 'target',
+      sessionName: '',
+      workspace: { type: 'user', workspaceId },
+      content: 'Review diff',
+      delegation: true
+    })
+
+    const snapshot = service.read(owner, task.message.id)
+    expect(snapshot.taskTitle).toBe('代码审查专家')
+  })
+
+  it('falls back to target session name when delivery snapshot sessionName is empty', () => {
+    agentSessionService.update(owner, {
+      subagentDelegation: {
+        members: [{ agentId: 'target', role: '代码审查专家' }],
+        defaultAgentId: 'target'
+      }
+    })
+    const task = messages.createSessionWithDelivery({
+      senderAgentId: 'caller',
+      senderSessionId: owner,
+      targetAgentId: 'target',
+      sessionName: '',
+      workspace: { type: 'user', workspaceId },
+      content: 'Please reply OK',
+      delegation: true
+    })
+
+    agentSessionService.update(task.session.id, { name: '要求仅回复指定字符串' })
+
+    expect(service.read(owner, task.message.id).taskTitle).toBe('要求仅回复指定字符串')
+    expect(service.list(owner)[0]?.taskTitle).toBe('要求仅回复指定字符串')
   })
 })

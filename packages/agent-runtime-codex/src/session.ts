@@ -24,7 +24,9 @@ import {
   CODEX_TURN_MODE_PARAMS,
   isMissingRollout,
   openThread,
+  resolveCodexMcpServers,
   UNATTENDED_TURN_MODE,
+  type CodexMcpServerConfig,
   type CodexMode,
   type OpenThread,
   type SessionOptions
@@ -41,6 +43,7 @@ import { CodexSkills } from './skills'
 import { subtractTokens, tokenUsageUpdate, turnUsage, type TokenCounts } from './usage'
 
 export { codexCommandCatalog } from './commands'
+export type { CodexMcpServerConfig }
 
 type ItemText = { itemId: string; phase?: string; kind: 'agentMessage' | 'plan' }
 export type CodexSubagentStatus = 'running' | 'completed' | 'failed' | 'interrupted'
@@ -517,17 +520,18 @@ export class CodexSession {
           item.status === 'failed' ||
           item.status === 'declined' ||
           (item.type === 'dynamicToolCall' && item.success === false)
-        const mcp = this.options.mcp
-        if (
-          mcp &&
-          item.type === 'mcpToolCall' &&
-          item.server === mcp.name &&
-          typeof item.tool === 'string' &&
-          mcp.approvedTools.includes(item.tool)
-        ) {
+        const mcpServer =
+          item.type === 'mcpToolCall' && typeof item.tool === 'string'
+            ? resolveCodexMcpServers(this.options).find(
+                (server) =>
+                  server.name === item.server &&
+                  (server.normalizedTools ?? server.approvedTools).includes(item.tool as string)
+              )
+            : undefined
+        if (mcpServer && typeof item.tool === 'string') {
           const input =
             item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments) ? item.arguments : {}
-          this.host.emit({ type: 'tool', itemId: item.id, name: `mcp__${mcp.name}__${item.tool}`, input })
+          this.host.emit({ type: 'tool', itemId: item.id, name: `mcp__${mcpServer.name}__${item.tool}`, input })
           if (complete)
             this.host.emit({
               type: 'tool-result',

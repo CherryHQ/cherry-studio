@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/server'
 import { setupTestDatabase } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentTable } from '@data/db/schemas/agent'
@@ -135,6 +136,7 @@ describe('agent_delegate project and admission contract', () => {
 
   it('honors an explicit project and keeps ordinary cross-Agent session defaults', async () => {
     const selected = agentWorkspaceService.findOrCreateByPath('/tmp/delegate-explicit-project')
+    const previous = agentWorkspaceService.findOrCreateByPath('/tmp/delegate-target-previous-project')
     const result = JSON.parse(toolText(await delegate({ workspace_id: selected.id })))
     expect(agentSessionService.getById(result.sessionId).workspaceId).toBe(selected.id)
     const ordinary = await callBuiltinTool(createServer, 'session_create', {
@@ -142,7 +144,7 @@ describe('agent_delegate project and admission contract', () => {
       message: 'Continue'
     })
     const receipt = JSON.parse(toolText(ordinary))
-    expect(agentSessionService.getById(receipt.sessionId).workspaceId).toBe(selected.id)
+    expect(agentSessionService.getById(receipt.sessionId).workspaceId).toBe(previous.id)
     expect(receipt.delivery).not.toHaveProperty('delegation')
   })
 
@@ -205,5 +207,19 @@ describe('agent_delegate project and admission contract', () => {
     expect(newSession.workspaceId).toBe(parentWorkspaceId)
     expect(newSession.environmentId).toBe(environment.id)
     expect(newSession.environment?.path).toBe('/tmp/delegate-caller-project-worktree')
+  })
+
+  it('links delegated subagent sessions via ownerSessionId so they stay out of the ordinary sidebar list', async () => {
+    const receipt = JSON.parse(toolText(await delegate()))
+    const row = dbh.db
+      .select({ ownerSessionId: agentSessionTable.ownerSessionId })
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, receipt.sessionId))
+      .get()
+    expect(row?.ownerSessionId).toBe(context.sessionId)
+    const sidebarIds = agentSessionService.listByCursor({ scope: 'ordinary' }).items.map((session) => session.id)
+    expect(sidebarIds).toContain(context.sessionId)
+    expect(sidebarIds).not.toContain(receipt.sessionId)
+    expect(agentSessionService.getLatestActive({ agentId: 'local-target' })?.id).not.toBe(receipt.sessionId)
   })
 })
