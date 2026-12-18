@@ -2889,17 +2889,25 @@ describe('MessagePartsRenderer', () => {
       expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
     })
 
-    it('stops foreground motion for a pending inline user question', () => {
-      activateTurn('awaiting-approval')
-      renderParts(
+    it('resumes progress after an inline question is answered, before the tool returns', () => {
+      const message = msg({ status: 'pending' })
+      const parts = (answered: boolean) =>
         [
           toolPart('read'),
-          { ...toolPart('question', 'approval-requested', 'AskUserQuestion'), approval: { id: 'ask' } }
-        ] as CherryMessagePart[],
-        msg({ status: 'pending' })
-      )
+          {
+            ...toolPart('question', answered ? 'approval-responded' : 'approval-requested', 'AskUserQuestion'),
+            approval: answered ? { id: 'ask', approved: true } : { id: 'ask' }
+          }
+        ] as CherryMessagePart[]
+      activateTurn('awaiting-approval')
+      const { rerender } = renderParts(parts(false), message)
       expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'false')
       expect(screen.getByTestId('process-header')).toHaveTextContent('chat.message.flow.status.awaiting_input')
+
+      activateTurn('streaming')
+      rerender(renderPartsTree(parts(true), message))
+      expect(screen.getByTestId('process-header')).toHaveAttribute('data-live-progress', 'true')
+      expect(screen.getByTestId('process-header')).toHaveTextContent('Processing · 1 second')
     })
 
     it('renders live reasoning after an earlier tool failure', () => {

@@ -1154,7 +1154,8 @@ function renderToolPart(part: CherryMessagePart, partId: string, settleActiveToo
 }
 
 function isWaitingQuestion(item?: ToolRenderItem) {
-  return item?.view.execution.phase === 'awaiting-approval' || item?.view.execution.phase === 'running'
+  const view = item?.view
+  return view?.execution.phase === 'awaiting-approval' || (view?.execution.phase === 'running' && !view.approval)
 }
 
 function settleToolRenderItem(item: ToolRenderItem): ToolRenderItem {

@@ -1,13 +1,18 @@
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render } from '@testing-library/react'
 import { type ReactNode, type Ref } from 'react'
 import type { VListHandle } from 'virtua'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import CompactBlock from '../../blocks/CompactBlock'
 import {
   type ChatVirtualizerRuntime,
   type MessageVirtualListHandle,
   useChatVirtualizerRuntime
 } from '../chatVirtualizerRuntime'
+import { ScrollOwnershipProvider } from '../ScrollOwnershipContext'
+
+vi.unmock('@cherrystudio/ui')
+vi.mock('../../markdown/ChatMarkdown', () => ({ default: () => <p>Summary text</p> }))
 
 const getStringItemKey = (item: string) => item
 
@@ -2229,6 +2234,41 @@ describe('useChatVirtualizerRuntime', () => {
       act(() => callbacks[0]?.([], {} as ResizeObserver))
       expect(runtime!.freezeSpacerRef.current).toHaveStyle({ height: '100px' })
       expect(scrollTop).toBe(900)
+    } finally {
+      restoreResizeObserver()
+    }
+  })
+
+  it('reveals one row below a compact summary opened at the viewport edge', () => {
+    const callbacks: ResizeObserverCallback[] = []
+    const restoreResizeObserver = installResizeObserverMock(callbacks)
+    try {
+      let runtime: ChatVirtualizerRuntime<string> | undefined
+      render(<RuntimeDomProbe items={['message-a']} onRuntime={(next) => (runtime = next)} />)
+      const scroller = runtime!.scrollerRef.current!
+      setElementMetric(scroller, 'clientHeight', () => 400)
+      setElementMetric(scroller, 'scrollHeight', () => 1200)
+      runtime!.vlistHandleRef.current = createHandle(scroller)
+      const item = document.createElement('div')
+      item.dataset.messageKey = 'message-a'
+      runtime!.contentRef.current!.prepend(item)
+      const { getByRole } = render(
+        <ScrollOwnershipProvider
+          scrollContainerRef={runtime!.scrollerRef}
+          requestReadingControl={(anchor) => runtime!.takeUserControl('disclosure', anchor)}>
+          <CompactBlock id="summary" content="Summary text" compactedContent="" />
+        </ScrollOwnershipProvider>,
+        { container: item }
+      )
+      scroller.scrollTop = 500
+      const trigger = getByRole('button')
+      const triggerTop = scroller.scrollTop + 360
+      trigger.getBoundingClientRect = () => new DOMRect(0, triggerTop - scroller.scrollTop, 200, 32)
+      setElementLayoutPresence(trigger)
+      fireEvent.click(trigger)
+      expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      act(() => callbacks[0]?.([], {} as ResizeObserver))
+      expect(scroller.clientHeight - trigger.getBoundingClientRect().bottom).toBe(36)
     } finally {
       restoreResizeObserver()
     }

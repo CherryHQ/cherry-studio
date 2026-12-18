@@ -27,6 +27,7 @@ const CompactBlock: React.FC<Props> = ({ id, content, compactedContent }) => {
     <div className="my-2 flex flex-col gap-3">
       <Accordion
         ref={anchorRef}
+        data-expands-down
         type="single"
         collapsible
         value={activeKey}
