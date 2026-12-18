@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "実行過程が残るのは、正常に完了しなかった実行だけです。",
   "scheduledTasks.process.title": "実行過程",
   "scheduledTasks.process.unavailable": "この実行の記録は削除されました。",
+  "scheduledTasks.process.waiting": "最初の出力を待っています…",
   "scheduledTasks.recent.empty": "実行記録はありません",
   "scheduledTasks.recent.filter.all": "すべて",
   "scheduledTasks.recent.filter.completed": "完了",

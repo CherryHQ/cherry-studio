@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Seules les exécutions qui n'ont pas abouti conservent leur déroulement.",
   "scheduledTasks.process.title": "Déroulement",
   "scheduledTasks.process.unavailable": "L'enregistrement de cette exécution a été effacé.",
+  "scheduledTasks.process.waiting": "En attente de la première sortie…",
   "scheduledTasks.recent.empty": "Aucune exécution",
   "scheduledTasks.recent.filter.all": "Toutes",
   "scheduledTasks.recent.filter.completed": "Terminé",

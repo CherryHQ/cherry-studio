@@ -287,3 +287,52 @@ it('refreshes the run process once when an open running run settles', () => {
   )
   expect(refetch).toHaveBeenCalledOnce()
 })
+
+it.each([
+  { lng: 'en-US', catalog: en, waiting: 'Waiting for the first output…' },
+  { lng: 'zh-CN', catalog: zh, waiting: '正在等待首条输出…' }
+])(
+  'shows a localized waiting status instead of an empty running process in $lng',
+  async ({ lng, catalog, waiting }) => {
+    const instance = createInstance()
+    await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+    MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { data: { steps: [], clearsAt: null } })
+    render(
+      <I18nextProvider i18n={instance}>
+        <RunProcessDialog run={run('live', { status: 'running' })} onClose={vi.fn()} />
+      </I18nextProvider>
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(waiting)
+    expect(screen.queryByRole('list')).not.toBeInTheDocument()
+    expect(screen.getByText(catalog['scheduledTasks.process.retention'])).toBeVisible()
+    expect(screen.getByText(catalog['common.close'], { selector: 'button' })).toBeVisible()
+  }
+)
+
+it.each([
+  { isLoading: true, error: undefined, role: 'status', message: en['common.loading'] },
+  { isLoading: false, error: undefined, role: 'status', message: en['scheduledTasks.process.unavailable'] },
+  { isLoading: false, error: new Error('Missing'), role: 'alert', message: en['scheduledTasks.process.unavailable'] }
+])('shows $message as $role before receiving process data', ({ isLoading, error, role, message }) => {
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { isLoading, error })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={run('live', { status: 'running' })} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(screen.getByRole(role)).toHaveTextContent(message)
+})
+
+it.each([
+  { status: 'running', error: 'Timed out' },
+  { status: 'failed', error: null }
+] as const)('does not wait for output on a $status run with error $error', ({ status, error }) => {
+  MockUseDataApiUtils.mockQueryResult('/agent-task-runs/:runId/process', { data: { steps: [], clearsAt: null } })
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RunProcessDialog run={run('run', { status, error })} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  if (error) expect(screen.getByRole('listitem')).toHaveTextContent(error)
+})

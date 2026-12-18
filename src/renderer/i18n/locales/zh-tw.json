@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "只有未成功完成的執行紀錄保留執行過程。",
   "scheduledTasks.process.title": "執行過程",
   "scheduledTasks.process.unavailable": "這次執行的紀錄已被清理。",
+  "scheduledTasks.process.waiting": "正在等待第一筆輸出…",
   "scheduledTasks.recent.empty": "沒有執行紀錄",
   "scheduledTasks.recent.filter.all": "全部",
   "scheduledTasks.recent.filter.completed": "已完成",

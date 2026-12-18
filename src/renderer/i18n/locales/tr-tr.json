@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Yalnızca başarıyla tamamlanmayan çalıştırmalar çalışma sürecini saklar.",
   "scheduledTasks.process.title": "Çalışma süreci",
   "scheduledTasks.process.unavailable": "Bu çalıştırmanın kaydı temizlendi.",
+  "scheduledTasks.process.waiting": "İlk çıktı bekleniyor…",
   "scheduledTasks.recent.empty": "Henüz çalıştırma yok",
   "scheduledTasks.recent.filter.all": "Tümü",
   "scheduledTasks.recent.filter.completed": "Tamamlandı",

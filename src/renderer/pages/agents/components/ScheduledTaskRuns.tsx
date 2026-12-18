@@ -383,7 +383,11 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
   const { data, error, isLoading, refetch } = useQuery('/agent-task-runs/:runId/process', {
     params: { runId: run?.id ?? '' },
     enabled: !!run,
-    swrOptions: { keepPreviousData: false, refreshInterval: running ? 3000 : 0 }
+    swrOptions: {
+      keepPreviousData: false,
+      refreshInterval: running ? 3000 : 0,
+      ...(running ? { dedupingInterval: 1000 } : {})
+    }
   })
   const prevRef = useRef<{ id: string; running: boolean } | null>(null)
   useEffect(() => {
@@ -426,7 +430,14 @@ export function RunProcessDialog({ run, onClose }: { run: AgentTaskRunListItem |
             )}
           </DialogDescription>
         </DialogHeader>
-        {data ? (
+        {data && running && lines.length === 0 ? (
+          <div
+            role="status"
+            className="flex items-center justify-center gap-2 py-6 text-center text-sm text-muted-foreground">
+            <LoaderCircle aria-hidden className="size-4 shrink-0 text-info motion-safe:animate-spin" />
+            <span>{t('scheduledTasks.process.waiting')}</span>
+          </div>
+        ) : data ? (
           <ol className="flex min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-y-auto overscroll-contain rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs leading-5 select-text">
             {lines.map((line, index) => (
               <li

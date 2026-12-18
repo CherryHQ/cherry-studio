@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Solo las ejecuciones que no se completaron correctamente conservan su proceso.",
   "scheduledTasks.process.title": "Proceso",
   "scheduledTasks.process.unavailable": "El registro de esta ejecución se ha borrado.",
+  "scheduledTasks.process.waiting": "Esperando la primera salida…",
   "scheduledTasks.recent.empty": "Aún no hay ejecuciones",
   "scheduledTasks.recent.filter.all": "Todas",
   "scheduledTasks.recent.filter.completed": "Completado",

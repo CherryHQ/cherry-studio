@@ -4757,6 +4757,7 @@
   "scheduledTasks.process.retention": "Ход выполнения сохраняется только у запусков, которые не завершились успешно.",
   "scheduledTasks.process.title": "Ход выполнения",
   "scheduledTasks.process.unavailable": "Запись этого запуска удалена.",
+  "scheduledTasks.process.waiting": "Ожидание первого вывода…",
   "scheduledTasks.recent.empty": "Запусков пока нет",
   "scheduledTasks.recent.filter.all": "Все",
   "scheduledTasks.recent.filter.completed": "Завершено",

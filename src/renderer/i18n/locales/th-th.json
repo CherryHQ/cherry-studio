@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "เฉพาะการรันที่ไม่สำเร็จเท่านั้นที่เก็บขั้นตอนการรันไว้",
   "scheduledTasks.process.title": "ขั้นตอนการรัน",
   "scheduledTasks.process.unavailable": "บันทึกของการรันนี้ถูกล้างแล้ว",
+  "scheduledTasks.process.waiting": "กำลังรอผลลัพธ์แรก…",
   "scheduledTasks.recent.empty": "ยังไม่มีการรัน",
   "scheduledTasks.recent.filter.all": "ทั้งหมด",
   "scheduledTasks.recent.filter.completed": "สำเร็จ",

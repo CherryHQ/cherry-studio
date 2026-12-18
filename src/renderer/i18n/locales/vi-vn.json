@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Chỉ những lần chạy chưa hoàn tất thành công mới giữ lại quá trình chạy.",
   "scheduledTasks.process.title": "Quá trình chạy",
   "scheduledTasks.process.unavailable": "Bản ghi của lần chạy này đã được dọn.",
+  "scheduledTasks.process.waiting": "Đang chờ kết quả đầu tiên…",
   "scheduledTasks.recent.empty": "Chưa có lần chạy nào",
   "scheduledTasks.recent.filter.all": "Tất cả",
   "scheduledTasks.recent.filter.completed": "Hoàn thành",

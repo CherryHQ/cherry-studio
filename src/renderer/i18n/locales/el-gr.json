@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Μόνο οι εκτελέσεις που δεν ολοκληρώθηκαν με επιτυχία κρατούν τη διαδικασία τους.",
   "scheduledTasks.process.title": "Διαδικασία",
   "scheduledTasks.process.unavailable": "Η καταγραφή αυτής της εκτέλεσης έχει καθαριστεί.",
+  "scheduledTasks.process.waiting": "Αναμονή για την πρώτη έξοδο…",
   "scheduledTasks.recent.empty": "Δεν υπάρχουν εκτελέσεις ακόμη",
   "scheduledTasks.recent.filter.all": "Όλες",
   "scheduledTasks.recent.filter.completed": "Ολοκληρώθηκε",
