@@ -74,7 +74,7 @@
       * [连接百智云浏览器](advanced-basic/extensions/mcp/baizhi-cloud-browser.md)
   * [自动化与外部触达](advanced-basic/automation/README.md)
     * [频道](advanced-basic/automation/channels.md)
-    * [定时任务、心跳与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
+    * [定时任务与运行记录](advanced-basic/automation/scheduled-heartbeat.md)
   * [智能体服务（Code CLI）](advanced-basic/developer-tools/code-cli.md)
 * **配置与数据**
   * [模型服务](pre-basic/providers/README.md)
@@ -188,7 +188,7 @@
 * **开始使用**
   * [移动版概览](mobile/README.md)
   * [下载与安装](mobile/installation.md)
-  * [快速开始](mobile/quick-start.md)
+  * [快速开始与底部导航](mobile/quick-start.md)
   * [账号与组织空间](mobile/accounts-and-organizations.md)
 * **日常使用**
   * [对话与文件](mobile/chat-and-files.md)

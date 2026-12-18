@@ -39,7 +39,7 @@ import { resolveSupportedReasoningEffort, resolveSupportedServiceTier } from '@r
 import {
   type QuickPanelInputAdapter,
   type QuickPanelListItem,
-  useOptionalQuickPanel
+  useOptionalQuickPanelSession
 } from '@renderer/components/QuickPanel'
 import { openResourceEditDialog } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
@@ -61,7 +61,12 @@ import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
-import { subscribeAgentDraftHandoff, takeAgentDraftHandoffs } from '@renderer/services/agentDraftHandoff'
+import {
+  handOffAgentDraft,
+  subscribeAgentDraftHandoff,
+  takeAgentDraftHandoffs
+} from '@renderer/services/agentDraftHandoff'
+import { agentWorkspaceProvisioningService } from '@renderer/services/AgentWorkspaceProvisioningService'
 import { onGeneratedTextAttachment, type GeneratedTextAttachmentResult } from '@renderer/services/EventService'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { toast } from '@renderer/services/toast'
@@ -147,6 +152,7 @@ import {
   getSkillFromCachedToken,
   readAgentDraftCache,
   type RestoredAgentComposerDraftCache,
+  toConversationDraft,
   writeAgentDraftCache
 } from './agent/agentDraftCache'
 import { buildAgentFilePartsForAttachments, toAccessiblePaths } from './agent/agentFileParts'
@@ -248,7 +254,7 @@ type Props = {
   onWorkspaceChange?: (workspaceId: string | null) => void | Promise<void>
   workspaceChanging?: boolean
   canChangeModel?: boolean
-  onModelSelect?: (model: Model | undefined, reasoningEffort?: ThinkingOption) => void | Promise<void>
+  onModelSelect?: (model: Model | undefined) => void | Promise<void>
   isStreaming: boolean
   messages?: readonly CherryUIMessage[]
   sendDisabled?: boolean
@@ -476,6 +482,7 @@ const AgentComposerRoot = ({
       agentType: agent.type,
       accessiblePaths,
       slashCommands: sessionSlashCommands,
+      mcpServerIds: agent.mcps,
       knowledgeBaseIds: agent.knowledgeBaseIds ?? []
     }
   }, [session, agent, agentId, sessionId, sessionSlashCommands])
@@ -873,10 +880,11 @@ const AgentComposerInner = ({
   const userWorkspacePath = workspace?.type === 'user' ? (workingDirectory ?? workspace.path) : undefined
   const workspaceWarning = resolvedWorkspaceWarning ?? undefined
   const compaction = useAgentSessionCompaction(sessionId)
-  const quickPanel = useOptionalQuickPanel()
+  const quickPanel = useOptionalQuickPanelSession()
   const togglePlanMode = useCallback(() => {
     const launcher = getLaunchers('root-panel').find((entry) => entry.id === 'plan-mode')
-    if (launcher && quickPanel) dispatchLauncher(launcher, { quickPanel, source: 'root-panel' })
+    if (launcher && quickPanel)
+      dispatchLauncher(launcher, { quickPanel: quickPanel.getSnapshot(), source: 'root-panel' })
   }, [dispatchLauncher, getLaunchers, quickPanel])
   const rootPanelVisible =
     layerActive && Boolean(quickPanel?.isVisible && quickPanel.symbol === ComposerPanelSymbol.Root)
@@ -1586,24 +1594,16 @@ const AgentComposerInner = ({
     [agent, canonicalReasoningEffort, model?.id, updateAgent]
   )
   const handleModelSelect = useCallback(
-    async (nextModel?: Model, explicitReasoningEffort?: ThinkingOption) => {
+    async (nextModel?: Model) => {
       if (!agent || !canChangeModel || !nextModel) return
-      if (nextModel.id === model?.id) {
-        if (explicitReasoningEffort !== undefined) {
-          handleReasoningEffortChange(explicitReasoningEffort)
-        }
-        return
-      }
+      if (nextModel.id === model?.id) return
 
       if (onModelSelectProp) {
-        await onModelSelectProp(nextModel, explicitReasoningEffort)
+        await onModelSelectProp(nextModel)
         return
       }
 
-      const nextReasoningEffort =
-        explicitReasoningEffort !== undefined
-          ? resolveSupportedReasoningEffort(nextModel, explicitReasoningEffort)
-          : (resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default')
+      const nextReasoningEffort = resolveReasoningEffortForModel(nextModel, reasoningEffort) ?? 'default'
       const pendingReasoningEdit =
         pendingReasoningEditRef.current?.agentId === agent.id ? pendingReasoningEditRef.current : null
       const previousReasoningOverride = activeReasoningOverride
@@ -1631,16 +1631,6 @@ const AgentComposerInner = ({
         })
         return
       }
-      if (explicitReasoningEffort !== undefined && reasoningMutationVersionRef.current === version) {
-        await updateAgent(
-          {
-            id: agent.id,
-            configuration: { reasoning_effort: nextReasoningEffort },
-            reasoningValidationModelId: nextModel.id
-          },
-          { showSuccessToast: false }
-        )
-      }
       // Replaying the selection-time Agent update could overwrite a newer setting from another surface;
       // the agents API provides no conditional write to make that replay safe.
       if (
@@ -1657,12 +1647,10 @@ const AgentComposerInner = ({
       agent,
       canChangeModel,
       canonicalReasoningEffort,
-      handleReasoningEffortChange,
       model?.id,
       onModelSelectProp,
       reasoningEffort,
       sessionId,
-      updateAgent,
       updateSession
     ]
   )
@@ -1744,6 +1732,7 @@ const AgentComposerInner = ({
         files,
         fileTokenId: agentComposerTokenId.file,
         extra: () => ({
+          reasoningEffortSelection: reasoningEffort,
           reasoningEffort: model ? resolveSupportedReasoningEffort(model, reasoningEffort) : reasoningEffort,
           serviceTier: model ? resolveSupportedServiceTier(model, serviceTier) : serviceTier,
           ...(fastMode && model?.supportsFastMode === true ? { fastMode: true } : {})
@@ -2043,7 +2032,9 @@ const AgentComposerInner = ({
       setFiles(item.payload.attachments ?? [])
       setSelectedSkills(getCachedSkillTokens(nextDraftTokens).map(getSkillFromCachedToken))
       restoreKnowledgeBaseSelection(getKnowledgeBaseIdsFromParts(item.payload.userMessageParts) ?? [])
-      handleReasoningEffortChange(item.payload.reasoningEffort ?? 'default')
+      const queuedReasoningSelection =
+        item.payload.reasoningEffortSelection ?? item.payload.reasoningEffort ?? 'default'
+      if (queuedReasoningSelection !== reasoningEffort) handleReasoningEffortChange(queuedReasoningSelection)
       handleServiceTierChange(item.payload.serviceTier ?? 'standard')
       setFastMode(item.payload.fastMode === true)
     },
@@ -2052,6 +2043,7 @@ const AgentComposerInner = ({
       cancelGeneratedText,
       handleReasoningEffortChange,
       handleServiceTierChange,
+      reasoningEffort,
       resetHistoryIndex,
       restoreKnowledgeBaseSelection,
       setFiles,
@@ -2178,12 +2170,17 @@ const AgentComposerInner = ({
       }
 
       const retainedEdit = retainFollowupEdit()
+      const preparing =
+        agentWorkspaceProvisioningService.getSnapshot(sessionId).pendingProvision && !launchOptions?.editing
+      const backup = preparing && !retainedEdit ? captureOrdinaryDraft() : undefined
+      if (backup) clearCurrentDraft()
       let sent = false
       directSendInFlightRef.current = true
-      setIsDirectSending(true)
+      setIsDirectSending(!backup)
       try {
         sent = await sendQueuedPayload(payload, followUp)
         if (sent) {
+          if (backup) return
           if (retainedEdit) settleRetainedFollowupEdit(retainedEdit, 'consume')
           if (
             composerMountedRef.current &&
@@ -2194,6 +2191,18 @@ const AgentComposerInner = ({
           }
         }
       } finally {
+        if (!sent && backup) {
+          if (composerMountedRef.current) {
+            const current = captureOrdinaryDraft()
+            applyOrdinaryDraft(
+              current.text || current.files.length || current.tokens.length
+                ? appendConversationDraft(current, await toConversationDraft(backup))
+                : backup
+            )
+          } else {
+            handOffAgentDraft(sessionId, await toConversationDraft(backup))
+          }
+        }
         if (!sent) settleFailedRetainedEdit(retainedEdit)
         directSendInFlightRef.current = false
         if (composerMountedRef.current) setIsDirectSending(false)
@@ -2202,6 +2211,8 @@ const AgentComposerInner = ({
     [
       actionsRef,
       agent,
+      applyOrdinaryDraft,
+      captureOrdinaryDraft,
       buildQueuedPayload,
       cancelGeneratedText,
       clearCurrentDraft,
@@ -2377,19 +2388,6 @@ const AgentComposerInner = ({
     workspaceChanging
   })
 
-  const modelReasoningConfig = useMemo(
-    () =>
-      agent && agent.type !== 'local' && canChangeModel
-        ? {
-            value: reasoningEffort,
-            onSelect: (nextModel: Model, nextEffort: ThinkingOption) => {
-              void handleModelSelect(nextModel, nextEffort)
-            }
-          }
-        : undefined,
-    [agent, canChangeModel, handleModelSelect, reasoningEffort]
-  )
-
   const modelSpeedControl = useMemo(
     () =>
       model
@@ -2433,7 +2431,6 @@ const AgentComposerInner = ({
           compact
           onModelSelect={handleModelSelect}
           modelFilter={agentModelFilter}
-          reasoning={modelReasoningConfig}
           speedControl={modelSpeedControl}
           thoughtControl={localThoughtControl}
         />
@@ -2449,7 +2446,6 @@ const AgentComposerInner = ({
       localThoughtControl,
       localView,
       model,
-      modelReasoningConfig,
       modelSpeedControl,
       sessionId,
       t

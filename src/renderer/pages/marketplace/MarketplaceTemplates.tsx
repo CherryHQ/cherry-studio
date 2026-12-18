@@ -23,16 +23,15 @@ import {
   MarketplaceGrid,
   MarketplaceLoadState
 } from './MarketplaceComponents'
-import { groupTranslations } from './marketplaceGroupTranslations'
-import { MARKETPLACE_CATEGORY_KEYS } from './marketplaceLabels'
+import { MARKETPLACE_AGENT_CATEGORY_KEYS, type MarketplaceAgentCategory } from './marketplaceLabels'
 
-function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemplate; detail?: boolean }) {
+function CopyDescriptionButton({ item }: { item: MarketplaceTemplate }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useTemporaryValue(false)
   const copyText = item.description.trim() ? item.description : item.prompt
-  if (!copyText.trim()) return detail ? <span /> : null
+  if (!copyText.trim()) return <span />
 
-  const copyLabel = t('marketplace.copy_description')
+  const copyLabel = t(item.description.trim() ? 'marketplace.copy_description' : 'marketplace.copy_instructions')
   const title = copied ? t('common.copied') : copyLabel
   const icon = copied ? <Check className="lucide-custom size-4 text-success" /> : <Copy className="size-4" />
 
@@ -47,15 +46,11 @@ function CopyDescriptionButton({ item, detail = false }: { item: MarketplaceTemp
     }
   }
 
-  return detail ? (
+  return (
     <Button variant="ghost" size="sm" onClick={handleCopy}>
       {icon}
       {title}
     </Button>
-  ) : (
-    <MarketplaceCardAction title={title} aria-label={`${copyLabel}: ${item.name}`} onClick={handleCopy}>
-      {icon}
-    </MarketplaceCardAction>
   )
 }
 
@@ -90,15 +85,11 @@ const MarketplaceTemplateCard = memo(function MarketplaceTemplateCard({
       }
       onOpen={(event) => onOpen(item, event)}
       action={
-        <>
-          <CopyDescriptionButton item={item} />
-          <MarketplaceCardAction
-            title={addLabel}
-            aria-label={addLabel + ': ' + item.name}
-            onClick={(event) => onAdd(item, event)}>
-            <Plus className="size-4" />
-          </MarketplaceCardAction>
-        </>
+        <MarketplaceCardAction
+          label={addLabel}
+          aria-label={addLabel + ': ' + item.name}
+          onClick={(event) => onAdd(item, event)}
+        />
       }>
       {item.groups.length ? (
         <div className="mt-1 flex min-w-0 items-center gap-2">
@@ -119,7 +110,9 @@ export function MarketplaceTemplates({
   active,
   category,
   categories,
-  onCategoryChange
+  onCategoryChange,
+  creatingBlank = false,
+  onCreatingBlankChange
 }: {
   items: MarketplaceTemplate[]
   query: string
@@ -131,13 +124,17 @@ export function MarketplaceTemplates({
   category?: string
   categories?: string[]
   onCategoryChange?: (category: string) => void
+  /** Opens the create wizard without a template, e.g. from the page's Add menu. */
+  creatingBlank?: boolean
+  onCreatingBlankChange?: (open: boolean) => void
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { createAgent, isCreatingAgent } = useAgentMutations()
   const [selected, setSelected] = useState<MarketplaceTemplate | null>(null)
   const [creating, setCreating] = useState<MarketplaceTemplate | null>(null)
   // Mounted from the first add on, so the wizard's edit dialog outlives the wizard closing.
   const [wizardMounted, setWizardMounted] = useState(false)
+  if (creatingBlank && !wizardMounted) setWizardMounted(true)
   useLayoutEffect(
     () => () => {
       setSelected(null)
@@ -146,13 +143,22 @@ export function MarketplaceTemplates({
     []
   )
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const categoryLabel = useCallback(
+    (category: string) =>
+      category in MARKETPLACE_AGENT_CATEGORY_KEYS
+        ? t(MARKETPLACE_AGENT_CATEGORY_KEYS[category as MarketplaceAgentCategory])
+        : category,
+    [t]
+  )
   const searchableItems = useMemo(
     () =>
       items.map((item) => ({
         item,
-        haystack: [item.name, item.description, item.prompt, ...item.groups].join(' ').toLocaleLowerCase()
+        haystack: [item.name, item.description, item.prompt, ...item.groups.map(categoryLabel)]
+          .join(' ')
+          .toLocaleLowerCase()
       })),
-    [items]
+    [categoryLabel, items]
   )
   const filtered = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase()
@@ -165,13 +171,6 @@ export function MarketplaceTemplates({
       .map(({ item }) => item)
     return preview ? matched.slice(0, 6) : matched
   }, [searchableItems, query, preview, category, categories])
-  const categoryLabel = useCallback(
-    (group: string) =>
-      groupTranslations[group]?.[i18n.language] ??
-      groupTranslations[group]?.['en-US'] ??
-      (MARKETPLACE_CATEGORY_KEYS[group] ? t(MARKETPLACE_CATEGORY_KEYS[group]) : group),
-    [i18n.language, t]
-  )
   const add = useCallback((item: MarketplaceTemplate) => {
     setSelected(null)
     setCreating(item)
@@ -269,7 +268,7 @@ export function MarketplaceTemplates({
                 ) : null}
               </MarketplaceDetailBody>
               <MarketplaceDetailFooter>
-                <CopyDescriptionButton item={selected} detail />
+                <CopyDescriptionButton item={selected} />
                 <Button size="sm" onClick={() => add(selected)}>
                   <Plus className="size-4" />
                   {t('common.add')}
@@ -282,7 +281,7 @@ export function MarketplaceTemplates({
       {wizardMounted ? (
         <ResourceCreateWizard
           kind="agent"
-          open={active && creating !== null}
+          open={active && (creating !== null || creatingBlank)}
           isSubmitting={isCreatingAgent}
           initialValues={
             creating
@@ -296,8 +295,9 @@ export function MarketplaceTemplates({
           }
           onOpenChange={(open) => {
             if (!open && !isCreatingAgent) {
+              if (creatingBlank) onCreatingBlankChange?.(false)
+              else trigger.current?.focus()
               setCreating(null)
-              trigger.current?.focus()
             }
           }}
           onSubmit={async (values) => {

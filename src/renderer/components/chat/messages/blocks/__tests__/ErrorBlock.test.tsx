@@ -756,6 +756,30 @@ required service tier.`
     expect(diagnoseMessageError).not.toHaveBeenCalled()
   })
 
+  it.each([enUS, zhCN])('explains invalid request headers without blaming a specific credential', (catalog) => {
+    const key = 'error.provider_request_headers_invalid'
+    mocks.translations = new Map(Object.entries(catalog))
+    mocks.i18nKeys.add(key)
+
+    render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'ProviderRequestHeadersError',
+          message:
+            'Cannot convert argument to a ByteString because the character at index 7 has a value of 38169 which is greater than 255.',
+          stack: null,
+          i18nKey: 'provider_request_headers_invalid'
+        }}
+        message={message}
+      />
+    )
+
+    expect(screen.getByText(catalog[key])).toBeVisible()
+    expect(screen.queryByText(catalog['error.diagnosis.unknown'])).not.toBeInTheDocument()
+    expect(screen.queryByText(catalog['error.diagnosis.auth'])).not.toBeInTheDocument()
+  })
+
   it.each([enUS, zhCN])(
     'renders durable_storage_failed as the heading on a model-attributed message without unknown fallback',
     (catalog) => {
@@ -1579,6 +1603,17 @@ required service tier.`
       expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
     })
 
+    it('keeps parameter recovery when only a previous attempt was moderated', () => {
+      const frame = {
+        error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+        previousAttempt: { code: 'data_inspection_failed' }
+      }
+      renderRejection(`data: ${JSON.stringify(frame)}\r\n\r\ndata: [DONE]`, 'Chat')
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'])).toBeVisible()
+      expect(screen.getByRole('button', { name: enUS['error.diagnosis.go_to_settings'] })).toBeVisible()
+    })
+
     it('keeps settings recovery for an ordinary validation error', () => {
       const detail = 'Invalid parameter: temperature'
       renderRejection(detail)
@@ -1738,6 +1773,51 @@ required service tier.`
     expect(screen.queryByText(enUS['error.http.400'], { exact: false })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: GO_TO_SETTINGS_LABEL })).not.toBeInTheDocument()
   })
+
+  it.each([
+    ['invalid_value', 'Inappropriate input/output rejected for security reasons'],
+    ['invalid_parameter', 'Input text data may contain inappropriate content.']
+  ] as const)(
+    'shows HTTP 400 parameter guidance and settings recovery when %s quotes a moderation sentence (%s)',
+    async (code, quotedSentence) => {
+      const user = userEvent.setup()
+      const navigateErrorTarget = vi.fn()
+      mocks.actions = { navigateErrorTarget }
+      mocks.translations.set('error.diagnosis.content', enUS['error.diagnosis.content'])
+      mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
+      mocks.translations.set('error.diagnosis.go_to_settings', enUS['error.diagnosis.go_to_settings'])
+      mocks.translations.set('HTTP 400', enUS['error.http.400'])
+
+      const diagnostic = `Invalid value for 'response_format': "${quotedSentence}"`
+      const error = serializeError(
+        new APICallError({
+          message: 'Bad Request',
+          url: 'https://api.example.invalid/v1/chat/completions',
+          requestBodyValues: {},
+          statusCode: 400,
+          responseBody: JSON.stringify({
+            error: {
+              message: diagnostic,
+              type: 'invalid_request_error',
+              param: 'response_format',
+              code
+            }
+          })
+        })
+      )
+
+      expect(error).toMatchObject({ statusCode: 400, providerErrorCategory: 'bad_request', message: diagnostic })
+      render(<ErrorBlock partId={`message-quoted-${code}`} error={error} message={message} />)
+
+      expect(screen.getByText(enUS['error.diagnosis.bad_request'], { exact: true })).toBeVisible()
+      expect(screen.getByText(enUS['error.http.400'], { exact: false })).toBeVisible()
+      expect(screen.getByText(diagnostic, { exact: false })).toBeVisible()
+      expect(screen.queryByText(enUS['error.diagnosis.content'], { exact: true })).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: GO_TO_SETTINGS_LABEL }))
+      expect(navigateErrorTarget).toHaveBeenCalledWith('/settings/provider?id=openai')
+    }
+  )
 
   it('shows a gateway pool balance rejection with its retry instruction instead of network or recharge advice', () => {
     const providerMessage = 'No pool key with enough balance for this request. Retry shortly.'

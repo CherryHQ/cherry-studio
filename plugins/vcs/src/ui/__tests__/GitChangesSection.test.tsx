@@ -27,7 +27,7 @@ const mockRpcClient = {
 }
 
 vi.mock('@cherrystudio/plugin-sdk/ui', () => ({
-  useHostActions: () => ({ notify: mockNotify }),
+  useWindow: () => ({ notify: mockNotify, openExternalUrl: vi.fn(async () => {}) }),
   usePluginRpcClient: () => mockRpcClient,
   usePluginTranslation: () => ({ t: (key: string) => key })
 }))
@@ -36,8 +36,7 @@ vi.mock('@cherrystudio/plugin-sdk/ui/agent', () => ({
   useAgentSessionActions: () => ({
     openRightPanel: vi.fn(),
     openDiffReview: mockOpenDiffReview,
-    openFileInEditor: vi.fn(),
-    sendAgentPrompt: vi.fn(async () => false)
+    openFileInEditor: vi.fn()
   })
 }))
 

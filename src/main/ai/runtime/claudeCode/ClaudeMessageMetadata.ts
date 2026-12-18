@@ -28,6 +28,7 @@ type ToolMetadata = {
   name: string
   parentToolCallId?: string | null
   sdkBlockType?: string
+  connector?: McpToolDisplayMetadata['connector']
   serverName?: string
   serverId?: string
   toolType?: 'mcp' | 'provider'
@@ -329,6 +330,7 @@ export class ClaudeMessageMetadata {
     if (!metadata) return
 
     state.toolType = 'mcp'
+    state.connector = metadata.connector
     state.serverName = metadata.serverName
     state.serverId = metadata.serverId
     state.displayName = metadata.name
@@ -356,6 +358,7 @@ export class ClaudeMessageMetadata {
         ...(canonicalTool !== undefined && { canonicalTool: canonicalTool as JSONValue }),
         tool: {
           type: state.toolType ?? 'provider',
+          ...(state.connector && { connector: state.connector }),
           ...(state.displayName ? { name: state.displayName } : {}),
           ...(state.description ? { description: state.description } : {}),
           ...(state.serverName ? { serverName: state.serverName } : {}),

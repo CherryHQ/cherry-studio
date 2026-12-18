@@ -230,11 +230,19 @@ export class AgentSessionForkService {
       agentSessionContextService.activateContextTx(tx, context.id, binding.nativeThreadId, { supersedeSession: false })
     }
     const targetContextIds = new Set(input.contexts.map((binding) => binding.id))
+    const messageIdsByContext = new Map<string, string[]>()
     for (const row of input.messages) {
       if (row.contextId && targetContextIds.has(row.contextId)) {
+        const ids = messageIdsByContext.get(row.contextId)
+        if (ids) ids.push(row.id)
+        else messageIdsByContext.set(row.contextId, [row.id])
+      }
+    }
+    for (const [contextId, messageIds] of messageIdsByContext) {
+      for (let i = 0; i < messageIds.length; i += 500) {
         tx.update(agentSessionMessageTable)
-          .set({ contextId: row.contextId })
-          .where(eq(agentSessionMessageTable.id, row.id))
+          .set({ contextId })
+          .where(inArray(agentSessionMessageTable.id, messageIds.slice(i, i + 500)))
           .run()
       }
     }

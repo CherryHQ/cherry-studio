@@ -22,8 +22,17 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
     updateSkillGlobalEnabledMock: vi.fn(),
     extensionsContextMock: {
       value: {
-        localStandaloneSkillWrapperIds: new Set(['qa-skill-1215']),
-        standaloneSkillWrapperIds: new Set(['cherryin-writer-1a2b3c4d', 'qa-skill-1215'])
+        localStandaloneSkillWrapperIds: new Set([
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ]),
+        standaloneSkillWrapperIds: new Set([
+          'cherryin-writer-1a2b3c4d',
+          'qa-skill-1215',
+          'skill-mcv-origin-deadbeef',
+          'skill-system-mcv-origin-deadbeef'
+        ])
       }
     }
   }))
@@ -525,9 +534,7 @@ describe('ResourceGrid empty state copy', () => {
     unmount()
     const onSearchChange = vi.fn()
     renderResourceGrid({ activeResourceType: 'skill', onSearchChange, variant: 'settings', title: '技能' })
-    await userEvent.setup().click(screen.getByRole('button', { name: 'common.search' }))
-
-    fireEvent.change(screen.getByRole('searchbox', { name: 'common.search' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'common.search' }), {
       target: { value: 'creator' }
     })
     expect(onSearchChange).toHaveBeenCalledWith('creator')
@@ -869,15 +876,18 @@ describe('ResourceGrid card actions', () => {
     expect(screen.queryByText('1.2.3')).not.toBeInTheDocument()
   })
 
-  it('labels a local standalone skill by its catalog origin in the settings list', () => {
-    const skill = createSkillResource()
-    skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: 'qa-skill-1215' }
-    render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
+  it.each(['qa-skill-1215', 'skill-mcv-origin-deadbeef', 'skill-system-mcv-origin-deadbeef'])(
+    'labels local standalone skill %s by its catalog origin in the settings list',
+    (id) => {
+      const skill = createSkillResource()
+      skill.raw = { ...skill.raw, source: 'plugin', sourcePluginId: id, namespace: id }
+      render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps()} />)
 
-    expect(screen.getByText('本地')).toBeVisible()
-  })
+      expect(screen.getByText('本地')).toBeVisible()
+    }
+  )
 
-  it('keeps Try Now and More visible on every settings Skill card', async () => {
+  it('names the Try Now action after its settings Skill row and keeps More available', async () => {
     const user = userEvent.setup()
     const skill = createSkillResource()
     const onLaunchSkill = vi.fn()
@@ -886,11 +896,24 @@ describe('ResourceGrid card actions', () => {
     render(<ResourceCard resource={skill} variant="settings" {...getResourceCardProps({ onDelete, onLaunchSkill })} />)
 
     expect(screen.getByText('本地')).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: '立即试用' }))
+    await user.click(screen.getByRole('button', { name: `立即试用: ${skill.name}` }))
     expect(onLaunchSkill).toHaveBeenCalledExactlyOnceWith(skill)
 
     expect(screen.getByRole('button', { name: /common.more/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument()
+  })
+
+  it('starts a chat from a settings Agent row without opening the editor', async () => {
+    const user = userEvent.setup()
+    const agent = createAgentResource()
+    const onStartChat = vi.fn()
+    const onEdit = vi.fn()
+
+    render(<ResourceCard resource={agent} variant="settings" {...getResourceCardProps({ onEdit, onStartChat })} />)
+
+    await user.click(screen.getByRole('button', { name: '去对话: Agent' }))
+    expect(onStartChat).toHaveBeenCalledExactlyOnceWith(agent)
+    expect(onEdit).not.toHaveBeenCalled()
   })
 
   it.each([createAssistantResource, createAgentResource])(

@@ -5,7 +5,9 @@ import type {
   AccountIssueList,
   AccountPullRequestDetail,
   AccountPullRequestInbox,
-  GhAuthStatus
+  GhAuthStatus,
+  PullRequestSummary,
+  WorkspaceGitHubStatus
 } from '../server/rpcContract'
 import { reviewDraftStore } from './prReviewDraftStore'
 
@@ -54,6 +56,7 @@ export function purgeLegacyGitHubLocalStorage(): void {
   if (typeof window === 'undefined') return
   let storage: Storage
   try {
+    // oxlint-disable-next-line no-restricted-properties -- Purge legacy pre-migration localStorage entries.
     storage = window.localStorage
   } catch {
     return
@@ -82,9 +85,43 @@ purgeLegacyGitHubLocalStorage()
  * immediately purge remote projections and suppress pre-clear in-flight repopulation.
  */
 export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
+  interface FlightToken {
+    readonly seq: number
+    readonly force: boolean
+    invalidated: boolean
+  }
+
+  interface InFlightEntry {
+    readonly promise: Promise<T>
+    readonly seq: number
+  }
+
   const memory = new Map<string, MemoryEntry<T>>()
-  const inFlight = new Map<string, Promise<T>>()
+  const inFlight = new Map<string, InFlightEntry>()
+  const activeFlights = new Map<string, Set<FlightToken>>()
   let generation = 0
+  let flightSeq = 0
+
+  const invalidateKeyFlights = (
+    key: string,
+    opts?: { readonly beforeSeq?: number; readonly includeForced?: boolean; readonly allOrdinary?: boolean }
+  ): void => {
+    const flights = activeFlights.get(key)
+    if (!flights) return
+    const beforeSeq = opts?.beforeSeq
+    const includeForced = opts?.includeForced ?? true
+    const allOrdinary = opts?.allOrdinary ?? false
+    for (const token of flights) {
+      if (!token.force && allOrdinary) {
+        token.invalidated = true
+        continue
+      }
+      if (!includeForced && token.force) continue
+      if (beforeSeq === undefined || token.seq < beforeSeq) {
+        token.invalidated = true
+      }
+    }
+  }
 
   const touchMemory = (key: string, entry: MemoryEntry<T>): void => {
     memory.delete(key)
@@ -110,6 +147,8 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
     },
 
     set(key, value) {
+      invalidateKeyFlights(key)
+      inFlight.delete(key)
       touchMemory(key, { value, updatedAt: Date.now() })
     },
 
@@ -122,25 +161,60 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
           return mem.value
         }
         const existingFlight = inFlight.get(key)
-        if (existingFlight) return existingFlight
+        if (existingFlight) return existingFlight.promise
       }
 
       const flightGen = generation
-      const promise = fetcher()
+      const token: FlightToken = { seq: ++flightSeq, force, invalidated: false }
+      let flights = activeFlights.get(key)
+      if (!flights) {
+        flights = new Set()
+        activeFlights.set(key, flights)
+      }
+      flights.add(token)
+
+      const releaseToken = (): void => {
+        const keyFlights = activeFlights.get(key)
+        if (!keyFlights) return
+        keyFlights.delete(token)
+        if (keyFlights.size === 0) activeFlights.delete(key)
+      }
+
+      let rawPromise: Promise<T>
+      try {
+        rawPromise = fetcher()
+      } catch (err) {
+        releaseToken()
+        throw err
+      }
+
+      const promise = rawPromise
         .then((value) => {
-          if (generation === flightGen && (opts?.shouldCache?.(value) ?? true)) {
+          if (generation === flightGen && !token.invalidated && (opts?.shouldCache?.(value) ?? true)) {
+            // Forced reads supersede concurrent ordinary flights and older forced ones;
+            // ordinary reads only fence older ordinary flights so a cache hit cannot suppress a forced refresh.
+            invalidateKeyFlights(key, {
+              beforeSeq: token.seq,
+              includeForced: force,
+              allOrdinary: force
+            })
+            const currentFlight = inFlight.get(key)
+            if (currentFlight && (force || currentFlight.seq < token.seq)) {
+              inFlight.delete(key)
+            }
             touchMemory(key, { value, updatedAt: Date.now() })
           }
           return value
         })
         .finally(() => {
-          if (inFlight.get(key) === promise) {
+          releaseToken()
+          if (inFlight.get(key)?.promise === promise) {
             inFlight.delete(key)
           }
         })
 
       if (!force) {
-        inFlight.set(key, promise)
+        inFlight.set(key, { promise, seq: token.seq })
       }
       return promise
     },
@@ -148,6 +222,7 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
     delete(key) {
       memory.delete(key)
       inFlight.delete(key)
+      invalidateKeyFlights(key)
     },
 
     deletePrefix(prefix) {
@@ -157,19 +232,76 @@ export function createSwrCache<T>(options: SwrCacheOptions): SwrCache<T> {
       for (const k of [...inFlight.keys()]) {
         if (k.startsWith(prefix)) inFlight.delete(k)
       }
+      for (const [k, flights] of activeFlights) {
+        if (k.startsWith(prefix)) {
+          for (const token of flights) token.invalidated = true
+        }
+      }
     },
 
     clear() {
       generation += 1
+      for (const flights of activeFlights.values()) {
+        for (const token of flights) token.invalidated = true
+      }
+      activeFlights.clear()
       memory.clear()
       inFlight.clear()
     }
   }
 }
 
+export interface SessionOverviewPrEntry {
+  readonly host?: string
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+  readonly title: string
+  readonly state: PullRequestSummary['state']
+  readonly isDraft: boolean
+  readonly checksFailed: number
+  readonly reviewDecision: PullRequestSummary['reviewDecision']
+}
+
+export function sessionOverviewPrKey(entry: {
+  readonly host?: string
+  readonly owner?: string
+  readonly repo?: string
+  readonly number: number
+}): string {
+  const host = entry.host?.trim().toLowerCase()
+  if (entry.owner && entry.repo) {
+    const repoPart = `${entry.owner}/${entry.repo}#${entry.number}`
+    return host ? `${host}\0${repoPart}` : repoPart
+  }
+  return `#${entry.number}`
+}
+
+export function dedupeSessionOverviewPrEntries(entries: readonly SessionOverviewPrEntry[]): SessionOverviewPrEntry[] {
+  const seen = new Set<string>()
+  const result: SessionOverviewPrEntry[] = []
+  for (const entry of entries) {
+    const key = sessionOverviewPrKey(entry).toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(entry)
+  }
+  return result
+}
+
 export const authStatusCache = createSwrCache<GhAuthStatus>({
   staleTimeMs: 60_000,
   maxMemory: 4
+})
+
+export const workspaceStatusCache = createSwrCache<WorkspaceGitHubStatus>({
+  staleTimeMs: 30_000,
+  maxMemory: 30
+})
+
+export const sessionPrListCache = createSwrCache<readonly SessionOverviewPrEntry[]>({
+  staleTimeMs: 30_000,
+  maxMemory: 50
 })
 
 export const prInboxCache = createSwrCache<AccountPullRequestInbox>({
@@ -216,6 +348,8 @@ export function clearAllGitHubUiCaches(opts?: { readonly preserveAuth?: boolean 
     authStatusCache.clear()
     lastActiveIdentityKey = null
   }
+  workspaceStatusCache.clear()
+  sessionPrListCache.clear()
   prInboxCache.clear()
   prDetailCache.clear()
   prDiffCache.clear()
@@ -322,7 +456,20 @@ export function issueDetailCacheKey(identityKey: string, owner: string, repo: st
   return `${identityKey}\0${owner}/${repo}#${number}`
 }
 
+export function workspaceStatusCacheKey(workspacePath: string, sessionId?: string | null): string {
+  return `${workspacePath}\0${sessionId ?? ''}`
+}
+
+export function sessionPrListCacheKey(
+  sessionId: string | null | undefined,
+  workspacePath: string | null | undefined
+): string {
+  return `${sessionId ?? ''}\0${workspacePath ?? ''}`
+}
+
 export function invalidatePrCaches(detailKey?: string): void {
+  workspaceStatusCache.clear()
+  sessionPrListCache.clear()
   prInboxCache.clear()
   if (detailKey) {
     prDetailCache.delete(detailKey)

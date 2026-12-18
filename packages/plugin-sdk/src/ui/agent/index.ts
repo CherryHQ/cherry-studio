@@ -1,4 +1,4 @@
-import { type ComponentType, createContext, createElement, type ReactNode, use } from 'react'
+import { type ComponentType, createElement, Suspense, type ReactNode, use } from 'react'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
 import type {
@@ -30,8 +30,18 @@ import {
   type ViewRenderer,
   type SlotContributionBase
 } from '..'
+import {
+  type AgentChatSlotProps,
+  type AgentConversationProps,
+  type AgentSessionActions,
+  AgentSessionPluginContext,
+  AgentSurfaceContext
+} from './scope'
 
 export type {
+  AgentChatSlotProps,
+  AgentConversationProps,
+  AgentSessionActions,
   AgentSessionScope,
   DiffFileChangeKind,
   DiffFileContent,
@@ -45,13 +55,6 @@ export type {
   RightPanelHeaderMode,
   RightPanelReadiness,
   RightPanePublicWidthPreset
-}
-
-export interface AgentSessionActions {
-  openRightPanel(panelId: string): void
-  openDiffReview(target?: DiffReviewTarget): void
-  openFileInEditor(filePath: string, line?: number): void
-  sendAgentPrompt(prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean | void>
 }
 
 export interface AgentRightPanelResolvedInstance {
@@ -136,6 +139,63 @@ export interface AgentWorkspaceInlineStatusContribution extends SlotContribution
   readonly component: ComponentType<AgentWorkspaceInlineStatusProps>
 }
 
+export interface AgentWorkspaceSourcePrepared {
+  readonly path: string
+  readonly suggestedName?: string
+  readonly suggestedIcon?: string
+}
+
+export interface AgentWorkspaceSourceProgress {
+  readonly statusLine?: string
+  readonly percent?: number
+  readonly logLines?: readonly string[]
+}
+
+export interface AgentWorkspaceSourcePrepareContext {
+  readonly signal: AbortSignal
+  readonly operationId: string
+  readonly reportProgress: (update: AgentWorkspaceSourceProgress) => void
+}
+
+export type AgentWorkspaceSourcePreflightResult =
+  | ({ readonly status: 'ready' } & AgentWorkspaceSourcePrepared)
+  | { readonly status: 'background' }
+
+export interface AgentWorkspaceSourceDraft {
+  readonly canSubmit: boolean
+  readonly suggestedName?: string
+  readonly suggestedIcon?: string
+  readonly targetPathPreview?: string
+  readonly executionMode?: 'sync' | 'background'
+  readonly formState?: unknown
+  readonly preflight?: (signal: AbortSignal) => Promise<AgentWorkspaceSourcePreflightResult>
+  /** Materializes the workspace directory on submit and returns its absolute path. */
+  readonly prepare: (
+    signal: AbortSignal,
+    context?: AgentWorkspaceSourcePrepareContext
+  ) => Promise<AgentWorkspaceSourcePrepared>
+}
+
+export interface AgentWorkspaceSourceProps {
+  readonly disabled: boolean
+  readonly initialState?: unknown
+  readonly onDraftChange: (draft: AgentWorkspaceSourceDraft) => void
+}
+
+/**
+ * Source tab contributed into the Host "Create Project / Add Workspace" dialog.
+ * Plugins render their own acquisition controls and materialize the target
+ * workspace directory in `prepare`, while Host owns naming, icon selection,
+ * and workspace registration.
+ */
+export interface AgentWorkspaceSourceContribution extends SlotContributionBase {
+  readonly labelKey: string
+  readonly descriptionKey?: string
+  readonly icon?: PluginIconComponent
+  readonly svgIcon?: PluginSvgIcon
+  readonly component: ComponentType<AgentWorkspaceSourceProps>
+}
+
 export const agentRightPanelSlot = defineSlot<AgentRightPanelSlotContribution>('agent.rightPanel')
 export const agentSessionHeaderSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.header')
 export const agentSessionSidebarBadgeSlot = defineSlot<AgentSessionListSlotContribution>('agent.session.sidebarBadge')
@@ -145,6 +205,7 @@ export const agentWorkspaceProvisionerOptionsSlot = defineSlot<AgentWorkspacePro
 )
 export const agentWorkspaceInlineStatusSlot =
   defineSlot<AgentWorkspaceInlineStatusContribution>('agent.workspace.inlineStatus')
+export const agentWorkspaceSourceSlot = defineSlot<AgentWorkspaceSourceContribution>('agent.workspace.source')
 
 export interface AgentDiffSourceContext {
   readonly scope: AgentSessionScope
@@ -194,43 +255,28 @@ export interface AgentDiffSourceContribution extends SlotContributionBase {
 
 export const agentDiffSourcePoint = defineExtensionPoint<AgentDiffSourceContribution>('agent.diffSource')
 
-export interface AgentSessionPluginBridgeValue {
-  readonly scope: AgentSessionScope | null
-  readonly actions: AgentSessionActions
-}
-
-const DEFAULT_AGENT_ACTIONS: AgentSessionActions = {
-  openRightPanel: () => {},
-  openDiffReview: () => {},
-  openFileInEditor: () => {},
-  sendAgentPrompt: async () => false
-}
-
-const AgentSessionPluginContext = createContext<AgentSessionPluginBridgeValue>({
-  scope: null,
-  actions: DEFAULT_AGENT_ACTIONS
-})
-
-export function AgentSessionPluginProvider({
-  scope,
-  actions,
-  children
-}: {
-  readonly scope: AgentSessionScope | null
-  readonly actions?: Partial<AgentSessionActions>
-  readonly children: ReactNode
-}): ReactNode {
-  const value: AgentSessionPluginBridgeValue = {
-    scope,
-    actions: { ...DEFAULT_AGENT_ACTIONS, ...actions }
-  }
-  return createElement(AgentSessionPluginContext, { value }, children)
-}
-
 export function useAgentSessionScope(): AgentSessionScope | null {
   return use(AgentSessionPluginContext).scope
 }
 
 export function useAgentSessionActions(): AgentSessionActions {
   return use(AgentSessionPluginContext).actions
+}
+
+export function AgentConversation(props: AgentConversationProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(
+        Suspense,
+        { fallback: null },
+        createElement(surface.Conversation, { ...props, key: props.sessionId })
+      )
+    : null
+}
+
+export function AgentChatSlot(props: AgentChatSlotProps): ReactNode {
+  const surface = use(AgentSurfaceContext)
+  return surface
+    ? createElement(Suspense, { fallback: null }, createElement(surface.ChatSlot, { ...props, key: props.resourceId }))
+    : null
 }

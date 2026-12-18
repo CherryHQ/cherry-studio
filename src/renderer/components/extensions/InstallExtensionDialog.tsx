@@ -23,6 +23,7 @@ import { useInvalidateSkills, useSkillInstall } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { safeValidateMcpConfig } from '@renderer/types/mcp'
+import { formatZodError } from '@renderer/utils/error'
 import { parseJSON } from '@renderer/utils/json'
 import type { PluginCatalogItem, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -94,19 +95,22 @@ export function InstallExtensionDialog({
   }, [])
 
   const tryHandoffJsonContent = useCallback(
-    (content: string): boolean => {
-      const parsedJson = parseJSON(content)
-      const validated = parsedJson ? safeValidateMcpConfig(parsedJson) : { error: new Error('invalid') }
-      if (!validated.error && onHandoffMcpJson) {
-        void cancelActivePreview(previewRef.current)
-        resetState()
-        onOpenChange(false)
-        onHandoffMcpJson(content)
-        return true
-      }
-      return false
+    (content: string): string | null => {
+      const invalidMessage = t('settings.mcp.addServer.importFrom.invalid')
+      const parsedJson = parseJSON(content.trim())
+      if (parsedJson === null) return invalidMessage
+
+      const validated = safeValidateMcpConfig(parsedJson)
+      if (validated.error) return formatZodError(validated.error, invalidMessage)
+      if (!onHandoffMcpJson) return invalidMessage
+
+      void cancelActivePreview(previewRef.current)
+      resetState()
+      onOpenChange(false)
+      onHandoffMcpJson(content)
+      return null
     },
-    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState]
+    [cancelActivePreview, onHandoffMcpJson, onOpenChange, resetState, t]
   )
 
   const previewArchiveFile = useCallback(
@@ -115,8 +119,8 @@ export function InstallExtensionDialog({
       if (lowerName.endsWith('.json') && !isSkillScope) {
         try {
           const text = await file.text()
-          if (tryHandoffJsonContent(text)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+          const handoffError = tryHandoffJsonContent(text)
+          if (handoffError) setErrorMessage(handoffError)
         } catch (error) {
           setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
         }
@@ -242,8 +246,8 @@ export function InstallExtensionDialog({
       if (filePath.toLowerCase().endsWith('.json') && !isSkillScope) {
         try {
           const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(filePath) })
-          if (tryHandoffJsonContent(content)) return
-          setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+          const handoffError = tryHandoffJsonContent(content)
+          if (handoffError) setErrorMessage(handoffError)
         } catch (error) {
           setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
         }
@@ -274,8 +278,8 @@ export function InstallExtensionDialog({
       setErrorMessage(null)
       try {
         const content = await ipcApi.request('file.read_text', { path: AbsoluteFilePathSchema.parse(trimmed) })
-        if (tryHandoffJsonContent(content)) return
-        setErrorMessage(t('settings.mcp.addServer.importFrom.invalid'))
+        const handoffError = tryHandoffJsonContent(content)
+        if (handoffError) setErrorMessage(handoffError)
       } catch (error) {
         setErrorMessage(error instanceof Error ? error.message : t('settings.mcp.addServer.importFrom.invalid'))
       } finally {
@@ -360,7 +364,16 @@ export function InstallExtensionDialog({
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
-        {preview ? (
+        {isMissingRequiredSkills ? (
+          <DialogHeader>
+            <DialogTitle>{t('settings.skills.title')}</DialogTitle>
+            <DialogDescription role="alert" className="text-destructive">
+              {preview.mcpServers.length > 0
+                ? t('extensions.install.skill.no_skills_mcp_only')
+                : t('extensions.install.skill.no_skills')}
+            </DialogDescription>
+          </DialogHeader>
+        ) : preview ? (
           <PluginInstallReviewHeader preview={preview} />
         ) : (
           <DialogHeader>
@@ -529,23 +542,10 @@ export function InstallExtensionDialog({
               </TabsContent>
             </Tabs>
 
-            {errorMessage && <Alert type="error" showIcon description={errorMessage} />}
+            {errorMessage && <Alert type="error" showIcon className="whitespace-pre-line" description={errorMessage} />}
           </div>
         ) : (
-          <>
-            {isMissingRequiredSkills && (
-              <Alert
-                type="error"
-                showIcon
-                description={
-                  preview.mcpServers.length > 0
-                    ? t('extensions.install.skill.no_skills_mcp_only')
-                    : t('extensions.install.skill.no_skills')
-                }
-              />
-            )}
-            <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
-          </>
+          <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}
 
         <DialogFooter>

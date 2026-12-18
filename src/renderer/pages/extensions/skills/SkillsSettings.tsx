@@ -32,6 +32,10 @@ import { usePersistCache } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { ExtensionsAddMenu } from '@renderer/components/extensions/ExtensionsAddMenu'
 import { useOptionalExtensionsContext } from '@renderer/components/extensions/ExtensionsContext'
+import {
+  extensionsPillTabClassName,
+  extensionsPillTabsListClassName
+} from '@renderer/components/extensions/ExtensionsList'
 import { ResourceCatalogView } from '@renderer/components/resourceCatalog/catalog'
 import {
   SettingDescription,
@@ -87,6 +91,7 @@ export function SkillsSettings() {
   const setScope = (next: string) =>
     void navigate({ to: '/app/marketplace/skills', search: { scope: next as SkillScopeTab } })
   const standaloneSkillWrapperIds = extensionsCtx?.standaloneSkillWrapperIds
+  const localStandaloneSkillWrapperIds = extensionsCtx?.localStandaloneSkillWrapperIds
   const ownershipContext = useMemo(
     () => (standaloneSkillWrapperIds ? { standaloneWrapperIds: standaloneSkillWrapperIds } : undefined),
     [standaloneSkillWrapperIds]
@@ -96,7 +101,7 @@ export function SkillsSettings() {
       if (resource.type !== 'skill') return false
       if (enabledOnly && !resource.raw.isGlobalEnabled) return false
       if (scope === 'all') return true
-      const effectiveSource = resolveEffectiveSkillSource(resource.raw)
+      const effectiveSource = resolveEffectiveSkillSource(resource.raw, localStandaloneSkillWrapperIds)
       const isPluginManaged = isPluginManagedSkill(resource.raw, ownershipContext)
       if (scope === 'marketplace') return !isPluginManaged && effectiveSource === 'marketplace'
       if (scope === 'system') {
@@ -108,7 +113,7 @@ export function SkillsSettings() {
       }
       return resource.raw.scope === 'builtin' || effectiveSource === 'builtin'
     },
-    [enabledOnly, ownershipContext, scope]
+    [enabledOnly, localStandaloneSkillWrapperIds, ownershipContext, scope]
   )
   const enabledOnlyLabel = t('settings.skills.enabledOnly')
 
@@ -124,6 +129,7 @@ export function SkillsSettings() {
             variant="settings"
             title={t('settings.skills.title')}
             description={t('settings.skills.description')}
+            searchPlaceholder={t('marketplace.search.skill')}
             headerActions={
               extensionsCtx ? undefined : (
                 <Dialog>
@@ -217,11 +223,19 @@ export function SkillsSettings() {
               </DropdownMenu>
             }
             toolbarFooter={
-              <TabsList className="shrink-0" aria-label={t('settings.skills.title')}>
-                <TabsTrigger value="all">{t('common.all')}</TabsTrigger>
-                <TabsTrigger value="marketplace">{t('settings.skills.tabs.marketplace')}</TabsTrigger>
-                <TabsTrigger value="system">{t('settings.skills.tabs.system')}</TabsTrigger>
-                <TabsTrigger value="builtin">{t('settings.skills.tabs.builtin')}</TabsTrigger>
+              <TabsList className={extensionsPillTabsListClassName} aria-label={t('settings.skills.title')}>
+                <TabsTrigger value="all" className={extensionsPillTabClassName}>
+                  {t('common.all')}
+                </TabsTrigger>
+                <TabsTrigger value="marketplace" className={extensionsPillTabClassName}>
+                  {t('settings.skills.tabs.marketplace')}
+                </TabsTrigger>
+                <TabsTrigger value="system" className={extensionsPillTabClassName}>
+                  {t('settings.skills.tabs.system')}
+                </TabsTrigger>
+                <TabsTrigger value="builtin" className={extensionsPillTabClassName}>
+                  {t('settings.skills.tabs.builtin')}
+                </TabsTrigger>
               </TabsList>
             }
             splitSecondarySection={

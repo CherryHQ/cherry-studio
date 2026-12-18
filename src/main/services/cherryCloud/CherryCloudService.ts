@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 import { AccountsPortalError, type CherryAccount } from '@cherryinternal/accounts-portal/client'
 import { app, net, shell } from 'electron'
+import { retry } from 'es-toolkit'
 import type { infer as Infer, ZodType } from 'zod'
 
 import { application } from '@application'
@@ -68,6 +69,10 @@ import { createPortalSignIn } from './portalSignIn'
 const logger = loggerService.withContext('CherryCloudService')
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000
 const CLOUD_CONTROL_REQUEST_TIMEOUT_MS = 30_000
+// For 60 seconds after a rotation the server returns the same tokens to the refresh token it consumed.
+// A retry sent later is refused and signs the user out, so the last one must start well before that.
+const REFRESH_RETRY_WINDOW_MS = 45_000
+const REFRESH_ATTEMPT_TIMEOUT_MS = 10_000
 const CLOUD_MODEL_SYNC_CACHE_TTL_MS = 60_000
 const PORTAL_SIGN_IN_TTL_MS = 10 * 60_000
 // `catalog=full` asks for every published model; servers keep the legacy entitled-only list for older clients.
@@ -233,6 +238,11 @@ function requiresLogin(response: Response): boolean {
 
 function isQuotaRefusal(response: Response): boolean {
   return response.status === 429 && response.headers.get('Cherry-Error-Code') === 'QUOTA_EXHAUSTED'
+}
+
+/** The longest wait before each retry: none, then 1, 2, 4, 8 and 16 seconds. */
+function refreshRetryDelayMs(attempt: number): number {
+  return attempt === 0 ? 0 : 1000 * 2 ** (attempt - 1)
 }
 
 function discardResponse(response: Response): void {
@@ -441,7 +451,7 @@ export class CherryCloudService extends BaseService {
 
     try {
       const signIn = createPortalSignIn(loopbackCallback.port, operation.controller.signal)
-      const started = await signIn.beginSignIn({ forceLogin: true }).catch((error: unknown) => {
+      const started = await signIn.beginSignIn().catch((error: unknown) => {
         throw cloudSignInError(error)
       })
       this.assertLifecycleGeneration(lifecycleGeneration)
@@ -1552,22 +1562,54 @@ export class CherryCloudService extends BaseService {
     return refresh
   }
 
-  private async refreshSession(session: ProductSession): Promise<ProductSession> {
+  /**
+   * Asks for new tokens until an answer arrives. The server may have rotated them even though its answer was
+   * lost: the connection dropped, or the transport resent the request and the copy was refused as a replay.
+   * Every attempt is signed anew, so the next one collects that result. Left to a later request, the old
+   * refresh token would be refused and the user signed out.
+   */
+  private async requestRefresh(session: ProductSession): Promise<Response> {
     const body = JSON.stringify({ session_id: session.sessionId, refresh_token: session.refreshToken })
     const url = new URL('/api/v1/product-sessions/refresh', session.apiOrigin)
-    const response = await this.signedFetch(
-      url,
-      {
-        method: 'POST',
-        body,
-        headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(CLOUD_CONTROL_REQUEST_TIMEOUT_MS)
+    const startedAt = Date.now()
+    // Nothing can be lost while the device is offline, and waiting would only delay the error.
+    const online = net.isOnline()
+    return retry(
+      async () => {
+        if (this.cloudState.session !== session) throw new Error('Cherry Cloud session changed during refresh')
+        const response = await this.signedFetch(
+          url,
+          {
+            method: 'POST',
+            body,
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(REFRESH_ATTEMPT_TIMEOUT_MS)
+          },
+          session,
+          { bearer: false }
+        )
+        if (response.status === 409 && response.headers.get('Cherry-Error-Code') === 'REQUEST_REPLAYED') {
+          throw new CherryCloudRefreshError(response)
+        }
+        return response
       },
-      session,
       {
-        bearer: false
+        delay: (attempt) => refreshRetryDelayMs(attempt) * (1 - Math.random() / 5),
+        shouldRetry: (error, attempt) => {
+          const nextAttemptAt = Date.now() - startedAt + refreshRetryDelayMs(attempt)
+          const retrying = online && this.cloudState.session === session && nextAttemptAt < REFRESH_RETRY_WINDOW_MS
+          logger.warn('Cherry Cloud session refresh got no answer', {
+            retrying,
+            reason: error instanceof Error ? error.message : String(error)
+          })
+          return retrying
+        }
       }
     )
+  }
+
+  private async refreshSession(session: ProductSession): Promise<ProductSession> {
+    const response = await this.requestRefresh(session)
     if (!response.ok) {
       if (isAccountDisabled(response)) {
         await this.clearSession(session, 'disabled')

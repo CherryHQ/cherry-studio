@@ -146,8 +146,8 @@ hello capability or stored task state is introduced. A host without these method
 returns method-not-found; clients must show unsupported access instead of an empty list.
 
 Task lists accept an optional Agent and a nonempty `statuses` filter (`active`,
-`paused`, `completed`, `missed`). Heartbeats and tasks with archived or missing
-Agents are excluded before paging. Omission selects all statuses. Unknown Agent
+`paused`, `completed`, `missed`). Tasks with archived or missing Agents are
+excluded before paging. Omission selects all statuses. Unknown Agent
 filters return an empty page; hidden or missing task/run identities return `NOT_FOUND`.
 Task status describes scheduling; a completed one-shot task does not imply successful execution.
 Both list and detail include the configured `trigger` and the business task's

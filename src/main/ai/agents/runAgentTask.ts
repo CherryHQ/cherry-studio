@@ -3,7 +3,7 @@
  *
  * Every fire runs in a new background session owned by its task, so a run's
  * process never enters a conversation; `taskRunSession` decides where that
- * session starts. A heartbeat or a new-session task starts from empty context.
+ * session starts. A new-session task starts from empty context.
  * An existing-session task (`reuseSession`) forks its bound conversation, which
  * the task finds through a constrained session→schedule relation, or starts
  * fresh in the same workspace when it cannot fork.
@@ -24,24 +24,16 @@ import type { AgentTaskRunContext } from '@data/db/schemas/agentTaskRun'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentService } from '@data/services/AgentService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
-import {
-  HEARTBEAT_PROMPT_SENTINEL,
-  normalizeTaskSessionReuseRevision,
-  readTaskSessionReuse
-} from '@data/services/AgentTaskService'
+import { normalizeTaskSessionReuseRevision, readTaskSessionReuse } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
-import { agentDataDirectoryPath, assertAgentStorageDirectory } from '@main/ai/agents/agentDataDirectory'
-import { readHeartbeat } from '@main/ai/agents/heartbeat'
-import { pauseHeartbeatSchedule } from '@main/ai/agents/heartbeatSchedule'
+import { isRetiredHeartbeatPrompt } from '@main/ai/agents/heartbeatConversion'
 import { frameScheduledTrigger } from '@main/ai/agents/scheduledTriggerFraming'
 import { readTaskRunResult } from '@main/ai/agents/taskRunResult'
 import { openTaskRunSession } from '@main/ai/agents/taskRunSession'
 import { startAgentSessionRun, type StreamListener } from '@main/ai/streamManager'
 import type { JobContext } from '@main/core/job/types'
-import { isHeartbeatEnabled } from '@shared/ai/agentHeartbeat'
-import { AGENT_RUNTIME_CAPABILITIES } from '@shared/ai/agentRuntimeCapabilities'
 import type { AgentSessionScheduledRun } from '@shared/ai/agentSessionDelivery'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -61,13 +53,7 @@ export type AgentTaskInput = {
 }
 
 /** Why a fire did not run, recorded in the run audit. */
-export type AgentTaskSkipReason =
-  | 'owner-disabled'
-  | 'heartbeat-disabled'
-  | 'runtime-capability'
-  | 'untrusted-data-path'
-  | 'heartbeat-missing'
-  | typeof AGENT_TASK_RUN_COALESCED_REASON
+export type AgentTaskSkipReason = 'owner-disabled' | 'retired-heartbeat' | typeof AGENT_TASK_RUN_COALESCED_REASON
 
 export type AgentTaskOutput =
   | {
@@ -76,6 +62,8 @@ export type AgentTaskOutput =
       result: string
       /** The run's summary for the user; null without a valid result. */
       summary: string | null
+      /** Set when a run produced a report whose delivery acceptance failed, so settlement still marks it undelivered. */
+      reportUndelivered?: true
     }
   | {
       kind: 'skipped'
@@ -118,84 +106,27 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
     throw new Error(`Agent not found: ${agentId}`)
   }
 
-  const config = agent.configuration ?? {}
   if (agent.type === 'local' && !agent.localRuntime?.enabled) {
     return { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'owner-disabled' }
   }
-
-  // Identity is the reserved prompt, not the schedule name — see HEARTBEAT_PROMPT_SENTINEL.
-  const isHeartbeat = prompt === HEARTBEAT_PROMPT_SENTINEL
-  const workspace: AgentSessionWorkspaceSource = isHeartbeat
-    ? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
-    : (ctx.input.workspace ?? { type: AGENT_WORKSPACE_TYPE.SYSTEM })
-
-  let effectivePrompt = prompt
-
-  if (isHeartbeat) {
-    if (!isHeartbeatEnabled(config)) {
-      logger.debug('Heartbeat skipped (disabled)', { agentId, scheduleId })
-      return { kind: 'skipped', result: 'Skipped (disabled)', reasonCode: 'heartbeat-disabled' }
-    }
-    // Runtime changes may bypass heartbeat configuration events; recheck capabilities at execution.
-    const capabilities = Object.hasOwn(AGENT_RUNTIME_CAPABILITIES, agent.type)
-      ? AGENT_RUNTIME_CAPABILITIES[agent.type]
-      : undefined
-    if (capabilities?.heartbeat !== true) {
-      logger.debug('Heartbeat skipped (runtime lacks the capability)', { agentId, scheduleId, type: agent.type })
-      return { kind: 'skipped', result: 'Skipped (capability)', reasonCode: 'runtime-capability' }
-    }
-    const agentsDataRoot = application.getPath('feature.agents.data')
-    const agentDataPath = agentDataDirectoryPath(agentsDataRoot, agentId)
-    // Revalidate at execution because directories may be replaced after provisioning.
-    try {
-      await assertAgentStorageDirectory(agentsDataRoot, agentDataPath)
-    } catch (error) {
-      logger.warn('Heartbeat agent data directory failed the storage check; skipping tick', {
-        agentId,
-        scheduleId,
-        agentDataPath,
-        error
-      })
-      const liveTemplate = scheduleSnapshot?.jobInputTemplate as { agentId?: unknown; prompt?: unknown } | null
-      if (
-        scheduleId &&
-        scheduleSnapshot?.type === 'agent.task' &&
-        liveTemplate?.agentId === agentId &&
-        liveTemplate?.prompt === HEARTBEAT_PROMPT_SENTINEL
-      ) {
-        pauseHeartbeatSchedule(
-          agentId,
-          scheduleId,
-          'Failed to pause heartbeat schedule on an untrusted agent data path'
-        )
-        void application
-          .get('AgentJobsService')
-          .syncHeartbeat(agentId)
-          .catch((error) => {
-            logger.warn('Post-pause heartbeat sync failed', { agentId, scheduleId, error })
-          })
-      }
-      return { kind: 'skipped', result: 'Skipped (untrusted agent data path)', reasonCode: 'untrusted-data-path' }
-    }
-    const content = await readHeartbeat(agentDataPath)
-    if (!content) {
-      logger.debug('Heartbeat skipped (no heartbeat.md)', { agentId, scheduleId })
-      return { kind: 'skipped', result: 'Skipped (no file)', reasonCode: 'heartbeat-missing' }
-    }
-    effectivePrompt = frameScheduledTrigger({ kind: 'heartbeat', instruction: content })
-  } else {
-    effectivePrompt = frameScheduledTrigger({ kind: 'task', taskName, instruction: prompt })
+  // A heartbeat whose conversion failed keeps its marker prompt, which is no instruction.
+  if (isRetiredHeartbeatPrompt(prompt)) {
+    return { kind: 'skipped', result: 'Skipped (retired heartbeat)', reasonCode: 'retired-heartbeat' }
   }
+
+  const workspace = ctx.input.workspace ?? { type: AGENT_WORKSPACE_TYPE.SYSTEM }
+  const effectivePrompt = frameScheduledTrigger({
+    taskName,
+    instruction: prompt,
+    trigger: agentTaskRunService.getById(ctx.jobId)?.trigger
+  })
 
   const expectedReuseRevision = normalizeTaskSessionReuseRevision(ctx.input.reuseRevision)
   const currentReuse = readTaskSessionReuse(scheduleSnapshot?.metadata)
   // A queued job captures the reuse epoch at enqueue time. It must not attach
   // to a sticky session selected by a newer task configuration.
   const reuseIsCurrent =
-    !isHeartbeat &&
-    scheduleSnapshot?.type === 'agent.task' &&
-    currentReuse.enabled &&
-    currentReuse.revision === expectedReuseRevision
+    scheduleSnapshot?.type === 'agent.task' && currentReuse.enabled && currentReuse.revision === expectedReuseRevision
   const reuseBinding = reuseIsCurrent && scheduleId ? { scheduleId, reuseRevision: expectedReuseRevision } : null
   const { signal: runSignal, dispose, timedOut } = makeRunSignal(ctx.signal, timeoutMinutes)
   const startTimeMs = Date.now()
@@ -352,25 +283,28 @@ export async function runAgentTask(ctx: JobContext<AgentTaskInput>): Promise<Age
   }
 
   const result = readTaskRunResult(replyParts)
-  if (result.report && scheduleId && !isHeartbeat) {
-    deliverReport({
-      agentId,
-      runSession: session,
-      boundSessionId,
-      taskName: taskName ?? 'Scheduled task',
-      report: result.report,
-      scheduledRun: {
-        taskId: scheduleId,
-        ...(taskName ? { taskName } : {}),
-        runId: ctx.jobId,
-        firedAt: new Date(jobSnapshot?.scheduledAt ?? startTimeMs).toISOString()
-      }
-    })
+  let reportUndelivered = false
+  if (result.report && scheduleId) {
+    reportUndelivered =
+      deliverReport({
+        agentId,
+        runSession: session,
+        boundSessionId,
+        taskName: taskName ?? 'Scheduled task',
+        report: result.report,
+        scheduledRun: {
+          taskId: scheduleId,
+          ...(taskName ? { taskName } : {}),
+          runId: ctx.jobId,
+          firedAt: new Date(jobSnapshot?.scheduledAt ?? startTimeMs).toISOString()
+        }
+      }) === 'undelivered'
   }
   return {
     kind: 'executed',
     result: (result.summary ?? result.report ?? '').slice(0, 200) || 'Completed',
-    summary: result.summary
+    summary: result.summary,
+    ...(reportUndelivered ? { reportUndelivered: true as const } : {})
   }
 }
 
@@ -385,7 +319,7 @@ function deliverReport(params: {
   taskName: string
   report: string
   scheduledRun: AgentSessionScheduledRun
-}): void {
+}): 'delivered' | 'undelivered' {
   const { agentId, runSession, boundSessionId, report, scheduledRun } = params
   const delivery = application.get('AgentSessionDeliveryService')
   const part = createScheduledRunReportPart({ ...scheduledRun, report: report.trim() })
@@ -399,7 +333,7 @@ function deliverReport(params: {
         replyPolicy: 'none',
         scheduledRun
       })
-      return
+      return 'delivered'
     }
     delivery.acceptWithNewSession({
       senderAgentId: agentId,
@@ -411,6 +345,7 @@ function deliverReport(params: {
       replyPolicy: 'none',
       scheduledRun
     })
+    return 'delivered'
   } catch (error) {
     logger.warn('Failed to deliver the task run report', {
       taskId: scheduledRun.taskId,
@@ -426,6 +361,7 @@ function deliverReport(params: {
     } catch (auditError) {
       logger.warn('Failed to record the undelivered task run report', { runId: scheduledRun.runId, error: auditError })
     }
+    return 'undelivered'
   }
 }
 
@@ -438,9 +374,11 @@ function formatFireTime(iso: string): string {
 /** Best effort: the settled outcome links the session and its context again from job metadata. */
 function recordRunSession(jobId: string, sessionId: string, context: AgentTaskRunContext | null): void {
   try {
-    application
+    const replaced = application
       .get('DbService')
       .withWriteTx((tx) => agentTaskRunService.recordRunSessionTx(tx, jobId, sessionId, context))
+    // A run replayed after a crash replaces its first session, which nothing else would find again.
+    if (replaced) application.get('AgentJobsService').discardRunSession(replaced)
   } catch (error) {
     logger.warn('Failed to link the task run to its session', { jobId, sessionId, error })
   }

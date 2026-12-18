@@ -905,8 +905,7 @@ describe('Agent fork publication', () => {
     })
     expect(dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, runId)).get()).toMatchObject({
       type: 'background',
-      taskId,
-      isTaskReuseTarget: false
+      taskId
     })
     expect(agentSessionMessageService.listSessionMessages(runId).items[0].data.parts?.[0]).toEqual({
       type: 'text',

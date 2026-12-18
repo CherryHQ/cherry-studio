@@ -9,6 +9,7 @@ import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobScheduleTable, jobTable } from '@data/db/schemas/job'
 import { pinTable } from '@data/db/schemas/pin'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
@@ -81,7 +82,6 @@ describe('remote task queries', () => {
   it('filters business visibility before paging and binds cursors to normalized filters', () => {
     const a = task('a')
     const b = task('b')
-    task('heartbeat', '__heartbeat__')
     task('missing', 'secret', 'missing')
     task('trashed', 'secret', 'other')
     jobScheduleService.update(a.id, { enabled: false })
@@ -103,7 +103,8 @@ describe('remote task queries', () => {
     expect(() => listTasks({ cursor: 'garbage' })).toThrow('Invalid task page cursor')
   })
 
-  it('paginates task-owned conversations after Job cleanup without leaking other tasks or hidden sessions', () => {
+  // Catches an unbound conversation dropping out of its task's remote list (the remote protocol README promise).
+  it('paginates task conversations after Job cleanup and unbinding without leaking other tasks or hidden sessions', () => {
     const source = task('session history')
     const otherTask = task('other task')
     const create = (name: string, agentId = 'owner', type: 'conversation' | 'background' = 'conversation') =>
@@ -116,9 +117,15 @@ describe('remote task queries', () => {
     const background = create('background', 'owner', 'background')
     const foreign = create('foreign', 'other')
     const unrelated = create('other task')
-    dbh.db.update(agentSessionTable).set({ taskId: source.id }).run()
-    dbh.db.update(agentSessionTable).set({ taskId: otherTask.id }).where(eq(agentSessionTable.id, unrelated.id)).run()
-    dbh.db.update(agentSessionTable).set({ isTaskReuseTarget: true }).where(eq(agentSessionTable.id, reused.id)).run()
+    dbh.db.update(agentSessionTable).set({ taskId: source.id }).where(eq(agentSessionTable.id, background.id)).run()
+    dbh.db.transaction((tx) => {
+      for (const session of [pinned, secondPin, fresh, trashed, foreign]) {
+        agentTaskConversationService.linkTx(tx, source.id, session.id)
+      }
+      agentTaskConversationService.bindTx(tx, source.id, reused.id)
+      agentTaskConversationService.linkTx(tx, source.id, reused.id)
+      agentTaskConversationService.linkTx(tx, otherTask.id, unrelated.id)
+    })
     dbh.db.update(agentSessionTable).set({ deletedAt: Date.now() }).where(eq(agentSessionTable.id, trashed.id)).run()
     dbh.db
       .insert(pinTable)
@@ -144,6 +151,8 @@ describe('remote task queries', () => {
     expect(found.slice(0, 2)).toEqual([pinned.id, secondPin.id])
     expect(found).toHaveLength(4)
     expect(new Set(found)).toEqual(new Set([pinned.id, secondPin.id, fresh.id, reused.id]))
+    dbh.db.transaction((tx) => agentSessionService.clearTaskScheduleTx(tx, source.id))
+    expect(new Set(listSessions({ taskId: source.id }).items.map((session) => session.id))).toEqual(new Set(found))
     expect(
       listSessions({ taskId: source.id, agentId: 'owner', workspaceId: fresh.workspaceId }).items.map(
         (session) => session.id
@@ -152,9 +161,6 @@ describe('remote task queries', () => {
     expect(listSessions({ taskId: source.id, agentId: 'other' })).toEqual({ items: [], nextCursor: null })
     expect(listSessions({ taskId: source.id, workspaceId: 'missing' })).toEqual({ items: [], nextCursor: null })
     expect(listSessions({ taskId: 'missing' })).toEqual({ items: [], nextCursor: null })
-    const heartbeat = task('heartbeat', '__heartbeat__')
-    dbh.db.update(agentSessionTable).set({ taskId: heartbeat.id }).where(eq(agentSessionTable.id, unrelated.id)).run()
-    expect(listSessions({ taskId: heartbeat.id })).toEqual({ items: [], nextCursor: null })
     dbh.db.update(jobScheduleTable).set({ type: 'other.job' }).where(eq(jobScheduleTable.id, source.id)).run()
     expect(listSessions({ taskId: source.id })).toEqual({ items: [], nextCursor: null })
     dbh.db.update(jobScheduleTable).set({ type: 'agent.task' }).where(eq(jobScheduleTable.id, source.id)).run()
