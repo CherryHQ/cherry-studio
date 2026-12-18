@@ -28,6 +28,7 @@ import {
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
+import { TOOL_ACTION_CLASS } from '../shared/toolActionStyles'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
@@ -232,7 +233,7 @@ export function AgentToolCallCard({
           event.stopPropagation()
           if (toolCallId) actions?.openDiffReview?.({ kind: 'tool-call', toolCallId, filePath: change.filePath })
         }}
-        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded font-mono text-xs font-normal hover:underline">
+        className={`inline-flex shrink-0 items-center gap-1 leading-4 tabular-nums ${TOOL_ACTION_CLASS}`}>
         {added || removed ? (
           <>
             {added > 0 && <span className="text-success">+{added}</span>}
@@ -267,7 +268,7 @@ export function AgentToolCallCard({
       <>
         {changes.map((change) => (
           <div key={change.filePath} className="flex items-center gap-2">
-            <ClickableFilePath compact path={change.filePath} interactive={change.changeKind !== 'deleted'} />
+            <ClickableFilePath path={change.filePath} interactive={change.changeKind !== 'deleted'} />
             {diffAction(change)}
           </div>
         ))}
