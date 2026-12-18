@@ -116,8 +116,18 @@ route-bound tool continuations. It activates the selected credential and
 tool repair when dispatch starts. The credential pool retains the active key
 across tool steps, and each model call owns its attempt execution and status.
 An eligible fallback, a model retry policy, or a replay route guard can install
-the wrapper. Key failover
-is attempted first for 401/429 responses. When model retry is enabled, a selected
+the wrapper. Key failover is attempted first for 401/429 responses unless a
+continuation pins the route. A replacement must still be enabled, match the
+original entry and receive its own matched credential receipt. The wrapper skips
+missing or incompatible candidates in order, and checks cached replacements at
+activation. A changed candidate is never inferred from provider error text.
+
+`X-Should-Retry: false` blocks retry, request repair and fallback in the wrapper.
+An eligible retry waits for the longest valid `Retry-After` or `Retry-After-Ms`
+header, including delays above 60 seconds. Delays outside the platform timer
+range stop automatic replay instead of wrapping to an immediate dispatch.
+
+When model retry is enabled, a selected
 replacement key still receives the configured same-model retry for other
 retryable errors (such as 503/529) before cross-model fallback begins. A recognized
 context overflow reaches retry from the provider adapter as a non-retryable
@@ -189,9 +199,10 @@ is cancelled. For a stream, receiving its handle does not settle the call.
 `stripTransientStatusParts` before every terminal write, so retry status is
 live-only and never persisted. The outer retry wrapper logs failed attempts at
 debug level, including terminal failures that never produce `retrying`.
-Cross-model fallback is logged at warning level
-with both failed and fallback ids; terminal logs preserve the original error
-and per-attempt diagnostics. All logging goes through
+Cross-model fallback is logged at warning level with both failed and fallback
+ids. The retry reporter and terminal attempt summaries use an HTTP status or
+a fixed category, not provider error messages, raw payloads or arbitrary error
+codes. The caller still receives the original failure chain. Logging goes through
 `loggerService.withContext('ModelRetry')`.
 
 Streaming caller requests emit the same status. Internal object transports forward it

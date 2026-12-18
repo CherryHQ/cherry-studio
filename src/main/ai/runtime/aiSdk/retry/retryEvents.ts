@@ -9,6 +9,20 @@ import { getTerminalModelError } from '../../../utils/retryError'
 
 const logger = loggerService.withContext('ModelRetry')
 
+// Provider text and arbitrary error codes may contain request data. Only report a bounded category.
+export function safeRetryReason(cause: unknown): string {
+  const error = getTerminalModelError(cause)
+  if (APICallError.isInstance(error)) {
+    const status = error.statusCode
+    return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status < 600
+      ? `http ${status}`
+      : 'provider error'
+  }
+  if (error instanceof Error && error.name === 'TimeoutError') return 'timeout'
+  if (error instanceof Error && error.name === 'AbortError') return 'cancelled'
+  return 'request error'
+}
+
 export function createModelRetryEvents(
   publish: ((event: RetryPartData) => void) | undefined,
   diagnosticContext: Readonly<Record<string, unknown>> | undefined,
@@ -38,13 +52,7 @@ export function createModelRetryEvents(
     report(context: RetryContext<LanguageModelV3>, credentialModelId?: string) {
       if (settled || signal?.aborted) return
       const { current, attempts } = context
-      const error = isErrorAttempt(current) ? current.error : undefined
-      let reason = isErrorAttempt(current) ? 'unknown' : 'result rejected'
-      if (APICallError.isInstance(error) && error.statusCode !== undefined) {
-        reason = `http ${error.statusCode}: ${error.message}`
-      } else if (error instanceof Error) {
-        reason = `${error.name}: ${error.message}`
-      }
+      const reason = isErrorAttempt(current) ? safeRetryReason(current.error) : 'result rejected'
       const event = {
         state: 'retrying',
         modelId: credentialModelId ?? current.model.modelId,

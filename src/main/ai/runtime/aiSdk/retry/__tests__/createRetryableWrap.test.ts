@@ -1005,7 +1005,7 @@ describe('createRetryableWrap', () => {
       expect(result.content).toEqual(okResult.content)
       expect(onRetryEvent).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ state: 'retrying', modelId: 'gpt-4', attempt: 2, reason: 'http 429: http 429' })
+        expect.objectContaining({ state: 'retrying', modelId: 'gpt-4', attempt: 2, reason: 'http 429' })
       )
       expect(onRetryEvent).toHaveBeenLastCalledWith({ state: 'settled' })
     } finally {

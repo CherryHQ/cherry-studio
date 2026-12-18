@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import type { LanguageModelV3 } from '@ai-sdk/provider'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -83,6 +84,264 @@ function policy(enabled: boolean): RetryPolicy {
 }
 
 describe('createRetryableWrap API key failover', () => {
+  it('keeps provider text out of status and retry logs without changing the caller error', async () => {
+    const marker = 'synthetic-private-diagnostic'
+    const error = Object.assign(
+      new APICallError({
+        message: marker,
+        statusCode: 401,
+        url: 'https://fixture.invalid/' + marker,
+        requestBodyValues: { prompt: marker },
+        responseBody: marker
+      }),
+      { code: marker }
+    )
+    const events = vi.fn()
+    const failure = Object.assign(new Error(marker), { name: marker })
+    const logs = [mockMainLoggerService.info, mockMainLoggerService.warn, mockMainLoggerService.error]
+    for (const log of logs) log.mockClear()
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(failure)))],
+      onRetryEvent: events,
+      fallbacks: [],
+      retryPolicy: policy(true)
+    })!
+    const model = wrap(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(error)))
+    await expect(model.doGenerate({ prompt: [] })).rejects.toMatchObject({ lastError: failure })
+    expect(JSON.stringify(events.mock.calls)).not.toContain(marker)
+    expect(events).toHaveBeenCalledWith(expect.objectContaining({ state: 'retrying', reason: 'http 401' }))
+    expect(mockMainLoggerService.error).toHaveBeenCalled()
+    for (const log of logs)
+      expect(JSON.stringify(log.mock.calls, (_k, v) => (v instanceof Error ? [v.message, v.name] : v))).not.toContain(
+        marker
+      )
+  })
+
+  it.each(['generate', 'stream'])(
+    'skips an unavailable or route-mismatched candidate before %s dispatch',
+    async (mode) => {
+      const unavailable = vi.fn(async () => null)
+      const wrong = vi.fn().mockResolvedValue(okResult)
+      const correct = vi
+        .fn()
+        .mockResolvedValue(
+          mode === 'stream' ? streamResult([{ type: 'text-delta', id: 'part', delta: 'ok' }]) : okResult
+        )
+      const primary = vi.fn().mockRejectedValue(makeApiError(401))
+      const wrap = createRetryableWrap({
+        primaryReplayRouteId: 'origin',
+        apiKeyFallbacks: [
+          unavailable,
+          async () => ({ model: makeFakeLanguageModel('model', wrong, wrong), replayRouteId: 'other' }),
+          async () => ({ model: makeFakeLanguageModel('model', correct, correct), replayRouteId: 'origin' })
+        ],
+        fallbacks: [],
+        retryPolicy: policy(false)
+      })!
+      const model = wrap(makeFakeLanguageModel('model', primary, primary))
+      if (mode === 'stream')
+        expect(await collectStream((await model.doStream({ prompt: [] })).stream)).toContainEqual(
+          expect.objectContaining({ delta: 'ok' })
+        )
+      else await expect(model.doGenerate({ prompt: [] })).resolves.toMatchObject({ content: okResult.content })
+      expect(primary).toHaveBeenCalledOnce()
+      expect(unavailable).toHaveBeenCalledOnce()
+      expect(wrong).not.toHaveBeenCalled()
+      expect(correct).toHaveBeenCalledOnce()
+    }
+  )
+
+  it('rechecks a cached replacement before the next tool step', async () => {
+    let enabled = true
+    const second = vi.fn().mockResolvedValue(toolCallResult)
+    const third = vi.fn().mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [
+        async () => ({ model: makeFakeLanguageModel('model', second), isCredentialCurrent: () => enabled }),
+        fallbackOf(makeFakeLanguageModel('model', third))
+      ],
+      fallbacks: [],
+      retryPolicy: policy(true)
+    })!
+    const model = wrap(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(makeApiError(401))))
+    expect((await model.doGenerate({ prompt: [] })).content).toEqual(toolCallResult.content)
+    enabled = false
+    expect((await model.doGenerate({ prompt: [] })).content).toEqual(okResult.content)
+    expect(second).toHaveBeenCalledOnce()
+    expect(third).toHaveBeenCalledOnce()
+  })
+
+  it('does not activate a replacement revoked during the retry callback', async () => {
+    let valid = true
+    const retired = vi.fn().mockResolvedValue(okResult)
+    const current = vi.fn().mockResolvedValue(okResult)
+    const activated = vi.fn()
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [
+        async () => ({ model: makeFakeLanguageModel('model', retired), isCredentialCurrent: () => valid }),
+        fallbackOf(makeFakeLanguageModel('model', current))
+      ],
+      onRetryEvent: () => {
+        valid = false
+      },
+      onFallbackActivated: activated,
+      fallbacks: [],
+      retryPolicy: policy(true)
+    })!
+    const model = wrap(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(makeApiError(401))))
+    await model.doGenerate({ prompt: [] })
+    expect(retired).not.toHaveBeenCalled()
+    expect(activated).toHaveBeenCalledOnce()
+    expect(current).toHaveBeenCalledOnce()
+  })
+
+  it.each([401, 429, 503])(
+    'respects a provider refusal on HTTP %s before attempting any fallback',
+    async (statusCode) => {
+      const refusal = new APICallError({
+        message: 'do not repeat',
+        statusCode,
+        isRetryable: true,
+        requestBodyValues: {},
+        url: 'https://fixture.invalid',
+        responseHeaders: { 'X-Should-Retry': 'False', 'retry-after-ms': '1' }
+      })
+      const primary = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(okResult)
+      const resolve = vi.fn(fallbackOf(makeFakeLanguageModel('model', vi.fn().mockResolvedValue(okResult))))
+      const wrap = createRetryableWrap({ apiKeyFallbacks: [resolve], fallbacks: [resolve], retryPolicy: policy(true) })!
+      await expect(wrap(makeFakeLanguageModel('model', primary)).doGenerate({ prompt: [] })).rejects.toBe(refusal)
+      expect(primary).toHaveBeenCalledOnce()
+      expect(resolve).not.toHaveBeenCalled()
+    }
+  )
+
+  it('does not repair a rejected budget after an explicit no-retry instruction', async () => {
+    const refusal = new APICallError({
+      message: 'max_tokens must be at most 4096',
+      statusCode: 400,
+      requestBodyValues: { max_tokens: 8192 },
+      url: 'https://fixture.invalid',
+      responseHeaders: { 'x-should-retry': 'false' }
+    })
+    const primary = vi.fn().mockRejectedValueOnce(refusal).mockResolvedValue(okResult)
+    const wrap = createRetryableWrap({ fallbacks: [], requestRepairRetries: 2, retryPolicy: policy(true) })!
+    await expect(
+      wrap(makeFakeLanguageModel('model', primary)).doGenerate({ prompt: [], maxOutputTokens: 8192 })
+    ).rejects.toBe(refusal)
+    expect(primary).toHaveBeenCalledOnce()
+  })
+
+  it('stops selection when cancelled during lazy resolution', async () => {
+    const controller = new AbortController()
+    const next = vi.fn(async () => null)
+    const cause = new Error('cancelled locally')
+    const wrap = createRetryableWrap({
+      apiKeyFallbacks: [
+        async () => {
+          controller.abort(cause)
+          return null
+        },
+        next
+      ],
+      fallbacks: [next],
+      retryPolicy: policy(true)
+    })!
+    const model = wrap(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(makeApiError(401))))
+    await expect(model.doGenerate({ prompt: [], abortSignal: controller.signal })).rejects.toBe(cause)
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('never sends an opaque tool continuation to another credential', async () => {
+    const next = vi.fn(fallbackOf(makeFakeLanguageModel('model', vi.fn().mockResolvedValue(okResult))))
+    const wrap = createRetryableWrap({
+      primaryReplayRouteId: 'bound',
+      apiKeyFallbacks: [next],
+      fallbacks: [],
+      retryPolicy: policy(true)
+    })!
+    const failure = makeApiError(401)
+    const model = wrap(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(failure)))
+    await expect(
+      model.doGenerate({
+        prompt: [
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool-call',
+                toolCallId: 'one',
+                toolName: 'lookup',
+                input: {},
+                providerOptions: { cherry: { replayRouteId: 'bound', replayBinding: 'opaque-state' } }
+              }
+            ]
+          },
+          {
+            role: 'tool',
+            content: [
+              { type: 'tool-result', toolCallId: 'one', toolName: 'lookup', output: { type: 'text', value: 'done' } }
+            ]
+          }
+        ]
+      })
+    ).rejects.toBe(failure)
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('cannot manufacture a stale-selection signal with a provider message', async () => {
+    const refusal = Object.assign(new Error('The selected credential is no longer available.'), {
+      name: 'StaleCredentialError',
+      index: 0
+    })
+    const resolver = vi.fn(async () => null)
+    const wrap = createRetryableWrap({ apiKeyFallbacks: [resolver], fallbacks: [], retryPolicy: policy(true) })!
+    await expect(
+      wrap(makeFakeLanguageModel('model', vi.fn().mockRejectedValue(refusal))).doGenerate({ prompt: [] })
+    ).rejects.toBe(refusal)
+    expect(resolver).not.toHaveBeenCalled()
+  })
+
+  it('does not reactivate the original key on a later step after exhausting unavailable candidates', async () => {
+    const primary = vi.fn().mockRejectedValue(makeApiError(401))
+    const gone = vi.fn(async () => null)
+    const wrap = createRetryableWrap({ apiKeyFallbacks: [gone], fallbacks: [], retryPolicy: policy(false) })!
+    const model = wrap(makeFakeLanguageModel('model', primary))
+    for (let i = 0; i < 2; i++)
+      await expect(model.doGenerate({ prompt: [] })).rejects.toMatchObject({ statusCode: 401 })
+    expect(primary).toHaveBeenCalledOnce()
+    expect(gone).toHaveBeenCalledOnce()
+  })
+
+  it.each([429, 503])('keeps the longest advertised cooldown for HTTP %s, beyond the SDK cap', async (statusCode) => {
+    vi.useFakeTimers()
+    try {
+      const failure = new APICallError({
+        message: 'temporary',
+        statusCode,
+        requestBodyValues: {},
+        url: 'https://fixture.invalid',
+        isRetryable: true,
+        responseHeaders: { 'retry-after': '90', 'retry-after-ms': '1500' }
+      })
+      const first = vi.fn().mockRejectedValueOnce(failure).mockResolvedValue(okResult)
+      const second = vi.fn().mockResolvedValue(okResult)
+      const wrap = createRetryableWrap({
+        apiKeyFallbacks: [fallbackOf(makeFakeLanguageModel('model', second))],
+        fallbacks: [],
+        retryPolicy: policy(true)
+      })!
+      const result = wrap(makeFakeLanguageModel('model', first)).doGenerate({ prompt: [] })
+      await vi.advanceTimersByTimeAsync(89999)
+      expect(first).toHaveBeenCalledOnce()
+      expect(second).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(result).resolves.toMatchObject({ content: okResult.content })
+      expect(first.mock.calls.length + second.mock.calls.length).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('fails over 401 and 429 across API keys even when model retry is disabled', async () => {
     const attempts: string[] = []
     const secondKeyGenerate = vi.fn(async () => {
@@ -303,11 +562,11 @@ describe('createRetryableWrap API key failover', () => {
       expect(onRetryEvent).toHaveBeenCalledTimes(3)
       expect(onRetryEvent).toHaveBeenNthCalledWith(
         1,
-        expect.objectContaining({ state: 'retrying', modelId: 'same-model', attempt: 2, reason: 'http 401: http 401' })
+        expect.objectContaining({ state: 'retrying', modelId: 'same-model', attempt: 2, reason: 'http 401' })
       )
       expect(onRetryEvent).toHaveBeenNthCalledWith(
         2,
-        expect.objectContaining({ state: 'retrying', modelId: 'same-model', attempt: 2, reason: 'http 503: http 503' })
+        expect.objectContaining({ state: 'retrying', modelId: 'same-model', attempt: 2, reason: 'http 503' })
       )
       expect(onRetryEvent).toHaveBeenLastCalledWith({ state: 'settled' })
     } finally {
