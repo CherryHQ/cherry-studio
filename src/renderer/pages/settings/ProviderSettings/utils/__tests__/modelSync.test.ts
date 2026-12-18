@@ -1,8 +1,12 @@
 import { mockRendererLoggerService } from '@test-mocks/RendererLoggerService'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { createRegistry } from '@cherrystudio/provider-registry'
+import { getModelDisplayTags } from '@renderer/utils/model/tags'
 import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 
+import { bundledCatalog } from '../../../../../../../packages/provider-registry/src/bundled-catalog'
+import { calculateModelListDerivedState } from '../../ModelList/modelListDerivedState'
 import { fetchResolvedProviderModels, resolveCreateModelEndpointTypes, toCreateModelDto } from '../modelSync'
 
 const { dataApiGetMock } = vi.hoisted(() => ({ dataApiGetMock: vi.fn() }))
@@ -27,6 +31,50 @@ beforeEach(() => {
 })
 
 describe('fetchResolvedProviderModels', () => {
+  it('separates NVIDIA embeddings from text in the sync drawer after catalog enrichment', async () => {
+    const nemotronIds = ['nvidia/nemotron-3.5-embed-1b', 'nvidia/nemotron-3.5-embed-8b']
+    const embeddingIds = [
+      'nvidia/embed-qa-4',
+      'nvidia/nv-embedqa-mistral-7b-v2',
+      'snowflake/arctic-embed-l',
+      'nvidia/llama-3.2-nv-embedqa-1b-v1',
+      ...nemotronIds,
+      'nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1',
+      'nvidia/nvclip'
+    ]
+    const chatId = 'nvidia/nemotron-3-super-120b-a12b'
+    const ids = [...embeddingIds, chatId]
+    const registry = createRegistry(bundledCatalog)
+    listModelsMock.mockResolvedValueOnce({
+      models: ids.map((apiModelId) => ({
+        providerId: 'nvidia',
+        apiModelId,
+        name: apiModelId,
+        capabilities: []
+      }))
+    })
+    dataApiGetMock.mockResolvedValueOnce(ids.map((apiModelId) => ({ ...registry.findModel(apiModelId), apiModelId })))
+
+    const { models } = await fetchResolvedProviderModels('nvidia')
+    const tab = (selectedFilter: 'embedding' | 'text') =>
+      calculateModelListDerivedState({
+        models,
+        searchText: '',
+        selectedFilter,
+        failedModelIds: new Set()
+      })
+    const embeddings = tab('embedding')
+    expect(embeddings.capabilityModelCounts).toMatchObject({ embedding: 8, text: 1, image: 0 })
+    expect(embeddings.filteredModels.map((model) => model.apiModelId)).toEqual(embeddingIds)
+    for (const model of embeddings.filteredModels) {
+      if (model.apiModelId && nemotronIds.includes(model.apiModelId)) {
+        expect.soft(model.inputModalities).toEqual(['text', 'image'])
+        expect.soft(getModelDisplayTags(model)).toEqual(expect.arrayContaining(['image-recognition', 'embedding']))
+      }
+    }
+    expect(tab('text').filteredModels.map((model) => model.apiModelId)).toEqual([chatId])
+  })
+
   it('throws when upstream model listing fails instead of returning an empty list', async () => {
     const apiKey = 'sk-should-not-reach-logs'
     const loggerErrorSpy = vi.spyOn(mockRendererLoggerService, 'error').mockImplementation(() => {})

@@ -49,6 +49,8 @@ overrides:
   "@smithy/types": "4.7.1"
   # CVE-2026-54673: cross-origin redirect leaks Authorization/PRIVATE-TOKEN headers (#388, #386).
   "builder-util-runtime@<9.7.0": "9.7.0"
+  # Keep direct and transitive cross-spawn on a patched release.
+  "cross-spawn@<7.1.2": "7.1.2"
   # All consumers accept this version; one core avoids repeated nested copies in release packages.
   "@smithy/core": "3.35.0"
   "@codemirror/state": "6.5.4"
@@ -110,6 +112,8 @@ overrides:
   # with ranges, which used to resolve to a second, unpatched copy. Pin every instance
   # to the patched build so the app runs exactly one `ai` module.
   ai: "6.0.185"
+  # Keep fetch-socks on the dual-dispatcher undici 7 line shared by Electron 45 (Node 24) and Node 26.
+  "fetch-socks>undici": "7.30.5"
 
 patchedDependencies:
   # Preserve the parsed diagram background in the single-SVG TeaVM renderer (issue #25658).
@@ -119,7 +123,7 @@ patchedDependencies:
   # Remove only when an upstream version tolerates first deltas without id and all repository regressions pass unpatched.
   "@ai-sdk/mistral@3.0.30": patches/@ai-sdk__mistral@3.0.30.patch
   # Forward native idle facts so runtime observation can confirm backup quiescence.
-  "@anthropic-ai/claude-agent-sdk@0.3.311": patches/@anthropic-ai__claude-agent-sdk@0.3.311.patch
+  "@anthropic-ai/claude-agent-sdk@0.3.350": patches/@anthropic-ai__claude-agent-sdk@0.3.350.patch
   dingtalk-stream@2.1.7-beta.1: patches/dingtalk-stream@2.1.7-beta.1.patch
   "@napi-rs/system-ocr@1.2.0": patches/@napi-rs__system-ocr@1.2.0.patch
   "tesseract.js@6.0.1": patches/tesseract.js-npm-6.0.1-2562a7e46d.patch
@@ -179,6 +183,13 @@ patchedDependencies:
   ai-retry@1.11.1: patches/ai-retry@1.11.1.patch
   # Ignore XML processing instructions when locating EPUB container and package roots.
   epub@2.1.1: patches/epub@2.1.1.patch
+  node-pty@1.1.0: patches/node-pty@1.1.0.patch
+  # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
+  # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
+  undici@7.30.5: patches/undici@7.30.5.patch
+  # Drop task validators after terminal reads, pushed completion or abandoned waits.
+  # Remove when the SDK handles those paths without releaseTaskOutputCheck.
+  "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
 
 allowBuilds:
   "@google/genai": false
@@ -228,24 +239,24 @@ minimumReleaseAgeExclude:
   - "@ai-sdk/openai@3.0.149"
   - "@ai-sdk/azure@3.0.116"
   - "@ai-sdk/anthropic@3.0.125"
-  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.311"
-  - "@anthropic-ai/claude-agent-sdk@0.3.311"
-  - "@cherrystudio/computer-use-darwin-arm64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-darwin-x64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-win32-arm64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-linux-arm64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-linux-x64@0.1.10 || 0.1.11"
-  - "@cherrystudio/computer-use-win32-x64@0.1.10 || 0.1.11"
+  - "@anthropic-ai/claude-agent-sdk-darwin-arm64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-darwin-x64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64-musl@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-arm64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64-musl@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-linux-x64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-win32-arm64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk-win32-x64@0.3.350"
+  - "@anthropic-ai/claude-agent-sdk@0.3.350"
+  - "@cherrystudio/computer-use-darwin-arm64@0.4.1"
+  - "@cherrystudio/computer-use-darwin-x64@0.4.1"
+  - "@cherrystudio/computer-use-win32-arm64@0.4.1"
+  - "@cherrystudio/computer-use@0.4.1"
+  - "@cherrystudio/computer-use-linux-arm64@0.4.1"
+  - "@cherrystudio/computer-use-linux-x64@0.4.1"
+  - "@cherrystudio/computer-use-win32-x64@0.4.1"
   - "mediabunny@1.58.0"
-  - electron@45.2.2
+  - electron@45.8.2
   - "@pierre/diffs@1.6.1"
   - "@pierre/theming@1.0.2"
   - "@earendil-works/chord@1.7.0"
@@ -283,3 +294,6 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-win32-x64@7.1.1-rc"
   - typescript@7.1.1-rc
   - "@cherryinternal/accounts-portal@0.3.1"
+  - "@modelcontextprotocol/client@2.6.0"
+  - "@modelcontextprotocol/core@2.6.0"
+  - "@modelcontextprotocol/server@2.6.0"

@@ -48,9 +48,14 @@ interface Props {
   captureMode?: boolean
   registerMessageElement?: (id: string, element: HTMLElement | null) => void
   isLatestAssistantGroup?: boolean
+  aiDisclaimer?: string
   directAssistantModelsByUserId?: ReadonlyMap<string, Model[]>
   onMultiModelMessageStyleChange?: (style: MultiModelMessageStyle) => void
   messageTail?: {
+    messageId: string
+    content: ReactNode
+  }
+  messageFooter?: {
     messageId: string
     content: ReactNode
   }
@@ -78,9 +83,11 @@ const MessageGroup = ({
   captureMode = false,
   registerMessageElement,
   isLatestAssistantGroup = false,
+  aiDisclaimer,
   directAssistantModelsByUserId,
   onMultiModelMessageStyleChange,
-  messageTail
+  messageTail,
+  messageFooter
 }: Props) => {
   const messageLength = messages.length
 
@@ -386,6 +393,7 @@ const MessageGroup = ({
         showModelIdentity: !isMultiModelGroup || multiModelMessageStyle !== 'fold',
         lockedMentionedModels: directAssistantModelsByUserId?.get(message.id),
         messageTail: messageTail?.messageId === message.id ? messageTail.content : undefined,
+        messageFooter: messageFooter?.messageId === message.id ? messageFooter.content : undefined,
         message,
         messageParts: partsByMessageId
           ? (messagePartsAt(partsByMessageId, message.id) ?? EMPTY_MESSAGE_PARTS)
@@ -409,6 +417,7 @@ const MessageGroup = ({
           <MessageItem
             onSelectContext={onSelectContext}
             isGroupContextMessage={isGrouped && message.id === groupContextMessageId}
+            aiDisclaimer={message.id === selectedMessageId ? aiDisclaimer : undefined}
             {...messageProps}
           />
         </MessageWrapper>
@@ -447,6 +456,7 @@ const MessageGroup = ({
     },
     [
       actions.openBrowserUrl,
+      aiDisclaimer,
       isMultiSelectMode,
       quoteTopicId,
       isGrid,
@@ -462,6 +472,7 @@ const MessageGroup = ({
       gridPopoverTrigger,
       partsByMessageId,
       messageTail,
+      messageFooter,
       captureMode,
       currentTabId,
       registerRenderedMessageElement
@@ -477,7 +488,7 @@ const MessageGroup = ({
           data-message-id={anchor.id}
           messageId={anchor.id}
           onElementChange={registerHistoricalElement}>
-          <MessageItem message={anchor} messageParts={historicalParts} hideMenuBar />
+          <MessageItem message={anchor} messageParts={historicalParts} aiDisclaimer={aiDisclaimer} hideMenuBar />
         </MessageWrapper>
       </GroupContainer>
     )
@@ -496,7 +507,6 @@ const MessageGroup = ({
         </GridContainer>
         {isGrouped && (
           <MessageGroupMenuBar
-            sticky={!captureMode && multiModelMessageStyle === 'fold'}
             multiModelMessageStyle={multiModelMessageStyle}
             setMultiModelMessageStyle={(style) => {
               setMultiModelMessageStyle(style)
@@ -671,6 +681,7 @@ export default memo(MessageGroup, (prev, next) => {
   return (
     prev.captureMode === next.captureMode &&
     prev.isLatestAssistantGroup === next.isLatestAssistantGroup &&
+    prev.aiDisclaimer === next.aiDisclaimer &&
     prev.directAssistantModelsByUserId === next.directAssistantModelsByUserId &&
     prev.messageTail === next.messageTail &&
     messageArrayShallowEqual(prev.messages, next.messages) &&

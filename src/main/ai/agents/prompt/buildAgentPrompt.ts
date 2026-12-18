@@ -1,4 +1,5 @@
 import { loggerService } from '@logger'
+import { resolveAgentCapabilities } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { loadBuiltinAgentDefinition, provisionBuiltinAgent } from '@main/ai/agents/builtin/BuiltinAgentProvisioner'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { buildGenUiGuidance } from '@main/ai/tools/genUi'
@@ -8,10 +9,12 @@ import { replacePromptVariables } from '@main/utils/prompt'
 import { type AgentPromptOverrides, isEditablePromptSection } from '@shared/ai/agentPromptSections'
 import { CONFIG_TOOL_NAME, WEB_FETCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import { AGENT_WORKSPACE_TYPE, type AgentWorkspaceType } from '@shared/data/api/schemas/agentWorkspaces'
 
 import { buildAgentConfigInstructions } from './agentConfigInstructions'
 import { buildArtifactReportingInstructions } from './artifactReportingInstructions'
 import { buildCitationInstructions } from './citationInstructions'
+import { collectAgentPluginContext } from './pluginContext'
 import { type AgentPromptBase, PromptBuilder } from './promptContext'
 
 const logger = loggerService.withContext('AgentPrompt')
@@ -47,6 +50,7 @@ export interface AgentRuntimePrompt {
 
 export interface BuildAgentPromptOptions {
   workspacePath: string
+  workspaceType?: AgentWorkspaceType
   agentDataPath: string
   agent: Pick<AgentEntity, 'instructions' | 'configuration' | 'modelName' | 'name'>
   /** Formats a model-facing call reference when the session can reach the tool. */
@@ -68,6 +72,8 @@ export interface BuildAgentPromptOptions {
   instructionsSlot?: string
   /** The Agent's own text for blocks; only blocks these settings generate are replaced. */
   overrides?: AgentPromptOverrides
+  /** Pre-collected plugin context (`null` omits the block; when omitted, `collectAgentPluginContext` runs). */
+  pluginContext?: string | null
 }
 
 const promptBuilder = new PromptBuilder()
@@ -75,6 +81,7 @@ const promptBuilder = new PromptBuilder()
 /** Materialize Cherry-owned prompt policy once; runtime adapters only map base/append into their SDK. */
 export async function buildAgentPrompt({
   workspacePath,
+  workspaceType,
   agentDataPath,
   agent,
   referenceTool,
@@ -87,10 +94,14 @@ export async function buildAgentPrompt({
   nativeBaseEnabled = true,
   modelName,
   instructionsSlot,
-  overrides = agent.configuration?.prompt_overrides
+  overrides = agent.configuration?.prompt_overrides,
+  pluginContext
 }: BuildAgentPromptOptions): Promise<AgentRuntimePrompt> {
   const builtinRole = agent.configuration?.builtin_role as string | undefined
   const isAssistant = builtinRole === 'assistant'
+  const sealed = resolveAgentCapabilities(agent).environment === 'sealed'
+  // System sessions are private sandboxes, not user projects; skip project plugin context collection.
+  const skipPluginContext = sealed || workspaceType === AGENT_WORKSPACE_TYPE.SYSTEM
   let instructions = agent.instructions
 
   if (builtinRole && !instructions?.trim()) {
@@ -153,6 +164,15 @@ export async function buildAgentPrompt({
       ['bootstrap', 'guidance', parts.bootstrap],
       ['memories', 'guidance', parts.memories],
       ['cwd', 'live', base.kind === 'custom' ? customBaseContext : undefined],
+      [
+        'plugin_context',
+        'live',
+        skipPluginContext
+          ? undefined
+          : pluginContext !== undefined
+            ? (pluginContext ?? undefined)
+            : await collectAgentPluginContext(workspacePath)
+      ],
       ['citations', 'guidance', referenceTool && buildCitationInstructions(referenceTool, includeKnowledgeCitations)],
       ['language', 'setting', getLanguageInstruction(agent, effectiveLanguage)]
     ] satisfies [string, AgentPromptBlockKind, string | undefined][]

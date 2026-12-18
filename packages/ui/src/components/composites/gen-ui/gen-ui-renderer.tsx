@@ -13,7 +13,7 @@ export interface GenUiRendererProps {
   input: unknown
   /** Whether fields and Buttons accept input. Pass false while the UI streams or a reply is generating. */
   interactive: boolean
-  /** Whether more input may follow. The picture being written then waits until its address is complete. */
+  /** While input streams, show a placeholder for an unfinished Image and defer missing-field hints for Buttons. */
   streaming?: boolean
   /** Explains how to reply when a Button needs a missing field. */
   missingFieldHint?: string
@@ -65,6 +65,7 @@ export function GenUiRenderer({
   const context = useMemo<GenUiContextValue>(
     () => ({
       interactive,
+      streaming,
       missingFieldHint,
       imageComponent,
       resolveImagePath,
@@ -73,7 +74,7 @@ export function GenUiRenderer({
       setValue,
       send: onSend
     }),
-    [interactive, missingFieldHint, imageComponent, resolveImagePath, view, values, setValue, onSend]
+    [interactive, streaming, missingFieldHint, imageComponent, resolveImagePath, view, values, setValue, onSend]
   )
 
   if (!spec) return fallback

@@ -14,14 +14,19 @@ enter through the package exports.
   its props. Props expose design tokens only. `.default()` marks a token's default value.
 - `genUiInputSchema` is the strict tool input schema. It admits only the current catalog and leaves
   defaults out, so a stored input is exactly what the model sent.
+- `repairGenUiInput` decodes a JSON-encoded `elements` array once, returning a repaired input only if
+  it satisfies the strict write schema. Tool adapters use it before validation.
 - `findGenUiIssues` reports what the schema cannot express: duplicate element IDs or field names,
   missing children, an element listed as a child twice or nested inside itself, misplaced Tabs and
   Tab elements, Button placeholders that name no field, field defaults outside their options, Chart
   series without exactly one value per category, pie Charts with more than one series or a negative
   value, and Images whose source no reader loads.
-- `buildGenUiView` reads a stored or still-streaming input leniently and returns the render tree. Its
-  `last` names the element written last, whose values may be cut short while the input streams; wait for
-  it to be complete before loading its Image.
+- `collectGenUiIssues` returns the same problems as ordered `GenUiIssue` records for localization.
+  Pass `{ localImages: false }` to append unsupported file paths. `formatGenUiIssue` turns each
+  record into an English sentence for the model.
+- `buildGenUiView` decodes a JSON-encoded `elements` array and reads stored or still-streaming input
+  leniently without changing the original. Its `last` names the element written last. While input
+  streams, wait for that element to be complete before loading its Image.
 - `genUiImageSource` tells an Image's http(s) URL from a file path, and refuses other schemes and network
   paths. A reader shows the `alt` for a source it refuses or cannot load, such as a file on another device.
 - `composeGenUiMessage`, `formatGenUiFieldValue` and `isGenUiField` implement Button messages.

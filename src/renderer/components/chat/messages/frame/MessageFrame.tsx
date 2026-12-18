@@ -4,7 +4,7 @@ import type { FC } from 'react'
 import React, { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Badge, Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { Button, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import HorizontalScrollContainer from '@renderer/components/HorizontalScrollContainer'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { scrollIntoView } from '@renderer/utils/dom'
@@ -12,13 +12,16 @@ import { canEditAssistantMessageParts } from '@renderer/utils/message/partsHelpe
 import { classNames, cn } from '@renderer/utils/style'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { createUniqueModelId, type Model } from '@shared/data/types/model'
+import { getScheduledRunReportPart } from '@shared/data/types/uiParts'
 
 import CompactionAnchorBlock from '../blocks/CompactionAnchorBlock'
 import { extractMessagePreview, IncomingAgentMessage } from '../blocks/IncomingAgentMessage'
+import { McpWakeupMessageCard, parseMcpWakeupMessage } from '../blocks/McpWakeupMessageCard'
 import MessageImageBlock from '../blocks/MessageImageBlock'
 import { MessagePartsScopeProvider, useMessageParts } from '../blocks/MessagePartsContext'
 import { getHoistedAttachments } from '../blocks/MessagePartsRenderer'
 import MessageTimelineMarker from '../blocks/MessageTimelineMarker'
+import { ScheduledRunReportCard } from '../blocks/ScheduledRunReportCard'
 import { useScrollRuntimeNavigation } from '../list/ScrollOwnershipContext'
 import SiblingNavigator from '../list/SiblingNavigator'
 import {
@@ -29,8 +32,10 @@ import {
   useMessageListUiSelectors,
   useMessageRenderConfig
 } from '../MessageListProvider'
+import { getSessionDeliveryProblem } from '../tools/agent/sessionDeliveryStatus'
 import { defaultMessageRenderConfig, type MessageListItem } from '../types'
 import { getMessageListItemModel } from '../utils/messageListItem'
+import { getScheduledRunReport } from '../utils/scheduledRunReport'
 import MessageAttachments from './MessageAttachments'
 import MessageContent from './MessageContent'
 import MessageErrorBoundary from './MessageErrorBoundary'
@@ -54,9 +59,11 @@ interface Props {
   isGroupContextMessage?: boolean
   isHorizontalMultiModelLayout?: boolean
   isLatestAssistantMessage?: boolean
+  aiDisclaimer?: string
   showModelIdentity?: boolean
   lockedMentionedModels?: Model[]
   messageTail?: React.ReactNode
+  messageFooter?: React.ReactNode
 }
 
 const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
@@ -69,9 +76,11 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   isGroupContextMessage,
   isHorizontalMultiModelLayout = false,
   isLatestAssistantMessage = false,
+  aiDisclaimer,
   showModelIdentity = false,
   lockedMentionedModels,
-  messageTail
+  messageTail,
+  messageFooter
 }) => {
   const { t } = useTranslation()
   const actions = useMessageListActions()
@@ -105,10 +114,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const handleStartEditing = useCallback(
     (messageId: string) => {
       if (canStartEditing && messageId === message.id) {
-        actions.startEditing?.(message, messageParts, {
-          lockedMentionedModels:
-            lockedMentionedModels && lockedMentionedModels.length > 1 ? lockedMentionedModels : undefined
-        })
+        actions.startEditing?.(message, messageParts, { lockedMentionedModels })
       }
     },
     [actions, canStartEditing, lockedMentionedModels, message, messageParts]
@@ -122,8 +128,20 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
   const isApprovalAnchor = activityState.isApprovalAnchor
   const showMenuBar = !hideMenuBar && !isEditing && !isStreamTarget && !isApprovalAnchor
   const isDeliveredAgentMessage = isUserMessage && Boolean(message.delivery) && !isMultiSelectMode && !isEditing
+  const firstUserTextPart = isUserMessage
+    ? messageParts.find((part): part is Extract<CherryMessagePart, { type: 'text' }> => part.type === 'text')
+    : undefined
+  const isTrustedMcpWakeup =
+    message.wakeupKind === 'mcp-task' ||
+    message.wakeupKind === 'mcp-events' ||
+    message.delivery?.wakeupKind === 'mcp-task' ||
+    message.delivery?.wakeupKind === 'mcp-events'
+  const mcpWakeup =
+    isUserMessage && isTrustedMcpWakeup && !isMultiSelectMode && !isEditing && firstUserTextPart?.text
+      ? parseMcpWakeupMessage(firstUserTextPart.text)
+      : null
   const isUserBubbleMessage =
-    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage
+    messageStyle === 'bubble' && isUserMessage && !isMultiSelectMode && !isDeliveredAgentMessage && !mcpWakeup
   const showAssistantFooterActions = showMenuBar && isAssistantMessage && message.isRunBoundary !== false
   const showUserFooterActions = showMenuBar && !isAssistantMessage && !isMultiSelectMode && !isUserBubbleMessage
   const keepAssistantFooterVisible = isLatestAssistantMessage || isMessageMenuOpen
@@ -224,6 +242,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       <MessageContent message={message} />
     </MessageErrorBoundary>
   )
+  const scheduledRun = getScheduledRunReport(message)
   if (message.presentation === 'marker' || message.presentation === 'interrupted')
     return (
       <div data-message-id={message.id} className="message-timeline-marker w-full" style={messageContentStyle}>
@@ -231,6 +250,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           <MessageTimelineMarker>{t('message.chat.completion.interrupted')}</MessageTimelineMarker>
         ) : messageParts[0]?.type === 'data-compaction-anchor' ? (
           <CompactionAnchorBlock partId={message.partIds?.[0]} data={messageParts[0].data} />
+        ) : scheduledRun ? (
+          <ScheduledRunReportCard
+            message={message}
+            delivery={message.delivery}
+            scheduledRun={scheduledRun}
+            reportText={getScheduledRunReportPart(messageParts)?.data.report}
+            footer={<UserMessageNotice message={message} />}
+          />
         ) : null}
       </div>
     )
@@ -253,7 +280,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           {messageBody}
         </div>
       )}
-      {isAssistantMessage ? messageTail : <UserMessageNotice message={message} />}
+      {isAssistantMessage ? (
+        <>
+          {messageFooter}
+          {messageTail}
+        </>
+      ) : (
+        <UserMessageNotice message={message} />
+      )}
     </>
   )
 
@@ -284,11 +318,14 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       )}>
       <HorizontalScrollContainer
         classNames={{
-          content: cn('flex-1 flex-row items-center justify-between')
+          // Offset the first icon's inset without shrinking its hit area or moving the trailing stats.
+          container: '-ms-1.5 max-w-none',
+          content: 'flex-1 flex-row items-center justify-between'
         }}>
         <MessageMenuBar
           message={message}
           isLastMessage={isLatestAssistantMessage}
+          aiDisclaimer={aiDisclaimer}
           forceVisible={isMessageMenuOpen}
           isAssistantMessage={isAssistantMessage}
           isGrouped={isGrouped}
@@ -301,6 +338,8 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       </HorizontalScrollContainer>
       <SiblingNavigator messageId={message.id} />
     </div>
+  ) : hideMenuBar && aiDisclaimer ? (
+    <div className="mt-1 text-end text-xs leading-5 text-muted-foreground">{aiDisclaimer}</div>
   ) : undefined
 
   return (
@@ -320,7 +359,12 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
       aria-disabled={isEditing ? true : undefined}
       ref={messageContainerRef}
       onClickCapture={handleMessageSelectClick}>
-      {isDeliveredAgentMessage && message.delivery ? (
+      {mcpWakeup ? (
+        <div className="flex w-full flex-col items-center">
+          <McpWakeupMessageCard id={message.id} wakeup={mcpWakeup} />
+          <UserMessageNotice message={message} />
+        </div>
+      ) : isDeliveredAgentMessage && message.delivery ? (
         <DeliveredAgentMessage
           message={message}
           delivery={message.delivery}
@@ -359,6 +403,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           footerSlot={userFooter ?? assistantFooter}
         />
       )}
+      {isUserMessage && !isMultiSelectMode && !isEditing && messageFooter}
     </div>
   )
 }
@@ -437,9 +482,8 @@ const DeliveredAgentMessage = ({
     agent: senderAgentLabel,
     session: senderSessionLabel
   })
-  const failed = delivery.status === 'failed' || delivery.outcome === 'failed'
-  const failureLabel = failed ? t('agent.session_delivery.status.failed') : undefined
-  const failureReason = failed ? delivery.error?.message : undefined
+  const failureLabel = getSessionDeliveryProblem(delivery.status, delivery.outcome, t)
+  const failureReason = failureLabel ? delivery.error?.message : undefined
   const label = failureLabel ? `${senderLabel} · ${failureLabel}` : senderLabel
 
   const firstTextPart = messageParts.find(
@@ -457,18 +501,14 @@ const DeliveredAgentMessage = ({
       <IncomingAgentMessage
         disclosureKey={`session-delivery:${message.id}`}
         messageId={message.id}
-        defaultExpanded={failed || Boolean(message.waitingForModel) || message.status === 'paused'}
+        defaultExpanded={Boolean(failureLabel) || Boolean(message.waitingForModel) || message.status === 'paused'}
         data-testid="delivered-agent-message"
         title={senderLabel}
         previewText={previewText}
         badge={
           failureLabel ? (
             <Tooltip content={failureReason ? `${label} · ${failureReason}` : label}>
-              <Badge
-                variant="outline"
-                className="h-5 shrink-0 border-error-border bg-error-subtle px-1.5 text-error-subtle-foreground">
-                {failureLabel}
-              </Badge>
+              <span className="shrink-0 text-xs text-error">{failureLabel}</span>
             </Tooltip>
           ) : undefined
         }

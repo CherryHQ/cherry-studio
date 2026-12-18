@@ -123,6 +123,12 @@ retryable errors (such as 503/529) before cross-model fallback begins. A recogni
 context overflow reaches retry from the provider adapter as a non-retryable
 failure. Chat context recovery can retry with a compacted prompt.
 
+For HTTP 409 with a `Cherry-Error-Code` of `REQUEST_ALREADY_COMPLETED`,
+`REQUEST_OUTCOME_UNKNOWN` or `REQUEST_IN_PROGRESS`, the original generation
+may already have run. The provider boundary marks the error non-retryable,
+and the model wrapper also prevents cross-model fallback. An ordinary 409
+without these codes retains its SDK retry policy.
+
 ```ts
 // ai-retry's condition-based API (ai-retry/language-model). The retry STRATEGY
 // (which conditions retry vs fall back) is a fixed internal policy — not exposed.

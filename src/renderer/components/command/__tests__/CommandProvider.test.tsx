@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { type ReactNode, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { fixture } from '@renderer/services/command/__tests__/fixtures'
 import type { CommandId } from '@shared/utils/command'
 
 const { loggerMock, preferenceValues } = vi.hoisted(() => ({
@@ -82,6 +83,45 @@ describe('CommandProvider', () => {
 
     expect(onExecute).toHaveBeenCalledOnce()
     expect(preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it('checks only matching handlers and gives remapped built-ins priority over contributed shortcuts', () => {
+    const command = 'plugin.fixture.create'
+    const plugin = vi.fn()
+    const builtin = vi.fn()
+    const available = vi.fn(() => true)
+    const shouldHandleKeyEvent = vi.fn(() => true)
+    preferenceValues['topic.create'] = { binding: ['CommandOrControl', 'U'], enabled: true }
+    function Handler() {
+      useCommandHandler('topic.create', builtin, { enabled: available, shouldHandleKeyEvent })
+      return null
+    }
+    const unregister = fixture.command(command, plugin)
+    const releaseN = fixture.binding({ command, key: 'CommandOrControl+N' })
+    const releaseU = fixture.binding({ command, key: 'CommandOrControl+U' })
+    try {
+      renderProvider(<Handler />)
+      expect(dispatchShortcut({})).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+      expect(available).not.toHaveBeenCalled()
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).toHaveBeenCalledOnce()
+      expect(builtin).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+      expect(available).toHaveBeenCalledOnce()
+
+      shouldHandleKeyEvent.mockReturnValue(false)
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).not.toHaveBeenCalled()
+      expect(builtin).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledOnce()
+
+      available.mockReturnValue(false)
+      expect(dispatchShortcut({ key: 'u', code: 'KeyU' })).toHaveBeenCalledOnce()
+      expect(plugin).toHaveBeenCalledTimes(2)
+    } finally {
+      releaseN()
+      releaseU()
+      unregister()
+    }
   })
 
   it('does not intercept command shortcuts without an active handler', () => {

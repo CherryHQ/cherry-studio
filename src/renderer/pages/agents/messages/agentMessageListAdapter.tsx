@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { dataApiService } from '@data/DataApiService'
@@ -32,6 +32,7 @@ import { useProfilePaneToggle } from '@renderer/components/chat/panes/profile'
 import type { DiagnosticReportConfig } from '@renderer/components/ErrorDetailModal'
 import { useSharedCacheValue } from '@renderer/data/hooks/useCache'
 import { useAgentSessionCompaction } from '@renderer/hooks/agent/useAgentSessionCompaction'
+import { useWorkspaceEnvironmentCatalog } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import { messageProjectionService } from '@renderer/services/aiTransport'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
@@ -52,6 +53,9 @@ import type { DoctorSubjectRef } from '@shared/types/doctor'
 import { type AbsoluteFilePath, AbsoluteFilePathSchema } from '@shared/types/file'
 import { createFilePathHandle } from '@shared/utils/file'
 
+import type { ForkSource } from '../contributions/forkSession'
+import { useForkTargets } from '../contributions/forkTargets'
+import { buildAgentSessionTurnDiffModel } from '../diff/agentTurnDiffModel'
 import { AgentErrorUpgrade } from './AgentErrorUpgrade'
 import AgentSessionApiRetryStatus from './AgentSessionApiRetryStatus'
 import { agentSessionForkAvailability, agentSessionForkReasonLabel } from './agentSessionFork'
@@ -61,6 +65,7 @@ import {
   settleAgentSessionImageActionRequest
 } from './agentSessionImageActionBus'
 import type { AgentTimelineRow } from './agentTimeline'
+import { AgentTurnDiffBar } from './AgentTurnDiffBar'
 import { useAgentTimeline } from './useAgentTimeline'
 
 const exportToObsidian: ExportMessagesToObsidian = async (title, messages) => {
@@ -137,6 +142,7 @@ export function locateAgentMessageInList(topicId: string, messageId: string, hig
 export type NavigateToForkSource = (input: { sourceSessionId: string; returnSessionId?: string }) => Promise<void>
 
 interface AgentMessageListParams {
+  forkSource?: ForkSource
   topic: Topic
   messages: CherryUIMessage[]
   historyActions?: Readonly<Record<string, AgentSessionHistoryActions | undefined>>
@@ -153,6 +159,7 @@ interface AgentMessageListParams {
   isAgentToolFlowActive?: MessageListActions['isAgentToolFlowActive']
   openAgentToolFlow?: MessageListActions['openAgentToolFlow']
   openArtifactFile?: MessageListActions['openArtifactFile']
+  openDiffReview?: MessageListActions['openDiffReview']
   openBrowserUrl?: MessageListActions['openBrowserUrl']
   openExternalUrl?: MessageListActions['openExternalUrl']
   previewInputFile?: MessageListActions['previewInputFile']
@@ -173,6 +180,7 @@ interface AgentMessageListParams {
   messageNavigation: string
   workspacePath?: string
   messageTail?: MessageListState['messageTail']
+  firstTurnActivity?: { messageId: string; content: ReactNode }
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -212,6 +220,7 @@ const requireWorkspaceFilePath = (workspacePath: string | undefined, rawPath: st
 
 export function useAgentMessageListProviderValue({
   topic,
+  forkSource,
   messages,
   historyActions,
   partsByMessageId,
@@ -227,6 +236,7 @@ export function useAgentMessageListProviderValue({
   isAgentToolFlowActive,
   openAgentToolFlow,
   openArtifactFile,
+  openDiffReview,
   previewInputFile,
   openBrowserUrl,
   openExternalUrl,
@@ -246,11 +256,14 @@ export function useAgentMessageListProviderValue({
   projectionTarget,
   workspacePath,
   messageTail,
+  firstTurnActivity,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
   const normalInteractionsEnabled = imageActionConsumer !== 'capture'
   const sessionId = useMemo(() => extractAgentSessionId(topic.id), [topic.id])
+  useWorkspaceEnvironmentCatalog(forkSource?.workspace?.type === 'user' ? forkSource.workspaceId : null)
+  const forkTargets = useForkTargets(t, forkSource)
   const { part: compactPart } = useAgentSessionCompaction(sessionId)
   const runtimeControls = useSharedCacheValue(AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(sessionId))
   const pendingSteerIds = normalInteractionsEnabled ? runtimeControls?.pendingSteerIds : undefined
@@ -300,6 +313,12 @@ export function useAgentMessageListProviderValue({
     () => new Map(timeline.rows.map((row) => [row.id, row.sourceMessageId ?? row.id])),
     [timeline.rows]
   )
+  const sourceIdsRef = useRef(sourceIds)
+  const partsByMessageIdRef = useRef(partsByMessageId)
+  useLayoutEffect(() => {
+    sourceIdsRef.current = sourceIds
+    partsByMessageIdRef.current = partsByMessageId
+  }, [partsByMessageId, sourceIds])
   const partialSegments = useMemo(
     () => new Set(timeline.rows.filter((row) => row.isRunBoundary === false).map((row) => row.id)),
     [timeline.rows]
@@ -346,11 +365,12 @@ export function useAgentMessageListProviderValue({
           ...toMessageListItem(row.message, { assistantId: resolvedAgentId, topicId: topic.id }),
           id: row.id,
           partIds: row.partIds,
-          presentation: row.kind,
+          ...(row.kind !== undefined && { presentation: row.kind }),
           showHeader: row.showHeader,
           waitingForModel,
           ...(row.sourceMessageId && { parentId: null }),
           sourceMessageId: row.sourceMessageId,
+          ...(row.isFilteredSlice && { isFilteredSlice: true }),
           isBeforeLatestRunInput: row.isBeforeLatestRunInput,
           isRunBoundary: row.isRunBoundary,
           ...(row.isRunBoundary === false && { stats: undefined })
@@ -558,12 +578,80 @@ export function useAgentMessageListProviderValue({
     }),
     [renderConfig]
   )
+
+  const turnDiffModel = useMemo(
+    () =>
+      normalInteractionsEnabled && openDiffReview
+        ? buildAgentSessionTurnDiffModel(timelineMessages, displayPartsByMessageId, workspacePath)
+        : null,
+    [displayPartsByMessageId, normalInteractionsEnabled, openDiffReview, timelineMessages, workspacePath]
+  )
+
+  const turnDiffBarCacheRef = useRef(
+    new Map<
+      string,
+      {
+        fingerprint: string
+        onReview: MessageListActions['openDiffReview']
+        node: ReactNode
+      }
+    >()
+  )
+
+  const diffFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
+    if (!normalInteractionsEnabled || !openDiffReview || !turnDiffModel || turnDiffModel.turns.length === 0) {
+      turnDiffBarCacheRef.current.clear()
+      return undefined
+    }
+    const liveIds = new Set(displayStreamingLayers?.liveMessageIds ?? [])
+    const nextMap = new Map<string, ReactNode>()
+    const nextCache = new Map<
+      string,
+      {
+        fingerprint: string
+        onReview: MessageListActions['openDiffReview']
+        node: ReactNode
+      }
+    >()
+
+    for (const row of visibleRows) {
+      if (row.message.role !== 'assistant' || row.kind === 'marker' || row.kind === 'interrupted') continue
+      if (row.isRunBoundary === false) continue
+      const status = row.message.metadata?.status
+      if (status === 'pending' || liveIds.has(row.id)) continue
+
+      const turnId = row.sourceMessageId ?? row.id
+      const summary = turnDiffModel.turnById.get(turnId)
+      if (!summary) continue
+
+      const cached = turnDiffBarCacheRef.current.get(row.id)
+      const node =
+        cached && cached.fingerprint === summary.fingerprint && cached.onReview === openDiffReview ? (
+          cached.node
+        ) : (
+          <AgentTurnDiffBar summary={summary} onReview={openDiffReview} />
+        )
+
+      nextMap.set(row.id, node)
+      nextCache.set(row.id, { fingerprint: summary.fingerprint, onReview: openDiffReview, node })
+    }
+
+    turnDiffBarCacheRef.current = nextCache
+    return nextMap.size > 0 ? nextMap : undefined
+  }, [displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, turnDiffModel, visibleRows])
+
+  const messageFooters = useMemo(() => {
+    if (!firstTurnActivity || !normalInteractionsEnabled) return diffFooters
+    return new Map(diffFooters).set(firstTurnActivity.messageId, firstTurnActivity.content)
+  }, [firstTurnActivity, normalInteractionsEnabled, diffFooters])
+
   const state = useMemo<MessageListState>(
     () => ({
       topic,
       getMessageSiblings: getMessageSiblings
         ? (id) => (partialSegments.has(id) ? null : getMessageSiblings(sourceIds.get(id) ?? id))
         : undefined,
+      isAgentToolFlowActive,
       messages: messageItems,
       partsByMessageId: timeline.parts,
       streamingLayers: displayStreamingLayers,
@@ -582,6 +670,7 @@ export function useAgentMessageListProviderValue({
             }
           : undefined,
       afterMessages: normalInteractionsEnabled ? afterMessages : undefined,
+      messageFooters,
       isInitialLoading: isLoading && messageItems.length === 0,
       hasOlder,
       messageNavigation,
@@ -598,6 +687,7 @@ export function useAgentMessageListProviderValue({
     [
       getMessageActivityState,
       getMessageSiblings,
+      isAgentToolFlowActive,
       partialSegments,
       sourceIds,
       timeline.rows,
@@ -611,6 +701,7 @@ export function useAgentMessageListProviderValue({
       messageActivityStore,
       messageTail,
       afterMessages,
+      messageFooters,
       normalInteractionsEnabled,
       timeline.parts,
       renderActiveTurnStatus,
@@ -626,10 +717,10 @@ export function useAgentMessageListProviderValue({
       void EventEmitter.emit(EVENT_NAMES.RESTORE_AGENT_COMPOSER_MESSAGE, {
         topicId: topic.id,
         messageId: message.id,
-        parts: messagePartsAt(partsByMessageId, message.id) ?? [],
+        parts: messagePartsAt(partsByMessageIdRef.current, message.id) ?? [],
         send
       }),
-    [partsByMessageId, topic.id]
+    [topic.id]
   )
 
   const actions = useMemo<MessageListActions>(
@@ -654,9 +745,16 @@ export function useAgentMessageListProviderValue({
       forkSession: normalInteractionsEnabled
         ? {
             label: t('agent_session_fork.label'),
+            menu: (message) => {
+              if (!forkSource || forkSource.id !== sessionId) return undefined
+              const sourceId = message.sourceMessageId ?? message.id
+              const state = agentSessionForkAvailability(t, message, historyActions?.[sourceId])
+              if (!state || typeof state !== 'object' || !state.visible) return undefined
+              return forkTargets(sourceId, state.enabled, typeof state.reason === 'string' ? state.reason : undefined)
+            },
             availability: (message) =>
               agentSessionForkAvailability(t, message, historyActions?.[message.sourceMessageId ?? message.id]),
-            run: (id) => forkSession(sourceIds.get(id) ?? id)
+            run: (id) => forkSession(sourceIdsRef.current.get(id) ?? id)
           }
         : undefined,
       loadOlder,
@@ -679,7 +777,10 @@ export function useAgentMessageListProviderValue({
         ? (input) =>
             respondToolApproval({
               ...input,
-              match: { ...input.match, messageId: sourceIds.get(input.match.messageId) ?? input.match.messageId }
+              match: {
+                ...input.match,
+                messageId: sourceIdsRef.current.get(input.match.messageId) ?? input.match.messageId
+              }
             })
         : undefined,
       resolvePath,
@@ -690,8 +791,8 @@ export function useAgentMessageListProviderValue({
       openDiagnosticReport: normalInteractionsEnabled ? openDiagnosticReport : undefined,
       sendMessage: normalInteractionsEnabled ? sendMessage : undefined,
       openCitationsPanel,
-      isAgentToolFlowActive,
       openAgentToolFlow,
+      openDiffReview,
       abortTool,
       bindMessageRuntime,
       bindMessageGroupRuntime,
@@ -702,7 +803,9 @@ export function useAgentMessageListProviderValue({
     }),
     [
       forkSession,
-      sourceIds,
+      forkSource,
+      forkTargets,
+      sessionId,
       setActiveBranch,
       startEditing,
       editBusy,
@@ -736,8 +839,8 @@ export function useAgentMessageListProviderValue({
       sendMessage,
       openBrowserUrl,
       openExternalUrl,
-      isAgentToolFlowActive,
       openAgentToolFlow,
+      openDiffReview,
       openPath,
       respondToolApproval,
       resolvePath,

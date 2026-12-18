@@ -2488,6 +2488,270 @@
       "providerId": "aihubmix"
     },
     {
+      "apiModelId": "DeepSeek-V4.1-Flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "DeepSeek-V4-Flash",
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 384000
+      },
+      "modelId": "deepseek-v4-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "Gemma-4-31B-IT",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "gemma-4-31b-it",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "MiniCPM-V-4.7-1B",
+      "capabilities": {
+        "force": ["reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 200000,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-1b",
+      "name": "MiniCPM-V 4.7 1B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "MiniCPM-V-4.7-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "minicpm-v-4-7-35b-a3b",
+      "name": "MiniCPM-V 4.7 35B A3B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "MiniCPM5-2B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "structured-output"]
+      },
+      "family": "minicpm",
+      "inputModalities": ["text"],
+      "limits": {
+        "contextWindow": 131072,
+        "maxOutputTokens": 131072
+      },
+      "modelId": "minicpm5-2b",
+      "name": "MiniCPM5 2B",
+      "outputModalities": ["text"],
+      "ownedBy": "openbmb",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "Qwen3.8-27B",
+      "capabilities": {
+        "remove": ["video-recognition"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 262144,
+        "maxOutputTokens": 32768
+      },
+      "modelId": "qwen3-8-27b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab"
+    },
+    {
+      "apiModelId": "Qwen4-35B-A3B",
+      "capabilities": {
+        "force": ["function-call", "reasoning", "image-recognition", "structured-output"]
+      },
+      "inputModalities": ["text", "image"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 262144
+      },
+      "modelId": "qwen4-35b-a3b",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "cacheWrite": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 0
+        }
+      },
+      "providerId": "amd-tokenlab",
+      "reasoningContracts": {
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "kind": "effort",
+                "values": ["none", "low", "high", "xhigh"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "global.anthropic.claude-fable-5",
       "modelId": "claude-fable-5",
       "pricing": {
@@ -27682,6 +27946,64 @@
       "providerId": "minimax"
     },
     {
+      "apiModelId": "DeepSeek-Flash",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "minimax-deepseek-flash",
+      "providerId": "minimax",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "disabled"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "literal",
+                    "value": "none"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "MiniMax-H3-Image",
       "endpointTypes": ["openai-image-generation", "openai-image-edit"],
       "modelId": "minimax-h3-image",
@@ -27953,6 +28275,64 @@
       },
       "modelId": "image-01-live",
       "providerId": "minimax-global"
+    },
+    {
+      "apiModelId": "DeepSeek-Flash",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "modelId": "minimax-deepseek-flash",
+      "providerId": "minimax-global",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "effort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "thinking.type",
+                  "value": {
+                    "source": "literal",
+                    "value": "disabled"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "openai-chat-completions": {
+          "wire": {
+            "effort": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "effort"
+                  }
+                }
+              ]
+            },
+            "off": {
+              "operations": [
+                {
+                  "target": "reasoningEffort",
+                  "value": {
+                    "source": "literal",
+                    "value": "none"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     },
     {
       "apiModelId": "MiniMax-H3-Image",
@@ -53843,7 +54223,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -53866,7 +54245,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -53925,7 +54303,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -53948,7 +54325,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54011,7 +54387,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54034,7 +54409,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54093,7 +54467,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54116,7 +54489,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54179,7 +54551,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54202,7 +54573,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54265,7 +54635,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54288,7 +54657,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54374,7 +54742,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54397,7 +54764,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54460,7 +54826,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54483,7 +54848,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54608,7 +54972,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54631,7 +54994,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54694,7 +55056,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54717,7 +55078,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54784,7 +55144,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54807,7 +55166,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54874,7 +55232,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -54897,7 +55254,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55018,7 +55374,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55041,7 +55396,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55138,7 +55492,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55161,7 +55514,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55486,7 +55838,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55509,7 +55860,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55553,7 +55903,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55576,7 +55925,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55654,7 +56002,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55677,7 +56024,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55736,7 +56082,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55759,7 +56104,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55818,7 +56162,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55841,7 +56184,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55904,7 +56246,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55927,7 +56268,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -55986,7 +56326,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56009,7 +56348,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56068,7 +56406,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56091,7 +56428,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56150,7 +56486,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56173,7 +56508,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56236,7 +56570,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56259,7 +56592,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56341,7 +56673,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56364,7 +56695,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56469,7 +56799,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56492,7 +56821,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56551,7 +56879,6 @@
           "wire": {
             "auto": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -56574,7 +56901,6 @@
             },
             "effort": {
               "budget": {
-                "min": 32768,
                 "missing": {
                   "type": "omit-value"
                 }
@@ -58945,6 +59271,7 @@
       "providerId": "zai"
     },
     {
+      "endpointTypes": ["openai-image-generation"],
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -59296,6 +59623,7 @@
       }
     },
     {
+      "endpointTypes": ["openai-image-generation"],
       "imageGeneration": {
         "modes": {
           "generate": {
@@ -59331,79 +59659,7 @@
       },
       "modelId": "glm-image",
       "providerId": "zhipu"
-    },
-    {
-      "apiModelId": "DeepSeek-Flash",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "minimax-deepseek-flash",
-      "providerId": "minimax",
-      "reasoningContracts": {
-        "anthropic-messages": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        },
-        "openai-chat-completions": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoningEffort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "apiModelId": "DeepSeek-Flash",
-      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
-      "modelId": "minimax-deepseek-flash",
-      "providerId": "minimax-global",
-      "reasoningContracts": {
-        "anthropic-messages": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "effort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        },
-        "openai-chat-completions": {
-          "wire": {
-            "effort": {
-              "operations": [
-                {
-                  "target": "reasoningEffort",
-                  "value": {
-                    "source": "effort"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
     }
   ],
-  "version": "8ef6167946095509"
+  "version": "1cb92befc7ce5393"
 }

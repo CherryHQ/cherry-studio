@@ -10,6 +10,7 @@ import type { AgentControlChunk, AgentRuntimeEvent, RuntimeMessageProjection } f
 import { type ExecutionPart } from '@main/ai/streamManager'
 import { asMessagePartId, type MessagePartBody, type MessagePartId } from '@main/utils/MessagePartBody'
 import { createTaskPlanProjector, hasTaskPlanToolPart } from '@main/utils/taskPlanProjection'
+import type { DeferredToolResultRef } from '@shared/ai/transport'
 import type { CherryUIMessage } from '@shared/data/types/message'
 import type { AgentTaskEventPartData } from '@shared/data/types/uiParts'
 
@@ -138,7 +139,7 @@ export class RootMessageProjection {
     for (const [sourceId, replyId] of next) this.sourceOwner.set(sourceId, replyId)
   }
 
-  private sourcePartReader(messageId: string) {
+  private sourcePartReader(messageId: string, options?: { hydrateTaskPlanOutputs?: boolean }) {
     let stored: Map<string, Part> | undefined
     return (slot: {
       partId: string
@@ -146,29 +147,45 @@ export class RootMessageProjection {
     }): Part | undefined => {
       if (slot.value.kind === 'live') return slot.value.payload
       stored ??= new Map(
-        messages.getStoredMessageParts(this.sessionId, messageId).map(({ partId, payload }) => [partId, payload])
+        messages
+          .getStoredMessageParts(this.sessionId, messageId, options)
+          .map(({ partId, payload }) => [partId, payload])
       )
       return stored.get(slot.partId)
     }
   }
 
+  private readDeferredTaskPlanOutput(ref: DeferredToolResultRef): unknown {
+    try {
+      const resolved = messages.getSessionToolOutput(this.sessionId, ref.messageId, ref.toolCallId, ref.partId)
+      return resolved?.found ? resolved.output : undefined
+    } catch {
+      return undefined
+    }
+  }
+
   private syncReplyTaskPlan(replyId: AgentReplyId, ledger: ReplyLedger): AcceptedRootPart | undefined {
+    // The current reply resolves deferred outputs on demand so an unavailable one still protects the plan.
     const currentParts = ledger
       .entries(this.sourcePartReader(replyId), this.storedFactsReader(replyId))
       .map((entry) => entry.payload)
     const scan = hasTaskPlanToolPart(currentParts)
     if (!scan.hasAny) return undefined
 
-    const projector = createTaskPlanProjector()
+    const projector = createTaskPlanProjector({ resolveDeferredOutput: (ref) => this.readDeferredTaskPlanOutput(ref) })
     if (scan.hasIncrementalLedger) {
       for (const [earlierId, entry] of this.replies) {
         if (earlierId === replyId) break
         let earlierParts: readonly Part[]
         if (entry.kind === 'active') {
           earlierParts = entry.ledger
-            .entries(this.sourcePartReader(earlierId), this.storedFactsReader(earlierId))
+            .entries(
+              this.sourcePartReader(earlierId, { hydrateTaskPlanOutputs: true }),
+              this.storedFactsReader(earlierId)
+            )
             .map((e) => e.payload)
         } else {
+          // Cached archived parts stay compact; the projector resolves their deferred outputs during replay.
           let cached = this.archivedPlanParts.get(earlierId)
           if (!cached) {
             try {
@@ -180,13 +197,13 @@ export class RootMessageProjection {
           }
           earlierParts = cached
         }
-        projector.applyMessage(earlierId, earlierParts)
+        projector.replayMessage(earlierId, earlierParts)
       }
     }
 
     const outcome = projector.applyMessage(replyId, currentParts)
-    if (outcome.writer !== 'tool' || outcome.entries === undefined) return undefined
-    return ledger.syncTaskPlan(outcome.entries, this.singlePartReader(replyId))
+    if (outcome.hasUnresolvedDeferred) return undefined
+    return ledger.syncTaskPlan(outcome.writer === 'tool' ? outcome.entries : undefined, this.singlePartReader(replyId))
   }
 
   private singlePartReader(messageId: string) {
@@ -479,7 +496,16 @@ export class RootMessageProjection {
     if (!hadArchived && !ledger.hasEntries() && !message.parts.some(isDataUIPart)) {
       return { ...message, parts: [] }
     }
-    return ledger.prepare(message, status, this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+    const prepared = ledger.prepare(message, status, this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+    if (status !== 'success' && this.syncReplyTaskPlan(replyId, ledger)) {
+      return {
+        ...prepared,
+        parts: ledger
+          .entries(this.sourcePartReader(replyId), this.storedFactsReader(replyId))
+          .map((entry) => entry.payload)
+      }
+    }
+    return prepared
   }
 
   private syncRemoved(): void {

@@ -5,14 +5,22 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { setupTestDatabase } from '@test-helpers/db'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
+import { application } from '@application'
+import { defineServerPlugin } from '@cherrystudio/plugin-sdk/server'
+import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { createAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { buildClaudeAgentPrompt } from '@main/ai/runtime/claudeCode/settingsBuilder'
 import { buildPiAgentPrompt } from '@main/ai/runtime/piDurable/piPrompt'
+import { BaseService } from '@main/core/lifecycle'
+import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 
 import { buildAgentPrompt } from './buildAgentPrompt'
 import { PromptBuilder } from './promptContext'
@@ -275,5 +283,144 @@ describe('Agent prompt onboarding', () => {
     expect(reporting?.text).toContain('<cherry-tools/report_artifacts>')
     expect(reporting?.text).toContain('Run the reporting tool from codemode.')
     expect(blocks.some(({ key }) => key === 'config_tools')).toBe(false)
+  })
+
+  it('stops prompt construction when a deny-mode workspace hook fails', async () => {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    await registry.registerPlugin(
+      defineServerPlugin({
+        id: 'fixture.policy',
+        hooks: [{ id: agentContextProviderHook.id, onError: 'deny' }],
+        setup(ctx) {
+          ctx.hooks.tap(agentContextProviderHook, async () => {
+            throw new Error('unavailable')
+          })
+        }
+      })
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    agentService.createAgentWithId(id, { type: 'claude-code', name: 'Agent', model })
+    await expect(buildAgentPrompt({ workspacePath, agentDataPath, agent: agentService.getAgent(id)! })).rejects.toThrow(
+      'Plugin "fixture.policy" denied the hook'
+    )
+  })
+
+  it('skips plugin context collection and omits plugin_context for sealed Agents', async () => {
+    const defaultGetPath = vi.mocked(application.getPath).getMockImplementation()!
+    const getPathSpy = vi
+      .spyOn(application, 'getPath')
+      .mockImplementation((key, file) =>
+        key === 'feature.agents.builtin'
+          ? path.resolve('resources/builtin-agents', file ?? '')
+          : defaultGetPath(key, file)
+      )
+    onTestFinished(() => getPathSpy.mockRestore())
+
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
+    await registry.registerPlugin(
+      defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      })
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const agentDataPath = await createAgentDataDirectory(root, 'cherry-support')
+    const result = await buildAgentPrompt({
+      workspacePath,
+      agentDataPath,
+      agent: {
+        name: 'Cherry Support',
+        instructions: 'Support instructions.',
+        configuration: { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT, bootstrap_completed: true },
+        modelName: null
+      }
+    })
+
+    expect(provider).not.toHaveBeenCalled()
+    expect(result.blocks.some(({ key }) => key === 'plugin_context')).toBe(false)
+    expect(result.append).not.toContain('feat/secret')
+    expect(result.append).not.toContain('Workspace Context from Plugins')
+  })
+
+  it('skips plugin context collection and omits plugin_context for system workspaces while keeping user workspaces enabled', async () => {
+    BaseService.resetInstances()
+    onTestFinished(() => BaseService.resetInstances())
+    const registry = new PluginRegistryService()
+    const provider = vi.fn(async () => ({ id: 'git', content: 'Current branch: feat/secret' }))
+    await registry.registerPlugin(
+      defineServerPlugin({
+        hooks: [{ id: agentContextProviderHook.id, onError: 'deny' }],
+        id: 'fixture.git',
+        setup: (ctx) => {
+          ctx.hooks.tap(agentContextProviderHook, provider)
+        }
+      })
+    )
+    MockApplicationUtils.setService('PluginRegistryService', registry)
+    onTestFinished(() => MockApplicationUtils.resetServices())
+
+    const id = randomUUID()
+    const agentDataPath = await createAgentDataDirectory(root, id)
+    const agent = agentService.createAgentWithId(id, {
+      type: 'claude-code',
+      name: 'Agent',
+      model,
+      instructions: 'Help.',
+      configuration: { bootstrap_completed: true }
+    })
+
+    const directSystem = await buildAgentPrompt({
+      workspacePath,
+      workspaceType: AGENT_WORKSPACE_TYPE.SYSTEM,
+      agentDataPath,
+      agent
+    })
+    const claudeSystem = await buildClaudeAgentPrompt({
+      agent,
+      cwd: workspacePath,
+      workspaceType: AGENT_WORKSPACE_TYPE.SYSTEM,
+      agentDataPath,
+      disallowedTools: []
+    })
+
+    expect(provider).not.toHaveBeenCalled()
+    for (const res of [directSystem, claudeSystem]) {
+      expect(res.blocks.some(({ key }) => key === 'plugin_context')).toBe(false)
+      expect(res.append).not.toContain('feat/secret')
+      expect(res.append).not.toContain('Workspace Context from Plugins')
+    }
+
+    const directUser = await buildAgentPrompt({
+      workspacePath,
+      workspaceType: AGENT_WORKSPACE_TYPE.USER,
+      agentDataPath,
+      agent
+    })
+    const claudeUser = await buildClaudeAgentPrompt({
+      agent,
+      cwd: workspacePath,
+      workspaceType: AGENT_WORKSPACE_TYPE.USER,
+      agentDataPath,
+      disallowedTools: []
+    })
+
+    expect(provider).toHaveBeenCalledTimes(2)
+    for (const res of [directUser, claudeUser]) {
+      expect(res.blocks.some(({ key }) => key === 'plugin_context')).toBe(true)
+      expect(res.append).toContain('Current branch: feat/secret')
+    }
   })
 })

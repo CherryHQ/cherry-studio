@@ -113,6 +113,10 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
     return this.input.sessionId
   }
 
+  ownsRecoveryUsage(id: string): boolean {
+    return this.access?.owner.ownsRecoveryUsage(id) ?? false
+  }
+
   get isClosing(): boolean {
     return this.closing
   }
@@ -311,7 +315,6 @@ export class PiDurableRuntimeConnection implements AgentRuntimeConnection {
       this.active ||
       this.compacting ||
       this.editingFollowups.size > 0 ||
-      toolApprovalRegistry.hasSession(this.input.sessionId) ||
       this.hasActiveChildren() ||
       this.hasActiveBackgroundWork()
 

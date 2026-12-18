@@ -21,6 +21,12 @@ import { GATEWAY_STREAM_IDLE_TIMEOUT_MS } from './streamLifecycle'
 import { appendInternalAgentContinuation } from './utils/agentContinuation'
 import { stripAnthropicBillingHeader } from './utils/anthropicBillingHeader'
 import { normalizeAnthropicToolHistory } from './utils/anthropicToolHistory'
+import {
+  compactOutboundMedia,
+  outboundMediaBudgetFor,
+  pruneOutboundMedia,
+  upstreamBodyLimit
+} from './utils/imageHistoryBudget'
 import { positionInlineSystemMessages } from './utils/inlineSystemMessages'
 import { type ResolvedGatewayModelAddress, resolveGatewayModelAddress } from './utils/models'
 import { applyAgentPromptCacheKey } from './utils/promptCacheKey'
@@ -152,9 +158,32 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     claudeCodeSession !== undefined,
     adapter
   )
+  // Stateless body-limit safety net for internal CLI/agent gateway traffic; native pi-durable
+  // compaction & offloading runs upstream in `durableMediaExtension`. Runs before the synthetic
+  // continuation so the real latest user message keeps its images.
+  const bodyLimit = upstreamBodyLimit(provider)
+  const compacted = internal ? await compactOutboundMedia(positionedMessages, { bodyLimit }) : undefined
+  if (compacted?.reencodedCount) {
+    logger.info('Compacted oversized outbound images', {
+      ...logContext,
+      reencodedCount: compacted.reencodedCount,
+      savedBytes: compacted.savedBytes
+    })
+  }
+  const imageBudget = compacted
+    ? pruneOutboundMedia(compacted.messages, outboundMediaBudgetFor(bodyLimit, model))
+    : undefined
+  if (imageBudget?.omittedCount) {
+    logger.info('Omitted historical outbound media over request budget', {
+      ...logContext,
+      omittedCount: imageBudget.omittedCount,
+      omittedBytes: imageBudget.omittedBytes
+    })
+  }
+  const budgetedMessages = imageBudget?.messages ?? positionedMessages
   const messages = isInternalAnthropicAgentRequest
-    ? appendInternalAgentContinuation(positionedMessages)
-    : positionedMessages
+    ? appendInternalAgentContinuation(budgetedMessages)
+    : budgetedMessages
   const tools = converter.toAiSdkTools?.(effectiveParams, endpoint.endpointType)
   const streamOptions = converter.extractStreamOptions(effectiveParams)
   if (endpoint.endpointType === ENDPOINT_TYPE.OPENAI_RESPONSES && streamOptions.stopSequences?.length) {
@@ -229,6 +258,7 @@ export async function prepareGatewayMessage(config: MessageConfig) {
     callOverrides,
     adapterOptions,
     internal,
+    continuationAppended: messages !== budgetedMessages,
     modelString: request.modelString
   }
 }
@@ -248,7 +278,7 @@ export function gatewayPromptOptions(
     ...(request.adapterOptions.captureReplay && { replayProviderState: true }),
     ...(request.internal && request.agentSessionId && { repairRejectedRequest: true }),
     ...(usageContext ? { usageContext } : {}),
-    ...(request.agentSessionId ? { tokenUsageSource: 'agent' as const } : {}),
+    ...(request.agentSessionId ? { conversationId: request.agentSessionId, tokenUsageSource: 'agent' as const } : {}),
     idleTimeoutMs,
     maxRetries: 0 as const
   }

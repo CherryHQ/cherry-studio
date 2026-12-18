@@ -17,7 +17,7 @@ import { toast } from '@renderer/services/toast'
 import type { AddAgentForm, UpdateAgentBaseOptions, UpdateAgentForm, UpdateAgentFunction } from '@renderer/types/agent'
 import { parseAgentConfiguration } from '@renderer/utils/agent/utils'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
-import { LOCAL_AGENT_PRESETS } from '@shared/ai/localAgent'
+import { isSelectableAgent } from '@shared/ai/localAgent'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { AGENTS_MAX_LIMIT } from '@shared/data/api/schemas/agents'
@@ -82,15 +82,7 @@ export const useAgents = (options: { enabled?: boolean; includeDisabledLocal?: b
   })
   useDataChange(enabled ? '/agents' : [], () => void refetch())
   const agents = useMemo<AgentEntity[]>(
-    () =>
-      (data?.items ?? []).filter((a) => {
-        if (options.includeDisabledLocal || a.type !== 'local') return true
-        const runtime = a.localRuntime
-        return (
-          runtime?.enabled &&
-          (!runtime.presetId || LOCAL_AGENT_PRESETS.some((preset) => preset.id === runtime.presetId))
-        )
-      }),
+    () => (data?.items ?? []).filter((a) => options.includeDisabledLocal || isSelectableAgent(a)),
     [data, options.includeDisabledLocal]
   )
   const invalidate = useInvalidateCache()

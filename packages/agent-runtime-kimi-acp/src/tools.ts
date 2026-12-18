@@ -8,9 +8,9 @@ import {
   extractAcpAskUserQuestion,
   extractAcpFirstString,
   isPlainRecord,
-  mapAcpContentBlocks,
   nonEmptyString,
   normalizeAcpTodoItems,
+  projectAcpSameFileDiffFallback,
   resolveAcpShellFields,
   resolveAcpSubagentSessionId,
   resolveAcpToolName
@@ -157,14 +157,13 @@ export function projectKimiToolCall(tool: AcpToolCallState, output?: unknown): C
           }
         }
       }
-      const diff = mapAcpContentBlocks(tool, tool.content).find((b) => b.type === 'diff')
       const singleEdit = isPlainRecord(args.edit) ? args.edit : args
-      const oldString =
-        asString(singleEdit.old ?? singleEdit.old_string ?? singleEdit.oldText) ??
-        (diff?.type === 'diff' && diff.oldText != null ? diff.oldText : undefined)
-      const newString =
-        asString(singleEdit.new ?? singleEdit.new_string ?? singleEdit.newText) ??
-        (diff?.type === 'diff' ? diff.newText : undefined)
+      const oldString = asString(singleEdit.old ?? singleEdit.old_string ?? singleEdit.oldText)
+      const newString = asString(singleEdit.new ?? singleEdit.new_string ?? singleEdit.newText)
+      if (oldString === undefined && newString === undefined) {
+        const acpFallback = projectAcpSameFileDiffFallback(tool, common, filePath, resolvedOutput)
+        if (acpFallback) return acpFallback
+      }
       return {
         kind: 'edit',
         ...common,
