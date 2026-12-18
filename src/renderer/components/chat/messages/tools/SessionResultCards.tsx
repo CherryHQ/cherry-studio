@@ -60,8 +60,10 @@ function SessionToolResultCards({ view: originalView }: { view: ToolCallView }) 
             </span>
             <div className="flex min-w-0 flex-1 items-baseline gap-2">
               <span className="shrink-0 text-muted-foreground text-sm">{label}</span>
-              <Tooltip content={targetLabel} classNames={{ placeholder: 'min-w-0' }}>
-                <span className="block truncate font-medium text-foreground text-sm">{targetLabel}</span>
+              <Tooltip content={targetLabel} asChild>
+                <span tabIndex={0} className="min-w-0 truncate font-medium text-foreground text-sm">
+                  {targetLabel}
+                </span>
               </Tooltip>
             </div>
             {actions?.navigateToRoute ? (
