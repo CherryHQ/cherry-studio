@@ -54,7 +54,7 @@ export class ClaudeProjection {
   readonly feed: ClaudeFeed
   private readonly invocations = new ClaudeInvocations()
   private readonly pendingControls: ClaudeControl[] = []
-  readonly control = new ClaudeControlState((event) => this.pendingControls.push(event))
+  readonly control: ClaudeControlState
   readonly retracted = new Set<string>()
   private readonly sources = new Set<string>()
   private readonly legacy: Record<string, { messageId: string; parts: number[] }> = {}
@@ -84,8 +84,10 @@ export class ClaudeProjection {
 
   constructor(
     readonly thread: Thread,
-    report: (error: unknown) => void
+    report: (error: unknown) => void,
+    readSkills?: () => ReadonlySet<string> | undefined
   ) {
+    this.control = new ClaudeControlState((event) => this.pendingControls.push(event), readSkills)
     this.feed = new ClaudeFeed(report, this.control)
   }
 

@@ -679,6 +679,7 @@ vi.mock('react-i18next', () => ({
         'agent.session.auto_rename': 'Generate task name',
         'agent.toolPermission.pending': 'Waiting for confirmation',
         'agent.toolPermission.pendingBadge': 'Pending',
+        'agent.session.copy.workspace_path': 'Copy project path',
         'agent.session.edit.title': 'Edit task name',
         'agent.session.file_manager.file_explorer': 'File Explorer',
         'agent.session.file_manager.files': 'Files',
@@ -710,9 +711,16 @@ vi.mock('react-i18next', () => ({
         'agent.session.workdir.delete.error.failed': 'Failed to delete work directory',
         'agent.session.workdir.delete.title': 'Delete work directory',
         'agent.session.workdir.delete.trigger': 'Delete work directory',
-        'agent.session.workdir.rename.error.failed': 'Failed to rename work directory',
-        'agent.session.workdir.rename.title': 'Rename work directory',
-        'agent.session.workdir.rename.trigger': 'Rename work directory',
+        'agent.session.workdir.rename.error.failed': 'Failed to save project settings',
+        'agent.session.workdir.rename.title': 'Project settings',
+        'agent.session.workdir.rename.trigger': 'Project settings',
+        'agent.workspace.create.icon_aria': 'Select project icon',
+        'agent.workspace.create.icon_reset': 'Reset icon',
+        'agent.workspace.create.icon_tab_emoji': 'Emoji',
+        'agent.workspace.create.icon_tab_icons': 'Icons',
+        'agent.workspace.create.name_label': 'Project name',
+        'agent.workspace.create.name_placeholder': 'Enter a project name',
+        'agent.workspace.create.source.local_folder': 'Local folder',
         'agent.unpin.title': 'Unpin Agent',
         'chat.topics.delete.shortcut': 'Hold Ctrl to delete directly',
         'chat.topics.copy.image': 'Copy as Image',
@@ -720,6 +728,8 @@ vi.mock('react-i18next', () => ({
         'chat.topics.copy.plain_text': 'Copy as Plain Text',
         'chat.topics.copy.title': 'Copy',
         'common.cancel': 'Cancel',
+        'common.copied': 'Copied',
+        'common.copy_failed': 'Copy failed',
         'common.delete': 'Delete',
         'common.archive': 'Archive',
         'common.delete_permanently': 'Delete Permanently',
@@ -4158,7 +4168,8 @@ describe('Sessions', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'List options' }))
   })
 
-  it('renames a workspace group through the workspace update endpoint', async () => {
+  it('updates a workspace group name and icon through the project settings dialog', async () => {
+    const user = userEvent.setup()
     dataApiMocks.workspaces = [
       makeWorkspace('/Users/jd/project-a', { id: 'ws-a', name: 'Project A Workspace', orderKey: 'a' })
     ]
@@ -4166,12 +4177,13 @@ describe('Sessions', () => {
 
     const workdirGroup = screen.getByRole('button', { name: 'Project A Workspace' }).closest('div')
     expect(workdirGroup).not.toBeNull()
-    await userEvent.setup().click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename work directory' }))
+    await user.click(within(workdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
 
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveTextContent('Rename work directory')
-    const input = within(dialog).getByLabelText('Name')
+    expect(dialog).toHaveTextContent('Project settings')
+    expect(dialog).toHaveTextContent('/Users/jd/project-a')
+    const input = within(dialog).getByLabelText('Project name')
     expect(input).toHaveValue('Project A Workspace')
 
     fireEvent.change(input, { target: { value: 'Renamed Workspace' } })
@@ -4185,6 +4197,28 @@ describe('Sessions', () => {
     )
 
     expect(toast.success).toHaveBeenCalledWith('Saved')
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    dataApiMocks.updateWorkspace.mockClear()
+
+    const refreshedWorkdirGroup = screen
+      .getByRole('button', { name: 'Project A Workspace', expanded: true })
+      .closest('[data-ui="chat.group-header"]')
+    expect(refreshedWorkdirGroup).not.toBeNull()
+    await user.click(within(refreshedWorkdirGroup as HTMLElement).getByRole('button', { name: 'More' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Project settings' }))
+
+    const iconDialog = await screen.findByRole('dialog')
+    await user.click(within(iconDialog).getByRole('button', { name: 'Select project icon' }))
+    await user.click(await screen.findByRole('radio', { name: 'rocket' }))
+    await user.click(within(iconDialog).getByRole('button', { name: 'Save' }))
+
+    await vi.waitFor(() =>
+      expect(dataApiMocks.updateWorkspace).toHaveBeenCalledWith({
+        body: { icon: 'lucide:rocket' },
+        params: { workspaceId: 'ws-a' }
+      })
+    )
   })
 
   it('deletes a workspace group through the workspace delete endpoint', async () => {

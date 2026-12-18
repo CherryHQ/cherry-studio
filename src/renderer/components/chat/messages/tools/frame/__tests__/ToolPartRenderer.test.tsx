@@ -7,6 +7,7 @@ import { toolResultService } from '@renderer/services/aiTransport'
 import { GENERATE_IMAGE_TOOL_NAME, KB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
+import { BackgroundShellContext } from '../../../blocks/BackgroundShellContext'
 import { MessagePartsScopeProvider, ToolPartScopeProvider } from '../../../blocks/MessagePartsContext'
 import { SubagentStatusProvider } from '../../../blocks/SubagentStatusContext'
 import { AskUserQuestionOptimisticInputProvider } from '../../agent/AskUserQuestionOptimisticContext'
@@ -175,6 +176,47 @@ describe('ToolPartRenderer', () => {
     expect(screen.getByText('Blocked by policy')).toBeInTheDocument()
   })
 
+  it('identifies a denied Pi write without offering to open the file or showing its contents', () => {
+    const filePath = '/workspace/qa-permission.txt'
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'write',
+      toolCallId: 'denied-write',
+      state: 'output-denied',
+      approval: { id: 'deny-write', approved: false, reason: 'Not requested' },
+      input: { path: filePath, content: 'private draft' },
+      callProviderMetadata: {
+        cherry: { transport: 'pi-agent', canonicalTool: { kind: 'write', rawName: 'write', filePath } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    expect(screen.getByText('qa-permission.txt')).toBeVisible()
+    expect(screen.getByText('Not requested')).toBeVisible()
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent('private draft')
+  })
+
+  it('keeps the full denied command available even when its preview is truncated', () => {
+    const command =
+      "printf '%s' 'test' > '/workspace/" + 'long-directory/'.repeat(10) + "sentinel'; npm install -g --help"
+    const view = buildView({
+      type: 'dynamic-tool',
+      toolName: 'bash',
+      toolCallId: 'denied-shell',
+      state: 'output-denied',
+      approval: { id: 'deny-shell', approved: false },
+      input: { command },
+      callProviderMetadata: {
+        cherry: { transport: 'pi-agent', canonicalTool: { kind: 'shell', rawName: 'bash', command } }
+      }
+    })
+
+    render(<ToolPartRenderer view={view} />)
+    expect(screen.getByTestId('tool-command-preview')).toHaveAttribute('title', command)
+    expect(screen.getByTestId('tool-status-badge-denied')).toHaveTextContent('Denied')
+  })
+
   it('hides unanswered AskUserQuestion UI when denied and shows the decision outcome', () => {
     const view = buildView({
       type: 'dynamic-tool',
@@ -191,6 +233,31 @@ describe('ToolPartRenderer', () => {
     expect(screen.getByText('Denied')).toBeInTheDocument()
     expect(screen.getByText('Skip question')).toBeInTheDocument()
     expect(screen.queryByText('Pick one')).not.toBeInTheDocument()
+  })
+
+  it('keeps an explicitly linked background command live after turn settlement', async () => {
+    const view = settleToolCallView(
+      buildView({
+        type: 'tool-Bash',
+        toolName: 'Bash',
+        toolCallId: 'long',
+        state: 'input-available',
+        input: { command: 'sleep 60' }
+      })
+    )
+    const { rerender } = render(
+      <BackgroundShellContext value={new Set(['long'])}>
+        <ToolPartRenderer view={view} />
+      </BackgroundShellContext>
+    )
+    expect(await screen.findByText('message.tools.agent_background', {}, { timeout: 8000 })).toBeVisible()
+    expect(screen.queryByText('Cancelled')).toBeNull()
+    rerender(
+      <BackgroundShellContext value={new Set(['other'])}>
+        <ToolPartRenderer view={view} />
+      </BackgroundShellContext>
+    )
+    expect(screen.getByTestId('tool-call-aborted-row')).toBeInTheDocument()
   })
 
   it.each(FAMILY_PARTS)('renders non-spinning aborted row when cancelled or settled for $family', ({ part }) => {
@@ -237,8 +304,7 @@ describe('ToolPartRenderer', () => {
       })
 
       const { unmount } = render(<ToolPartRenderer view={view} />)
-      const trigger = await waitFor(() => screen.getByRole('button'))
-      await user.click(trigger)
+      if (toolName !== 'Write') await user.click(await screen.findByRole('button'))
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText(errorText)).toBeVisible()
       unmount()
@@ -435,17 +501,12 @@ describe('ToolPartRenderer', () => {
       output: 'const visibleReadToken = 1'
     })
     const { unmount } = render(<ToolPartRenderer view={readView} />)
-    const triggerButton = await screen.findByRole('button')
     const fileLink = await screen.findByRole('link', { name: /example\.ts/ })
-    expect(triggerButton.contains(fileLink)).toBe(false)
     expect(fileLink).toHaveAttribute('tabindex', '0')
-
+    expect(screen.queryByRole('button')).toBeNull()
     await user.click(fileLink)
-    expect(triggerButton).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('collapse-content-Read')).not.toBeVisible()
-    await user.click(triggerButton)
-    expect(triggerButton).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByTestId('collapse-content-Read')).toBeVisible()
+    expect(mockState.openArtifactFile).toHaveBeenCalledWith('/repo/example.ts', { line: 12 })
+    expect(screen.queryByText(/visibleReadToken/)).toBeNull()
     unmount()
 
     const grepView = buildView({

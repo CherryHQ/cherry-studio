@@ -5,12 +5,14 @@ import {
   agentDiffSourcePoint,
   agentRightPanelSlot,
   agentWorkspaceInlineStatusSlot,
-  agentWorkspaceProvisionerOptionsSlot
+  agentWorkspaceProvisionerOptionsSlot,
+  agentWorkspaceSourceSlot
 } from '@cherrystudio/plugin-sdk/ui/agent'
 
 import { gitProviderId, gitWorktreeId } from '../contract'
 import vcsPluginSvg from './assets/vcs-plugin.svg'
 import { GitBranchStatusPill } from './GitBranchStatusPill'
+import { GitCloneWorkspaceSource } from './GitCloneWorkspaceSource'
 import { GitDiffPanel, VCS_CHANGES_PANEL_ID } from './GitDiffPanel'
 import { GitLogoIcon } from './GitLogoIcon'
 import { vcsDiffSource } from './vcsDiffSource'
@@ -101,6 +103,14 @@ export const vcsUiPlugin = defineUiPlugin({
     ctx.slots.register(agentWorkspaceInlineStatusSlot, {
       id: 'git-branch-status',
       component: GitBranchStatusPill
+    })
+    ctx.slots.register(agentWorkspaceSourceSlot, {
+      id: 'git-clone',
+      order: 10,
+      labelKey: 'workspace.source.git_clone.label',
+      icon: GitLogoIcon,
+      svgIcon: vcsPluginSvg,
+      component: GitCloneWorkspaceSource
     })
     ctx.slots.register(agentRightPanelSlot, {
       id: VCS_CHANGES_PANEL_ID,

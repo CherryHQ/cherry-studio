@@ -157,6 +157,25 @@ describe('createGitVcsProvider', () => {
     expect(repository).toMatchObject({ root: repo, isLinkedWorktree: false })
     expect(repository?.remotes).toEqual([{ name: 'origin', url: remote }])
 
+    // When `insteadOf` rewrites remote URLs, preserve the raw repo-local configuredUrl as well.
+    sh(repo, 'remote', 'add', 'mirror', 'ssh://git@mirror.example.com/acme/demo.git')
+    const mirrorGit = createGit({
+      shellEnv: async () => ({
+        ...env,
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+        GIT_CONFIG_VALUE_0: 'ssh://git@mirror.example.com/acme/demo.git'
+      }),
+      findExecutable: async (name) => (name === 'git' ? gitPath : null)
+    })
+    const mirrorProvider = createGitVcsProvider(mirrorGit, { tempDir: path.join(tmp, 'tmp-mirror') })
+    const mirroredRepo = await mirrorProvider.detectRepository(repo)
+    expect(mirroredRepo?.remotes).toEqual([
+      { name: 'origin', url: remote },
+      { name: 'mirror', url: remote, configuredUrl: 'ssh://git@mirror.example.com/acme/demo.git' }
+    ])
+    sh(repo, 'remote', 'remove', 'mirror')
+
     const status = await provider.getStatus(repo)
     expect(status).toMatchObject({
       head: { kind: 'branch', name: 'main' },

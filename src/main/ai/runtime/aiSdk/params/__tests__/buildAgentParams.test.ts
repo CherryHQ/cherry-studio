@@ -267,6 +267,109 @@ describe('buildAgentParams provider resolution', () => {
     }
   })
 
+  describe('Command Code outbound requests', () => {
+    const header = 'CommandCode-Session-Id'
+    beforeEach(() => {
+      const key = vi
+        .spyOn(providerService, 'resolveApiKey')
+        .mockReturnValue({ value: 'test-key', apiKeySelection: { attribution: 'unknown' } })
+      return () => key.mockRestore()
+    })
+    async function send(
+      id: string,
+      endpoint: EndpointType = ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      extraHeaders: Record<string, string> = {},
+      headers?: Record<string, string | undefined>,
+      providerId = 'commandcode'
+    ) {
+      const { resolveProviderAiSdkConfig } =
+        await vi.importActual<typeof ProviderConfigModule>('../../../../provider/config')
+      resolveProviderAiSdkConfigMock.mockImplementationOnce(resolveProviderAiSdkConfig)
+      const preset = providerRegistryService.getProviderPreset('commandcode', ['endpointConfigs'])
+      const provider = makeProvider({
+        id: providerId,
+        defaultChatEndpoint: endpoint,
+        endpointConfigs: preset.endpointConfigs ?? undefined,
+        settings: { extraHeaders }
+      })
+      const built = await buildAgentParams({
+        provider,
+        model: makeModel({
+          id: createUniqueModelId(providerId, 'test'),
+          providerId,
+          apiModelId: 'test',
+          endpointTypes: [endpoint]
+        }),
+        signal: undefined,
+        request: { conversation: { id, topicId: id }, requestOptions: { headers } }
+      })
+      const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValue(new Error('request captured'))
+      const model = await resolveLanguageModel<AppProviderSettingsMap>(
+        built.sdkConfig.providerId,
+        { ...built.sdkConfig.providerSettings, fetch },
+        built.sdkConfig.modelId,
+        built.plugins
+      )
+      await expect(
+        generateText({ model, prompt: 'Hi', headers: built.options.headers, maxRetries: 0 })
+      ).rejects.toThrow('request captured')
+      expect(fetch).toHaveBeenCalledTimes(1)
+      const [url, init] = fetch.mock.calls[0]
+      expect(init?.method).toBe('POST')
+      return { url: String(url), headers: new Headers(init?.headers) }
+    }
+
+    it.each([
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, 'chat/completions'],
+      [ENDPOINT_TYPE.OPENAI_RESPONSES, 'responses'],
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES, 'messages']
+    ] as const)('uses the topic across requests to %s', async (endpoint, path) => {
+      for (const id of ['topic-1', 'topic-1', 'topic-2']) {
+        const sent = await send(id, endpoint)
+        expect(sent.url).toBe('https://api.commandcode.ai/provider/v1/' + path)
+        expect(sent.headers.get(header)).toBe(id)
+      }
+    })
+
+    it.each(['会话', 'a'.repeat(257), 'bad\nid'])(
+      'maps invalid session %s to a stable printable identifier',
+      async (id) => {
+        const value = (await send(id)).headers.get(header)
+        expect(value).toMatch(/^[!-~]{1,256}$/)
+        expect((await send(id)).headers.get(header)).toBe(value)
+        expect((await send(id + '2')).headers.get(header)).not.toBe(value)
+      }
+    )
+
+    it('uses a fresh printable session when no identifier is available', async () => {
+      const first = (await send('  ')).headers.get(header)
+      expect(first).toMatch(/^[!-~]{1,256}$/)
+      expect((await send('  ')).headers.get(header)).not.toBe(first)
+    })
+
+    it.each([
+      { extra: 'custom', caller: undefined, expected: 'custom' },
+      { extra: '', caller: 'caller', expected: 'caller' },
+      { extra: '', caller: undefined, expected: 'topic' },
+      { extra: '  ', caller: undefined, expected: 'topic' }
+    ])('preserves overrides and skips empty defaults for $expected ($extra)', async ({ extra, caller, expected }) => {
+      const sent = await send(
+        'topic',
+        undefined,
+        { [header]: extra },
+        { 'COMMANDCODE-SESSION-ID': caller, 'X-Other': 'kept' }
+      )
+      expect(sent.headers.get(header)).toBe(expected)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+
+    it('leaves unrelated compatible providers alone even on the same host', async () => {
+      const sent = await send('topic', undefined, { 'X-Other': 'kept' }, undefined, 'custom')
+      expect(sent.headers.has(header)).toBe(false)
+      expect(sent.headers.get('X-Other')).toBe('kept')
+    })
+  })
+
   it('fills the conversation header a provider declares from the request conversation', async () => {
     resolveProviderAiSdkConfigMock.mockResolvedValue({
       config: { providerId: 'openai-compatible', providerSettings: {}, conversationHeader: 'x-opencode-session' },
@@ -296,6 +399,13 @@ describe('buildAgentParams provider resolution', () => {
   })
 
   it.each([
+    {
+      scenario: 'Command Code repair',
+      sessionHeader: 'CommandCode-Session-Id',
+      content: ['{"query":"fixed"}'],
+      attempts: 1,
+      repaired: true
+    },
     { scenario: 'valid on first response', content: ['{"query":"fixed"}'], attempts: 1, repaired: true },
     {
       scenario: 'caller session override',
@@ -332,14 +442,23 @@ describe('buildAgentParams provider resolution', () => {
     }
   ])(
     'repairs tool arguments on the same model and session when $scenario',
-    async ({ callerHeaders, content, maxRetries, finishReason = 'stop', attempts, repaired: valid }) => {
+    async ({
+      sessionHeader = 'x-opencode-session',
+      callerHeaders,
+      content,
+      maxRetries,
+      finishReason = 'stop',
+      attempts,
+      repaired: valid
+    }) => {
+      const providerId = sessionHeader === 'CommandCode-Session-Id' ? 'commandcode' : 'opencode'
       const outgoing: Headers[] = []
       resolveProviderAiSdkConfigMock.mockResolvedValue({
         config: {
           providerId: 'openai-compatible',
-          conversationHeader: 'x-opencode-session',
+          conversationHeader: sessionHeader,
           providerSettings: {
-            name: 'opencode',
+            name: providerId,
             baseURL: 'https://provider.test/v1',
             fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
               const responseContent = content[outgoing.length]
@@ -361,8 +480,8 @@ describe('buildAgentParams provider resolution', () => {
       const { options } = await buildAgentParams({
         request: { conversation: CONVERSATION, requestOptions: { headers: callerHeaders, maxRetries } },
         signal: undefined,
-        provider: makeProvider({ id: 'opencode' }),
-        model: makeModel({ id: 'opencode::glm-5', providerId: 'opencode', apiModelId: 'glm-5' })
+        provider: makeProvider({ id: providerId }),
+        model: makeModel({ id: createUniqueModelId(providerId, 'glm-5'), providerId, apiModelId: 'glm-5' })
       })
       const repaired = await options.repairToolCall!({
         system: undefined,
@@ -380,7 +499,7 @@ describe('buildAgentParams provider resolution', () => {
       else expect(repaired).toBeNull()
       expect(outgoing).toHaveLength(attempts)
       for (const headers of outgoing) {
-        expect(headers.get('x-opencode-session')).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
+        expect(headers.get(sessionHeader)).toBe(callerHeaders ? 'caller-session' : CONVERSATION.id)
       }
     }
   )
