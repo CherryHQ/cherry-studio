@@ -22,4 +22,4 @@ Status: implemented
 
 ## 验证
 
-- 回归 —— `pnpm vitest run --project main src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts`：全局启用的内建技能 ID 可创建、可预览为可用；全局禁用与未知技能 ID 仍被拒绝，预览不可用。
+- 回归 —— `pnpm vitest run --project main src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts`：全局启用的内建技能 ID 可创建、可预览为可用；全局禁用与未知技能 ID 仍被拒绝，预览不可用；按智能体禁用的内建技能在 `skillIds` 中点名时可预览为可用，且其存储的 `agent_skill` 行翻转为启用（通过 `listJoinByAgent` 断言，而非默认启用的投影）。

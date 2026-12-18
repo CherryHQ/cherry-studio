@@ -22,4 +22,4 @@ Globally-enabled builtin skill ids are approvable in Agent config approvals; cre
 
 ## Verification
 
-- Regression — `pnpm vitest run --project main src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts`: globally-enabled builtin skill ids create and preview as usable; globally-disabled and unknown skill ids still reject with an unusable preview.
+- Regression — `pnpm vitest run --project main src/main/ai/mcp/servers/__tests__/agentConfigTools.integration.test.ts`: globally-enabled builtin skill ids create and preview as usable; globally-disabled and unknown skill ids still reject with an unusable preview; a builtin disabled for one Agent previews as usable when named in `skillIds` and its stored `agent_skill` row flips to enabled (asserted via `listJoinByAgent`, not the default-on projection).

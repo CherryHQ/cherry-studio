@@ -731,6 +731,36 @@ describe('Agent create and configure tools', () => {
       expect(skillEnabledFor('target', USER_SKILL)).toBe(true)
     })
 
+    // Catches a named built-in that validates but is dropped before the write: the stored join row must flip to enabled.
+    it('re-enables a built-in skill disabled for this Agent when it is named in skillIds', async () => {
+      seedAgent('target')
+      agentGlobalSkillService.upsertJoin('target', BUILTIN_SKILL, false)
+      expect(skillEnabledFor('target', BUILTIN_SKILL)).toBe(false)
+      expect(agentGlobalSkillService.listJoinByAgent('target')).toContainEqual({
+        skillId: BUILTIN_SKILL,
+        isEnabled: false
+      })
+
+      const approvalId = pendingApproval('mcp__assistant__update_agent', {
+        agentId: 'target',
+        skillIds: [BUILTIN_SKILL]
+      })
+      expect(previewAgentConfigChange(approvalId)).toMatchObject({
+        ok: true,
+        summary: [expect.stringContaining('Built-in')]
+      })
+      const input = prepareAgentConfigApproval(approvalId, { approved: true }).executionInput!()
+
+      const result = await callBuiltinTool(assistantServer, 'update_agent', input)
+
+      expect(result.isError, toolText(result)).not.toBe(true)
+      expect(agentGlobalSkillService.listJoinByAgent('target')).toContainEqual({
+        skillId: BUILTIN_SKILL,
+        isEnabled: true
+      })
+      expect(skillEnabledFor('target', BUILTIN_SKILL)).toBe(true)
+    })
+
     it('shows a schedule-only heartbeat change while the heartbeat is off', () => {
       seedAgent('target')
 
