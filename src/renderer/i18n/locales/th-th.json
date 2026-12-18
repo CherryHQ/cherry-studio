@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "ผู้ให้บริการขัดข้องชั่วคราว เชื่อมต่อผู้ให้บริการได้ แต่โมเดลนี้ล้มเหลวในขณะนี้",
   "settings.models.check.unavailable.title": "โมเดลนี้ไม่พร้อมใช้งานในขณะนี้",
   "settings.models.check.unavailable.unknown": "สถานะที่ไม่รู้จัก ผู้ให้บริการไม่ได้อธิบายว่าเหตุใดโมเดลนี้จึงไม่พร้อมใช้งาน",
-  "settings.models.check.unavailable.unsupported": "ไม่รองรับสำหรับคีย์หรือเอนด์พอยต์นี้ โปรดตรวจสอบประเภทโมเดลและสิทธิ์ของคีย์",
   "settings.models.check.unavailable.view_alternatives": "ดูตัวเลือกอื่น",
   "settings.models.collapse_all": "ยุบทั้งหมด",
   "settings.models.context_management.compress_enabled": "บีบอัดอัตโนมัติ",

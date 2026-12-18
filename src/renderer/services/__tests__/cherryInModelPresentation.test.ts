@@ -6,9 +6,10 @@ import { getCherryInSelectorPresentation } from '../cherryInModelPresentation'
 
 const readValidMock = vi.hoisted(() => vi.fn())
 
-vi.mock('../cherryInAvailabilityCache', () => ({
-  readValidCherryInAvailability: readValidMock,
-  createCherryInModelFingerprint: vi.fn(() => 'fingerprint')
+vi.mock('@renderer/services/cherryInAvailabilityService', () => ({
+  cherryInAvailabilityService: {
+    readValid: readValidMock
+  }
 }))
 
 const t = ((key: string) => key) as unknown as Parameters<typeof getCherryInSelectorPresentation>[2]

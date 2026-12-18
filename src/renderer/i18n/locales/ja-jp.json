@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "一時的なプロバイダー障害です。プロバイダーには到達できますが、このモデルは現在失敗しています。",
   "settings.models.check.unavailable.title": "このモデルは現在利用できません",
   "settings.models.check.unavailable.unknown": "不明な状態です。プロバイダーは利用できない理由を説明していません。",
-  "settings.models.check.unavailable.unsupported": "このキーまたはエンドポイントではサポートされていません。モデルの種類とキーの権限を確認してください。",
   "settings.models.check.unavailable.view_alternatives": "代替モデルを見る",
   "settings.models.collapse_all": "すべて折りたたむ",
   "settings.models.context_management.compress_enabled": "自動圧縮",

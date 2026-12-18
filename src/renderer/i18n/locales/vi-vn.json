@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Lỗi tạm thời của nhà cung cấp. Nhà cung cấp vẫn truy cập được nhưng mô hình này vừa thất bại.",
   "settings.models.check.unavailable.title": "Mô hình này hiện không khả dụng",
   "settings.models.check.unavailable.unknown": "Trạng thái không xác định. Nhà cung cấp không giải thích lý do mô hình không khả dụng.",
-  "settings.models.check.unavailable.unsupported": "Không được hỗ trợ cho khóa hoặc endpoint này. Kiểm tra loại mô hình và quyền của khóa.",
   "settings.models.check.unavailable.view_alternatives": "Xem các lựa chọn thay thế",
   "settings.models.collapse_all": "Thu gọn tất cả",
   "settings.models.context_management.compress_enabled": "Tự động nén",

@@ -3,11 +3,11 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger } from '@cherrystudio/ui'
-import { readValidCherryInAvailability } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import {
   classifyCherryInUnavailable,
@@ -26,7 +26,6 @@ const CHERRYIN_REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
   retired: 'settings.models.check.unavailable.retired',
   free_tier_changed: 'settings.models.check.unavailable.free_tier_changed',
   temporary: 'settings.models.check.unavailable.temporary',
-  unsupported: 'settings.models.check.unavailable.unsupported',
   unknown: 'settings.models.check.unavailable.unknown'
 }
 
@@ -63,7 +62,7 @@ function CherryInUnavailableBlock({
     const ids = new Set(failedModelIds ?? [])
     for (const candidate of providerModels) {
       if (candidate.id === result.model.id) continue
-      if (readValidCherryInAvailability(candidate)?.kind === 'failed') ids.add(candidate.id)
+      if (cherryInAvailabilityService.readValid(candidate)?.kind === 'failed') ids.add(candidate.id)
     }
     return ids
   }, [failedModelIds, providerModels, result.model.id])
@@ -169,13 +168,15 @@ export default function ModelCheckStatus({
   // Skipped rows never show unavailable guidance (no probe ran). Partial
   // successes stay selectable; only completely failed rows do. A single-key
   // failure while other keys are enabled is key-specific evidence, not
-  // model-wide: ordinary requests fall back across enabled keys.
+  // model-wide: ordinary requests fall back across enabled keys. Deprecation
+  // is metadata, independent of credential coverage: a single-key pass must
+  // not suppress the retired explanation for a deprecated row.
   const isCherryInFailed =
     isCherryInModelTarget(result.model, provider) &&
     result.kind !== 'skipped' &&
     result.kind !== 'checking' &&
-    result.allEnabledCredentialsChecked !== false &&
-    (result.model.isDeprecated === true || (result.kind === 'failed' && isModelCompletelyFailed(result)))
+    (result.model.isDeprecated === true ||
+      (result.allEnabledCredentialsChecked !== false && result.kind === 'failed' && isModelCompletelyFailed(result)))
 
   if (result.kind === 'checking') {
     return (

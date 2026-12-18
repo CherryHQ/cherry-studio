@@ -135,4 +135,21 @@ describe('useModelCheckCredentials', () => {
     rerender()
     await waitFor(() => expect(result.current.credentialChangeVersion).toBe(2))
   })
+
+  it('invalidates prior evidence when the refreshed selection is unavailable', async () => {
+    // The refreshed list disables the selected key, so resolution throws
+    // before any probe runs. The refreshed fingerprint must not be accepted:
+    // stale health summaries from the previous credential set are invalidated.
+    const refreshed = apiKeyEntries.map((entry) => (entry.id === 'key-2' ? { ...entry, isEnabled: false } : entry))
+    refetchApiKeysMock.mockResolvedValueOnce({ keys: refreshed })
+    const { result, rerender } = renderHook(() => useModelCheckCredentials('openai'))
+
+    await expect(
+      result.current.prepareCredentials({ mode: 'single', keyId: 'key-2' }, new AbortController().signal)
+    ).rejects.toMatchObject({ code: 'api_key_unavailable' })
+
+    apiKeyEntries = refreshed
+    rerender()
+    await waitFor(() => expect(result.current.credentialChangeVersion).toBeGreaterThan(0))
+  })
 })

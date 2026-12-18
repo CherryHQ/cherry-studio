@@ -6,7 +6,6 @@ import { useTranslation } from 'react-i18next'
 import { Avatar, AvatarFallback, Button, Tooltip } from '@cherrystudio/ui'
 import { useIcon } from '@cherrystudio/ui/icons'
 import { cn } from '@cherrystudio/ui/lib/utils'
-import { getCherryInSelectorPresentation } from '@renderer/components/cherryIn/cherryInModelPresentation'
 import {
   ModelSelector,
   ModelSelectorDetailCardContent,
@@ -19,6 +18,7 @@ import { useCherryCloudAmdStatus } from '@renderer/hooks/useCherryCloudAmdStatus
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviders } from '@renderer/hooks/useProvider'
 import { startCherryCloudSubscription } from '@renderer/services/cherryCloudSubscription'
+import { getCherryInSelectorPresentation } from '@renderer/services/cherryInModelPresentation'
 import { getModelLogoRef } from '@renderer/utils/model'
 import {
   CHERRY_CLOUD_PROVIDER_ID,

@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Fallo temporal del proveedor. El proveedor es accesible pero este modelo falló ahora mismo.",
   "settings.models.check.unavailable.title": "Este modelo no está disponible actualmente",
   "settings.models.check.unavailable.unknown": "Estado desconocido. El proveedor no explicó por qué este modelo no está disponible.",
-  "settings.models.check.unavailable.unsupported": "No compatible con esta clave o endpoint. Compruebe el tipo de modelo y los permisos de la clave.",
   "settings.models.check.unavailable.view_alternatives": "Ver alternativas",
   "settings.models.collapse_all": "Contraer todo",
   "settings.models.context_management.compress_enabled": "Comprimir automáticamente",

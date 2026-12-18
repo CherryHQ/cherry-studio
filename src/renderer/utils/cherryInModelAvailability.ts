@@ -15,16 +15,14 @@ import { matchesPreset } from '@shared/utils/provider'
 
 export const CHERRYIN_PROVIDER_ID = 'cherryin'
 
-export type CherryInUnavailableReason = 'retired' | 'free_tier_changed' | 'temporary' | 'unsupported' | 'unknown'
+export type CherryInUnavailableReason = 'retired' | 'free_tier_changed' | 'temporary' | 'unknown'
 
 export interface CherryInUnavailableInput {
   errorText?: string
   status?: number
   providerErrorCategory?: string
-  isDelisted?: boolean
   isDeprecated?: boolean
   hasReplaceWith?: boolean
-  isSkippedUnsupported?: boolean
 }
 
 export function isCherryInProviderId(providerId: string): boolean {
@@ -96,19 +94,19 @@ function hasFreeTierSignal(text: string): boolean {
  * Unknown provider states are returned as `unknown`, never guessed.
  *
  * Only explicit signals earn a specific reason:
- * - retired: delisted/deprecated/replaced metadata, the deprecated taxonomy,
+ * - retired: deprecated/replaced metadata, the deprecated taxonomy,
  *   or an explicit retired/sunset/discontinued message.
  * - free_tier_changed: quota taxonomy plus an explicit free/trial signal.
  *   Paid balance exhaustion without a free signal stays unknown.
  * - temporary: server (including 5xx) or rate-limit taxonomy, where the
  *   provider demonstrably answered. Network/stream/proxy/auth failures stay
  *   unknown because reachability or ownership cannot be proven from text alone.
- * - unsupported: only deliberately skipped probes (e.g. TTS/STT) whose
- *   probe cannot run. Auth/permission/region/bad-request stay unknown.
+ *
+ * There is deliberately no `unsupported` reason: skipped probes never enter
+ * unavailable guidance, so no production evidence can earn one.
  */
 export function classifyCherryInUnavailable(input: CherryInUnavailableInput): CherryInUnavailableReason {
-  if (input.isDelisted || input.isDeprecated || input.hasReplaceWith) return 'retired'
-  if (input.isSkippedUnsupported) return 'unsupported'
+  if (input.isDeprecated || input.hasReplaceWith) return 'retired'
 
   const text = input.errorText ?? ''
   const category =

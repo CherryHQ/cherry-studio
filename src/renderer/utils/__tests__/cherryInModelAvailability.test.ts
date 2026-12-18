@@ -29,8 +29,7 @@ const candidate = (overrides: Record<string, unknown> = {}) =>
   })
 
 describe('classifyCherryInUnavailable', () => {
-  it('treats delisted, deprecated, or replaced models as retired', () => {
-    expect(classifyCherryInUnavailable({ isDelisted: true })).toBe('retired')
+  it('treats deprecated or replaced models as retired', () => {
     expect(classifyCherryInUnavailable({ isDeprecated: true })).toBe('retired')
     expect(classifyCherryInUnavailable({ hasReplaceWith: true })).toBe('retired')
   })
@@ -119,7 +118,6 @@ describe('classifyCherryInUnavailable', () => {
     expect(classifyCherryInUnavailable({ errorText: 'fetch failed' })).toBe('unknown')
     expect(classifyCherryInUnavailable({ errorText: '401 unauthorized' })).toBe('unknown')
     expect(classifyCherryInUnavailable({ errorText: '403 forbidden', status: 403 })).toBe('unknown')
-    expect(classifyCherryInUnavailable({ isSkippedUnsupported: true })).toBe('unsupported')
   })
 
   it('labels unknown states as unknown rather than guessing', () => {

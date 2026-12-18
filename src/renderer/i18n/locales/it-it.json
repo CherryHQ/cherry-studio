@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Errore temporaneo del provider. Il provider è raggiungibile ma questo modello non ha risposto.",
   "settings.models.check.unavailable.title": "Questo modello non è attualmente disponibile",
   "settings.models.check.unavailable.unknown": "Stato sconosciuto. Il provider non ha spiegato perché questo modello non è disponibile.",
-  "settings.models.check.unavailable.unsupported": "Non supportato per questa chiave o endpoint. Controlla il tipo di modello e i permessi della chiave.",
   "settings.models.check.unavailable.view_alternatives": "Vedi alternative",
   "settings.models.collapse_all": "Comprimi tutti",
   "settings.models.context_management.compress_enabled": "Compressione automatica",

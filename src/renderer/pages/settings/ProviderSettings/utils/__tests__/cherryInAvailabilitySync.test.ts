@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import {
-  clearCherryInAvailability,
-  createCherryInConnectionFingerprint,
-  createCherryInModelFingerprint,
-  readCherryInAvailability
-} from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import type { SerializedError } from '@renderer/types/error'
 import { ModelSchema } from '@shared/data/types/model'
 import type { Model } from '@shared/data/types/model'
@@ -59,7 +54,7 @@ function failedStatus(model: Model, error: SerializedError): ModelWithStatus {
 
 afterEach(() => {
   for (const id of createdIds.splice(0)) {
-    clearCherryInAvailability(id as Model['id'])
+    cherryInAvailabilityService.clear(id as Model['id'])
   }
 })
 
@@ -71,7 +66,7 @@ describe('syncCherryInAvailability', () => {
       { id: 'cherryin' },
       { allEnabledCredentialsChecked: true }
     )
-    expect(readCherryInAvailability(model.id)?.kind).toBe('failed')
+    expect(cherryInAvailabilityService.read(model.id)?.kind).toBe('failed')
   })
 
   it('retains completed failure across checking and skipped rows', () => {
@@ -84,7 +79,7 @@ describe('syncCherryInAvailability', () => {
       { kind: 'checking', model, status: HealthStatus.NOT_CHECKED, keyResults: [], checking: true },
       provider
     )
-    expect(readCherryInAvailability(model.id)?.kind).toBe('failed')
+    expect(cherryInAvailabilityService.read(model.id)?.kind).toBe('failed')
     syncCherryInAvailability(
       {
         kind: 'skipped',
@@ -96,7 +91,7 @@ describe('syncCherryInAvailability', () => {
       },
       provider
     )
-    expect(readCherryInAvailability(model.id)?.kind).toBe('failed')
+    expect(cherryInAvailabilityService.read(model.id)?.kind).toBe('failed')
   })
 
   it('retains evidence on partial-coverage failure but records partial-coverage success', () => {
@@ -105,7 +100,7 @@ describe('syncCherryInAvailability', () => {
     syncCherryInAvailability(failedStatus(model, { name: 'Error', message: 'boom', stack: null }), provider, {
       allEnabledCredentialsChecked: true
     })
-    const before = readCherryInAvailability(model.id)
+    const before = cherryInAvailabilityService.read(model.id)
     // Single-key failure while other keys are enabled: not proof of unavailability.
     syncCherryInAvailability(
       failedStatus(model, { name: 'Error', message: 'other key rejected', stack: null }),
@@ -114,7 +109,7 @@ describe('syncCherryInAvailability', () => {
         allEnabledCredentialsChecked: false
       }
     )
-    expect(readCherryInAvailability(model.id)).toEqual(before)
+    expect(cherryInAvailabilityService.read(model.id)).toEqual(before)
     // A single-key pass proves the model serves requests via rotation.
     syncCherryInAvailability(
       {
@@ -128,7 +123,7 @@ describe('syncCherryInAvailability', () => {
       provider,
       { allEnabledCredentialsChecked: false }
     )
-    expect(readCherryInAvailability(model.id)?.kind).toBe('ok')
+    expect(cherryInAvailabilityService.read(model.id)?.kind).toBe('ok')
   })
 
   it('ignores partial-coverage failures with no prior evidence', () => {
@@ -138,7 +133,7 @@ describe('syncCherryInAvailability', () => {
       { id: 'cherryin' },
       { allEnabledCredentialsChecked: false }
     )
-    expect(readCherryInAvailability(model.id)).toBeUndefined()
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
   })
 
   it('syncs duplicated CherryIN instances via preset identity', () => {
@@ -149,7 +144,7 @@ describe('syncCherryInAvailability', () => {
       { id: 'custom-cherryin', presetProviderId: 'cherryin' },
       { allEnabledCredentialsChecked: true }
     )
-    expect(readCherryInAvailability(model.id)?.kind).toBe('failed')
+    expect(cherryInAvailabilityService.read(model.id)?.kind).toBe('failed')
   })
 
   it('preserves structured status and category through the navigation fallback', () => {
@@ -167,14 +162,14 @@ describe('syncCherryInAvailability', () => {
     )
     const fallback = getCherryInFallbackStatus(model, { id: 'cherryin' })
     expect(fallback?.kind).toBe('failed')
-    expect(fallback?.checkedAt).toBe(readCherryInAvailability(model.id)?.checkedAt)
+    expect(fallback?.checkedAt).toBe(cherryInAvailabilityService.read(model.id)?.checkedAt)
     const error = (fallback as { error?: Record<string, unknown> })?.error
     expect(error?.statusCode).toBe(503)
     expect(error?.providerErrorCategory).toBe('server')
   })
 })
 
-describe('createCherryInConnectionFingerprint', () => {
+describe('cherryInAvailabilityService.createConnectionFingerprint', () => {
   it('covers secondary endpoints, headers, api version and auth type', () => {
     const base = {
       id: 'cherryin',
@@ -196,23 +191,59 @@ describe('createCherryInConnectionFingerprint', () => {
       settings: { ...base.settings },
       authType: base.authType
     } as unknown as Provider
-    expect(createCherryInConnectionFingerprint(withSecondary)).not.toBe(createCherryInConnectionFingerprint(base))
-    expect(createCherryInConnectionFingerprint(withHeaders)).not.toBe(createCherryInConnectionFingerprint(base))
-    expect(createCherryInConnectionFingerprint(base)).toBe(createCherryInConnectionFingerprint(copy))
+    expect(cherryInAvailabilityService.createConnectionFingerprint(withSecondary)).not.toBe(
+      cherryInAvailabilityService.createConnectionFingerprint(base)
+    )
+    expect(cherryInAvailabilityService.createConnectionFingerprint(withHeaders)).not.toBe(
+      cherryInAvailabilityService.createConnectionFingerprint(base)
+    )
+    expect(cherryInAvailabilityService.createConnectionFingerprint(base)).toBe(
+      cherryInAvailabilityService.createConnectionFingerprint(copy)
+    )
   })
 
   it('invalidates when the provider default chat endpoint changes', () => {
     const base = { id: 'cherryin', settings: {} } as unknown as Provider
     const switched = { ...base, defaultChatEndpoint: 'openai-responses' } as unknown as Provider
-    expect(createCherryInConnectionFingerprint(switched)).not.toBe(createCherryInConnectionFingerprint(base))
+    expect(cherryInAvailabilityService.createConnectionFingerprint(switched)).not.toBe(
+      cherryInAvailabilityService.createConnectionFingerprint(base)
+    )
   })
 })
 
-describe('createCherryInModelFingerprint', () => {
+describe('cherryInAvailabilityService.createModelFingerprint', () => {
   it('invalidates when supportsStreaming changes', () => {
     const model = cherryInModel()
-    const streaming = createCherryInModelFingerprint(model)
-    const nonStreaming = createCherryInModelFingerprint({ ...model, supportsStreaming: false })
+    const streaming = cherryInAvailabilityService.createModelFingerprint(model)
+    const nonStreaming = cherryInAvailabilityService.createModelFingerprint({ ...model, supportsStreaming: false })
     expect(nonStreaming).not.toBe(streaming)
+  })
+})
+
+describe('cherryInAvailabilityService.clearForProvider', () => {
+  it('clears only summaries registered to that exact provider id', () => {
+    const model = cherryInModel()
+    const otherModel = { ...cherryInModel(), id: 'cherryin2::sync-test-other' as Model['id'], providerId: 'cherryin2' }
+    createdIds.push(otherModel.id)
+    const fingerprint = cherryInAvailabilityService.createModelFingerprint(model)
+    cherryInAvailabilityService.write({
+      modelId: model.id,
+      providerId: model.providerId,
+      kind: 'failed',
+      checkedAt: Date.now(),
+      fingerprint
+    })
+    cherryInAvailabilityService.write({
+      modelId: otherModel.id,
+      providerId: otherModel.providerId,
+      kind: 'failed',
+      checkedAt: Date.now(),
+      fingerprint: cherryInAvailabilityService.createModelFingerprint(otherModel)
+    })
+
+    cherryInAvailabilityService.clearForProvider('cherryin')
+
+    expect(cherryInAvailabilityService.read(model.id)).toBeUndefined()
+    expect(cherryInAvailabilityService.read(otherModel.id)?.kind).toBe('failed')
   })
 })

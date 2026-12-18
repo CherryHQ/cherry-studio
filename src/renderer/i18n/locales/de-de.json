@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Vorübergehender Anbieterfehler. Der Anbieter ist erreichbar, aber dieses Modell ist gerade fehlgeschlagen.",
   "settings.models.check.unavailable.title": "Dieses Modell ist derzeit nicht verfügbar",
   "settings.models.check.unavailable.unknown": "Unbekannter Status. Der Anbieter hat nicht erklärt, warum dieses Modell nicht verfügbar ist.",
-  "settings.models.check.unavailable.unsupported": "Für diesen Schlüssel oder Endpunkt nicht unterstützt. Modelltyp und Schlüsselberechtigungen prüfen.",
   "settings.models.check.unavailable.view_alternatives": "Alternativen ansehen",
   "settings.models.collapse_all": "Alle einklappen",
   "settings.models.context_management.compress_enabled": "Automatisch komprimieren",

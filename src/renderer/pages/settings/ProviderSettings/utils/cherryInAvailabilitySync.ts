@@ -1,11 +1,7 @@
-import {
-  createCherryInModelFingerprint,
-  readValidCherryInAvailability,
-  writeCherryInAvailability
-} from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import type { ModelWithStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { HealthStatus } from '@renderer/pages/settings/ProviderSettings/types/healthCheck'
 import { isModelCompletelyFailed } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { healthCheckErrorToDisplayString } from '@renderer/services/modelHealthCheck'
 import {
   getCherryInStructuredStatus,
@@ -44,9 +40,9 @@ export function syncCherryInAvailability(
     return
   }
   const checkedAt = status.checkedAt ?? Date.now()
-  const fingerprint = createCherryInModelFingerprint(status.model)
+  const fingerprint = cherryInAvailabilityService.createModelFingerprint(status.model)
   if (status.kind === 'ok' || !isModelCompletelyFailed(status)) {
-    writeCherryInAvailability({
+    cherryInAvailabilityService.write({
       modelId: status.model.id,
       providerId: status.model.providerId,
       kind: 'ok',
@@ -65,7 +61,7 @@ export function syncCherryInAvailability(
     healthCheckErrorToDisplayString(
       (terminal as Parameters<typeof healthCheckErrorToDisplayString>[0]) ?? firstFailed
     ) || undefined
-  writeCherryInAvailability({
+  cherryInAvailabilityService.write({
     modelId: status.model.id,
     providerId: status.model.providerId,
     kind: 'failed',
@@ -90,7 +86,7 @@ export function getCherryInFallbackStatus(
   provider?: Pick<Provider, 'id' | 'presetProviderId'> | null
 ): ModelWithStatus | undefined {
   if (!isCherryInModelTarget(model, provider)) return undefined
-  const summary = readValidCherryInAvailability(model)
+  const summary = cherryInAvailabilityService.readValid(model)
   if (!summary || summary.kind !== 'failed') return undefined
   // Preserve the summary's structured evidence so the popover classifies the
   // same way as the selector: the aggregate display text alone loses the HTTP

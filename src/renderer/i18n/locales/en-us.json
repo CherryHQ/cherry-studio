@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Temporary provider failure. The provider is reachable but this model failed right now.",
   "settings.models.check.unavailable.title": "This model is currently unavailable",
   "settings.models.check.unavailable.unknown": "Unknown state. The provider did not explain why this model is unavailable.",
-  "settings.models.check.unavailable.unsupported": "Not supported for this key or endpoint. Check the model type and key permissions.",
   "settings.models.check.unavailable.view_alternatives": "View alternatives",
   "settings.models.collapse_all": "Collapse all",
   "settings.models.context_management.compress_enabled": "Auto compress",

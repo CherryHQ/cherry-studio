@@ -8,13 +8,12 @@ import {
 import type { Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
-import { readValidCherryInAvailability } from './cherryInAvailabilityCache'
+import { cherryInAvailabilityService } from './cherryInAvailabilityService'
 
 const REASON_I18N_KEYS: Record<CherryInUnavailableReason, string> = {
   retired: 'settings.models.check.unavailable.retired',
   free_tier_changed: 'settings.models.check.unavailable.free_tier_changed',
   temporary: 'settings.models.check.unavailable.temporary',
-  unsupported: 'settings.models.check.unavailable.unsupported',
   unknown: 'settings.models.check.unavailable.unknown'
 }
 
@@ -34,7 +33,7 @@ export function getCherryInSelectorPresentation(
 ): { disabled: boolean; description: string } | undefined {
   if (!isCherryInModelTarget(model, provider)) return undefined
   if (!model.isDeprecated) {
-    const summary = readValidCherryInAvailability(model)
+    const summary = cherryInAvailabilityService.readValid(model)
     if (!summary || summary.kind !== 'failed') return undefined
     const reason = classifyCherryInUnavailable({
       errorText: summary.errorText,

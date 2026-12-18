@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Προσωρινή αποτυχία παρόχου. Ο πάροχος είναι προσβάσιμος αλλά το μοντέλο απέτυχε μόλις τώρα.",
   "settings.models.check.unavailable.title": "Αυτό το μοντέλο δεν είναι διαθέσιμο αυτή τη στιγμή",
   "settings.models.check.unavailable.unknown": "Άγνωστη κατάσταση. Ο πάροχος δεν εξήγησε γιατί το μοντέλο δεν είναι διαθέσιμο.",
-  "settings.models.check.unavailable.unsupported": "Δεν υποστηρίζεται για αυτό το κλειδί ή το endpoint. Ελέγξτε τον τύπο μοντέλου και τα δικαιώματα του κλειδιού.",
   "settings.models.check.unavailable.view_alternatives": "Προβολή εναλλακτικών",
   "settings.models.collapse_all": "Σύμπτυξη όλων",
   "settings.models.context_management.compress_enabled": "Αυτόματη συμπίεση",

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { loggerService } from '@logger'
-import { createCherryInConnectionFingerprint } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import type {
@@ -16,6 +15,7 @@ import {
   ModelCheckCredentialsError
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
 import { enableProviderWhenModelsAvailable } from '@renderer/pages/settings/ProviderSettings/utils/providerEnablement'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
@@ -32,7 +32,10 @@ export function useProviderConnectionCheck(providerId: string, credentialsState:
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
   const { apiHost, anthropicApiHost } = useProviderEndpoints(provider)
   // Any endpoint/header/auth change invalidates the single result along with the hosts.
-  const connectionFingerprint = useMemo(() => createCherryInConnectionFingerprint(provider), [provider])
+  const connectionFingerprint = useMemo(
+    () => cherryInAvailabilityService.createConnectionFingerprint(provider),
+    [provider]
+  )
   const { i18n } = useTranslation()
   const { canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
   const [isSingleModelChecking, setIsSingleModelChecking] = useState(false)

@@ -6295,7 +6295,6 @@
   "settings.models.check.unavailable.temporary": "Временный сбой провайдера. Провайдер доступен, но эта модель сейчас не отвечает.",
   "settings.models.check.unavailable.title": "Эта модель сейчас недоступна",
   "settings.models.check.unavailable.unknown": "Неизвестное состояние. Провайдер не объяснил, почему модель недоступна.",
-  "settings.models.check.unavailable.unsupported": "Не поддерживается для данного ключа или эндпоинта. Проверьте тип модели и права ключа.",
   "settings.models.check.unavailable.view_alternatives": "Показать альтернативы",
   "settings.models.collapse_all": "Свернуть все",
   "settings.models.context_management.compress_enabled": "Автоматическое сжатие",

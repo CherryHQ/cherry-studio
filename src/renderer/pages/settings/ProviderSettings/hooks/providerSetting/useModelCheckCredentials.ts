@@ -82,11 +82,24 @@ export function useModelCheckCredentials(providerId: string): ModelCheckCredenti
         signal.throwIfAborted()
 
         const latestEntries = getRefetchedApiKeyEntries(refetched, apiKeyEntries)
+        let credentials: ModelCheckCredential[]
+        try {
+          credentials = resolveModelCheckCredentials(latestEntries, selection, {
+            canSelectApiKey,
+            requiresApiKey
+          })
+        } catch (error) {
+          // Resolution failed before any probe ran (e.g. the refreshed list
+          // makes the selected credential unavailable). Do not accept the
+          // refreshed fingerprint — the effect above may already have recorded
+          // it while preparation was in flight — and invalidate prior health
+          // evidence instead of leaving stale summaries active.
+          acceptedCredentialFingerprintRef.current = null
+          setCredentialChangeVersion((current) => current + 1)
+          throw error
+        }
+        // Only a successfully resolved snapshot counts as accepted.
         acceptedCredentialFingerprintRef.current = createCredentialFingerprint(latestEntries)
-        const credentials = resolveModelCheckCredentials(latestEntries, selection, {
-          canSelectApiKey,
-          requiresApiKey
-        })
         // Coverage must come from the same refreshed snapshot the probe uses —
         // never from the render-time `apiKeyEntries` closure, which can miss a
         // newly saved key when a prior refresh failed.

@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { EmptyState } from '@cherrystudio/ui'
-import { readValidCherryInAvailability } from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import LoadingIcon from '@renderer/components/icons/LoadingIcon'
 import { DynamicVirtualList } from '@renderer/components/VirtualList'
 import { useModels } from '@renderer/hooks/useModel'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { isCherryInModelTarget } from '@renderer/utils/cherryInModelAvailability'
 import { cn } from '@renderer/utils/style'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
@@ -118,7 +118,7 @@ const ModelListSections: React.FC<ModelListSectionsProps> = ({
     const latest = new Map<string, { kind: 'failed' | 'ok'; checkedAt: number }>()
     for (const model of catalog) {
       if (!isCherryInModelTarget(model, provider)) continue
-      const summary = readValidCherryInAvailability(model)
+      const summary = cherryInAvailabilityService.readValid(model)
       if (summary) latest.set(model.id, { kind: summary.kind, checkedAt: summary.checkedAt })
     }
     const reconcileVolatile = (status: ModelWithStatus) => {

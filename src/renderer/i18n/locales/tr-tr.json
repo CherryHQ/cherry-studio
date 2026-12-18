@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "Geçici sağlayıcı hatası. Sağlayıcıya erişilebiliyor ancak bu model şu anda başarısız oldu.",
   "settings.models.check.unavailable.title": "Bu model şu anda kullanılamıyor",
   "settings.models.check.unavailable.unknown": "Bilinmeyen durum. Sağlayıcı bu modelin neden kullanılamadığını açıklamadı.",
-  "settings.models.check.unavailable.unsupported": "Bu anahtar veya uç nokta için desteklenmiyor. Model türünü ve anahtar izinlerini kontrol edin.",
   "settings.models.check.unavailable.view_alternatives": "Alternatifleri görüntüle",
   "settings.models.collapse_all": "Tümünü daralt",
   "settings.models.context_management.compress_enabled": "Otomatik sıkıştır",

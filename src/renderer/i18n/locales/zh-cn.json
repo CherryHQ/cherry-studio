@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "临时性提供商故障，提供商连接正常，但该模型当前检查失败。",
   "settings.models.check.unavailable.title": "该模型当前不可用",
   "settings.models.check.unavailable.unknown": "未知状态，提供商未说明该模型不可用的原因。",
-  "settings.models.check.unavailable.unsupported": "当前密钥或端点不支持，请检查模型类型与密钥权限。",
   "settings.models.check.unavailable.view_alternatives": "查看替代模型",
   "settings.models.collapse_all": "全部折叠",
   "settings.models.context_management.compress_enabled": "自动压缩",

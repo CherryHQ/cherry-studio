@@ -6197,7 +6197,6 @@
   "settings.models.check.unavailable.temporary": "Dočasná chyba poskytovatele. Poskytovatel je dostupný, ale tento model právě selhal.",
   "settings.models.check.unavailable.title": "Tento model je momentálně nedostupný",
   "settings.models.check.unavailable.unknown": "Neznámý stav. Poskytovatel nevysvětlil, proč je model nedostupný.",
-  "settings.models.check.unavailable.unsupported": "Není podporováno pro tento klíč nebo endpoint. Zkontrolujte typ modelu a oprávnění klíče.",
   "settings.models.check.unavailable.view_alternatives": "Zobrazit alternativy",
   "settings.models.collapse_all": "Sbalit vše",
   "settings.models.context_management.compress_enabled": "Automatická komprese",

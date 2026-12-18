@@ -464,4 +464,46 @@ describe('ModelCheckStatus', () => {
     expect(screen.queryByText('This model is currently unavailable')).not.toBeInTheDocument()
     mockUseModels.models = []
   })
+
+  it('keeps the retired explanation for deprecated models after a single-key pass', async () => {
+    const user = userEvent.setup()
+    const deprecatedModel: Model = {
+      id: 'cherryin::stepfun-step-3-5-flash-free',
+      providerId: 'cherryin',
+      apiModelId: 'stepfun/step-3.5-flash:free',
+      name: 'Step 3.5 Flash (Free)',
+      capabilities: [],
+      supportsStreaming: true,
+      isEnabled: true,
+      isHidden: false,
+      isDeprecated: true
+    }
+    mockUseModels.models = [deprecatedModel]
+    render(
+      <div data-testid="model-row">
+        <ModelCheckStatus
+          result={{
+            kind: 'ok',
+            model: deprecatedModel,
+            status: HealthStatus.SUCCESS,
+            checking: false,
+            keyResults: [keyResult(apiKeyEntries[0], { kind: 'ok', latency: 42 })],
+            checkedAt: Date.now(),
+            allEnabledCredentialsChecked: false
+          }}
+          apiKeyEntries={apiKeyEntries}
+          savingKeyId={null}
+          onToggleKey={vi.fn(async () => undefined)}
+          provider={{ id: 'cherryin' } as never}
+        />
+      </div>
+    )
+
+    // Deprecation is metadata-backed: a partial-coverage pass does not
+    // suppress the unavailable explanation the badge promises.
+    await user.click(screen.getByRole('button', { name: 'Step 3.5 Flash (Free): Passed' }))
+    expect(screen.getByText('This model is currently unavailable')).toBeInTheDocument()
+    expect(screen.getByText('Retired by the provider.')).toBeInTheDocument()
+    mockUseModels.models = []
+  })
 })

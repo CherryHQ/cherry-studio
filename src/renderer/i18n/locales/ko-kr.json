@@ -6193,7 +6193,6 @@
   "settings.models.check.unavailable.temporary": "일시적인 제공자 오류입니다. 제공자에 연결되지만 이 모델이 지금 실패했습니다.",
   "settings.models.check.unavailable.title": "이 모델은 현재 사용할 수 없습니다",
   "settings.models.check.unavailable.unknown": "알 수 없는 상태입니다. 제공자가 사용 불가 사유를 설명하지 않았습니다.",
-  "settings.models.check.unavailable.unsupported": "이 키 또는 엔드포인트에서는 지원되지 않습니다. 모델 유형과 키 권한을 확인하세요.",
   "settings.models.check.unavailable.view_alternatives": "대안 보기",
   "settings.models.collapse_all": "모두 접기",
   "settings.models.context_management.compress_enabled": "자동 압축",

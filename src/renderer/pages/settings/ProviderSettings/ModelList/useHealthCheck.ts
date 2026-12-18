@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { loggerService } from '@logger'
-import {
-  clearCherryInAvailabilitiesForProvider,
-  createCherryInConnectionFingerprint,
-  createCherryInModelFingerprint
-} from '@renderer/components/cherryIn/cherryInAvailabilityCache'
 import { useModels } from '@renderer/hooks/useModel'
 import { useProviderById } from '@renderer/hooks/useProvider'
 import i18n from '@renderer/i18n/resolver'
@@ -24,6 +19,7 @@ import {
   ModelCheckCredentialsError,
   summarizeHealthResults
 } from '@renderer/pages/settings/ProviderSettings/utils/healthCheck'
+import { cherryInAvailabilityService } from '@renderer/services/cherryInAvailabilityService'
 import { toast } from '@renderer/services/toast'
 import type { Model } from '@shared/data/types/model'
 
@@ -35,7 +31,7 @@ import { clearModelHealthStatus, writeModelHealthStatus } from './modelHealthSta
 const logger = loggerService.withContext('ProviderSettings:ModelCheck')
 
 function createModelCheckFingerprint(model: Model) {
-  return createCherryInModelFingerprint(model)
+  return cherryInAvailabilityService.createModelFingerprint(model)
 }
 
 function withCoverage(result: ModelWithStatus, allEnabledCredentialsChecked: boolean): ModelWithStatus {
@@ -104,7 +100,10 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
   const { models } = useModels({ providerId }, { swrOptions: PROVIDER_SETTINGS_MODEL_SWR_OPTIONS })
   const { canSelectApiKey, credentialChangeVersion, prepareCredentials } = credentialsState
   // Effective connection identity: any endpoint/header/auth change invalidates evidence.
-  const connectionFingerprint = useMemo(() => createCherryInConnectionFingerprint(provider), [provider])
+  const connectionFingerprint = useMemo(
+    () => cherryInAvailabilityService.createConnectionFingerprint(provider),
+    [provider]
+  )
   const [isChecking, setIsChecking] = useState(false)
   const [completedModelStatuses, setCompletedModelStatuses] = useState<ModelWithStatus[]>([])
   const isCheckingRef = useRef(false)
@@ -332,7 +331,7 @@ export function useHealthCheck(providerId: string, credentialsState: ModelCheckC
       last.connectionFingerprint !== connectionFingerprint ||
       last.credentialChangeVersion !== credentialChangeVersion
     ) {
-      clearCherryInAvailabilitiesForProvider(providerId)
+      cherryInAvailabilityService.clearForProvider(providerId)
     }
     lastInvalidationConfigRef.current = { connectionFingerprint, credentialChangeVersion }
   }, [connectionFingerprint, credentialChangeVersion, providerId])
