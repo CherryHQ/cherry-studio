@@ -1,4 +1,4 @@
-import { Bot, Code2, Import, Loader2, Puzzle, RefreshCw, Server, Sparkles, Terminal, Wind } from 'lucide-react'
+import { Blocks, Bot, Code2, Import, Loader2, RefreshCw, Terminal, Wind } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -24,6 +24,7 @@ import {
   extensionsPillTabClassName,
   extensionsPillTabsListClassName
 } from '@renderer/components/extensions/ExtensionsList'
+import { McpServerIcon } from '@renderer/components/extensions/McpServerIcon'
 import { PluginInstallReviewDialog } from '@renderer/components/extensions/PluginInstallReviewDialog'
 import { CliIcon } from '@renderer/components/icons/CliIcon'
 import { SettingRowTitle, SettingsContentBody, SettingsPageHeader } from '@renderer/components/SettingsPrimitives'
@@ -31,6 +32,7 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useInvalidateSkills, useSystemSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getMonogram } from '@renderer/utils/monogram'
 import { cn } from '@renderer/utils/style'
 import type { LocalMcpCandidate } from '@shared/ipc/schemas/mcp'
 import type { LocalPluginCandidate, PluginInstallPreview } from '@shared/ipc/schemas/plugin'
@@ -174,9 +176,7 @@ function ScanCandidateRow({
       role="listitem"
       className="-mx-3 flex min-w-0 items-center gap-4 rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent">
       <div className="flex min-w-0 flex-1 items-start gap-3">
-        <div className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl border border-border-subtle bg-background-soft text-muted-foreground">
-          {icon}
-        </div>
+        <div className="mt-0.5 shrink-0">{icon}</div>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <SettingRowTitle className="truncate font-medium">{title}</SettingRowTitle>
@@ -524,7 +524,11 @@ export function ExtensionsScanPage() {
                 {plugins.map((plugin) => (
                   <ScanCandidateRow
                     key={plugin.id}
-                    icon={<Puzzle className="size-5" aria-hidden />}
+                    icon={
+                      <div className="flex size-10 items-center justify-center rounded-xl border border-border-subtle bg-background text-muted-foreground">
+                        <Blocks className="size-5" aria-hidden />
+                      </div>
+                    }
                     title={plugin.name}
                     metaBadge={
                       plugin.version && plugin.version !== '0.0.0' ? (
@@ -554,7 +558,11 @@ export function ExtensionsScanPage() {
                   return (
                     <ScanCandidateRow
                       key={skill.id}
-                      icon={<Sparkles className="size-5" aria-hidden />}
+                      icon={
+                        <div className="flex size-10 items-center justify-center rounded-xl border border-border-subtle bg-background text-base font-medium text-muted-foreground">
+                          {getMonogram(skill.name)}
+                        </div>
+                      }
                       title={skill.name}
                       sources={skill.placements.map((placement) => placement.sourceName)}
                       description={skill.description}
@@ -572,7 +580,7 @@ export function ExtensionsScanPage() {
                 {mcpCandidates.map((candidate) => (
                   <ScanCandidateRow
                     key={candidate.id}
-                    icon={<Server className="size-5" aria-hidden />}
+                    icon={<McpServerIcon server={{ name: candidate.name }} />}
                     title={candidate.name}
                     sources={candidate.placements.map((placement) => placement.sourceName)}
                     description={formatMcpSummary(candidate)}
