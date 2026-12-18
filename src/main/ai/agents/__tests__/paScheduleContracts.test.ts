@@ -16,7 +16,6 @@ import { assistantPublicationService } from '@data/services/AssistantPublication
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import {
   coordinatorToolRuntimeName,
@@ -35,8 +34,6 @@ import { listPaPlans } from '../paScheduleManagement'
 import { savePaPlan } from '../paSchedulePlans'
 import { expireUnacceptedOnceTx, recoverPaSchedule } from '../paScheduleRecovery'
 import { registerDuePaRun, registerRunTx } from '../paScheduleRuns'
-
-vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
 
 function scheduleTool(name: string) {
   const tool = createCoordinatorTools().find((entry) => entry.name === name)
@@ -64,8 +61,7 @@ describe('PA schedule contracts', () => {
 
   beforeEach(() => {
     projections.length = 0
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
-    MockApplicationUtils.setService('AgentJobsService', { savePlan: savePaPlan, listPaPlans, isPaSchedulingEnabled })
+    MockApplicationUtils.setService('AgentJobsService', { savePlan: savePaPlan, listPaPlans })
     MockApplicationUtils.setService('JobManager', {
       registerJobScheduleTx: (tx: DbOrTx, values: CreateJobScheduleDto) => jobScheduleService.createTx(tx, values),
       updateJobScheduleTx: (tx: DbOrTx, id: string, values: UpdateJobScheduleDto) =>
@@ -204,7 +200,7 @@ describe('PA schedule contracts', () => {
     ])
   })
 
-  it('hides stored plans and refuses changes, including when a previously exposed model tool is called', async () => {
+  it('rejects previously exposed plan tools after their interactive turn ends', async () => {
     const host = seedCoordinatorTurn(fixture.db)
     const origin = host.next('schedule-request', instruction)
     const createTool = scheduleTool('create_schedule_plan')
@@ -215,13 +211,9 @@ describe('PA schedule contracts', () => {
     const turn = host.next('change-request', 'Pause the report reminder.')
     const listed = await listTool.execute(turn, {}, signal)
     const [{ ref }] = JSON.parse(listed.output)
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+    host.next('later-request', 'List my plans.')
 
-    expect(createCoordinatorTools().map(({ name }) => name)).not.toContain('create_schedule_plan')
-    expect(createCoordinatorTools().map(({ name }) => name)).not.toContain('change_schedule_plan')
-    expect(createCoordinatorTools().map(({ name }) => name)).not.toContain('list_schedule_plans')
-    await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toEqual([])
-    await expect(listTool.execute(turn, {}, signal)).resolves.toEqual({ output: '[]' })
+    await expect(listTool.execute(turn, {}, signal)).resolves.toMatchObject({ isError: true })
     await expect(
       createTool.execute(turn, { ...input, instruction: 'Pause the report reminder.' }, signal)
     ).resolves.toMatchObject({ isError: true })
@@ -233,10 +225,10 @@ describe('PA schedule contracts', () => {
       )
     ).resolves.toMatchObject({ isError: true })
     await expect(
-      invokeChange({ action: 'pause', id: plan.id, expectedRevision: plan.revision }, { senderId: 'live-pa' })
-    ).rejects.toMatchObject({ code: 'ROUTE_NOT_FOUND' })
-
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+      invokeChange({ action: 'pause', id: plan.id, expectedRevision: plan.revision }, { senderId: 'gone' })
+    ).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+    MockApplicationUtils.setService('AgentJobsService', undefined)
+    await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toEqual([])
     expect(listPaPlans()).toMatchObject([{ id: plan.id, revision: plan.revision, state: 'active' }])
   })
 
@@ -677,9 +669,6 @@ describe('PA schedule contracts', () => {
       messages: [{ role: 'system', toolsAdded: [added[0]] }]
     })
     interactive = true
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
-    await expect(beforeRequest(state, api, mainContext)).resolves.toEqual({
-      messages: [{ role: 'system', toolsAdded: [added[0]] }]
-    })
+    await expect(beforeRequest(state, api, mainContext)).resolves.toBeUndefined()
   })
 })

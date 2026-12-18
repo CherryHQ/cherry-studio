@@ -25,7 +25,6 @@ import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/Agen
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import type { JobHandler, JobMissEvent } from '@main/core/job/types'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
@@ -139,11 +138,10 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
     return isPaPlanMetadata(schedule.metadata)
   },
 
-  recoverSchedule: (schedule, now) => isPaSchedulingEnabled() && recoverPaSchedule(schedule, now),
+  recoverSchedule: recoverPaSchedule,
 
   tryRegisterFire(schedule, now) {
     if (!isPaPlanMetadata(schedule.metadata)) return false
-    if (!isPaSchedulingEnabled()) return true
     if (!registerDuePaRun(schedule, now)) accountBlockedPaFire(schedule, now)
     return true
   },
@@ -161,7 +159,6 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
     // previous run's state. JobContext carries no scheduleId — resolve the row.
     const job = jobService.getById(ctx.jobId)
     if (isPaScheduleJobInput(ctx.input)) {
-      if (!isPaSchedulingEnabled()) throw new Error('Managed schedules are unavailable in this profile')
       if (typeof ctx.input.paPlanId !== 'string' || ctx.input.paPlanId !== job?.scheduleId)
         throw new Error('Managed schedule job has a mismatched plan')
       await handoffRun(ctx.jobId, ctx.input.paPlanId)
@@ -191,7 +188,6 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
 
   async onSettled(event) {
     if (isPaScheduleJobInput(event.input) || isManagedScheduleId(event.scheduleId)) {
-      if (!isPaSchedulingEnabled()) return
       const run = agentTaskRunService.getManagedRunTx(application.get('DbService').getDb(), event.jobId)
       if (run?.handoffAt === null && (event.status === 'failed' || event.status === 'cancelled'))
         reconcilePaHandoffs(event.jobId)

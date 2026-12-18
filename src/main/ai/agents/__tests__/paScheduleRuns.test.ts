@@ -19,11 +19,10 @@ import type { TimeTrigger } from '@shared/data/api/schemas/jobs'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import { agentTaskJobHandler } from '../agentTaskJobHandler'
-import { isPaSchedulingEnabled } from '../paScheduleAvailability'
 import { verifyPaPlanTx } from '../paSchedulePolicy'
+import { pausePaScheduleTx } from '../paScheduleRecovery'
 import { registerDuePaRun, registerRunTx } from '../paScheduleRuns'
 
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
 
 const FRIDAY = Date.parse('2026-12-18T01:00:00Z')
@@ -102,20 +101,18 @@ describe('managed schedule fire registration', () => {
     return dbh.db.select().from(agentTaskRunTable).where(eq(agentTaskRunTable.taskId, taskId)).all()
   }
 
-  it('keeps an imported plan dormant without treating it as an ordinary job', () => {
+  it('keeps a paused plan private when a stale timer tries to register a fire', () => {
     const snapshot = seedPlan()
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
-    try {
-      manager.syncJobScheduleTimerById(snapshot.id)
-      expect(timers.has('schedule:' + snapshot.id)).toBe(false)
-      vi.setSystemTime(FRIDAY)
-      expect(agentTaskJobHandler.tryRegisterFire?.(snapshot, FRIDAY)).toBe(true)
-      expect(jobScheduleService.getById(snapshot.id)?.nextRun).toBe(snapshot.nextRun)
-      expect(runs(snapshot.id)).toEqual([])
-      expect(dbh.db.select().from(jobTable).all()).toEqual([])
-    } finally {
-      vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
-    }
+    manager.syncJobScheduleTimerById(snapshot.id)
+    expect(timers.has('schedule:' + snapshot.id)).toBe(true)
+    dbh.db.transaction((tx) => pausePaScheduleTx(tx, snapshot.id, Date.now()))
+    manager.syncJobScheduleTimerById(snapshot.id)
+    expect(timers.has('schedule:' + snapshot.id)).toBe(false)
+    vi.setSystemTime(FRIDAY)
+    expect(agentTaskJobHandler.tryRegisterFire?.(snapshot, FRIDAY)).toBe(true)
+    expect(jobScheduleService.getById(snapshot.id)).toMatchObject({ enabled: false, nextRun: snapshot.nextRun })
+    expect(runs(snapshot.id)).toEqual([])
+    expect(dbh.db.select().from(jobTable).all()).toEqual([])
   })
 
   it('rolls back the job and cursor when writing the audit row fails inside a timer fire', async () => {

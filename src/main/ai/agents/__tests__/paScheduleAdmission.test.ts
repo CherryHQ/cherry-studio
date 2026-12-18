@@ -15,7 +15,6 @@ import { coordinatorService } from '../../agentSession/CoordinatorService'
 import { eligibleScheduledRunTx, handoffRun, readScheduledTurnTx } from '../paScheduleAdmission'
 import { verifyPaPlanTx } from '../paSchedulePolicy'
 
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
 vi.mock('../paSchedulePolicy', () => ({ verifyPaPlanTx: vi.fn() }))
 
 // The one-shot must belong to this process or admission correctly expires it.

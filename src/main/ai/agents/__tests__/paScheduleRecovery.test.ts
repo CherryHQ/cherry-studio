@@ -20,8 +20,6 @@ import { AgentJobsService } from '../AgentJobsService'
 import { changePaScheduleTx, expireUnacceptedOnceTx, recoverPaSchedule } from '../paScheduleRecovery'
 import { registerRunTx } from '../paScheduleRuns'
 
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: () => true }))
-
 describe('managed schedule recovery', () => {
   const dbh = setupTestDatabase()
   const friday = Date.parse('2026-12-11T01:00:00Z')

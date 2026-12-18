@@ -18,7 +18,6 @@ import {
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
@@ -144,7 +143,7 @@ export class AgentJobsService extends BaseService {
   }
 
   protected override onAllReady(): void {
-    if (isPaSchedulingEnabled()) this.watchManagedPlans()
+    this.watchManagedPlans()
     this.reconcileRunAudit()
     this.registerRunRetention()
   }
@@ -179,7 +178,7 @@ export class AgentJobsService extends BaseService {
     try {
       const changed = application.get('DbService').withWriteTx((tx) => agentTaskRunService.reconcileWithJobsTx(tx))
       if (changed > 0) logger.info('Reconciled task run audit records', { changed })
-      if (isPaSchedulingEnabled()) reconcilePaHandoffs()
+      reconcilePaHandoffs()
     } catch (error) {
       logger.warn('Task run audit reconciliation failed', { error })
     }
@@ -219,7 +218,6 @@ export class AgentJobsService extends BaseService {
     if (!settled) logger.warn('Stopped with schedule work still in flight past the drain deadline')
   }
 
-  readonly isPaSchedulingEnabled = isPaSchedulingEnabled
   readonly readManagedScheduleTx = readManagedScheduleTx
   readonly requireScheduledScopeTx = requireScheduledScopeTx
   readonly updateProjectPlanTimersTx = updateProjectPlanTimersTx

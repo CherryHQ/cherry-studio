@@ -5,7 +5,6 @@ import type { LiveState } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
 import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
@@ -57,8 +56,7 @@ export function createDurableCoordinatorTools(
   const toolsByName = new Map(tools.map((tool) => [coordinatorToolRuntimeName(tool.name), tool]))
 
   function mayUseTool(origin: TrustedTurn, { name, interactiveOnly }: CoordinatorTool) {
-    if (interactiveOnly && (!isPaSchedulingEnabled() || approval.getInteractionState().currentTurn !== 'interactive'))
-      return false
+    if (interactiveOnly && approval.getInteractionState().currentTurn !== 'interactive') return false
     if (!origin.scheduledRun) return true
     if (origin.scheduledRun.execution !== 'coordinate' || origin.scheduledRun.operationKind === 'initialize')
       return false

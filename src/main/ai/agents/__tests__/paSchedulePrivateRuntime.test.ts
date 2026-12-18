@@ -15,7 +15,6 @@ import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { assertScheduledReservationTx, reconcileManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import {
   assertOwnerScheduleWakeTx,
   claimOwnerScheduleWakeTx,
@@ -36,8 +35,6 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
 
-vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
-
 describe('private scheduled execution and work-owner wake', () => {
   const dbh = setupTestDatabase()
   const now = Date.parse('2026-12-18T01:00:00Z')
@@ -45,7 +42,6 @@ describe('private scheduled execution and work-owner wake', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
-    vi.mocked(isPaSchedulingEnabled).mockReset()
     BaseService.resetInstances()
     runtimeDriverRegistry.clearForTest()
     MockApplicationUtils.resetServices()
@@ -347,16 +343,16 @@ describe('private scheduled execution and work-owner wake', () => {
   })
 
   it('keeps a retry on the original input and rejects that execution after handoff to the owner', async () => {
-    const { executor, work } = await seed()
+    const { executor, work, task } = await seed()
     expect(() => requireScheduledScopeTx(dbh.db, work.sessionId, runId)).toThrow()
     const request = reserve(executor.sessionId)
     const root = bind(request)
     const replay = () => requireScheduleRoot(request, root, true)
     expect(replay().id).toBe(root.id)
     expect(() => reserve(executor.sessionId)).toThrow()
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+    schedules.setEnabled(task.id, false)
     expect(replay).toThrow(/not found/i)
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+    schedules.setEnabled(task.id, true)
     expect(() => requireScheduleRoot(request, { ...root, durableStoreId: randomUUID() }, true)).toThrow(
       /different native root/i
     )

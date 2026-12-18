@@ -2,7 +2,6 @@ import type { Schema } from '@earendil-works/pi-schema'
 import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
@@ -229,7 +228,6 @@ const changeSchedule = z.strictObject({
 })
 
 function createScheduleManagementTools(): CoordinatorTool[] {
-  if (!isPaSchedulingEnabled()) return []
   return [
     {
       ...tool(

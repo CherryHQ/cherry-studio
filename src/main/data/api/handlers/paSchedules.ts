@@ -6,7 +6,7 @@ export const paScheduleHandlers: HandlersFor<PaScheduleSchemas> = {
   '/pa/schedules': {
     GET: async ({ query }) => {
       const jobs = application.getExisting('AgentJobsService')
-      if (!jobs?.isPaSchedulingEnabled()) return []
+      if (!jobs) return []
       return jobs.listPaPlans(PlanQuerySchema.parse(query ?? {}).workspaceId)
     }
   }

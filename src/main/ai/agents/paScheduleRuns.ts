@@ -8,7 +8,6 @@ import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import type { ManagedScheduleScope } from '@data/services/managedScheduleContext'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 import { readPaPlan } from '@shared/data/api/schemas/paSchedules'
@@ -51,7 +50,6 @@ export function readManagedScheduleTx(tx: DbOrTx, run: { taskId: string; planRev
 }
 
 export function requireScheduledScopeTx(tx: DbOrTx, sessionId: string, runId: string): ManagedScheduleScope {
-  if (!isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Schedule run')
   const run = agentTaskRunService.getManagedRunTx(tx, runId)
   const plan = run && readManagedScheduleTx(tx, run)
   if (!run || !plan || run.handoffAt === null) throw DataApiErrorFactory.notFound('Scheduled run')
@@ -99,7 +97,6 @@ export function requireScheduledScopeTx(tx: DbOrTx, sessionId: string, runId: st
 }
 
 export function readScheduledTurnTx(tx: DbOrTx, sessionId: string, inputId: string, assistantMessageId: string) {
-  if (!isPaSchedulingEnabled()) return null
   const run = agentTaskRunService.getManagedTurnRunTx(tx, sessionId, assistantMessageId)
   if (!run || run.status !== 'running' || run.inputMessageId !== inputId) return null
   const plan = readManagedScheduleTx(tx, run)

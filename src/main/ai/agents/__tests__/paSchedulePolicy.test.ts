@@ -36,12 +36,9 @@ import { type PlanInput, readPaPlan } from '@shared/data/api/schemas/paSchedules
 import { AgentJobsService } from '../AgentJobsService'
 import { agentTaskJobHandler } from '../agentTaskJobHandler'
 import { eligibleScheduledRunTx, registerDueForScheduleTarget } from '../paScheduleAdmission'
-import { isPaSchedulingEnabled } from '../paScheduleAvailability'
 import { toPlanCard } from '../paSchedulePlans'
 import { changePaSchedule, recoverPaPlans } from '../paScheduleRecovery'
 import { settleReadyPaReminder } from '../paScheduleSettlement'
-
-vi.mock('../paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
 
 const AGENT_ID = 'fixed-executor'
 
@@ -80,15 +77,17 @@ describe('Personal Assistant schedule policy', () => {
     BaseService.resetInstances()
   })
 
-  it('does not persist a managed plan when the profile cannot prevent legacy access', () => {
-    const request = host.next('disabled-plan', 'Prepare the weekly report.')
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
-    try {
-      expect(() => service.savePlan(request, planInput())).toThrow(/not found/i)
-      expect(jobScheduleService.listAll()).toEqual([])
-    } finally {
-      vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
-    }
+  it('keeps a new plan out of storage while writes are paused and accepts it after release', () => {
+    const request = host.next('paused-plan', 'Prepare the weekly report.')
+    const stream = { isWriteQuiesced: true }
+    MockApplicationUtils.setService('AiStreamManager', stream)
+    expect(() => service.savePlan(request, planInput())).toThrow(expect.objectContaining({ code: 'RESOURCE_LOCKED' }))
+    expect(jobScheduleService.listAll()).toEqual([])
+
+    stream.isWriteQuiesced = false
+    const saved = service.savePlan(request, planInput())
+    expect(service.listPaPlans()).toMatchObject([{ id: saved.id, state: 'active' }])
+    expect(scheduler.has('schedule:' + saved.id)).toBe(true)
   })
 
   it('rejects an invalid calendar before persistence and arms only the accepted plan', () => {

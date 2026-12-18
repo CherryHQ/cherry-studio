@@ -26,7 +26,6 @@ import { jobScheduleService } from '@data/services/JobScheduleService'
 import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { eligibleScheduledRunTx, finishManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { readManagedScheduleTx, requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { flushScheduledPublications } from '@main/ai/agents/paScheduleSettlement'
 import { readPaPlanSourceTx } from '@main/ai/messages/coordinatorAttachments'
@@ -43,8 +42,6 @@ import { readProjectBrief } from '../coordinatorProjects'
 import { coordinatorService } from '../CoordinatorService'
 import { createTrustedTurn, mayDispatchScheduledWork } from '../paAccess'
 
-vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
-
 describe('scheduled coordinator work delivery', () => {
   const fixture = setupTestDatabase()
   const instruction = 'Prepare the report. Verify risks.'
@@ -55,7 +52,6 @@ describe('scheduled coordinator work delivery', () => {
   let unrelated: string
 
   beforeEach(async () => {
-    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
     BaseService.resetInstances()
     dir = await mkdtemp(join(tmpdir(), 'scheduled-coordinator-work-'))
     await Promise.all(['project', 'unrelated', 'uploads'].map((name) => mkdir(join(dir, name))))
@@ -67,7 +63,6 @@ describe('scheduled coordinator work delivery', () => {
     files = new FileManager()
     MockApplicationUtils.setService('FileManager', files)
     MockApplicationUtils.setService('AgentJobsService', {
-      isPaSchedulingEnabled,
       readManagedScheduleTx,
       requireScheduledScopeTx
     })

@@ -5,7 +5,6 @@ import { omit } from 'es-toolkit'
 import { application } from '@application'
 import { readMaterialSourcePartsTx } from '@data/services/assistantMaterials'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { applyPaPlanChange, listPaPlansTx } from '@main/ai/agents/paScheduleManagement'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import {
@@ -35,7 +34,6 @@ export type ModelPlanChange = {
 }
 
 function globalPlanTurn(origin: TrustedTurn) {
-  if (!isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Personal Assistant schedules')
   assertCoordinatorTurn(origin, { interactiveOnly: true })
   const db = application.get('DbService').getDb()
   const binding = pa.getGlobalBindingTx(db)
@@ -60,7 +58,6 @@ function modelCard(origin: TrustedTurn, plan: PlanCardData) {
 }
 
 export function listCoordinatorPlans(origin: TrustedTurn) {
-  if (!isPaSchedulingEnabled()) return []
   const { db, workspaceId } = globalPlanTurn(origin)
   return listPaPlansTx(db, workspaceId).map((plan) => modelCard(origin, plan))
 }

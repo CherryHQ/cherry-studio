@@ -7,7 +7,6 @@ import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { eligibleScheduledRunTx } from '@main/ai/agents/paScheduleAdmission'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { eligibleOwnerScheduleWakeTx } from '@main/ai/agents/paScheduleAwareness'
 import type { StreamListener } from '@main/ai/streamManager'
 import {
@@ -204,7 +203,7 @@ class CoordinatorService {
   }
 
   private deliveryCandidateTx(tx: DbOrTx, message: AgentSessionMessageEntity, order: number): Candidate {
-    const scheduled = isPaSchedulingEnabled() && assistantWorkService.isScheduledDeliveryMessageTx(tx, message)
+    const scheduled = assistantWorkService.isScheduledDeliveryMessageTx(tx, message)
     return {
       ref: message.id,
       source: scheduled ? 'scheduled_delivery' : 'user_work',
@@ -230,7 +229,7 @@ class CoordinatorService {
       }
       return true
     })
-    if (eligible.length < 2 || !isPaSchedulingEnabled()) return eligible[0]
+    if (eligible.length < 2) return eligible[0]
     const first = pickNext(
       eligible.map((item, order) => this.deliveryCandidateTx(db, item, order)),
       waitMs
@@ -257,9 +256,8 @@ class CoordinatorService {
     respectCoordinatorUser = false
   ): Candidate | null {
     const accepted: Candidate | null = receipt ? this.deliveryCandidateTx(tx, receipt, 0) : null
-    const schedules = isPaSchedulingEnabled()
-    const scheduled = schedules && eligibleScheduledRunTx(tx, sessionId)
-    const wake = schedules && eligibleOwnerScheduleWakeTx(tx, sessionId)
+    const scheduled = eligibleScheduledRunTx(tx, sessionId)
+    const wake = eligibleOwnerScheduleWakeTx(tx, sessionId)
     if (!scheduled && !wake && !respectCoordinatorUser && accepted?.source !== 'scheduled_delivery') return accepted
 
     const runtime = application.get('AgentSessionRuntimeService')

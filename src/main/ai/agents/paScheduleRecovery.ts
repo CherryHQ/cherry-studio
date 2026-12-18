@@ -11,7 +11,6 @@ import { findProjectTx } from '@data/services/assistantProjects'
 import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
 import { retireManagedScheduleContextsTx } from '@data/services/managedScheduleContext'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { JobScheduleSnapshot, TimeTrigger } from '@shared/data/api/schemas/jobs'
@@ -211,7 +210,7 @@ export function updateProjectPlanTimersTx(
   next: ProjectState,
   now: number
 ): string[] {
-  if (!isPaSchedulingEnabled() || previous === next) return []
+  if (previous === next) return []
   const ids = relatedPlanIdsTx(tx, workspaceId)
   for (const id of ids) {
     const row = protectedSchedule(tx, id)
@@ -383,7 +382,6 @@ export function changePaScheduleTx(
   authorized: (plan: PaPlan) => boolean,
   now: number
 ): void {
-  if (!isPaSchedulingEnabled()) throw DataApiErrorFactory.notFound('Plan', input.id)
   const row = protectedSchedule(tx, input.id)
   if (!row || !authorized(row.plan)) throw DataApiErrorFactory.notFound('Plan', input.id)
   const { schedule, plan } = row

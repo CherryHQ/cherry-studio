@@ -11,7 +11,6 @@ import {
   requireManagedScheduleContextTx
 } from '@data/services/managedScheduleContext'
 import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
-import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { assertOwnerScheduleWakeTx, ownerScheduleWakeRunIdTx } from '@main/ai/agents/paScheduleAwareness'
 import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { matchesDurableContext } from '@main/ai/agentSession/durableNativeContext'
@@ -58,7 +57,7 @@ export function requireScheduleRoot(input: ScheduleRequest, expected?: AgentSess
 /** Reconcile an already finished native reply without reauthorizing the original action. */
 export function assertRecordedScheduleReply(input: ScheduleRequest, expected: AgentSessionContextRow) {
   const { sessionId, managedSchedule: ref } = input
-  if (!isPaSchedulingEnabled() || !ref || !input.headless || input.permissionModeOverride)
+  if (!ref || !input.headless || input.permissionModeOverride)
     throw new Error('Scheduled reply has no authenticated binding')
   const tx = application.get('DbService').getDb()
   const root = contexts.contextTx(tx, expected.id)
