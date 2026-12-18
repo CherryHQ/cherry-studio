@@ -5,6 +5,7 @@ import type { LiveState } from '@earendil-works/pi-durable'
 
 import { application } from '@application'
 import { loggerService } from '@logger'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { mayRequestPlanDelivery } from '@main/ai/agents/paScheduleSettlement'
 import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
@@ -14,7 +15,7 @@ import {
   mayDispatchScheduledWork,
   type TrustedTurn
 } from '@main/ai/agentSession/paAccess'
-import type { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import type { CoordinatorTool, createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 
 import {
@@ -51,7 +52,9 @@ export function createDurableCoordinatorTools(
 ) {
   const toolsByName = new Map(tools.map((tool) => [coordinatorToolRuntimeName(tool.name), tool]))
 
-  function mayUseTool(origin: TrustedTurn, name: string) {
+  function mayUseTool(origin: TrustedTurn, { name, interactiveOnly }: CoordinatorTool) {
+    if (interactiveOnly && (!isPaSchedulingEnabled() || approval.getInteractionState().currentTurn !== 'interactive'))
+      return false
     if (!origin.scheduledRun) return true
     if (origin.scheduledRun.execution !== 'coordinate' || origin.scheduledRun.operationKind === 'initialize')
       return false
@@ -129,7 +132,7 @@ export function createDurableCoordinatorTools(
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
           if (typeof origin === 'string') throw new Error(origin)
-          if (!mayUseTool(origin, tool.name)) throw new Error(UNAVAILABLE)
+          if (!mayUseTool(origin, tool)) throw new Error(UNAVAILABLE)
           const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
           if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
             throw new Error(POLICY_CHANGED)
@@ -147,7 +150,7 @@ export function createDurableCoordinatorTools(
           const origin = await trustedTurn(api, context, (live) => live.run?.taskId === api.taskId, approval)
           const scopedTools =
             origin && typeof origin !== 'string'
-              ? new Set([...toolsByName].filter(([, tool]) => !mayUseTool(origin, tool.name)).map(([name]) => name))
+              ? new Set([...toolsByName].filter(([, tool]) => !mayUseTool(origin, tool)).map(([name]) => name))
               : toolsByName
           if (scopedTools.size === 0) return
           // Apply this request's permissions without rewriting the native tool declarations.
@@ -211,7 +214,7 @@ export function createDurableCoordinatorTools(
           )
           if (!origin) return { block: UNAVAILABLE }
           if (typeof origin === 'string') return { block: origin }
-          if (!mayUseTool(origin, tool.name)) return { block: UNAVAILABLE }
+          if (!mayUseTool(origin, tool)) return { block: UNAVAILABLE }
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)
           if (policy !== durableToolPolicySnapshot(approval, call.name)) return { block: POLICY_CHANGED }

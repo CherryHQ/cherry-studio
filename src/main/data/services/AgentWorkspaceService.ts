@@ -374,7 +374,10 @@ export class AgentWorkspaceService {
           const project = result.renamed ? findProjectTx(tx, id) : undefined
           if (project) {
             advanceProjectRevisionTx(tx, project)
-            result.effects.push({ endpoint: '/pa/scopes', kind: 'projection', entityIds: [id] })
+            result.effects.push(
+              { endpoint: '/pa/scopes', kind: 'projection', entityIds: [id] },
+              { endpoint: '/pa/schedules', kind: 'projection' }
+            )
           }
           return result
         }),

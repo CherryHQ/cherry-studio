@@ -13,6 +13,7 @@ import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { startAgentSessionRun, type StreamListener } from '../streamManager'
 import { wakeSettledOwner } from './paScheduleAwareness'
 import { scheduledReviewTx, type ScheduleReview } from './paScheduledWork'
+import { notifyPaPlanCards } from './paScheduleNotifications'
 import { beforeStartPaInitialization } from './paScheduleObservation'
 import { expireUnacceptedOnceTx, holdOrRetireScheduleInput } from './paScheduleRecovery'
 import { readManagedScheduleTx, readScheduledTurnTx } from './paScheduleRuns'
@@ -25,11 +26,15 @@ export async function handoffRun(runId: string): Promise<void> {
   const target = application.get('DbService').withWriteTx((tx) => {
     const run = runs.getManagedRunTx(tx, runId)
     if (!run?.targetSessionId || run.jobId !== runId) throw DataApiErrorFactory.notFound('Schedule run')
-    if (run.status !== 'queued' || expireUnacceptedOnceTx(tx, run)) return null
+    if (run.status !== 'queued') return null
+    if (expireUnacceptedOnceTx(tx, run)) return { taskId: run.taskId }
     runs.acceptManagedHandoffTx(tx, runId, Date.now())
-    return run.targetSessionId
+    return { targetSessionId: run.targetSessionId }
   })
-  if (target) publishCoordinatorEvent({ kind: 'schedule', sessionId: target, ref: runId })
+  if (!target) return
+  if (target.targetSessionId)
+    publishCoordinatorEvent({ kind: 'schedule', sessionId: target.targetSessionId, ref: runId })
+  else notifyPaPlanCards(target.taskId)
 }
 
 export async function registerDueForScheduleTarget(sessionId: string, now = Date.now()): Promise<void> {
@@ -42,8 +47,8 @@ export async function registerDueForScheduleTarget(sessionId: string, now = Date
       !application.get('JobManager').tryRegisterOwnedScheduleFireById(schedule.id, now)
     )
       continue
-    const runId = runs.findManagedRunIdTx(db, schedule.id, { revision: plan.revision, scheduledAt: schedule.nextRun })
-    if (runId) await handoffRun(runId)
+    const run = runs.findManagedRunTx(db, schedule.id, { revision: plan.revision, scheduledAt: schedule.nextRun })
+    if (run) await handoffRun(run.id)
   }
 }
 
@@ -144,12 +149,14 @@ export async function startManagedScheduleTurn(input: {
     candidate.run.operationKind === 'initialize' &&
     !beforeStartPaInitialization(draft, candidate.run, candidate.plan)
   ) {
-    db.withWriteTx((tx) => {
+    const skipped = db.withWriteTx((tx) => {
       const run = runs.getManagedRunTx(tx, input.runId)
       const plan = run && readManagedScheduleTx(tx, run)
-      if (run && plan && !beforeStartPaInitialization(tx, run, plan))
-        runs.finishManagedRunTx(tx, run, 'skipped', 'observation-unavailable')
+      return run && plan && !beforeStartPaInitialization(tx, run, plan)
+        ? runs.finishManagedRunTx(tx, run, 'skipped', 'observation-unavailable')
+        : false
     })
+    if (skipped) notifyPaPlanCards(candidate.run.taskId)
     return false
   }
 
@@ -177,6 +184,7 @@ export async function startManagedScheduleTurn(input: {
       messages.linkReplyTx(tx, input.sessionId, [refs.userMessageId], refs.assistantMessageId)
     }
   })
+  if (start.mode === 'started') notifyPaPlanCards(candidate.run.taskId)
   return start.mode === 'started'
 }
 
@@ -211,6 +219,7 @@ export function finishManagedScheduleTurn(event: AgentSessionTurnTerminalEvent):
     const snapshot = jobScheduleService.getById(taskId)
     if (!snapshot?.enabled) application.get('JobManager').syncJobScheduleTimerById(taskId)
     if (reportSessionId) publishCoordinatorEvent({ kind: 'schedule', sessionId: reportSessionId, ref: result.run.id })
+    notifyPaPlanCards(taskId)
   }
   return true
 }
@@ -242,9 +251,11 @@ async function reconcileExecution(
     assistant = messages.getSessionMessage(sessionId, assistantMessageId)
   } catch (error) {
     if (!isDataApiError(error) || error.code !== ErrorCode.NOT_FOUND) throw error
-    application
+
+    const interrupted = application
       .get('DbService')
       .withWriteTx((tx) => runs.finishManagedRunTx(tx, run, 'interrupted', 'turn-unavailable'))
+    if (interrupted) notifyPaPlanCards(run.taskId)
     return false
   }
   if (assistant.status === 'success' || assistant.status === 'paused' || assistant.status === 'error') {

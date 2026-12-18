@@ -1,0 +1,685 @@
+import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { paScheduleHandlers } from '@data/api/handlers/paSchedules'
+import { personalAssistantHandlers } from '@data/api/handlers/personalAssistant'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { jobTable } from '@data/db/schemas/job'
+import type { DbOrTx } from '@data/db/types'
+import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
+import { assistantPublicationService } from '@data/services/AssistantPublicationService'
+import { jobScheduleService } from '@data/services/JobScheduleService'
+import { jobService } from '@data/services/JobService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
+import {
+  coordinatorToolRuntimeName,
+  createDurableCoordinatorTools
+} from '@main/ai/runtime/piDurable/durableCoordinatorTools'
+import type { PiApprovalContext } from '@main/ai/runtime/piDurable/piApprovalFacts'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { WindowType } from '@main/core/window/types'
+import { aiHandlers } from '@main/ipc/handlers/ai'
+import type { CreateJobScheduleDto, UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
+import { PlanChangeInputSchema, type PlanEditPatch, readPaPlan } from '@shared/data/api/schemas/paSchedules'
+import type { DataApiDataChangeEffect } from '@shared/data/api/types'
+import { IpcChannel } from '@shared/IpcChannel'
+
+import { listPaPlans } from '../paScheduleManagement'
+import { savePaPlan } from '../paSchedulePlans'
+import { expireUnacceptedOnceTx, recoverPaSchedule } from '../paScheduleRecovery'
+import { registerDuePaRun, registerRunTx } from '../paScheduleRuns'
+
+vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
+
+function scheduleTool(name: string) {
+  const tool = createCoordinatorTools().find((entry) => entry.name === name)
+  if (!tool) throw new Error(`Missing schedule tool ${name}`)
+  return tool
+}
+
+describe('PA schedule contracts', () => {
+  const fixture = setupTestDatabase()
+  const instruction = 'Every Friday at 09:00 in Shanghai, remind me to file the report.'
+  const signal = new AbortController().signal
+  const create = (origin: Parameters<typeof savePaPlan>[0], args: Record<string, unknown>) =>
+    scheduleTool('create_schedule_plan').execute(origin, args, signal)
+  const input = {
+    owner: 'global',
+    execution: 'remind',
+    awareness: 'lookup',
+    delivery: 'always',
+    instruction,
+    timezone: 'Asia/Shanghai',
+    trigger: { kind: 'cron', expr: '0 9 * * 5' }
+  } as const
+  const invokeChange = aiHandlers['ai.pa.schedule.change']
+  const projections: { effects: DataApiDataChangeEffect[]; inTransaction: boolean }[] = []
+
+  beforeEach(() => {
+    projections.length = 0
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+    MockApplicationUtils.setService('AgentJobsService', { savePlan: savePaPlan, listPaPlans, isPaSchedulingEnabled })
+    MockApplicationUtils.setService('JobManager', {
+      registerJobScheduleTx: (tx: DbOrTx, values: CreateJobScheduleDto) => jobScheduleService.createTx(tx, values),
+      updateJobScheduleTx: (tx: DbOrTx, id: string, values: UpdateJobScheduleDto) =>
+        jobScheduleService.updateTx(tx, id, values),
+      syncJobScheduleTimerById: () => {},
+      isOwnedScheduleArmed: () => false,
+      enqueueTx: (tx: DbOrTx, type: string, data: unknown, options: { scheduleId: string; scheduledAt: number }) => {
+        const job = jobService.createTx(tx, {
+          type,
+          input: data,
+          scheduleId: options.scheduleId,
+          scheduledAt: options.scheduledAt,
+          status: 'pending',
+          queue: 'fixture'
+        })
+        return { id: job.id, snapshot: job }
+      }
+    })
+    MockApplicationUtils.setService('WindowManager', {
+      getWindowType: () => WindowType.Main,
+      getWindow: (id: string) => (id === 'live-pa' ? { webContents: { isDestroyed: () => false } } : undefined),
+      broadcast: (channel: string, effects: DataApiDataChangeEffect[]) => {
+        if (channel === IpcChannel.DataApi_DataChanged && effects.some(({ endpoint }) => endpoint === '/pa/schedules'))
+          projections.push({ effects, inTransaction: fixture.sqlite.inTransaction })
+      }
+    })
+  })
+
+  afterEach(() => {
+    MockApplicationUtils.resetServices()
+    runtimeDriverRegistry.clearForTest()
+  })
+
+  it('creates from the original interactive PA wording and returns the saved scoped card', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', instruction)
+    await expect(create({ ...origin }, input)).resolves.toMatchObject({ isError: true })
+    await expect(create(origin, { ...input, instruction: 'Invent another task' })).resolves.toMatchObject({
+      isError: true
+    })
+    expect(listPaPlans()).toEqual([])
+    await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
+    await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
+    await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toMatchObject([
+      {
+        owner: 'global',
+        instruction,
+        revision: 1,
+        timezone: 'Asia/Shanghai',
+        queuedCount: 0,
+        runningCount: 0,
+        missedCount: 0,
+        trigger: { kind: 'cron', expr: '0 9 * * 5', timezone: 'Asia/Shanghai' },
+        actions: ['edit', 'pause', 'run', 'remove']
+      }
+    ])
+
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-fixture')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    await expect(paScheduleHandlers['/pa/schedules'].GET({ query: { workspaceId: workspace.id } })).resolves.toEqual([])
+  })
+
+  it('requires a live window, changes only timing, and acknowledges the original run across later revision', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', instruction)
+    await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
+    const [plan] = listPaPlans()
+    const context = { senderId: 'live-pa' }
+    const run = { action: 'run' as const, id: plan.id, expectedRevision: 1, operationId: 'run-original' }
+    await expect(invokeChange(run, { senderId: 'gone' })).rejects.toMatchObject({ code: 'FORBIDDEN_SENDER' })
+    expect(
+      PlanChangeInputSchema.safeParse({
+        action: 'edit',
+        id: plan.id,
+        expectedRevision: 1,
+        patch: { timezone: 'Asia/Tokyo', instruction: 'forged edit' }
+      }).success
+    ).toBe(false)
+    await expect(invokeChange(run, context)).resolves.toMatchObject({ revision: 1, queuedCount: 1 })
+    expect(fixture.db.select().from(jobTable).all()).toHaveLength(1)
+    await expect(
+      invokeChange(
+        {
+          id: plan.id,
+          expectedRevision: 1,
+          action: 'edit',
+          patch: { timezone: 'Asia/Tokyo' }
+        },
+        context
+      )
+    ).resolves.toMatchObject({
+      revision: 2,
+      instruction,
+      timezone: 'Asia/Tokyo',
+      trigger: { kind: 'cron', expr: '0 9 * * 5', timezone: 'Asia/Tokyo' }
+    })
+    await expect(invokeChange(run, context)).resolves.toMatchObject({ revision: 2 })
+    await expect(invokeChange({ ...run, expectedRevision: 2 }, context)).rejects.toMatchObject({ code: 'CONFLICT' })
+    expect(
+      fixture.db.transaction((tx) => registerRunTx(tx, plan.id, 2, { kind: 'manual', operationId: run.operationId }))
+    ).toBeNull()
+    expect(fixture.db.select().from(jobTable).all()).toHaveLength(1)
+  })
+
+  it('counts a managed claim across a plan edit and separates it from queued jobs', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('schedule-request', instruction)
+    await expect(create(origin, { ...input, execution: 'coordinate' })).resolves.not.toHaveProperty('isError')
+    const [plan] = listPaPlans()
+    const context = { senderId: 'live-pa' }
+    await expect(
+      invokeChange({ action: 'run', id: plan.id, expectedRevision: 1, operationId: 'claim-run' }, context)
+    ).resolves.toMatchObject({ queuedCount: 1, runningCount: 0 })
+    const db = fixture.db
+    const now = Date.now()
+    const run = db.transaction((tx) => {
+      const { id } = agentTaskRunService.findManagedRunTx(tx, plan.id, { operationId: 'claim-run' })!
+      agentTaskRunService.acceptManagedHandoffTx(tx, id, now)
+      const run = agentTaskRunService.getManagedRunTx(tx, id)!
+      expect(
+        agentTaskRunService.claimManagedRunTx(
+          tx,
+          run,
+          { userMessageId: origin.sourceRef, assistantMessageId: origin.turnRef },
+          now
+        )
+      ).toBe(true)
+      return agentTaskRunService.getManagedRunTx(tx, id)!
+    })
+    await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toMatchObject([
+      { id: plan.id, queuedCount: 0, runningCount: 1 }
+    ])
+    await expect(
+      invokeChange({ action: 'edit', id: plan.id, expectedRevision: 1, patch: { timezone: 'Asia/Tokyo' } }, context)
+    ).resolves.toMatchObject({ revision: 2, queuedCount: 0, runningCount: 1 })
+    db.transaction((tx) => agentTaskRunService.finishManagedRunTx(tx, run, 'completed'))
+    await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toMatchObject([
+      { id: plan.id, queuedCount: 0, runningCount: 0 }
+    ])
+  })
+
+  it('hides stored plans and refuses changes, including when a previously exposed model tool is called', async () => {
+    const host = seedCoordinatorTurn(fixture.db)
+    const origin = host.next('schedule-request', instruction)
+    const createTool = scheduleTool('create_schedule_plan')
+    const listTool = scheduleTool('list_schedule_plans')
+    const changeTool = scheduleTool('change_schedule_plan')
+    await expect(createTool.execute(origin, input, signal)).resolves.not.toHaveProperty('isError')
+    const [plan] = listPaPlans()
+    const turn = host.next('change-request', 'Pause the report reminder.')
+    const listed = await listTool.execute(turn, {}, signal)
+    const [{ ref }] = JSON.parse(listed.output)
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+
+    expect(createCoordinatorTools().map(({ name }) => name)).not.toContain('create_schedule_plan')
+    expect(createCoordinatorTools().map(({ name }) => name)).not.toContain('change_schedule_plan')
+    expect(createCoordinatorTools().map(({ name }) => name)).not.toContain('list_schedule_plans')
+    await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toEqual([])
+    await expect(listTool.execute(turn, {}, signal)).resolves.toEqual({ output: '[]' })
+    await expect(
+      createTool.execute(turn, { ...input, instruction: 'Pause the report reminder.' }, signal)
+    ).resolves.toMatchObject({ isError: true })
+    await expect(
+      changeTool.execute(
+        turn,
+        { action: 'pause', plan: ref, expectedRevision: plan.revision, quote: 'Pause the report reminder.' },
+        signal
+      )
+    ).resolves.toMatchObject({ isError: true })
+    await expect(
+      invokeChange({ action: 'pause', id: plan.id, expectedRevision: plan.revision }, { senderId: 'live-pa' })
+    ).rejects.toMatchObject({ code: 'ROUTE_NOT_FOUND' })
+
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+    expect(listPaPlans()).toMatchObject([{ id: plan.id, revision: plan.revision, state: 'active' }])
+  })
+
+  it('creates the selected project identity only when its authorized plan commits', async () => {
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-project')
+    const scope = personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const host = seedCoordinatorTurn(fixture.db)
+    const origin = host.next('project-request', instruction)
+    assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspace.id)
+    const projectInput = { ...input, owner: 'project', execution: 'coordinate' }
+    const listed = await scheduleTool('list_work').execute(origin, {}, signal)
+    const { project } = JSON.parse(listed.output)
+    expect(listPaPlans(workspace.id)).toEqual([])
+    expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+    await expect(
+      create(origin, { ...projectInput, target: { kind: 'coordinator', project: project.ref } })
+    ).resolves.toMatchObject({ isError: true })
+
+    await expect(create(origin, { ...projectInput, instruction: 'Invent another task' })).resolves.toMatchObject({
+      isError: true
+    })
+    expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+    expect(listPaPlans(workspace.id)).toEqual([])
+    await expect(create(origin, projectInput)).resolves.not.toHaveProperty('isError')
+    const [plan] = listPaPlans(workspace.id)
+    const binding = personalAssistantService.resolveProject(workspace.id)
+    expect(binding.binding).toBe('bound')
+    expect(plan).toMatchObject({ owner: 'project', workspaceId: workspace.id, target: { name: scope.name } })
+    await expect(create(origin, projectInput)).resolves.not.toHaveProperty('isError')
+    expect(personalAssistantService.resolveProject(workspace.id)).toEqual(binding)
+    expect(listPaPlans(workspace.id)).toHaveLength(1)
+  })
+
+  it('requires fixed project targets to already exist and checks the model change against the current wording', async () => {
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-fixed-target')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const host = seedCoordinatorTurn(fixture.db)
+    const origin = host.next('fixed-target-request', instruction)
+    const targets = await scheduleTool('list_work').execute(origin, {}, signal)
+    const { workspaces } = JSON.parse(targets.output)
+    const [target] = workspaces.filter(({ project }: { project?: string }) => project === 'active')
+    await expect(
+      create(origin, { ...input, execution: 'coordinate', target: { kind: 'coordinator', project: target.ref } })
+    ).resolves.toMatchObject({ isError: true })
+    expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+    await expect(create(origin, input)).resolves.not.toHaveProperty('isError')
+
+    const turn = host.next('change-request', 'Pause the report reminder.')
+    const listed = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
+    const [{ ref, revision }] = JSON.parse(listed.output)
+    const change = scheduleTool('change_schedule_plan')
+    const args = { action: 'pause', plan: ref, expectedRevision: revision }
+    await expect(
+      change.execute(turn, { ...args, quote: 'Resume the report reminder.' }, signal)
+    ).resolves.toMatchObject({
+      isError: true
+    })
+    expect(listPaPlans()).toMatchObject([{ state: 'active' }])
+    const result = await change.execute(turn, { ...args, quote: 'Pause the report reminder.' }, signal)
+    expect(JSON.parse(result.output)).toMatchObject({ state: 'paused' })
+  })
+
+  it('leaves plan ownership in the selected project with either coordinator target', async () => {
+    const wording = 'Coordinate the Friday report for this project at 09:00.'
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-global-coordination')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const host = seedCoordinatorTurn(fixture.db)
+    const origin = host.next('global-coordination', wording)
+    assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspace.id)
+    expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+    const projectPlan = { ...input, instruction: wording, owner: 'project', execution: 'coordinate' }
+
+    await expect(
+      create(origin, { ...projectPlan, target: { kind: 'coordinator' }, item: 1 })
+    ).resolves.not.toHaveProperty('isError')
+    const [globalCard] = listPaPlans(workspace.id)
+    const globalPlan = readPaPlan(jobScheduleService.getById(globalCard.id)!.metadata)!
+    expect(globalPlan).toMatchObject({
+      owner: 'project',
+      workspaceId: workspace.id,
+      targetSessionId: origin.sessionId
+    })
+    expect(globalPlan.targetWorkspaceId).toBeUndefined()
+    expect(globalPlan.ownerSessionId).not.toBe(origin.sessionId)
+
+    await expect(create(origin, { ...projectPlan, item: 2 })).resolves.not.toHaveProperty('isError')
+    const projectCard = listPaPlans(workspace.id).find(({ id }) => id !== globalCard.id)!
+    const scopedPlan = readPaPlan(jobScheduleService.getById(projectCard.id)!.metadata)
+    expect(scopedPlan).toMatchObject({
+      owner: 'project',
+      workspaceId: workspace.id,
+      targetWorkspaceId: workspace.id,
+      targetSessionId: globalPlan.ownerSessionId
+    })
+  })
+
+  it.each(['cursor', 'manual', 'initialize', 'ordinary', 'miss-marker'] as const)(
+    'leaves an exhausted once unconfirmed when only %s evidence exists',
+    async (evidence) => {
+      const at = Date.now()
+      const origin = seedCoordinatorTurn(fixture.db).next('once-request', instruction)
+      const { id } = savePaPlan(origin, { ...input, execution: 'coordinate', trigger: { kind: 'once', at } })
+      if (evidence === 'ordinary' || evidence === 'manual' || evidence === 'initialize')
+        fixture.db
+          .insert(agentTaskRunTable)
+          .values({
+            taskId: id,
+            agentId: origin.agentId,
+            scheduledAt: at,
+            status: 'completed',
+            ...(evidence === 'ordinary'
+              ? { trigger: 'schedule' as const }
+              : { trigger: 'manual' as const, planRevision: 1, operationKind: evidence, operationId: evidence })
+          })
+          .run()
+      if (evidence === 'miss-marker') {
+        const { metadata } = jobScheduleService.getById(id)!
+        jobScheduleService.update(id, { metadata: { ...metadata, paMissedOnceAt: at } })
+      }
+
+      jobScheduleService.markFired(id, at, null)
+      const jobs = fixture.db.select().from(jobTable).all()
+      for (let pass = 0; pass < 2; pass++) {
+        recoverPaSchedule(jobScheduleService.getById(id)!, at + 1)
+        await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toMatchObject([
+          { id, state: 'blocked', blocker: 'unavailable', missedCount: 0, nextRun: null }
+        ])
+      }
+      expect(fixture.db.select().from(jobTable).all()).toEqual(jobs)
+    }
+  )
+
+  it.each(['completed', 'failed', 'missed', 'expired'] as const)(
+    'keeps the %s once across time zone edits but never reuses it after rescheduling',
+    async (outcome) => {
+      const at = Date.now() + 60_000
+      const host = seedCoordinatorTurn(fixture.db)
+      const once = { ...input, trigger: { kind: 'once', at } } as const
+      const { id } = savePaPlan(host.next('once', instruction), once)
+      using clock = vi.spyOn(Date, 'now').mockReturnValue(at + 1)
+      const due = jobScheduleService.getById(id)!
+      if (outcome === 'missed') recoverPaSchedule(due, Date.now())
+      else {
+        const runId = registerDuePaRun(due, Date.now())!
+        const run = agentTaskRunService.getManagedRunTx(fixture.db, runId)!
+        expect(listPaPlans()).toMatchObject([{ state: 'active', queuedCount: 1, nextRun: null }])
+        if (outcome === 'expired') {
+          expect(fixture.db.transaction((tx) => expireUnacceptedOnceTx(tx, run, at + 1))).toBe(true)
+        } else {
+          expect(fixture.db.transaction((tx) => agentTaskRunService.finishManagedRunTx(tx, run, outcome))).toBe(true)
+        }
+      }
+      const state = outcome === 'completed' ? 'completed' : outcome === 'failed' ? 'blocked' : 'missed'
+      const missedCount = state === 'missed' ? 1 : 0
+      expect(listPaPlans()).toMatchObject([{ state, missedCount, queuedCount: 0 }])
+
+      const edit = (expectedRevision: number, patch: PlanEditPatch) =>
+        invokeChange({ id, expectedRevision, action: 'edit', patch }, { senderId: 'live-pa' })
+      await expect(edit(1, { timezone: 'UTC' })).resolves.toMatchObject({ state, missedCount, nextRun: null })
+      const revised = savePaPlan(host.next('zone', instruction), {
+        ...once,
+        id,
+        expectedRevision: 2,
+        timezone: 'Europe/Paris'
+      })
+      expect(revised).toMatchObject({ state, missedCount, nextRun: null })
+      await expect(edit(3, { trigger: { kind: 'once', at: at + 60_000 } })).resolves.toMatchObject({ state: 'active' })
+      clock.mockReturnValue(at - 1)
+      await expect(edit(4, { trigger: once.trigger })).resolves.toMatchObject({ state: 'active' })
+      clock.mockReturnValue(at + 1)
+      jobScheduleService.markFired(id, at, null)
+      expect(listPaPlans()).toMatchObject([{ state: 'blocked', blocker: 'unavailable', missedCount }])
+    }
+  )
+
+  it.each(['card', 'writer'] as const)('retains the remaining cron budget across a timing edit via %s', async (via) => {
+    const start = Date.UTC(2026, 11, 18, 0, 0)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      const host = seedCoordinatorTurn(fixture.db)
+      const limited = { ...input, trigger: { kind: 'cron', expr: '0 9 * * *', limit: 2 } } as const
+      const { id } = savePaPlan(host.next('limited', instruction), limited)
+      const edit = async (expectedRevision: number, timezone: string) => {
+        if (via === 'writer')
+          return savePaPlan(host.next('edit-' + expectedRevision, instruction), {
+            ...limited,
+            id,
+            expectedRevision,
+            timezone
+          })
+        return invokeChange({ id, expectedRevision, action: 'edit', patch: { timezone } }, { senderId: 'live-pa' })
+      }
+      const fire = () => {
+        const due = jobScheduleService.getById(id)!
+        expect(due.nextRun).toBeTruthy()
+        clock.mockReturnValue(Date.parse(due.nextRun!) + 1)
+        expect(registerDuePaRun(due, Date.now())).toBeTruthy()
+      }
+      fire()
+      const updated = await edit(1, 'UTC')
+      expect(updated).toMatchObject({ revision: 2, nextRun: new Date(Date.UTC(2026, 11, 18, 9, 0)).toISOString() })
+      expect(jobScheduleService.getById(id)?.metadata.paCronRemaining).toBe(1)
+      fire()
+      expect(jobScheduleService.getById(id)?.nextRun).toBeNull()
+      await expect(edit(2, 'Europe/Paris')).resolves.toMatchObject({ state: 'completed', nextRun: null, revision: 3 })
+      const exhausted = jobScheduleService.getById(id)!
+      expect(exhausted.metadata.paCronRemaining).toBe(0)
+      expect(registerDuePaRun(exhausted, start + 7 * 86_400_000)).toBeNull()
+      expect(fixture.db.select().from(jobTable).all()).toHaveLength(2)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('refreshes the plan list after a Workspace rename without changing the plan or notifying on icon edits', async () => {
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-rename-plan')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const origin = seedCoordinatorTurn(fixture.db).next('rename-plan', instruction)
+    assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspace.id)
+    await expect(create(origin, { ...input, owner: 'project' })).resolves.not.toHaveProperty('isError')
+    const [before] = listPaPlans(workspace.id)
+    projections.length = 0
+    agentWorkspaceService.update(workspace.id, { icon: 'lucide:folder' })
+    expect(projections).toEqual([])
+    agentWorkspaceService.update(workspace.id, { name: 'Edited workspace' })
+    expect(projections).toEqual([
+      {
+        effects: expect.arrayContaining([{ endpoint: '/pa/schedules', kind: 'projection' }]),
+        inTransaction: false
+      }
+    ])
+    expect(listPaPlans(workspace.id)).toMatchObject([
+      {
+        id: before.id,
+        revision: before.revision,
+        nextRun: before.nextRun,
+        projectName: 'Edited workspace'
+      }
+    ])
+  })
+
+  it('distinguishes identical reminders from different projects on the global turn', async () => {
+    const projects = ['Alpha', 'Bravo'].map((name) => {
+      const row = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-' + name)
+      return personalAssistantService.enableProject({ workspaceId: row.id })
+    })
+    const host = seedCoordinatorTurn(fixture.db)
+    for (const { workspaceId } of projects) {
+      const origin = host.next('request-' + workspaceId, instruction)
+      assistantPublicationService.recordInputTx(fixture.db, origin.sessionId, origin.sourceRef, undefined, workspaceId)
+      await expect(create(origin, { ...input, owner: 'project' })).resolves.not.toHaveProperty('isError')
+    }
+    const quote = 'Pause the reminder for ' + projects[0].name
+    const turn = host.next('identify-reminder', quote)
+    const list = await scheduleTool('list_schedule_plans').execute(turn, {}, signal)
+    const plans: { projectName: string; project: string; ref: string; revision: number }[] = JSON.parse(list.output)
+    expect(plans).toHaveLength(2)
+    const { workspaces } = JSON.parse((await scheduleTool('list_work').execute(turn, {}, signal)).output)
+    for (const { workspaceId, name } of projects) {
+      expect(list.output).not.toContain(workspaceId)
+      const entry = plans.find((card) => card.projectName === name)
+      expect(entry).toBeDefined()
+      expect(workspaces).toContainEqual(expect.objectContaining({ ref: entry!.project, name }))
+    }
+    const selected = plans.find((card) => card.projectName === projects[0].name)!
+    await expect(
+      scheduleTool('change_schedule_plan').execute(
+        turn,
+        { plan: selected.ref, expectedRevision: selected.revision, action: 'pause', quote },
+        signal
+      )
+    ).resolves.not.toHaveProperty('isError')
+    expect(projects.map(({ workspaceId }) => listPaPlans(workspaceId)[0].state)).toEqual(['paused', 'active'])
+  })
+
+  it('blocks the linked target on revocation and invalidates other windows after the commit', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('linked-request', instruction)
+    const agentId = 'registered-worker'
+    fixture.db
+      .insert(agentTable)
+      .values({ id: agentId, type: 'pi-durable', name: 'Linked', instructions: '', orderKey: agentId })
+      .run()
+    const session = agentSessionService.create({ agentId, name: 'Weekly review', workspace: { type: 'system' } })
+    const sessionId = session.id
+    personalAssistantService.setLinkedSession(sessionId, true)
+    const saved = savePaPlan(origin, { ...input, execution: 'work', target: { kind: 'session', ref: sessionId } })
+    expect(saved.actions).toContain('run')
+    projections.length = 0
+    await personalAssistantHandlers['/pa/links/:sessionId'].PUT({ params: { sessionId }, body: { linked: false } })
+    const [after] = listPaPlans()
+    expect(after).toMatchObject({ id: saved.id, state: 'blocked', sources: [] })
+    expect(after.actions).not.toContain('run')
+    expect(after.target).toBeUndefined()
+    await expect(
+      invokeChange(
+        { action: 'run', id: after.id, expectedRevision: after.revision, operationId: 'revoked-request' },
+        { senderId: 'live-pa' }
+      )
+    ).rejects.toThrow()
+    expect(projections).toContainEqual({
+      effects: expect.arrayContaining([{ endpoint: '/pa/schedules', kind: 'projection' }]),
+      inTransaction: false
+    })
+  })
+
+  it('invalidates plan subscriptions only after committed schedule changes, including pause, resume and a natural fire', async () => {
+    const start = Date.UTC(2026, 11, 18, 0, 0)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    const host = seedCoordinatorTurn(fixture.db)
+    const origin = host.next('subscription-schedule', instruction)
+    const context = { senderId: 'live-pa' }
+    try {
+      await expect(create(origin, { ...input, trigger: { kind: 'interval', ms: 60_000 } })).resolves.not.toHaveProperty(
+        'isError'
+      )
+      const [{ id }] = listPaPlans()
+      expect(projections.pop()).toEqual({
+        effects: [{ endpoint: '/pa/schedules', kind: 'membership', entityIds: [id] }],
+        inTransaction: false
+      })
+      const change = { id, expectedRevision: 1 }
+      await expect(invokeChange({ ...change, action: 'pause' }, context)).resolves.toMatchObject({
+        state: 'paused',
+        actions: ['edit', 'resume', 'remove'],
+        nextRun: new Date(start + 60_000).toISOString()
+      })
+      expect(projections.pop()).toEqual({
+        effects: [{ endpoint: '/pa/schedules', kind: 'projection', entityIds: [id] }],
+        inTransaction: false
+      })
+      await expect(
+        invokeChange({ ...change, action: 'run', operationId: 'while-paused' }, context)
+      ).rejects.toMatchObject({ code: 'RESOURCE_LOCKED' })
+      expect(projections).toEqual([])
+      clock.mockReturnValue(start + 125_000)
+      await expect(invokeChange({ ...change, action: 'resume' }, context)).resolves.toMatchObject({
+        state: 'active',
+        missedCount: 2,
+        queuedCount: 0,
+        runningCount: 0,
+        nextRun: new Date(start + 180_000).toISOString()
+      })
+      expect(projections.pop()).toEqual({
+        effects: [{ endpoint: '/pa/schedules', kind: 'projection', entityIds: [id] }],
+        inTransaction: false
+      })
+      expect(fixture.db.select().from(jobTable).all()).toEqual([])
+
+      clock.mockReturnValue(start + 180_001)
+      const due = jobScheduleService.getById(id)!
+      expect(registerDuePaRun(due, Date.now())).toBeTruthy()
+      expect(projections.pop()).toEqual({
+        effects: [{ endpoint: '/pa/schedules', kind: 'projection', entityIds: [id] }],
+        inTransaction: false
+      })
+      expect(listPaPlans()).toMatchObject([{ missedCount: 2, queuedCount: 1, runningCount: 0 }])
+
+      clock.mockReturnValue(start + 300_000)
+      const overdue = jobScheduleService.getById(id)!
+      expect(recoverPaSchedule(overdue, Date.now())).toBe(true)
+      expect(projections.pop()).toEqual({
+        effects: [{ endpoint: '/pa/schedules', kind: 'projection', entityIds: [id] }],
+        inTransaction: false
+      })
+      expect(listPaPlans()).toMatchObject([{ missedCount: 3, queuedCount: 1, runningCount: 0 }])
+      expect(recoverPaSchedule(jobScheduleService.getById(id)!, Date.now())).toBe(true)
+      expect(projections).toEqual([])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('filters native schedule-management declarations while preserving ordinary tools', async () => {
+    const origin = seedCoordinatorTurn(fixture.db).next('native-schedule-request', instruction)
+    const hooks: Record<string, unknown>[] = []
+    const native = {
+      LiveDoc: Symbol('live-doc'),
+      GenerationTask: Symbol('generation'),
+      ToolTask: Symbol('tool-task'),
+      defineTool: (tool: unknown) => tool,
+      defineExtension: (extension: unknown) => extension,
+      hook: (_type: unknown, implementation: Record<string, unknown>) => {
+        hooks.push(implementation)
+        return implementation
+      }
+    }
+    let interactive = true
+    const approval: PiApprovalContext = {
+      sessionId: origin.sessionId,
+      workspacePath: '/tmp',
+      agentDataPath: '/tmp',
+      additionalReadOnlyRoots: [],
+      getInteractionState: () => ({ currentTurn: interactive ? 'interactive' : 'headless', userResponse: 'stream' }),
+      getPermissionMode: () => 'default',
+      isDisabled: () => false,
+      autoApprovedTools: new Set(),
+      approvalRequiredTools: new Set(),
+      nonBypassableApprovalTools: new Set(),
+      delegationTools: new Set()
+    }
+    const registration = createCoordinatorTools()
+    createDurableCoordinatorTools(
+      native as unknown as Parameters<typeof createDurableCoordinatorTools>[0],
+      {
+        agentId: origin.agentId,
+        sessionId: origin.sessionId,
+        contextId: origin.contextId,
+        getNativeRootThreadId: () => origin.nativeRoot,
+        readSubmission: vi.fn().mockResolvedValue({
+          type: 'input',
+          status: 'placed',
+          conversationId: origin.nativeRoot,
+          requestId: origin.sourceRef
+        })
+      },
+      approval,
+      registration
+    )
+    const added = ['list_work', 'create_schedule_plan', 'list_schedule_plans', 'change_schedule_plan'].map((name) => ({
+      name: coordinatorToolRuntimeName(name)
+    }))
+    const state = { messages: [{ role: 'system', toolsAdded: added }] }
+    const api = {
+      conversationId: origin.nativeRoot,
+      taskId: 'native-run',
+      snapshot: async () => ({ run: { inputs: ['native-input'], taskId: 'native-run' } })
+    }
+    const beforeRequest = hooks[0].beforeRequest as (
+      input: typeof state,
+      api: unknown,
+      context: unknown
+    ) => Promise<typeof state | undefined>
+    const mainContext = { abortSignal: signal }
+    await expect(beforeRequest(state, api, mainContext)).resolves.toBeUndefined()
+
+    interactive = false
+    await expect(beforeRequest(state, api, mainContext)).resolves.toEqual({
+      messages: [{ role: 'system', toolsAdded: [added[0]] }]
+    })
+    interactive = true
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+    await expect(beforeRequest(state, api, mainContext)).resolves.toEqual({
+      messages: [{ role: 'system', toolsAdded: [added[0]] }]
+    })
+  })
+})

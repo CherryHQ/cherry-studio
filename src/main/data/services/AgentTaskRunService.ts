@@ -312,7 +312,7 @@ export class AgentTaskRunService {
     )
   }
 
-  findManagedRunIdTx(tx: DbOrTx, taskId: string, key: ManagedTaskRunKey): string | null {
+  findManagedRunTx(tx: DbOrTx, taskId: string, key: ManagedTaskRunKey) {
     const occurrence =
       'operationId' in key
         ? and(isNotNull(agentTaskRunTable.planRevision), eq(agentTaskRunTable.operationId, key.operationId))
@@ -323,10 +323,16 @@ export class AgentTaskRunService {
           )
     return (
       tx
-        .select({ id: agentTaskRunTable.id })
+        .select({
+          id: agentTaskRunTable.id,
+          status: agentTaskRunTable.status,
+          trigger: agentTaskRunTable.trigger,
+          operationKind: agentTaskRunTable.operationKind,
+          planRevision: agentTaskRunTable.planRevision
+        })
         .from(agentTaskRunTable)
         .where(and(eq(agentTaskRunTable.taskId, taskId), occurrence))
-        .get()?.id ?? null
+        .get() ?? null
     )
   }
 

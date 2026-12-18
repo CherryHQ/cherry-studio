@@ -18,6 +18,7 @@ import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssi
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
 import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import { applyPaPlanChange } from '@main/ai/agents/paScheduleManagement'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
@@ -318,6 +319,25 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
   'ai.personal_assistant.projects.create': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
     return createManagedProject(input)
+  },
+  'ai.pa.schedule.change': async (input, { senderId }) => {
+    const { sender } = requirePersonalAssistantSender(senderId)
+    if (!isPaSchedulingEnabled()) throw new IpcError(IpcErrorCode.ROUTE_NOT_FOUND)
+    try {
+      return applyPaPlanChange(
+        input,
+        (tx, plan) =>
+          !sender.isDestroyed() &&
+          personalAssistantService.getGlobalBindingTx(tx)?.mainSessionId === plan.originSessionId
+      )
+    } catch (error) {
+      if (isDataApiError(error)) {
+        throw new IpcError(error.code === ErrorCode.VALIDATION_ERROR ? IpcErrorCode.VALIDATION_FAILED : error.code)
+      }
+      if (error instanceof Error && 'code' in error && error.code === JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
+        throw new IpcError(IpcErrorCode.VALIDATION_FAILED)
+      throw error
+    }
   },
   'ai.personal_assistant.workspace_file.select': async ({ workspaceId }, { senderId }) => {
     requirePersonalAssistantSender(senderId)

@@ -1,6 +1,8 @@
 import type { Schema } from '@earendil-works/pi-schema'
+import { omit } from 'es-toolkit'
 import * as z from 'zod'
 
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { coordinateProject, describeProjectAssignment } from '@main/ai/agentSession/coordinatorAssignments'
 import {
   cancelWork,
@@ -9,11 +11,18 @@ import {
   listWorkTargets
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
+import {
+  changeCoordinatorPlan,
+  createCoordinatorPlan,
+  listCoordinatorPlans
+} from '@main/ai/agentSession/coordinatorPlans'
 import { publishToUser, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
 import { AssignmentChoiceRequired, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
+import { PlanChangeActionSchema, PlanEditPatchSchema, PlanInputSchema } from '@shared/data/api/schemas/paSchedules'
 
 export interface CoordinatorTool {
+  interactiveOnly?: boolean
   requiresInputRef?: boolean
   describeApproval?: (origin: TrustedTurn, args: Record<string, unknown>) => ReturnType<typeof describeDispatchWork>
   name: string
@@ -172,8 +181,84 @@ function resolveProject(origin: TrustedTurn, args: z.output<typeof projectReques
   }
 }
 
+const scheduleFields = PlanInputSchema.shape
+const createSchedule = z.strictObject({
+  request,
+  item: scheduleFields.item,
+  owner: scheduleFields.owner,
+  project: ref.optional().describe('Current project reference from list_work, when the project owns the plan.'),
+  ownerWork: ref.optional().describe('Current work reference when the work item owns the plan.'),
+  execution: scheduleFields.execution,
+  target: z
+    .discriminatedUnion('kind', [
+      z.strictObject({ kind: z.enum(['work', 'session']), ref }),
+      z.strictObject({
+        kind: z.literal('coordinator'),
+        project: ref.optional().describe('An already bound project coordinator from list_work.')
+      })
+    ])
+    .optional()
+    .describe(
+      'For a project-owned coordinate plan, omit target to use the project coordinator. To use global Personal Assistant within the same project, provide a coordinator target without its project field.'
+    ),
+  awareness: scheduleFields.awareness,
+  delivery: scheduleFields.delivery,
+  instruction: scheduleFields.instruction.describe('Verbatim instruction from the current user input.'),
+  condition: scheduleFields.condition.describe('Verbatim condition from the current user input.'),
+  attachments: scheduleFields.attachments.describe('Authorized attachment references from this input, such as f1.'),
+  timezone: scheduleFields.timezone,
+  trigger: scheduleFields.trigger,
+  observeOnCreate: scheduleFields.observeOnCreate.describe(
+    'Enable only for a change monitor that needs a comparison baseline.'
+  ),
+  hasDependencies: scheduleFields.hasDependencies,
+  deadline: scheduleFields.deadline
+})
+const changeSchedule = z.strictObject({
+  request,
+  plan: ref,
+  expectedRevision: z.int().positive(),
+  action: PlanChangeActionSchema,
+  quote: z.string().trim().min(1).max(10_000).describe('Verbatim user authorization for this specific plan change.'),
+  patch: PlanEditPatchSchema.optional()
+})
+
+function createScheduleManagementTools(): CoordinatorTool[] {
+  if (!isPaSchedulingEnabled()) return []
+  return [
+    {
+      ...tool(
+        'list_schedule_plans',
+        'Read current Personal Assistant plans and available actions for this request.',
+        z.strictObject({ request }),
+        (origin) => listCoordinatorPlans(origin)
+      ),
+      interactiveOnly: true
+    },
+    {
+      ...tool(
+        'create_schedule_plan',
+        'Save an explicitly requested recurring or future action in Personal Assistant. Resolve references with list_work. Keep management, execution, awareness and delivery separate. Report the saved plan state separately from execution.',
+        createSchedule,
+        (origin, input) => createCoordinatorPlan(origin, omit(input, ['request']))
+      ),
+      interactiveOnly: true
+    },
+    {
+      ...tool(
+        'change_schedule_plan',
+        'Apply an explicitly requested plan change using current list_schedule_plans references and revision. Editing here changes the timezone or trigger. Report the returned state.',
+        changeSchedule,
+        (origin, input) => changeCoordinatorPlan(origin, omit(input, ['request']))
+      ),
+      interactiveOnly: true
+    }
+  ]
+}
+
 export function createCoordinatorTools(): CoordinatorTool[] {
   return [
+    ...createScheduleManagementTools(),
     tool(
       'list_work',
       'Find authorized work, selected-input attachment labels, result files and available targets. Refresh references each turn. Never guess a recipient.',

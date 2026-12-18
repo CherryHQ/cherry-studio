@@ -9,7 +9,7 @@ import {
   LinkConversationSchema,
   type PersonalAssistantSchemas
 } from '@shared/data/api/schemas/personalAssistant'
-import type { HandlersFor } from '@shared/data/api/types'
+import type { DataApiDataChangeEffect, HandlersFor } from '@shared/data/api/types'
 
 export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = {
   '/pa/scopes': { GET: async () => personalAssistantService.listProjects() },
@@ -42,7 +42,11 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
     PUT: async ({ params, body }) => {
       const { linked } = LinkConversationSchema.parse(body)
       personalAssistantService.setLinkedSession(params.sessionId, linked)
-      notifyDataApiDataChange([{ endpoint: '/pa/links', kind: 'membership' }])
+      const effects: DataApiDataChangeEffect[] = [{ endpoint: '/pa/links', kind: 'membership' }]
+      if (!linked && application.getExisting('AgentJobsService')?.isPaSchedulingEnabled()) {
+        effects.push({ endpoint: '/pa/schedules', kind: 'projection' })
+      }
+      notifyDataApiDataChange(effects)
       publications.notify()
     }
   }
