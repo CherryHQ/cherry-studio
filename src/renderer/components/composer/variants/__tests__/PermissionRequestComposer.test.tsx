@@ -367,7 +367,7 @@ describe('PermissionRequestComposer', () => {
       <PermissionRequestComposer request={makeRequest({ source })} onRespond={onRespond} onOpenSource={onOpenSource} />
     )
 
-    await user.tab()
+    screen.getByRole('button', { name: 'Review changes' }).focus()
     await user.keyboard('{Enter}')
 
     expect(onOpenSource).toHaveBeenCalledWith(source)
@@ -1112,6 +1112,34 @@ describe('PermissionRequestComposer', () => {
       approved: false,
       updatedInput: { localPermissionOption: 'persistent-deny' }
     })
+  })
+
+  it('routes typed feedback to the temporary denial when the agent accepts a reason alongside options', async () => {
+    const request = makeRequest()
+    const options = [
+      { optionId: 'yes', name: 'Allow', decision: 'accept' as const },
+      { optionId: 'no', name: 'Deny', decision: 'decline' as const }
+    ]
+    const onRespond = vi.fn()
+    const { rerender } = render(
+      <PermissionRequestComposer request={{ ...request, approvalOptions: options }} onRespond={onRespond} />
+    )
+    expect(screen.queryByRole('textbox')).toBeNull()
+    const toolCall = { ...request.toolCall, approvalPrompt: { options, acceptsDenialReason: true } }
+    rerender(<PermissionRequestComposer request={{ ...request, toolCall }} onRespond={onRespond} />)
+    const reason = screen.getByRole('textbox')
+    fireEvent.change(reason, { target: { value: 'Keep it read-only' } })
+    fireEvent.keyDown(reason, { key: 'Enter', isComposing: true })
+    expect(onRespond).not.toHaveBeenCalled()
+    fireEvent.keyDown(reason, { key: 'Enter' })
+    await waitFor(() =>
+      expect(onRespond).toHaveBeenCalledExactlyOnceWith({
+        match: request.match,
+        approved: false,
+        reason: 'Keep it read-only',
+        updatedInput: { localPermissionOption: 'no' }
+      })
+    )
   })
 
   it('orders compact local permission options from deny to allow (matching built-in agents)', () => {

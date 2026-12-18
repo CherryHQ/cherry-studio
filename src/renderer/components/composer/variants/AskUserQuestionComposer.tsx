@@ -1,11 +1,12 @@
-import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox } from '@cherrystudio/ui'
+import { Button, Kbd } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
+import { isMac } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
 import { elicitationChoices, elicitationContent, elicitationValidator } from '@shared/ai/elicitation'
 import type { NativeQuestionReply, InterviewAction } from '@shared/ai/nativeInteraction'
@@ -13,7 +14,7 @@ import type { NativeQuestionReply, InterviewAction } from '@shared/ai/nativeInte
 import type { ComposerOverride } from '../ComposerContext'
 import type { AskUserQuestionComposerRequest } from './askUserQuestionComposerRequest'
 import { readAskUserQuestionDraftCache, writeAskUserQuestionDraftCache } from './askUserQuestionDraftCache'
-import { DecisionEditor } from './shared/DecisionEditor'
+import { DecisionDock } from './shared/DecisionDock'
 
 export type { AskUserQuestionComposerRequest } from './askUserQuestionComposerRequest'
 
@@ -346,26 +347,19 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       // pointer-events-auto: the composer dock stack is click-through; override
       // composers re-enable interaction on their own root.
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
-      <div
-        className="flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-border bg-composer-surface p-2.5 focus-within:border-foreground/30"
-        style={{
-          maxHeight: panelMaxHeight ?? undefined
-        }}>
-        {request.input.elicitation && (
-          <div className="min-w-0 px-1 pb-2 text-sm">
-            <div className="text-xs text-muted-foreground">{request.input.elicitation.agentName}</div>
-            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-              {request.input.elicitation.message}
-            </div>
-          </div>
-        )}
-        <div className="flex shrink-0 items-center justify-between gap-3 px-1">
-          <CircleHelp size={14} aria-hidden className="shrink-0 text-muted-foreground" />
-          <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
-            {currentQuestion.question}
-            {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
-          </h2>
-
+      <DecisionDock
+        maxHeight={panelMaxHeight}
+        onOptionShortcut={(index) => {
+          const option = currentQuestion.options[index]
+          if (option) handleSelectOption(option.id ?? option.label)
+        }}
+        title={
+          <>
+            <CircleHelp size={14} aria-hidden className="shrink-0" />
+            <span className="truncate">{currentQuestion.header}</span>
+          </>
+        }
+        navigation={
           <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
             {totalQuestions > 1 && (
               <>
@@ -398,104 +392,41 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                 </Button>
               </>
             )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 shadow-none"
-              aria-label={t('agent.askUserQuestion.close')}
-              disabled={isSubmitting}
-              onClick={handleDismiss}>
-              <X className="size-4" />
-            </Button>
           </div>
-        </div>
-
-        {field?.description && <p className="px-1 pt-1 text-xs text-muted-foreground">{field.description}</p>}
-        {invalidFields.length > 0 && (
-          <p role="alert" className="px-1 pt-2 text-xs text-error">
-            {t('local_agents.elicitation_invalid', { fields: invalidFields.join(', ') })}
-          </p>
-        )}
-        {currentQuestion.options.length > 0 && (
-          <div className="mt-1 flex min-h-24 flex-auto flex-col gap-0.5 overflow-y-auto">
-            {currentQuestion.options.map((option, optionIndex) => {
-              const isSelected = selectedForCurrent.includes(option.id ?? option.label)
-
-              return (
-                <Button
-                  key={`${option.label}-${optionIndex}`}
-                  type="button"
-                  variant="ghost"
-                  className={cn(
-                    'group h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-lg px-1 py-1.5 text-left shadow-none',
-                    'hover:bg-muted focus-visible:bg-muted',
-                    isSelected && 'bg-muted'
-                  )}
-                  disabled={isSubmitting}
-                  aria-pressed={isSelected}
-                  onClick={() => handleSelectOption(option.id ?? option.label)}>
-                  <span
-                    className={cn(
-                      'flex size-5 shrink-0 items-center justify-center rounded font-mono text-xs tabular-nums',
-                      isSelected ? 'bg-foreground text-background' : 'text-muted-foreground group-hover:text-foreground'
-                    )}>
-                    {optionIndex + 1}
-                  </span>
-
-                  <span className="min-w-0 flex-1">
-                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
-                      {field?.type === 'boolean'
-                        ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
-                        : option.label}
-                    </span>
-                    {option.description && (
-                      <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-muted-foreground text-xs leading-4">
-                        {option.description}
-                      </span>
-                    )}
-                  </span>
-
-                  {currentQuestion.multiSelect ? (
-                    <Checkbox
-                      checked={isSelected}
-                      size="sm"
-                      aria-hidden="true"
-                      tabIndex={-1}
-                      className="pointer-events-none"
-                    />
-                  ) : (
-                    <ArrowRight
-                      className={cn(
-                        'size-4 shrink-0 text-muted-foreground transition-opacity',
-                        isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-                      )}
-                    />
-                  )}
-                </Button>
-              )
-            })}
-          </div>
-        )}
-
-        <div className="mt-2 flex min-w-0 shrink-0 flex-wrap items-end gap-1 border-border-subtle border-t pt-2">
-          {!choicesOnly && (
-            <DecisionEditor
-              value={currentCustomAnswer}
-              disabled={isSubmitting}
-              placeholder={t('agent.askUserQuestion.customPlaceholder')}
-              aria-label={t('agent.askUserQuestion.customPlaceholder')}
-              onValueChange={(value) => {
-                setInvalidFields([])
-                setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
-              }}
-              onKeyDown={(event) => {
-                if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-                event.preventDefault()
-                void handleCustomAction()
-              }}
-            />
-          )}
+        }
+        close={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="size-7 shadow-none"
+            aria-label={t('agent.askUserQuestion.close')}
+            disabled={isSubmitting}
+            onClick={handleDismiss}>
+            <X className="size-4" />
+          </Button>
+        }
+        input={
+          choicesOnly
+            ? undefined
+            : {
+                value: currentCustomAnswer,
+                disabled: isSubmitting,
+                placeholder: t('agent.askUserQuestion.customPlaceholder'),
+                'aria-label': t('agent.askUserQuestion.customPlaceholder'),
+                onChange: (event) => {
+                  const value = event.currentTarget.value
+                  setInvalidFields([])
+                  setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
+                },
+                onKeyDown: (event) => {
+                  if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  void handleCustomAction()
+                }
+              }
+        }
+        actions={
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {form && (
               <Button
@@ -531,7 +462,78 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                 : t('agent.askUserQuestion.skip')}
             </Button>
           </div>
-        </div>
+        }>
+        {request.input.elicitation && (
+          <div className="min-w-0 px-1 pb-2 text-sm">
+            <div className="text-xs text-muted-foreground">{request.input.elicitation.agentName}</div>
+            <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+              {request.input.elicitation.message}
+            </div>
+          </div>
+        )}
+        <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+          {currentQuestion.question}
+          {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
+        </h2>
+
+        {field?.description && <p className="px-1 pt-1 text-xs text-muted-foreground">{field.description}</p>}
+        {invalidFields.length > 0 && (
+          <p role="alert" className="px-1 pt-2 text-xs text-error">
+            {t('local_agents.elicitation_invalid', { fields: invalidFields.join(', ') })}
+          </p>
+        )}
+        {currentQuestion.options.length > 0 && (
+          <div className="mt-2 flex min-w-0 flex-col gap-0.5">
+            {currentQuestion.options.map((option, optionIndex) => {
+              const isSelected = selectedForCurrent.includes(option.id ?? option.label)
+
+              return (
+                <Button
+                  key={`${option.label}-${optionIndex}`}
+                  type="button"
+                  variant="ghost"
+                  className={cn(
+                    'group h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-lg px-1 py-1.5 text-left shadow-none',
+                    'hover:bg-muted focus-visible:bg-muted',
+                    isSelected && 'bg-muted'
+                  )}
+                  disabled={isSubmitting}
+                  aria-pressed={isSelected}
+                  onClick={() => handleSelectOption(option.id ?? option.label)}>
+                  <span
+                    aria-hidden
+                    className={cn(
+                      'flex size-4 shrink-0 items-center justify-center border',
+                      currentQuestion.multiSelect ? 'rounded' : 'rounded-full',
+                      isSelected ? 'border-foreground bg-foreground text-background' : 'border-muted-foreground'
+                    )}>
+                    {isSelected && <Check className="size-3" />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
+                      {field?.type === 'boolean'
+                        ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
+                        : option.label}
+                    </span>
+                    {option.description && (
+                      <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-muted-foreground text-xs leading-4">
+                        {option.description}
+                      </span>
+                    )}
+                  </span>
+
+                  {optionIndex < 9 && (
+                    <Kbd aria-hidden className="shrink-0 bg-muted text-muted-foreground">
+                      {isMac ? '⌥' : 'Alt+'}
+                      {optionIndex + 1}
+                    </Kbd>
+                  )}
+                </Button>
+              )
+            })}
+          </div>
+        )}
+
         {!!interviewActions?.length && (
           <div
             data-testid="ask-user-question-interview-actions"
@@ -550,7 +552,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
             ))}
           </div>
         )}
-      </div>
+      </DecisionDock>
     </div>
   )
 }
