@@ -106,8 +106,8 @@ beforeAll(() => {
 })
 
 afterEach(() => {
-  cleanup()
   vi.unstubAllGlobals()
+  cleanup()
 })
 
 const AgentSelector = ({ onChange }: { onChange: (id: string) => void }) => (
