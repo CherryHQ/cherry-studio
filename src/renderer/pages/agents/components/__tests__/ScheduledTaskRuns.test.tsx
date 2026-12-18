@@ -71,6 +71,44 @@ function runList(items: AgentTaskRunListItem[], showTask: boolean, instance = i1
 }
 
 it.each([
+  { lng: 'zh-CN', catalog: zh, waiting: '等待执行', running: '运行中', elapsed: '已 2 分钟' },
+  { lng: 'en-US', catalog: en, waiting: 'Waiting to run', running: 'Running', elapsed: '2 min' }
+])(
+  'counts elapsed time only after a queued run starts in $lng',
+  async ({ lng, catalog, waiting, running, elapsed }) => {
+    const instance = createInstance()
+    await instance.init({ lng, resources: { [lng]: { translation: catalog } }, keySeparator: false })
+    const now = Date.now()
+    vi.useFakeTimers({ now, toFake: ['Date'] })
+    try {
+      const queued = run('queue-wait-probe', {
+        status: 'queued',
+        startedAt: new Date(now - 12 * 60_000).toISOString(),
+        durationMs: null
+      })
+      const view = render(runList([queued], false, instance))
+      expect(screen.getByText('queue-wait-probe')).toBeInTheDocument()
+      expect(screen.getByText(waiting)).toBeInTheDocument()
+      expect(screen.queryByText(running)).not.toBeInTheDocument()
+      expect(screen.queryByText(/\d+ min|已 \d+ 分钟/)).not.toBeInTheDocument()
+
+      view.rerender(
+        runList(
+          [{ ...queued, status: 'running', startedAt: new Date(now - 2 * 60_000).toISOString() }],
+          false,
+          instance
+        )
+      )
+      expect(screen.getByText(running)).toBeInTheDocument()
+      expect(screen.getByText(elapsed)).toBeInTheDocument()
+      expect(screen.queryByText(/12 min|已 12 分钟/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+)
+
+it.each([
   { lng: 'zh-CN', catalog: zh, result: 'Skipped (another run is running)' },
   { lng: 'en-US', catalog: en, result: null }
 ])('localizes overlapping manual runs in $lng and preserves other skip reasons', async ({ lng, catalog, result }) => {

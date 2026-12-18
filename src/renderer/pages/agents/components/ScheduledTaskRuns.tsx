@@ -1,6 +1,6 @@
 import * as RovingFocusGroup from '@radix-ui/react-roving-focus'
 import type { TFunction } from 'i18next'
-import { CircleCheck, CircleDashed, CircleStop, CircleX, type LucideIcon, LoaderCircle } from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleStop, CircleX, Clock3, type LucideIcon, LoaderCircle } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -62,6 +62,9 @@ function presentRun(
   run: AgentTaskRunListItem,
   t: TFunction
 ): { icon: LucideIcon; tone: RunTone; label: string; elapsed?: string; spin?: boolean } {
+  if (run.status === 'queued') {
+    return { icon: Clock3, tone: 'muted', label: t('agent.tasks.runSummary.queued') }
+  }
   if (run.status === 'running') {
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
     return {
