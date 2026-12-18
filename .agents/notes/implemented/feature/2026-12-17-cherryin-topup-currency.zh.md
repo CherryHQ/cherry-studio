@@ -22,9 +22,9 @@ CherryIN 卡片现打开应用内充值预确认对话框（`CherryInTopupDialog
 
 ## Verification
 
-聚焦的主进程与渲染进程测试套件通过（主进程 21 项，覆盖 OAuth 服务与 IPC 处理器套件；渲染进程 20 项，覆盖 OAuth 卡片与对话框套件），且 `types-node`、`types-web`、lint 与 i18n 目录检查通过。
+聚焦的主进程与渲染进程测试套件通过（主进程 21 项，覆盖 OAuth 服务与 IPC 处理器套件；渲染进程 23 项，覆盖 OAuth 卡片与对话框套件），且 `types-node`、`types-web`、lint 与 i18n 目录检查通过。
 
 - AC1 — `CherryInTopupDialog.test.tsx` 将自定义 ¥67.80 付款报价为 $10.00 额度（含小数逗号输入），`CherryInOAuthService.test.ts` 在易支付与 Stripe 两条通道返回与名义乘积不同的服务端总额。
-- AC2 — 对话框展示服务端 `totalCharge`、结算币种、额度与换算依据，且在无可用报价时禁用确认按钮；报价与结账的真机比对仍需已充值测试账户。
-- AC3 — `CherryInTopupDialog.test.tsx` 覆盖 USD 不可用时切换 CNY，以及选项加载失败、无可识别方式、单价缺失、方式不可用报价时继续前往充值页面的 fallback。
-- AC4 — `CherryInOauth.test.tsx` 在对话框确认充值后回到窗口时恰好刷新一次余额，`CherryInTopupDialog.test.tsx` 中双击确认仅打开一次外部页面。
+- AC2 — 对话框展示服务端 `totalCharge`、结算币种、额度与换算依据，且在无可用报价或报价不含总额时禁用确认按钮；报价与结账的真机比对仍需已充值测试账户。
+- AC3 — `CherryInTopupDialog.test.tsx` 覆盖 USD 不可用时切换 CNY，以及选项加载失败、无可识别方式、单价缺失或非正、不足一额度金额、方式不可用报价时继续前往充值页面的 fallback 或低于最低金额的说明。
+- AC4 — `CherryInOauth.test.tsx` 在对话框确认充值后回到窗口时恰好刷新一次余额，`CherryInTopupDialog.test.tsx` 中双击确认按钮或 fallback 继续按钮均仅打开一次外部页面。

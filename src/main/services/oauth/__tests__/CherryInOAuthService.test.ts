@@ -188,7 +188,9 @@ describe('CherryInOAuthService', () => {
               discount: { '50': 0.9 },
               pay_methods: JSON.stringify([
                 { name: 'Alipay', type: 'alipay', min_topup: 10 },
-                { name: 'WeChat Pay', type: 'wxpay' },
+                // An invalid string minimum degrades to the channel minimum
+                // instead of discarding the whole JSON-encoded method list.
+                { name: 'WeChat Pay', type: 'wxpay', min_topup: 'oops' },
                 { name: 'Waffo', type: 'waffo', min_topup: 10 },
                 // Upstream emits the Stripe minimum as a string (strconv.Itoa);
                 // it must normalize instead of discarding the whole list.
@@ -327,11 +329,13 @@ describe('CherryInOAuthService', () => {
           json: async () => ({
             success: true,
             data: {
-              // Real upstream shape: the server-added Stripe entry carries a
-              // string minimum; epay methods are absent here.
-              pay_methods: [{ name: 'Stripe', type: 'stripe', min_topup: '5' }],
+              // Real upstream shape: the server-added Stripe entry carries no
+              // per-method minimum here, and the info-level Stripe minimum
+              // also arrives as a string (`strconv.Itoa`); epay methods are
+              // absent here.
+              pay_methods: [{ name: 'Stripe', type: 'stripe' }],
               enable_stripe_topup: true,
-              stripe_min_topup: 5
+              stripe_min_topup: '5'
             }
           })
         }
@@ -378,6 +382,7 @@ describe('CherryInOAuthService', () => {
   })
 
   it('excludes listed methods whose payment channel is disabled', async () => {
+    const flags = { enable_online_topup: false, enable_stripe_topup: false }
     netMocks.fetch.mockImplementation(async (url: string) => {
       if (url.includes('/api/user/topup/info')) {
         return {
@@ -391,8 +396,8 @@ describe('CherryInOAuthService', () => {
                 { name: 'Alipay', type: 'alipay', min_topup: 10 },
                 { name: 'Stripe', type: 'stripe', min_topup: 5 }
               ],
-              enable_online_topup: false,
-              enable_stripe_topup: false,
+              enable_online_topup: flags.enable_online_topup,
+              enable_stripe_topup: flags.enable_stripe_topup,
               min_topup: 10,
               stripe_min_topup: 5
             }
@@ -417,6 +422,19 @@ describe('CherryInOAuthService', () => {
         paymentMethodType: 'alipay'
       })
     ).resolves.toMatchObject({ supported: false, unsupportedReason: 'payment_method_unavailable' })
+
+    // Each channel is gated independently: disabling epay keeps Stripe, and
+    // disabling Stripe keeps the epay methods.
+    flags.enable_stripe_topup = true
+    expect(
+      (await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')).methods.map((method) => method.type)
+    ).toEqual(['stripe'])
+
+    flags.enable_online_topup = true
+    flags.enable_stripe_topup = false
+    expect(
+      (await cherryInOAuthService.getTopupOptions('https://open.cherryin.ai')).methods.map((method) => method.type)
+    ).toEqual(['alipay'])
   })
 
   it('rejects fractional credit amounts that checkout cannot submit', async () => {

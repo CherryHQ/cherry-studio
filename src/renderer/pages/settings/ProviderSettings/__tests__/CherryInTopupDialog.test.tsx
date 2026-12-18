@@ -213,7 +213,57 @@ describe('CherryInTopupDialog', () => {
 
     const fallback = await screen.findByTestId('cherryin-topup-fallback')
     fireEvent.click(fallback)
+    fireEvent.click(fallback)
     expect(onConfirmTopup).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps browser checkout reachable when the unit price is not positive', async () => {
+    mockTopupRoutes({
+      methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 10, unitPrice: 0 }],
+      amountOptions: [10]
+    })
+    const onConfirmTopup = renderDialog()
+
+    const fallback = await screen.findByTestId('cherryin-topup-fallback')
+    fireEvent.click(fallback)
+    expect(onConfirmTopup).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains amounts that do not buy a whole credit', async () => {
+    mockTopupRoutes({
+      methods: [{ name: 'Alipay', type: 'alipay', currency: 'CNY', minCredit: 0, unitPrice: 6.78 }],
+      amountOptions: [10]
+    })
+    renderDialog()
+    const user = userEvent.setup()
+
+    // ¥3.50 at 6.78/credit derives 0 whole credits; the dialog must explain
+    // the effective minimum instead of silently disabling payment.
+    const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
+    await user.type(amountInput, '3.50')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/below|6\.78|低于|最低/)
+    expect(screen.getByTestId('cherryin-topup-confirm')).toBeDisabled()
+    expect(ipcApiRequestMock).not.toHaveBeenCalledWith('cherryin.get_topup_quote', expect.anything())
+  })
+
+  it('keeps confirm disabled when a supported quote carries no total', async () => {
+    mockTopupRoutes(CNY_OPTIONS, { ...CNY_QUOTE, totalCharge: null })
+    renderDialog()
+    const user = userEvent.setup()
+
+    const amountInput = await screen.findByTestId('cherryin-topup-amount-input')
+    await user.type(amountInput, '67.8')
+
+    await waitFor(() =>
+      expect(ipcApiRequestMock).toHaveBeenCalledWith('cherryin.get_topup_quote', {
+        apiHost: 'https://open.cherryin.ai',
+        creditAmount: 10,
+        paymentMethodType: 'alipay'
+      })
+    )
+    await waitFor(() => expect(screen.getByTestId('cherryin-topup-confirm')).toBeDisabled())
+    expect(screen.queryByTestId('cherryin-topup-total')).not.toBeInTheDocument()
   })
 
   it('keeps browser checkout reachable when unit prices are unavailable', async () => {

@@ -22,9 +22,9 @@ The amount endpoints expose no separate fee or tax breakdown, so the quote shows
 
 ## Verification
 
-Focused main and renderer suites pass (21 main tests across the OAuth service and IPC handler suites, 20 renderer tests across the OAuth card and dialog suites), plus `types-node`, `types-web`, lint, and i18n catalog checks.
+Focused main and renderer suites pass (21 main tests across the OAuth service and IPC handler suites, 23 renderer tests across the OAuth card and dialog suites), plus `types-node`, `types-web`, lint, and i18n catalog checks.
 
 - AC1 — `CherryInTopupDialog.test.tsx` quoted a custom ¥67.80 payment into $10.00 credit (including via decimal-comma input), and `CherryInOAuthService.test.ts` returned server totals that differ from the nominal multiplication for both the epay and Stripe channels.
-- AC2 — The dialog renders the server `totalCharge`, settlement currency, credit, and conversion basis, and keeps confirm disabled until a supported quote exists; live quote-versus-checkout comparison still needs a funded test account.
-- AC3 — `CherryInTopupDialog.test.tsx` covered unavailable USD with a CNY switch, and options-load failure, unrecognized methods, missing unit prices, and unavailable-method quotes with a continue-to-top-up-page fallback.
-- AC4 — `CherryInOauth.test.tsx` refreshed the balance exactly once on window focus after a dialog-confirmed top-up, and double-confirm clicks in `CherryInTopupDialog.test.tsx` fired the external open only once.
+- AC2 — The dialog renders the server `totalCharge`, settlement currency, credit, and conversion basis, and keeps confirm disabled until a supported quote with a total exists; a supported quote carrying no total stays unconfirmable. Live quote-versus-checkout comparison still needs a funded test account.
+- AC3 — `CherryInTopupDialog.test.tsx` covered unavailable USD with a CNY switch, options-load failure, unrecognized methods, missing or non-positive unit prices, sub-credit amounts, and unavailable-method quotes with a continue-to-top-up-page fallback or a below-minimum explanation.
+- AC4 — `CherryInOauth.test.tsx` refreshed the balance exactly once on window focus after a dialog-confirmed top-up, and double clicks on either the confirm or the fallback-continue button in `CherryInTopupDialog.test.tsx` fired the external open only once.

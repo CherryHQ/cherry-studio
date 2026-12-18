@@ -145,9 +145,14 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   // credit be reviewed before confirming.
   const derivedCredit =
     hasPayAmount && unitPrice !== null && unitPrice > 0 ? Math.floor(payAmount / unitPrice + 1e-9) : null
+  // Checkout submits a positive integer amount, so the effective minimum is
+  // at least 1 credit even when the server publishes no minimum; otherwise a
+  // sub-credit payment would derive 0 credits with no explanation.
+  const effectiveMinCredit = selectedMethod !== null ? Math.max(selectedMethod.minCredit, 1) : null
   const belowMinimum =
-    derivedCredit !== null && selectedMethod !== null && derivedCredit < selectedMethod.minCredit - 1e-9
-  const minPayAmount = selectedMethod !== null && unitPrice !== null ? selectedMethod.minCredit * unitPrice : null
+    derivedCredit !== null && effectiveMinCredit !== null && derivedCredit < effectiveMinCredit - 1e-9
+  const minPayAmount =
+    effectiveMinCredit !== null && unitPrice !== null && unitPrice > 0 ? effectiveMinCredit * unitPrice : null
 
   useEffect(() => {
     quoteRequestRef.current += 1
@@ -206,10 +211,18 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
   // recognized methods, missing unit prices, unavailable method), the
   // browser top-up page must remain reachable instead of a dead end.
   const preflightUnavailable =
-    options !== null && (options.methods.length === 0 || selectedMethod === null || unitPrice === null)
+    options !== null &&
+    (options.methods.length === 0 || selectedMethod === null || unitPrice === null || !(unitPrice > 0))
   const showFallbackContinue =
     optionsError || currencyUnavailable || quoteError || quoteUnavailable || preflightUnavailable
-  const canConfirm = quote?.supported === true && !quoteLoading && !confirmingRef.current
+  // Confirming requires the server total to actually be present: a supported
+  // quote without a total/currency must never enable a blind Go Pay.
+  const canConfirm =
+    quote?.supported === true &&
+    quote.totalCharge !== null &&
+    quote.payCurrency !== null &&
+    !quoteLoading &&
+    !confirmingRef.current
 
   return (
     <DialogContent closeLabel={t('common.close')} className="max-h-[85dvh] overflow-y-auto overscroll-contain">
@@ -275,7 +288,7 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
                 </div>
               ) : null}
 
-              {options && selectedMethod && unitPrice !== null && options.amountOptions.length > 0 ? (
+              {options && selectedMethod && unitPrice !== null && unitPrice > 0 && options.amountOptions.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
                   {options.amountOptions.map((credit) => (
                     <Button
@@ -393,14 +406,7 @@ const CherryInTopupDialogContent: FC<{ onConfirmTopup: () => void }> = ({ onConf
           <Button variant="outline">{t('common.cancel')}</Button>
         </DialogClose>
         {showFallbackContinue ? (
-          <Button
-            type="button"
-            variant="ghost"
-            data-testid="cherryin-topup-fallback"
-            onClick={() => {
-              confirmingRef.current = true
-              onConfirmTopup()
-            }}>
+          <Button type="button" variant="ghost" data-testid="cherryin-topup-fallback" onClick={handleConfirm}>
             {t('settings.provider.oauth.topupContinue')}
           </Button>
         ) : null}
