@@ -5,12 +5,19 @@ import type { TerminalBlockRead, TerminalBlockSummary, TerminalSourcePoint } fro
 import type { GhosttyTerminalCore } from '../ghostty/GhosttyTerminalCore'
 import type { ShellIntegrationEvent } from './ShellIntegration'
 
+const VERIFICATION_SEGMENT_LIMIT = 64 * 1024
+const MAX_VERIFICATION_SEGMENTS = 32
+
+interface VerificationSegment {
+  anchor: string
+  fingerprint: string
+}
+
 interface Block {
   summary: TerminalBlockSummary
   startedMonoMs: number
   commandFingerprint?: string
-  fingerprint?: string
-  verificationStart?: string
+  verification?: VerificationSegment[]
 }
 const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
 const metadata = (value: string | undefined): string | null =>
@@ -80,12 +87,8 @@ export class TerminalBlockIndex {
           const origin = this.core.viewportPointToScreen(0, 0)?.y ?? 0
           const prompt = this.core.anchorPoint(`${block.summary.id}:prompt`) ?? output
           const from = { x: prompt.y >= origin ? prompt.x : 0, y: Math.max(prompt.y, origin) }
-          const text = this.format(from, end, 64 * 1024)
-          if (text !== null) {
-            block.verificationStart = `${block.summary.id}:verify`
-            this.core.track(block.verificationStart, from)
-            block.fingerprint = hash(text)
-          } else block.summary.reliable = false
+          block.verification = this.buildVerification(block.summary.id, from, end)
+          if (!block.verification.length) block.summary.reliable = false
         }
         this.active = null
       } else if (this.prompt) {
@@ -172,12 +175,19 @@ export class TerminalBlockIndex {
         value.prompt = prompt
         value.output = output
         value.end = end
-        if (value.reliable && block.verificationStart && end && end.y >= origin) {
-          const start = this.core.anchorPoint(block.verificationStart)
-          if (start && block.fingerprint !== hash(this.format(start, end, 64 * 1024) ?? '\0')) {
+        if (value.reliable && block.verification && end && end.y >= origin) {
+          for (const [i, segment] of block.verification.entries()) {
+            const start = this.core.anchorPoint(segment.anchor)
+            if (!start) continue // History pruning can leave later segments readable.
+            const next = block.verification[i + 1]
+            const stop = next ? this.core.anchorPoint(next.anchor) : end
+            if (stop && (stop.y < origin || (stop.y === origin && stop.x === 0))) continue
+            const text = stop && this.format(start, stop, VERIFICATION_SEGMENT_LIMIT)
+            if (text !== null && hash(text) === segment.fingerprint) continue
             value.reliable = false
             value.contentRevision++
             this.revision++
+            break
           }
         }
       }
@@ -368,6 +378,70 @@ export class TerminalBlockIndex {
     return block?.contentRevision === revision && block.status === 'completed' ? block.command : null
   }
 
+  private buildVerification(id: string, from: TerminalSourcePoint, end: TerminalSourcePoint): VerificationSegment[] {
+    const segments: { start: TerminalSourcePoint; fingerprint: string }[] = []
+    let start = from
+    while (true) {
+      const text = this.format(start, end, VERIFICATION_SEGMENT_LIMIT)
+      if (text !== null) {
+        segments.push({ start, fingerprint: hash(text) })
+        break
+      }
+
+      // Bound native pins even for unusually dense graphemes. Always cover the copyable tail.
+      const tailOnly = segments.length === MAX_VERIFICATION_SEGMENTS - 1
+      const segment = this.fitVerificationSegment(start, end, tailOnly)
+      if (!segment) return []
+      if (tailOnly) segments.length = 0
+      segments.push({ start: segment.start, fingerprint: hash(segment.text) })
+      if (tailOnly) break
+      start = segment.stop
+    }
+
+    return segments.map(({ start, fingerprint }, i) => {
+      const anchor = `${id}:verify:${i}`
+      this.core.track(anchor, start)
+      return { anchor, fingerprint }
+    })
+  }
+
+  private fitVerificationSegment(start: TerminalSourcePoint, end: TerminalSourcePoint, tailOnly: boolean) {
+    const largestFit = (points: TerminalSourcePoint[]) => {
+      // Try progressively larger ranges from the chosen edge.
+      if (tailOnly) points.reverse()
+      let low = 0
+      let high = points.length - 1
+      let best: { start: TerminalSourcePoint; stop: TerminalSourcePoint; text: string } | null = null
+      while (low <= high) {
+        const middle = Math.floor((low + high) / 2)
+        const from = tailOnly ? points[middle] : start
+        const stop = tailOnly ? end : points[middle]
+        const text = this.format(from, stop, VERIFICATION_SEGMENT_LIMIT)
+        if (text === null) high = middle - 1
+        else {
+          best = { start: from, stop, text }
+          low = middle + 1
+        }
+      }
+      return best
+    }
+
+    const lastRow = end.x ? end.y : end.y - 1
+    const rows = Array.from({ length: lastRow - start.y }, (_, i) => ({ x: 0, y: start.y + i + 1 }))
+    const segment = largestFit(rows)
+    if (segment) return segment
+
+    // A single physical row may exceed the budget. Split only at leading cells.
+    const y = tailOnly ? lastRow : start.y
+    const cells = this.core.sourceRows(y, 1)[0]?.cells
+    if (!cells) return null
+    const first = y === start.y ? start.x + 1 : 1
+    const last = y === end.y ? end.x : cells.length
+    return largestFit(
+      cells.flatMap((cell, x) => (x >= first && x < last && cell.wide !== 2 && cell.wide !== 3 ? [{ x, y }] : []))
+    )
+  }
+
   private format(start: TerminalSourcePoint, end: TerminalSourcePoint, limit: number): string | null {
     if (end.y < start.y || (end.y === start.y && end.x <= start.x)) return ''
     const cols = this.core.dimensions().cols
@@ -375,7 +449,8 @@ export class TerminalBlockIndex {
   }
 
   private remove(block: Block): void {
-    for (const suffix of ['prompt', 'output', 'end', 'verify']) this.core.dropAnchor(`${block.summary.id}:${suffix}`)
+    for (const suffix of ['prompt', 'output', 'end']) this.core.dropAnchor(`${block.summary.id}:${suffix}`)
+    for (const segment of block.verification ?? []) this.core.dropAnchor(segment.anchor)
     this.blocks.splice(this.blocks.indexOf(block), 1)
     this.revision++
   }

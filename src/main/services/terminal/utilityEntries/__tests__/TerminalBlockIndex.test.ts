@@ -51,6 +51,94 @@ function createCore(cols = 120, rows = 24) {
   return core
 }
 
+const euroLine = '€'.repeat(235)
+
+function completedBlock(output = (euroLine + '\r\n').repeat(121)) {
+  const core = createCore(240, 128)
+  const index = new TerminalBlockIndex(core, 'large')
+  index.boundary({ kind: 'prompt', revision: 1, exitCode: 0, cwd: '/tmp' })
+  core.write('$ lines\r\n')
+  index.boundary({ kind: 'program', revision: 2, command: 'lines' })
+  core.write(output + 'TAILMARK\r\n')
+  index.written()
+  index.boundary({ kind: 'prompt', revision: 3, exitCode: 0, cwd: '/tmp' })
+  return { core, index, id: index.summaries()[0].id }
+}
+
+describe('completed terminal blocks on a large screen', () => {
+  it.each([121, 80])('keeps the newest output suffix for %i visible rows', (lines) => {
+    const { index, id } = completedBlock((euroLine + '\r\n').repeat(lines))
+    const output = index.read(id, 'output')
+    expect.soft(index.summaries()[0]).toMatchObject({ status: 'completed', exitCode: 0, reliable: true })
+    expect(output).toMatchObject({ kind: 'content', partial: ['size'] })
+    if (output.kind !== 'content') throw new Error('Expected output')
+    expect(Buffer.byteLength(output.text)).toBe(40956)
+    expect(output.text).toBe((euroLine + '\n').repeat(58) + 'TAILMARK')
+
+    const block = index.read(id, 'block')
+    expect(block).toMatchObject({ kind: 'content', partial: ['size'] })
+    if (block.kind !== 'content') throw new Error('Expected block')
+    expect(Buffer.byteLength(JSON.stringify(block))).toBeLessThanOrEqual(60 * 1024)
+    expect(JSON.parse(block.text.split('\n')[0])).toMatchObject({ partial: ['size'] })
+    expect(block.text.endsWith(output.text)).toBe(true)
+    index.dispose()
+  })
+
+  it.each([3, 120])('rejects an overwrite at row %i of a large block', (row) => {
+    const { core, index, id } = completedBlock()
+    expect(index.summaries()[0].reliable).toBe(true)
+    core.write('\x1b[' + row + ';1HREPLACED')
+    expect(index.summaries()[0].reliable).toBe(false)
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it.each(['\x1b[H\x1b[2J', '\r\n'.repeat(128) + '\x1b[3J'])('retires a cleared or evicted block (%#)', (erase) => {
+    const { core, index, id } = completedBlock()
+    core.write(erase)
+    expect(index.summaries()).toEqual([])
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it.each([undefined, ('€'.repeat(239) + ' ').repeat(120)])('retains the tail across reflow (%#)', (output) => {
+    const { core, index, id } = completedBlock(output)
+    core.resize(80, 128, 8, 16)
+    expect(index.read(id, 'output')).toMatchObject({
+      kind: 'content',
+      partial: ['size'],
+      text: expect.stringMatching(/TAILMARK$/)
+    })
+    index.dispose()
+  })
+
+  it('checks the surviving tail after pruning earlier history', () => {
+    const { core, index, id } = completedBlock()
+    core.write('\r\n'.repeat(20) + '\x1b[3J')
+    expect(index.read(id, 'output')).toMatchObject({
+      kind: 'content',
+      partial: expect.arrayContaining(['history']),
+      text: expect.stringMatching(/TAILMARK$/)
+    })
+    core.write('\x1b[100;1HREPLACED')
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+
+  it('rejects unfinished output after the shell state becomes unknown', () => {
+    const core = createCore()
+    const index = new TerminalBlockIndex(core, 'unfinished')
+    index.boundary({ kind: 'prompt', revision: 1, exitCode: 0, cwd: '/tmp' })
+    index.boundary({ kind: 'program', revision: 2, command: 'lines' })
+    core.write('running')
+    const { id } = index.summaries()[0]
+    expect(index.read(id, 'output')).toMatchObject({ kind: 'content', text: 'running' })
+    index.boundary({ kind: 'unknown' })
+    expect(index.read(id, 'output')).toEqual({ kind: 'unavailable' })
+    index.dispose()
+  })
+})
+
 describe('TerminalBlockIndex.read()', () => {
   it('retains trailing multi-code-unit grapheme output when JSON payload exceeds the 60 KiB cap', () => {
     const core = createCore(120, 24)
