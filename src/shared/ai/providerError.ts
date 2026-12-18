@@ -4,7 +4,7 @@ import { AISDKError, APICallError, EmptyResponseBodyError, JSONParseError, Retry
 import type { SerializedError } from '../types/error'
 import type { Serializable } from '../types/serializable'
 import { classifyErrorCategory, type ErrorCategory, isDashScopeModerationError } from '../utils/errorCategory'
-import { redactSecretText } from '../utils/redaction'
+import { redactSecretText, redactSecretTokens } from '../utils/redaction'
 
 const MAX_PROVIDER_ERROR_MESSAGE_LENGTH = 500
 const MAX_PROVIDER_ERROR_INPUT_LENGTH = 16_384
@@ -301,6 +301,78 @@ export function getSafeAiSdkErrorDiscriminants(source: Record<string, unknown>):
   return discriminants
 }
 
+export interface ValidationPayloadProviderError {
+  message: string
+  category: ErrorCategory
+  type?: string
+  code?: string | number
+  status?: number
+}
+
+/**
+ * Unwrap an explicit provider `{ error: { message } }` object carried on an AI SDK
+ * `TypeValidationError` (for example, an Anthropic-compatible SSE error frame missing a
+ * top-level `type: "error"` discriminator). Non-error payloads return `undefined` so
+ * arbitrary model output stays redacted behind `INVALID_STRUCTURE_MESSAGE`.
+ */
+export function extractProviderErrorFromValidationValue(value: unknown): ValidationPayloadProviderError | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const payload = value as Record<string, unknown>
+  const errorValue = payload.error
+  if (!errorValue || typeof errorValue !== 'object' || Array.isArray(errorValue)) return undefined
+  const errorRecord = errorValue as Record<string, unknown>
+
+  const rawMessage = redactSecretTokens(providerPayloadText(errorRecord.message))
+  if (!rawMessage) return undefined
+  const message =
+    rawMessage.length > MAX_PROVIDER_ERROR_MESSAGE_LENGTH
+      ? `${rawMessage.slice(0, MAX_PROVIDER_ERROR_MESSAGE_LENGTH)}…`
+      : rawMessage
+
+  const rawType = typeof errorRecord.type === 'string' ? redactSecretTokens(providerPayloadText(errorRecord.type)) : ''
+  const type = rawType && rawType.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH ? rawType : undefined
+
+  let code: string | number | undefined
+  if (typeof errorRecord.code === 'string') {
+    const rawCode = redactSecretTokens(providerPayloadText(errorRecord.code))
+    if (rawCode && rawCode.length <= MAX_PROVIDER_ERROR_MESSAGE_LENGTH) {
+      code = rawCode
+    }
+  } else if (typeof errorRecord.code === 'number' && Number.isInteger(errorRecord.code)) {
+    code = errorRecord.code
+  }
+
+  let status: number | undefined
+  for (const candidate of [
+    errorRecord.statusCode,
+    errorRecord.status,
+    payload.statusCode,
+    payload.status,
+    errorRecord.code
+  ]) {
+    if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 400 && candidate < 600) {
+      status = candidate
+      break
+    }
+  }
+
+  const classified = classifyErrorCategory({
+    text: [rawMessage, type, typeof code === 'string' ? code : ''].filter(Boolean).join('\n'),
+    status
+  })
+  // A structured provider error payload arrived over a completed HTTP exchange, never a local network error.
+  const category: ErrorCategory =
+    status === undefined && (classified === 'network' || classified === 'unknown') ? 'server' : classified
+
+  return {
+    message,
+    category,
+    ...(type !== undefined && { type }),
+    ...(code !== undefined && { code }),
+    ...(status !== undefined && { status })
+  }
+}
+
 function sdkResponseDiagnostic(error: unknown): string | undefined {
   if (EmptyResponseBodyError.isInstance(error)) return EMPTY_RESPONSE_MESSAGE
   if (JSONParseError.isInstance(error)) return INVALID_JSON_MESSAGE
@@ -363,14 +435,22 @@ function apiResponseDiagnostic(error: APICallError, depth: number): string | und
 
 function serializeNestedAiSdkError(error: AISDKError, depth: number): SerializedError {
   const source = error as unknown as Record<string, unknown>
-  const diagnostic = sdkResponseDiagnostic(error)
+  const providerError = TypeValidationError.isInstance(error)
+    ? extractProviderErrorFromValidationValue(error.value)
+    : undefined
+  const diagnostic = providerError ? undefined : sdkResponseDiagnostic(error)
   const serialized: SerializedError = {
     name: getSafeProviderErrorMessage({ message: error.name }),
-    message: diagnostic ?? getSafeProviderErrorMessage({ message: error.message }),
-    ...(diagnostic ? { providerErrorCategory: 'parse' as const } : {}),
+    message: providerError?.message ?? diagnostic ?? getSafeProviderErrorMessage({ message: error.message }),
+    ...(providerError
+      ? { providerErrorCategory: providerError.category }
+      : diagnostic
+        ? { providerErrorCategory: 'parse' as const }
+        : {}),
     stack: null,
     cause: null,
-    ...getSafeAiSdkErrorDiscriminants(source)
+    ...getSafeAiSdkErrorDiscriminants(source),
+    ...(providerError?.status !== undefined ? { statusCode: providerError.status } : {})
   }
 
   if (RetryError.isInstance(error)) {

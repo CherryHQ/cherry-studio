@@ -57,6 +57,7 @@ import { isAssistantActivityTransition, isConversationActivityRole } from './uti
 import { type SearchFetchContext, searchWithCursor } from './utils/ftsSearch'
 import { asNumericKey, decodeListCursor, encodeCursor, keysetOrdering } from './utils/keysetCursor'
 import { timestampToISO } from './utils/rowMappers'
+import { attachTerminalSentinelPart, type TerminalSentinelKey } from './utils/terminalSentinel'
 
 const logger = loggerService.withContext('DataApi:MessageService')
 const SQLITE_INARRAY_CHUNK = 500
@@ -822,10 +823,25 @@ export class MessageService {
    * {@link findPendingAssistantMessages} for the boot reconcile of crash-orphaned `pending`
    * turns.
    */
-  markMessagesError(ids: string[]): void {
+  markMessagesError(ids: string[], sentinelKey: TerminalSentinelKey = 'turn.orphaned_by_restart'): void {
     if (ids.length === 0) return
-    const db = application.get('DbService').getDb()
-    db.update(messageTable).set({ status: 'error' }).where(inArray(messageTable.id, ids)).run()
+    application.get('DbService').withWriteTx((tx) => {
+      const rows = tx
+        .select({ id: messageTable.id, data: messageTable.data })
+        .from(messageTable)
+        .where(inArray(messageTable.id, ids))
+        .all()
+      for (const row of rows) {
+        const nextParts = attachTerminalSentinelPart(row.data?.parts, sentinelKey)
+        tx.update(messageTable)
+          .set({
+            status: 'error',
+            data: { ...row.data, parts: nextParts }
+          })
+          .where(eq(messageTable.id, row.id))
+          .run()
+      }
+    })
   }
 
   /** Persist the durable compaction summary onto a message row. Serialized via withWriteTx (sync). */
@@ -1522,8 +1538,15 @@ export class MessageService {
     return finalized
   }
 
-  markAssistantMessageTerminalError(id: string): void {
-    this.notifyAssistantRow(this.update(id, { status: 'error' }))
+  markAssistantMessageTerminalError(id: string, sentinelKey: TerminalSentinelKey = 'turn.persist_failed'): void {
+    const existing = this.getById(id)
+    const nextParts = attachTerminalSentinelPart(existing.data?.parts, sentinelKey)
+    this.notifyAssistantRow(
+      this.update(id, {
+        status: 'error',
+        data: { ...existing.data, parts: nextParts }
+      })
+    )
   }
 
   private notifyAssistantRow({ topicId, id }: Pick<Message, 'topicId' | 'id'>): void {
@@ -2412,8 +2435,15 @@ export class MessageService {
         // so attach to the destination topic's virtual root.
         copiedParentId = destRootId
       }
-      // A copied pending row has no stream owner; make it terminal.
+      // A copied pending row has no stream owner; make it terminal with an explicit diagnostic.
       const status = sourceMessage.status === 'pending' ? 'error' : sourceMessage.status
+      const data =
+        sourceMessage.status === 'pending'
+          ? {
+              ...sourceMessage.data,
+              parts: attachTerminalSentinelPart(sourceMessage.data?.parts, 'turn.interrupted')
+            }
+          : sourceMessage.data
       const createdAt = Date.now()
       const [copiedMessage] = tx
         .insert(messageTable)
@@ -2421,7 +2451,7 @@ export class MessageService {
           topicId: options.topicId,
           parentId: copiedParentId,
           role: sourceMessage.role,
-          data: sourceMessage.data,
+          data,
           status,
           siblingsGroupId: 0,
           modelId: sourceMessage.modelId,

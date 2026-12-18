@@ -22,10 +22,12 @@ export interface MessageServiceBackendOptions {
 
 export class MessageServiceBackend implements PersistenceBackend<'sqlite'> {
   readonly kind = 'sqlite'
+  readonly assistantMessageId: string
   readonly canPersistEmptyTerminal = true
   readonly afterPersist?: (finalMessage: CherryUIMessage) => Promise<void>
 
   constructor(private readonly opts: MessageServiceBackendOptions) {
+    this.assistantMessageId = opts.assistantMessageId
     this.afterPersist = opts.afterPersist
   }
 
