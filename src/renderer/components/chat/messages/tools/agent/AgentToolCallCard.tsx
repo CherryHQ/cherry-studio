@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { use, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
@@ -12,6 +12,7 @@ import {
 } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
 
+import { BackgroundShellContext } from '../../blocks/BackgroundShellContext'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
@@ -306,16 +307,28 @@ export function AgentToolCallCard({
       (presentation.actions ?? openDiffAction)
     )
 
-  const statusIndicator = canonicalTool?.turnEnded ? (
-    <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
-  ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
-    <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
-  ) : null
+  const shell = presentation.key === AgentToolsType.Bash || presentation.key === AgentToolsType.BashOutput
+  const background = shell && toolCallId && use(BackgroundShellContext).has(toolCallId)
+  const statusIndicator =
+    background && !hasError ? (
+      <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.agent_background')}</span>
+    ) : canonicalTool?.turnEnded ||
+      (shell && isPlainRecord(output) && 'backgroundTaskId' in output && output.backgroundTaskId) ? (
+      <span className="text-muted-foreground text-xs">{t('local_agents.tool_result_unknown')}</span>
+    ) : shell && phase === 'running' ? (
+      <span className="shrink-0 text-xs text-muted-foreground">{t('message.tools.status.running')}</span>
+    ) : shell && status === 'done' && !hasError && !renderBody && !trailing ? (
+      <span className="text-xs text-muted-foreground">{t('message.tools.status.success')}</span>
+    ) : status && (status !== 'done' || hasError || openFlowOnClick) ? (
+      <ToolStatusIndicator status={displayStatus ?? status} hasError={hasError} errorText={errorText} />
+    ) : null
 
   return (
     <ToolRowFrame
       phase={phase}
       variant="agent"
+      className={shell ? 'rounded-lg bg-muted/50 px-3 py-1' : undefined}
+      preview={presentation.preview}
       chevron={canShowInlineDetails ? 'always' : 'none'}
       isStreaming={isStreaming && !canonicalTool?.turnEnded}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}

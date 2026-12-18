@@ -700,6 +700,7 @@ export interface ResolvedAgentToolPresentation {
   header: ReactNode
   headerLink?: ReactNode
   headerTrailing?: ReactNode
+  preview?: ReactNode
   renderBody?: () => ReactNode
   actions?: ReactNode
   headerClassName?: string

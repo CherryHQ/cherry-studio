@@ -102,10 +102,38 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
         status="done"
       />
     )
+    expect(screen.getByText('hello')).toBeVisible()
     expect(screen.queryByTestId('terminal-output')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button'))
     const terminalOutputs = await screen.findAllByTestId('terminal-output')
-    expect(terminalOutputs.map((el) => el.textContent)).toContain('hello')
+    expect(terminalOutputs.map((el) => el.textContent)).toEqual(['hello'])
+    expect(screen.getAllByText('echo hello')).toHaveLength(1)
+  })
+
+  it('keeps just six recent lines until expanded and honors collapse across updates', async () => {
+    const user = userEvent.setup()
+    const shell = (tail: string) => (
+      <AgentToolCallCard
+        toolCallId="live"
+        toolName={AgentToolsType.Bash}
+        input={{ command: 'pnpm test' }}
+        output={tail}
+        status="invoking"
+        isStreaming
+      />
+    )
+    const { rerender } = render(shell(''))
+    expect(screen.queryByRole('button')).toBeNull()
+    const log = 'first\nb\nc\nd\ne\nf\nlast\n'
+    rerender(shell(log))
+    expect(screen.queryByText(/first/)).toBeNull()
+    expect(screen.getByText(/last/)).toBeVisible()
+    await user.click(screen.getByRole('button'))
+    expect(await screen.findByText(/first/)).toHaveAttribute('data-testid', 'terminal-output')
+    await user.click(screen.getByRole('button'))
+    rerender(shell(log + 'next'))
+    expect(screen.getByText(/next/)).toBeVisible()
+    expect(screen.queryByTestId('terminal-output')).toBeNull()
   })
 
   it('AC8: restores Read offset/limit line jump, Edit replace_all, and TaskOutput/TaskStop taskId', () => {
