@@ -936,17 +936,19 @@ describe('ExtensionsSourcesPage', () => {
     })
   })
 
-  it('removes a custom source via ConfirmDialog', async () => {
+  it('identifies each unsubscribe button by source and removes the selected feed after confirmation', async () => {
     const user = userEvent.setup()
     MockUsePreferenceUtils.setPreferenceValue('ui.marketplace.skill_sources', [
+      { id: 'other-feed', name: 'Other Feed', url: 'https://example.com/other.json', kind: 'zip' },
       { id: 'team-feed', name: 'Team Feed', url: 'https://example.com/feed.json', kind: 'zip' }
     ])
     const { rerender } = render(<ExtensionsSourcesPage />, { wrapper: ExtensionsProvider })
 
     expect(screen.getByRole('heading', { name: 'Custom sources' })).toBeVisible()
     expect(screen.getByText('Team Feed')).toBeVisible()
-    await user.click(screen.getByRole('button', { name: 'Unsubscribe' }))
-    const dialog = await screen.findByRole('dialog')
+    expect(screen.getByRole('button', { name: 'Unsubscribe: Other Feed' })).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Unsubscribe: Team Feed' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Unsubscribe: Team Feed' })
     await user.click(within(dialog).getByRole('button', { name: 'Unsubscribe' }))
 
     await waitFor(() => {

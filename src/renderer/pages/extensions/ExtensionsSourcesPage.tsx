@@ -89,6 +89,8 @@ export function ExtensionsSourcesPage() {
   const [sources] = usePreference('ui.marketplace.skill_sources')
   const [removeId, setRemoveId] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
+  const removeLabel = (name?: string) =>
+    name ? `${t('marketplace.subscription.remove')}: ${name}` : t('marketplace.subscription.remove')
 
   const handleConfirmRemove = async () => {
     if (!removeId) return false
@@ -149,7 +151,7 @@ export function ExtensionsSourcesPage() {
                       <Button
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={t('marketplace.subscription.remove')}
+                        aria-label={removeLabel(source.name)}
                         className="size-8 shrink-0 text-muted-foreground hover:text-destructive"
                         onClick={() => setRemoveId(source.id)}>
                         <Trash2 className="size-3.5" aria-hidden />
@@ -213,7 +215,7 @@ export function ExtensionsSourcesPage() {
         onOpenChange={(open) => {
           if (!open && !removing) setRemoveId(null)
         }}
-        title={t('marketplace.subscription.remove')}
+        title={removeLabel(sources.find((source) => source.id === removeId)?.name)}
         description={t('marketplace.subscription.remove_description')}
         confirmText={t('marketplace.subscription.remove')}
         cancelText={t('common.cancel')}
