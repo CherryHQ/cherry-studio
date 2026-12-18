@@ -82,14 +82,15 @@ export default function MarketplacePage() {
       ? skillSourceId
       : null
   const skills = useMarketplace(registrySource ? null : skillSourceId, !registrySource && resourceType === 'skill')
-  const agents = useAgentCatalogPresets({ enabled: resourceType === 'agent' })
+  const agents = useAgentCatalogPresets({ enabled: resourceType === 'agent', keepSubscribed: true })
   const skillCategories = useMemo(
     () => [...new Set((skills.catalog.data ?? []).map((skill) => skill.domain).filter(Boolean))],
     [skills.catalog.data]
   )
   const curatedSkillCategory = !skillSourceId && skillCategories.includes(skillCategory) ? skillCategory : ''
   const assistants = useAssistantCatalogPresets({
-    enabled: resourceType === 'agent'
+    enabled: resourceType === 'agent',
+    keepSubscribed: true
   })
   const mcp = useBuiltinMcpCatalog()
   const templates = useMemo(

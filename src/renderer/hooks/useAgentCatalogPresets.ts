@@ -27,6 +27,9 @@ async function loadAgentCatalog(resourcesPath: string): Promise<AgentCatalogPres
   return catalogSchema.parse(JSON.parse(content)).items
 }
 
-export function useAgentCatalogPresets({ enabled = true }: { enabled?: boolean } = {}) {
-  return useBundledCatalog({ catalog: 'agent templates', enabled, load: loadAgentCatalog })
+export function useAgentCatalogPresets({
+  enabled = true,
+  keepSubscribed = false
+}: { enabled?: boolean; keepSubscribed?: boolean } = {}) {
+  return useBundledCatalog({ catalog: 'agent templates', enabled, keepSubscribed, load: loadAgentCatalog })
 }

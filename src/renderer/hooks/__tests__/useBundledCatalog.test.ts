@@ -103,11 +103,50 @@ describe('useBundledCatalog', () => {
     })
   })
 
+  it('retries a failed catalog on reactivation and reuses the recovered items', async () => {
+    const error = new Error('catalog unavailable')
+    const load = vi.fn().mockRejectedValueOnce(error).mockResolvedValue(['preset'])
+    const { result, rerender } = renderHook(
+      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, load }),
+      { initialProps: true, wrapper: createSwrWrapper() }
+    )
+
+    await waitFor(() => expect(result.current.error).toBe(error))
+    rerender(false)
+    rerender(true)
+    await waitFor(() => expect(result.current).toMatchObject({ items: ['preset'], isLoaded: true, error: null }))
+
+    rerender(false)
+    expect(result.current).toMatchObject({ items: ['preset'], isLoaded: true })
+    rerender(true)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a background error until explicit retry when subscribed', async () => {
+    const deferred = createDeferred<string[]>()
+    const load = vi.fn().mockReturnValueOnce(deferred.promise).mockResolvedValue(['preset'])
+    const { result, rerender } = renderHook(
+      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, keepSubscribed: true, load }),
+      { initialProps: true, wrapper: createSwrWrapper() }
+    )
+
+    rerender(false)
+    const error = new Error('catalog unavailable')
+    await act(async () => deferred.reject(error))
+    rerender(true)
+    expect(result.current.error).toBe(error)
+    expect(load).toHaveBeenCalledTimes(1)
+
+    act(() => result.current.retry())
+    await waitFor(() => expect(result.current).toMatchObject({ items: ['preset'], isLoaded: true, error: null }))
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
   it.each([{ items: ['preset'] }, { items: [] }])('receives $items when disabled during loading', async ({ items }) => {
     const deferred = createDeferred<string[]>()
     const load = vi.fn(() => deferred.promise)
     const { result, rerender } = renderHook(
-      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, load }),
+      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, keepSubscribed: true, load }),
       { initialProps: true, wrapper: createSwrWrapper() }
     )
 
@@ -126,7 +165,7 @@ describe('useBundledCatalog', () => {
     const deferred = createDeferred<string[]>()
     const load = vi.fn(() => deferred.promise)
     const { result, rerender } = renderHook(
-      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, load }),
+      (enabled) => useBundledCatalog({ catalog: 'test catalog', enabled, keepSubscribed: true, load }),
       { initialProps: true, wrapper: createSwrWrapper() }
     )
 

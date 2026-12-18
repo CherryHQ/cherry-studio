@@ -12,12 +12,18 @@ type BundledCatalogLoader<TItem> = (resourcesPath: string, language: string) => 
 interface UseBundledCatalogOptions<TItem> {
   catalog: string
   enabled?: boolean
+  keepSubscribed?: boolean
   load: BundledCatalogLoader<TItem>
 }
 
 const EMPTY_ITEMS: never[] = []
 
-export function useBundledCatalog<TItem>({ catalog, enabled = true, load }: UseBundledCatalogOptions<TItem>) {
+export function useBundledCatalog<TItem>({
+  catalog,
+  enabled = true,
+  keepSubscribed = false,
+  load
+}: UseBundledCatalogOptions<TItem>) {
   const { i18n } = useTranslation()
   const language = i18n?.resolvedLanguage ?? i18n?.language ?? 'en-US'
   const [resourcesPath] = useCache('app.path.resources')
@@ -34,8 +40,8 @@ export function useBundledCatalog<TItem>({ catalog, enabled = true, load }: UseB
   const catalogKey = resourcesPath ? (['bundled-catalog', catalog, resourcesPath, language] as const) : null
   const serializedCatalogKey = catalogKey ? unstable_serialize(catalogKey) : null
   const [subscribedKey, setSubscribedKey] = useState<string | null>(() => (enabled ? serializedCatalogKey : null))
-  // Keep receiving in-flight results while hidden, but never start a new catalog until enabled.
-  const activeKey = enabled || subscribedKey === serializedCatalogKey ? serializedCatalogKey : null
+  // Opt-in consumers keep receiving in-flight results while disabled without starting a new key.
+  const activeKey = enabled || (keepSubscribed && subscribedKey === serializedCatalogKey) ? serializedCatalogKey : null
   if (activeKey !== subscribedKey) {
     setSubscribedKey(activeKey)
   }

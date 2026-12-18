@@ -1,11 +1,14 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
+import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { type ComponentProps, type ReactNode, useState } from 'react'
+import { SWRConfig } from 'swr'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as AssistantCatalogPresetsModule from '@renderer/hooks/useAssistantCatalogPresets'
 import { toast } from '@renderer/services/toast'
+import * as fileUtils from '@renderer/utils/file'
 
 import { AssistantLibraryDialog } from '../AssistantLibraryDialog'
 
@@ -34,6 +37,7 @@ const virtualizerMocks = vi.hoisted(() => ({
 }))
 
 const assistantCatalogMocks = vi.hoisted(() => ({
+  useRealHook: false,
   presetsFixture: [
     { id: 'p1', name: 'Web Generator', description: 'Build a web page', group: ['Featured'] },
     { id: 'p2', name: 'Chain of Thought', prompt: 'thinking protocol', group: ['Featured'] }
@@ -59,7 +63,8 @@ vi.mock('@renderer/hooks/useAssistantCatalogPresets', async (importOriginal) => 
   const actual = await importOriginal<typeof AssistantCatalogPresetsModule>()
   return {
     ...actual,
-    useAssistantCatalogPresets: () => assistantCatalogMocks.state
+    useAssistantCatalogPresets: (options: Parameters<typeof actual.useAssistantCatalogPresets>[0]) =>
+      assistantCatalogMocks.useRealHook ? actual.useAssistantCatalogPresets(options) : assistantCatalogMocks.state
   }
 })
 
@@ -126,12 +131,17 @@ vi.mock('@cherrystudio/ui', () => {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  assistantCatalogMocks.useRealHook = false
   virtualizerMocks.measureElement.mockClear()
   assistantCatalogMocks.state.isLoading = false
   assistantCatalogMocks.state.presets = assistantCatalogMocks.presetsFixture
 })
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  MockUseCacheUtils.resetMocks()
+})
 
 function renderDialog(props: Partial<ComponentProps<typeof AssistantLibraryDialog>> = {}) {
   return render(<AssistantLibraryDialog open onOpenChange={vi.fn()} onAssistantAdded={vi.fn()} {...props} />)
@@ -151,6 +161,29 @@ function ControlledAssistantLibraryDialog(props: Partial<ComponentProps<typeof A
 }
 
 describe('AssistantLibraryDialog', () => {
+  it('restores presets when reopened after a transient catalog read failure', async () => {
+    assistantCatalogMocks.useRealHook = true
+    MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
+    const read = vi
+      .spyOn(fileUtils, 'readTextFile')
+      .mockRejectedValueOnce(new Error('catalog unavailable'))
+      .mockResolvedValue(JSON.stringify(assistantCatalogMocks.presetsFixture))
+    const user = userEvent.setup()
+    render(
+      <SWRConfig value={{ provider: () => new Map() }}>
+        <ControlledAssistantLibraryDialog />
+      </SWRConfig>
+    )
+
+    expect(await screen.findByText('library.assistant_catalog.empty_title')).toBeVisible()
+    expect(read).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByTestId('dialog-overlay'))
+    expect(screen.queryByText('library.assistant_catalog.empty_title')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'open library' }))
+    expect(await screen.findByText('Web Generator')).toBeVisible()
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
   it('allows closing from the overlay', () => {
     const onOpenChange = vi.fn()
     renderDialog({ onOpenChange })

@@ -71,6 +71,31 @@ describe('assistant catalog presets', () => {
     expect(result.current.isLoaded).toBe(true)
   })
 
+  it('reads again after a failed open and caches the recovered presets', async () => {
+    const preset = { id: 'writer', name: 'Writer', group: ['Featured'] }
+    assistantCatalogMocks.read
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockResolvedValue(JSON.stringify([preset]))
+    const { result, rerender } = renderHook((enabled) => useAssistantCatalogPresets({ enabled }), {
+      initialProps: false,
+      wrapper: createSwrWrapper()
+    })
+
+    rerender(true)
+    await waitFor(() => expect(result.current.error).toBeInstanceOf(Error))
+    expect(result.current.presets).toEqual([])
+    rerender(false)
+    rerender(true)
+    await waitFor(() => expect(assistantCatalogMocks.read).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(result.current.presets).toMatchObject([preset]))
+    expect(result.current.error).toBeNull()
+
+    rerender(false)
+    rerender(true)
+    expect(result.current.presets).toMatchObject([preset])
+    expect(assistantCatalogMocks.read).toHaveBeenCalledTimes(2)
+  })
+
   it('does not load assistant presets while disabled', () => {
     const { result } = renderHook(() => useAssistantCatalogPresets({ enabled: false }), { wrapper: createSwrWrapper() })
 

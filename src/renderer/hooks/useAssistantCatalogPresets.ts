@@ -150,7 +150,10 @@ async function loadCatalogPresets(resourcesPath: string, language: string) {
   return normalizePresets(JSON.parse(content))
 }
 
-export function useAssistantCatalogPresets({ enabled = true }: { enabled?: boolean } = {}) {
+export function useAssistantCatalogPresets({
+  enabled = true,
+  keepSubscribed = false
+}: { enabled?: boolean; keepSubscribed?: boolean } = {}) {
   const {
     isLoading,
     isLoaded,
@@ -160,6 +163,7 @@ export function useAssistantCatalogPresets({ enabled = true }: { enabled?: boole
   } = useBundledCatalog({
     catalog: 'assistant presets',
     enabled,
+    keepSubscribed,
     load: loadCatalogPresets
   })
 
