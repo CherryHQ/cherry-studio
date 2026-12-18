@@ -15,7 +15,7 @@ import {
 
 import { Avatar, AvatarFallback, AvatarImage } from '@cherrystudio/ui'
 import type { MarketplaceSkill } from '@shared/types/skillMarketplace'
-import { parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
+import { buildGithubSkillResult, parseSkillSourceUrl } from '@shared/utils/skillMarketplace'
 
 const icons = {
   bot: Bot,
@@ -30,6 +30,17 @@ const icons = {
   terminal: Terminal,
   workflow: Workflow,
   wrench: Wrench
+}
+
+/** GitHub avatar of the repository owner a skill was installed from, when the source names one. */
+export function getSkillSourceAvatarUrl(sourceUrl: string | null | undefined): string | null {
+  if (!sourceUrl) return null
+  let owner = buildGithubSkillResult(sourceUrl)?.author
+  const source = owner ? null : parseSkillSourceUrl(sourceUrl)
+  if (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev') {
+    owner = source.installSource.slice(source.installSource.indexOf(':') + 1).split('/')[0]
+  }
+  return owner ? `https://github.com/${owner}.png?size=96` : null
 }
 
 export function MarketplaceSkillIcon({
@@ -47,11 +58,14 @@ export function MarketplaceSkillIcon({
   const iconClass = resolvedSize === 'sm' ? 'size-4' : resolvedSize === 'lg' ? 'size-6' : 'size-5'
   const Icon = skill.icon && Object.hasOwn(icons, skill.icon) ? icons[skill.icon as keyof typeof icons] : Sparkles
   const source = skill.sourceUrl ? parseSkillSourceUrl(skill.sourceUrl) : null
-  if (!skill.icon && (source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev')) {
-    const owner = source.installSource.slice(source.installSource.indexOf(':') + 1).split('/')[0]
+  const avatarUrl =
+    source?.sourceRegistry === 'skills.sh' || source?.sourceRegistry === 'claude-plugins.dev'
+      ? getSkillSourceAvatarUrl(skill.sourceUrl)
+      : null
+  if (!skill.icon && avatarUrl) {
     return (
       <Avatar className={boxClass} aria-hidden="true">
-        <AvatarImage src={`https://github.com/${owner}.png?size=96`} alt="" />
+        <AvatarImage src={avatarUrl} alt="" />
         <AvatarFallback className="rounded-[inherit] bg-background-subtle text-muted-foreground">
           <Icon className={iconClass} strokeWidth={1.5} />
         </AvatarFallback>
