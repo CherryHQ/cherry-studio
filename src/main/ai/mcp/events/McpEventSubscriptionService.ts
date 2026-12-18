@@ -81,6 +81,20 @@ const MAX_TIMEOUT_MS = 2_147_483_647
 const BUSY_RETRY_DELAY_MS = 5_000
 const MAX_PENDING_BATCH_EVENTS = 100
 const MAX_PENDING_BATCH_BYTES = 128 * 1024
+const MAX_EARLY_NOTIFICATIONS_PER_STREAM = 1_000
+const MAX_TOTAL_EARLY_NOTIFICATIONS = 2_000
+const MAX_EARLY_STREAMS = 64
+const STREAM_HEALTHY_MIN_UPTIME_MS = 1_000
+
+interface EarlyStreamBuffer {
+  serverId: string
+  initialActive?: Extract<McpEventStreamNotification, { kind: 'active' }>
+  notifications: McpEventStreamNotification[]
+  terminated: Extract<McpEventStreamNotification, { kind: 'terminated' }> | null
+  truncated: boolean
+  overflowCursor?: string
+  overflowHeartbeatMs?: number
+}
 
 class McpEventAdmissionAbortedError extends Error {
   constructor() {
@@ -177,6 +191,10 @@ export interface CreateMcpEventSubscriptionInput {
 export class McpEventSubscriptionService extends BaseService {
   private readonly runners = new Map<string, RunnerState>()
   private readonly streamIndex = new Map<string, string>()
+  private readonly pendingStreamOpens = new Map<string, number>()
+  private readonly earlyStreamNotifications = new Map<string, EarlyStreamBuffer>()
+  private readonly earlyOverflowServers = new Set<string>()
+  private totalEarlyNotifications = 0
   private readonly debounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly expiryTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly flushLocks = new KeyedMutex()
@@ -194,6 +212,7 @@ export class McpEventSubscriptionService extends BaseService {
     this.pauseHolds.add(token)
     if (this.pauseHolds.size === 1) {
       for (const id of [...this.runners.keys()]) this.stopRunner(id)
+      this.clearEarlyStreamNotifications()
       for (const timer of this.debounceTimers.values()) clearTimeout(timer)
       this.debounceTimers.clear()
       for (const timer of this.expiryTimers.values()) clearTimeout(timer)
@@ -267,6 +286,7 @@ export class McpEventSubscriptionService extends BaseService {
   protected override async onStop(): Promise<void> {
     this.stopping = true
     for (const id of [...this.runners.keys()]) this.stopRunner(id)
+    this.clearEarlyStreamNotifications()
     for (const timer of this.debounceTimers.values()) clearTimeout(timer)
     this.debounceTimers.clear()
     for (const timer of this.expiryTimers.values()) clearTimeout(timer)
@@ -640,56 +660,62 @@ export class McpEventSubscriptionService extends BaseService {
     opts?: { cursor?: string; truncated?: boolean }
   ): void {
     if (this.stopping || this.isWriteQuiesced) return
-    const updated = application.get('DbService').withWriteTx((tx) => {
-      const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
-      if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
-      const meta = readMcpEventScheduleMetadata(schedule)
-      if (meta.status !== 'active') return null
-
-      const existingBatch = meta.pendingBatch
-      const seen = new Set<string>([
-        ...meta.recentEventIds,
-        ...(existingBatch?.events.map((item) => item.eventId) ?? [])
-      ])
-      const fresh: EventOccurrence[] = []
-      for (const evt of occurrences) {
-        if (seen.has(evt.eventId)) continue
-        seen.add(evt.eventId)
-        fresh.push(evt)
-      }
-
-      const updatedRecent = [...seen].slice(-RECENT_EVENT_ID_WINDOW)
-      const hasNewPayload = fresh.length > 0 || Boolean(opts?.truncated)
-      const nextPendingBatch: McpEventPendingBatch | null = hasNewPayload
-        ? boundPendingBatch(
-            [
-              ...(existingBatch?.events ?? []),
-              ...fresh.map((evt) => ({
-                eventId: evt.eventId,
-                timestamp: evt.timestamp,
-                ...(evt.data !== undefined ? { data: evt.data } : {})
-              }))
-            ],
-            Boolean(existingBatch?.truncated || opts?.truncated)
-          )
-        : meta.pendingBatch
-
-      const nextMeta: McpEventScheduleMetadata = {
-        ...meta,
-        ...(opts?.cursor !== undefined ? { cursor: opts.cursor } : {}),
-        recentEventIds: updatedRecent,
-        ...(hasNewPayload ? { pendingBatch: nextPendingBatch } : {})
-      }
-
-      jobScheduleService.setMetadataTx(tx, subscriptionId, nextMeta, { silent: true })
-      return projectMcpEventRecord({ ...schedule, metadata: nextMeta })
-    })
+    const updated = application
+      .get('DbService')
+      .withWriteTx((tx) => this.ingestOccurrencesTx(tx, subscriptionId, occurrences, opts))
 
     if (!updated) return
     const pending = updated.pendingBatch
     if (pending && (pending.events.length > 0 || pending.truncated)) {
       this.scheduleBatchFlush(subscriptionId, updated.debounceMs)
     }
+  }
+
+  private ingestOccurrencesTx(
+    tx: DbOrTx,
+    subscriptionId: string,
+    occurrences: readonly EventOccurrence[],
+    opts?: { cursor?: string; truncated?: boolean }
+  ): ProjectedMcpEventRecord | null {
+    const schedule = jobScheduleService.getByIdTx(tx, subscriptionId)
+    if (!schedule || schedule.type !== MCP_EVENT_SCHEDULE_TYPE) return null
+    const meta = readMcpEventScheduleMetadata(schedule)
+    if (meta.status !== 'active') return null
+
+    const existingBatch = meta.pendingBatch
+    const seen = new Set<string>([...meta.recentEventIds, ...(existingBatch?.events.map((item) => item.eventId) ?? [])])
+    const fresh: EventOccurrence[] = []
+    for (const evt of occurrences) {
+      if (seen.has(evt.eventId)) continue
+      seen.add(evt.eventId)
+      fresh.push(evt)
+    }
+
+    const updatedRecent = [...seen].slice(-RECENT_EVENT_ID_WINDOW)
+    const hasNewPayload = fresh.length > 0 || Boolean(opts?.truncated)
+    const nextPendingBatch: McpEventPendingBatch | null = hasNewPayload
+      ? boundPendingBatch(
+          [
+            ...(existingBatch?.events ?? []),
+            ...fresh.map((evt) => ({
+              eventId: evt.eventId,
+              timestamp: evt.timestamp,
+              ...(evt.data !== undefined ? { data: evt.data } : {})
+            }))
+          ],
+          Boolean(existingBatch?.truncated || opts?.truncated)
+        )
+      : meta.pendingBatch
+
+    const nextMeta: McpEventScheduleMetadata = {
+      ...meta,
+      ...(opts?.cursor !== undefined ? { cursor: opts.cursor } : {}),
+      recentEventIds: updatedRecent,
+      ...(hasNewPayload ? { pendingBatch: nextPendingBatch } : {})
+    }
+
+    jobScheduleService.setMetadataTx(tx, subscriptionId, nextMeta, { silent: true })
+    return projectMcpEventRecord({ ...schedule, metadata: nextMeta })
   }
 
   private assertActiveForAdmissionTx(
@@ -1097,7 +1123,7 @@ export class McpEventSubscriptionService extends BaseService {
 
     void this.inFlightWork.track(
       this.runExternalLoop(row.id, state).finally(() => {
-        this.cleanupStreamRegistration(state)
+        this.cleanupStreamRegistration(row.id, state)
         if (this.runners.get(row.id) === state) this.runners.delete(row.id)
       })
     )
@@ -1147,72 +1173,150 @@ export class McpEventSubscriptionService extends BaseService {
       }
 
       if (row.deliveryMode === 'push') {
-        try {
-          const opened = await runtime.openEventStream(
-            row.serverId,
-            {
-              name: row.eventName,
-              ...(row.arguments ? { arguments: row.arguments } : {}),
-              ...(row.cursor ? { cursor: row.cursor } : {})
-            },
-            state.controller.signal
-          )
-          if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) {
-            opened.close()
-            return
-          }
-          backoffAttempt = 0
-          pushOpenFailures = 0
-          state.streamId = opened.streamId
-          state.closeStream = opened.close
-          state.heartbeatMs = opened.heartbeatMs
-          state.lastHeartbeatAt = Date.now()
-          this.streamIndex.set(`${row.serverId}\u0000${opened.streamId}`, row.id)
-
-          if (opened.truncated) {
-            this.ingestOccurrences(row.id, [], {
-              ...(opened.cursor !== null ? { cursor: opened.cursor } : {}),
-              truncated: true
-            })
-          } else if (opened.cursor !== null && opened.cursor !== row.cursor) {
-            this.updateCursor(row.id, opened.cursor)
-          }
-
-          const watchdogMs = opened.heartbeatMs ? Math.max(opened.heartbeatMs * 2.5, 2_000) : 60_000
-          const closedReason = await Promise.race([
-            this.waitStreamHealthy(state, watchdogMs, row.expiresAt),
-            opened.done.then(() => 'terminated' as const)
-          ])
-          opened.close()
-          state.closeStream = undefined
-          this.cleanupStreamRegistration(state)
-          if (closedReason === 'aborted' || this.stopping || this.isWriteQuiesced) return
-        } catch (error) {
-          if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) return
+        const handlePushUnhealthyAttempt = async (reason: unknown, allowPermanentPause: boolean): Promise<boolean> => {
           pushOpenFailures++
           if (
             row.supportedDeliveryModes.includes('poll') &&
-            (isPermanentEventRpcError(error) || pushOpenFailures >= 2)
+            ((allowPermanentPause && isPermanentEventRpcError(reason)) || pushOpenFailures >= 2)
           ) {
             logger.warn('MCP event push stream unavailable; falling back to polling delivery', {
               subscriptionId,
               pushOpenFailures,
-              error
+              error: reason
             })
             if (this.switchSubscriptionToPoll(subscriptionId)) {
               backoffAttempt = 0
               pushOpenFailures = 0
-              continue
+              return true
             }
           }
-          if (this.handlePermanentExternalError(subscriptionId, error, 'stream')) return
+          if (allowPermanentPause && this.handlePermanentExternalError(subscriptionId, reason, 'stream')) {
+            return false
+          }
+          const latest = this.findRecord(subscriptionId)
+          if (!latest || latest.status !== 'active') return false
+          if (latest.expiresAt !== null && latest.expiresAt <= Date.now()) {
+            this.markCompleted(latest.id)
+            return false
+          }
           logger.warn('MCP event stream interrupted; backing off before reconnect', {
             subscriptionId,
-            error
+            error: reason
           })
           const waitMs = Math.min(1_000 * 2 ** backoffAttempt, STREAM_RECONNECT_MAX_BACKOFF_MS)
           backoffAttempt++
           await delay(waitMs, undefined, { signal: state.controller.signal }).catch(() => undefined)
+          return true
+        }
+
+        let opened: Awaited<ReturnType<typeof runtime.openEventStream>> | undefined
+        let openStartedAt = 0
+
+        try {
+          let immediateTermination: { code: number; message: string } | null = null
+          try {
+            let earlyBuffer: EarlyStreamBuffer | undefined
+            let overflowedServer = false
+            this.pendingStreamOpens.set(row.serverId, (this.pendingStreamOpens.get(row.serverId) ?? 0) + 1)
+            try {
+              opened = await runtime.openEventStream(
+                row.serverId,
+                {
+                  name: row.eventName,
+                  ...(row.arguments ? { arguments: row.arguments } : {}),
+                  ...(row.cursor ? { cursor: row.cursor } : {})
+                },
+                state.controller.signal
+              )
+              const streamKey = `${row.serverId}\u0000${opened.streamId}`
+              earlyBuffer = this.consumeEarlyStreamBuffer(streamKey)
+              overflowedServer = this.earlyOverflowServers.has(row.serverId)
+              if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) {
+                return
+              }
+              openStartedAt = Date.now()
+              state.streamId = opened.streamId
+              state.closeStream = opened.close
+              state.heartbeatMs = opened.heartbeatMs
+              state.lastHeartbeatAt = openStartedAt
+              this.streamIndex.set(streamKey, row.id)
+            } finally {
+              const remaining = (this.pendingStreamOpens.get(row.serverId) ?? 0) - 1
+              if (remaining > 0) {
+                this.pendingStreamOpens.set(row.serverId, remaining)
+              } else {
+                this.pendingStreamOpens.delete(row.serverId)
+                this.pruneEarlyStreamNotifications(row.serverId)
+              }
+            }
+
+            const reduction = this.reduceInitialStreamState(opened, earlyBuffer, overflowedServer)
+            state.heartbeatMs = reduction.heartbeatMs
+
+            if (
+              reduction.events.length > 0 ||
+              reduction.truncated ||
+              (reduction.cursor !== undefined && reduction.cursor !== row.cursor)
+            ) {
+              this.ingestOccurrences(row.id, reduction.events, {
+                ...(reduction.cursor !== undefined ? { cursor: reduction.cursor } : {}),
+                ...(reduction.truncated ? { truncated: true } : {})
+              })
+            }
+
+            for (const err of reduction.errors) {
+              logger.warn('Recoverable MCP event stream error', {
+                subscriptionId: row.id,
+                code: err.code,
+                message: err.message
+              })
+            }
+
+            if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) {
+              return
+            }
+
+            if (reduction.terminated) {
+              immediateTermination = reduction.terminated
+            } else {
+              const watchdogMs = state.heartbeatMs ? Math.max(state.heartbeatMs * 2.5, 2_000) : 60_000
+              const closedReason = await Promise.race([
+                this.waitStreamHealthy(state, watchdogMs, row.expiresAt),
+                opened.done.then(() => 'terminated' as const)
+              ])
+              if (closedReason === 'aborted' || this.stopping || this.isWriteQuiesced) return
+              if (row.expiresAt !== null && Date.now() >= row.expiresAt) {
+                this.markCompleted(row.id)
+                return
+              }
+              if (closedReason === 'terminated' && Date.now() - openStartedAt < STREAM_HEALTHY_MIN_UPTIME_MS) {
+                immediateTermination = { code: 0, message: 'Stream terminated immediately after opening' }
+              } else {
+                backoffAttempt = 0
+                pushOpenFailures = 0
+              }
+            }
+          } finally {
+            if (opened) {
+              this.releaseOpenedStream(row.id, state, opened)
+            }
+          }
+
+          if (immediateTermination) {
+            const shouldContinue = await handlePushUnhealthyAttempt(
+              new Error(`MCP event stream terminated immediately: ${immediateTermination.message}`),
+              false
+            )
+            if (!shouldContinue) return
+          }
+        } catch (error) {
+          if (state.controller.signal.aborted || this.stopping || this.isWriteQuiesced) return
+          if (openStartedAt > 0 && Date.now() - openStartedAt >= STREAM_HEALTHY_MIN_UPTIME_MS) {
+            backoffAttempt = 0
+            pushOpenFailures = 0
+          }
+          const shouldContinue = await handlePushUnhealthyAttempt(error, true)
+          if (!shouldContinue) return
         }
         continue
       }
@@ -1306,8 +1410,14 @@ export class McpEventSubscriptionService extends BaseService {
 
   private handleStreamNotification(serverId: string, notification: McpEventStreamNotification): void {
     if (this.stopping || this.isWriteQuiesced) return
-    const subscriptionId = this.streamIndex.get(`${serverId}\u0000${notification.streamId}`)
-    if (!subscriptionId) return
+    const streamKey = `${serverId}\u0000${notification.streamId}`
+    const subscriptionId = this.streamIndex.get(streamKey)
+    if (!subscriptionId) {
+      if ((this.pendingStreamOpens.get(serverId) ?? 0) > 0) {
+        this.bufferEarlyStreamNotification(serverId, streamKey, notification)
+      }
+      return
+    }
     const state = this.runners.get(subscriptionId)
     if (!state) return
 
@@ -1349,7 +1459,7 @@ export class McpEventSubscriptionService extends BaseService {
     if (notification.kind === 'terminated') {
       state.closeStream?.()
       state.closeStream = undefined
-      this.cleanupStreamRegistration(state)
+      this.cleanupStreamRegistration(subscriptionId, state)
       state.streamId = undefined
       state.lastHeartbeatReset?.()
     }
@@ -1437,13 +1547,196 @@ export class McpEventSubscriptionService extends BaseService {
     state.closeStream?.()
     state.closeStream = undefined
     state.controller.abort(new DOMException('Subscription stopped', 'AbortError'))
-    this.cleanupStreamRegistration(state)
+    this.cleanupStreamRegistration(subscriptionId, state)
     this.runners.delete(subscriptionId)
   }
 
-  private cleanupStreamRegistration(state: RunnerState): void {
+  private cleanupStreamRegistration(subscriptionId: string, state: RunnerState): void {
     if (!state.streamId) return
-    this.streamIndex.delete(`${state.serverId}\u0000${state.streamId}`)
+    const streamKey = `${state.serverId}\u0000${state.streamId}`
+    if (this.streamIndex.get(streamKey) === subscriptionId) {
+      this.streamIndex.delete(streamKey)
+    }
+  }
+
+  private releaseOpenedStream(
+    subscriptionId: string,
+    state: RunnerState,
+    opened: { streamId: string; close: () => void }
+  ): void {
+    try {
+      opened.close()
+    } catch {
+      // Ignore errors from closing an already closed stream handle.
+    }
+    const streamKey = `${state.serverId}\u0000${opened.streamId}`
+    if (this.streamIndex.get(streamKey) === subscriptionId) {
+      this.streamIndex.delete(streamKey)
+    }
+    if (state.streamId === opened.streamId) {
+      state.streamId = undefined
+      state.closeStream = undefined
+    }
+  }
+
+  private bufferEarlyStreamNotification(
+    serverId: string,
+    streamKey: string,
+    notification: McpEventStreamNotification
+  ): void {
+    let buffer = this.earlyStreamNotifications.get(streamKey)
+    if (!buffer) {
+      // Associate early buffers strictly with activated stream IDs.
+      if (notification.kind !== 'active') return
+
+      const maxStreamsForServer = Math.max(8, (this.pendingStreamOpens.get(serverId) ?? 0) * 4)
+      let serverStreams = 0
+      for (const entry of this.earlyStreamNotifications.values()) {
+        if (entry.serverId === serverId) serverStreams++
+      }
+      if (serverStreams >= maxStreamsForServer) {
+        this.evictOldestEarlyBuffer(serverId)
+      }
+      if (this.earlyStreamNotifications.size >= MAX_EARLY_STREAMS) {
+        this.evictOldestEarlyBuffer()
+      }
+
+      buffer = {
+        serverId,
+        initialActive: notification,
+        notifications: [],
+        terminated: null,
+        truncated: false
+      }
+      this.earlyStreamNotifications.set(streamKey, buffer)
+      return
+    }
+
+    if (notification.kind === 'terminated') {
+      buffer.terminated ??= notification
+      return
+    }
+
+    if (
+      buffer.notifications.length < MAX_EARLY_NOTIFICATIONS_PER_STREAM &&
+      this.totalEarlyNotifications < MAX_TOTAL_EARLY_NOTIFICATIONS
+    ) {
+      buffer.notifications.push(notification)
+      this.totalEarlyNotifications++
+      buffer.overflowCursor = undefined
+      if (notification.kind === 'active') {
+        buffer.overflowHeartbeatMs = undefined
+      }
+      return
+    }
+
+    if (notification.kind === 'event') {
+      buffer.truncated = true
+    } else if (notification.kind === 'active') {
+      if (notification.truncated) buffer.truncated = true
+      if (notification.cursor !== null) buffer.overflowCursor = notification.cursor
+      buffer.overflowHeartbeatMs = notification.heartbeatMs
+    } else if (notification.kind === 'heartbeat') {
+      if (notification.cursor) buffer.overflowCursor = notification.cursor
+    }
+  }
+
+  private evictOldestEarlyBuffer(serverId?: string): void {
+    for (const [key, entry] of this.earlyStreamNotifications.entries()) {
+      if (serverId !== undefined && entry.serverId !== serverId) continue
+      this.totalEarlyNotifications = Math.max(0, this.totalEarlyNotifications - entry.notifications.length)
+      this.earlyStreamNotifications.delete(key)
+      this.earlyOverflowServers.add(entry.serverId)
+      return
+    }
+  }
+
+  private consumeEarlyStreamBuffer(streamKey: string): EarlyStreamBuffer | undefined {
+    const buffer = this.earlyStreamNotifications.get(streamKey)
+    if (!buffer) return undefined
+    this.earlyStreamNotifications.delete(streamKey)
+    this.totalEarlyNotifications = Math.max(0, this.totalEarlyNotifications - buffer.notifications.length)
+    return buffer
+  }
+
+  private clearEarlyStreamNotifications(): void {
+    this.earlyStreamNotifications.clear()
+    this.earlyOverflowServers.clear()
+    this.totalEarlyNotifications = 0
+  }
+
+  private pruneEarlyStreamNotifications(serverId: string): void {
+    const prefix = `${serverId}\u0000`
+    for (const [key, buffer] of this.earlyStreamNotifications.entries()) {
+      if (key.startsWith(prefix)) {
+        this.totalEarlyNotifications = Math.max(0, this.totalEarlyNotifications - buffer.notifications.length)
+        this.earlyStreamNotifications.delete(key)
+      }
+    }
+    this.earlyOverflowServers.delete(serverId)
+  }
+
+  private reduceInitialStreamState(
+    opened: { cursor: string | null; truncated: boolean; heartbeatMs: number },
+    earlyBuffer: EarlyStreamBuffer | undefined,
+    overflowedServer: boolean
+  ): {
+    cursor: string | undefined
+    truncated: boolean
+    heartbeatMs: number
+    events: EventOccurrence[]
+    errors: Array<{ code: number; message: string }>
+    terminated: { code: number; message: string } | null
+  } {
+    let cursor: string | undefined = opened.cursor !== null ? opened.cursor : undefined
+    let truncated = Boolean(opened.truncated || earlyBuffer?.truncated || overflowedServer)
+    let heartbeatMs = opened.heartbeatMs
+    let terminated: { code: number; message: string } | null = null
+    const events: EventOccurrence[] = []
+    const errors: Array<{ code: number; message: string }> = []
+
+    if (earlyBuffer) {
+      if (
+        earlyBuffer.initialActive &&
+        (earlyBuffer.initialActive.cursor !== opened.cursor ||
+          earlyBuffer.initialActive.truncated !== opened.truncated ||
+          earlyBuffer.initialActive.heartbeatMs !== opened.heartbeatMs)
+      ) {
+        heartbeatMs = earlyBuffer.initialActive.heartbeatMs
+        if (earlyBuffer.initialActive.truncated) truncated = true
+        if (earlyBuffer.initialActive.cursor !== null) cursor = earlyBuffer.initialActive.cursor
+      }
+
+      for (const notification of earlyBuffer.notifications) {
+        if (notification.kind === 'active') {
+          heartbeatMs = notification.heartbeatMs
+          if (notification.truncated) truncated = true
+          if (notification.cursor !== null) cursor = notification.cursor
+        } else if (notification.kind === 'heartbeat') {
+          if (notification.cursor) cursor = notification.cursor
+        } else if (notification.kind === 'event') {
+          events.push(notification.event)
+          const evtCursor = notification.cursor ?? notification.event.cursor ?? undefined
+          if (evtCursor) cursor = evtCursor
+        } else if (notification.kind === 'error') {
+          errors.push({ code: notification.code, message: notification.message })
+        } else if (notification.kind === 'terminated') {
+          terminated = { code: notification.code, message: notification.message }
+        }
+      }
+
+      if (earlyBuffer.overflowHeartbeatMs !== undefined) {
+        heartbeatMs = earlyBuffer.overflowHeartbeatMs
+      }
+      if (earlyBuffer.overflowCursor !== undefined) {
+        cursor = earlyBuffer.overflowCursor
+      }
+      if (earlyBuffer.terminated) {
+        terminated = { code: earlyBuffer.terminated.code, message: earlyBuffer.terminated.message }
+      }
+    }
+
+    return { cursor, truncated, heartbeatMs, events, errors, terminated }
   }
 
   private resolveServerIdentity(serverId: string): {
