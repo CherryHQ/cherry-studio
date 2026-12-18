@@ -91,6 +91,7 @@ import {
   autoRetryPolicy,
   type AutoTurnRoute,
   CHERRY_CLOUD_AUTO_MODEL_ID,
+  measureAutoTurnMessages,
   routeCherryCloudAutoTurn
 } from './cherryCloudAuto/autoTurn'
 import { createAnalyticsHook } from './hooks/analyticsHook'
@@ -2233,9 +2234,7 @@ export class AiService extends BaseService {
     return routeCherryCloudAutoTurn({
       conversationId: request.conversation.topicId ?? request.conversation.id,
       agent: request.tokenUsageSource === 'agent',
-      messages: content.messages,
-      prompt: content.prompt,
-      system: content.system ?? assistant?.prompt,
+      content: measureAutoTurnMessages(content.messages, content.prompt, content.system ?? assistant?.prompt),
       usesTools,
       reasoningEffort: request.reasoningEffort ?? settings?.reasoning_effort,
       maxOutputTokens:

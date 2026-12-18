@@ -310,7 +310,7 @@ const {
   resolveRequiredNativeFileSupport
 } = await import('../AiService')
 const { Agent } = await import('../runtime/aiSdk')
-const { CHERRY_CLOUD_AUTO_MODEL_ID } = await import('../cherryCloudAuto/autoTurn')
+const { CHERRY_CLOUD_AUTO_MODEL_ID, measureAutoTurnMessages } = await import('../cherryCloudAuto/autoTurn')
 const routing = await import('../messages/attachmentRouting')
 const extraction = await import('../messages/attachmentTextExtraction')
 const { messageService } = await import('@main/data/services/MessageService')
@@ -519,7 +519,10 @@ describe('AiService', () => {
 
     expect(mockResolveServersForAssistant).toHaveBeenCalledWith(assistant, 'auto')
     expect(mockRouteAutoTurn).toHaveBeenCalledWith(
-      expect.objectContaining({ system: 'Answer as a release reviewer.', prompt: 'hello', usesTools: true })
+      expect.objectContaining({
+        content: measureAutoTurnMessages(undefined, 'hello', 'Answer as a release reviewer.'),
+        usesTools: true
+      })
     )
   })
 

@@ -184,7 +184,9 @@ Cloud policy picks the first real model the turn starts on. Its later attempts
 replace `chat.retry.fallback_model_ids`, and cross-model fallback is enabled even
 when the user turned retry off. Same-model retry keeps the user's setting; with
 zero retries the wrapper builds no same-model retry at all. Caller-owned
-requests (the API gateway) are not routed.
+requests arrive with a real model. Agent steps are routed in the gateway or in
+Pi's model binding; see
+[Cherry Cloud Auto for Agent sessions](../api-gateway/README.md#cherry-cloud-auto-for-agent-sessions).
 
 Routing sizes the turn from its messages, prompt and system prompt (the
 assistant's prompt when the request sends none). A request without an output
