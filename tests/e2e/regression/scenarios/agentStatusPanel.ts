@@ -53,9 +53,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
     if (await enableGateway.isVisible()) await enableGateway.click()
     await selectAgentWorkspace(app, page)
     const view = page.locator('[data-ui~="agent.view"]:visible').first()
-    const panel = page
-      .getByRole('complementary', { name: 'Session details', exact: true })
-      .or(page.getByRole('dialog', { name: 'Session details', exact: true }))
+    const panel = page.getByRole('dialog', { name: 'Overview', exact: true })
 
     const progressSamples: { completed: number; total: number; time: number }[] = []
     const progress = view.getByTestId('agent-task-progress-capsule').getByRole('progressbar')
@@ -90,7 +88,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
         ).toBe(true)
       })
       .toPass({ timeout: 90_000, intervals: [200] })
-    await openAgentPane(page, 'Session details')
+    await openAgentPane(page, 'Overview')
     await screenshot('MP-55 status during multi-step task')
 
     const response = view
@@ -119,7 +117,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
     for (const file of files) {
       await expect.soft(messageCards.getByText(file.name, { exact: true }).first()).toBeVisible({ timeout: 10_000 })
     }
-    await openAgentPane(page, 'Session details')
+    await openAgentPane(page, 'Overview')
     const context = panel.getByRole('region', { name: 'Context', exact: true })
     const contextToggle = context.getByRole('button', { name: 'Context', exact: true })
     if ((await contextToggle.getAttribute('aria-expanded')) !== 'true') await contextToggle.click()
@@ -137,7 +135,7 @@ export async function agentStatusPanel(app: RegressionApp, page: Page, testInfo:
     }
     await screenshot('MP-55 completed task and context categories')
 
-    await view.getByRole('button', { name: 'Session details', exact: true }).click()
+    await view.getByRole('button', { name: 'Overview', exact: true }).click()
     await expect(panel).toBeHidden()
     const pane = await openAgentFiles(page)
     const tree = pane.getByRole('tree')

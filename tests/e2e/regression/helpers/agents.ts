@@ -104,7 +104,7 @@ export async function startNewAgentTask(page: Page, name: string): Promise<void>
   await expect(page.locator('[data-ui~="chat.message"]:visible')).toHaveCount(0, { timeout: 30_000 })
 }
 
-export async function openAgentPane(page: Page, name: 'Session details'): Promise<void> {
+export async function openAgentPane(page: Page, name: 'Overview'): Promise<void> {
   const toggle = page.locator('[data-ui~="agent.view"]:visible').getByRole('button', { name, exact: true })
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')

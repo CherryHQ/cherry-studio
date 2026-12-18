@@ -77,7 +77,7 @@ export async function agentPermissionDecisions(app: RegressionApp, page: Page, t
     })
     await expect
       .soft(
-        deniedHistory.getByText('Denied', { exact: true }),
+        deniedHistory.getByText('Denied', { exact: true }).and(deniedHistory.locator(':not(button *)')),
         'The denied tool card must preserve the rejection decision'
       )
       .toBeVisible({ timeout: 1_000 })
