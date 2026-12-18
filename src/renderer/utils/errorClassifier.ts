@@ -12,6 +12,7 @@ import {
   classifyErrorCategory,
   type ErrorCategory,
   extractProviderRequestStatus,
+  getToolArgumentParseDiagnostic,
   isErrorCategory
 } from '@shared/utils/errorCategory'
 
@@ -308,7 +309,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
   const providerSuffix = providerId ? `?id=${encodeURIComponent(providerId)}` : ''
   const classify = (category: ErrorCategory): ErrorClassification => ({
     category,
-    i18nKey: `error.diagnosis.${category}`,
+    i18nKey:
+      category === 'parse' &&
+      error &&
+      getErrorHttpStatus(error) === undefined &&
+      getToolArgumentParseDiagnostic(error.message ?? '')
+        ? 'error.diagnosis.tool_arguments'
+        : `error.diagnosis.${category}`,
     navTarget: navTargetFor(category, providerSuffix)
   })
 
