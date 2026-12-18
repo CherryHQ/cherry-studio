@@ -39,7 +39,7 @@ export function buildAgentConfigInstructions(
       listAgents &&
       `To change a user-created Agent, find it with ${listAgents} and call ${updateAgent} with ${formatConfigToolArguments('update')}, passing only the fields to change.`,
     updateSelf &&
-      `When the user asks to change your own avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools, reply language or heartbeat, call ${updateSelf} with only the fields to change from ${formatConfigToolArguments('self_update')}.`
+      `When the user asks to change your own avatar, description, instructions, model, permission mode, skills, knowledge bases, MCP servers, built-in tools or reply language, call ${updateSelf} with only the fields to change from ${formatConfigToolArguments('self_update')}.`
   ].filter(Boolean)
 
   if (!instructions.length) return undefined

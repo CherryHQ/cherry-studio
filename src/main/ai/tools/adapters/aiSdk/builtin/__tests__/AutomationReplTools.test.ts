@@ -108,3 +108,12 @@ describe.each(variants)('$label output projection', ({ name, tool }) => {
     ])
   })
 })
+
+it('describes only the enabled automation surface', () => {
+  const describeRequest = (computerUseEnabled: boolean) =>
+    repl.buildTool!({ browserEnabled: !computerUseEnabled, computerUseEnabled, mcpToolIds: new Set() }).description
+  expect(describeRequest(true)).toContain('cherry-computer')
+  expect(describeRequest(true)).not.toContain('cherry-browser')
+  expect(describeRequest(false)).not.toContain('cherry-computer')
+  expect(describeRequest(false)).toContain('cherry-browser')
+})

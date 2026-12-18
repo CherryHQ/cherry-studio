@@ -1,6 +1,11 @@
 import type { SerializedError } from '@renderer/types/error'
 import { isSerializedAiSdkRetryError, isSerializedAiSdkToolCallRepairError } from '@renderer/types/error'
-import { classifyProviderErrorCodes, getSafeProviderErrorMessage } from '@shared/ai/providerError'
+import { getExitStatusName } from '@shared/ai/claudeCodeExitStatus'
+import {
+  classifyProviderErrorCodes,
+  getSafeProviderErrorMessage,
+  isAutoToolChoiceUnsupported
+} from '@shared/ai/providerError'
 import { isManagedCherryProviderId } from '@shared/data/presets/cherryai'
 import { OPENAI_CODEX_PROVIDER_ID } from '@shared/data/presets/codex'
 import {
@@ -23,6 +28,7 @@ export interface ClaudeCodeExitInfo {
   category: ErrorCategory
   reference: string
   exitCode?: number
+  exitStatusName?: string
   exitSignal?: string
 }
 
@@ -71,7 +77,9 @@ export function getClaudeCodeExitInfo(error?: SerializedError): ClaudeCodeExitIn
   return {
     category,
     reference,
-    ...(typeof errorBag?.processExitCode === 'number' ? { exitCode: errorBag.processExitCode } : {}),
+    ...(typeof errorBag?.processExitCode === 'number'
+      ? { exitCode: errorBag.processExitCode, exitStatusName: getExitStatusName(errorBag.processExitCode) }
+      : {}),
     ...(typeof errorBag?.processExitSignal === 'string' ? { exitSignal: errorBag.processExitSignal } : {})
   }
 }
@@ -324,6 +332,13 @@ export function classifyError(error?: SerializedError, providerId?: string): Err
     isProviderBadRequest(providerError)
   ) {
     const detail = getSafeProviderErrorMessage(providerError)
+    if (isAutoToolChoiceUnsupported(detail)) {
+      return {
+        category: 'bad_request',
+        i18nKey: 'error.diagnosis.auto_tool_choice_unsupported',
+        navTarget: navTargetFor('bad_request', providerSuffix)
+      }
+    }
     if (/\bfile_data only accepts images;\s*upload documents and text files through the Files API\b/i.test(detail)) {
       return {
         category: 'bad_request',

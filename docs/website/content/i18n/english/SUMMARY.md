@@ -72,7 +72,7 @@
       * [Connect Baizhi Cloud Browser](advanced-basic/extensions/mcp/baizhi-cloud-browser.md)
   * [Automation and External Triggers](advanced-basic/automation/README.md)
     * [Channels](advanced-basic/automation/channels.md)
-    * [Scheduled Tasks, Heartbeats, and Run History](advanced-basic/automation/scheduled-heartbeat.md)
+    * [Scheduled Tasks and Run History](advanced-basic/automation/scheduled-heartbeat.md)
   * [Agent services (Code CLI)](advanced-basic/developer-tools/code-cli.md)
 * **Configuration & Data**
   * [Model Service Configuration](pre-basic/providers/README.md)

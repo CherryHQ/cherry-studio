@@ -8,6 +8,24 @@ import { createLocalError } from '@shared/utils/localError'
 import { serializeError } from '../serializeError'
 
 describe('serializeError', () => {
+  it('classifies a nested moderation code even when the vendor uses custom wording', () => {
+    const message = 'Request declined due to policy.'
+    const frame = `data: ${JSON.stringify({ error: { code: 'data_inspection_failed', message } })}\r\n\r\ndata: [DONE]`
+    const data = { message: 'Bad Request', error: { message: frame, code: 'bad_request' } }
+    const api = new APICallError({
+      message: data.message,
+      url: 'https://provider.invalid',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: JSON.stringify(data)
+    })
+
+    for (const error of [serializeError(api), serializeError({ ...data, status: 400 })]) {
+      expect(error).toMatchObject({ providerErrorCategory: 'content', message })
+      expect(error).not.toHaveProperty('providerErrorCodeCategory')
+    }
+  })
+
   it('retains structured recovery categories without exposing provider fields', () => {
     const payload = { message: 'Bad Request', code: 'invalid_api_key', prompt: 'private prompt' }
     const api = new APICallError({

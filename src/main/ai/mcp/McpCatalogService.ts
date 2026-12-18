@@ -10,6 +10,7 @@ import type { SharedCacheKey } from '@shared/data/cache/cacheSchemas'
 import type { McpServer } from '@shared/data/types/mcpServer'
 import type { McpPrompt, McpResource, McpTool } from '@shared/types/mcp'
 
+import { classifyDesktopEventSupport, type DesktopEventSupport, type EventDescriptor } from './extensions/events'
 import { isMcpToolVisibleTo, type McpToolAudience } from './mcpAppTool'
 import { buildMcpToolWireId } from './mcpToolId'
 
@@ -247,16 +248,27 @@ export class McpCatalogService extends BaseService {
   }
 
   // Protocol freshness stays with the connection's SDK cache.
-  public async listResources(serverId: string): Promise<McpResource[]> {
-    return this.runtimeService().listResources(serverId)
+  public async listResources(serverId: string, signal?: AbortSignal): Promise<McpResource[]> {
+    return this.runtimeService().listResources(serverId, 'use', signal)
   }
 
-  public async listResourceTemplates(serverId: string) {
-    return this.runtimeService().listResourceTemplates(serverId)
+  public async listResourceTemplates(serverId: string, signal?: AbortSignal) {
+    return this.runtimeService().listResourceTemplates(serverId, 'use', signal)
   }
 
   public async listPrompts(serverId: string): Promise<McpPrompt[]> {
     return this.runtimeService().listPrompts(serverId)
+  }
+
+  public async listEvents(
+    serverId: string,
+    signal?: AbortSignal
+  ): Promise<Array<EventDescriptor & { desktopSupport: DesktopEventSupport }>> {
+    const events = await this.runtimeService().listEvents(serverId, signal)
+    return events.map((event) => ({
+      ...event,
+      desktopSupport: classifyDesktopEventSupport(event)
+    }))
   }
 
   public async refreshTools(serverId: string): Promise<void> {
