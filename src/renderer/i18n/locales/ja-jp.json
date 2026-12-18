@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "エージェントの削除に失敗しました",
   "agent.delete.title": "エージェントを削除",
   "agent.diff.all_session_changes": "セッションのすべての変更",
+  "agent.diff.baseline_missing": "元のバージョンなし",
   "agent.diff.binary_file_notice": "バイナリファイルの変更はインラインで表示できません。",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "追加",

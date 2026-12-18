@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
+import { computeHunkLineStats, getCanonicalDiffBlocks } from '@renderer/components/chat/messages/tools/model/fileEdits'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
 import { withCherryCallMeta } from '@shared/data/types/uiParts'
 
 import {
   buildAgentSessionTurnDiffModel,
-  computeHunkLineStats,
   createBuiltInSessionDiffSource,
-  getCanonicalDiffBlocks,
   isAgentDiffToolPart,
   normalizeDiffDisplayPath,
   reconstructScopedFileContents,
@@ -92,6 +91,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
         input: {},
         canonicalTool: {
           kind: 'write',
+          created: true,
           filePath: '/ws/src/new.ts',
           content: 'line1\nline2',
           status: 'completed'
@@ -355,7 +355,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     ])
   })
 
-  it('supports legacy non-canonical pi-durable lowercase write and edit inputs', () => {
+  it('counts legacy edits without assuming an unqualified write created a file', () => {
     const legacyWrite = makeToolPart({
       toolCallId: 'tc-pi-write',
       toolName: 'write',
@@ -379,7 +379,6 @@ describe('buildAgentSessionTurnDiffModel', () => {
       '/ws'
     )
     expect(model.sessionFiles).toEqual([
-      expect.objectContaining({ path: 'src/new-pi.ts', kind: 'added', additions: 2, deletions: 0 }),
       expect.objectContaining({ path: 'src/edit-pi.ts', kind: 'modified', additions: 2, deletions: 1 })
     ])
   })
@@ -392,6 +391,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       input: {},
       canonicalTool: {
         kind: 'write',
+        created: true,
         filePath: '/ws/src/diff.fixture.ts',
         content: literalPatchFixture
       }
@@ -457,6 +457,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       input: {},
       canonicalTool: {
         kind: 'write',
+        created: true,
         filePath: '/ws/src/version.ts',
         content: "export const VERSION = '1.0.0'\n"
       }
@@ -581,6 +582,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
       input: {},
       canonicalTool: {
         kind: 'write',
+        created: true,
         filePath: '/ws/src/written.ts',
         content: 'hello'
       }
@@ -616,6 +618,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     })
     const writeFile = makeToolPart({
       toolCallId: 'tc-write-file',
+      canonicalTool: { kind: 'write', created: true, filePath: '/ws/src/created.ts', content: 'line 1\nline 2' },
       toolName: 'Write',
       input: {
         file_path: '/ws/src/created.ts',

@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "刪除智能體失敗",
   "agent.delete.title": "刪除智能體",
   "agent.diff.all_session_changes": "所有工作階段變更",
+  "agent.diff.baseline_missing": "原版本無法取得",
   "agent.diff.binary_file_notice": "無法行內預覽二進位檔案的變更。",
   "agent.diff.binary_short": "二進位",
   "agent.diff.change_kind.added": "新增",

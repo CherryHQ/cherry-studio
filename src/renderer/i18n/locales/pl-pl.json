@@ -146,6 +146,7 @@
   "agent.delete.error.failed": "Nie udało się usunąć agenta",
   "agent.delete.title": "Usuń agenta",
   "agent.diff.all_session_changes": "Wszystkie zmiany w sesji",
+  "agent.diff.baseline_missing": "Oryginał niedostępny",
   "agent.diff.binary_file_notice": "Zmian w plikach binarnych nie można wyświetlić w tekście.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Dodano",

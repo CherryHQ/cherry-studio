@@ -34,6 +34,7 @@ import { useOptionalMessageListActions } from '../../MessageListProvider'
 interface ClickableFilePathProps {
   path: string
   line?: number | null
+  compact?: boolean
   displayName?: string
   interactive?: boolean
   preserveWrappingPunctuation?: boolean
@@ -42,6 +43,7 @@ interface ClickableFilePathProps {
 export const ClickableFilePath = memo(function ClickableFilePath({
   path,
   line,
+  compact = false,
   displayName,
   interactive = true,
   preserveWrappingPunctuation = false
@@ -193,12 +195,14 @@ export const ClickableFilePath = memo(function ClickableFilePath({
             tabIndex={canOpen ? 0 : undefined}
             onClick={canOpen ? handleOpen : undefined}
             onKeyDown={canOpen ? handleKeyDown : undefined}
-            className={`break-all [table_&]:break-normal ${
+            className={`${compact ? 'font-mono text-xs underline decoration-current/30 underline-offset-3' : ''} break-all [table_&]:break-normal ${
               canOpen
                 ? 'cursor-pointer text-link hover:underline focus-visible:underline focus-visible:outline-hidden'
                 : 'cursor-default text-muted-foreground'
             }`}>
-            <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
+            {!compact && (
+              <FileIcon path={displayPath} className="mr-1 inline-block align-text-top" style={{ fontSize: '1.1em' }} />
+            )}
             {displayName ?? displayPath}
             {line != null && !target.location && <span className="text-muted-foreground">:{line}</span>}
           </span>

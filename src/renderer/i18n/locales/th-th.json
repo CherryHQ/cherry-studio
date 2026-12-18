@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "ไม่สามารถลบเอเจนต์ได้",
   "agent.delete.title": "ลบเอเจนต์",
   "agent.diff.all_session_changes": "การเปลี่ยนแปลงทั้งหมดในเซสชัน",
+  "agent.diff.baseline_missing": "ไม่มีเวอร์ชันเดิม",
   "agent.diff.binary_file_notice": "ไม่สามารถแสดงการเปลี่ยนแปลงของไฟล์ไบนารีแบบอินไลน์ได้",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "เพิ่มแล้ว",

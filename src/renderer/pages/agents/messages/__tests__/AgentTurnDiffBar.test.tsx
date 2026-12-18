@@ -93,6 +93,8 @@ describe('AgentToolCallCard inline diff trigger', () => {
       />
     )
 
+    expect(screen.getByTestId('open-tool-diff-tc-edit')).toHaveTextContent('+1−1')
+    expect(screen.queryByTestId('collapse-content-Edit')).toBeNull()
     fireEvent.click(screen.getByTestId('open-tool-diff-tc-edit'))
     expect(openDiffReviewMock).toHaveBeenCalledWith({
       kind: 'tool-call',

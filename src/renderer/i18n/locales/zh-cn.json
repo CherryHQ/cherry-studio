@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "删除智能体失败",
   "agent.delete.title": "删除智能体",
   "agent.diff.all_session_changes": "全部会话变更",
+  "agent.diff.baseline_missing": "原版本不可用",
   "agent.diff.binary_file_notice": "无法行内预览二进制文件的变更。",
   "agent.diff.binary_short": "二进制",
   "agent.diff.change_kind.added": "新增",

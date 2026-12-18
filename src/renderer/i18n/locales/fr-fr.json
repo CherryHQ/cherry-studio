@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Échec de la suppression de l'agent",
   "agent.delete.title": "Supprimer l'Agent",
   "agent.diff.all_session_changes": "Toutes les modifications de la session",
+  "agent.diff.baseline_missing": "Original indisponible",
   "agent.diff.binary_file_notice": "Les modifications de fichiers binaires ne peuvent pas être affichées en ligne.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Ajouté",

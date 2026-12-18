@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Error al eliminar el agente",
   "agent.delete.title": "Eliminar Agent",
   "agent.diff.all_session_changes": "Todos los cambios de la sesión",
+  "agent.diff.baseline_missing": "Original no disponible",
   "agent.diff.binary_file_notice": "Los cambios de archivos binarios no se pueden mostrar en línea.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Añadido",

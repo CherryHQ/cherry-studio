@@ -278,8 +278,7 @@ describe('ToolPartRenderer', () => {
       })
 
       const { unmount } = render(<ToolPartRenderer view={view} />)
-      const trigger = await waitFor(() => screen.getByRole('button'))
-      await user.click(trigger)
+      if (toolName !== 'Write') await user.click(await screen.findByRole('button'))
       const alert = await screen.findByRole('alert')
       expect(within(alert).getByText(errorText)).toBeVisible()
       unmount()
@@ -476,17 +475,12 @@ describe('ToolPartRenderer', () => {
       output: 'const visibleReadToken = 1'
     })
     const { unmount } = render(<ToolPartRenderer view={readView} />)
-    const triggerButton = await screen.findByRole('button')
     const fileLink = await screen.findByRole('link', { name: /example\.ts/ })
-    expect(triggerButton.contains(fileLink)).toBe(false)
     expect(fileLink).toHaveAttribute('tabindex', '0')
-
+    expect(screen.queryByRole('button')).toBeNull()
     await user.click(fileLink)
-    expect(triggerButton).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByTestId('collapse-content-Read')).not.toBeVisible()
-    await user.click(triggerButton)
-    expect(triggerButton).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getByTestId('collapse-content-Read')).toBeVisible()
+    expect(mockState.openArtifactFile).toHaveBeenCalledWith('/repo/example.ts', { line: 12 })
+    expect(screen.queryByText(/visibleReadToken/)).toBeNull()
     unmount()
 
     const grepView = buildView({

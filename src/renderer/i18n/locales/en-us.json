@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Failed to delete the agent",
   "agent.delete.title": "Delete Agent",
   "agent.diff.all_session_changes": "All session changes",
+  "agent.diff.baseline_missing": "Original unavailable",
   "agent.diff.binary_file_notice": "Binary file changes cannot be rendered inline.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Added",

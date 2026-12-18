@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Không thể xóa Agent",
   "agent.delete.title": "Xóa Agent",
   "agent.diff.all_session_changes": "Tất cả thay đổi trong phiên",
+  "agent.diff.baseline_missing": "Không có bản gốc",
   "agent.diff.binary_file_notice": "Không thể hiển thị nội tuyến thay đổi của tệp nhị phân.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Đã thêm",

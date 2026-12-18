@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Αποτυχία διαγραφής του πράκτορα",
   "agent.delete.title": "Διαγραφή Agent",
   "agent.diff.all_session_changes": "Όλες οι αλλαγές συνεδρίας",
+  "agent.diff.baseline_missing": "Η αρχική έκδοση δεν είναι διαθέσιμη",
   "agent.diff.binary_file_notice": "Οι αλλαγές δυαδικών αρχείων δεν μπορούν να προβληθούν εντός γραμμής.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Προστέθηκε",

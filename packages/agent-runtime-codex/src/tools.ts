@@ -289,6 +289,7 @@ function formatFileChange(
     if (only.kind === 'add') {
       return {
         kind: 'write',
+        created: true,
         rawName: 'fileChange',
         title: only.path,
         status,

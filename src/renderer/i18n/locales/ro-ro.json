@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Nu s-a putut șterge agentul",
   "agent.delete.title": "Șterge agentul",
   "agent.diff.all_session_changes": "Toate modificările sesiunii",
+  "agent.diff.baseline_missing": "Original indisponibil",
   "agent.diff.binary_file_notice": "Modificările fișierelor binare nu pot fi afișate în linie.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Adăugat",

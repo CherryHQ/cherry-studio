@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Ajan silinemedi",
   "agent.delete.title": "Ajanı Sil",
   "agent.diff.all_session_changes": "Tüm oturum değişiklikleri",
+  "agent.diff.baseline_missing": "Önceki sürüm yok",
   "agent.diff.binary_file_notice": "İkili dosya değişiklikleri satır içinde gösterilemez.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Eklendi",

@@ -160,6 +160,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('write'),
+    /** Only set when the driver reports an explicit file creation. */
+    created: z.literal(true).optional(),
     filePath: z.string().optional(),
     content: z.string().optional(),
     ...commonToolFields

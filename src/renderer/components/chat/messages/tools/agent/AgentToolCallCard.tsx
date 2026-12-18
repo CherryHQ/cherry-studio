@@ -1,8 +1,7 @@
-import { FileDiff } from 'lucide-react'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
-import { Tooltip } from '@cherrystudio/ui'
 import { ShellExecutionActions } from '@renderer/components/terminal/ShellExecutionActions'
 import { SESSION_CREATE_TOOL_NAME, SESSION_SEND_TOOL_NAME } from '@shared/ai/agentSessionDelivery'
 import { TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
@@ -16,6 +15,7 @@ import { isPlainRecord } from '@shared/utils/type'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
+import { computeHunkLineStats, extractEditPayloads } from '../model/fileEdits'
 import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
@@ -24,10 +24,12 @@ import {
   type ToolInput,
   type ToolOutput
 } from '../shared/agentToolTypes'
+import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { type ToolStatus, ToolStatusIndicator } from '../shared/GenericTools'
 import { extractToolErrorText } from '../toolError'
 import { useToolOutputReference } from '../useToolCallPreview'
+import { AgentFileDiffView } from './AgentFileDiffView'
 import { SessionCreateTool } from './SessionCreateTool'
 import { SessionSendTool } from './SessionSendTool'
 import { SubagentTaskRow } from './SubagentTaskRow'
@@ -99,16 +101,6 @@ function getAgentToolFlowTitle(
   return toolName
 }
 
-function getCanonicalDiffBlocks(canonicalTool: CanonicalToolCall | undefined): { path: string }[] {
-  const target = canonicalTool?.kind === 'custom' ? canonicalTool.fallback : canonicalTool
-  if (target?.kind !== 'generic' || !Array.isArray(target.blocks)) return []
-  return target.blocks.filter(
-    (b): b is { type: 'diff'; path: string; newText: string } => b.type === 'diff' && Boolean(b.path?.trim())
-  )
-}
-
-const LEGACY_DIFF_TOOL_NAMES = new Set<string>(['edit', 'multi_edit', 'multiedit', 'write'])
-
 function mapStatusToPhase(status: ToolStatus | undefined, hasError: boolean): ToolExecutionState['phase'] {
   if (hasError || status === 'error') return 'error'
   if (status === 'waiting') return 'awaiting-approval'
@@ -151,6 +143,14 @@ export function AgentToolCallCard({
   openFlowOnClick = false,
   showInlineDetails = true
 }: AgentToolCallCardProps) {
+  const phase = mapStatusToPhase(status, hasError)
+  const changes = useMemo(
+    () =>
+      phase === 'done' && !isStreaming && !canonicalTool?.turnEnded
+        ? extractEditPayloads(canonicalTool, toolName ?? '', input)
+        : [],
+    [canonicalTool, toolName, input, phase, isStreaming]
+  )
   const deferredOutput = useToolOutputReference(rawOutput, toolCallId)
   const output = isDeferredToolOutput(rawOutput) || isPersistedToolOutput(rawOutput) ? undefined : rawOutput
   const actions = useOptionalMessageListActions()
@@ -213,64 +213,70 @@ export function AgentToolCallCard({
               ? resolveAgentToolPresentation(toolName, input ?? {}, output, hasError)
               : UnknownToolRenderer({ toolName: toolName ?? 'Tool', input, output })
 
-  const hasPresentationBody = Boolean(deferredOutput) || Boolean(presentation.renderBody)
+  const fileMutation =
+    presentation.key === AgentToolsType.Edit ||
+    presentation.key === AgentToolsType.MultiEdit ||
+    presentation.key === AgentToolsType.Write
+  const isFile = fileMutation || presentation.key === AgentToolsType.Read
+  const showPanel = !!toolCallId && !!actions?.openDiffReview && changes.length > 0
+  const diffAction = (change: (typeof changes)[number]) => {
+    const replaceAll =
+      (canonicalTool?.kind === 'edit' && canonicalTool.replaceAll) ||
+      (isPlainRecord(input) && 'replace_all' in input && input.replace_all === true)
+    const stats = replaceAll ? [] : change.hunks.map((h) => computeHunkLineStats(h.oldString ?? '', h.newString ?? ''))
+    const added = stats.reduce((sum, d) => sum + d.additions, 0)
+    const removed = stats.reduce((sum, d) => sum + d.deletions, 0)
+    return (
+      <button
+        type="button"
+        data-testid={`open-tool-diff-${toolCallId}`}
+        title={t('agent.diff.open_in_panel')}
+        aria-label={t('agent.diff.open_in_panel')}
+        onClick={(event) => {
+          event.stopPropagation()
+          if (toolCallId) actions?.openDiffReview?.({ kind: 'tool-call', toolCallId, filePath: change.filePath })
+        }}
+        className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded font-mono text-xs hover:underline">
+        {added || removed ? (
+          <>
+            {added > 0 && <span className="text-success">+{added}</span>}
+            {removed > 0 && <span className="text-destructive">−{removed}</span>}
+          </>
+        ) : (
+          t('agent.diff.turn_bar.review')
+        )}
+      </button>
+    )
+  }
+  const openDiffAction = showPanel && changes.length === 1 ? diffAction(changes[0]) : null
+  let renderBody = presentation.renderBody
+  if (showPanel && changes.length > 1) {
+    renderBody = () =>
+      changes.map((change) => (
+        <div key={change.filePath} className="flex items-center gap-2">
+          <ClickableFilePath compact path={change.filePath} interactive={change.changeKind !== 'deleted'} />
+          {diffAction(change)}
+        </div>
+      ))
+  } else if (showPanel && fileMutation) {
+    renderBody = undefined
+  } else if (presentation.key === AgentToolsType.Write && changes.length) {
+    renderBody = () => <AgentFileDiffView filePath={changes[0].filePath} hunks={changes[0].hunks} />
+  } else if (deferredOutput && !isFile) {
+    renderBody = () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
+  }
   const hasMissingFallbackOutput = presentation.key === 'unknown-tool' && !deferredOutput && output == null
   const errorText =
-    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, hasPresentationBody)
+    hasMissingFallbackOutput || shouldShowHeaderErrorText(toolName, canonicalTool, Boolean(renderBody))
       ? (propErrorText ?? extractToolErrorText(output))
       : undefined
-  const renderBody = deferredOutput
-    ? () => <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
-    : presentation.renderBody
   const canShowInlineDetails = showInlineDetails && Boolean(renderBody)
-
-  const phase = mapStatusToPhase(displayStatus ?? status, hasError)
-  const canonicalDiffBlocks = getCanonicalDiffBlocks(canonicalTool)
-  const lowerToolName = toolName?.toLowerCase()
-  const isFileEditTool =
-    canonicalTool?.kind === 'edit' ||
-    canonicalTool?.kind === 'multi_edit' ||
-    canonicalTool?.kind === 'write' ||
-    canonicalDiffBlocks.length > 0 ||
-    (lowerToolName ? LEGACY_DIFF_TOOL_NAMES.has(lowerToolName) : false)
-  const rawInput: unknown = input
-  const editFilePath =
-    canonicalTool &&
-    (canonicalTool.kind === 'edit' || canonicalTool.kind === 'multi_edit' || canonicalTool.kind === 'write')
-      ? canonicalTool.filePath
-      : canonicalDiffBlocks[0]?.path
-        ? canonicalDiffBlocks[0].path
-        : isPlainRecord(rawInput) && typeof rawInput.file_path === 'string'
-          ? rawInput.file_path
-          : isPlainRecord(rawInput) && typeof rawInput.path === 'string'
-            ? rawInput.path
-            : undefined
-  const openDiffAction =
-    isFileEditTool &&
-    actions?.openDiffReview &&
-    toolCallId &&
-    !hasError &&
-    !isStreaming &&
-    !canonicalTool?.turnEnded &&
-    phase === 'done' ? (
-      <Tooltip content={t('agent.diff.open_in_panel')} delay={600}>
-        <button
-          type="button"
-          data-testid={`open-tool-diff-${toolCallId}`}
-          aria-label={t('agent.diff.open_in_panel')}
-          onClick={(event) => {
-            event.stopPropagation()
-            actions.openDiffReview?.({
-              kind: 'tool-call',
-              toolCallId,
-              filePath: editFilePath
-            })
-          }}
-          className="inline-flex size-6 cursor-pointer items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">
-          <FileDiff aria-hidden="true" className="size-3.5 shrink-0" />
-        </button>
-      </Tooltip>
-    ) : null
+  const trailing =
+    presentation.key === AgentToolsType.Write && phase === 'done' && !canonicalTool?.turnEnded && !changes.length ? (
+      <span className="text-xs text-muted-foreground">{t('agent.diff.baseline_missing')}</span>
+    ) : (
+      presentation.headerTrailing
+    )
   const shellExecutionAction = toolTaskId ? (
     <ShellExecutionActions toolCallId={toolCallId} toolTaskId={toolTaskId} running={isStreaming} />
   ) : null
@@ -296,7 +302,7 @@ export function AgentToolCallCard({
     <ToolRowFrame
       phase={phase}
       variant="agent"
-      chevron="none"
+      chevron={canShowInlineDetails ? 'always' : 'none'}
       isStreaming={isStreaming && !canonicalTool?.turnEnded}
       disclosureKey={toolCallId ? `agent-tool:${toolCallId}` : undefined}
       defaultExpanded={isStreaming && toolName === AgentToolsType.Workflow}
@@ -308,9 +314,9 @@ export function AgentToolCallCard({
       actions={combinedActions}
       headerLink={presentation.headerLink}
       headerTrailing={
-        presentation.headerTrailing || (presentation.headerLink && statusIndicator) ? (
+        trailing || (presentation.headerLink && statusIndicator) ? (
           <div className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
-            {presentation.headerTrailing}
+            {trailing}
             {presentation.headerLink ? statusIndicator : null}
           </div>
         ) : undefined

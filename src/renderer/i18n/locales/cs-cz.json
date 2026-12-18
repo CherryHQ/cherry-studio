@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Nepodařilo se smazat agenta",
   "agent.delete.title": "Smazat agenta",
   "agent.diff.all_session_changes": "Všechny změny relace",
+  "agent.diff.baseline_missing": "Původní verze není k dispozici",
   "agent.diff.binary_file_notice": "Změny binárních souborů nelze zobrazit přímo v řádku.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Přidáno",

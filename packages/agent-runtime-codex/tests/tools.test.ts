@@ -366,6 +366,7 @@ describe('@cherrystudio/agent-runtime-codex/tools', () => {
       })
     ).toMatchObject({
       kind: 'write',
+      created: true,
       filePath: 'src/new.txt',
       content: '++ header\n++ body'
     })

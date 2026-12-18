@@ -144,6 +144,7 @@
   "agent.delete.error.failed": "Agent löschen fehlgeschlagen",
   "agent.delete.title": "Agent löschen",
   "agent.diff.all_session_changes": "Alle Sitzungsänderungen",
+  "agent.diff.baseline_missing": "Vorversion nicht verfügbar",
   "agent.diff.binary_file_notice": "Änderungen an Binärdateien können nicht inline dargestellt werden.",
   "agent.diff.binary_short": "BIN",
   "agent.diff.change_kind.added": "Hinzugefügt",
