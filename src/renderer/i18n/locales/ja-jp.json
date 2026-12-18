@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git、フォルダ、.zip、またはスキルリンク",
   "extensions.add_menu.scan_local": "ローカル AI ツールをスキャン",
   "extensions.add_menu.scan_local_desc": "Claude Code、Cursor、Codex、~/.agents",
+  "extensions.agents.description": "作成したエージェントを管理します：編集、複製、エクスポート、削除。",
   "extensions.from_plugins_section": "プラグインから",
   "extensions.install.browse_skill_registries": "スキルレジストリを閲覧",
   "extensions.install.description": "Git URL、リポジトリ、ローカルフォルダ、またはパッケージアーカイブからインストールします",

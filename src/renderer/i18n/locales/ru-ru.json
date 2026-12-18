@@ -2105,6 +2105,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, папка, .zip или ссылка на навык",
   "extensions.add_menu.scan_local": "Сканировать локальные ИИ-инструменты",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Управляйте созданными агентами: редактируйте, дублируйте, экспортируйте и удаляйте.",
   "extensions.from_plugins_section": "Из плагинов",
   "extensions.install.browse_skill_registries": "Открыть реестры навыков",
   "extensions.install.description": "Установка по Git URL, имени репозитория, из локальной папки или архива пакета",

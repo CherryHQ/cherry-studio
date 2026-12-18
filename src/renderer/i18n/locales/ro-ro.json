@@ -2074,6 +2074,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, folder, .zip sau link de abilitate",
   "extensions.add_menu.scan_local": "Scanează instrumente AI locale",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Gestionează agenții creați de tine: editează, duplică, exportă și șterge.",
   "extensions.from_plugins_section": "Din pluginuri",
   "extensions.install.browse_skill_registries": "Răsfoiește registrele de abilități",
   "extensions.install.description": "Instalează dintr-un URL Git, depozit, folder local sau arhivă de pachet",

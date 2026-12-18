@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, โฟลเดอร์, .zip หรือลิงก์สกิล",
   "extensions.add_menu.scan_local": "สแกนเครื่องมือ AI ในเครื่อง",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "จัดการเอเจนต์ที่คุณสร้าง: แก้ไข ทำสำเนา ส่งออก และลบ",
   "extensions.from_plugins_section": "จากปลั๊กอิน",
   "extensions.install.browse_skill_registries": "เรียกดูรีจิสตรีทักษะ",
   "extensions.install.description": "ติดตั้งจาก Git URL, ที่เก็บโค้ด, โฟลเดอร์ในเครื่อง หรือไฟล์แพ็กเกจ",

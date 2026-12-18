@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, klasör, .zip veya beceri bağlantısı",
   "extensions.add_menu.scan_local": "Yerel yapay zeka araçlarını tara",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Oluşturduğunuz ajanları yönetin: düzenleyin, çoğaltın, dışa aktarın ve silin.",
   "extensions.from_plugins_section": "Eklentilerden",
   "extensions.install.browse_skill_registries": "Beceri kayıtlarına göz at",
   "extensions.install.description": "Bir Git URL'si, depo, yerel klasör veya paket arşivinden yükleyin",

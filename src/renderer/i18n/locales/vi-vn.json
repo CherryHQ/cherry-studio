@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, thư mục, .zip hoặc liên kết kỹ năng",
   "extensions.add_menu.scan_local": "Quét công cụ AI cục bộ",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Quản lý các tác tử bạn đã tạo: chỉnh sửa, nhân bản, xuất và xóa.",
   "extensions.from_plugins_section": "Từ plugin",
   "extensions.install.browse_skill_registries": "Duyệt kho đăng ký kỹ năng",
   "extensions.install.description": "Cài đặt từ URL Git, kho lưu trữ, thư mục cục bộ hoặc tệp nén gói",

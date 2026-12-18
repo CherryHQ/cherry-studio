@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, folder, .zip, or skill link",
   "extensions.add_menu.scan_local": "Scan local AI tools",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Manage the agents you created: edit, duplicate, export, and delete them.",
   "extensions.from_plugins_section": "From Plugins",
   "extensions.install.browse_skill_registries": "Browse skill registries",
   "extensions.install.description": "Install from a Git URL, repository, local folder, or package archive",

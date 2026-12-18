@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git、文件夹、.zip 或技能链接",
   "extensions.add_menu.scan_local": "扫描本机 AI 工具",
   "extensions.add_menu.scan_local_desc": "Claude Code、Cursor、Codex、~/.agents",
+  "extensions.agents.description": "管理你创建的智能体：编辑、复制、导出和删除。",
   "extensions.from_plugins_section": "来自插件",
   "extensions.install.browse_skill_registries": "浏览技能市场",
   "extensions.install.description": "支持 Git 链接、仓库名、本地文件夹或扩展压缩包",

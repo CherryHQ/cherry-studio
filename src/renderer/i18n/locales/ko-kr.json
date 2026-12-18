@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, 폴더, .zip 또는 스킬 링크",
   "extensions.add_menu.scan_local": "로컬 AI 도구 스캔",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "만든 에이전트를 관리합니다: 편집, 복제, 내보내기, 삭제.",
   "extensions.from_plugins_section": "플러그인에서",
   "extensions.install.browse_skill_registries": "스킬 레지스트리 찾아보기",
   "extensions.install.description": "Git URL, 저장소, 로컬 폴더 또는 패키지 아카이브에서 설치합니다",

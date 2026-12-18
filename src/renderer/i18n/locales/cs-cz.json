@@ -2074,6 +2074,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, složka, .zip nebo odkaz na dovednost",
   "extensions.add_menu.scan_local": "Prohledat místní AI nástroje",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Spravujte agenty, které jste vytvořili: upravujte, duplikujte, exportujte a mažte je.",
   "extensions.from_plugins_section": "Z pluginů",
   "extensions.install.browse_skill_registries": "Procházet registry dovedností",
   "extensions.install.description": "Instalujte z adresy Git URL, repozitáře, místní složky nebo archivu balíčku",

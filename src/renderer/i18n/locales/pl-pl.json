@@ -2105,6 +2105,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, folder, .zip lub link do umiejętności",
   "extensions.add_menu.scan_local": "Skanuj lokalne narzędzia AI",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Zarządzaj utworzonymi agentami: edytuj, duplikuj, eksportuj i usuwaj.",
   "extensions.from_plugins_section": "Z wtyczek",
   "extensions.install.browse_skill_registries": "Przeglądaj rejestry umiejętności",
   "extensions.install.description": "Zainstaluj z adresu Git URL, repozytorium, folderu lokalnego lub archiwum pakietu",

@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, Ordner, .zip oder Skill-Link",
   "extensions.add_menu.scan_local": "Lokale KI-Tools scannen",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Verwalte die von dir erstellten Agenten: bearbeiten, duplizieren, exportieren und löschen.",
   "extensions.from_plugins_section": "Aus Plugins",
   "extensions.install.browse_skill_registries": "Skill-Register durchsuchen",
   "extensions.install.description": "Von einer Git-URL, einem Repository, einem lokalen Ordner oder einem Paketarchiv installieren",

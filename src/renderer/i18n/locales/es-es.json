@@ -2071,6 +2071,7 @@
   "extensions.add_menu.install_skill_package_desc": "Git, carpeta, .zip o enlace de habilidad",
   "extensions.add_menu.scan_local": "Escanear herramientas IA locales",
   "extensions.add_menu.scan_local_desc": "Claude Code, Cursor, Codex, ~/.agents",
+  "extensions.agents.description": "Gestiona los agentes que has creado: edítalos, duplícalos, expórtalos y elimínalos.",
   "extensions.from_plugins_section": "De complementos",
   "extensions.install.browse_skill_registries": "Explorar registros de habilidades",
   "extensions.install.description": "Instalar desde una URL de Git, repositorio, carpeta local o archivo de paquete",
