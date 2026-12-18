@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "Το {{manager}} χρησιμοποιεί περιβάλλον του Cherry. Ρυθμίστε πρώτα περιβάλλον συστήματος.",
   "local_agents.install_error.missing_runtime": "Εγκαταστήστε πρώτα το {{manager}} στο σύστημα και δοκιμάστε ξανά.",
   "local_agents.install_error.not_detected": "Η εγκατάσταση ολοκληρώθηκε αλλά η εντολή δεν βρέθηκε. Ελέγξτε το PATH και επαναλάβετε τον εντοπισμό.",
+  "local_agents.install_error.package_resolution": "Δεν βρέθηκε κατάλληλη έκδοση του πακέτου για εγκατάσταση. Ελέγξτε τις λεπτομέρειες του σφάλματος και δοκιμάστε ξανά.",
   "local_agents.install_error.registry": "Αποτυχία φόρτωσης πληροφοριών εγκατάστασης. Δοκιμάστε ξανά.",
   "local_agents.install_error.stopping": "Η εγκατάσταση σταμάτησε λόγω τερματισμού της εφαρμογής.",
   "local_agents.install_error.unsupported": "Δεν υπάρχει υποστηριζόμενη εντολή εγκατάστασης. Δείτε τη βοήθεια εγκατάστασης.",

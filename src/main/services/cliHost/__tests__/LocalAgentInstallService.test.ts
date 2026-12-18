@@ -168,7 +168,8 @@ for (const name of ['@langchain/anthropic', '@langchain/openai']) if (process.ar
 const directory = root + '/node_modules/' + name; fs.mkdirSync(directory, {recursive:true}); fs.writeFileSync(directory + '/package.json', '{}'); fs.writeFileSync(directory + '/index.js', 'module.exports = {}');
 }
 }
-else process.stderr.write('installation failed');
+else if (process.env.INSTALL_STDOUT) process.stdout.write(process.env.INSTALL_STDOUT);
+else process.stderr.write(process.env.INSTALL_STDERR || 'installation failed');
 process.exit(Number(process.env.INSTALL_EXIT)); }
 `
     )
@@ -434,6 +435,66 @@ process.exit(Number(process.env.INSTALL_EXIT)); }
     expect(await readFile(path.join(state.root, 'sources'), 'utf8')).toBe(
       source === 'env' ? 'https://packages.example.com/simple\n' : 'original\n'
     )
+  })
+
+  it('installs and detects the latest dsh prerelease', async () => {
+    state.name = 'dsh'
+    expect(await new LocalAgentInstallService().install('deepseek-harness')).toEqual({
+      ok: true,
+      reused: false,
+      path: path.join(state.root, 'dsh')
+    })
+    expect(await installCalls()).toEqual([['install', '--global', '@deepseek-ai/dsh@latest']])
+  })
+
+  // oxlint-disable-next-line native-platform/explicit-tags -- This fixture uses the POSIX npm symlink layout.
+  it.skipIf(process.platform === 'win32')('checks, upgrades and removes the installed dsh package', async () => {
+    state.name = 'dsh'
+    const directory = path.join(state.root, '@deepseek-ai/dsh')
+    const executable = path.join(state.root, 'dsh')
+    const cli = await writeRunnableStub(path.join(directory, 'cli.js'))
+    await writeFile(
+      path.join(directory, 'package.json'),
+      JSON.stringify({
+        name: '@deepseek-ai/dsh',
+        version: '0.3.0-rc.4',
+        bin: { dsh: 'cli.js' }
+      })
+    )
+    await symlink(cli, executable)
+    vi.mocked(fetch).mockResolvedValue(Response.json({ version: '0.3.0-rc.5' }))
+    const service = new LocalAgentInstallService()
+    expect(await service.getVersion('deepseek-harness', true)).toEqual({
+      current: '0.3.0-rc.4',
+      latest: '0.3.0-rc.5',
+      canUpgrade: true
+    })
+    expect(fetch).toHaveBeenCalledWith('https://registry.npmjs.org/%40deepseek-ai%2Fdsh/latest', expect.anything())
+    expect(await service.install('deepseek-harness', '0.3.0-rc.5')).toMatchObject({ ok: true, reused: false })
+    expect(await service.uninstall('deepseek-harness', executable)).toEqual({ ok: true })
+    expect(await installCalls()).toEqual([
+      ['install', '--global', '@deepseek-ai/dsh@0.3.0-rc.5'],
+      ['uninstall', '--global', '@deepseek-ai/dsh']
+    ])
+    expect(fs.existsSync(executable)).toBe(false)
+  })
+
+  it.each([
+    [
+      'deepseek-harness',
+      'INSTALL_STDERR',
+      'npm error code ETARGET\nnpm error notarget No matching version found for @deepseek-ai/dsh@*'
+    ],
+    ['deepseek-harness', 'INSTALL_STDOUT', 'npm error code E404'],
+    ['mistral-vibe', 'INSTALL_STDERR', 'No solution found when resolving dependencies']
+  ])('reports package resolution errors for %s on %s', async (presetId, stream, detail) => {
+    state.exit = '1'
+    state.env = { [stream]: detail }
+    expect(await new LocalAgentInstallService().install(presetId)).toEqual({
+      ok: false,
+      reason: 'package_resolution',
+      detail
+    })
   })
 
   it('reads a system package version without launching the agent and finds a newer release', async () => {

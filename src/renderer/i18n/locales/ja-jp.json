@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} は Cherry 管理の環境を使用しています。先にシステム環境を設定してください。",
   "local_agents.install_error.missing_runtime": "先にシステムに {{manager}} をインストールして再試行してください。",
   "local_agents.install_error.not_detected": "インストールは完了しましたがコマンドが見つかりません。PATH を確認して再検出してください。",
+  "local_agents.install_error.package_resolution": "インストール可能なパッケージのバージョンが見つかりませんでした。エラーの詳細を確認して、もう一度お試しください。",
   "local_agents.install_error.registry": "インストール情報を取得できません。再試行してください。",
   "local_agents.install_error.stopping": "アプリの終了に伴いインストールを停止しました。",
   "local_agents.install_error.unsupported": "対応するシステムインストールコマンドがありません。インストールのヘルプを参照してください。",

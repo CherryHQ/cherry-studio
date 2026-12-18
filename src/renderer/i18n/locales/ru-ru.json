@@ -3163,6 +3163,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} использует среду Cherry. Сначала настройте системную среду.",
   "local_agents.install_error.missing_runtime": "Сначала установите {{manager}} в систему и повторите попытку.",
   "local_agents.install_error.not_detected": "Установка завершена, но команда не найдена. Проверьте PATH и повторите поиск.",
+  "local_agents.install_error.package_resolution": "Не удалось найти подходящую версию пакета для установки. Проверьте сведения об ошибке и повторите попытку.",
   "local_agents.install_error.registry": "Не удалось загрузить сведения об установке. Повторите попытку.",
   "local_agents.install_error.stopping": "Установка остановлена из-за закрытия приложения.",
   "local_agents.install_error.unsupported": "Нет поддерживаемой команды установки. Откройте справку по установке.",

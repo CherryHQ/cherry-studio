@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}}, Cherry tarafından yönetilen ortamı kullanıyor. Önce sistem ortamını yapılandırın.",
   "local_agents.install_error.missing_runtime": "Önce sisteme {{manager}} yükleyin, ardından yeniden deneyin.",
   "local_agents.install_error.not_detected": "Kurulum tamamlandı ancak komut bulunamadı. PATH değerini kontrol edip tekrar tarayın.",
+  "local_agents.install_error.package_resolution": "Yüklemeye uygun bir paket sürümü bulunamadı. Hata ayrıntılarını kontrol edip tekrar deneyin.",
   "local_agents.install_error.registry": "Kurulum bilgileri alınamadı. Yeniden deneyin.",
   "local_agents.install_error.stopping": "Uygulama kapandığı için kurulum durduruldu.",
   "local_agents.install_error.unsupported": "Desteklenen sistem kurulum komutu yok. Kurulum yardımına bakın.",

@@ -3129,6 +3129,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} folosește un mediu gestionat de Cherry. Configurează mai întâi un mediu de sistem.",
   "local_agents.install_error.missing_runtime": "Instalează mai întâi {{manager}} în sistem, apoi reîncearcă.",
   "local_agents.install_error.not_detected": "Instalarea s-a încheiat, dar comanda nu a fost găsită. Verifică PATH și detectează din nou.",
+  "local_agents.install_error.package_resolution": "Nu s-a găsit o versiune corespunzătoare a pachetului pentru instalare. Verifică detaliile erorii și încearcă din nou.",
   "local_agents.install_error.registry": "Informațiile de instalare nu au putut fi încărcate. Reîncearcă.",
   "local_agents.install_error.stopping": "Instalarea s-a oprit deoarece aplicația se închide.",
   "local_agents.install_error.unsupported": "Nu există o comandă de instalare compatibilă. Consultă ajutorul pentru instalare.",

@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} đang dùng môi trường do Cherry quản lý. Hãy thiết lập môi trường hệ thống trước.",
   "local_agents.install_error.missing_runtime": "Hãy cài {{manager}} vào hệ thống trước rồi thử lại.",
   "local_agents.install_error.not_detected": "Cài đặt hoàn tất nhưng không tìm thấy lệnh. Kiểm tra PATH rồi dò tìm lại.",
+  "local_agents.install_error.package_resolution": "Không tìm thấy phiên bản gói phù hợp để cài đặt. Hãy kiểm tra chi tiết lỗi và thử lại.",
   "local_agents.install_error.registry": "Không thể tải thông tin cài đặt. Vui lòng thử lại.",
   "local_agents.install_error.stopping": "Đã dừng cài đặt vì ứng dụng đang thoát.",
   "local_agents.install_error.unsupported": "Không có lệnh cài đặt hệ thống được hỗ trợ. Xem trợ giúp cài đặt.",

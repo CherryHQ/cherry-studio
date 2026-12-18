@@ -33,7 +33,7 @@ describe('system agent install recipes', () => {
     ['codebuddy-code', '@tencent-ai/codebuddy-code'],
     ['command-code', 'command-code'],
     ['deepagents', 'deepagents-acp'],
-    ['deepseek-harness', '@deepseek-ai/dsh'],
+    ['deepseek-harness', '@deepseek-ai/dsh@latest'],
     ['dimagent', 'dimcode'],
     ['openclaw', 'openclaw'],
     ['omp', '@oh-my-pi/pi-coding-agent'],
@@ -46,6 +46,17 @@ describe('system agent install recipes', () => {
       manager: 'npm',
       package: packageName,
       args: ['install', '--global', packageName]
+    })
+  })
+
+  it.each([
+    [undefined, '@deepseek-ai/dsh@latest'],
+    ['0.3.0-rc.4', '@deepseek-ai/dsh@0.3.0-rc.4']
+  ])('installs the dsh CLI with target version %s', (version, spec) => {
+    expect(resolveCliInstallRecipe(CODE_CLI_TOOL_PRESET_BY_EXECUTABLE.dsh!, version)).toEqual({
+      manager: 'npm',
+      package: spec,
+      args: ['install', '--global', spec]
     })
   })
 

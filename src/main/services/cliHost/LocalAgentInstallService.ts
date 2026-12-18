@@ -144,6 +144,14 @@ export function formatInstallErrorDetail(raw: string): string {
   return filtered.join('\n').trim().slice(-2000)
 }
 
+function classifyInstallFailureReason(detail: string): 'package_resolution' | 'failed' {
+  return /\b(?:ETARGET|notarget|No matching version found|E404|No solution found|was not found in the package registry)\b/i.test(
+    detail
+  )
+    ? 'package_resolution'
+    : 'failed'
+}
+
 @Injectable('LocalAgentInstallService')
 @ServicePhase(Phase.Background)
 @DependsOn(['BinaryManager'])
@@ -733,7 +741,7 @@ export class LocalAgentInstallService extends BaseService {
       if (this.abort.signal.aborted) return { ok: false, reason: 'stopping' }
       const detail = formatInstallErrorDetail(error instanceof Error ? error.message : String(error))
       logger.warn('System agent installation failed', { presetId, detail })
-      return { ok: false, reason: 'failed', detail }
+      return { ok: false, reason: classifyInstallFailureReason(detail), detail }
     }
   }
 
@@ -893,7 +901,7 @@ export class LocalAgentInstallService extends BaseService {
         clearTimeout(timer)
         this.children.delete(child)
         if (code === 0) resolve(includeStderr ? `${stdout.read()}\n${stderr.read()}` : stdout.read())
-        else reject(new Error(stderr.read() || `Installer exited with code ${code}`))
+        else reject(new Error(stderr.read().trim() || stdout.read().trim() || `Installer exited with code ${code}`))
       })
     })
   }

@@ -2,7 +2,7 @@ import * as z from 'zod'
 
 import type { CliInstallPlan } from '@cherrystudio/agent-runtime/cli'
 import { LOCAL_CLI_AGENT_PRESETS } from '@shared/ai/localAgent'
-import { CODE_CLI_TOOL_PRESETS, type CodeCliToolPreset } from '@shared/data/presets/codeCliTools'
+import { CODE_CLI_TOOL_PRESET_BY_EXECUTABLE, type CodeCliToolPreset } from '@shared/data/presets/codeCliTools'
 
 import { cliInstallers, presetInstallRecipe } from './installPolicy'
 
@@ -32,6 +32,11 @@ const registrySchema = z.object({
   )
 })
 
+function withDefaultNpmTag(spec: string, preset?: CodeCliToolPreset): string {
+  // A bare npm range can exclude every version of a prerelease-only package.
+  return preset?.install === 'npm' && preset.misePrerelease && !/@[^@/]+$/.test(spec) ? `${spec}@latest` : spec
+}
+
 export function resolveInstallRecipe(
   presetId: string,
   registry?: unknown,
@@ -40,10 +45,8 @@ export function resolveInstallRecipe(
 ): CliInstallPlan | undefined {
   const preset = LOCAL_CLI_AGENT_PRESETS.find((entry) => entry.id === presetId)
   if (!preset) throw new Error('Unknown local agent preset')
-  const native = preset.nativeCliInstall
-    ? CODE_CLI_TOOL_PRESETS.find((entry) => entry.executable === preset.executable)
-    : undefined
-  if (native) return resolveCliInstallRecipe(native, undefined, platform)
+  const cliPreset = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[preset.executable]
+  if (preset.nativeCliInstall && cliPreset) return resolveCliInstallRecipe(cliPreset, undefined, platform)
   const custom = presetInstallRecipe.get(presetId)
   if (custom) return custom(platform)
   const entry = preset.npmPackage
@@ -56,7 +59,8 @@ export function resolveInstallRecipe(
     if (!/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*(?:@[a-zA-Z0-9.+_-]+)?$/.test(npmPackage)) {
       throw new Error('Invalid npm package in ACP registry')
     }
-    return { manager: 'npm', package: npmPackage, args: ['install', '--global', npmPackage] }
+    const packageSpec = withDefaultNpmTag(npmPackage, cliPreset)
+    return { manager: 'npm', package: packageSpec, args: ['install', '--global', packageSpec] }
   }
   const pythonPackage = entry?.distribution.uvx?.package
   if (pythonPackage) {
@@ -88,7 +92,9 @@ export function resolveCliInstallRecipe(
   const python = preset.install === 'pipx'
   const packageName =
     python && preset.pipxExtras?.length ? `${preset.packageName}[${preset.pipxExtras.join(',')}]` : preset.packageName
-  const packageSpec = targetVersion ? `${packageName}${python ? '==' : '@'}${targetVersion}` : packageName
+  const packageSpec = targetVersion
+    ? `${packageName}${python ? '==' : '@'}${targetVersion}`
+    : withDefaultNpmTag(packageName, preset)
   return python
     ? { manager: 'uv', package: packageSpec, args: ['tool', 'install', '--upgrade', packageSpec] }
     : { manager: 'npm', package: packageSpec, args: ['install', '--global', packageSpec] }

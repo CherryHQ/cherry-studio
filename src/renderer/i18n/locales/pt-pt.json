@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} utiliza um ambiente gerido pelo Cherry. Configure primeiro um ambiente do sistema.",
   "local_agents.install_error.missing_runtime": "Instale primeiro {{manager}} no sistema e tente novamente.",
   "local_agents.install_error.not_detected": "Instalação concluída, mas comando não encontrado. Verifique PATH e volte a detetar.",
+  "local_agents.install_error.package_resolution": "Não foi encontrada uma versão do pacote adequada para instalação. Verifique os detalhes do erro e tente novamente.",
   "local_agents.install_error.registry": "Não foi possível obter informações de instalação. Tente novamente.",
   "local_agents.install_error.stopping": "Instalação interrompida porque a aplicação está a fechar.",
   "local_agents.install_error.unsupported": "Não existe um comando de instalação compatível. Consulte a ajuda de instalação.",

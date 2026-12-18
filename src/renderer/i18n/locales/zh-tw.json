@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} 使用 Cherry 託管環境，請先設定系統安裝環境。",
   "local_agents.install_error.missing_runtime": "請先在系統中安裝 {{manager}}，然後重試。",
   "local_agents.install_error.not_detected": "安裝程式已完成，但找不到命令。請檢查 PATH 後重新偵測。",
+  "local_agents.install_error.package_resolution": "找不到符合條件的可安裝套件版本，請查看錯誤詳細資料後再試一次。",
   "local_agents.install_error.registry": "無法取得安裝資訊，請重試。",
   "local_agents.install_error.stopping": "應用程式正在結束，安裝已停止。",
   "local_agents.install_error.unsupported": "目前沒有可用的系統安裝命令，請查看安裝說明。",

@@ -3125,6 +3125,7 @@
   "local_agents.install_error.managed_runtime": "{{manager}} ใช้สภาพแวดล้อมที่ Cherry จัดการ โปรดตั้งค่าการติดตั้งในระบบก่อน",
   "local_agents.install_error.missing_runtime": "ติดตั้ง {{manager}} ในระบบก่อน แล้วลองอีกครั้ง",
   "local_agents.install_error.not_detected": "ติดตั้งเสร็จแล้วแต่ไม่พบคำสั่ง ตรวจสอบ PATH แล้วตรวจหาอีกครั้ง",
+  "local_agents.install_error.package_resolution": "ไม่พบเวอร์ชันแพ็กเกจที่เหมาะสมสำหรับการติดตั้ง โปรดตรวจสอบรายละเอียดข้อผิดพลาดแล้วลองอีกครั้ง",
   "local_agents.install_error.registry": "โหลดข้อมูลการติดตั้งไม่ได้ โปรดลองอีกครั้ง",
   "local_agents.install_error.stopping": "หยุดการติดตั้งเนื่องจากแอปกำลังปิด",
   "local_agents.install_error.unsupported": "ไม่มีคำสั่งติดตั้งในระบบที่รองรับ โปรดใช้ลิงก์ความช่วยเหลือการติดตั้ง",

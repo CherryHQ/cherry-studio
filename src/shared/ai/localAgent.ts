@@ -357,6 +357,7 @@ export const LocalAgentInstallResultSchema = z.discriminatedUnion('ok', [
       'unsupported',
       'missing_runtime',
       'managed_runtime',
+      'package_resolution',
       'failed',
       'not_detected',
       'stopping'
