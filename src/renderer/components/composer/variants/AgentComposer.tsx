@@ -59,6 +59,7 @@ import { useCherryCloudQuotaExhaustion } from '@renderer/hooks/useCherryCloudQuo
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useLatest } from '@renderer/hooks/useLatest'
 import { useMcpSkills } from '@renderer/hooks/useMcpSkills'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { useAvailableSkills } from '@renderer/hooks/useSkills'
 import { ipcApi } from '@renderer/ipc'
 import {
@@ -709,6 +710,7 @@ const AgentComposerInner = ({
   deferQuickPanel = false,
   resolvedWorkspaceWarning
 }: InnerProps) => {
+  const minimalMode = useIsMinimalHome()
   const { updateAgent } = useUpdateAgent()
   const quotaExhaustion = useCherryCloudQuotaExhaustion(model, true)
   const quotaBlocksSend = !!quotaExhaustion && quotaExhaustion.reason !== 'unknown'
@@ -755,9 +757,11 @@ const AgentComposerInner = ({
       : isModelUnavailable
         ? t('code.model_required')
         : undefined
+  // Only hide tools from the "+" menu when their shortcuts are actually visible.
+  const showPinnedTools = !minimalMode
   const pinnedLauncherIds = useMemo(
-    () => pinnedToolIds.map((id) => (id === 'skills' ? AGENT_SKILLS_LAUNCHER_ID : id)),
-    [pinnedToolIds]
+    () => (showPinnedTools ? pinnedToolIds.map((id) => (id === 'skills' ? AGENT_SKILLS_LAUNCHER_ID : id)) : []),
+    [pinnedToolIds, showPinnedTools]
   )
   const currentTabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
@@ -1428,10 +1432,10 @@ const AgentComposerInner = ({
     updateQuickPanelList(skillItems)
   }, [skillsPanelVisible, skillItems, updateQuickPanelList])
 
-  useEffect(
-    () => toolsRegistry.registerLaunchers('composer-toolbar-settings', [], [customizeFooterAction]),
-    [customizeFooterAction, toolsRegistry]
-  )
+  useEffect(() => {
+    if (!showPinnedTools) return
+    return toolsRegistry.registerLaunchers('composer-toolbar-settings', [], [customizeFooterAction])
+  }, [customizeFooterAction, showPinnedTools, toolsRegistry])
 
   const handleRootPanelOpen = useCallback(() => {
     if (!supportsCherrySkills) return
@@ -1481,6 +1485,7 @@ const AgentComposerInner = ({
     void onCreateEmptySession?.()
   }, [onCreateEmptySession])
   const hasNewSessionAction = Boolean(onCreateEmptySession)
+  const newSessionLabelKey = minimalMode ? 'chat.add.topic.title' : 'agent.session.new'
 
   const rootPanelNewSessionItems = useMemo<QuickPanelListItem[]>(() => {
     const items: QuickPanelListItem[] = screenshotEnabled
@@ -1499,7 +1504,7 @@ const AgentComposerInner = ({
       : []
     if (!hasNewSessionAction) return items
 
-    const label = t('agent.session.new')
+    const label = t(newSessionLabelKey)
 
     return [
       ...items,
@@ -1508,13 +1513,13 @@ const AgentComposerInner = ({
         label,
         icon: <NewConversationIcon size={16} />,
         filterText: label,
-        searchAliases: getQuickPanelSearchAliases(t, 'agent.session.new'),
+        searchAliases: getQuickPanelSearchAliases(t, newSessionLabelKey),
         action: () => {
           handleCreateEmptySession()
         }
       }
     ]
-  }, [handleCreateEmptySession, hasNewSessionAction, screenshotEnabled, startScreenshot, t])
+  }, [handleCreateEmptySession, hasNewSessionAction, newSessionLabelKey, screenshotEnabled, startScreenshot, t])
 
   const localPermission = useMemo(
     () =>
@@ -1714,11 +1719,13 @@ const AgentComposerInner = ({
   const sendKeyLabel = getComposerShortcutLabel(sendMessageShortcut)
   const steerKeyLabel = getComposerShortcutLabel(resolvedSteerShortcut)
 
-  const placeholderText = !isStreaming
-    ? t('agent.input.placeholder')
-    : steerWhileBusy
-      ? t('agent.input.placeholder_steering')
-      : t('agent.input.placeholder_streaming', { sendKey: sendKeyLabel, steerKey: steerKeyLabel })
+  const placeholderText = minimalMode
+    ? t('minimal.input.placeholder')
+    : !isStreaming
+      ? t('agent.input.placeholder')
+      : steerWhileBusy
+        ? t('agent.input.placeholder_steering')
+        : t('agent.input.placeholder_streaming', { sendKey: sendKeyLabel, steerKey: steerKeyLabel })
 
   const buildQueuedPayload = useCallback(
     (draft: ComposerSerializedDraft): ComposerQueuedMessagePayload | null => {
@@ -2253,7 +2260,7 @@ const AgentComposerInner = ({
 
   const mcpToolbarActive = isMcpToolbarActive({ scope: TopicType.Session, agent })
   const toolbarCustomTools = useMemo<ComposerToolbarCustomTool[]>(() => {
-    const newSessionLabel = t('agent.session.new')
+    const newSessionLabel = t(newSessionLabelKey)
     const skillLabel = t('plugins.skills')
     const slashCommandsLabel = t('chat.input.slash_commands.title')
     return [
@@ -2310,6 +2317,7 @@ const AgentComposerInner = ({
     handleCreateEmptySession,
     hasNewSessionAction,
     mcpToolbarActive,
+    newSessionLabelKey,
     requestCommands,
     screenshotEnabled,
     startScreenshot,
@@ -2382,11 +2390,21 @@ const AgentComposerInner = ({
     canChangeModel,
     onModelSelect: handleModelSelect,
     modelFilter: agentModelFilter,
-    renderQuickPanelShortcuts,
+    renderQuickPanelShortcuts: showPinnedTools ? renderQuickPanelShortcuts : undefined,
     onAgentChange: handleAgentChange,
     onWorkspaceChange,
     workspaceChanging
   })
+
+  const hasDraftContent = text.trim().length > 0 || files.length > 0 || selectedSkills.length > 0
+  const renderMinimalPrimaryAction: ComposerSurfaceProps['renderPrimaryAction'] = (defaultAction, inputAdapter) => (
+    <div className="flex min-w-7.5 shrink-0 justify-end">
+      <ComposerDictationButton
+        inputAdapter={inputAdapter}
+        idleAction={hasDraftContent || isStreaming || launchOptions?.editing ? defaultAction : undefined}
+      />
+    </div>
+  )
 
   const modelSpeedControl = useMemo(
     () =>
@@ -2431,11 +2449,11 @@ const AgentComposerInner = ({
           compact
           onModelSelect={handleModelSelect}
           modelFilter={agentModelFilter}
-          speedControl={modelSpeedControl}
-          thoughtControl={localThoughtControl}
+          speedControl={minimalMode ? undefined : modelSpeedControl}
+          thoughtControl={minimalMode ? undefined : localThoughtControl}
         />
         <AgentComposerContextUsage model={model} sessionId={sessionId} />
-        <ComposerDictationButton inputAdapter={inputAdapter} />
+        {!minimalMode && <ComposerDictationButton inputAdapter={inputAdapter} />}
       </>
     ),
     [
@@ -2445,6 +2463,7 @@ const AgentComposerInner = ({
       handleModelSelect,
       localThoughtControl,
       localView,
+      minimalMode,
       model,
       modelSpeedControl,
       sessionId,
@@ -2488,7 +2507,7 @@ const AgentComposerInner = ({
             modelPending ||
             !!missingModelMessage ||
             quotaBlocksSend ||
-            (text.trim().length === 0 && files.length === 0 && selectedSkills.length === 0)
+            !hasDraftContent
           }
           sendBlockedReason={
             sendDisabled || isDirectSending || hasPendingReference ? t('common.loading') : missingModelMessage
@@ -2597,6 +2616,7 @@ const AgentComposerInner = ({
           onRootPanelOpen={handleRootPanelOpen}
           onToolLauncherSelect={(launcher, options) => dispatchLauncher(launcher, options)}
           sendAccessory={sendAccessory}
+          renderPrimaryAction={minimalMode ? renderMinimalPrimaryAction : undefined}
           compactWhenSingleLine={compactWhenSingleLine}
           previewInputFile={previewInputFile}
           deferQuickPanel={deferQuickPanel}

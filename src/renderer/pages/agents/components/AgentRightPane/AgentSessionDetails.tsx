@@ -1,8 +1,9 @@
-import { ListCollapse } from 'lucide-react'
+import { Info } from 'lucide-react'
 import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
+import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
 import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
@@ -71,6 +72,7 @@ export function AgentSessionDetailsToggle({
 }) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
+  const minimalHome = useIsMinimalHome()
   const sessionMcpActivity = useOptionalSessionMcpActivity()
   const candidates = [indicator, state.indicator, sessionMcpActivity?.indicator]
   const effectiveIndicator: 'warning' | 'active' | null = candidates.includes('warning')
@@ -83,14 +85,15 @@ export function AgentSessionDetailsToggle({
   const button = (
     <Button
       ref={state.triggerRef}
-      size="icon-sm"
+      size={minimalHome ? 'icon-navbar' : 'icon-sm'}
       variant="ghost"
       aria-label={label}
       className={cn(
         'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
-        buttonClassName
+        buttonClassName,
+        minimalHome && '[&_svg]:!size-3.5'
       )}>
-      <ListCollapse className="size-3.5" />
+      <Info className="size-3.5" />
       {effectiveIndicator && (
         <span
           aria-hidden="true"
