@@ -96,6 +96,7 @@ describe('scheduled task conversation', () => {
       consecutiveAutoFires: 0,
       status: 'active',
       lastError: null,
+      lastErrorCode: null,
       lastFiredAt: null,
       createdAt: NOW,
       updatedAt: NOW
