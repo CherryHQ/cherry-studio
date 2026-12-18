@@ -84,6 +84,7 @@ const ExportMenuOptions: FC = () => {
             className="ml-auto"
             checked={exportMenuOptions.markdown_full}
             onCheckedChange={(checked) => handleToggleOption('markdown_full', checked)}
+            aria-label={t('settings.data.export_menu.markdown_full')}
           />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />

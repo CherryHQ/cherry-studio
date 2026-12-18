@@ -20,9 +20,21 @@ vi.mock('@renderer/utils/markdown', async (importOriginal) => {
   return { ...(actual as any), markdownToPlainText: vi.fn((s: string) => s) }
 })
 
-function createExportView(parts: any[], role: 'user' | 'assistant' = 'assistant'): MessageExportView {
+const TOOL_PART = {
+  type: 'tool-bash',
+  toolCallId: 'bash-1',
+  state: 'output-available',
+  input: { command: 'pnpm build' },
+  output: 'built in 1s'
+}
+
+function createExportView(
+  parts: any[],
+  role: 'user' | 'assistant' = 'assistant',
+  id: string = `export-${Math.random().toString(36).slice(7)}`
+): MessageExportView {
   return {
-    id: `export-${Math.random().toString(36).slice(7)}`,
+    id,
     role,
     topicId: 'topic_default',
     createdAt: '2024-01-01T00:00:00Z',
@@ -43,16 +55,7 @@ describe('full markdown export with tool calls', () => {
       standardizeCitationsInExport: false
     })
 
-    const message = createExportView([
-      { type: 'text', text: 'done' },
-      {
-        type: 'tool-bash',
-        toolCallId: 'bash-1',
-        state: 'output-available',
-        input: { command: 'pnpm build' },
-        output: 'built in 1s'
-      }
-    ])
+    const message = createExportView([{ type: 'text', text: 'done' }, TOOL_PART])
 
     const plain = await messageToMarkdown(message)
     expect(plain).toContain('done')
@@ -96,5 +99,45 @@ describe('full markdown export with tool calls', () => {
     expect(full).toContain('thinking about ls')
     expect(full).toContain('Tool calls')
     expect(full).toContain('"ls"')
+  })
+
+  it('keeps plain and reasoning exports byte-identical when a tool part is present', async () => {
+    const { messageToMarkdown, messageToMarkdownWithReasoning } = await import('../ExportService')
+    vi.mocked(preferenceService.getMultiple).mockResolvedValue({
+      excludeCitationsInExport: false,
+      standardizeCitationsInExport: false
+    })
+
+    const withoutTool = createExportView([{ type: 'text', text: 'done' }], 'assistant', 'same-id')
+    const withTool = createExportView([{ type: 'text', text: 'done' }, TOOL_PART], 'assistant', 'same-id')
+
+    // Legacy outputs must not change at all just because the message carries
+    // a tool part (AC2): compare the full bytes, not substrings.
+    expect(await messageToMarkdown(withTool)).toBe(await messageToMarkdown(withoutTool))
+    expect(await messageToMarkdownWithReasoning(withTool)).toBe(await messageToMarkdownWithReasoning(withoutTool))
+  })
+
+  it('preserves the blank line before the multi-message separator', async () => {
+    const { messagesToMarkdown, messagesToMarkdownFull } = await import('../ExportService')
+    vi.mocked(preferenceService.getMultiple).mockResolvedValue({
+      excludeCitationsInExport: false,
+      standardizeCitationsInExport: false
+    })
+
+    const first = createExportView([{ type: 'text', text: 'answer one' }, TOOL_PART], 'assistant', 'm1')
+    const second = createExportView([{ type: 'text', text: 'answer two' }, TOOL_PART], 'assistant', 'm2')
+
+    const plainFirst = await messagesToMarkdown([first])
+    const plainSecond = await messagesToMarkdown([second])
+    const joined = await messagesToMarkdown([first, second])
+    expect(joined).toBe(`${plainFirst}\n---\n${plainSecond}`)
+    // The legacy serializer's trailing newline from the empty citation keeps
+    // `answer one\n\n---`; without it the answer would parse as a Setext heading.
+    expect(joined).toContain('answer one\n\n---\n')
+    expect(joined).not.toContain('answer one\n---\n')
+
+    const fullFirst = await messagesToMarkdownFull([first])
+    const fullSecond = await messagesToMarkdownFull([second])
+    expect(await messagesToMarkdownFull([first, second])).toBe(`${fullFirst}\n---\n${fullSecond}`)
   })
 })

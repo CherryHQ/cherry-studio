@@ -499,7 +499,11 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
           )}
           {!rawContent && (
             <FormRow label={i18n.t('chat.topics.export.obsidian_tools')}>
-              <Switch checked={exportTools} onCheckedChange={setExportTools} />
+              <Switch
+                checked={exportTools}
+                onCheckedChange={setExportTools}
+                aria-label={i18n.t('chat.topics.export.obsidian_tools')}
+              />
             </FormRow>
           )}
         </div>

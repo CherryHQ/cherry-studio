@@ -14,12 +14,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function toOutputText(output: unknown): string {
-  if (output === undefined || output === null || output === '') return ''
-  if (typeof output === 'string') return output
+function omittedBlockLabels(content: readonly unknown[]): string[] {
+  const counts = new Map<string, number>()
+  for (const item of content) {
+    if (!isRecord(item)) continue
+    const type = typeof item.type === 'string' && item.type.trim() ? item.type.trim() : 'unknown'
+    if (type === 'text' && typeof item.text === 'string') continue
+    const resource = isRecord(item.resource) ? item.resource : undefined
+    // Embedded resources carrying plain text are included as text by the caller.
+    if (type === 'resource' && typeof resource?.text === 'string') continue
+    const mimeType =
+      typeof item.mimeType === 'string' && item.mimeType.trim()
+        ? item.mimeType.trim()
+        : typeof resource?.mimeType === 'string' && resource.mimeType.trim()
+          ? resource.mimeType.trim()
+          : undefined
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim() : undefined
+    const detail = mimeType ?? name
+    const label = detail ? `${type} (${detail})` : type
+    counts.set(label, (counts.get(label) ?? 0) + 1)
+  }
+  return [...counts.entries()].map(([label, count]) => (count > 1 ? `${label} ×${count}` : label))
+}
+
+function extractOutputText(output: unknown): { text: string; omittedBlocks: string[] } {
+  if (output === undefined || output === null || output === '') return { text: '', omittedBlocks: [] }
+  if (typeof output === 'string') return { text: output, omittedBlocks: [] }
 
   // MCP envelope already unwrapped by caller via extractOutputMetadata, but
-  // defensively handle `{ content: [{type:'text',text}] }` shapes here too.
+  // defensively handle `{ content: [...] }` shapes here too. Non-text blocks
+  // (image/audio/resource) are never dumped — their payloads can be large
+  // base64 — instead they surface as omission markers.
   const content =
     isRecord(output) && 'content' in output
       ? (output as { content?: unknown }).content
@@ -28,22 +53,32 @@ function toOutputText(output: unknown): string {
         : undefined
 
   if (Array.isArray(content)) {
-    const texts = content
-      .filter(
-        (item): item is { type: string; text: string } =>
-          !!item &&
-          typeof item === 'object' &&
-          (item as { type?: unknown }).type === 'text' &&
-          typeof (item as { text?: unknown }).text === 'string'
-      )
-      .map((item) => item.text)
-    if (texts.length > 0) return texts.join('\n\n')
+    const texts: string[] = []
+    for (const item of content) {
+      if (!isRecord(item)) continue
+      if (item.type === 'text' && typeof item.text === 'string') {
+        texts.push(item.text)
+      } else if (item.type === 'resource' && isRecord(item.resource) && typeof item.resource.text === 'string') {
+        texts.push(item.resource.text)
+      }
+    }
+    let text = texts.join('\n\n')
+    // Preserve structured MCP payloads that live outside the content blocks.
+    if (isRecord(output) && output.structuredContent !== undefined) {
+      try {
+        const json = JSON.stringify(output.structuredContent, null, 2)
+        if (json) text = text ? `${text}\n\n${json}` : json
+      } catch {
+        // Keep the text blocks; the structured payload is not renderable.
+      }
+    }
+    return { text, omittedBlocks: omittedBlockLabels(content) }
   }
 
   try {
-    return JSON.stringify(output, null, 2) ?? ''
+    return { text: JSON.stringify(output, null, 2) ?? '', omittedBlocks: [] }
   } catch {
-    return String(output)
+    return { text: String(output), omittedBlocks: [] }
   }
 }
 
@@ -80,12 +115,19 @@ function getPartState(part: CherryMessagePart): string {
   return ((part as { state?: unknown }).state as string) ?? 'unknown'
 }
 
+function isPreliminary(part: CherryMessagePart): boolean {
+  return (part as { preliminary?: unknown }).preliminary === true
+}
+
 function getStatusLabel(part: CherryMessagePart): string {
   const state = getPartState(part)
   const approval = (part as { approval?: { approved?: boolean } }).approval
   if (approval?.approved === false) return 'denied'
   switch (state) {
     case 'output-available': {
+      // A preliminary part is a live preview of a still-running tool, not a
+      // terminal success (mirrors `projectToolCall`).
+      if (isPreliminary(part)) return 'running'
       const rawOutput = (part as { output?: unknown }).output
       if (isRecord(rawOutput) && rawOutput.isError === true) return 'error'
       return 'success'
@@ -122,6 +164,21 @@ function getErrorText(part: CherryMessagePart): string | undefined {
   return undefined
 }
 
+function readRawCherryToolIdentity(
+  source: unknown
+): { name?: string; serverId?: string; serverName?: string } | undefined {
+  if (!isRecord(source)) return undefined
+  const cherry = isRecord(source.cherry) ? source.cherry : undefined
+  if (!cherry) return undefined
+  const tool = isRecord(cherry.tool) ? cherry.tool : undefined
+  const readString = (value: unknown): string | undefined =>
+    typeof value === 'string' && value.trim() ? value.trim() : undefined
+  const name = readString(tool?.name) ?? readString(cherry.toolName)
+  const serverId = readString(tool?.serverId)
+  const serverName = readString(tool?.serverName)
+  return name || serverId || serverName ? { name, serverId, serverName } : undefined
+}
+
 function describeToolPart(
   part: CherryMessagePart,
   fallbackIndex: number
@@ -146,9 +203,21 @@ function describeToolPart(
   }
   if (!wireName) wireName = part.type.startsWith('tool-') ? part.type.slice(5) : part.type
   const meta = readCherryMeta(part) as { tool?: { serverId?: string; serverName?: string } } | undefined
-  const serverLabel = meta?.tool?.serverName ?? meta?.tool?.serverId
+  // Imported histories write every tool as the generic wire name
+  // `historical_tool` and keep the original tool name in
+  // `callProviderMetadata.cherry.tool.name` (see `importedHistoryText.ts`).
+  // That field is absent from `CherryToolMetaSchema`, so `readCherryCallMeta`
+  // would strip it — read the raw metadata instead, mirroring
+  // `extractCherryToolMetadataFrom` in the tool renderer.
+  const rawIdentity =
+    readRawCherryToolIdentity((part as { toolMetadata?: unknown }).toolMetadata) ??
+    readRawCherryToolIdentity((part as { callProviderMetadata?: unknown }).callProviderMetadata) ??
+    readRawCherryToolIdentity((part as { resultProviderMetadata?: unknown }).resultProviderMetadata)
+  const displayName =
+    wireName === 'historical_tool' ? (rawIdentity?.name ?? wireName) : wireName || rawIdentity?.name || 'unknown'
+  const serverLabel = meta?.tool?.serverName ?? rawIdentity?.serverName ?? meta?.tool?.serverId ?? rawIdentity?.serverId
   const toolCallId = toolPart.toolCallId ?? `${wireName || 'tool'}-${fallbackIndex + 1}`
-  return { toolCallId, wireName, displayName: wireName || 'unknown', serverLabel }
+  return { toolCallId, wireName, displayName, serverLabel }
 }
 
 function formatInput(input: unknown): string {
@@ -243,13 +312,20 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   if (isPersistedToolOutput(rawOutput)) {
     const ref = rawOutput.$persistedToolOutput
     if (ref.shape === 'entities' && ref.skeleton !== undefined) {
-      const text = toOutputText(ref.skeleton)
-      if (text.trim()) {
-        const { text: clipped, truncated, originalLength } = truncateText(text)
-        lines.push(`**Output:**`)
-        lines.push(formatFencedBlock(clipped, 'text'))
-        if (truncated) {
-          lines.push(`_Output truncated — showing ${clipped.length} of ${originalLength} characters._`)
+      const { text, omittedBlocks } = extractOutputText(ref.skeleton)
+      if (text.trim() || omittedBlocks.length > 0) {
+        if (text.trim()) {
+          const { text: clipped, truncated, originalLength } = truncateText(text)
+          lines.push(`**Output:**`)
+          lines.push(formatFencedBlock(clipped, 'text'))
+          if (truncated) {
+            lines.push(`_Output truncated — showing ${clipped.length} of ${originalLength} characters._`)
+          }
+        } else {
+          lines.push(`**Output:**`)
+        }
+        if (omittedBlocks.length > 0) {
+          lines.push(`_Non-text content omitted: ${omittedBlocks.join(', ')}._`)
         }
         // The skeleton holds per-field snippets with the full value kept
         // externally, so it is an excerpt even when it fits the budget.
@@ -263,20 +339,15 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
 
   // Unwrap MCP `{ content, metadata }` envelope so the transcript shows the payload.
   const { response } = extractOutputMetadata(rawOutput)
-  const outputText = toOutputText(response ?? rawOutput)
+  const { text: outputText, omittedBlocks } = extractOutputText(response ?? rawOutput)
   const errorText = getErrorText(part)
-
-  if (!outputText.trim() && errorText) {
-    lines.push(`**Error:**`)
-    const { text, truncated, originalLength } = truncateText(errorText)
-    lines.push(formatFencedBlock(text, 'text'))
-    if (truncated) {
-      lines.push(`_Error truncated — showing ${text.length} of ${originalLength} characters._`)
-    }
-    return lines.join('\n')
-  }
+  const omittedNote = omittedBlocks.length > 0 ? `_Non-text content omitted: ${omittedBlocks.join(', ')}._` : undefined
 
   if (!outputText.trim()) {
+    if (omittedNote) {
+      lines.push(`**Output:**`)
+      lines.push(omittedNote)
+    }
     if (errorText) {
       const { text, truncated, originalLength } = truncateText(errorText)
       lines.push(`**Error:**`)
@@ -293,6 +364,12 @@ export function formatToolPartAsMarkdown(part: CherryMessagePart, index: number)
   lines.push(formatFencedBlock(text, 'text'))
   if (truncated) {
     lines.push(`_Output truncated — showing ${text.length} of ${originalLength} characters._`)
+  }
+  if (omittedNote) {
+    lines.push(omittedNote)
+  }
+  if (isPreliminary(part)) {
+    lines.push(`_Preliminary output — the tool is still running._`)
   }
   if (errorText && status === 'error') {
     const { text: errorFenced, truncated: errorTruncated, originalLength: errorLength } = truncateText(errorText)
