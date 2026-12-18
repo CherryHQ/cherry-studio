@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "การแก้ไขไฟล์จากเซสชันนี้จะแสดงที่นี่",
   "agent.diff.empty.title": "ยังไม่มีการเปลี่ยนแปลง",
   "agent.diff.expand_full_file": "ขยายไฟล์ทั้งหมด",
+  "agent.diff.file_unavailable.description": "ไฟล์นี้ไม่อยู่ในรายการไฟล์ที่เปลี่ยนแปลงแล้ว เลือกไฟล์อื่นเพื่อดูความแตกต่าง",
+  "agent.diff.file_unavailable.title": "ไม่มีความแตกต่างให้แสดงสำหรับไฟล์นี้",
   "agent.diff.hide_file_tree": "ซ่อนโครงสร้างไฟล์",
   "agent.diff.hunk_section_label": "การเปลี่ยนแปลง {{index}} จาก {{total}}",
   "agent.diff.load_full_diff": "โหลด diff แบบเต็ม",

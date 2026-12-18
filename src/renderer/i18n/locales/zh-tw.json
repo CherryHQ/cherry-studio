@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "此工作階段的檔案編輯將顯示在這裡。",
   "agent.diff.empty.title": "尚無變更",
   "agent.diff.expand_full_file": "展開完整檔案",
+  "agent.diff.file_unavailable.description": "此檔案已不在變更清單中，請選擇其他檔案查看差異。",
+  "agent.diff.file_unavailable.title": "此檔案已無差異",
   "agent.diff.hide_file_tree": "隱藏檔案樹",
   "agent.diff.hunk_section_label": "變更 {{index}} / {{total}}",
   "agent.diff.load_full_diff": "載入完整差異",

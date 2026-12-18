@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "Editările de fișiere din această sesiune vor apărea aici.",
   "agent.diff.empty.title": "Nicio modificare încă",
   "agent.diff.expand_full_file": "Extinde fișierul complet",
+  "agent.diff.file_unavailable.description": "Acest fișier nu mai este în lista fișierelor modificate. Selectați alt fișier pentru a vedea diferențele.",
+  "agent.diff.file_unavailable.title": "Nu există diferențe disponibile pentru acest fișier",
   "agent.diff.hide_file_tree": "Ascunde arborele de fișiere",
   "agent.diff.hunk_section_label": "Modificarea {{index}} din {{total}}",
   "agent.diff.load_full_diff": "Încarcă diff complet",

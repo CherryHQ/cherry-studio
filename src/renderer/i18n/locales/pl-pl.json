@@ -162,6 +162,8 @@
   "agent.diff.empty.description": "Edycje plików z tej sesji pojawią się tutaj.",
   "agent.diff.empty.title": "Brak zmian",
   "agent.diff.expand_full_file": "Rozwiń cały plik",
+  "agent.diff.file_unavailable.description": "Tego pliku nie ma już na liście zmienionych plików. Wybierz inny plik, aby zobaczyć różnice.",
+  "agent.diff.file_unavailable.title": "Brak różnic dla tego pliku",
   "agent.diff.hide_file_tree": "Ukryj drzewo plików",
   "agent.diff.hunk_section_label": "Zmiana {{index}} z {{total}}",
   "agent.diff.load_full_diff": "Wczytaj pełny diff",

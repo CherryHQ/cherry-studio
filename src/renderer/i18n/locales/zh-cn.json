@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "本次会话产生的文件编辑将显示在这里。",
   "agent.diff.empty.title": "暂无变更",
   "agent.diff.expand_full_file": "展开完整文件",
+  "agent.diff.file_unavailable.description": "该文件已不在变更列表中，请选择其他文件查看差异。",
+  "agent.diff.file_unavailable.title": "该文件已无差异",
   "agent.diff.hide_file_tree": "隐藏文件树",
   "agent.diff.hunk_section_label": "变更 {{index}} / {{total}}",
   "agent.diff.load_full_diff": "加载完整差异",

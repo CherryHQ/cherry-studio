@@ -157,7 +157,9 @@ const directTarget = { ...workspaceTarget.target, filePath: 'src/slow-workspace.
 
 function makeReviewPanel(workspace: Pick<AgentDiffSourceContribution, 'listScopes' | 'listFiles'>) {
   const registry = new UiPluginRegistry()
-  const source = { ...makeTurnBuiltInSource(), listFiles: async () => savedFiles }
+  const builtIn = makeTurnBuiltInSource()
+  const loadFileDiff = vi.fn(builtIn.loadFileDiff)
+  const source = { ...builtIn, loadFileDiff, listFiles: async () => savedFiles }
   registry.registerPlugin(
     defineUiPlugin({
       id: 'plugin.git',
@@ -175,7 +177,7 @@ function makeReviewPanel(workspace: Pick<AgentDiffSourceContribution, 'listScope
       targetRequest={seq === undefined ? undefined : { seq, target: directTarget }}
     />
   )
-  return { registry, panel }
+  return { registry, panel, loadFileDiff }
 }
 
 function expectSelection(scopeId: string, path: string) {
@@ -251,6 +253,59 @@ describe('DiffReviewPanel direct file requests', () => {
     await act(async () => slow.resolve(workspaceFiles))
     expect(screen.getByRole('button', { name: /slow-workspace/ })).toBeInTheDocument()
     expectSelection('vcs:working', 'src/mcv-saved-b.txt')
+  })
+
+  it('keeps a missing file picked during refresh until it returns', async () => {
+    const user = userEvent.setup()
+    const slow = Promise.withResolvers<typeof savedFiles>()
+    let files = Promise.resolve(savedFiles)
+    const { panel, loadFileDiff } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: () => files })
+    render(panel())
+    expect(await screen.findByTestId('styled-diff-view')).toHaveTextContent('old:vcs:working->new:src/a.ts')
+    const refresh = screen.getByRole('button', { name: 'agent.diff.refresh' })
+    files = slow.promise
+    await user.click(refresh)
+    await user.click(screen.getByRole('button', { name: /mcv-saved-b/ }))
+    loadFileDiff.mockClear()
+    await act(async () => slow.resolve([savedFiles[0]]))
+
+    expect.soft(screen.queryByTestId('styled-diff-view')).toBeNull()
+    expect.soft(loadFileDiff).not.toHaveBeenCalled()
+    expect.soft(screen.queryByRole('treeitem', { selected: true })).toBeNull()
+    const notice = screen.getByTestId('diff-file-unavailable-notice')
+    expect(notice).toHaveTextContent('src/mcv-saved-b.txt')
+    expect(notice).toHaveTextContent('agent.diff.file_unavailable.title')
+    expect(notice).toHaveTextContent('agent.diff.file_unavailable.description')
+    await user.click(refresh)
+    expect(screen.getByTestId('diff-file-unavailable-notice')).toHaveTextContent('src/mcv-saved-b.txt')
+    expect(loadFileDiff).not.toHaveBeenCalled()
+
+    files = Promise.resolve(savedFiles)
+    await user.click(refresh)
+    expectSelection('vcs:working', 'src/mcv-saved-b.txt')
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
+  })
+
+  it('lets the user select another file after a direct target disappears', async () => {
+    const user = userEvent.setup()
+    const { panel } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: async () => savedFiles })
+    render(panel(1))
+    expect(await screen.findByTestId('diff-file-unavailable-notice')).toHaveTextContent(directTarget.filePath)
+    await user.click(screen.getByRole('button', { name: /a.ts/ }))
+    expectSelection('vcs:working', 'src/a.ts')
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
+  })
+
+  it('opens the first file when switching to a scope without the selected file', async () => {
+    const user = userEvent.setup()
+    const { panel } = makeReviewPanel({ listScopes: () => workspaceScopes, listFiles: async () => workspaceFiles })
+    render(panel())
+    await user.click(await screen.findByRole('button', { name: /slow-workspace/ }))
+    expectSelection('vcs:working', directTarget.filePath)
+    await user.click(screen.getByTestId('diff-scope-picker'))
+    await user.click(await screen.findByRole('menuitemradio', { name: /Turn 1/ }))
+    expect(screen.getByTestId('styled-diff-view')).toHaveTextContent('old:turn:m1->new:src/a.ts')
+    expect(screen.queryByTestId('diff-file-unavailable-notice')).toBeNull()
   })
 
   it('dismisses a failed target on manual file selection and keeps the file after refresh', async () => {

@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "File edits from this session will appear here.",
   "agent.diff.empty.title": "No changes yet",
   "agent.diff.expand_full_file": "Expand full file",
+  "agent.diff.file_unavailable.description": "This file is no longer in the changed files list. Select another file to view its diff.",
+  "agent.diff.file_unavailable.title": "No diff available for this file",
   "agent.diff.hide_file_tree": "Hide file tree",
   "agent.diff.hunk_section_label": "Change {{index}} of {{total}}",
   "agent.diff.load_full_diff": "Load full diff",

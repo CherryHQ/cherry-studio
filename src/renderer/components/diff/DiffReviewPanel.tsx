@@ -127,14 +127,13 @@ function wrapPluginElement(pluginId: string | undefined, content: ReactNode): Re
 }
 
 function findMatchingFile(files: readonly DiffFileSummary[], targetPath: string | undefined): DiffFileSummary | null {
-  if (!files.length) return null
-  if (!targetPath) return files[0]
+  if (!targetPath) return null
   const exact = files.find((file) => file.path === targetPath)
   if (exact) return exact
   const normalizedTarget = targetPath.replace(/\\/g, '/')
   const matches = files.filter((file) => file.path === normalizedTarget || normalizedTarget.endsWith('/' + file.path))
   // A workspace can contain both tool.ts and src/tool.ts.
-  return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? files[0]
+  return matches.sort((a, b) => b.path.length - a.path.length)[0] ?? null
 }
 
 export default function DiffReviewPanel(props: DiffReviewPanelProps) {
@@ -198,6 +197,7 @@ function SessionDiffReviewPanel({
   const files = loadedFiles && loadedFiles.scopeKey === selectedScope?.key ? loadedFiles.files : EMPTY_FILES
   const [filesLoading, setFilesLoading] = useState(false)
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
+  const [missingFile, setMissingFile] = useState<{ scopeKey: string; path: string } | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [showTree, setShowTree] = useState(true)
   const [narrowTreeOpen, setNarrowTreeOpen] = useState(false)
@@ -246,7 +246,25 @@ function SessionDiffReviewPanel({
   const diffSeqRef = useRef(0)
   const lastScopesBySourceKeyRef = useRef(new Map<string, LoadedScopeEntry[]>())
   const selectedFilePathRef = useRef<string | null>(null)
-  selectedFilePathRef.current = selectedFilePath
+  const selectedFileScopeKeyRef = useRef<string | null>(null)
+  const selectedScopeKeyRef = useRef<string | null>(null)
+  selectedScopeKeyRef.current = selectedScope?.key ?? null
+  const missingFileRef = useRef<typeof missingFile>(null)
+
+  const updateMissingFile = useCallback((file: typeof missingFile) => {
+    missingFileRef.current = file
+    setMissingFile(file)
+  }, [])
+
+  const updateFileSelection = useCallback(
+    (path: string | null, missing: typeof missingFile = null) => {
+      selectedFilePathRef.current = path
+      selectedFileScopeKeyRef.current = path ? selectedScopeKeyRef.current : null
+      setSelectedFilePath(path)
+      updateMissingFile(missing)
+    },
+    [updateMissingFile]
+  )
 
   const handleRefresh = useCallback(() => {
     setRefreshSeq((prev) => prev + 1)
@@ -352,7 +370,7 @@ function SessionDiffReviewPanel({
         lastConsumedTargetSeqRef.current = request.seq
         setUnmatchedTargetScopeId(null)
         pendingFilePathRef.current = target?.filePath ?? null
-        setSelectedFilePath(null)
+        updateFileSelection(null)
         setFilesLoading(true)
         setSelectedScope(matched)
         return
@@ -423,7 +441,16 @@ function SessionDiffReviewPanel({
       clearTimeout(timeoutTimer)
       controller.abort()
     }
-  }, [active, orderedSources, createSourceContext, pluginI18nVersion, refreshSeq, targetRequest, builtInSource])
+  }, [
+    active,
+    orderedSources,
+    createSourceContext,
+    pluginI18nVersion,
+    refreshSeq,
+    targetRequest,
+    builtInSource,
+    updateFileSelection
+  ])
 
   // Keep an open tree interactive, but suspend its preview from the first render of a new request.
   const target = targetRequest?.target
@@ -438,7 +465,7 @@ function SessionDiffReviewPanel({
     if (!active || awaitingTarget || !selectedScope) {
       if (!selectedScope) {
         setLoadedFiles(null)
-        setSelectedFilePath(null)
+        updateFileSelection(null)
         setDiffContent(null)
       }
       return
@@ -458,16 +485,32 @@ function SessionDiffReviewPanel({
 
         const pendingTargetPath = pendingFilePathRef.current
         pendingFilePathRef.current = null
-        const targetCandidate = pendingTargetPath ?? selectedFilePathRef.current ?? undefined
-        const resolved = findMatchingFile(nextFiles, targetCandidate)
-        setSelectedFilePath(resolved?.path ?? null)
+        if (!nextFiles.length) {
+          updateFileSelection(null)
+          return
+        }
+
+        // A path from another scope is a preference, not a required target.
+        const scopeKey = selectedScope.key
+        const previousPath = selectedFilePathRef.current
+        const missing = missingFileRef.current
+        const strictTargetPath =
+          pendingTargetPath ??
+          (selectedFileScopeKeyRef.current === scopeKey ? previousPath : null) ??
+          (missing?.scopeKey === scopeKey ? missing.path : null)
+        const resolved = findMatchingFile(nextFiles, strictTargetPath ?? previousPath ?? undefined)
+        if (strictTargetPath && !resolved) {
+          updateFileSelection(null, { scopeKey, path: strictTargetPath })
+        } else {
+          updateFileSelection(resolved?.path ?? nextFiles[0].path)
+        }
       } catch (error) {
         if (controller.signal.aborted || seq !== filesSeqRef.current) return
         logger.warn(`Diff source "${selectedScope.source.id}" listFiles failed`, {
           error: error instanceof Error ? error.message : String(error)
         })
         setLoadedFiles(null)
-        setSelectedFilePath(null)
+        updateFileSelection(null)
         setFilesLoading(false)
       }
     })()
@@ -475,7 +518,7 @@ function SessionDiffReviewPanel({
     return () => {
       controller.abort()
     }
-  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq])
+  }, [active, awaitingTarget, selectedScope, createSourceContext, refreshSeq, updateFileSelection])
 
   const selectedFile = useMemo(
     () => (awaitingTarget ? null : (files.find((file) => file.path === selectedFilePath) ?? null)),
@@ -574,9 +617,10 @@ function SessionDiffReviewPanel({
       if (!targetScope) return
       consumePendingTargetRequest()
       setFullDiffForKey(null)
+      updateMissingFile(null)
       setSelectedScope(targetScope)
     },
-    [consumePendingTargetRequest, loadedScopes]
+    [consumePendingTargetRequest, loadedScopes, updateMissingFile]
   )
 
   const handleToggleTree = useCallback(() => {
@@ -590,12 +634,11 @@ function SessionDiffReviewPanel({
   const handleSelectFile = useCallback(
     (file: DiffFileSummary) => {
       consumePendingTargetRequest()
-      selectedFilePathRef.current = file.path
       setFullDiffForKey(null)
-      setSelectedFilePath(file.path)
+      updateFileSelection(file.path)
       if (!isWide) setNarrowTreeOpen(false)
     },
-    [consumePendingTargetRequest, isWide]
+    [consumePendingTargetRequest, isWide, updateFileSelection]
   )
 
   const handleLineComment = useMemo(() => {
@@ -660,7 +703,12 @@ function SessionDiffReviewPanel({
   )
 
   const hasFiles = files.length > 0
-  const loadingFilePath = awaitingTarget || (filesLoading && !selectedFilePath) ? target?.filePath : null
+  const activeMissingFile = missingFile && missingFile.scopeKey === selectedScope?.key ? missingFile.path : null
+  const loadingFilePath = awaitingTarget
+    ? target?.filePath
+    : filesLoading && !selectedFilePath
+      ? (activeMissingFile ?? target?.filePath)
+      : null
   const loadingState = (
     <LoadingState
       label={t('agent.diff.loading')}
@@ -756,6 +804,17 @@ function SessionDiffReviewPanel({
           ) : diffError ? (
             <div className="rounded-lg border border-error-border bg-error-subtle px-3 py-2 text-xs text-error-subtle-foreground">
               {diffError}
+            </div>
+          ) : activeMissingFile ? (
+            <div
+              data-testid="diff-file-unavailable-notice"
+              className="flex flex-col items-center gap-2 px-4 py-8 text-center text-xs text-muted-foreground">
+              <FileDiff size={28} strokeWidth={1.5} aria-hidden />
+              <h3 className="text-sm text-foreground">{t('agent.diff.file_unavailable.title')}</h3>
+              <span className="font-mono break-all" title={activeMissingFile}>
+                {activeMissingFile}
+              </span>
+              <p className="max-w-xs">{t('agent.diff.file_unavailable.description')}</p>
             </div>
           ) : !diffContent ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t('agent.diff.no_file_selected')}</div>

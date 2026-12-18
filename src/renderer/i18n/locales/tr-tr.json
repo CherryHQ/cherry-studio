@@ -160,6 +160,8 @@
   "agent.diff.empty.description": "Bu oturumdaki dosya düzenlemeleri burada görünecektir.",
   "agent.diff.empty.title": "Henüz değişiklik yok",
   "agent.diff.expand_full_file": "Tüm dosyayı genişlet",
+  "agent.diff.file_unavailable.description": "Bu dosya artık değiştirilen dosyalar listesinde değil. Farkları görmek için başka bir dosya seçin.",
+  "agent.diff.file_unavailable.title": "Bu dosya için gösterilecek fark yok",
   "agent.diff.hide_file_tree": "Dosya ağacını gizle",
   "agent.diff.hunk_section_label": "Değişiklik {{index}} / {{total}}",
   "agent.diff.load_full_diff": "Tam farkı yükle",
