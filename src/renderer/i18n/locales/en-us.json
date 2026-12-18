@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Only runs that didn't complete successfully keep their process.",
   "scheduledTasks.process.title": "Run process",
   "scheduledTasks.process.unavailable": "This run's record has been cleared.",
+  "scheduledTasks.process.waiting": "Waiting for the first output…",
   "scheduledTasks.recent.empty": "No runs yet",
   "scheduledTasks.recent.filter.all": "All",
   "scheduledTasks.recent.filter.completed": "Completed",

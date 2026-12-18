@@ -11,7 +11,12 @@ import type ConversationShell from '@renderer/components/chat/shell/Conversation
 import { dataApiService } from '@renderer/data/DataApiService'
 import { createSWRTestWrapper } from '@renderer/data/hooks/__tests__/testUtils'
 import en from '@renderer/i18n/locales/en-us.json'
-import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import type {
+  AgentTaskRunListItem,
+  AgentTaskRunProcess,
+  ScheduledTaskDetail,
+  ScheduledTaskListItem
+} from '@shared/data/api/schemas/agents'
 
 import ScheduledTasksPage from '../ScheduledTasksPage'
 
@@ -87,6 +92,7 @@ async function openPage({
   taskReadFails = false,
   running = [],
   unread = [],
+  readProcess,
   recentOutcomes
 }: {
   withHistory?: boolean
@@ -94,6 +100,7 @@ async function openPage({
   taskReadFails?: boolean
   running?: string[]
   unread?: string[]
+  readProcess?: () => AgentTaskRunProcess
   recentOutcomes?: ScheduledTaskDetail['recentOutcomes']
 } = {}) {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
@@ -110,7 +117,9 @@ async function openPage({
       error: 'failure sentinel\n<script>plain text</script>'
     })
   ]
+  if (readProcess) runs.unshift(run('live', { status: 'running', sessionId: 'background', durationMs: null }))
   vi.spyOn(dataApiService, 'get').mockImplementation(async (path, options) => {
+    if (path === '/agent-task-runs/live/process' && readProcess) return readProcess() as never
     const query = options?.query as
       | { status?: string | string[]; page?: number; limit?: number; ids?: string[]; taskId?: string }
       | undefined
@@ -256,4 +265,39 @@ it('keeps unexpected failures in the error and retry path', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent(en['scheduledTasks.unavailable'])
   expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
   expect(screen.queryByText('recent stored result')).not.toBeInTheDocument()
+})
+
+it('replaces the waiting status with the first steps on the next three-second poll', async () => {
+  const readProcess = vi.fn<() => AgentTaskRunProcess>().mockReturnValue({ steps: [], clearsAt: null })
+  await openPage({ readProcess })
+  const row = await screen.findByRole('button', { name: /View run process/ })
+  vi.useFakeTimers()
+  try {
+    await act(async () => {
+      row.click()
+    })
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('status')).toHaveTextContent('Waiting for the first output…')
+    expect(dialog.queryByRole('list')).not.toBeInTheDocument()
+    expect(readProcess).toHaveBeenCalledOnce()
+    readProcess.mockReturnValue({
+      steps: [
+        { kind: 'text', text: 'First output' },
+        { kind: 'tool', name: 'lookup', input: '{}', failed: false }
+      ],
+      clearsAt: null
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(readProcess).toHaveBeenCalledTimes(2)
+    expect(dialog.queryByRole('status')).not.toBeInTheDocument()
+    expect(
+      within(dialog.getByRole('list'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['First output', 'lookup {}'])
+  } finally {
+    vi.useRealTimers()
+  }
 })

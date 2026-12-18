@@ -4690,6 +4690,7 @@
   "scheduledTasks.process.retention": "Doar rulările care nu s-au încheiat cu succes își păstrează desfășurarea.",
   "scheduledTasks.process.title": "Desfășurare",
   "scheduledTasks.process.unavailable": "Înregistrarea acestei rulări a fost ștearsă.",
+  "scheduledTasks.process.waiting": "Se așteaptă primul rezultat…",
   "scheduledTasks.recent.empty": "Nicio rulare încă",
   "scheduledTasks.recent.filter.all": "Toate",
   "scheduledTasks.recent.filter.completed": "Finalizat",

@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Só as execuções que não foram concluídas com êxito guardam o processo.",
   "scheduledTasks.process.title": "Processo",
   "scheduledTasks.process.unavailable": "O registo desta execução foi limpo.",
+  "scheduledTasks.process.waiting": "A aguardar a primeira saída…",
   "scheduledTasks.recent.empty": "Ainda sem execuções",
   "scheduledTasks.recent.filter.all": "Todas",
   "scheduledTasks.recent.filter.completed": "Concluído",

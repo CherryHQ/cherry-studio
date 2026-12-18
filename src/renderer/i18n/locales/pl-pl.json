@@ -4757,6 +4757,7 @@
   "scheduledTasks.process.retention": "Tylko uruchomienia, które nie zakończyły się pomyślnie, zachowują przebieg.",
   "scheduledTasks.process.title": "Przebieg",
   "scheduledTasks.process.unavailable": "Zapis tego uruchomienia został usunięty.",
+  "scheduledTasks.process.waiting": "Oczekiwanie na pierwszy wynik…",
   "scheduledTasks.recent.empty": "Brak uruchomień",
   "scheduledTasks.recent.filter.all": "Wszystkie",
   "scheduledTasks.recent.filter.completed": "Ukończono",

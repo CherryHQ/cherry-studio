@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "정상적으로 완료되지 않은 실행만 실행 과정을 보관합니다.",
   "scheduledTasks.process.title": "실행 과정",
   "scheduledTasks.process.unavailable": "이 실행의 기록이 정리되었습니다.",
+  "scheduledTasks.process.waiting": "첫 번째 출력을 기다리는 중…",
   "scheduledTasks.recent.empty": "실행 기록이 없습니다",
   "scheduledTasks.recent.filter.all": "전체",
   "scheduledTasks.recent.filter.completed": "완료됨",

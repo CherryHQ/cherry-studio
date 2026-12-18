@@ -4690,6 +4690,7 @@
   "scheduledTasks.process.retention": "Průběh si ponechávají jen spuštění, která neskončila úspěchem.",
   "scheduledTasks.process.title": "Průběh",
   "scheduledTasks.process.unavailable": "Záznam tohoto spuštění byl vymazán.",
+  "scheduledTasks.process.waiting": "Čeká se na první výstup…",
   "scheduledTasks.recent.empty": "Zatím žádná spuštění",
   "scheduledTasks.recent.filter.all": "Vše",
   "scheduledTasks.recent.filter.completed": "Dokončeno",

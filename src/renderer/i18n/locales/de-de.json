@@ -4685,6 +4685,7 @@
   "scheduledTasks.process.retention": "Nur Läufe, die nicht erfolgreich abgeschlossen wurden, behalten ihren Ablauf.",
   "scheduledTasks.process.title": "Ablauf",
   "scheduledTasks.process.unavailable": "Die Aufzeichnung dieses Laufs wurde bereinigt.",
+  "scheduledTasks.process.waiting": "Warten auf die erste Ausgabe…",
   "scheduledTasks.recent.empty": "Noch keine Läufe",
   "scheduledTasks.recent.filter.all": "Alle",
   "scheduledTasks.recent.filter.completed": "Abgeschlossen",
