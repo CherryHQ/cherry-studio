@@ -37,7 +37,7 @@ import { getEffectiveStatus, SkeletonSpan, ToolStatusIndicator, toolPhaseToStatu
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
-import { useToolOutputReference } from '../useToolCallPreview'
+import { resolveToolOutputForCopy, useToolOutputReference } from '../useToolCallPreview'
 import { type DetachedMcpTaskRef, parseDetachedMcpTask } from './mcpTaskCard'
 
 interface Props {
@@ -221,15 +221,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   const copyContent = async (toolId: string) => {
     if (!copyText) return
     try {
-      let response = rawOutput
-      if (deferredOutput) {
-        const result = await ipcApi.request('ai.tool.get_result', {
-          ...deferredOutput.$deferredToolResult,
-          purpose: 'full'
-        })
-        if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
-        response = result.output
-      }
+      const response = await resolveToolOutputForCopy(view, deferredOutput)
       await copyText(JSON.stringify({ params: input, response }, null, 2), {
         successMessage: t('message.copied')
       })

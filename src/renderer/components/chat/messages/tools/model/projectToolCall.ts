@@ -5,7 +5,7 @@ import type { CanonicalToolCall } from '@cherrystudio/agent-runtime/tools'
 import { extractOutputMetadata, isToolType, type ToolMetadata, type ToolType } from '@renderer/utils/message/toolOutput'
 import { GENERATE_IMAGE_TOOL_NAME, PROVIDER_WEB_SEARCH_TOOL_NAME, WEB_SEARCH_TOOL_NAME } from '@shared/ai/builtinTools'
 import { parseFunctionCallToolName } from '@shared/ai/tools/mcpToolName'
-import { isDeferredToolOutput } from '@shared/ai/transport'
+import { isDeferredToolOutput, readProjectedToolMediaRef } from '@shared/ai/transport'
 import type { CherryMessagePart } from '@shared/data/types/message'
 import { isPlainRecord } from '@shared/utils/type'
 
@@ -403,7 +403,7 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
     : hasProviderMetadata(toolPart, 'pi')
   const piResult = toolPart.state === 'output-error' ? resultPi?.result : toolPart.output
 
-  const normalizedOutput = normalizeToolOutput({
+  let normalizedOutput = normalizeToolOutput({
     rawOutput: toolPart.output,
     canonicalOutput: canonicalTool?.output,
     piResult,
@@ -411,6 +411,10 @@ export function projectToolCall(part: CherryMessagePart, fallbackId?: string): T
     preExtractedResponse: extractedResponse
   })
 
+  const fullResultRef = toolPart.state === 'output-available' ? readProjectedToolMediaRef(resultMetadata) : undefined
+  if (normalizedOutput?.storage === 'inline' && fullResultRef) {
+    normalizedOutput = { ...normalizedOutput, fullResultRef }
+  }
   const { execution, approval } = buildExecutionState(toolPart, normalizedOutput, canonicalTool, approvalPrompt)
   const parentToolCallId = getPartParentToolCallId(part)
   const canonicalAskArgs =

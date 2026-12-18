@@ -343,7 +343,13 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
   serialized?: string
 ): T {
   const callMeta = stripCanonicalOutputFromMeta(part.callProviderMetadata)
-  const resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
+  let resultMeta = stripCanonicalOutputFromMeta(part.resultProviderMetadata)
+  // Only the current projection may identify the archived result behind an inline preview.
+  if (isPlainRecord(resultMeta?.cherry) && 'projectedToolMediaRef' in resultMeta.cherry) {
+    const cherry = { ...resultMeta.cherry }
+    delete cherry.projectedToolMediaRef
+    resultMeta = { ...resultMeta, cherry }
+  }
   const metaChanged = callMeta !== part.callProviderMetadata || resultMeta !== part.resultProviderMetadata
   const metaPatch = metaChanged
     ? {
@@ -365,11 +371,16 @@ function projectResult<T extends Extract<CherryMessagePart, { state: 'output-err
         }
       : output
     if (nextOutput === part.output && !metaPatch) return part
+    const projectedMedia =
+      nextOutput !== part.output && !isDeferredToolOutput(nextOutput) && hasPersistedToolMediaRef(part.output)
     const becomesDeferred = isDeferredToolOutput(nextOutput) && !isDeferredToolOutput(part.output)
     let nextPart = {
       ...part,
       ...metaPatch,
       ...(archiveMeta && { resultProviderMetadata: undefined }),
+      ...(projectedMedia && {
+        resultProviderMetadata: { ...resultMeta, cherry: { ...resultMeta?.cherry, projectedToolMediaRef: { ...ref } } }
+      }),
       ...(nextOutput !== part.output && { output: nextOutput })
     }
     if (becomesDeferred) {

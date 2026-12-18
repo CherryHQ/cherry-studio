@@ -789,6 +789,34 @@ describe('aiHandlers — streaming', () => {
     }
   }
 
+  it.each(['available', 'missing', 'unreadable'])(
+    'reads archived media with adjacent text when the image is %s',
+    async (state) => {
+      const text = { type: 'text', text: 'Screenshot' }
+      const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+      const bytes = Buffer.from(data, 'base64')
+      const image = { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: bytes.length }
+      const output = { isError: false, content: [text, image] }
+      aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
+      messageService.getById.mockReturnValue({ topicId: 'topic-42', data: { parts: [toolPart('call-1', output)] } })
+      if (state === 'missing') fileEntryService.findById.mockReturnValue(undefined)
+      if (state === 'unreadable') fileManager.read.mockRejectedValueOnce(new Error('unreadable'))
+      else fileManager.read.mockResolvedValue({ content: bytes })
+
+      const result = await aiHandlers['ai.tool.get_result'](
+        { topicId: 'topic-42', messageId: 'assistant-1', toolCallId: 'call-1', purpose: 'full' },
+        { senderId: null }
+      )
+      const expected = state === 'available' ? { type: 'image', mimeType: 'image/png', data } : image
+      expect(result).toEqual({
+        status: 'ready',
+        purpose: 'full',
+        output: { isError: false, content: [text, expected] }
+      })
+      expect(output.content[1]).toMatchObject({ type: 'image_ref', fileEntryId: 'fe-img' })
+    }
+  )
+
   it('get_tool_result reconstructs a persisted envelope from the FileManager blob', async () => {
     aiStreamManager.getDeferredToolOutput.mockReturnValue({ found: false })
     messageService.getById.mockReturnValue({

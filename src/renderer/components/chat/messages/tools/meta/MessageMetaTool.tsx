@@ -4,14 +4,13 @@ import { useTranslation } from 'react-i18next'
 
 import { useCodeStyle } from '@renderer/hooks/useCodeStyle'
 import { useTimer } from '@renderer/hooks/useTimer'
-import { ipcApi } from '@renderer/ipc'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, formatArgValue } from '../shared/ArgsTable'
 import { toolPhaseToStatus, ToolStatusIndicator } from '../shared/GenericTools'
-import { useToolCallPreview } from '../useToolCallPreview'
+import { resolveToolOutputForCopy, useToolCallPreview } from '../useToolCallPreview'
 import { isMetaToolName, type MetaToolName } from './metaToolNames'
 
 export { isMetaToolName, META_TOOL_NAMES, type MetaToolName } from './metaToolNames'
@@ -53,15 +52,7 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
     e.stopPropagation()
     if (!copyText) return
     try {
-      let response = getToolCallRawOutput(originalView)
-      if (deferredOutput) {
-        const result = await ipcApi.request('ai.tool.get_result', {
-          ...deferredOutput.$deferredToolResult,
-          purpose: 'full'
-        })
-        if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
-        response = result.output
-      }
+      const response = await resolveToolOutputForCopy(originalView, deferredOutput)
       await copyText(JSON.stringify({ args: originalView.input, response }, null, 2), {
         successMessage: t('message.copied')
       })

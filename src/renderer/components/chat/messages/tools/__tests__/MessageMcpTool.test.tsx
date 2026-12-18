@@ -132,6 +132,86 @@ describe('MessageMcpTool', () => {
     })
   })
 
+  const ref = { topicId: 'topic', messageId: 'message', toolCallId: 'call' }
+  const text = { type: 'text', text: 'Screenshot' }
+  const image = {
+    type: 'image',
+    mimeType: 'image/png',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC'
+  }
+  const uri = 'cherry-media://tool-result/topic/message/call/0'
+  const preview = {
+    isError: false,
+    content: [text, { type: 'resource_link', uri, name: 'image', mimeType: image.mimeType }]
+  }
+  const full = { isError: false, content: [text, image] }
+  const missing = {
+    isError: false,
+    content: [text, { type: 'image_ref', fileEntryId: 'fe-img', mimeType: image.mimeType, bytes: 69 }]
+  }
+
+  it.each([
+    { state: 'ready', response: full },
+    { state: 'missing image', response: missing },
+    { state: 'unavailable', response: preview },
+    { state: 'IPC failure', response: preview }
+  ])('previews an archived image and copies the best available result ($state)', async ({ state, response }) => {
+    const user = userEvent.setup()
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const input = { query: 'sample' }
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'mcp__example__lookup',
+      toolCallId: ref.toolCallId,
+      input,
+      state: 'output-available',
+      output: preview,
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: ref } }
+    })!
+    render(<MessageMcpTool view={view} />)
+    await user.click(screen.getByRole('button', { name: /lookup/ }))
+    expect(await screen.findByRole('img')).toHaveAttribute('src', uri)
+    const request = vi.mocked(window.api.ipcApi.request)
+    expect(request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+    if (state === 'IPC failure') request.mockRejectedValue(new Error('offline'))
+    else
+      request.mockResolvedValue({
+        ok: true,
+        data:
+          state === 'unavailable' ? { status: 'unavailable' } : { status: 'ready', purpose: 'full', output: response }
+      })
+    await user.click(screen.getByRole('button', { name: 'common.copy' }))
+    await waitFor(() => expect(copyText).toHaveBeenCalled())
+    expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ params: input, response })
+    expect(request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+  })
+
+  it.each([full, { content: [text] }, preview])(
+    'copies unmarked inline content without fetching a result (%#)',
+    async (rawOutput) => {
+      const copyText = vi.fn()
+      mockActions.mockReturnValue({ copyText })
+      render(<MessageMcpTool view={createMcpToolView({ rawOutput })} />)
+      await userEvent.setup().click(screen.getByRole('button', { name: 'common.copy' }))
+      expect(JSON.parse(copyText.mock.lastCall![0]).response).toEqual(rawOutput)
+      expect(window.api.ipcApi.request).not.toHaveBeenCalledWith('ai.tool.get_result', expect.anything())
+    }
+  )
+
+  it('copies the full legacy deferred image', async () => {
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const output = { content: [{ ...image, data: 'AAAA'.repeat(9000) }] }
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output }
+    })
+    render(<MessageMcpTool view={createMcpToolView({ rawOutput: { $deferredToolResult: ref } })} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: 'common.copy' }))
+    expect(JSON.parse(copyText.mock.lastCall![0]).response).toEqual(output)
+  })
+
   it.each([false, true])('shows plain response text and only copies raw output (deferred: %s)', async (deferred) => {
     const { act } = await import('@testing-library/react')
     const copyText = vi.fn()

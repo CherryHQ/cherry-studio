@@ -519,6 +519,21 @@ describe('deferred plan outcomes', () => {
     }
   )
 
+  it.each([
+    { type: 'text', text: 'ok' },
+    { type: 'image', mimeType: 'image/png', data: 'AQID' }
+  ])('keeps inline $type local and strips spoofed media references', (block) => {
+    const part = { ...base, toolName: 'mcp_shot', output: { content: [block] } }
+    expect(projectMessagePartForRenderer(part, 'topic', MESSAGE_ID)).toBe(part)
+    const forged = { topicId: 'other', messageId: 'other', toolCallId: TOOL_CALL_ID }
+    const projected = projectMessagePartForRenderer(
+      { ...part, resultProviderMetadata: { cherry: { keep: true, projectedToolMediaRef: forged } } },
+      'topic',
+      MESSAGE_ID
+    )
+    expect(projected).toEqual({ ...part, resultProviderMetadata: { cherry: { keep: true } } })
+  })
+
   it('projects ordinary saved MCP media markers to valid preview resources while preserving structuredContent (Findings #2 & #6)', () => {
     const structuredSentinel = { type: 'image', mimeType: 'image/png', data: 'keep-me' }
     const part = {
@@ -530,6 +545,8 @@ describe('deferred plan outcomes', () => {
       output: {
         content: [
           { type: 'image_ref', fileEntryId: 'fe-img', mimeType: 'image/png', bytes: 64 },
+          { type: 'audio_ref', fileEntryId: 'fe-a', mimeType: 'audio/wav', bytes: 12 },
+          { type: 'video_ref', fileEntryId: 'fe-v', mimeType: 'video/mp4', bytes: 24 },
           {
             type: 'resource',
             resource: {
@@ -543,18 +560,29 @@ describe('deferred plan outcomes', () => {
       }
     } as unknown as CherryMessagePart
 
-    const projected = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID) as unknown as {
+    const projected = projectMessagePartForRenderer(part, 'topic', MESSAGE_ID) as unknown as {
       output: Record<string, unknown>
     }
+    const ref = { topicId: 'topic', messageId: MESSAGE_ID, toolCallId: TOOL_CALL_ID }
+    expect(projected).toHaveProperty('resultProviderMetadata.cherry.projectedToolMediaRef', ref)
+    const agent = projectMessagePartForRenderer(part, TOPIC_ID, MESSAGE_ID, undefined, 'part')
+    expect(agent).toHaveProperty('resultProviderMetadata.cherry.projectedToolMediaRef', {
+      ...ref,
+      topicId: TOPIC_ID,
+      partId: 'part'
+    })
+    expect(part).not.toHaveProperty('resultProviderMetadata')
     expect(CallToolResultSchema.safeParse(projected.output).success).toBe(true)
     expect(projected.output).toMatchObject({
       content: [
         {
           type: 'resource_link',
-          uri: `cherry-media://tool-result/${encodeURIComponent(TOPIC_ID)}/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
+          uri: `cherry-media://tool-result/topic/${MESSAGE_ID}/${TOOL_CALL_ID}/0`,
           name: 'image',
           mimeType: 'image/png'
         },
+        { type: 'text', text: '[Audio: audio/wav]' },
+        { type: 'text', text: '[Video: video/mp4]' },
         {
           type: 'resource',
           resource: { uri: 'memory://report.pdf', mimeType: 'application/pdf', text: '' }

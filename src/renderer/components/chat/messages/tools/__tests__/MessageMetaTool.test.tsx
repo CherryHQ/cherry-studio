@@ -3,6 +3,7 @@ import i18n from 'i18next'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import MessageMetaTool from '../meta/MessageMetaTool'
+import { projectToolCall } from '../model/projectToolCall'
 import type { ToolCallView } from '../model/toolCallView'
 
 const mockActions = vi.hoisted(() => vi.fn(() => ({})))
@@ -58,6 +59,32 @@ afterAll(async () => {
 })
 
 describe('MessageMetaTool', () => {
+  it('copies the original tool_invoke media using its archived part identity', async () => {
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText })
+    const ref = { topicId: 'agent-session:s', messageId: 'msg', toolCallId: 'call', partId: 'part' }
+    const input = { name: 'capture', args: {} }
+    const output = { content: [{ type: 'audio', mimeType: 'audio/wav', data: 'AQID' }] }
+    vi.mocked(window.api.ipcApi.request).mockResolvedValueOnce({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output }
+    })
+    const view = projectToolCall({
+      type: 'dynamic-tool',
+      toolName: 'tool_invoke',
+      toolCallId: ref.toolCallId,
+      input,
+      state: 'output-available',
+      output: { content: [{ type: 'text', text: '[Audio: audio/wav]' }] },
+      resultProviderMetadata: { cherry: { projectedToolMediaRef: ref } }
+    })!
+    render(<MessageMetaTool view={view} />)
+    fireEvent.click(screen.getByRole('button', { name: '复制' }))
+    await waitFor(() => expect(copyText).toHaveBeenCalled())
+    expect(JSON.parse(copyText.mock.lastCall![0])).toEqual({ args: input, response: output })
+    expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+  })
+
   it('keeps a lightweight copy action for completed tool payloads', async () => {
     const copyText = vi.fn()
     mockActions.mockReturnValue({ copyText })
