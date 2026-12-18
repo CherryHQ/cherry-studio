@@ -184,6 +184,47 @@ describe('ToolPartRenderer', () => {
     expect(screen.queryByText(/hidden/)).toBeNull()
   })
 
+  it('counts a redirect once and keeps the failed URL in its original slot in a partial batch', async () => {
+    const source = 'https://docs.example/start?token=private'
+    const destination = 'https://docs.example/guide'
+    const failed = 'https://offline.example/'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'partial-redirect',
+      state: 'output-available',
+      input: { urls: [source, failed] },
+      output: [{ id: 1, sourceUrlIndex: 0, url: destination, title: source, content: 'Guide' }]
+    })
+    render(<ToolPartRenderer view={view} />)
+    const button = await screen.findByRole('button', { name: /webFetch/ })
+    expect(button).toHaveAccessibleName(/webFetch.*2/)
+    await userEvent.setup().click(button)
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([destination, failed])
+    expect(screen.getByText('Guide')).toBeVisible()
+    expect(screen.queryByText(/private/)).toBeNull()
+  })
+
+  it('keeps both extracts when distinct requests redirect to the same page', async () => {
+    const url = 'https://docs.example/guide'
+    const view = buildView({
+      type: 'tool-web_fetch',
+      toolName: 'web_fetch',
+      toolCallId: 'shared-destination',
+      state: 'output-available',
+      input: { urls: ['https://docs.example/a', 'https://docs.example/b'] },
+      output: [
+        { sourceUrlIndex: 0, url, content: 'First extract' },
+        { sourceUrlIndex: 1, url, content: 'Second extract' }
+      ]
+    })
+    render(<ToolPartRenderer view={view} />)
+    await userEvent.setup().click(await screen.findByRole('button', { name: /webFetch.*2/ }))
+    expect(screen.getByText('First extract')).toBeVisible()
+    expect(screen.getByText('Second extract')).toBeVisible()
+    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([url, url])
+  })
+
   it('preserves ACP text blocks when no structured page is returned', async () => {
     const view = buildView({
       type: 'tool-web_fetch',

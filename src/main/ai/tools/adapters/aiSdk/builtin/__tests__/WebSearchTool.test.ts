@@ -291,6 +291,22 @@ describe('web_fetch', () => {
     })
   })
 
+  it('keeps the original URL position when an earlier fetch fails and a later one redirects', async () => {
+    const source = 'https://docs.example/start?token=private'
+    const destination = 'https://docs.example/guide'
+    const urls = ['https://offline.example/', source]
+    fetchUrls.mockResolvedValue({
+      providerId: 'jina',
+      capability: 'fetchUrls',
+      inputs: urls,
+      results: [{ title: 'Guide', url: destination, content: 'Docs', sourceInput: source }]
+    })
+
+    const result = await callFetchExecute({ urls })
+    expect(result).toMatchObject([{ url: destination, sourceUrlIndex: 1 }])
+    expect(JSON.stringify(result)).not.toContain('private')
+  })
+
   it('does not attribute a mixed batch to the last successful provider', async () => {
     fetchUrls.mockResolvedValue({ ...response(), providerId: 'jina', providerIds: ['fetch', 'jina'] })
     const results = await callFetchExecute({ urls: ['https://a.com', 'https://b.com'] })

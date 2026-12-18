@@ -9,9 +9,9 @@ import { toOutputText } from '../shared/truncateOutput'
 import { SourceLink } from '../webSearch/SourceLink'
 import { sourceUrl } from '../webSearch/sourceUrl'
 
-function pageResult(url: string, result: unknown) {
-  const source = sourceUrl(url)
+function pageResult(requestUrl: string, result: unknown) {
   const record = isPlainRecord(result) ? result : undefined
+  const source = sourceUrl(typeof record?.url === 'string' ? record.url : requestUrl)
   const title =
     typeof record?.title === 'string' && !/^https?:\/\//i.test(record.title.trim()) ? record.title : undefined
   const textBlocks = Array.isArray(result)
@@ -23,7 +23,7 @@ function pageResult(url: string, result: unknown) {
     record?.content ??
     (typeof result === 'string' ? result : textBlocks.length ? textBlocks : '')
   const code = typeof record?.code === 'number' ? record.code : undefined
-  return { source, title, code, text: toOutputText(body).slice(0, 2000) }
+  return { requestUrl, source, title, code, text: toOutputText(body).slice(0, 2000) }
 }
 
 function PageLink({ page }: { page: ReturnType<typeof pageResult> }) {
@@ -53,17 +53,17 @@ function PageExtract({ page }: { page: ReturnType<typeof pageResult> }) {
 
 export function WebFetchTool({ input, output }: { input?: unknown; output?: unknown }): ResolvedAgentToolPresentation {
   const args = isPlainRecord(input) ? input : {}
-  const urls = new Set<string>(
-    Array.isArray(args.urls) ? args.urls.filter((url): url is string => typeof url === 'string') : []
-  )
+  const requested: unknown[] = Array.isArray(args.urls) ? args.urls : []
+  const urls = new Set(requested.filter((url): url is string => typeof url === 'string'))
   if (typeof args.url === 'string' && args.url) urls.add(args.url)
   const results = new Map<string, unknown>()
   for (const result of Array.isArray(output) ? output : [output]) {
     if (isPlainRecord(result) && typeof result.url === 'string') {
-      results.set(result.url, result)
+      const source = typeof result.sourceUrlIndex === 'number' ? requested[result.sourceUrlIndex] : undefined
+      results.set(typeof source === 'string' ? source : result.url, result)
     }
   }
-  // A redirected page may have a different URL. Keep missing inputs only for partial batches.
+  // Older and external results may only have destination URLs. Keep missing inputs for partial batches.
   if (results.size && results.size >= urls.size) urls.clear()
   for (const url of results.keys()) urls.add(url)
   if (!urls.size) urls.add('')
@@ -82,8 +82,8 @@ export function WebFetchTool({ input, output }: { input?: unknown; output?: unkn
       : () => (
           <div className="space-y-2">
             {batch?.text && <PageExtract page={batch} />}
-            {pages.map((page, index) => (
-              <div key={page.source?.href ?? index}>
+            {pages.map((page) => (
+              <div key={page.requestUrl}>
                 <PageLink page={page} />
                 {!batch?.text && !empty && <PageExtract page={page} />}
               </div>
