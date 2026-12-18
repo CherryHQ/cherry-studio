@@ -187,6 +187,9 @@ patchedDependencies:
   # Omit IP-literal SNI servername in ProxyAgent CONNECT handshakes (Node 26 enforces RFC 6066 / DEP0123).
   # Remove once an upstream undici 7.x release runs util.getServerName(proxyHostname) in proxy-agent.js.
   undici@7.30.5: patches/undici@7.30.5.patch
+  # Drop task validators after terminal reads, pushed completion or abandoned waits.
+  # Remove when the SDK handles those paths without releaseTaskOutputCheck.
+  "@modelcontextprotocol/client@2.6.0": patches/@modelcontextprotocol__client@2.6.0.patch
 
 allowBuilds:
   "@google/genai": false

@@ -146,6 +146,23 @@ describe('2026-07-28 Tasks extension', () => {
     expect(detailed.result.structuredContent).toEqual({ summary: 'ok' })
   })
 
+  it('releases the validator even when a completed task fails its output schema', async () => {
+    const { clientTasks } = await setupPair()
+    const outcome = await clientTasks.callTool(
+      { name: 'slow_report', arguments: { mode: 'complete' } },
+      {
+        toolDefinition: {
+          name: 'slow_report',
+          inputSchema: { type: 'object' },
+          outputSchema: { type: 'object', required: ['missing'] }
+        }
+      }
+    )
+    if (outcome.kind !== 'task') throw new Error('Expected task')
+    await expect(clientTasks.getTask(outcome.task.taskId)).rejects.toThrow(/output schema/i)
+    expect(clientTasks.releaseTaskOutputCheck(outcome.task.taskId)).toBe(false)
+  })
+
   it('resumes only for outstanding input and ignores stale answers', async () => {
     const { clientTasks } = await setupPair()
     const outcome = await clientTasks.callTool({ name: 'slow_report', arguments: { mode: 'input' } })

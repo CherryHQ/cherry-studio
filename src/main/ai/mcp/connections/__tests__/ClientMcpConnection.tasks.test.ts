@@ -236,6 +236,39 @@ describe('ClientMcpConnection MCP Tasks support', () => {
     await expect(pending).rejects.toThrow()
     await new Promise((resolve) => setTimeout(resolve, 100))
     expect((await store.get(remoteTaskId))?.status).toBe('cancelled')
+    expect(connection['tasksExtension'].releaseTaskOutputCheck(remoteTaskId)).toBe(false)
+  })
+
+  it('releases only the task finished by a terminal push without requiring a final read', async () => {
+    const { connection, peer, events, store } = await connectModernWithTasks((server, tasks) => {
+      server.registerTool(
+        'push_job',
+        { inputSchema: z.object({}) },
+        async (_args, ctx) => (await tasks.createTask(ctx, { ttlMs: 30000 })).result
+      )
+    })
+    const start = async () => {
+      const outcome = await connection.callToolOrTask(
+        'push_job',
+        {},
+        { signal: AbortSignal.timeout(5000), timeoutMs: 5000 }
+      )
+      if (outcome.kind !== 'task') throw new Error('Expected task')
+      return outcome.task.taskId
+    }
+    const finished = await start()
+    const active = await start()
+    await store.cancel(finished)
+    for (const taskId of [active, finished]) {
+      await peer.send({ jsonrpc: '2.0', method: 'notifications/tasks', params: await store.get(taskId) })
+    }
+    await vi.waitFor(() =>
+      expect(events.taskUpdated).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: finished, status: 'cancelled' })
+      )
+    )
+    expect(connection['tasksExtension'].releaseTaskOutputCheck(finished)).toBe(false)
+    expect(connection['tasksExtension'].releaseTaskOutputCheck(active)).toBe(true)
   })
 
   it('allows decoupled callToolOrTask, getTask, fulfillTaskInputRequests, updateTask, and cancelTask', async () => {

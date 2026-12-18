@@ -60,6 +60,7 @@ import {
 } from '../extensions/events'
 import {
   supportsTasks,
+  isTerminalTaskStatus,
   type CreateTaskResult,
   type DetailedTask,
   normalizePollIntervalMs,
@@ -174,6 +175,7 @@ export class ClientMcpConnection implements McpConnection {
       TASK_STATUS_NOTIFICATION_METHOD,
       { params: TaskStatusNotificationParamsSchema },
       (params) => {
+        if (isTerminalTaskStatus(params.status)) this.tasksExtension.releaseTaskOutputCheck(params.taskId)
         events.taskUpdated?.(params)
       }
     )
@@ -751,6 +753,8 @@ export class ClientMcpConnection implements McpConnection {
         await delay(normalizePollIntervalMs(currentPollIntervalMs), undefined, { signal: pollSignal })
       }
     } catch (error) {
+      // Inline and gateway callers abandon the task here, even if remote cancellation fails.
+      this.tasksExtension.releaseTaskOutputCheck(initialTask.taskId)
       if (options.signal.aborted && !this.subscriptionAbort.signal.aborted) {
         void this.cancelTask(initialTask.taskId, {
           signal: AbortSignal.timeout(5_000),
@@ -828,10 +832,12 @@ export class ClientMcpConnection implements McpConnection {
             throw new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid or expired MCP task continuation state')
           }
           const responses = params.inputResponses as Record<string, unknown>
-          await this.updateTask(record.taskId, responses, {
-            signal,
-            timeoutMs: options.timeoutMs
-          })
+          try {
+            await this.updateTask(record.taskId, responses, { signal, timeoutMs: options.timeoutMs })
+          } catch (error) {
+            this.tasksExtension.releaseTaskOutputCheck(record.taskId)
+            throw error
+          }
           const nextFulfilledKeys = new Map(record.fulfilledKeys)
           for (const [key, signature] of record.pendingSignatures) {
             if (key in responses) {
@@ -987,6 +993,7 @@ export class ClientMcpConnection implements McpConnection {
   private pruneExpiredContinuations(now = Date.now()): void {
     for (const [token, record] of this.gatewayContinuations) {
       if (now > record.expiresAt) {
+        this.tasksExtension.releaseTaskOutputCheck(record.taskId)
         this.gatewayContinuations.delete(token)
       }
     }
