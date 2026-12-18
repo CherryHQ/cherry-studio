@@ -70,7 +70,7 @@ import type { EndpointConfig, Provider, ProviderWebsites } from '@shared/data/ty
 import { projectModelParameterSupport } from '@shared/utils/model'
 
 import { getDataService, registerDataService } from './dataServiceRegistry'
-import { getCoHostedSiblingEndpoints } from './utils/coHostedEndpoints'
+import { getCoHostedSiblingEndpoints, normalizePresetBaseUrlForComparison } from './utils/coHostedEndpoints'
 import { resolveRegistryPaths } from './utils/registryDataPaths'
 import { describeRegistryLoadFailure } from './utils/registryLoadFailure'
 
@@ -1010,13 +1010,26 @@ class ProviderRegistryService {
         const config: EndpointConfig = {
           adapterFamily: presetConfig?.adapterFamily ?? rowConfig?.adapterFamily ?? inferAdapterFamily(ep)
         }
-        // Co-hosted siblings without an explicit row baseUrl inherit the
+        // Co-hosted siblings without a diverged row baseUrl inherit the
         // user's primary override instead of resurrecting the preset host.
         // A dialect-only row entry (no baseUrl) still inherits — the row
-        // states dialect deviations, not a host pin.
+        // states dialect deviations, not a host pin. A sibling row mirroring
+        // the primary row (historical frozen snapshots froze both at the
+        // seed-time catalog host) likewise inherits: equality with the
+        // primary is not divergence. Write-time projection drops that echo
+        // when the primary moves, so the sibling follows the new host.
+        const rowBaseUrl = rowConfig?.baseUrl
+        const siblingMirrorsPrimaryRow =
+          primaryRowBaseUrl !== undefined &&
+          rowBaseUrl !== undefined &&
+          normalizePresetBaseUrlForComparison(rowBaseUrl) === normalizePresetBaseUrlForComparison(primaryRowBaseUrl)
         const inheritedBaseUrl =
-          coHostedSiblings.has(ep) && rowConfig?.baseUrl === undefined ? primaryRowBaseUrl : undefined
-        const baseUrl = rowConfig?.baseUrl ?? inheritedBaseUrl ?? presetConfig?.baseUrl
+          coHostedSiblings.has(ep) &&
+          primaryRowBaseUrl !== undefined &&
+          (rowBaseUrl === undefined || siblingMirrorsPrimaryRow)
+            ? primaryRowBaseUrl
+            : undefined
+        const baseUrl = inheritedBaseUrl ?? rowBaseUrl ?? presetConfig?.baseUrl
         if (baseUrl !== undefined) config.baseUrl = baseUrl
         if (presetConfig?.modelsApiUrls !== undefined) config.modelsApiUrls = presetConfig.modelsApiUrls
         // Dialect merges per key: the row states only the deviations the user found.

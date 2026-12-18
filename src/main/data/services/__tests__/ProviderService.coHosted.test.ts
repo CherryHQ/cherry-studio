@@ -216,6 +216,50 @@ describe('ProviderService co-hosted sibling inheritance (#27221)', () => {
     expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
   })
 
+  it('drops a historical frozen sibling snapshot when the primary host moves (#27843 blocking)', () => {
+    const OLD_CATALOG = 'https://dashscope.aliyuncs.com/compatible-mode/v1/'
+    const OLD_ANTHROPIC = 'https://dashscope.aliyuncs.com/apps/anthropic'
+    // beta-era rows persisted a complete snapshot at the then-current catalog
+    // hosts: chat and responses both froze to OLD_CATALOG, not a user pin.
+    seedRow({
+      [CHAT]: { baseUrl: OLD_CATALOG },
+      [RESPONSES]: { baseUrl: OLD_CATALOG },
+      [ANTHROPIC]: { baseUrl: OLD_ANTHROPIC }
+    })
+    const runtime = providerService.getByProviderId('cohost')
+    expect(runtime.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(OLD_CATALOG)
+
+    // Host editor spreads the runtime snapshot and overwrites only the primary.
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B }, [ANTHROPIC]: { baseUrl: OLD_ANTHROPIC } })
+    const next = providerService.getByProviderId('cohost')
+    expect(next.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('drops a frozen sibling at the current preset host on the first primary move', () => {
+    // Same frozen shape when the catalog host never changed: both rows froze
+    // to the preset host, so the echoed sibling is not an explicit split.
+    seedRow({ [CHAT]: { baseUrl: PRESET_BASE }, [RESPONSES]: { baseUrl: PRESET_BASE } })
+    const runtime = providerService.getByProviderId('cohost')
+
+    providerService.update('cohost', {
+      endpointConfigs: { ...runtime.endpointConfigs, [CHAT]: { baseUrl: CUSTOM_B } }
+    })
+
+    expect(rowConfigs()).toEqual({ [CHAT]: { baseUrl: CUSTOM_B } })
+    expect(providerService.getByProviderId('cohost').endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_B)
+  })
+
+  it('treats a sibling row that mirrors the primary row as inherited at read time', () => {
+    seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: `${CUSTOM_A}/` } })
+
+    const provider = providerService.getByProviderId('cohost')
+    expect(provider.endpointConfigs?.[RESPONSES]?.baseUrl).toBe(CUSTOM_A)
+  })
+
   it('preserves a stored explicit preset pin across later primary edits', () => {
     seedRow({ [CHAT]: { baseUrl: CUSTOM_A }, [RESPONSES]: { baseUrl: PRESET_BASE } })
     const runtime = providerService.getByProviderId('cohost')

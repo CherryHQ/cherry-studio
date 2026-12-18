@@ -179,18 +179,17 @@ export function useProviderEndpointActions({
   )
 
   // Adopt a pending persist for the same host: await its outcome without
-  // issuing a second mutation (and without retrying after its failure).
+  // issuing a second mutation (and without retrying after its failure). A
+  // rejection propagates so the adopting caller surfaces it (blur commit
+  // logs and toasts through its catch; the debounced autosave logs) instead
+  // of silently reporting failure when the owner was the silent autosave.
   const adoptPendingHostPersist = useCallback(async (trimmedApiHost: string): Promise<boolean | null> => {
     const pending = latestHostPersistRef.current
     if (!pending || pending.host !== trimmedApiHost || !hostPersistPendingRef.current) {
       return null
     }
-    try {
-      await pending.promise
-      return true
-    } catch {
-      return false
-    }
+    await pending.promise
+    return true
   }, [])
 
   const persistApiHostDraft = useCallback(
@@ -230,7 +229,15 @@ export function useProviderEndpointActions({
   )
 
   const debouncedPersistApiHost = useMemo(
-    () => debounce((nextApiHost: string) => void persistApiHostDraft(nextApiHost), 150),
+    () =>
+      debounce((nextApiHost: string) => {
+        // The autosave owner has no caller to surface a rejection to: log it
+        // instead of leaking an unhandled rejection. A blur adopting the
+        // same persist still toasts through commitApiHost's catch.
+        void persistApiHostDraft(nextApiHost).catch((error: unknown) => {
+          logger.error('Failed to persist provider API host draft', { error })
+        })
+      }, 150),
     [persistApiHostDraft]
   )
 

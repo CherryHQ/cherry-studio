@@ -585,6 +585,54 @@ describe('useProviderEndpointActions', () => {
     expect(toast.error).toHaveBeenCalledWith('This API host is not allowed')
   })
 
+  it('shows the save-failure toast when blur adopts a failed debounced autosave (#27843 blocking-adjacent)', async () => {
+    let rejectFirst!: (error: unknown) => void
+    const firstGate = new Promise<void>((_resolve, reject) => {
+      rejectFirst = reject
+    })
+    patchProviderMock.mockImplementationOnce(() => firstGate)
+
+    const { result } = renderHook(() =>
+      useProviderEndpointActions({
+        provider,
+        primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        apiHost: 'https://proxy.example.com',
+        setApiHost: setApiHostMock,
+        providerApiHost: 'https://api.openai.com',
+        anthropicApiHost: '',
+        setAnthropicApiHost: setAnthropicApiHostMock,
+        defaultApiHost: 'https://api.openai.com',
+        apiVersion: '',
+        patchProvider: patchProviderMock
+      })
+    )
+
+    // The 150 ms debounced autosave owns the in-flight persist; its failure
+    // is silent (void debounce), so the adopting blur must surface it.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(150)
+      await flushEndpointAction()
+    })
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+
+    let second!: Promise<boolean>
+    await act(async () => {
+      second = result.current.commitApiHost()
+      await flushEndpointAction()
+    })
+
+    await act(async () => {
+      rejectFirst(
+        DataApiErrorFactory.validation({ endpointConfigs: ['Host is not allowed'] }, 'This API host is not allowed')
+      )
+      await expect(second).resolves.toBe(false)
+      await flushEndpointAction()
+    })
+
+    expect(patchProviderMock).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('This API host is not allowed')
+  })
+
   it('restores the claim past a failed predecessor when a queued save also fails', async () => {
     const PRESET_HOST = 'https://preset.example.com'
     const staleProvider = {

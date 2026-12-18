@@ -53,7 +53,7 @@ import { maskApiKey } from '@shared/utils/api'
 import { resolveEndpointDialect } from '@shared/utils/provider'
 
 import { isRetiredProvider } from '../retiredProviders'
-import { getCoHostedSiblingEndpoints } from './utils/coHostedEndpoints'
+import { getCoHostedSiblingEndpoints, normalizePresetBaseUrlForComparison } from './utils/coHostedEndpoints'
 
 const logger = loggerService.withContext('DataApi:ProviderService')
 
@@ -287,6 +287,20 @@ function projectEndpointConfigOverrides(
     const presetConfig = presetConfigs?.[ep]
     const override: StoredEndpointConfigOverride = {}
     if (config.baseUrl !== undefined && config.baseUrl !== presetConfig?.baseUrl) override.baseUrl = config.baseUrl
+    const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
+    // Runtime sibling before this PATCH: a stored row value wins, else the
+    // co-hosted inheritance from the stored primary, else the preset. An
+    // echoed sibling equal to that value was not edited in this PATCH.
+    const preEditSiblingBaseUrl = storedSiblingBaseUrl ?? storedPrimaryBaseUrl ?? presetConfig?.baseUrl
+    // Historical beta-era rows froze a complete snapshot: the sibling row
+    // mirrors the primary row (both at the seed-time catalog host). Mirroring
+    // is not divergence — distinguish it from a stored pin that differs.
+    const effectiveStoredPrimaryBaseUrl = storedPrimaryBaseUrl ?? presetPrimaryBaseUrl
+    const storedSiblingMirrorsPrimary =
+      storedSiblingBaseUrl !== undefined &&
+      effectiveStoredPrimaryBaseUrl !== undefined &&
+      normalizePresetBaseUrlForComparison(storedSiblingBaseUrl) ===
+        normalizePresetBaseUrlForComparison(effectiveStoredPrimaryBaseUrl)
     // Explicitly re-selecting the preset host for a co-hosted sibling while
     // the primary stays custom is an intentional split (Request Configuration
     // drawer): the delta would otherwise drop it as catalog-equal and the
@@ -296,8 +310,9 @@ function projectEndpointConfigOverrides(
     // siblings to the preset. A first Host edit is not a split: the PATCH
     // echoes the untouched preset sibling from the runtime snapshot, so only
     // preserve when the sibling changed relative to its pre-edit runtime
-    // value (stored override, else the stored primary host, else the preset).
-    // Without this the first edit permanently pins the preset sibling.
+    // value, or when a stored sibling pin diverges from the stored primary.
+    // A stored sibling mirroring the stored primary is a frozen snapshot
+    // echo, not a split. Without this the first edit pins the preset sibling.
     if (
       primary &&
       ep !== primary &&
@@ -308,15 +323,14 @@ function projectEndpointConfigOverrides(
       effectivePrimaryBaseUrl !== undefined &&
       presetPrimaryBaseUrl !== undefined &&
       effectivePrimaryBaseUrl !== presetPrimaryBaseUrl &&
-      (storedConfigs?.[ep]?.baseUrl !== undefined || config.baseUrl !== (storedPrimaryBaseUrl ?? presetConfig?.baseUrl))
+      (config.baseUrl !== preEditSiblingBaseUrl || (storedSiblingBaseUrl !== undefined && !storedSiblingMirrorsPrimary))
     ) {
       override.baseUrl = config.baseUrl
     }
     // Co-hosted siblings inherit the primary host at read time — drop the
-    // echoed value instead of freezing it, unless the row already holds an
-    // explicit sibling override (user diverged it via Request Configuration).
+    // echoed value instead of freezing it, unless the row already holds a
+    // diverged sibling override (user diverged it via Request Configuration).
     if (primary && ep !== primary && coHostedSiblings.has(ep) && override.baseUrl !== undefined) {
-      const storedSiblingBaseUrl = storedConfigs?.[ep]?.baseUrl
       if (storedSiblingBaseUrl === undefined) {
         // A PATCH without the primary (e.g. Responses-only replacement) is
         // not a Host-editor echo: never treat its sibling as stale (#27843/1).
@@ -335,9 +349,22 @@ function projectEndpointConfigOverrides(
         }
         // Otherwise the sibling diverges from both the current primary and
         // the previous primary: an explicit Request Configuration edit — keep.
+      } else if (
+        // Historical frozen snapshot: the unchanged echo mirrors the previous
+        // primary row (both froze at the seed-time catalog host) while the
+        // primary moves. Dropping it lets read-time inheritance follow the
+        // new primary instead of leaking requests to the old catalog host.
+        // A diverged stored pin, or a sibling changed in this PATCH, is kept.
+        incomingPrimaryBaseUrl !== undefined &&
+        storedPrimaryBaseUrl !== undefined &&
+        config.baseUrl === storedSiblingBaseUrl &&
+        normalizePresetBaseUrlForComparison(override.baseUrl) ===
+          normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl) &&
+        normalizePresetBaseUrlForComparison(incomingPrimaryBaseUrl) !==
+          normalizePresetBaseUrlForComparison(storedPrimaryBaseUrl)
+      ) {
+        delete override.baseUrl
       }
-      // A stored sibling override is an explicit user pin: preserve it even
-      // when it currently equals the primary host.
     }
     // Same delta rule per dialect key: a value equal to the registry's is not an override.
     const baselineDialect = resolveEndpointDialect({ endpointConfigs: presetConfigs ?? undefined }, ep)
