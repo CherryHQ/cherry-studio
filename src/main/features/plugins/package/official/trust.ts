@@ -7,12 +7,11 @@ import semver from 'semver'
 import * as z from 'zod'
 
 import { inspectOfficialArchive, maxArchiveBytes } from './archive'
-import { type Catalog, catalogSchema, type Release } from './contracts'
+import { type Catalog, catalogSchema, distributionRepo, type Release } from './contracts'
 import { type PluginTarget, readOfficialJson } from './manifest'
 
 export const maxCatalogBytes = 2 * 1024 * 1024
 export const maxSignatureBytes = 1024
-export const distributionRepo = 'CherryHQ/cherry-studio-plugins'
 export const catalogUrl = `https://raw.githubusercontent.com/${distributionRepo}/catalog/catalog.json`
 const validate = new Ajv2020({ ownProperties: true }).compile<Catalog>(catalogSchema)
 const header = { alg: 'Ed25519' }
