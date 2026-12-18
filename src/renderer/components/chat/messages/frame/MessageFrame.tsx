@@ -434,6 +434,7 @@ const MessageItemContent: FC<Omit<Props, 'messageParts'>> = ({
           contextDetailsOnly={!showMenuBar}
         />
       )}
+      {isUserMessage && !isMultiSelectMode && !isEditing && messageFooter}
     </div>
   )
 }

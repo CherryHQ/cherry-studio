@@ -181,6 +181,7 @@ interface AgentMessageListParams {
   messageNavigation: string
   workspacePath?: string
   messageTail?: MessageListState['messageTail']
+  firstTurnActivity?: { messageId: string; content: ReactNode }
   afterMessages?: MessageListState['afterMessages']
 }
 
@@ -257,6 +258,7 @@ export function useAgentMessageListProviderValue({
   projectionTarget,
   workspacePath,
   messageTail,
+  firstTurnActivity,
   afterMessages
 }: AgentMessageListParams): MessageListProviderValue {
   const { t } = useTranslation()
@@ -600,7 +602,7 @@ export function useAgentMessageListProviderValue({
     >()
   )
 
-  const messageFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
+  const diffFooters = useMemo<ReadonlyMap<string, ReactNode> | undefined>(() => {
     if (!normalInteractionsEnabled || !openDiffReview || !turnDiffModel || turnDiffModel.turns.length === 0) {
       turnDiffBarCacheRef.current.clear()
       return undefined
@@ -641,6 +643,11 @@ export function useAgentMessageListProviderValue({
     turnDiffBarCacheRef.current = nextCache
     return nextMap.size > 0 ? nextMap : undefined
   }, [displayStreamingLayers?.liveMessageIds, normalInteractionsEnabled, openDiffReview, turnDiffModel, visibleRows])
+
+  const messageFooters = useMemo(() => {
+    if (!firstTurnActivity || !normalInteractionsEnabled) return diffFooters
+    return new Map(diffFooters).set(firstTurnActivity.messageId, firstTurnActivity.content)
+  }, [firstTurnActivity, normalInteractionsEnabled, diffFooters])
 
   const state = useMemo<MessageListState>(
     () => ({

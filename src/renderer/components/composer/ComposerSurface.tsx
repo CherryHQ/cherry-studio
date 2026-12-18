@@ -419,7 +419,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
               captureTransfer('paste', event.clipboardData)
             }}
             onCompositionStart={() => {
-              props.onDismissPromptSuggestion?.()
               setIsComposing(true)
             }}
             onCompositionEnd={(event) => {
@@ -452,7 +451,6 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
                   event.preventDefault()
                   event.stopPropagation()
                   if (!event.repeat) props.onTextChange(props.promptSuggestion)
-                  props.onDismissPromptSuggestion?.()
                   return
                 }
               }
@@ -500,8 +498,16 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             }}
           />
         </ScrollArea>
-        {!props.text && !isComposing && props.editable !== false && (
-          <ComposerPromptSuggestion text={props.promptSuggestion ?? ''} fontSize={props.fontSize} />
+        {props.promptSuggestion && !props.text && !isComposing && props.editable !== false && (
+          <ComposerPromptSuggestion
+            text={props.promptSuggestion}
+            fontSize={props.fontSize}
+            onAccept={() => {
+              if (!props.promptSuggestion) return
+              props.onTextChange(props.promptSuggestion)
+              textareaRef.current?.focus()
+            }}
+          />
         )}
         <ComposerFocusShortcut focus={() => textareaRef.current?.focus()} editable={props.editable} />
       </div>

@@ -3,9 +3,7 @@ import { lazy, type ReactNode, Suspense, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
-  Alert,
   Button,
-  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -13,9 +11,9 @@ import {
   SegmentedControl,
   Tooltip
 } from '@cherrystudio/ui'
-import { getTriggerSummary } from '@renderer/components/ScheduledTask/scheduleForm'
+import { TaskDeleteConfirmDialog } from '@renderer/components/ScheduledTask/TaskDeleteConfirmDialog'
 import { useDeleteTask, useRunTask, useSetTaskEnabled, useUpdateTask } from '@renderer/hooks/agent/useTasks'
-import type { AgentTaskRunListItem, AgentType, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
+import type { AgentTaskRunListItem, ScheduledTaskDetail, ScheduledTaskListItem } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
 
 import { formatRunWhen, TaskRunList } from './ScheduledTaskRuns'
@@ -55,7 +53,7 @@ export function RecentRunsFilter({
       onValueChange={onChange}
       options={[
         { value: 'all', label: t('scheduledTasks.recent.filter.all') },
-        { value: 'reported', label: t('scheduledTasks.recent.filter.reported') },
+        { value: 'completed', label: t('scheduledTasks.recent.filter.completed') },
         { value: 'problems', label: t('scheduledTasks.recent.filter.problems') }
       ]}
     />
@@ -179,21 +177,16 @@ export function TaskDetailActions({
         </Suspense>
       )}
       {deleteOpen !== undefined && (
-        <ConfirmDialog
+        <TaskDeleteConfirmDialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
-          title={t('agent.tasks.delete.confirm')}
-          description={t('agent.tasks.delete.description')}
-          confirmText={t('agent.tasks.delete.label')}
-          cancelText={t('agent.tasks.cancel')}
-          destructive
-          confirmLoading={busy}
-          cancelDisabled={busy}
-          onConfirm={async () => {
+          taskId={task.id}
+          busy={busy}
+          onConfirm={async ({ deleteConversations }) => {
             if (busy) return false
             setBusy(true)
             try {
-              return await deleteTask(task.agentId, task.id, { onDeleted })
+              return await deleteTask(task.agentId, task.id, { onDeleted, deleteConversations })
             } finally {
               setBusy(false)
             }
@@ -224,28 +217,23 @@ function taskStateLine(task: ScheduledTaskListItem, t: ReturnType<typeof useTran
 export function TaskDetailView({
   task,
   agentLabel,
-  agentType,
   runs,
   focusRunId,
   onOpenConversation,
   ...listProps
 }: RunListProps & {
-  task: ScheduledTaskListItem
+  task: ScheduledTaskDetail
   agentLabel: ReactNode
-  agentType?: AgentType
   runs: AgentTaskRunListItem[]
   focusRunId?: string
   onOpenConversation: (conversationId: string) => void
 }) {
   const { t } = useTranslation()
-  const settled = runs.filter((run) => run.status !== 'running')
+  const { recentOutcomes } = task
   const counts = [
-    [settled.filter((run) => run.status === 'completed').length, 'scheduledTasks.detail.count.completed'],
-    [
-      settled.filter((run) => run.status === 'failed' || run.status === 'interrupted').length,
-      'scheduledTasks.detail.count.failed'
-    ],
-    [settled.filter((run) => run.status === 'missed').length, 'scheduledTasks.detail.count.missed']
+    [recentOutcomes.completed, 'scheduledTasks.detail.count.completed'],
+    [recentOutcomes.failed, 'scheduledTasks.detail.count.failed'],
+    [recentOutcomes.missed, 'scheduledTasks.detail.count.missed']
   ] as const
   const summary = counts
     .filter(([count]) => count > 0)
@@ -259,30 +247,13 @@ export function TaskDetailView({
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="min-w-0 truncate">{agentLabel}</span>
-              <span aria-hidden className="text-foreground-tertiary">
-                ·
-              </span>
-              <span>{getTriggerSummary(task.trigger, t)}</span>
-              <span aria-hidden className="text-foreground-tertiary">
-                ·
-              </span>
-              <span>
-                {t('scheduledTasks.detail.runMode', {
-                  mode: t(task.reuseSession ? 'agent.tasks.runMode.existing.label' : 'agent.tasks.runMode.new.label')
-                })}
-              </span>
             </div>
             <div>{taskStateLine(task, t)}</div>
-            {task.reuseSession && agentType === 'local' && (
-              <Alert type="warning" showIcon description={t('agent.tasks.runMode.forkUnsupported')} />
-            )}
             {task.reuseSession && !task.reuseSessionId && (
               <p className="text-xs text-foreground-tertiary">{t('agent.tasks.reuseSession.pending')}</p>
             )}
             {summary && (
-              <p className="text-xs text-foreground-tertiary">
-                {t('scheduledTasks.detail.recent', { count: settled.length, summary })}
-              </p>
+              <p className="text-xs text-foreground-tertiary">{t('scheduledTasks.detail.recent', { summary })}</p>
             )}
           </div>
           {task.reuseSession && task.reuseSessionId && (

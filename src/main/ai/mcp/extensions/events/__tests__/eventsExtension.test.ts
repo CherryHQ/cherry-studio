@@ -9,7 +9,7 @@ import {
 } from '@modelcontextprotocol/client'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { withMcpEventsHttpHeaders } from '../../mcpParamHeaders'
 import {
@@ -384,5 +384,173 @@ describe('MCP Events SEP-3415 extension (2026-07-28)', () => {
     // #11: Invalid x-mcp-header event descriptors are excluded from listEvents results.
     const listed = await clientExt.listEvents()
     expect(listed.events.map((d) => d.name)).toEqual(['repo.issue'])
+  })
+
+  it('preserves server onclose handler across stream lifecycles and closes only the closing server streams', async () => {
+    const bus = new InMemoryEventBus()
+    const disposedIds = new Set<string>()
+    const activeEmitters = new Map<string, (data?: unknown) => void>()
+    bus.registerSource(
+      { name: 'lifecycle.evt', delivery: ['push'], heartbeatMs: 60_000 },
+      {
+        activate: (args, emit) => {
+          const id = String(args?.id ?? '')
+          activeEmitters.set(id, (data) => emit(data, { eventId: `evt-${id}` }))
+          return {
+            dispose: () => {
+              disposedIds.add(id)
+              activeEmitters.delete(id)
+            }
+          }
+        }
+      }
+    )
+
+    const serverExt = new EventsServerExtension(bus)
+    const server1 = new McpServer({ name: 'events-server-1', version: '1.0.0' }, { extensions: [serverExt] })
+    const server2 = new McpServer({ name: 'events-server-2', version: '1.0.0' }, { extensions: [serverExt] })
+
+    const notifications1: McpEventStreamNotification[] = []
+    const notifications2: McpEventStreamNotification[] = []
+    const clientExt1 = new EventsClientExtension((notif) => notifications1.push(notif))
+    const clientExt2 = new EventsClientExtension((notif) => notifications2.push(notif))
+    const client1 = new Client(
+      { name: 'events-client-1', version: '1.0.0' },
+      { extensions: [clientExt1], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+    const client2 = new Client(
+      { name: 'events-client-2', version: '1.0.0' },
+      { extensions: [clientExt2], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+
+    const [clientTransport1, serverTransport1] = InMemoryTransport.createLinkedPair()
+    const [clientTransport2, serverTransport2] = InMemoryTransport.createLinkedPair()
+    const serverHandle1 = serveStdio(() => server1, { transport: serverTransport1, legacy: 'reject' })
+    const serverHandle2 = serveStdio(() => server2, { transport: serverTransport2, legacy: 'reject' })
+    await client1.connect(clientTransport1)
+    await client2.connect(clientTransport2)
+    cleanups.push(async () => {
+      clientExt1.closeAll()
+      clientExt2.closeAll()
+      serverExt.close()
+      await client1.close().catch(() => undefined)
+      await client2.close().catch(() => undefined)
+      await serverHandle1.close().catch(() => undefined)
+      await serverHandle2.close().catch(() => undefined)
+    })
+
+    const initialOnClose = server1.server.onclose
+    for (let i = 0; i < 3; i++) {
+      const stream = await clientExt1.openStream({ name: 'lifecycle.evt', arguments: { id: `closed-${i}` } })
+      stream.close()
+      await stream.done
+    }
+    expect(server1.server.onclose).toBe(initialOnClose)
+
+    const stream1 = await clientExt1.openStream({ name: 'lifecycle.evt', arguments: { id: 's1' } })
+    const stream2 = await clientExt2.openStream({ name: 'lifecycle.evt', arguments: { id: 's2' } })
+    expect(disposedIds.has('s1')).toBe(false)
+    expect(disposedIds.has('s2')).toBe(false)
+
+    await server1.close()
+    await stream1.done.catch(() => undefined)
+    await vi.waitFor(() => expect(disposedIds.has('s1')).toBe(true))
+    expect(disposedIds.has('s2')).toBe(false)
+
+    activeEmitters.get('s2')?.({ alive: true })
+    await vi.waitFor(() => {
+      expect(notifications2.some((n) => n.kind === 'event' && n.event.eventId === 'evt-s2')).toBe(true)
+    })
+    stream2.close()
+    await stream2.done
+  })
+
+  it('emits notifications/events/active before synchronous occurrences from demand-driven activate', async () => {
+    const bus = new InMemoryEventBus()
+    bus.registerSource(
+      { name: 'sync.init', delivery: ['push'], heartbeatMs: 60_000 },
+      {
+        activate: (_args, emit) => {
+          emit({ phase: 'initial' }, { eventId: 'sync-init-1' })
+          return { dispose: () => {} }
+        }
+      }
+    )
+
+    const serverExt = new EventsServerExtension(bus)
+    const server = new McpServer({ name: 'events-server', version: '1.0.0' }, { extensions: [serverExt] })
+    const seenNotifications: McpEventStreamNotification[] = []
+    const clientExt = new EventsClientExtension((notif) => seenNotifications.push(notif))
+    const client = new Client(
+      { name: 'events-client', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const serverHandle = serveStdio(() => server, { transport: serverTransport, legacy: 'reject' })
+    await client.connect(clientTransport)
+    cleanups.push(async () => {
+      clientExt.closeAll()
+      serverExt.close()
+      await client.close()
+      await serverHandle.close()
+    })
+
+    const stream = await clientExt.openStream({ name: 'sync.init' })
+    await vi.waitFor(() => {
+      expect(seenNotifications.filter((n) => n.streamId === stream.streamId).length).toBeGreaterThanOrEqual(2)
+    })
+    const streamNotifs = seenNotifications.filter((n) => n.streamId === stream.streamId)
+    expect(stream.cursor).toBeNull()
+    expect(streamNotifs[0]).toMatchObject({ kind: 'active', cursor: null })
+    expect(streamNotifs[1]).toMatchObject({
+      kind: 'event',
+      event: expect.objectContaining({ eventId: 'sync-init-1', data: { phase: 'initial' } })
+    })
+  })
+
+  it('clears stream state and emits no stray notifications or heartbeats when activate throws after emitting', async () => {
+    const bus = new InMemoryEventBus()
+    let stashedEmit: ((data?: unknown) => void) | undefined
+    bus.registerSource(
+      { name: 'failing.source', delivery: ['push'], heartbeatMs: 15 },
+      {
+        activate: (_args, emit) => {
+          stashedEmit = (data) => emit(data, { eventId: 'late-after-throw' })
+          emit({ partial: true }, { eventId: 'before-throw' })
+          throw new Error('source activation failed')
+        }
+      }
+    )
+
+    const serverExt = new EventsServerExtension(bus)
+    const server = new McpServer({ name: 'events-server', version: '1.0.0' }, { extensions: [serverExt] })
+    const seenNotifications: McpEventStreamNotification[] = []
+    const clientExt = new EventsClientExtension((notif) => seenNotifications.push(notif))
+    const client = new Client(
+      { name: 'events-client', version: '1.0.0' },
+      { extensions: [clientExt], versionNegotiation: { mode: { pin: '2026-07-28' } } }
+    )
+
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    const serverHandle = serveStdio(() => server, { transport: serverTransport, legacy: 'reject' })
+    await client.connect(clientTransport)
+    cleanups.push(async () => {
+      clientExt.closeAll()
+      serverExt.close()
+      await client.close()
+      await serverHandle.close()
+    })
+
+    await expect(clientExt.openStream({ name: 'failing.source' })).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ProtocolError &&
+        err.code === ProtocolErrorCode.InvalidParams &&
+        err.message.includes('source activation failed')
+    )
+
+    stashedEmit?.({ late: true })
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(seenNotifications).toEqual([])
   })
 })

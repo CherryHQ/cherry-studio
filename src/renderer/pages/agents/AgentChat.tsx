@@ -2,6 +2,7 @@ import type { ComponentProps, ReactNode } from 'react'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { AgentPageContext } from '@cherrystudio/protocol/domain/agent-session'
 import { Button, Checkbox, ConfirmDialog, ControlRow } from '@cherrystudio/ui'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
@@ -34,8 +35,6 @@ import PermissionRequestComposer, {
 } from '@renderer/components/composer/variants/PermissionRequestComposer'
 import { DoctorPopup } from '@renderer/components/doctor'
 import { LocalAgentIcon } from '@renderer/components/icons/LocalAgentIcon'
-import { AgentSessionHeaderSlots } from '@renderer/components/plugins/AgentSessionHeaderSlots'
-import { PluginSessionHost, useRegisterPluginSender } from '@renderer/components/plugins/PluginSessionHost'
 import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalog/dialogs/ResourceEditDialogEventHost'
 import { useCache, useSharedCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
@@ -47,6 +46,7 @@ import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { ipcApi } from '@renderer/ipc'
+import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
   agentWorkspaceProvisioningService,
   type PendingEnvironmentProvision,
@@ -61,6 +61,7 @@ import type { Citation } from '@renderer/types/message'
 import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import type { MessagePartRows } from '@renderer/utils/message/messagePartRows'
 import { cn } from '@renderer/utils/style'
+import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
@@ -144,6 +145,7 @@ function AgentTopBarControls(props: AgentTopBarControlsProps) {
 }
 
 interface AgentChatProps {
+  getPageContext?: () => readonly AgentPageContext[]
   /** Page-owned toolbar that replaces the standard Agent navbar. */
   conversationToolbar?: ReactNode
   centerSurface?: ConversationCenterSlot | null
@@ -180,6 +182,7 @@ interface AgentChatProps {
   onSessionPaneOpenChange?: (open: boolean) => void
   sessionPaneUserOpenIntentSeq?: number
   composerLaunchOptions?: AgentComposerLaunchOptions
+  hideRightPane?: boolean
 }
 
 interface AgentChatLayoutProps {
@@ -191,7 +194,6 @@ interface AgentChatLayoutProps {
   model?: Model
   /** The same confirmed model switch as the top bar, for the profile pane. */
   onModelChange?: (model: Model) => void
-  onSendAgentPrompt?: (prompt: string, opts?: { readonly sessionId?: string }) => Promise<boolean>
   center?: ReactNode
   centerClassName?: string
   centerSurface?: ConversationCenterSlot | null
@@ -214,6 +216,7 @@ interface AgentChatLayoutProps {
   rightPanelDefaultOpen?: boolean
   onRightPanelOpenChange?: (open: boolean) => void
   rightPanelUserOpenIntentSeq?: number
+  hideRightPane?: boolean
   sessionSnapshot: AgentSessionEntity | null
   sidePanel?: ReactNode
   topBar?: ReactNode
@@ -221,6 +224,7 @@ interface AgentChatLayoutProps {
 }
 
 const AgentChat = ({
+  getPageContext,
   conversationToolbar,
   centerSurface,
   pane,
@@ -254,7 +258,8 @@ const AgentChat = ({
   sessionPaneOpen,
   onSessionPaneOpenChange,
   sessionPaneUserOpenIntentSeq,
-  composerLaunchOptions
+  composerLaunchOptions,
+  hideRightPane = false
 }: AgentChatProps) => {
   const { t } = useTranslation()
   const minimalHome = useIsMinimalHome()
@@ -331,7 +336,10 @@ const AgentChat = ({
   const activeSessionId = sessionSnapshot?.id ?? null
   const activeUserWorkspaceId = sessionSnapshot ? getUserWorkspaceId(sessionSnapshot) : null
   const provisioning = useAgentWorkspaceProvisioning(activeSessionId)
-  const environmentBusy = provisioning.operationId !== null || provisioning.environmentSwitching
+  const environmentBusy =
+    Boolean(provisioning.activity && provisioning.activity.status !== 'completed') ||
+    provisioning.operationId !== null ||
+    provisioning.environmentSwitching
   const citationsPanelOpen = citationPanelCitations !== null
   const conversationState = sessionSnapshot ? 'ready' : isInitializing ? 'pending' : 'unavailable'
   const sessionAgentId = sessionSnapshot?.agentId ?? null
@@ -458,13 +466,20 @@ const AgentChat = ({
       topicId: buildAgentSessionTopicId(runtime.sessionId)
     })
   }, [runtime.sessionId])
+  const firstMessageId =
+    !runtime.hasOlder && runtime.uiMessages[0]?.role === 'user' ? runtime.uiMessages[0].id : undefined
   const locateLoadRequestRef = useRef<string | undefined>(undefined)
   const sessionTopicId = runtimeSessionId ? buildAgentSessionTopicId(runtimeSessionId) : ''
 
   useEffect(() => {
     if (!sessionSnapshot) return
-    agentWorkspaceProvisioningService.reconcileSession(sessionSnapshot.id, activeUserWorkspaceId, isEmptyConversation)
-  }, [activeUserWorkspaceId, isEmptyConversation, sessionSnapshot])
+    agentWorkspaceProvisioningService.reconcileSession(
+      sessionSnapshot.id,
+      activeUserWorkspaceId,
+      isEmptyConversation,
+      firstMessageId
+    )
+  }, [activeUserWorkspaceId, isEmptyConversation, sessionSnapshot, firstMessageId])
 
   const liveSessionRef = useRef({
     session: sessionSnapshot ?? null,
@@ -481,37 +496,54 @@ const AgentChat = ({
     onEnvironmentSessionUpdated
   }
 
-  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
-    async (message, options) => {
+  const runTurnWithProvision = useCallback(
+    async (dispatch: () => Promise<boolean>, preview?: { text: string; files: string[] }): Promise<boolean> => {
       const live = liveSessionRef.current
       const targetSession = live.session
       if (!targetSession) return false
       return agentWorkspaceProvisioningService.sendWithProvision({
+        preview,
         session: targetSession,
         isEmptyConversation: live.isEmptyConversation,
         onSessionUpdated: (updated) => liveSessionRef.current.onEnvironmentSessionUpdated?.(updated),
         onProvisionError: () => {
           toast.error({ title: t('agent.session.derived_workspace.create_failed') })
         },
-        dispatch: () =>
-          liveSessionRef.current.runtimeSessionId === targetSession.id
-            ? liveSessionRef.current.sendMessage(message, options)
-            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options)
+        dispatch
       })
     },
     [t]
   )
 
-  const sendAgentPrompt = useCallback(
-    async (prompt: string, opts?: { readonly sessionId?: string }): Promise<boolean> => {
-      const trimmed = prompt.trim()
-      if (!trimmed) return false
-      const liveSession = liveSessionRef.current.session
-      if (!liveSession) return false
-      if (opts?.sessionId && opts.sessionId !== liveSession.id) return false
-      return sendMessageWithProvision({ text: trimmed })
+  const sendMessageWithProvision = useCallback<AgentChatRuntimeState['sendMessage']>(
+    async (message, options) => {
+      const targetSession = liveSessionRef.current.session
+      if (!targetSession) return false
+      const preview = {
+        text: message?.text ?? '',
+        files:
+          options?.body?.userMessageParts.flatMap((part) =>
+            part.type === 'file' ? [part.filename ?? part.mediaType] : []
+          ) ?? []
+      }
+      const page = getPageContext?.()
+      if (page?.length && !options?.body?.resendUnsentMessageId) {
+        if (options?.body)
+          options = {
+            ...options,
+            body: { ...options.body, userMessageParts: withPageContext(options.body.userMessageParts, page) }
+          }
+        else message = { text: (message?.text ?? '') + pageContextText(page) }
+      }
+      return runTurnWithProvision(
+        () =>
+          liveSessionRef.current.runtimeSessionId === targetSession.id
+            ? liveSessionRef.current.sendMessage(message, options)
+            : dispatchAgentSessionTurnInBackground(targetSession.id, message, options),
+        preview
+      )
     },
-    [sendMessageWithProvision]
+    [getPageContext, runTurnWithProvision]
   )
 
   const handleSelectEnvironment = useCallback(
@@ -582,7 +614,6 @@ const AgentChat = ({
   const rightPaneTools =
     !centerSurface && (sessionSnapshot || resourcePane) ? (
       <div className="flex items-center gap-2">
-        <AgentSessionHeaderSlots />
         {resourcePaneCount && <ResourcePaneCountButton {...resourcePaneCount} />}
         <AgentRightPane.Shortcuts browserEnabled={browserEnabled} />
       </div>
@@ -647,7 +678,15 @@ const AgentChat = ({
                 localSessionId={sessionSnapshot.id}
                 localView={localView}
                 model={activeModel}
-                workspace={sessionSnapshot.workspace}
+                workspace={
+                  sessionSnapshot.workspace && sessionSnapshot.environment
+                    ? {
+                        ...sessionSnapshot.workspace,
+                        name: sessionSnapshot.environment.name,
+                        path: sessionSnapshot.environment.path
+                      }
+                    : sessionSnapshot.workspace
+                }
                 workspaceId={sessionSnapshot.workspace?.type === 'system' ? null : sessionSnapshot.workspaceId}
                 workspaceChanging={replacingSessionWorkspace || environmentBusy}
                 workspaceWarning={workspaceWarning}
@@ -713,6 +752,7 @@ const AgentChat = ({
         environmentBusy={environmentBusy}
         provisioning={provisioning}
         sendMessageWithProvision={sendMessageWithProvision}
+        runTurnWithProvision={runTurnWithProvision}
         onPendingProvisionChange={handlePendingProvisionChange}
         onSelectEnvironment={handleSelectEnvironment}
         onCancelProvision={handleCancelProvision}
@@ -726,7 +766,6 @@ const AgentChat = ({
     subscriptionUsageRevision,
     model: activeModel,
     onModelChange: handleAgentModelChange,
-    onSendAgentPrompt: sendAgentPrompt,
     center,
     centerClassName,
     centerSurface,
@@ -751,30 +790,17 @@ const AgentChat = ({
     rightPanelDefaultOpen: sessionPaneOpen,
     onRightPanelOpenChange: onSessionPaneOpenChange,
     rightPanelUserOpenIntentSeq: sessionPaneUserOpenIntentSeq,
+    hideRightPane,
     paneManualToggle,
     sessionSnapshot,
     sidePanel,
     topBar: conversationToolbar ?? topBar,
-    topRightTool: rightPaneTools
+    topRightTool: hideRightPane ? undefined : rightPaneTools
   }
-
-  const pluginTabId = useCurrentTabId()
-  const pluginTabActive = useIsActiveTab()
-  const renameForPlugin = useCallback(
-    async (id: string, name: string) => {
-      if (!(await updateSession({ id, name, isNameManuallyEdited: true }, { showSuccessToast: false })))
-        throw new Error('Failed to rename session')
-    },
-    [updateSession]
-  )
 
   return (
     <>
-      <PluginSessionHost
-        session={(!pluginTabId || pluginTabActive) && !sessionSnapshot?.deletedAt ? sessionSnapshot : null}
-        rename={renameForPlugin}>
-        <AgentChatLayout {...layoutProps} />
-      </PluginSessionHost>
+      <AgentChatLayout {...layoutProps} />
       <ResourceEditDialogEventHost />
       <ConfirmDialog
         open={modelSwitchConfirmOpen}
@@ -849,6 +875,7 @@ interface AgentChatSessionCenterProps {
   environmentBusy?: boolean
   provisioning: SessionProvisioningSnapshot
   sendMessageWithProvision: AgentChatRuntimeState['sendMessage']
+  runTurnWithProvision: (dispatch: () => Promise<boolean>) => Promise<boolean>
   onPendingProvisionChange: (next: PendingEnvironmentProvision | null) => void
   onSelectEnvironment: (environmentId: string | null) => void | Promise<void>
   onCancelProvision: () => void
@@ -881,6 +908,7 @@ const AgentChatSessionCenter = ({
   environmentBusy = false,
   provisioning,
   sendMessageWithProvision,
+  runTurnWithProvision,
   onPendingProvisionChange,
   onSelectEnvironment,
   onCancelProvision
@@ -908,22 +936,53 @@ const AgentChatSessionCenter = ({
   const tabId = useCurrentTabId()
   const isActiveTab = useIsActiveTab()
   const sessionId = session.id
-  const allowPluginSend =
-    (!tabId || isActiveTab) &&
-    !session.deletedAt &&
-    !composerPending &&
-    !environmentBusy &&
-    !historyOnly &&
-    !checkingRestore &&
-    !runtime.editing &&
-    !runtime.editBusy &&
-    !runtime.isLoading &&
-    !runtime.isPending
-  useRegisterPluginSender(sessionId, allowPluginSend ? sendMessageWithProvision : undefined)
   const workspacePath = getSessionWorkingDirectory(session)
   const { sendMessage } = runtime
   const sendText = useCallback((text: string) => sendMessage({ text }), [sendMessage])
   const usesSessionLease = localRuntime?.enabled === true && isAcpLocalAgentProtocol(localPresetId)
+  const turnGateRef = useRef({
+    sessionName: session.name,
+    isActive: !tabId || isActiveTab,
+    isEligible:
+      (!tabId || isActiveTab) &&
+      !session.deletedAt &&
+      !composerPending &&
+      !environmentBusy &&
+      !historyOnly &&
+      !checkingRestore &&
+      !runtime.editing &&
+      !runtime.editBusy &&
+      !runtime.isLoading &&
+      !runtime.isPending,
+    runWithProvision: runTurnWithProvision
+  })
+  turnGateRef.current = {
+    sessionName: session.name,
+    isActive: !tabId || isActiveTab,
+    isEligible:
+      (!tabId || isActiveTab) &&
+      !session.deletedAt &&
+      !composerPending &&
+      !environmentBusy &&
+      !historyOnly &&
+      !checkingRestore &&
+      !runtime.editing &&
+      !runtime.editBusy &&
+      !runtime.isLoading &&
+      !runtime.isPending,
+    runWithProvision: runTurnWithProvision
+  }
+  useEffect(
+    () =>
+      registerAgentSessionTurnTarget({
+        sessionId,
+        getSessionName: () => turnGateRef.current.sessionName,
+        isActive: () => turnGateRef.current.isActive,
+        isEligible: () => turnGateRef.current.isEligible,
+        runWithProvision: (dispatch) => turnGateRef.current.runWithProvision(dispatch)
+      }),
+    [sessionId]
+  )
   const canActivateRuntime =
     (!tabId || isActiveTab) &&
     !onStartNewTaskConversation &&
@@ -997,7 +1056,7 @@ const AgentChatSessionCenter = ({
           resendEditedMessage={runtime.resendEditedMessage}
           providerQuotaExhausted={runtime.providerQuotaExhausted}
           aboveControls={
-            canChangeWorkspace ? (
+            canChangeWorkspace && !provisioning.activity ? (
               <WorkspaceEnvironmentComposerBar
                 session={session}
                 leadingControl={
@@ -1067,7 +1126,7 @@ const AgentChatSessionCenter = ({
   )
   const main = (
     <div className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      {isEmptyConversation && (
+      {isEmptyConversation && !provisioning.activity && (
         <div className="pointer-events-none absolute inset-0 z-10">
           <ConversationGreeting
             avatarIcon={
@@ -1101,12 +1160,15 @@ const AgentChatSessionCenter = ({
   return <ConversationStageCenter placement="docked" main={main} composer={composer} />
 }
 
-function AgentConversationShell(props: ComponentProps<typeof ConversationShell>) {
+function AgentConversationShell({
+  hideBottomPane = false,
+  ...props
+}: ComponentProps<typeof ConversationShell> & { readonly hideBottomPane?: boolean }) {
   const bottomMaximized = useOptionalAgentWorkbench()?.dockState.maximizedGroup === 'bottom'
   return (
     <ConversationShell
       {...props}
-      bottomPane={<AgentRightPane.BottomViewport />}
+      bottomPane={hideBottomPane ? undefined : <AgentRightPane.BottomViewport />}
       bottomPaneMaximized={bottomMaximized}
     />
   )
@@ -1118,7 +1180,6 @@ function AgentChatLayout({
   subscriptionUsageRevision,
   model,
   onModelChange,
-  onSendAgentPrompt,
   center,
   centerClassName,
   centerSurface,
@@ -1141,6 +1202,7 @@ function AgentChatLayout({
   rightPanelDefaultOpen,
   onRightPanelOpenChange,
   rightPanelUserOpenIntentSeq,
+  hideRightPane = false,
   paneManualToggle,
   sessionSnapshot,
   sidePanel,
@@ -1153,7 +1215,6 @@ function AgentChatLayout({
       browserEnabled={browserEnabled}
       model={model}
       onModelChange={onModelChange}
-      onSendAgentPrompt={onSendAgentPrompt}
       conversationState={conversationState}
       isStreaming={isStreaming}
       streamingLayers={streamingLayers}
@@ -1179,7 +1240,7 @@ function AgentChatLayout({
       agentAvatar={
         activeAgent ? getAgentAvatarFromConfiguration(activeAgent.configuration, activeAgent.avatarSrc) : undefined
       }
-      present={!centerSurface}
+      present={!centerSurface && !hideRightPane}
       revealRequest={resourcePaneRevealRequest}>
       <AgentConversationShell
         transparentNavigation={!!minimalMode}
@@ -1191,6 +1252,7 @@ function AgentChatLayout({
         pane={pane}
         paneOpen={paneOpen}
         panePosition={panePosition}
+        hideBottomPane={hideRightPane}
         hideLeftPane={centerSurface?.hideLeftPane}
         onPaneCollapse={onPaneCollapse}
         onPaneAutoCollapseChange={onPaneAutoCollapseChange}
@@ -1200,7 +1262,7 @@ function AgentChatLayout({
         showTopRightToolWhenPaneOpen
         center={<ChatLayoutModeProvider>{center}</ChatLayoutModeProvider>}
         sidePanel={sidePanel}
-        rightPane={<AgentRightPane.Viewport />}
+        rightPane={hideRightPane ? undefined : <AgentRightPane.Viewport />}
         centerId={centerSurface?.id}
         centerRef={centerSurface?.ref}
         centerClassName={centerClassName}

@@ -9,7 +9,7 @@ import {
   getComposerDockMotionAttributes,
   useComposerDockMotionTransition
 } from '@renderer/components/chat/motion/composerDockMotion'
-import { useOptionalQuickPanel } from '@renderer/components/QuickPanel'
+import { useOptionalQuickPanelSession } from '@renderer/components/QuickPanel'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { cn } from '@renderer/utils/style'
 
@@ -66,7 +66,7 @@ export default function ComposerDockTransitionFrame({
   const hasComposer = Boolean(composer)
   const dockMotionTransition = useComposerDockMotionTransition(placement)
   const dockMotionAttributes = getComposerDockMotionAttributes(dockMotionTransition)
-  const quickPanel = useOptionalQuickPanel()
+  const quickPanel = useOptionalQuickPanelSession()
   const fadeEnd = minimalHome ? bottomOverlayInsets?.contentBottomPadding : undefined
   const messageMask =
     fadeEnd === undefined

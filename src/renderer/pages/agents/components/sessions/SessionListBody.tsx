@@ -109,7 +109,7 @@ export function SessionListBody({
         sidebarPinned={sidebarSessionFavoriteIdSet.has(session.id)}
         onPress={setActiveSessionId}
         sessionMenuActions={sessionMenuActions}
-        taskConversation={taskConversations.get(session.id)}
+        taskConversations={taskConversations.get(session.id)}
       />
     ),
     [

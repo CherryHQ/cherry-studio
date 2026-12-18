@@ -53,7 +53,11 @@ describe('scheduled task conversation', () => {
 
     render(<SessionAutomationsList scheduledTasks={bindings} onOpenTask={onOpenTask} />)
 
-    expect(screen.getByText(i18next.t('scheduledTasks.run.running', { minutes: 5 }))).toBeVisible()
+    expect(
+      screen.getByText(
+        `${i18next.t('agent.tasks.runSummary.running')} ${i18next.t('scheduledTasks.run.elapsed', { minutes: 5 })}`
+      )
+    ).toBeVisible()
     expect(screen.getByText(i18next.t('scheduledTasks.conversation.queued'))).toBeVisible()
     expect(screen.getByText(i18next.t('agent.tasks.status.paused'))).toBeVisible()
     expect(screen.getByText(i18next.t('scheduledTasks.missedTime'))).toBeVisible()
@@ -69,11 +73,22 @@ describe('scheduled task conversation', () => {
     expect(onOpenTask).toHaveBeenCalledWith('paused-task')
   })
 
-  it('derives automations indicator severity from scheduled tasks and event watches', () => {
-    expect(getAutomationsIndicator([{ task: task('missed', 'missed', 'conv') }], [])).toBe('warning')
+  it('derives automations indicator severity across multiple bound tasks', () => {
     expect(
       getAutomationsIndicator(
-        [{ task: task('active', 'active', 'conv'), run: { taskId: 'active', startedAt: null } }],
+        [
+          { task: task('running', 'active', 'conv'), run: { taskId: 'running', startedAt: minutesAgo(1) } },
+          { task: task('missed', 'missed', 'conv') }
+        ],
+        []
+      )
+    ).toBe('warning')
+    expect(
+      getAutomationsIndicator(
+        [
+          { task: task('paused', 'paused', 'conv') },
+          { task: task('queued', 'active', 'conv'), run: { taskId: 'queued', startedAt: null } }
+        ],
         []
       )
     ).toBe('active')
@@ -89,7 +104,29 @@ describe('scheduled task conversation', () => {
       [{ task: task('daily', 'active', 'conv') }, formatRunWhen('2026-12-17T09:00:00Z', i18next.t)]
     ] as const
     for (const [binding, text] of cases) {
-      const { unmount } = render(<TaskConversationStatus binding={binding} />)
+      const { unmount } = render(<TaskConversationStatus bindings={[binding]} />)
+      expect(screen.getByTestId('scheduled-task-conversation-status')).toHaveTextContent(text)
+      unmount()
+    }
+  })
+
+  // Catches a row of several tasks showing a pause or a later run over the one that runs next.
+  it('ends the row of several tasks with a run in progress, then the soonest run, then a pause, then the end', () => {
+    const soon = { ...task('soon', 'active', 'conv'), nextRun: '2026-12-16T12:00:00Z' }
+    const cases = [
+      [[task('later', 'active', 'conv'), soon], formatRunWhen('2026-12-16T12:00:00Z', i18next.t)],
+      [
+        [task('paused', 'paused', 'conv'), task('later', 'active', 'conv')],
+        formatRunWhen('2026-12-17T09:00:00Z', i18next.t)
+      ],
+      [[task('ended', 'completed', 'conv'), task('paused', 'paused', 'conv')], i18next.t('agent.tasks.status.paused')],
+      [[soon, task('busy', 'paused', 'conv')], i18next.t('agent.tasks.runSummary.running'), 'busy']
+    ] as const
+    for (const [tasks, text, runningId] of cases) {
+      const bindings = tasks.map((item) =>
+        item.id === runningId ? { task: item, run: { taskId: item.id, startedAt: minutesAgo(1) } } : { task: item }
+      )
+      const { unmount } = render(<TaskConversationStatus bindings={bindings} />)
       expect(screen.getByTestId('scheduled-task-conversation-status')).toHaveTextContent(text)
       unmount()
     }
@@ -99,7 +136,7 @@ describe('scheduled task conversation', () => {
   it('keeps the unread dot beside a run in progress', () => {
     render(
       <TaskConversationStatus
-        binding={{ task: task('daily', 'active', 'conv'), run: { taskId: 'daily', startedAt: minutesAgo(1) } }}
+        bindings={[{ task: task('daily', 'active', 'conv'), run: { taskId: 'daily', startedAt: minutesAgo(1) } }]}
         unread
       />
     )

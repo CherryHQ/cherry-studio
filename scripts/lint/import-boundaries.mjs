@@ -3,9 +3,9 @@ import { builtinModules } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import * as typescriptParser from '@typescript-eslint/parser'
 import { createTypeScriptImportResolver } from 'eslint-import-resolver-typescript'
 import importX from 'eslint-plugin-import-x'
+import { parseSync, visitorKeys } from 'oxc-parser'
 
 import { structuredCloneGlobal, structuredCloneProperties } from './copy.mjs'
 
@@ -62,6 +62,42 @@ const boundarySettings = {
   ]
 }
 const cycleSettings = { ...boundarySettings, 'import-x/extensions': ['.js', '.jsx', '.ts', '.tsx'] }
+
+// import-x parses each dependency into ESLint SourceCode and prints cycle routes by line,
+// so the oxc AST needs ESLint ranges, locations, and token arrays.
+const dependencyParser = {
+  meta: { name: 'import-boundaries/oxc-dependency-parser' },
+  parseForESLint(code, { filePath }) {
+    const { program, comments, errors } = parseSync(filePath, code, { range: true })
+    if (errors.length > 0) throw new SyntaxError(errors[0].message)
+    const lineStarts = [0]
+    for (const match of code.matchAll(/\r\n|[\n\r\u2028\u2029]/g)) lineStarts.push(match.index + match[0].length)
+    const position = (offset) => {
+      let low = 0
+      let high = lineStarts.length - 1
+      while (low < high) {
+        const middle = (low + high + 1) >> 1
+        if (lineStarts[middle] <= offset) low = middle
+        else high = middle - 1
+      }
+      return { line: low + 1, column: offset - lineStarts[low] }
+    }
+    const locate = (node) => {
+      node.range = [node.start, node.end]
+      node.loc = { start: position(node.start), end: position(node.end) }
+    }
+    const visit = (node) => {
+      locate(node)
+      for (const key of visitorKeys[node.type] ?? []) {
+        const child = node[key]
+        for (const item of Array.isArray(child) ? child : [child]) if (item?.type) visit(item)
+      }
+    }
+    visit(program)
+    comments.forEach(locate)
+    return { ast: { ...program, comments, tokens: [] }, visitorKeys }
+  }
+}
 // Two independent gates: block1 (layer edges) is enforced as error — Stage 1 cleared it; block2 (sibling pages) stays warn until features-ization.
 const RENDERER_BOUNDARY = 'error'
 const PAGE_SIBLING = process.env.RENDERER_PAGE_SIBLING_ERROR ? 'error' : 'warn'
@@ -91,6 +127,12 @@ const BAN_MCP_SDK_V1 = {
 const BAN_WEB_SEARCH_INTERNALS = {
   group: ['**/packages/web-search/src/**', '@cherrystudio/web-search/src/**', '@cherrystudio/web-search/dist/**'],
   message: 'Use the public @cherrystudio/web-search entries instead of importing package internals.'
+}
+// Classic TypeScript 5.9 stays installed only for lint plugin peers and the editor SDK; code uses the 7.1 API.
+const BAN_CLASSIC_TYPESCRIPT = {
+  regex: '^typescript(?:/|$)',
+  message:
+    'Use the TypeScript 7.1 API from @typescript/native/* (sync, ast, fs). The root `typescript` package is the classic 5.9 compiler kept only for lint plugin peers and the editor SDK.'
 }
 
 const BAN_ACP_SDK = {
@@ -168,7 +210,7 @@ const BAN_CONCRETE_PLUGINS_IN_RENDERER = [
   }
 ]
 
-const workspaceImportPatterns = [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
+const workspaceImportPatterns = [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS, BAN_CLASSIC_TYPESCRIPT]
 
 const PLUGIN_ISOLATION_MESSAGE =
   'Plugins are physically isolated from host internals and sibling implementations. Depend only on @cherrystudio/plugin-sdk public exports or @cherrystudio/plugin-*/contract.'
@@ -201,6 +243,10 @@ const PLUGIN_COMMON_ISOLATION_PATTERNS = [
       '@cherrystudio/plugin-sdk/dist/**'
     ],
     message: PLUGIN_ISOLATION_MESSAGE
+  },
+  {
+    group: ['@cherrystudio/plugin-sdk/host', '@cherrystudio/plugin-sdk/host/**'],
+    message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of host assembly APIs.'
   },
   {
     regex: NOT_SDK_AND_NOT_CONTRACT_PLUGIN_REGEX,
@@ -309,6 +355,7 @@ const baseMainImportPatterns = [
 const mainImportPatterns = [...baseMainImportPatterns, ...BAN_CONCRETE_PLUGINS_IN_MAIN]
 const utilityImportPatterns = [
   BAN_WEB_SEARCH_INTERNALS,
+  BAN_CLASSIC_TYPESCRIPT,
   BAN_RENDERER_FROM_MAIN,
   BAN_DRIZZLE_MIGRATOR,
   BAN_PLUGIN_MAIN_CONTRACTS,
@@ -348,8 +395,7 @@ const AGENT_BEHAVIOR_IMPORTS = {
     }))
   ],
   patterns: [
-    BAN_MCP_SDK_V1,
-    BAN_WEB_SEARCH_INTERNALS,
+    ...workspaceImportPatterns,
     {
       group: [
         'node:*',
@@ -482,8 +528,7 @@ export const overrides = [
         'error',
         {
           patterns: [
-            BAN_MCP_SDK_V1,
-            BAN_WEB_SEARCH_INTERNALS,
+            ...workspaceImportPatterns,
             {
               group: ['@cherrystudio/plugin-sdk', '@cherrystudio/plugin-sdk/**', '**/packages/plugin-sdk/**'],
               message: 'Shared code must depend on protocol types, not the plugin SDK.'
@@ -551,11 +596,11 @@ export const overrides = [
     }
   },
   {
-    // Workspace packages and repository scripts follow the same MCP v1 ban as src/.
+    // Workspace packages and repository scripts follow the same workspace import bans as src/.
     files: [
-      'packages/**/*.{ts,tsx}',
+      'packages/**/*.{ts,tsx,mts,mjs}',
       'native/system-speech/**/*.{ts,tsx}',
-      'scripts/**/*.{ts,tsx}',
+      'scripts/**/*.{ts,tsx,mts,mjs}',
       'tests/**/*.{ts,tsx}',
       'v2-refactor-temp/**/*.{ts,tsx}'
     ],
@@ -563,7 +608,7 @@ export const overrides = [
       'eslint/no-restricted-imports': [
         'error',
         {
-          patterns: [BAN_MCP_SDK_V1, BAN_WEB_SEARCH_INTERNALS]
+          patterns: workspaceImportPatterns
         }
       ]
     }
@@ -577,6 +622,7 @@ export const overrides = [
         {
           patterns: [
             BAN_MCP_SDK_V1,
+            BAN_CLASSIC_TYPESCRIPT,
             {
               group: [
                 'node:*',
@@ -613,8 +659,7 @@ export const overrides = [
         'error',
         {
           patterns: [
-            BAN_MCP_SDK_V1,
-            BAN_WEB_SEARCH_INTERNALS,
+            ...workspaceImportPatterns,
             {
               group: FILE_PREVIEW_HOST_IMPORTS,
               message: 'File preview must use its portable source and host callbacks.'
@@ -652,8 +697,7 @@ export const overrides = [
         'error',
         {
           patterns: [
-            BAN_MCP_SDK_V1,
-            BAN_WEB_SEARCH_INTERNALS,
+            ...workspaceImportPatterns,
             {
               group: [
                 ...FILE_PREVIEW_HOST_IMPORTS,
@@ -1492,6 +1536,36 @@ export const overrides = [
     }
   },
   {
+    files: ['plugins/*/src/**/*.{ts,tsx}'],
+    excludeFiles: ['plugins/**/__tests__/**', 'plugins/**/*.test.*'],
+    rules: {
+      'no-restricted-properties': [
+        'error',
+        ...structuredCloneProperties,
+        {
+          object: 'window',
+          property: 'api',
+          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.api.'
+        },
+        {
+          object: 'window',
+          property: 'electron',
+          message: 'Plugins must use @cherrystudio/plugin-sdk/ui hooks instead of window.electron.'
+        },
+        {
+          object: 'window',
+          property: 'dispatchEvent',
+          message: 'Plugins must use in-module listeners or typed plugin events instead of window.dispatchEvent.'
+        },
+        {
+          object: 'window',
+          property: 'localStorage',
+          message: 'Plugins must use usePersistCache or plugin storage instead of window.localStorage.'
+        }
+      ]
+    }
+  },
+  {
     files: ['packages/protocol/src/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': [
@@ -1588,6 +1662,20 @@ export const overrides = [
         }
       ]
     }
+  },
+  {
+    env: {
+      browser: true
+    },
+    files: ['packages/plugin-sdk/src/host/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [...workspaceImportPatterns, PLUGIN_UI_BAN]
+        }
+      ]
+    }
   }
 ]
 
@@ -1605,7 +1693,7 @@ export default {
               const listeners = rule.create(
                 Object.create(context, {
                   settings: { value: cycleSettings },
-                  languageOptions: { value: { ...context.languageOptions, parser: typescriptParser } }
+                  languageOptions: { value: { ...context.languageOptions, parser: dependencyParser } }
                 })
               )
               // Oxlint checks the static graph. Follow the omitted literal dynamic edges here.

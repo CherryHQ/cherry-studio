@@ -12,9 +12,7 @@ import { AgentPromptOverridesPatchSchema, AgentPromptOverridesSchema } from '@sh
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { LocalAgentAccountSchema, LocalAgentConfigurationSchema, LocalAgentRuntimeSchema } from '@shared/ai/localAgent'
 import {
-  type AgentTaskRunContextSource,
   AgentTaskRunFilterSchema,
-  type AgentTaskRunFreshReason,
   AgentTaskRunReportStateSchema,
   AgentTaskRunTriggerSchema
 } from '@shared/data/api/schemas/agentTaskRuns'
@@ -230,6 +228,9 @@ export type TaskRunSummary =
   | { status: 'running' }
   | { status: 'completed' | 'failed' | 'cancelled' | 'skipped'; finishedAt: string }
 export type ScheduledTaskListItem = ScheduledTaskEntity & { runSummary: TaskRunSummary | null }
+/** Settled runs fired in the last 7 days, by outcome; `failed` includes interrupted runs, `missed` counts missed fires. */
+export type TaskRecentOutcomes = { completed: number; failed: number; missed: number }
+export type ScheduledTaskDetail = ScheduledTaskListItem & { recentOutcomes: TaskRecentOutcomes }
 
 export const TaskRunLogEntitySchema = z.strictObject({
   id: z.string(),
@@ -266,11 +267,11 @@ export type AgentTaskRunProcessStep =
   | { kind: 'text'; text: string }
   | { kind: 'tool'; name: string; input: string | null; failed: boolean }
 
-/** How a run started and what it did, for "View run process". */
+/** What a run did, for "View run process". */
 export type AgentTaskRunProcess = {
-  contextSource: AgentTaskRunContextSource | null
-  contextReason: AgentTaskRunFreshReason | null
   steps: AgentTaskRunProcessStep[]
+  /** When retention clears this process; null while the run is still active. */
+  clearsAt: string | null
 }
 
 /** What the scheduled tasks page flags: unread reports per task and the runs in progress. */
@@ -429,7 +430,7 @@ export type AgentSchemas = {
     }
   }
 
-  /** List runs across every scheduled task, newest planned time first (paginated) */
+  /** Page task runs by descending start time, using scheduled time until a run starts. */
   '/agent-task-runs': {
     GET: {
       query?: ListAgentTaskRunsQuery
@@ -462,7 +463,15 @@ export type AgentSchemas = {
   '/agent-tasks/:taskId': {
     GET: {
       params: { taskId: string }
-      response: ScheduledTaskListItem
+      response: ScheduledTaskDetail
+    }
+  }
+
+  /** How many conversations deleting the task with its related conversations would remove */
+  '/agent-tasks/:taskId/related-conversations': {
+    GET: {
+      params: { taskId: string }
+      response: { count: number }
     }
   }
 

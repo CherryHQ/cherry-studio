@@ -46,7 +46,7 @@ function scheduledTaskSubtitle({ task, run }: TaskConversation, t: TFunction): s
   if (run) {
     if (!run.startedAt) return t('scheduledTasks.conversation.queued')
     const minutes = Math.max(1, Math.round((Date.now() - new Date(run.startedAt).getTime()) / 60_000))
-    return t('scheduledTasks.run.running', { minutes })
+    return `${t('agent.tasks.runSummary.running')} ${t('scheduledTasks.run.elapsed', { minutes })}`
   }
   if (task.status === 'paused') return t('agent.tasks.status.paused')
   if (task.status === 'missed') return t('scheduledTasks.missedTime')
@@ -59,6 +59,15 @@ function renderScheduledTaskIcon({ task, run }: TaskConversation) {
   if (task.status === 'missed') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
   if (task.status === 'paused') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
   return <AlarmClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+}
+
+function renderWatchIcon(watch: McpEventSubscriptionSummary) {
+  if (watch.status === 'active') return <Radio aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+  if (watch.status === 'error') return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-error" />
+  if (watch.status === 'circuit_open' || (watch.status === 'paused' && watch.lastError?.trim())) {
+    return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-warning" />
+  }
+  return <Pause aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
 }
 
 /**
@@ -122,16 +131,18 @@ export function SessionAutomationsList({
       })}
 
       {watches.map((watch) => {
+        const errorReason =
+          watch.status === 'paused' || watch.status === 'circuit_open' || watch.status === 'error'
+            ? watch.lastError?.trim()
+            : undefined
         const detail =
-          (watch.status === 'circuit_open' || watch.status === 'error' ? watch.lastError?.trim() : undefined) ||
-          watch.instruction?.trim() ||
-          t(WATCH_STATUS_LABEL_KEYS[watch.status])
+          (watch.status === 'active' && watch.instruction?.trim()) || t(WATCH_STATUS_LABEL_KEYS[watch.status])
         const subtitle = [watch.serverName, detail].filter(Boolean).join(' · ')
         return (
           <div key={watch.id} className="space-y-1 px-1 py-0.5 text-xs">
             <div className="flex min-w-0 items-center justify-between gap-1.5">
               <div className="flex min-w-0 items-center gap-1.5">
-                <Radio aria-hidden="true" className="size-3.5 shrink-0 text-primary" />
+                {renderWatchIcon(watch)}
                 <span className="truncate font-medium text-foreground" title={watch.eventName}>
                   {watch.eventName}
                 </span>
@@ -179,6 +190,16 @@ export function SessionAutomationsList({
                 {subtitle}
               </p>
             </div>
+            {errorReason && (
+              <p
+                className={cn(
+                  'line-clamp-2 break-words pl-5 text-[11px] leading-snug',
+                  watch.status === 'error' ? 'text-error' : 'text-warning'
+                )}
+                title={errorReason}>
+                {errorReason}
+              </p>
+            )}
           </div>
         )
       })}

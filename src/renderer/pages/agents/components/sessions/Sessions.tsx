@@ -3,7 +3,6 @@ import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState
 import { useTranslation } from 'react-i18next'
 
 import { Tooltip } from '@cherrystudio/ui'
-import { cacheService } from '@data/CacheService'
 import { loggerService } from '@logger'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
@@ -61,6 +60,7 @@ import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { useRetainWorkspaceEnvironmentCatalogs } from '@renderer/hooks/useWorkspaceEnvironmentCatalog'
 import { ipcApi } from '@renderer/ipc'
 import type { AgentSessionExportOptions } from '@renderer/services/agentSessionExport'
+import { isAgentSessionBusy } from '@renderer/services/agentTurns'
 import {
   restoreRecycleBinItem,
   restoreRecycleBinItems,
@@ -112,10 +112,7 @@ import {
   getSidebarShortcutResourceIds,
   SIDEBAR_SHORTCUT_PROVIDER_IDS
 } from '@renderer/utils/sidebar'
-import { AGENT_SESSION_STREAM_TOPIC_CACHE_KEY } from '@shared/ai/agentSessionStreamTopic'
-import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { isProtectedBuiltinAgentRole } from '@shared/ai/builtinAgent'
-import { classifyTurn } from '@shared/ai/transport'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentSessionEntity } from '@shared/data/api/schemas/agentSessions'
@@ -179,14 +176,6 @@ type SessionsProps = ControlledSessionsProps
 const EMPTY_CUSTOM_GROUP_TARGETS: readonly { id: string; name: string }[] = []
 
 const logger = loggerService.withContext('AgentSessions')
-
-function isAgentSessionBusy(sessionId: string): boolean {
-  const topicId =
-    cacheService.getShared(AGENT_SESSION_STREAM_TOPIC_CACHE_KEY(sessionId)) ?? buildAgentSessionTopicId(sessionId)
-  const entry = cacheService.getShared(`topic.stream.statuses.${topicId}` as const)
-  const flags = classifyTurn(entry?.status)
-  return flags.isStreamLive || flags.isAwaitingApproval || (entry?.awaitingApprovalAnchors?.length ?? 0) > 0
-}
 
 function permanentAgentDeleteError(err: unknown, message: (key: string) => string): Error {
   if (isAgentNotFoundError(err)) return new Error(message('recycle_bin.delete.stale'))
@@ -685,15 +674,15 @@ const Sessions = ({
 
   const handleDeleteSession = useCallback(
     async (id: string) => {
-      const boundTask = boundTasks.get(id)
-      let taskToDelete: ScheduledTaskEntity | undefined
-      if (boundTask) {
+      const tasks = boundTasks.get(id) ?? []
+      let tasksToDelete: readonly ScheduledTaskEntity[] = []
+      if (tasks.length > 0) {
         const choice = await boundConversationArchivePopup.show({
           conversationName: sessionItemsRef.current.find((session) => session.id === id)?.name || t('common.unnamed'),
-          taskName: boundTask.name
+          taskNames: tasks.map((task) => task.name)
         })
         if (!choice) return
-        if (choice.deleteTask) taskToDelete = boundTask
+        if (choice.deleteTask) tasksToDelete = tasks
       }
       const { deletedSession, replacement, wasActive, preservesFileWorkspace } = planSessionRemoval(id)
 
@@ -718,7 +707,7 @@ const Sessions = ({
               refresh: reload
             })
         })
-        if (taskToDelete) await deleteTask(taskToDelete.agentId, taskToDelete.id)
+        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
       }
 
       // Switch away from the URL-bound session before deletion so its invalidation cannot trigger
@@ -753,7 +742,7 @@ const Sessions = ({
   )
 
   const runPermanentDelete = useCallback(
-    async (id: string, boundTask?: ScheduledTaskEntity) => {
+    async (id: string, tasksToDelete: readonly ScheduledTaskEntity[] = []) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
       if (!latest) {
         await reload().catch(() => undefined)
@@ -776,7 +765,7 @@ const Sessions = ({
           await reload().catch(() => undefined)
           throw new Error(t('recycle_bin.delete.stale'))
         }
-        if (boundTask) await deleteTask(boundTask.agentId, boundTask.id)
+        for (const task of tasksToDelete) await deleteTask(task.agentId, task.id)
         // Tabs close inside deleteSessionWithOutcome only when this id was actually deleted.
         // Invalidation can clear the current id while the user is still on the deleted session.
         const current = activeSessionIdRef.current
@@ -808,20 +797,20 @@ const Sessions = ({
       setDeletingSessionId(id)
       const current = sessionItemsRef.current.find((session) => session.id === id)
       try {
-        const boundTask = boundTasks.get(id)
+        const tasks = boundTasks.get(id) ?? []
         await permanentDeletePopup.show({
           kind: 'conversation',
           target: 'session',
           workspace: current?.workspace,
           environment: current?.environment,
           sessionId: id,
-          boundTaskName: boundTask?.name,
+          boundTaskNames: tasks.map((task) => task.name),
           name: current
             ? !current.isNameManuallyEdited && !current.name.trim()
               ? t('agent.session.new')
               : current.name
             : t('common.unnamed'),
-          action: (deleteBoundTask) => runPermanentDelete(id, deleteBoundTask ? boundTask : undefined)
+          action: (deleteBoundTask) => runPermanentDelete(id, deleteBoundTask ? tasks : [])
         })
       } finally {
         permanentDeleteLockRef.current = false

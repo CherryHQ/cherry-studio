@@ -1,6 +1,6 @@
 import { memo, type ReactNode, useMemo } from 'react'
 
-import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/ui'
+import { PluginScopeProvider } from '@cherrystudio/plugin-sdk/host'
 import { agentSessionDetailsSlot, useAgentSessionScope } from '@cherrystudio/plugin-sdk/ui/agent'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {

@@ -257,7 +257,7 @@ const { confirmActionShow } = vi.hoisted(() => ({
 vi.mock('@renderer/components/popups/ConfirmActionPopup', () => ({ default: { show: confirmActionShow } }))
 
 const boundConversationMocks = vi.hoisted(() => ({
-  boundTasks: new Map<string, { id: string; agentId: string; name: string }>(),
+  boundTasks: new Map<string, { id: string; agentId: string; name: string }[]>(),
   archivePopup: { show: vi.fn() },
   deleteTask: vi.fn()
 }))
@@ -1246,11 +1246,11 @@ describe('HistoryRecordsView agent mode', () => {
     'asks before archiving a conversation a task reports to (%o)',
     async (choice) => {
       const user = userEvent.setup()
-      boundConversationMocks.boundTasks.set('session-alpha', { id: 'task-daily', agentId: 'agent-1', name: 'Daily' })
+      boundConversationMocks.boundTasks.set('session-alpha', [{ id: 'task-daily', agentId: 'agent-1', name: 'Daily' }])
       boundConversationMocks.archivePopup.show.mockResolvedValue(choice)
       setupAgentHistory({ activeRecordId: 'session-alpha' })
 
-      const alphaMenu = screen.getByText('Alpha session').closest('[data-testid="context-menu"]')
+      const alphaMenu = openRowMenu(screen.getByText('Alpha session'))
       const menuContent = alphaMenu?.querySelector('[data-testid="context-menu-content"]')
       await user.click(within(menuContent as HTMLElement).getByRole('button', { name: 'Archive' }))
       await act(async () => {
@@ -1260,7 +1260,7 @@ describe('HistoryRecordsView agent mode', () => {
       await vi.waitFor(() =>
         expect(boundConversationMocks.archivePopup.show).toHaveBeenCalledWith({
           conversationName: 'Alpha session',
-          taskName: 'Daily'
+          taskNames: ['Daily']
         })
       )
       if (choice === null) {

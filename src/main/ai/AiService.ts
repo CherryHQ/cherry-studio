@@ -202,7 +202,7 @@ export function resolveRequiredNativeFileSupport(
  * prefix); widen (e.g. `.`→`-`) only if a real collision surfaces.
  */
 function bareModelKey(apiModelId: string | undefined): string {
-  const id = apiModelId ?? ''
+  const id = apiModelId?.trim() ?? ''
   const afterSlash = id.includes('/') ? id.slice(id.lastIndexOf('/') + 1) : id
   return afterSlash.toLowerCase()
 }
@@ -358,8 +358,14 @@ function createProviderCallHandler(context: AiUsageCaptureContext, hasInputImage
  * Claude-on-Vertex). Enrichment-type overrides collapse onto their live twin via
  * `bareModelKey`, so only genuinely-missing models are added.
  */
-export function mergeProviderModelsWithRegistry(remote: Partial<Model>[], registry: Model[]): Partial<Model>[] {
-  const seen = new Set(remote.map((m) => bareModelKey(m.apiModelId)))
+export function mergeProviderModelsWithRegistry(
+  remote: Partial<Model>[],
+  registry: Model[],
+  excludedModelIds: readonly string[] = []
+): Partial<Model>[] {
+  const seen = new Set(
+    [...remote.map((m) => bareModelKey(m.apiModelId)), ...excludedModelIds.map(bareModelKey)].filter(Boolean)
+  )
   const missing = registry.filter((m) => !seen.has(bareModelKey(m.apiModelId)))
   return missing.length > 0 ? [...remote, ...missing] : remote
 }
@@ -1875,18 +1881,15 @@ export class AiService extends BaseService {
       }
     }
     const remote = await listModelsFromProvider(provider, undefined, { throwOnError: request.throwOnError })
-    if (!provider.supplementModelsFromRegistry) {
-      return remote
+    let models = remote.models
+    if (provider.supplementModelsFromRegistry) {
+      const registryModels = providerRegistryService.listProviderRegistryModels({
+        providerId,
+        presetProviderId: provider.presetProviderId ?? null
+      })
+      models = mergeProviderModelsWithRegistry(remote.models, registryModels, remote.excludedModelIds)
     }
-    const registryModels = providerRegistryService.listProviderRegistryModels({
-      providerId,
-      presetProviderId: provider.presetProviderId ?? null
-    })
-    // Catalog supplementation must not hide the provider's skipped-model notice.
-    return {
-      models: mergeProviderModelsWithRegistry(remote.models, registryModels),
-      ...(remote.skippedModels ? { skippedModels: remote.skippedModels } : {})
-    }
+    return remote.skippedModels ? { models, skippedModels: remote.skippedModels } : { models }
   }
 
   /** Captures one model configuration for related probes without re-reading changing settings. */

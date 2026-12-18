@@ -7,5 +7,10 @@ export const entries: SettingsSearchEntry[] = [
     titleKey: 'settings.labs.mode',
     descriptionKey: 'settings.labs.description',
     aliases: ['极简模式', '效率模式', 'minimal', 'efficiency']
+  },
+  {
+    anchorId: 'tab-style',
+    titleKey: 'settings.labs.tab_style',
+    aliases: ['悬浮式', '一体式', '标签栏', 'floating tabs', 'connected tabs', 'tab bar']
   }
 ]

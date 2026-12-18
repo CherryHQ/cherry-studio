@@ -23,7 +23,7 @@ import type {
   ToolStateKey
 } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
-import { useQuickPanel } from '@renderer/components/QuickPanel'
+import { useQuickPanel, useQuickPanelSession } from '@renderer/components/QuickPanel'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import type { Assistant } from '@renderer/types/assistant'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -215,19 +215,13 @@ export { ComposerToolDerivedStateProvider }
 
 export const ComposerToolFooterActionsSync = () => {
   const { getFooterActions, version } = useComposerToolProviderLaunchers()
-  const quickPanel = useQuickPanel()
-  const { symbol, updateFooterActions } = quickPanel
+  const { symbol, updateFooterActions } = useQuickPanel()
 
   useLayoutEffect(() => {
-    if (!symbol) {
-      updateFooterActions([])
-      return
-    }
-
-    updateFooterActions(getFooterActions(symbol))
-
-    return () => updateFooterActions([])
+    updateFooterActions(symbol ? getFooterActions(symbol) : [])
   }, [getFooterActions, symbol, updateFooterActions, version])
+
+  useLayoutEffect(() => () => updateFooterActions([]), [updateFooterActions])
 
   return null
 }
@@ -327,7 +321,7 @@ const getSortedLaunchers = (
 
 export function useComposerToolLauncherController() {
   const triggers = useComposerToolProviderLaunchers()
-  const quickPanel = useQuickPanel()
+  const { getSnapshot } = useQuickPanelSession()
 
   const getLaunchers = useCallback(
     (source?: ComposerToolLauncherActionOptions['source']) => getSortedLaunchers(triggers, source),
@@ -342,7 +336,7 @@ export function useComposerToolLauncherController() {
       }
     ) => {
       launcher.action?.({
-        quickPanel: options.quickPanel ?? quickPanel,
+        quickPanel: options.quickPanel ?? getSnapshot(),
         inputAdapter: options.inputAdapter,
         triggerInfo: options.triggerInfo,
         parentPanel: options.parentPanel,
@@ -351,7 +345,7 @@ export function useComposerToolLauncherController() {
         source: options.source
       })
     },
-    [quickPanel]
+    [getSnapshot]
   )
 
   return { getLaunchers, dispatchLauncher }
@@ -443,6 +437,10 @@ export const ComposerToolMenu = ({ unifiedPanelControl }: ComposerToolMenuProps)
         minimalHome && 'bg-muted'
       )}
       aria-label={t('settings.quickPanel.title')}
+      onMouseDown={(event) => {
+        // The editor owns panel navigation. Keep its selection and avoid a blur/refocus round trip.
+        if (event.button === 0) event.preventDefault()
+      }}
       onClick={() => unifiedPanelControl.open()}>
       <Plus size={18} className="text-current" />
     </button>

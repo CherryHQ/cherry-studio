@@ -203,6 +203,7 @@ export type UseCacheSchema = {
   'agent.session.waiting_id_map': Record<string, boolean>
   'local_agent.versions': Record<string, { path: string; current?: string; latest?: string; canUpgrade: boolean }>
   'code_cli.versions': Record<string, { snapshot?: BinaryToolSnapshot; latest?: string }>
+  'agent.prompt_suggestion.${sessionId}': { turnKey: string; text: string } | null
   // Per-session composer draft. Renderer memory only; app restart discards it.
   'agent.composer_draft.${sessionId}': CacheValueTypes.CacheAgentComposerDraft
   // Unsubmitted AskUserQuestion answers. Renderer memory only; cleared on submit/dismiss.
@@ -308,6 +309,7 @@ export const DefaultUseCache: UseCacheSchema = {
   'agent.session.waiting_id_map': {},
   'local_agent.versions': {},
   'code_cli.versions': {},
+  'agent.prompt_suggestion.${sessionId}': null,
   'agent.composer_draft.${sessionId}': {
     text: '',
     tokens: [],

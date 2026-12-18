@@ -49,6 +49,7 @@ export function InterfaceModeControl({ labelledBy, size }: { labelledBy: string;
 
 export function LabsSettings() {
   const { t } = useTranslation()
+  const [isTabStyleConnected, setIsTabStyleConnected] = usePreference('ui.tabs.connected')
 
   return (
     <SettingsContentColumn>
@@ -63,6 +64,23 @@ export function LabsSettings() {
           <div className="ml-auto shrink-0">
             <InterfaceModeControl labelledBy="interface-mode-label" size="sm" />
           </div>
+        </SettingRow>
+        <SettingDivider className={settingsFlatDividerClassName} />
+        <SettingRow id="setting-labs-tab-style">
+          <SettingRowTitle id="tab-style-label">{t('settings.labs.tab_style')}</SettingRowTitle>
+          <SegmentedControl<'floating' | 'connected'>
+            aria-labelledby="tab-style-label"
+            size="sm"
+            className="ml-auto shrink-0"
+            value={isTabStyleConnected ? 'connected' : 'floating'}
+            options={[
+              { value: 'floating', label: t('settings.labs.tab_style.floating') },
+              { value: 'connected', label: t('settings.labs.tab_style.connected') }
+            ]}
+            onValueChange={(value) =>
+              void setIsTabStyleConnected(value === 'connected').catch(() => toast.error(t('common.save_failed')))
+            }
+          />
         </SettingRow>
         <SettingDivider className={settingsFlatDividerClassName} />
       </SettingGroup>

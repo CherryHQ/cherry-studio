@@ -1,19 +1,23 @@
 import { useTranslation } from 'react-i18next'
 
-import { Kbd } from '@cherrystudio/ui'
+import { Button, Kbd, Switch, Tooltip } from '@cherrystudio/ui'
+import { usePreference } from '@renderer/data/hooks/usePreference'
 import { cn } from '@renderer/utils/style'
 
 export function ComposerPromptSuggestion({
   text,
   fontSize,
-  compact = false
+  compact = false,
+  onAccept
 }: {
   text: string
   fontSize: number
   compact?: boolean
+  onAccept: () => void
 }) {
   const { t } = useTranslation()
-  if (!text) return null
+  const [enabled, setEnabled] = usePreference('agent.input.suggestions.enabled')
+  const label = t('agent.input.suggestions.label')
   return (
     <div
       className={cn(
@@ -22,10 +26,24 @@ export function ComposerPromptSuggestion({
       )}
       style={{ padding: compact ? undefined : '6px 15px 0', fontSize, lineHeight: 1.4 }}>
       <span className="min-w-0 truncate">{text}</span>
-      <span className={cn('flex shrink-0 items-center gap-2 text-xs', compact && 'gap-1')}>
-        <Kbd className={cn('bg-muted text-muted-foreground', compact && 'py-0.5')}>Tab</Kbd>
-        {t('agent.input.suggestions.accept')}
-      </span>
+      <Button
+        type="button"
+        variant="ghost"
+        className="pointer-events-auto min-h-0 shrink-0 p-0 text-inherit"
+        style={{ height: fontSize * 1.4 }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onAccept}>
+        <Kbd className="bg-muted py-0 text-muted-foreground">Tab</Kbd>
+      </Button>
+      <Tooltip content={label} asChild>
+        <Switch
+          size="xs"
+          aria-label={label}
+          checked={enabled}
+          onCheckedChange={(checked) => void setEnabled(checked)}
+          className="opacity-0 group-hover/composer-editor:pointer-events-auto group-hover/composer-editor:opacity-100 focus-visible:opacity-100"
+        />
+      </Tooltip>
     </div>
   )
 }

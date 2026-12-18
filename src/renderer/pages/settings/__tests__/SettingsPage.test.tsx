@@ -11,7 +11,9 @@ import enUS from '@renderer/i18n/locales/en-us.json'
 import zhCN from '@renderer/i18n/locales/zh-cn.json'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { getDefaultValue } from '@shared/data/preference/preferenceUtils'
 
+import { LabsSettings } from '../LabsSettings'
 import SettingsPage from '../SettingsPage'
 
 const { isMacTransparentWindowMock, navigateMock, locationMock } = vi.hoisted(() => ({
@@ -86,6 +88,9 @@ vi.mock('react-i18next', () => ({
         'settings.dependencies.localModels.title': '本地模型',
         'settings.general.common.title': zhCN['settings.general.common.title'],
         'settings.labs.title': zhCN['settings.labs.title'],
+        'settings.labs.tab_style': zhCN['settings.labs.tab_style'],
+        'settings.labs.tab_style.floating': zhCN['settings.labs.tab_style.floating'],
+        'settings.labs.tab_style.connected': zhCN['settings.labs.tab_style.connected'],
         'settings.menuGroups.automation': '效率',
         'settings.menuGroups.builtinTools': zhCN['settings.menuGroups.builtinTools'],
         'settings.menuGroups.capabilities': '扩展',
@@ -234,6 +239,25 @@ describe('SettingsPage', () => {
     expect(mockUseQuery).not.toHaveBeenCalledWith('/models', expect.anything())
   })
 
+  it('keeps tabs separate by default and saves both choices in Labs', async () => {
+    const user = userEvent.setup()
+    const key = 'ui.tabs.connected'
+    MockUsePreferenceUtils.setPreferenceValue(key, getDefaultValue(key))
+    const { rerender } = render(<LabsSettings />)
+    const styles = within(screen.getByRole('radiogroup', { name: '标签页样式' }))
+    const floating = styles.getByRole('radio', { name: '悬浮式' })
+    const connected = styles.getByRole('radio', { name: '一体式' })
+    expect(floating).toBeChecked()
+
+    await user.click(connected)
+    expect(MockUsePreferenceUtils.getPreferenceValue(key)).toBe(true)
+    rerender(<LabsSettings />)
+    expect(connected).toBeChecked()
+
+    await user.click(floating)
+    expect(MockUsePreferenceUtils.getPreferenceValue(key)).toBe(false)
+  })
+
   it.each(['click', 'auxclick'])(
     'opens settings websites externally on %s even when internal browsing is enabled',
     (type) => {
@@ -272,7 +296,7 @@ describe('SettingsPage', () => {
     expect(screen.getByRole('button', { name: 'settings.search.placeholder' })).toBeInTheDocument()
   })
 
-  it('opens General and local model settings', () => {
+  it('opens General, local model settings and Labs', () => {
     render(<SettingsPage />)
 
     const generalItem = screen.getByRole('button', { name: '通用' })
@@ -282,6 +306,8 @@ describe('SettingsPage', () => {
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/general' })
     fireEvent.click(localModelsItem)
     expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/local-models' })
+    fireEvent.click(screen.getByRole('button', { name: '实验室' }))
+    expect(navigateMock).toHaveBeenCalledWith({ to: '/settings/labs' })
   })
 
   it('exposes device connections as its own settings destination without developer mode', () => {
