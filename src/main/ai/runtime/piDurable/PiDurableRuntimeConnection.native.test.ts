@@ -435,6 +435,15 @@ describe('desktop Pi Durable connection', () => {
       })
       await service._doInit()
       sharedHosts()
+      return beginMainTurn(service, user, permissionModeOverride, headless)
+    }
+
+    function beginMainTurn(
+      service: AgentSessionRuntimeService,
+      user: ReturnType<typeof message>,
+      permissionModeOverride: 'bypassPermissions' | 'default' | 'plan',
+      headless: boolean
+    ) {
       const assistant = messages.saveMessage({
         sessionId: input.sessionId,
         parentId: user.id,
@@ -466,7 +475,7 @@ describe('desktop Pi Durable connection', () => {
         () => {},
         () => {}
       )
-      return { assistant, settled, service }
+      return { assistant, settled, service, listeners: run.listeners }
     }
 
     async function setupManagedWorker(useCheckout = false) {
@@ -2168,10 +2177,10 @@ console.log(JSON.stringify({ visible, denied }));`
             'toolUse'
           )
         }
-        if (index === 3)
+        if (index === 3 || index === 5)
           return assistantReply(
             [
-              toolCallPart('native-project-final', parentReplyTool, {
+              toolCallPart(index === 3 ? 'early-project-final' : 'native-project-final', parentReplyTool, {
                 message: 'The total is 41.',
                 final: true,
                 outcome: 'success'
@@ -2179,15 +2188,25 @@ console.log(JSON.stringify({ visible, denied }));`
             ],
             'toolUse'
           )
+        if (index === 4) return assistantReply('Waiting for the worker receipt.')
         return assistantReply('The final result was sent to the delegator.')
       })
-      const { settled } = await mainTurn(start, 'default', true)
-      expect((await settled).threw).toBeUndefined()
+      async function finishTurn({ settled, listeners }: ReturnType<typeof beginMainTurn>) {
+        const result = await settled
+        expect(result.threw).toBeUndefined()
+        for (const listener of listeners)
+          await listener.onDone({ status: 'success', finalMessage: result.finalMessage })
+      }
+      const first = await mainTurn(start, 'default', true)
+      await finishTurn(first)
       expect(interactionAtDispatch).toMatchObject({ currentTurn: 'headless', userResponse: 'unavailable' })
       expect(script.calls[0].tools.map(({ name }) => name)).toEqual(expect.arrayContaining([dispatch, parentReplyTool]))
       expect(script.calls[0].tools.map(({ name }) => name)).not.toContain(coordinateProjectTool)
-      for (const id of ['accepted-native-project-worker', 'native-project-progress', 'native-project-final'])
+      for (const id of ['accepted-native-project-worker', 'native-project-progress'])
         expect(findToolOutput(id)).toMatchObject({ isError: false })
+      const premature = findToolOutput('early-project-final')
+      expect(premature).toMatchObject({ isError: true })
+      expect(JSON.parse(messageText(premature!))).toMatchObject({ code: 'CHILD_WORK_PENDING' })
       const [work] = dbh.db
         .select()
         .from(assistantWorkTable)
@@ -2199,10 +2218,19 @@ console.log(JSON.stringify({ visible, denied }));`
         replyPolicy: 'completion',
         outcome: 'success'
       })
+      const [receipt] = messages.listAcceptedSessionDeliveries(project.mainSessionId)
+      expect(receipt?.delivery).toMatchObject({ sender: { sessionId: work.sessionId }, inReplyTo: work.deliveryId })
+      await finishTurn(beginMainTurn(first.service, receipt, 'default', true))
+      expect(findToolOutput('native-project-final')).toMatchObject({ isError: false })
+
       const accepted = messages.listAcceptedSessionDeliveries(origin.sessionId)
       expect(accepted.map(({ delivery }) => delivery?.inReplyTo)).toEqual([null, start.id])
       const final = accepted[1]
-      expect(final.delivery).toMatchObject({ sender: { sessionId: project.mainSessionId }, replyPolicy: 'none' })
+      expect(final.delivery).toMatchObject({
+        sender: { sessionId: project.mainSessionId },
+        replyPolicy: 'none',
+        projectEvent: { kind: 'final', sourceId: receipt.id }
+      })
       expect(messages.sharesBranch(origin.sessionId, origin.turnRef, final.id)).toBe(true)
       expect(messages.sharesBranch(origin.sessionId, laterBranch.id, final.id)).toBe(false)
       expect(messages.captureHead(origin.sessionId)).toBe(laterBranch.id)

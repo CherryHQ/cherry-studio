@@ -66,6 +66,7 @@ describe('scoped project replies', () => {
   const state = (id: string) => dbh.db.select().from(assignments).where(eq(assignments.deliveryId, id)).get()
   const done = { message: 'Verified', final: true, outcome: 'success' as const }
   const progress = { message: 'First pass', final: false }
+  const findTool = (name: string) => createCoordinatorTools().find((tool) => tool.name === name)!
   function settle(turn: TrustedTurn) {
     dbh.db.update(inputs).set({ status: 'success' }).where(eq(inputs.id, turn.turnRef)).run()
     return messages.finalizeSessionDelivery({
@@ -133,6 +134,87 @@ describe('scoped project replies', () => {
     expect(publications.conversation().entries.map((e) => e.text)).toEqual([text, 'Final report'])
   })
 
+  it('keeps accepted children claimable on an early final and lets the same parent report progress', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    const reply = findTool('reply')
+    const signal = new AbortController().signal
+
+    for (const outcome of ['success', 'partial', 'failed', 'cancelled']) {
+      const early = await reply.execute(start, { ...done, outcome }, signal)
+      expect(early.isError).toBe(true)
+      expect(JSON.parse(early.output)).toMatchObject({ code: 'CHILD_WORK_PENDING' })
+    }
+    expect(state(a.deliveryId)).toMatchObject({ outcome: null, finalDeliveryId: null })
+    expect(replies()).toHaveLength(0)
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+    await replyToParent(start, progress)
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null])
+    settle(start)
+    const receipt = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
+      code: 'TARGET_UNAVAILABLE',
+      message: 'Unavailable'
+    })!
+    const report = owner.receive(receipt.id)
+    await replyToParent(report, { ...done, outcome: 'partial' })
+    expect(state(a.deliveryId)?.outcome).toBe('partial')
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([null, a.deliveryId])
+  })
+
+  it('keeps a paused child eligible on resume even when the active coordinator tries to close it', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    pa.updateProject(project, { expectedRevision: 1, state: 'paused' })
+    for (const outcome of ['partial', 'success', 'failed', 'cancelled'] as const) {
+      await expect(replyToParent(start, { ...done, outcome })).rejects.toMatchObject({ code: 'CHILD_WORK_PENDING' })
+    }
+    expect(replies()).toHaveLength(0)
+    settle(start)
+    pa.updateProject(project, { expectedRevision: 2, state: 'active' })
+    pa.assertWorkDeliveryTx(dbh.db, child.sessionId, child.deliveryId)
+  })
+
+  it('keeps unread sibling receipts pending until the coordinator is handling the last one', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const first = await dispatchWork(start, { item: 1, message: 'Prepare the report.' })
+    const second = await dispatchWork(start, { item: 2, message: 'Verify risks.' })
+    settle(start)
+    const fail = (child: typeof first) =>
+      messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), {
+        code: 'TARGET_UNAVAILABLE',
+        message: 'Unavailable'
+      })!
+    const firstReceipt = fail(first)
+    const lastReceipt = fail(second)
+    const turn = owner.receive(firstReceipt.id)
+    await expect(replyToParent(turn, done)).rejects.toMatchObject({ code: 'CHILD_WORK_PENDING' })
+    expect(replies()).toHaveLength(0)
+    settle(turn)
+    const last = owner.receive(lastReceipt.id)
+    await replyToParent(last, { ...done, outcome: 'failed', message: 'Both workers were unavailable.' })
+    expect(state(a.deliveryId)?.outcome).toBe('failed')
+    expect(replies().map((row) => row.deliveryInReplyTo)).toEqual([a.deliveryId])
+  })
+
+  it('will not report success when the worker result could not be delivered', async () => {
+    const a = await coordinateProject(begin(), reserve())
+    const owner = seedCoordinatorTurn(dbh.db, project)
+    const start = owner.receive(a.deliveryId)
+    const child = await dispatchWork(start, { message: text })
+    const reason = { code: 'TARGET_UNAVAILABLE' as const, message: 'Unavailable' }
+    const notice = messages.failSessionDelivery(messages.getSessionMessage(child.sessionId, child.deliveryId), reason)!
+    messages.failSessionDelivery(notice, reason)
+    await expect(replyToParent(start, done)).rejects.toMatchObject({ code: 'CHILD_RESULT_UNVERIFIED' })
+    expect(state(a.deliveryId)?.outcome).toBeNull()
+    expect(replies()).toHaveLength(0)
+  })
+
   it('requires a current named choice when two assignments are open and never routes by the last input', async () => {
     const origin = begin()
     const a = await coordinateProject(origin, reserve())
@@ -171,6 +253,55 @@ describe('scoped project replies', () => {
     })
     expect(publications.work(b.assignmentRef).status).toBe('running')
   })
+
+  it.each([done.message, 'Second report verified'])(
+    'requires an explicit target for "%s" when an open assignment and a final replay are available',
+    async (message) => {
+      const origin = begin()
+      const a = await coordinateProject(origin, reserve())
+      const b = await coordinateProject(origin, { ...reserve(2), title: 'Verify risks.' })
+      const owner = seedCoordinatorTurn(dbh.db, project)
+      expect(settle(owner.receive(a.deliveryId))).toBeNull()
+      const turn = owner.receive(b.deliveryId)
+      const reply = findTool('reply')
+      const listWork = findTool('list_work')
+      const signal = new AbortController().signal
+      const { assignments: options }: { assignments: ReturnType<typeof listParentAssignments> } = JSON.parse(
+        (await listWork.execute(turn, {}, signal)).output
+      )
+      expect(options).toHaveLength(2)
+      const first = options.find((choice) => choice.title === 'Prepare the report.')!
+      const remaining = options.find((choice) => choice.title === 'Verify risks.')!
+      const firstReply = { ...done, assignment: first.ref }
+      const secondReply = { ...done, message }
+      const committed = await reply.execute(turn, firstReply, signal)
+      expect(committed).toEqual({ output: JSON.stringify({ reported: true, final: true }) })
+      const firstFinal = state(a.deliveryId)?.finalDeliveryId
+      expect(firstFinal).toBeTruthy()
+      expect(JSON.parse((await listWork.execute(turn, {}, signal)).output)).toMatchObject({
+        assignments: [remaining]
+      })
+
+      const ambiguous = await reply.execute(turn, secondReply, signal)
+      expect(ambiguous.isError).toBe(true)
+      expect(JSON.parse(ambiguous.output)).toEqual({ code: 'AMBIGUOUS_TARGET', choices: [remaining] })
+      expect(await reply.execute(turn, firstReply, signal)).toEqual(committed)
+      expect(state(b.deliveryId)).toMatchObject({ outcome: null, finalDeliveryId: null })
+      expect(replies().map((row) => [row.id, row.deliveryInReplyTo])).toEqual([[firstFinal, a.deliveryId]])
+
+      const selected = { ...secondReply, assignment: remaining.ref }
+      expect(await reply.execute(turn, selected, signal)).toEqual(committed)
+      expect(await reply.execute(turn, selected, signal)).toEqual(committed)
+      expect(await reply.execute(turn, firstReply, signal)).toEqual(committed)
+      const secondFinal = state(b.deliveryId)?.finalDeliveryId
+      expect(state(a.deliveryId)).toMatchObject({ outcome: 'success', finalDeliveryId: firstFinal })
+      expect(state(b.deliveryId)).toMatchObject({ outcome: 'success', finalDeliveryId: secondFinal })
+      expect(replies().map((row) => [row.id, row.deliveryInReplyTo])).toEqual([
+        [firstFinal, a.deliveryId],
+        [secondFinal, b.deliveryId]
+      ])
+    }
+  )
 
   it('rolls back a failed final, races cancellation, and will not claim success for an unrelated branch', async () => {
     const origin = begin()
@@ -214,8 +345,7 @@ describe('scoped project replies', () => {
 
   it('binds the advertised project command to the approved workspace, material and current revision', async () => {
     const origin = begin()
-    const tool = (name: string) => createCoordinatorTools().find((t) => t.name === name)!
-    const projectTool = tool('coordinate_project')
+    const projectTool = findTool('coordinate_project')
     const targets = listWorkTargets(origin).visible
     const args = { ...reserve(), project: targets.workspaces.find((location) => location.project)!.ref }
     const approved = projectTool.describeApproval!(origin, args)
@@ -233,7 +363,7 @@ describe('scoped project replies', () => {
     expect(JSON.parse(accepted.output)).toMatchObject({ accepted: true })
     const owner = seedCoordinatorTurn(dbh.db, project)
     const turn = owner.receive(all()[0].deliveryId)
-    const reply = tool('reply')
+    const reply = findTool('reply')
     expect(await reply.execute(turn, { ...done, sessionId: host.sessionId }, signal)).toMatchObject({ isError: true })
     expect(await reply.execute(turn, { message: 'missing outcome', final: true }, signal)).toMatchObject({
       isError: true
@@ -241,6 +371,14 @@ describe('scoped project replies', () => {
     expect(replies()).toHaveLength(0)
     const committed = await reply.execute(turn, done, signal)
     expect(JSON.parse(committed.output)).toMatchObject({ reported: true })
+    expect(await reply.execute(turn, done, signal)).toEqual(committed)
+    expect(await reply.execute(turn, { ...done, message: 'A different result' }, signal)).toMatchObject({
+      isError: true
+    })
+    const [work] = all()
+    const [final] = replies()
+    expect(final.deliveryInReplyTo).toBe(work.deliveryId)
+    expect(state(work.deliveryId)).toMatchObject({ outcome: 'success', finalDeliveryId: final.id })
     expect(replies()).toHaveLength(1)
   })
 

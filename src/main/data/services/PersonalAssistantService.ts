@@ -45,7 +45,12 @@ import { agentSessionService } from './AgentSessionService'
 import { agentTaskRunService } from './AgentTaskRunService'
 import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
-import { advanceProjectRevisionTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
+import {
+  advanceProjectRevisionTx,
+  assertProjectClaimTx,
+  currentChildWorkTx,
+  readAssignmentTx
+} from './assistantAssignments'
 import { assertProjectWorkAllowedTx } from './assistantProjects'
 import { findProjectTx, listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
@@ -563,6 +568,50 @@ class PersonalAssistantService {
       hasOtherDeliveryAuthority(request.envelope)
     )
       throw DataApiErrorFactory.notFound('Delivery')
+  }
+
+  /** A verified receipt in the current trusted turn already reached the coordinator. */
+  assignmentChildrenStateTx(
+    tx: DbOrTx,
+    parent: AssistantWorkRow,
+    currentReceiptId?: string
+  ): 'pending' | 'unverified' | 'settled' {
+    let pending = false
+    let unverified = false
+    for (const child of currentChildWorkTx(tx, parent.deliveryId)) {
+      const delivery = tx
+        .select({
+          status: inputMessages.deliveryStatus,
+          envelope: inputMessages.delivery,
+          receiptId: replyMessages.id
+        })
+        .from(inputMessages)
+        .leftJoin(
+          replyMessages,
+          and(eq(replyMessages.sessionId, parent.sessionId), eq(replyMessages.deliveryInReplyTo, child.deliveryId))
+        )
+        .where(and(eq(inputMessages.id, child.deliveryId), eq(inputMessages.sessionId, child.sessionId)))
+        .get()
+      if (delivery?.status === 'accepted' || delivery?.status === 'delivering') {
+        try {
+          // A pause can block a new claim without settling the accepted work.
+          works.verifyTx(tx, child, parent.sessionId, child.sessionId)
+          pending = true
+        } catch (error) {
+          if (!isDataApiError(error)) throw error
+          unverified = true
+        }
+        continue
+      }
+      const receiptId = delivery?.receiptId
+      const receipt = receiptId && this.readCoordinatorReceipt(parent.sessionId, receiptId, tx)
+      if (!receipt) unverified = true
+      else if (receipt.status === 'accepted' || (receipt.status === 'delivering' && receiptId !== currentReceiptId))
+        pending = true
+      else if (delivery?.envelope?.error?.code === 'EXTERNAL_OUTCOME_UNKNOWN') unverified = true
+    }
+    if (pending) return 'pending'
+    return unverified ? 'unverified' : 'settled'
   }
 
   assertCoordinatorClaimTx(tx: DbOrTx, sessionId: string, inputId: string) {

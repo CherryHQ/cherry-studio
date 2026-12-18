@@ -597,13 +597,24 @@ reply anchor, project revision and acceptance criteria. Consuming the
 start releases the runtime turn. A later worker result can wake the same
 project session to decide what to report.
 
-`reply` uses the current assignment when there is one choice. Multiple
-choices require a fresh, named reference. A progress notice leaves
+An unqualified `reply` requires one unambiguous target. If the turn can
+both replay an earlier final and report on an open assignment, select
+the open assignment by its current `list_work` reference. Retry an
+earlier final with its original reference in that turn. A progress notice leaves
 `deliveryInReplyTo` empty and keeps the original deadline. Only the final
 notice references the start there. The final outcome and its delivery
 commit together. An identical retry returns that delivery, while a
 conflicting final or a late progress update fails. Public answers still
 require an authorized `send_to_user` call at the original entry.
+
+A coordinator cannot close an assignment while a child is pending or
+a child receipt still awaits delivery. The tool returns
+`CHILD_WORK_PENDING`. The coordinator can report progress and yield.
+It can settle the assignment while handling the last receipt. A failed
+worker with a verified receipt can contribute to a partial report.
+Missing or unverified evidence prevents a successful final and returns
+`CHILD_RESULT_UNVERIFIED`. Explicit requester cancellation has its own
+path that also stops the outstanding work.
 
 For an explicitly joint result, the first accepted item stores the ordered
 list of all deliverables. A later read can identify a missing item after a
@@ -621,9 +632,12 @@ requires review. Other eligible inputs on the branch can still run.
 
 After native recovery and on the existing delivery sweep, Main reconciles
 open project assignments. A pending worker or unread receipt explains
-the wait. When a successful start has neither, the owner may receive
-one review notice on the original branch. An unanswered review, lost
-evidence or the 24-hour review deadline marks the card for review.
+the wait even if another child's receipt failed. Once no child can
+progress, missing evidence calls for review. If the evidence is intact
+and a successful start still has no final, the owner can receive one
+review notice on the original branch. An unanswered review, lost
+evidence or the 24-hour deadline marks the assignment for review.
+The public work card and `list_work` expose the same blocker.
 Progress cannot extend this deadline. Recovery never resubmits a consumed
 start. A pending assignment protects its source, target and branch anchors
 during archive, reassignment, deletion and editing. The lifecycle owner

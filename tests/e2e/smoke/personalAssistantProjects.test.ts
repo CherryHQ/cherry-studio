@@ -114,7 +114,19 @@ test('routes selected material via a project and returns one file from its worke
     attachments: [inputMaterialLabel(relevant.materials, template.name)]
   })
   toolJson(dispatch.request, dispatch.call, acceptedShape)
-  model.answer(dispatch.request, 'release project while child runs', privateText)
+  const early = await callTool(
+    model,
+    dispatch.request,
+    'try to close while the worker is outstanding',
+    projectTools.reply,
+    {
+      message: 'Premature result',
+      final: true,
+      outcome: 'success'
+    }
+  )
+  expect(toolText(early.request, early.call)).toContain('CHILD_WORK_PENDING')
+  model.answer(early.request, 'release project while child runs', privateText)
   const child = await workerRequest(model, originalPrompt)
   expect(inspectRequest(child).containsText(independent.name)).toBe(false)
   const root = () =>
@@ -244,6 +256,19 @@ test('asks once for missing project evidence and keeps the unanswered review blo
   expect((await conversation(reopened)).work).toMatchObject([
     { workRef: mainWork.workRef, status: 'blocked', blocker: 'needs_review' }
   ])
+  const question = 'What is blocking my project?'
+  await send(reopened, question)
+  const query = await model.user('ask about the blocked project', question)
+  const lookup = await callTool(model, query, 'check the same work after restart', paTools.list, {})
+  expect(JSON.parse(toolText(lookup.request, lookup.call)).work).toMatchObject([
+    { projectAssignment: true, status: 'blocked', blocker: 'needs_review' }
+  ])
+  const answer = 'The project result needs review.'
+  const sent = await callTool(model, lookup.request, 'explain the blocker', paTools.publish, { message: answer })
+  toolJson(sent.request, sent.call, publicationShape)
+  model.answer(sent.request, 'release after explaining the blocker', privateText)
+  await expect(surface(reopened).getByText(answer, { exact: true })).toBeVisible({ timeout })
+  expect(closed()).toEqual(expected)
   expect(model.unexpectedRequests()).toBe(0)
 })
 
@@ -444,7 +469,7 @@ test('keeps a direct handoff, another project question and out-of-order joint wo
     final: true,
     outcome: 'success'
   })
-  expect(toolText(premature.request, premature.call)).toMatch(/could not be confirmed|unavailable/i)
+  expect(toolText(premature.request, premature.call)).toContain('CHILD_WORK_PENDING')
   expect(receiptRows(root.deliveryId)).toEqual([])
   const progress = await callTool(model, premature.request, 'report only North progress', projectTools.reply, {
     message: progressText,

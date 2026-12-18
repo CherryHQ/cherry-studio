@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+
 import { setupTestDatabase } from '@test-helpers/db'
 import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
@@ -10,11 +13,15 @@ import { agentSessionMessageTable as messageTable } from '@data/db/schemas/agent
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
 import { replaceAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { agentWorkspaceService as workspaces } from '@data/services/AgentWorkspaceService'
+import { readAssignmentTx } from '@data/services/assistantAssignments'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 
+import { reconcileAssignments } from '../coordinatorAssignmentRecovery'
+import { coordinateProject } from '../coordinatorAssignments'
 import { cancelWork, dispatchWork, listWorkTargets, type WorkReceipt } from '../coordinatorDispatch'
 import { claimMissingResponses, publishToUser } from '../coordinatorPublication'
 import { coordinatorInputRef, createTrustedTurn, readCoordinatorFacts } from '../paAccess'
@@ -150,6 +157,45 @@ describe('Personal Assistant public conversation', () => {
     ])
     expect(JSON.stringify(publications.conversation())).not.toContain('secret')
     expect(publications.conversation().entries[0]).not.toHaveProperty('state')
+  })
+  it('reports a blocked project assignment after its one review in the card and list_work', async () => {
+    const original = vi.mocked(application.getPath).getMockImplementation()!
+    vi.spyOn(application, 'getPath').mockImplementation((key, file) =>
+      key === 'feature.agents.builtin' ? path.resolve('resources/builtin-agents', file ?? '') : original(key, file)
+    )
+    const project = workspaces.findOrCreateByPath(tmpdir()).id
+    pa.enableProject({ workspaceId: project })
+    const origin = input('assignment', 'Check the release notes. Confirm which changes are ready to ship.')
+    const { assignmentRef, deliveryId } = await coordinateProject(origin, {
+      project,
+      message: 'Check the release notes.',
+      acceptance: 'Confirm which changes are ready to ship.'
+    })
+    const projectHost = seedCoordinatorTurn(dbh.db, project)
+    function settle(id: string) {
+      const turn = projectHost.receive(id)
+      dbh.db.update(messageTable).set({ status: 'success' }).where(eq(messageTable.id, turn.turnRef)).run()
+      messages.finalizeSessionDelivery({
+        requestSessionId: turn.sessionId,
+        requestMessageId: turn.sourceRef,
+        assistantMessageId: turn.turnRef,
+        outcome: 'success'
+      })
+    }
+    settle(deliveryId)
+    expect(messages.getSessionMessage(projectHost.sessionId, deliveryId).delivery?.status).toBe('consumed')
+    expect(publications.work(assignmentRef)).toMatchObject({ status: 'running' })
+    await reconcileAssignments()
+    const review = readAssignmentTx(dbh.db, deliveryId)?.reviewDeliveryId
+    if (!review) throw new Error('Expected the assignment to receive one review')
+    settle(review)
+    await reconcileAssignments()
+    expect(publications.work(assignmentRef)).toMatchObject({ status: 'blocked', blocker: 'needs_review' })
+    const tool = createCoordinatorTools().find(({ name }) => name === 'list_work')!
+    const result = await tool.execute(origin, {}, new AbortController().signal)
+    expect(JSON.parse(result.output).work).toMatchObject([
+      { status: 'blocked', blocker: 'needs_review', outcome: null }
+    ])
   })
   it('uses a selected card only for its current revision and disallows silent redirection', async () => {
     const work = await dispatchWork(input('one'), { message: 'Write a report' })
