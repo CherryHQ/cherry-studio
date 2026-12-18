@@ -101,15 +101,21 @@ export class InMemoryTaskStore {
     return record.ttlMs !== null && nowMs - record.createdAtMs >= record.ttlMs
   }
 
+  private expireRecord(taskId: string, record: StoredTaskRecord): void {
+    this.records.delete(taskId)
+    const pending = record.pendingInput
+    record.pendingInput = undefined
+    record.inputRequests = undefined
+    pending?.reject(new Error(`Task ${taskId} expired`))
+    record.controller.abort(new DOMException(`Task ${taskId} expired`, 'AbortError'))
+  }
+
   public pruneExpired(): number {
     const nowMs = Date.now()
     let pruned = 0
-    for (const [taskId, record] of this.records) {
+    for (const [taskId, record] of [...this.records.entries()]) {
       if (!this.isExpired(record, nowMs)) continue
-      record.pendingInput?.reject(new Error(`Task ${taskId} expired`))
-      record.pendingInput = undefined
-      record.controller.abort(new DOMException(`Task ${taskId} expired`, 'AbortError'))
-      this.records.delete(taskId)
+      this.expireRecord(taskId, record)
       pruned++
     }
     return pruned
@@ -121,10 +127,7 @@ export class InMemoryTaskStore {
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Unknown taskId: ${taskId}`)
     }
     if (this.isExpired(record)) {
-      record.pendingInput?.reject(new Error(`Task ${taskId} expired`))
-      record.pendingInput = undefined
-      record.controller.abort(new DOMException(`Task ${taskId} expired`, 'AbortError'))
-      this.records.delete(taskId)
+      this.expireRecord(taskId, record)
       throw new ProtocolError(ProtocolErrorCode.InvalidParams, `Task expired: ${taskId}`)
     }
     return record
@@ -147,11 +150,20 @@ export class InMemoryTaskStore {
     }
     this.records.set(taskId, record)
 
+    const ensureActive = (): boolean => {
+      if (this.records.get(taskId) !== record) return false
+      if (this.isExpired(record)) {
+        this.expireRecord(taskId, record)
+        return false
+      }
+      return true
+    }
+
     const handle: ServerTaskHandle = {
       taskId,
       signal: record.controller.signal,
       updateProgress: (statusMessage, pollIntervalMs) => {
-        if (isTerminalTaskStatus(record.status)) return
+        if (isTerminalTaskStatus(record.status) || !ensureActive()) return
         record.statusMessage = statusMessage
         if (pollIntervalMs !== undefined) record.pollIntervalMs = pollIntervalMs
         record.lastUpdatedAt = this.now().iso
@@ -159,6 +171,13 @@ export class InMemoryTaskStore {
       requestInput: (inputRequests, statusMessage) => {
         if (isTerminalTaskStatus(record.status)) {
           return Promise.reject(new Error(`Cannot request input on terminal task ${taskId} (${record.status})`))
+        }
+        if (this.records.get(taskId) !== record) {
+          return Promise.reject(new DOMException(`Task ${taskId} is no longer active`, 'AbortError'))
+        }
+        if (this.isExpired(record)) {
+          this.expireRecord(taskId, record)
+          return Promise.reject(new Error(`Task ${taskId} expired`))
         }
         if (record.pendingInput) {
           return Promise.reject(new Error(`Task ${taskId} already has a pending input request`))
@@ -176,27 +195,29 @@ export class InMemoryTaskStore {
         })
       },
       complete: (result, statusMessage) => {
-        if (isTerminalTaskStatus(record.status)) return
-        record.pendingInput?.reject(new Error(`Task ${taskId} completed before input arrived`))
+        if (isTerminalTaskStatus(record.status) || !ensureActive()) return
+        const pending = record.pendingInput
         record.pendingInput = undefined
         record.inputRequests = undefined
         record.status = 'completed'
         record.result = { ...result }
         if (statusMessage !== undefined) record.statusMessage = statusMessage
         record.lastUpdatedAt = this.now().iso
+        pending?.reject(new Error(`Task ${taskId} completed before input arrived`))
       },
       fail: (error, statusMessage) => {
-        if (isTerminalTaskStatus(record.status)) return
-        record.pendingInput?.reject(new Error(error.message))
+        if (isTerminalTaskStatus(record.status) || !ensureActive()) return
+        const pending = record.pendingInput
         record.pendingInput = undefined
         record.inputRequests = undefined
         record.status = 'failed'
         record.error = { ...error }
         if (statusMessage !== undefined) record.statusMessage = statusMessage
         record.lastUpdatedAt = this.now().iso
+        pending?.reject(new Error(error.message))
       },
       cancel: (statusMessage) => {
-        if (!this.records.has(taskId)) return
+        if (isTerminalTaskStatus(record.status) || !ensureActive()) return
         this.cancel(taskId, statusMessage)
       }
     }
@@ -261,12 +282,16 @@ export class InMemoryTaskStore {
   }
 
   public close(): void {
-    for (const [taskId, record] of this.records) {
-      record.pendingInput?.reject(new DOMException(`Task store closed (${taskId})`, 'AbortError'))
+    // Snapshot and clear before aborting so re-entrant handle checks see the store closed.
+    const entries = [...this.records.entries()]
+    this.records.clear()
+    for (const [taskId, record] of entries) {
+      const pending = record.pendingInput
       record.pendingInput = undefined
+      record.inputRequests = undefined
+      pending?.reject(new DOMException(`Task store closed (${taskId})`, 'AbortError'))
       record.controller.abort(new DOMException(`Task store closed (${taskId})`, 'AbortError'))
     }
-    this.records.clear()
   }
 }
 
@@ -299,6 +324,7 @@ export class TasksServerExtension implements ServerExtension {
           return {
             ...created,
             status: latest.status,
+            lastUpdatedAt: latest.lastUpdatedAt,
             ...(latest.statusMessage !== undefined ? { statusMessage: latest.statusMessage } : {}),
             ...(latest.pollIntervalMs !== undefined ? { pollIntervalMs: latest.pollIntervalMs } : {}),
             ...(latest.ttlMs !== undefined ? { ttlMs: latest.ttlMs } : {})
@@ -367,7 +393,9 @@ export class TasksServerExtension implements ServerExtension {
       return work(undefined)
     }
     const { result, handle } = this.createTask(ctx, options)
-    void work(handle).then(
+    // Run inside an async wrapper so synchronous throws fail the task instead of leaving it working.
+    const runWork = async () => work(handle)
+    void runWork().then(
       (resolved) => handle.complete(resolved),
       (error) => {
         if (handle.signal.aborted) {

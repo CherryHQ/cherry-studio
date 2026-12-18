@@ -7,6 +7,7 @@ import { MIN_COMPRESS_THRESHOLD_PERCENT, MIN_TRUNCATE_THRESHOLD } from '@shared/
 
 const prefs = vi.hoisted(() => ({
   model: undefined as { name: string; supportsChat: boolean } | undefined,
+  modelLoading: false,
   state: {} as Record<string, unknown>,
   setters: {} as Record<string, ReturnType<typeof vi.fn>>
 }))
@@ -34,7 +35,9 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => ({
   )
 }))
 
-vi.mock('@renderer/hooks/useModel', () => ({ useModelById: () => ({ model: prefs.model }) }))
+vi.mock('@renderer/hooks/useModel', () => ({
+  useModelById: () => ({ model: prefs.model, isLoading: prefs.modelLoading })
+}))
 vi.mock('@renderer/hooks/useProvider', () => ({ useProviders: () => ({ providers: [] }) }))
 vi.mock('@renderer/hooks/useTheme', () => ({ useTheme: () => ({ theme: 'light' }) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -50,6 +53,7 @@ describe('ContextManagementSettings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     prefs.model = undefined
+    prefs.modelLoading = false
     prefs.state = {
       'chat.context_settings.enabled': true,
       'chat.context_settings.max_messages': null,
@@ -73,6 +77,31 @@ describe('ContextManagementSettings', () => {
 
     prefs.model = { name: 'Decisions 1.13', supportsChat: true }
     rerender(<ContextManagementSettings />)
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('flags a saved compression model that no longer exists instead of showing follow-current silently', () => {
+    prefs.state['chat.context_settings.compress.model_id'] = 'custom::deleted'
+    prefs.modelLoading = true
+    const { rerender } = render(<ContextManagementSettings />)
+
+    // No warning while the lookup is still in flight.
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+
+    prefs.modelLoading = false
+    rerender(<ContextManagementSettings />)
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'settings.models.context_management.compress_model_unavailable'
+    )
+    expect(prefs.setters['chat.context_settings.compress.model_id']).not.toHaveBeenCalled()
+  })
+
+  it('does not warn when following the current model', () => {
+    render(<ContextManagementSettings />)
+
+    expect(
+      screen.getByRole('button', { name: 'settings.models.context_management.compress_model_follow' })
+    ).toBeEnabled()
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 

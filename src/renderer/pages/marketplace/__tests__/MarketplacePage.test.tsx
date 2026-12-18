@@ -68,8 +68,7 @@ async function renderMarketplace() {
   return router
 }
 
-it('defers both catalogs and keeps the combined Agent count after leaving the tab', async () => {
-  const user = userEvent.setup()
+it('loads the agent catalogs only when the Agents page opens', async () => {
   MockUseCacheUtils.setCacheValue('app.path.resources', '/resources')
   const assistants = Promise.withResolvers<string>()
   const title = { en: 'Task Planner', zh: '任务规划师' }
@@ -91,25 +90,19 @@ it('defers both catalogs and keeps the combined Agent count after leaving the ta
         : assistants.promise
     )
 
-  await renderMarketplace()
-  const navigation = within(await screen.findByRole('navigation'))
-  const agentTab = navigation.getByRole('button', { name: /^Agent / })
-  expect(agentTab).toHaveAccessibleName('Agent —')
+  const router = await renderMarketplace()
+  expect(await screen.findByRole('heading', { name: 'Skills' })).toBeVisible()
   expect(readTextFile).not.toHaveBeenCalled()
 
-  await user.click(agentTab)
+  await act(async () => {
+    await router.navigate({ to: '/app/marketplace', search: { type: 'agent' } })
+  })
+  expect(screen.getByRole('heading', { name: 'Agents' })).toBeVisible()
   await waitFor(() => expect(readTextFile).toHaveBeenCalledTimes(2))
-  expect(agentTab).toHaveAccessibleName('Agent —')
-
   await act(async () => {
     assistants.resolve(JSON.stringify([{ id: 'writer', name: 'Writer' }]))
   })
   expect(await screen.findByText('Task Planner')).toBeVisible()
-  expect(agentTab).toHaveAccessibleName('Agent 2')
-
-  await user.click(navigation.getByRole('button', { name: /^Skill / }))
-  expect(agentTab).toHaveAttribute('aria-pressed', 'false')
-  expect(agentTab).toHaveAccessibleName('Agent 2')
 })
 
 it('filters curated skills by category and search while keeping categories available', async () => {
@@ -150,9 +143,7 @@ it('filters curated skills by category and search while keeping categories avail
     { ...base, id: 'plan', name: { en: 'Roadmap helper', zh: null }, domain: 'Product & Planning' }
   ]
   const router = await renderMarketplace()
-  const navigation = within(await screen.findByRole('navigation'))
-  expect(navigation.queryByRole('button', { name: /^All / })).not.toBeInTheDocument()
-  expect(navigation.getByRole('button', { name: /^Skill / })).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByRole('heading', { name: 'Skills' })).toBeVisible()
   const categories = within(screen.getByRole('group', { name: 'Categories' }))
   expect(categories.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
   await user.click(categories.getByRole('button', { name: 'Documentation' }))
@@ -192,7 +183,7 @@ afterEach(() => {
   MockUseCacheUtils.resetMocks()
 })
 
-it('keeps resource and MCP source choices in sync with the route when reopened', async () => {
+it('follows the route for the resource type and MCP source', async () => {
   const user = userEvent.setup()
   const root = createRootRoute()
   const marketplace = createRoute({
@@ -207,14 +198,7 @@ it('keeps resource and MCP source choices in sync with the route when reopened',
   })
   await router.load()
   render(<RouterProvider router={router} />)
-  const navigation = within(await screen.findByRole('navigation'))
-
-  await user.click(navigation.getByRole('button', { name: /^Skill / }))
-  await waitFor(() => expect(router.state.location.search).toEqual({}))
-  await act(async () => {
-    await router.navigate({ to: '/app/marketplace', search: { mcpView: 'sources' } })
-  })
-  expect(navigation.getByRole('button', { name: /MCP/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByRole('heading', { name: 'MCP' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'More sources' })).toHaveAttribute('aria-pressed', 'true')
 
   await user.click(screen.getByRole('button', { name: 'Picks' }))
@@ -227,6 +211,6 @@ it('keeps resource and MCP source choices in sync with the route when reopened',
   await act(async () => {
     await router.navigate({ to: '/app/marketplace', search: { type: 'skill', source: 'skills.sh' } })
   })
-  expect(navigation.getByRole('button', { name: /^Skill / })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('heading', { name: 'Skills' })).toBeVisible()
   expect(screen.getByRole('button', { name: 'skills.sh' })).toHaveAttribute('aria-pressed', 'true')
 })

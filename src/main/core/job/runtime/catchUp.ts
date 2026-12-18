@@ -1,7 +1,7 @@
 import { Cron } from 'croner'
 
 import { loggerService } from '@logger'
-import type { JobScheduleSnapshot } from '@shared/data/api/schemas/jobs'
+import type { JobScheduleSnapshot, Trigger } from '@shared/data/api/schemas/jobs'
 
 import type { JobHandler, JobMissEvent } from '../types'
 
@@ -102,6 +102,35 @@ function countMissedFires(schedule: JobScheduleSnapshot, lastRunMs: number | nul
   } catch (err) {
     logger.warn('Catch-up: could not count missed cron fires', { scheduleId: schedule.id, err: (err as Error).message })
     return 1
+  } finally {
+    cron?.stop()
+  }
+}
+
+/**
+ * How many of a trigger's fires fall in `[fromMs, toMs]`, at most `limit`. An interval's phase is
+ * unknown here, so it counts the most fires that range can hold.
+ */
+export function countFiresBetween(trigger: Trigger, fromMs: number, toMs: number, limit: number): number {
+  if (toMs < fromMs || limit <= 0) return 0
+  if (trigger.kind === 'interval') return Math.min(limit, Math.floor((toMs - fromMs) / trigger.ms) + 1)
+  if (trigger.kind === 'once') return trigger.at >= fromMs && trigger.at <= toMs ? Math.min(limit, 1) : 0
+  if (trigger.kind === 'external') return 0
+  let cron: Cron | null = null
+  try {
+    cron = new Cron(trigger.expr, { timezone: trigger.timezone })
+    let count = 0
+    let cursor = new Date(fromMs - 1)
+    while (count < limit) {
+      const next = cron.nextRun(cursor)
+      if (!next || next.getTime() > toMs) break
+      count++
+      cursor = next
+    }
+    return count
+  } catch (err) {
+    logger.warn('Could not count cron fires', { expr: trigger.expr, err: (err as Error).message })
+    return limit
   } finally {
     cron?.stop()
   }

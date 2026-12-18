@@ -4,7 +4,7 @@ Status: proposed
 
 English | [中文](2026-11-13-scheduled-task-session-picker.zh.md)
 
-Partially superseded by [Scheduled task background runs](2026-12-05-scheduled-task-background-runs.md), which implements the picker: a lost binding is replaced at the next run instead of failing the fire, the context-growth warning is gone because runs no longer add their process to the conversation, and several tasks may bind one session.
+Partially superseded by [Scheduled task background runs](../../implemented/feature/2026-12-05-scheduled-task-background-runs.md), which implements the picker: a lost binding is replaced at the next run instead of failing the fire, the context-growth warning is gone because runs no longer add their process to the conversation, and several tasks may bind one session.
 
 ## Problem
 
