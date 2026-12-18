@@ -3626,8 +3626,6 @@
   "message.tools.units.item_other": "{{count}} mục",
   "message.tools.units.line_one": "{{count}} dòng",
   "message.tools.units.line_other": "{{count}} dòng",
-  "message.tools.units.plan_one": "{{count}} gói",
-  "message.tools.units.plan_other": "{{count}} kế hoạch",
   "message.tools.units.result_one": "{{count}} kết quả",
   "message.tools.units.result_other": "{{count}} kết quả",
   "message.tools.workflow.orchestrating": "Điều phối quy trình làm việc",

@@ -3631,8 +3631,6 @@
   "message.tools.units.item_other": "{{count}} položek",
   "message.tools.units.line_one": "{{count}} řádek",
   "message.tools.units.line_other": "{{count}} řádků",
-  "message.tools.units.plan_one": "{{count}} plán",
-  "message.tools.units.plan_other": "{{count}} plánů",
   "message.tools.units.result_one": "{{count}} výsledek",
   "message.tools.units.result_other": "{{count}} výsledků",
   "message.tools.workflow.orchestrating": "Orchestrace pracovního postupu",

@@ -3626,8 +3626,6 @@
   "message.tools.units.item_other": "{{count}} öğe",
   "message.tools.units.line_one": "{{count}} satır",
   "message.tools.units.line_other": "{{count}} satır",
-  "message.tools.units.plan_one": "{{count}} plan",
-  "message.tools.units.plan_other": "{{count}} plan",
   "message.tools.units.result_one": "{{count}} sonuç",
   "message.tools.units.result_other": "{{count}} sonuç",
   "message.tools.workflow.orchestrating": "İş akışı koordine ediliyor",

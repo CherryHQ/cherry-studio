@@ -1,8 +1,8 @@
-import { ArrowRight, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, CircleHelp, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Checkbox, Textarea } from '@cherrystudio/ui'
+import { Button, Checkbox } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import type { MessageToolApprovalInput } from '@renderer/components/chat/messages/types'
 import { toast } from '@renderer/services/toast'
@@ -13,6 +13,7 @@ import type { NativeQuestionReply, InterviewAction } from '@shared/ai/nativeInte
 import type { ComposerOverride } from '../ComposerContext'
 import type { AskUserQuestionComposerRequest } from './askUserQuestionComposerRequest'
 import { readAskUserQuestionDraftCache, writeAskUserQuestionDraftCache } from './askUserQuestionDraftCache'
+import { DecisionEditor } from './shared/DecisionEditor'
 
 export type { AskUserQuestionComposerRequest } from './askUserQuestionComposerRequest'
 
@@ -346,9 +347,8 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
       // composers re-enable interaction on their own root.
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
       <div
-        className="flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-[17px] border-[0.5px] border-border p-2.5 backdrop-blur"
+        className="flex min-h-0 min-w-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain rounded-2xl border border-border bg-composer-surface p-2.5 focus-within:border-foreground/30"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)',
           maxHeight: panelMaxHeight ?? undefined
         }}>
         {request.input.elicitation && (
@@ -360,39 +360,44 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
           </div>
         )}
         <div className="flex shrink-0 items-center justify-between gap-3 px-1">
-          <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-semibold text-foreground text-sm leading-5">
+          <CircleHelp size={14} aria-hidden className="shrink-0 text-muted-foreground" />
+          <h2 className="max-h-36 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
             {currentQuestion.question}
             {form?.required?.includes(currentQuestion.id ?? '') ? ' *' : ''}
           </h2>
 
           <div className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 shadow-none"
-              aria-label={t('agent.askUserQuestion.previous')}
-              disabled={isFirstQuestion || isSubmitting}
-              onClick={() => setCurrentIndex((index) => Math.max(0, index - 1))}>
-              <ChevronLeft className="size-4" />
-            </Button>
-            <span className="min-w-11 text-center text-xs">
-              {t('agent.askUserQuestion.progress', { current: currentIndex + 1, total: totalQuestions })}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-7 shadow-none"
-              aria-label={isLastQuestion ? t('agent.askUserQuestion.submit') : t('agent.askUserQuestion.next')}
-              disabled={(isLastQuestion && !form && !hasAnyAnswerValue) || isSubmitting}
-              onClick={
-                isLastQuestion
-                  ? () => void submitAnswers()
-                  : () => setCurrentIndex((index) => Math.min(totalQuestions - 1, index + 1))
-              }>
-              <ChevronRight className="size-4" />
-            </Button>
+            {totalQuestions > 1 && (
+              <>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 shadow-none"
+                  aria-label={t('agent.askUserQuestion.previous')}
+                  disabled={isFirstQuestion || isSubmitting}
+                  onClick={() => setCurrentIndex((index) => Math.max(0, index - 1))}>
+                  <ChevronLeft className="size-4" />
+                </Button>
+                <span className="min-w-11 text-center text-xs">
+                  {t('agent.askUserQuestion.progress', { current: currentIndex + 1, total: totalQuestions })}
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-7 shadow-none"
+                  aria-label={isLastQuestion ? t('agent.askUserQuestion.submit') : t('agent.askUserQuestion.next')}
+                  disabled={(isLastQuestion && !form && !hasAnyAnswerValue) || isSubmitting}
+                  onClick={
+                    isLastQuestion
+                      ? () => void submitAnswers()
+                      : () => setCurrentIndex((index) => Math.min(totalQuestions - 1, index + 1))
+                  }>
+                  <ChevronRight className="size-4" />
+                </Button>
+              </>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -413,7 +418,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
           </p>
         )}
         {currentQuestion.options.length > 0 && (
-          <div className="mt-2 flex min-h-24 flex-auto flex-col gap-1.5 overflow-y-auto">
+          <div className="mt-1 flex min-h-24 flex-auto flex-col gap-0.5 overflow-y-auto">
             {currentQuestion.options.map((option, optionIndex) => {
               const isSelected = selectedForCurrent.includes(option.id ?? option.label)
 
@@ -423,7 +428,7 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                   type="button"
                   variant="ghost"
                   className={cn(
-                    'group h-auto min-h-11 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-[12px] px-3 py-2 text-left shadow-none',
+                    'group h-auto min-h-9 w-full min-w-0 max-w-full shrink justify-start gap-3 overflow-hidden whitespace-normal rounded-lg px-1 py-1.5 text-left shadow-none',
                     'hover:bg-muted focus-visible:bg-muted',
                     isSelected && 'bg-muted'
                   )}
@@ -432,16 +437,14 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
                   onClick={() => handleSelectOption(option.id ?? option.label)}>
                   <span
                     className={cn(
-                      'flex size-8 shrink-0 items-center justify-center rounded-full font-semibold text-sm transition-colors',
-                      isSelected
-                        ? 'bg-foreground text-background'
-                        : 'bg-muted text-muted-foreground group-hover:bg-foreground group-hover:text-background'
+                      'flex size-5 shrink-0 items-center justify-center rounded font-mono text-xs tabular-nums',
+                      isSelected ? 'bg-foreground text-background' : 'text-muted-foreground group-hover:text-foreground'
                     )}>
                     {optionIndex + 1}
                   </span>
 
                   <span className="min-w-0 flex-1">
-                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-semibold text-foreground text-sm leading-5">
+                    <span className="block whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-medium text-foreground text-sm leading-5">
                       {field?.type === 'boolean'
                         ? t(option.id === 'true' ? 'local_agents.elicitation_yes' : 'local_agents.elicitation_no')
                         : option.label}
@@ -475,28 +478,23 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
           </div>
         )}
 
-        <div className="mt-2 flex min-w-0 shrink-0 items-end gap-2 border-border-subtle border-t pt-2">
+        <div className="mt-2 flex min-w-0 shrink-0 flex-wrap items-end gap-1 border-border-subtle border-t pt-2">
           {!choicesOnly && (
-            <div className="flex min-w-0 flex-1 items-start gap-2 rounded-[12px] bg-muted/70 px-3 py-2">
-              <Pencil className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-              <Textarea.Input
-                value={currentCustomAnswer}
-                disabled={isSubmitting}
-                rows={1}
-                placeholder={t('agent.askUserQuestion.customPlaceholder')}
-                aria-label={t('agent.askUserQuestion.customPlaceholder')}
-                className="max-h-32 min-h-5 resize-none border-transparent bg-transparent p-0 text-sm leading-5 shadow-none focus-visible:border-transparent focus-visible:outline-none"
-                onValueChange={(value) => {
-                  setInvalidFields([])
-                  setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
-                }}
-                onKeyDown={(event) => {
-                  if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-                  event.preventDefault()
-                  void handleCustomAction()
-                }}
-              />
-            </div>
+            <DecisionEditor
+              value={currentCustomAnswer}
+              disabled={isSubmitting}
+              placeholder={t('agent.askUserQuestion.customPlaceholder')}
+              aria-label={t('agent.askUserQuestion.customPlaceholder')}
+              onValueChange={(value) => {
+                setInvalidFields([])
+                setCustomAnswers((prev) => ({ ...prev, [currentIndex]: value }))
+              }}
+              onKeyDown={(event) => {
+                if (form || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                event.preventDefault()
+                void handleCustomAction()
+              }}
+            />
           )}
           <div className="ml-auto flex shrink-0 items-center gap-2">
             {form && (
@@ -518,9 +516,9 @@ export default function AskUserQuestionComposer({ request, onRespond, className 
               type="button"
               variant={isPrimaryAction ? 'emphasis' : 'ghost'}
               className={cn(
-                'h-9 font-semibold text-sm shadow-none',
+                'h-8 font-medium text-sm shadow-none',
                 isPrimaryAction
-                  ? 'rounded-[12px] px-3.5'
+                  ? 'rounded-lg px-3'
                   : 'px-2.5 text-muted-foreground hover:bg-transparent hover:text-foreground'
               )}
               loading={customActionSubmitsAll && isSubmitting}

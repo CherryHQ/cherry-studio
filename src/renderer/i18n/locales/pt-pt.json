@@ -3626,8 +3626,6 @@
   "message.tools.units.item_other": "{{count}} itens",
   "message.tools.units.line_one": "{{count}} linha",
   "message.tools.units.line_other": "{{count}} linhas",
-  "message.tools.units.plan_one": "{{count}} plano",
-  "message.tools.units.plan_other": "{{count}} planos",
   "message.tools.units.result_one": "{{count}} resultado",
   "message.tools.units.result_other": "{{count}} resultados",
   "message.tools.workflow.orchestrating": "A orquestrar fluxo de trabalho",

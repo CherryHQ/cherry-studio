@@ -3626,8 +3626,6 @@
   "message.tools.units.item_other": "{{count}} elementi",
   "message.tools.units.line_one": "{{count}} riga",
   "message.tools.units.line_other": "{{count}} righe",
-  "message.tools.units.plan_one": "{{count}} piano",
-  "message.tools.units.plan_other": "{{count}} piani",
   "message.tools.units.result_one": "{{count}} risultato",
   "message.tools.units.result_other": "{{count}} risultati",
   "message.tools.workflow.orchestrating": "Orchestrazione del flusso di lavoro",

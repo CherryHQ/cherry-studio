@@ -76,7 +76,7 @@ export function ComposerSurfaceFrame({ embedded, className, ...props }: Composer
       data-composer-transparent={transparent || undefined}
       className={cn(
         'inputbar-container group/composer relative',
-        !embedded && 'rounded-[20px] border-[0.5px] border-border shadow-sm',
+        !embedded && 'rounded-2xl border border-border focus-within:border-foreground/30',
         !embedded && (transparent ? 'bg-transparent backdrop-blur-lg' : 'bg-composer-surface'),
         className
       )}

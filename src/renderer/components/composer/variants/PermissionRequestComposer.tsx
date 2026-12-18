@@ -1,4 +1,4 @@
-import { ArrowUpRight, ChevronRight, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, Loader2, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { type ComponentType, useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useHotkeys } from 'react-hotkeys-hook'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +10,7 @@ import {
   type ToolApprovalOption
 } from '@cherrystudio/agent-runtime/tools'
 import { ScrollArea } from '@cherrystudio/ui'
-import { Button, Kbd, Textarea } from '@cherrystudio/ui'
+import { Button, Kbd } from '@cherrystudio/ui'
 import { useQuery } from '@data/hooks/useDataApi'
 import { loggerService } from '@logger'
 import { MessageDisclosure } from '@renderer/components/chat/messages/blocks/MessageDisclosure'
@@ -44,6 +44,7 @@ import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 import type { ComposerOverride } from '../ComposerContext'
 import { AgentConfigChangePreview } from './AgentConfigChangePreview'
 import type { PermissionRequestComposerRequest } from './permissionRequestComposerRequest'
+import { DecisionEditor } from './shared/DecisionEditor'
 
 export type { PermissionRequestComposerRequest } from './permissionRequestComposerRequest'
 export { findNextPendingPermissionRequest } from './permissionRequestComposerRequest'
@@ -61,6 +62,7 @@ function isHandledElsewhere(event: KeyboardEvent) {
   return (
     event.defaultPrevented ||
     event.isComposing ||
+    (event.target instanceof Element && !!event.target.closest('textarea, input, [contenteditable=true]')) ||
     (event.key === 'Enter' && event.target instanceof Element && !!event.target.closest('button, [role="button"]'))
   )
 }
@@ -439,9 +441,7 @@ function ShellCommandPreview({ command, cwd }: { command: string; cwd?: string }
   const { t } = useTranslation()
   const tailStart = cwd ? Math.max(cwd.lastIndexOf('/'), cwd.lastIndexOf('\\')) + 1 : 0
   return (
-    <div
-      className="relative mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30"
-      data-testid="permission-preview">
+    <div className="relative mt-2 overflow-hidden rounded-lg bg-muted/40" data-testid="permission-preview">
       {cwd ? (
         <div className="flex min-w-0 px-2.5 pt-2 pr-9 font-mono text-[11px] text-muted-foreground" title={cwd}>
           <span className="sr-only">{t('agent.toolPermission.workingDirectory')}: </span>
@@ -630,7 +630,7 @@ export default function PermissionRequestComposer({
 }: PermissionRequestComposerProps) {
   const { t } = useTranslation()
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(null)
-  const [rejectionDraft, setRejectionDraft] = useState({ approvalId: request.approvalId, value: '', expanded: false })
+  const [rejectionDraft, setRejectionDraft] = useState({ approvalId: request.approvalId, value: '' })
   const actionsRef = useRef<HTMLDivElement>(null)
   const [actionsWidth, setActionsWidth] = useState(0)
 
@@ -647,7 +647,6 @@ export default function PermissionRequestComposer({
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  const reasonExpanded = rejectionDraft.approvalId === request.approvalId && rejectionDraft.expanded
   const isSubmitting = submittingApprovalId === request.approvalId
   const rejectionReason = rejectionDraft.approvalId === request.approvalId ? rejectionDraft.value : ''
   // A typed reason means the user is denying — Enter must not approve behind their back.
@@ -694,7 +693,8 @@ export default function PermissionRequestComposer({
     configKind ? ['ai.agent.preview_config_change', request.approvalId] : null,
     ([, approvalId]) => ipcApi.request('ai.agent.preview_config_change', { approvalId })
   )
-  const cannotApprove = isSubmitting || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
+  const cannotApprove =
+    isSubmitting || hasRejectionReason || (requiresAgentConfigPreview && !!configKind && !configPreview?.ok)
   // The preview already shows the description, so an Agent config call needs no subtitle.
   const subtitle = configKind ? null : getPermissionRequestSubtitle(request)
   const shellPreview = getShellPreview(request.toolCall, request.commandPolicy)
@@ -790,9 +790,7 @@ export default function PermissionRequestComposer({
       // pointer-events-auto: the composer dock stack is click-through; override
       // composers re-enable interaction on their own root.
       className={cn('pointer-events-auto relative z-2 flex min-w-0 flex-col px-4.5 pt-0 pb-4.5', className)}>
-      <div
-        className="min-w-0 overflow-hidden rounded-[17px] border-[0.5px] border-border p-2.5 shadow-[0_1px_5px_rgba(15,23,42,0.05)] backdrop-blur dark:shadow-[0_1px_5px_rgba(0,0,0,0.14)]"
-        style={{ backgroundColor: 'color-mix(in srgb, var(--background) 88%, transparent)' }}>
+      <div className="min-w-0 overflow-hidden rounded-2xl border border-border bg-composer-surface p-2.5 focus-within:border-foreground/30">
         <div className="flex min-w-0 items-center gap-2 px-1">
           <h2 className="flex shrink-0 items-center gap-2 font-semibold text-foreground text-sm leading-5">
             <span className="inline-flex shrink-0 text-muted-foreground">
@@ -858,9 +856,7 @@ export default function PermissionRequestComposer({
         {shellPreview ? (
           <ShellCommandPreview command={shellPreview.command} cwd={shellPreview.cwd} />
         ) : (
-          <div
-            className="mt-2 overflow-hidden rounded-[12px] bg-muted dark:bg-muted/30"
-            data-testid="permission-preview">
+          <div className="mt-2 overflow-hidden rounded-lg bg-muted/40" data-testid="permission-preview">
             <PermissionPreview
               toolCall={request.toolCall}
               configPreview={configKind ? { data: configPreview, failed: Boolean(configPreviewError) } : null}
@@ -874,43 +870,6 @@ export default function PermissionRequestComposer({
             showCwd={!shellPreview?.cwd}
           />
         ) : null}
-
-        {!localOptions && (
-          <div className="mt-2 px-1">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={isSubmitting}
-              aria-expanded={reasonExpanded}
-              className="h-auto gap-1 px-0 py-1 text-muted-foreground text-xs"
-              onClick={() =>
-                setRejectionDraft({ approvalId: request.approvalId, value: rejectionReason, expanded: !reasonExpanded })
-              }>
-              <ChevronRight
-                aria-hidden="true"
-                className={cn('size-3 transition-transform', reasonExpanded && 'rotate-90')}
-              />
-              {t('agent.toolPermission.reasonLabel')}
-            </Button>
-            {reasonExpanded ? (
-              <Textarea.Input
-                value={rejectionReason}
-                disabled={isSubmitting}
-                maxLength={500}
-                rows={2}
-                aria-label={t('agent.toolPermission.reasonLabel')}
-                placeholder={t('agent.toolPermission.reasonPlaceholder')}
-                className="mt-1 min-h-14 resize-none px-3 py-2 text-sm"
-                onValueChange={(value) => setRejectionDraft({ approvalId: request.approvalId, value, expanded: true })}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
-                  event.preventDefault()
-                  void (hasRejectionReason ? deny() : approve())
-                }}
-              />
-            ) : null}
-          </div>
-        )}
 
         {optionWarnings.length > 0 && (
           <div
@@ -930,8 +889,8 @@ export default function PermissionRequestComposer({
           data-testid="permission-actions"
           data-layout={orderedLocalOptions ? (isStackedLocalLayout ? 'stacked' : 'inline') : 'inline'}
           className={cn(
-            'mt-2.5 flex min-w-0 px-1 pb-0.5',
-            isStackedLocalLayout ? 'flex-col gap-1.5' : 'flex-wrap justify-end gap-2'
+            'mt-2 flex min-w-0 items-end border-t border-border-subtle pt-2',
+            isStackedLocalLayout ? 'flex-col items-stretch gap-1.5' : 'flex-wrap justify-end gap-2'
           )}>
           {orderedLocalOptions ? (
             orderedLocalOptions.map(({ option, buttonLabel }) => {
@@ -988,6 +947,19 @@ export default function PermissionRequestComposer({
             })
           ) : (
             <>
+              <DecisionEditor
+                aria-label={t('agent.toolPermission.reasonLabel')}
+                placeholder={t('agent.toolPermission.reasonPlaceholder')}
+                value={rejectionReason}
+                disabled={isSubmitting}
+                maxLength={500}
+                onValueChange={(value) => setRejectionDraft({ approvalId: request.approvalId, value })}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  if (hasRejectionReason) void deny()
+                }}
+              />
               <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => void deny()}>
                 {t('agent.toolPermission.button.deny')}
                 {keyboardShortcuts && (
@@ -996,16 +968,20 @@ export default function PermissionRequestComposer({
                   </Kbd>
                 )}
               </Button>
-              <Button type="button" variant="emphasis" disabled={cannotApprove} onClick={() => void approve()}>
-                {t(
-                  request.commandPolicy ? 'agent.toolPermission.button.allowOnce' : 'agent.toolPermission.button.allow'
-                )}
-                {!hasRejectionReason && keyboardShortcuts && (
-                  <Kbd aria-hidden="true" className="bg-current/10 text-current">
-                    Enter
-                  </Kbd>
-                )}
-              </Button>
+              {!hasRejectionReason && (
+                <Button type="button" variant="emphasis" disabled={cannotApprove} onClick={() => void approve()}>
+                  {t(
+                    request.commandPolicy
+                      ? 'agent.toolPermission.button.allowOnce'
+                      : 'agent.toolPermission.button.allow'
+                  )}
+                  {keyboardShortcuts && (
+                    <Kbd aria-hidden="true" className="bg-current/10 text-current">
+                      Enter
+                    </Kbd>
+                  )}
+                </Button>
+              )}
             </>
           )}
         </div>

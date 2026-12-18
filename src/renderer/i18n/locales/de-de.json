@@ -3626,8 +3626,6 @@
   "message.tools.units.item_other": "{{count}} Artikel",
   "message.tools.units.line_one": "{{count}} Zeile",
   "message.tools.units.line_other": "{{count}} Zeilen",
-  "message.tools.units.plan_one": "{{count}} Plan",
-  "message.tools.units.plan_other": "{{count}} Pläne",
   "message.tools.units.result_one": "{{count}} Ergebnis",
   "message.tools.units.result_other": "{{count}} Ergebnisse",
   "message.tools.workflow.orchestrating": "Orchestrierung von Workflows",

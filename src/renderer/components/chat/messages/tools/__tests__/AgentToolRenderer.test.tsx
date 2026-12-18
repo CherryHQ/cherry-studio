@@ -418,7 +418,7 @@ describe('AgentExecutionTimeline', () => {
       })
 
       render(<AgentExecutionTimeline view={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
+      expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull()
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)
@@ -434,7 +434,7 @@ describe('AgentExecutionTimeline', () => {
       })
 
       render(<AgentExecutionTimeline view={toolResponse} />)
-      fireEvent.click(screen.getByRole('button'))
+      expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull()
 
       expect(screen.getAllByText('Release plan')).toHaveLength(1)
       expect(screen.getAllByText('Run the focused tests')).toHaveLength(1)

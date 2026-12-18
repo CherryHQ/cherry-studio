@@ -3626,8 +3626,6 @@
   "message.tools.units.item_other": "{{count}} αντικείμενα",
   "message.tools.units.line_one": "{{count}} γραμμή",
   "message.tools.units.line_other": "{{count}} γραμμές",
-  "message.tools.units.plan_one": "{{count}} σχέδιο",
-  "message.tools.units.plan_other": "{{count}} σχέδια",
   "message.tools.units.result_one": "{{count}} αποτέλεσμα",
   "message.tools.units.result_other": "{{count}} αποτελέσματα",
   "message.tools.workflow.orchestrating": "Οργάνωση ροής εργασιών",

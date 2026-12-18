@@ -90,16 +90,12 @@ The normal permission mode and hard tool denials still apply.
 The composer identifies the requesting Agent or subagent. Child requests carry the
 spawning tool-call ID in provider metadata; the card uses that identity to show the
 matching task name and background status, with a link to the task in Agent sessions.
-Shell commands are shown in full in a scrollable, copyable preview. The optional
-rejection reason expands on demand. Opening task details or expanding the reason
-with Enter never submits an approval decision.
-
-The composer identifies the requesting Agent or subagent. Child requests carry the
-spawning tool-call ID in provider metadata; the card uses that identity to show the
-matching task name and background status, with a link to the task in Agent sessions.
-Shell commands are shown in full in a scrollable, copyable preview. The optional
-rejection reason expands on demand. Opening task details or expanding the reason
-with Enter never submits an approval decision.
+Shell commands are shown in full in a scrollable, copyable preview. Write approvals
+include the proposed contents even when the completed tool row has no reliable diff.
+For requests that accept feedback, the composer shows a rejection editor alongside
+the actions. Typing a reason removes the allow action. Enter in the editor submits
+a non-empty rejection and does nothing when blank or during IME composition.
+Requests with provider-defined choices retain their original options.
 
 For knowledge base imports, the approval card shows each write destination in
 input order. A batch item inherits the request folder unless the item specifies
