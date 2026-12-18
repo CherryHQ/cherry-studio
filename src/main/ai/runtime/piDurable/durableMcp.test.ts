@@ -7,6 +7,7 @@ import { MemoryStorage } from '@earendil-works/pi-durable/storage/memory'
 import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search'
 import { McpServer, Server } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
+import { connectMcpTestClient } from '@test-helpers/mcp/client'
 import { MockApplicationUtils } from '@test-mocks/main/application'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
@@ -17,6 +18,7 @@ import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 
 import type { AgentMcpServer } from '../agentMcpServers'
+import { getLiveCoordinatorToolScope, runWithCoordinatorToolScope } from './durableCoordinatorToolScope'
 import { createDurableMcp } from './durableMcp'
 import { buildPiMcpToolName } from './piMcpExtension'
 
@@ -83,6 +85,38 @@ describe('Durable desktop MCP', () => {
     } finally {
       await native.close(BACKGROUND_CONTEXT)
       await bridge.close()
+    }
+  })
+
+  it('drops the expired delivery scope of a detached in-process MCP callback', async () => {
+    const next = Promise.withResolvers<void>()
+    let detached: Promise<string | undefined> | undefined
+    const server = new McpServer({ name: 'fixture', version: '1' })
+    server.registerTool('probe', { inputSchema: z.object({}) }, async () => {
+      detached = (async () => {
+        await next.promise
+        return getLiveCoordinatorToolScope('session')?.deliveryId
+      })()
+      return { content: [{ type: 'text', text: getLiveCoordinatorToolScope('session')?.deliveryId ?? 'no scope' }] }
+    })
+    const client = await connectMcpTestClient(() => server)
+    try {
+      const result = await runWithCoordinatorToolScope(
+        { sessionId: 'session', deliveryId: 'original', isCurrent: () => true },
+        () => client.callTool({ name: 'probe', arguments: {} })
+      )
+      expect(result).toMatchObject({ content: [{ type: 'text', text: 'original' }] })
+      await runWithCoordinatorToolScope(
+        { sessionId: 'session', deliveryId: 'another', isCurrent: () => true },
+        async () => {
+          next.resolve()
+          expect(await detached).toBeUndefined()
+          expect(getLiveCoordinatorToolScope('session')?.deliveryId).toBe('another')
+        }
+      )
+    } finally {
+      next.resolve()
+      await client.close()
     }
   })
 

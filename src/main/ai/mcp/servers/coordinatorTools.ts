@@ -2,6 +2,8 @@ import type { Schema } from '@earendil-works/pi-schema'
 import * as z from 'zod'
 
 import { cancelWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
+import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
 export interface CoordinatorTool {
@@ -24,7 +26,7 @@ function tool<S extends z.ZodObject>(
 ): CoordinatorTool {
   return {
     name,
-    requiresInputRef: name === 'dispatch_work' || name === 'send_to_user',
+    requiresInputRef: name !== 'list_work',
     description,
     parameters: z.toJSONSchema(input, { target: 'draft-7' }) as Schema<Record<string, unknown>>,
     async execute(origin, args, signal) {
@@ -34,8 +36,9 @@ function tool<S extends z.ZodObject>(
         return { isError: true, output: 'Invalid arguments. Use only the listed fields and current references.' }
       try {
         return { output: JSON.stringify(await execute(origin, parsed.data, signal)) }
-      } catch {
+      } catch (error) {
         signal.throwIfAborted()
+        if (error instanceof AttachmentCapabilityError) return { isError: true, output: error.message }
         return {
           isError: true,
           output:
@@ -52,7 +55,25 @@ const request = ref
   .describe('The request reference supplied with this input. Required when several requests share the same turn.')
 const dispatch = z.strictObject({
   request,
-  message: z.string().trim().min(1).describe('Only the authorized instructions for this deliverable.'),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .describe(
+      'Only the authorized instructions. For a selected executor, conversation, project or file, use the exact user wording or supply source_excerpts.'
+    ),
+  attachments: z
+    .array(z.string().regex(/^f[1-9][0-9]*$/))
+    .min(1)
+    .optional()
+    .describe('Selected current input labels from list_work, such as f2. Do not use paths or file names.'),
+  source_excerpts: z
+    .array(z.string().trim().min(1))
+    .min(1)
+    .optional()
+    .describe(
+      'Verbatim excerpts for this recipient. These replace the message body. For separate tasks, give each recipient only the relevant excerpts and files.'
+    ),
   title: z.string().trim().min(1).max(140).describe('Short user-visible title for the work.'),
   item: z
     .number()
@@ -71,7 +92,7 @@ export function createCoordinatorTools(): CoordinatorTool[] {
   return [
     tool(
       'list_work',
-      'Find authorized work and available targets. Refresh references each turn. Never guess a recipient.',
+      'Find authorized work, selected-input attachment labels, result files and available targets. Refresh references each turn. Never guess a recipient.',
       z.strictObject({ request }),
       (origin) => listWorkTargets(origin).visible
     ),
@@ -88,6 +109,8 @@ export function createCoordinatorTools(): CoordinatorTool[] {
             message: args.message,
             title: args.title,
             item: args.item,
+            attachments: args.attachments,
+            source_excerpts: args.source_excerpts,
             target_agent_id: targets.agent(args.agent),
             target_session_id: targets.session(args.session),
             workspace_id: targets.workspace(args.workspace),
@@ -100,6 +123,18 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         const entry = listWorkTargets(origin).referenceFor(receipt.workRef)
         return { accepted: true, work: entry }
       }
+    ),
+    tool(
+      'send_to_user',
+      'Publish a reply in Personal Assistant. Your other text is private. Use answer for a direct or final response and progress for an interim update. To attach completed results supply the work and its file references from list_work. This never contacts a third party.',
+      z.strictObject({
+        request,
+        message: z.string().trim().min(1),
+        kind: z.enum(['answer', 'progress', 'notice']).optional(),
+        work: ref.optional(),
+        attachments: z.array(ref).min(1).optional()
+      }),
+      (origin, args) => publishToUser(origin, args)
     ),
     tool(
       'cancel_work',

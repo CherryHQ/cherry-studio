@@ -292,8 +292,7 @@ class PersonalAssistantService {
     }
   }
 
-  isCoordinatorUserInput(sessionId: string, id: string): boolean {
-    const db = application.get('DbService').getDb()
+  isCoordinatorUserInput(sessionId: string, id: string, db: DbOrTx = application.get('DbService').getDb()): boolean {
     if (this.readGlobalBinding(db, 'empty')?.mainSessionId !== sessionId) return false
     const row = db
       .select({ data: inputMessages.data })

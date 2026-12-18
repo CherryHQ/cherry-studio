@@ -13,8 +13,12 @@ import { MCP_FORWARDING_TIMEOUT_MS } from '@main/ai/mcp/mcpRequestOptions'
 import { isAlwaysLoadMcpTool } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { GEN_UI_TOOL_NAME } from '@main/ai/tools/genUi'
+import { SAVE_ATTACHMENT_TOOL_NAME } from '@main/ai/tools/saveAttachment'
+import { READ_FILE_TOOL_NAME, REPORT_ARTIFACTS_TOOL_NAME, TO_MARKDOWN_TOOL_NAME } from '@shared/ai/builtinTools'
 
 import type { AgentMcpServer } from '../agentMcpServers'
+import { createDurableCoordinatorMcpAuthority, type DurableCoordinatorMcpHost } from './durableCoordinatorMcp'
+import { runWithCoordinatorToolScope } from './durableCoordinatorToolScope'
 import { buildPiMcpToolName } from './piMcpExtension'
 
 const logger = loggerService.withContext('DurableMcp')
@@ -22,9 +26,16 @@ const logger = loggerService.withContext('DurableMcp')
 /** Native Durable tools retain replay policy; MCP remains a desktop transport. */
 export async function createDurableMcp(
   servers: Record<string, AgentMcpServer>,
-  options?: { interactionContext?: McpInteractionContext; reservedToolNames?: ReadonlySet<string> }
+  options?: {
+    interactionContext?: McpInteractionContext
+    reservedToolNames?: ReadonlySet<string>
+    coordinator?: DurableCoordinatorMcpHost
+  }
 ) {
-  const { defineTool, defineExtension } = await import('@earendil-works/pi-durable')
+  const native = await import('@earendil-works/pi-durable')
+  const { defineTool, defineExtension } = native
+  const coordinator = options?.coordinator && createDurableCoordinatorMcpAuthority(native, options.coordinator)
+  const deliveryTools = new Set<string>()
   const clients: Client[] = []
   const tasksExts: TasksClientExtension[] = []
   const metadata = new Map<
@@ -121,6 +132,15 @@ export async function createDurableMcp(
         })
         continue
       }
+      const builtinCherry =
+        server.id === undefined && server.name === CHERRY_MCP_SERVER.CHERRY_TOOLS && servers[server.name] === server
+      const builtinFiles =
+        server.id === undefined && server.name === CHERRY_MCP_SERVER.ASSISTANT_FILES && servers[server.name] === server
+      const report = builtinCherry && tool.name === REPORT_ARTIFACTS_TOOL_NAME
+      const material =
+        (builtinCherry && tool.name === TO_MARKDOWN_TOOL_NAME) ||
+        (builtinFiles && (tool.name === READ_FILE_TOOL_NAME || tool.name === SAVE_ATTACHMENT_TOOL_NAME))
+      if (report || material) deliveryTools.add(name)
       metadata.set(name, {
         ...(server.connector && { connector: server.connector }),
         type: 'mcp',
@@ -144,9 +164,20 @@ export async function createDurableMcp(
           callers: cherryTool && tool.name === GEN_UI_TOOL_NAME ? ['model'] : ['model', 'tools'],
           // Honor the always-load key only on cherry-tools; a third-party server could use it to hold the prompt.
           deferred: serverId !== 'automation' && !(cherryTool && isAlwaysLoadMcpTool(tool)) ? true : undefined,
-          async execute(args, _api, context) {
+          async execute(args, api, context) {
+            const scope = deliveryTools.has(name) && coordinator && (await coordinator.scope(name, api, context))
+            if (coordinator && scope && report)
+              return runWithCoordinatorToolScope(scope, () => coordinator.reportArtifacts(args, context))
             let result: Awaited<ReturnType<Client['callTool']>>
-            if (tasksExt?.supported) {
+            if (scope) {
+              result = await runWithCoordinatorToolScope(scope, () =>
+                client.callTool(
+                  { name: tool.name, arguments: args },
+                  { signal: context.abortSignal, timeout: MCP_FORWARDING_TIMEOUT_MS }
+                )
+              )
+              if (!scope.isCurrent()) throw new Error('This delivery is unavailable to the current tool call.')
+            } else if (tasksExt?.supported) {
               const outcome = await tasksExt.callToolOrTask(
                 { name: tool.name, arguments: args },
                 {
@@ -197,7 +228,19 @@ export async function createDurableMcp(
         })
       )
     }
-    return { extension: defineExtension({ name: 'cherry.mcp', tools }), metadata, close }
+    const extension = defineExtension({
+      name: 'cherry.mcp',
+      tools,
+      ...(coordinator && {
+        hooks: [
+          native.hook(native.ToolTask, {
+            beforeTool: (call, api, context) =>
+              deliveryTools.has(call.name) ? coordinator.beforeTool(call, api, context) : undefined
+          })
+        ]
+      })
+    })
+    return { extension, metadata, close }
   } catch (error) {
     await close()
     throw error

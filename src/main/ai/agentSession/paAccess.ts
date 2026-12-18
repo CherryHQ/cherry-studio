@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { assistantWorkService } from '@data/services/AssistantWorkService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
@@ -76,10 +78,18 @@ export function coordinatorInputRef(sessionId: string, inputId: string) {
 /** Read validated result facts for a native prompt. Historical facts grant no claim or turn access. */
 export function readCoordinatorFacts(sessionId: string, inputId: string): readonly CoordinatorFact[] {
   const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
-  if (!receipt)
-    return personalAssistantService.isCoordinatorUserInput(sessionId, inputId)
-      ? [{ kind: 'request', ref: coordinatorInputRef(sessionId, inputId) }]
-      : []
+  if (!receipt) {
+    if (!personalAssistantService.isCoordinatorUserInput(sessionId, inputId)) return []
+    const selected = publications.selectionTx(application.get('DbService').getDb(), sessionId, inputId)
+    const facts: CoordinatorFact[] = [{ kind: 'request', ref: coordinatorInputRef(sessionId, inputId) }]
+    if (selected)
+      facts.push({
+        kind: 'assignment',
+        ref: coordinatorRef('w', sessionId, inputId, selected.workRef, selected.expectedRevision),
+        revision: selected.expectedRevision
+      })
+    return facts
+  }
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled' } as const
   const ref = receipt.workRef
     ? coordinatorRef('w', sessionId, inputId, receipt.workRef, receipt.revision)
@@ -132,7 +142,7 @@ export function createTrustedTurn<Permission extends object>(
       } else if (source.envelope || source.status !== null || source.inReplyTo !== null) {
         return undefined
       }
-    } else if (source.purpose === 'worker') {
+    } else if (source.purpose === 'worker' || (source.purpose === 'ordinary' && source.envelope?.coordinated)) {
       if (
         !headless ||
         source.status !== 'delivering' ||
@@ -140,7 +150,12 @@ export function createTrustedTurn<Permission extends object>(
         source.inReplyTo !== null
       )
         return undefined
-      assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
+      if (source.envelope?.coordinated) {
+        const tx = application.get('DbService').getDb()
+        const work = assistantWorkService.byDeliveryTx(tx, sourceRef)
+        if (!work || source.envelope.sender.agentId !== binding.agentId || work.agentId !== agentId) return undefined
+        assistantWorkService.verifyTx(tx, work, binding.mainSessionId, sessionId)
+      } else assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: sourceRef, turnRef })
     } else {
       return undefined
     }

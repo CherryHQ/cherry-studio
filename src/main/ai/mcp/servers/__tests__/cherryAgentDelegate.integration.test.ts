@@ -118,7 +118,7 @@ describe('agent_delegate project and admission contract', () => {
       })
       const host = seedCoordinatorTurn(dbh.db)
       pa.setLinkedSession(context.sessionId, true)
-      const receipt = await dispatchWork(host.next('request'), {
+      const receipt = await dispatchWork(host.next('request', 'Managed memo'), {
         message: 'Managed memo',
         target_session_id: context.sessionId
       })

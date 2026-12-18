@@ -149,7 +149,7 @@ function readExactMessage(
       return message
     }
     case 'agent':
-      return agentSessionMessageService.getSessionMessage(candidate.sessionId, messageId)
+      return agentSessionMessageService.getSessionMessage(candidate.sessionId, messageId, { visibility: 'external' })
   }
 }
 
@@ -190,7 +190,8 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
   if (candidate.source === 'agent') {
     const result = agentSessionMessageService.listSessionMessages(candidate.sessionId, {
       cursor: input.cursor,
-      limit: input.limit
+      limit: input.limit,
+      visibility: 'external'
     })
     return {
       source: 'agent' as const,

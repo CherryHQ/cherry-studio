@@ -93,6 +93,17 @@ volume × audience width**.
 | Audience | narrow (one window per listener typically) | wide (every sidebar / indicator across all windows) |
 | Cost of irrelevant pushes | high (bandwidth + deserialization) | negligible |
 
+### Private conversation turns
+
+Personal Assistant inputs, coordinated deliveries and their queued
+continuations use the original persistence and terminal listeners. Main
+sets `privateConversationTurn` before opening the stream, which suppresses
+the shared status mirror, ordinary live projection, attachment by late
+observers and completion notifications. A runtime handoff across this
+boundary discards inherited subscribers. The
+[public conversation](./agent-session-runtime.md#public-responses-and-work-cards)
+has its own data change signals.
+
 ### Channel selection rule
 
 Choose by **consumer / producer fanout**:

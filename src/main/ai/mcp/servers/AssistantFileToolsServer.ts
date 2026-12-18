@@ -2,6 +2,9 @@ import { type CallToolResult, McpServer } from '@modelcontextprotocol/server'
 
 import { loggerService } from '@logger'
 import { listAgentSessionAttachments } from '@main/ai/messages/agentSessionAttachments'
+import type { FileAttachmentRef } from '@main/ai/messages/attachmentTypes'
+import { liveCoordinatedAttachments, liveCoordinatorDeliveryId } from '@main/ai/messages/coordinatorAttachments'
+import { getLiveCoordinatorToolScope } from '@main/ai/runtime/piDurable/durableCoordinatorToolScope'
 import {
   READ_FILE_DESCRIPTION,
   readFile,
@@ -45,48 +48,84 @@ function failureText(error: unknown): string {
   return sanitized ? sanitized.slice(0, MAX_FAILURE_TEXT) : 'Tool execution failed'
 }
 
-async function runTool(name: string, signal: AbortSignal, run: () => Promise<unknown>): Promise<CallToolResult> {
+async function runTool(
+  name: string,
+  signal: AbortSignal,
+  run: () => Promise<unknown>,
+  coordinated = false
+): Promise<CallToolResult> {
   try {
     const value = await run()
     return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] }
   } catch (error) {
     if (signal.aborted || isAbortError(error)) throw error
     logger.error(`Tool error: ${name}`, error instanceof Error ? error : { error: String(error) })
-    return { content: [{ type: 'text', text: failureText(error) }], isError: true }
+    return {
+      content: [{ type: 'text', text: coordinated ? 'Attachment is unavailable' : failureText(error) }],
+      isError: true
+    }
   }
 }
 
 export function createAssistantFileToolsServer(context: AssistantFileToolContext): McpServer {
   const server = new McpServer({ name: 'assistant-files', version: '1.0.0' })
 
+  const coordinated = () =>
+    Boolean(getLiveCoordinatorToolScope(context.sessionId) || liveCoordinatorDeliveryId(context.sessionId))
+
   server.registerTool(
     READ_FILE_TOOL_NAME,
     { description: READ_FILE_DESCRIPTION, inputSchema: readFileInputSchema },
-    async (input, ctx) =>
-      runTool(READ_FILE_TOOL_NAME, ctx.mcpReq.signal, async () => {
-        const result = await readFile(
-          input,
-          { attachments: listAgentSessionAttachments(context.sessionId) },
-          ctx.mcpReq.signal
-        )
-        const output = readFileModelOutput(result)
-        if (output.type !== 'text') throw new Error('read_file returned an unexpected output type')
-        return output.value
-      })
+    async (input, ctx) => {
+      const managed = coordinated()
+      return runTool(
+        READ_FILE_TOOL_NAME,
+        ctx.mcpReq.signal,
+        async () => {
+          const live = await liveCoordinatedAttachments(context.sessionId)
+          const attachments = live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId))
+          if (managed && !attachments.some(({ handle }) => handle === input.filename))
+            throw new Error('Attachment is unavailable')
+          const result = await readFile(input, { attachments }, ctx.mcpReq.signal)
+          if (live?.some((ref) => ref.handle === input.filename)) {
+            const current = await liveCoordinatedAttachments(context.sessionId)
+            if ('error' in result || !current?.some((ref) => ref.handle === input.filename))
+              throw new Error('Attachment is unavailable')
+          }
+          const output = readFileModelOutput(result)
+          if (output.type !== 'text') throw new Error('read_file returned an unexpected output type')
+          return output.value
+        },
+        managed
+      )
+    }
   )
 
   server.registerTool(
     SAVE_ATTACHMENT_TOOL_NAME,
     { description: SAVE_ATTACHMENT_DESCRIPTION, inputSchema: saveAttachmentInputSchema },
-    async (input, ctx) =>
-      runTool(SAVE_ATTACHMENT_TOOL_NAME, ctx.mcpReq.signal, () =>
-        saveAttachmentToWorkspace(
-          context.workspacePath,
-          input,
-          listAgentSessionAttachments(context.sessionId),
-          ctx.mcpReq.signal
-        )
+    async (input, ctx) => {
+      const managed = coordinated()
+      return runTool(
+        SAVE_ATTACHMENT_TOOL_NAME,
+        ctx.mcpReq.signal,
+        async () => {
+          const live = await liveCoordinatedAttachments(context.sessionId)
+          const assertSource = async ({ fileEntryId }: FileAttachmentRef) => {
+            const current = await liveCoordinatedAttachments(context.sessionId)
+            if (!current?.some((ref) => ref.fileEntryId === fileEntryId)) throw new Error('Attachment is unavailable')
+          }
+          return saveAttachmentToWorkspace(
+            context.workspacePath,
+            input,
+            live ?? (managed ? [] : listAgentSessionAttachments(context.sessionId)),
+            ctx.mcpReq.signal,
+            ...(live ? [assertSource] : [])
+          )
+        },
+        managed
       )
+    }
   )
 
   server.registerTool(

@@ -15,6 +15,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
+import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
@@ -3873,7 +3874,10 @@ export class AgentSessionRuntimeService extends BaseService {
         break
       case 'session-title':
         entry.nativeTitleReceived = true
-        if (agentSessionService.updateGeneratedName(entry.sessionId, event.title))
+        if (
+          !hasRunningCoordinatedDeliveryTx(application.get('DbService').getDb(), entry.sessionId) &&
+          agentSessionService.updateGeneratedName(entry.sessionId, event.title)
+        )
           application.get('IpcApiService').broadcast('ai.agent.session.auto_renamed', { sessionId: entry.sessionId })
         break
       case 'session-info': {
@@ -5717,7 +5721,13 @@ export class AgentSessionRuntimeService extends BaseService {
           messages
         })
       this.applyRuntimeStateEvent(entry, { type: 'turn-stream-attaching', turn })
+      const db = application.get('DbService').getDb()
+      const privateConversationTurn =
+        turn.coordinatorInput ||
+        isManagedSessionTx(db, entry.sessionId) ||
+        hasRunningCoordinatedDeliveryTx(db, entry.sessionId)
       application.get('AiStreamManager').startRuntimeTurn({
+        ...(privateConversationTurn && { privateConversationTurn: true }),
         taskIds: turn.taskIds,
         topicId: entry.topicId,
         modelId: turn.modelId,

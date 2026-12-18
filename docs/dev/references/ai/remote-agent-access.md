@@ -350,6 +350,13 @@ It does not expose provider secrets, Agent configuration, or arbitrary filesyste
 access; normal resource existence, lifecycle, runtime and concurrency checks remain.
 Tool decisions still apply to individual pending interactions, never blanket approval.
 
+Personal Assistant coordinator and worker sessions stay local. In a linked
+ordinary session, remote history, content reads and live subscriptions omit
+private work inputs and replies. A remote send fails with
+`TARGET_UNAVAILABLE` if its reserved parent still carries private work in
+the native context. Selecting another branch during admission cannot change
+that check. An ordinary branch without that history remains available.
+
 Persist this state on the existing paired-device record, separately from provider
 pairing: `agentRemoteAccess: null | { grantId, status: 'enabled' | 'revoked' }` plus
 its proven device-key binding. Null means never approved. `grantId` is an opaque,

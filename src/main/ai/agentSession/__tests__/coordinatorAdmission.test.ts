@@ -7,6 +7,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
@@ -119,6 +120,10 @@ describe('coordinator admission through Main', () => {
       expect.objectContaining({ followUp: true, coordinatorInput: true })
     )
     expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('accepted')
+    expect(publications.conversation().entries.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'input', text: 'Please send it' },
+      { kind: 'input', text: 'Wait' }
+    ])
     const queued = enqueue.mock.calls[0][1]
     expect(messages.getPendingCoordinatorInput(sessionId)?.id).toBe(queued.id)
     messages.linkReply(sessionId, [queued.id], launched[0].assistantMessageId)
@@ -128,8 +133,26 @@ describe('coordinator admission through Main', () => {
     await delivery.drainSessionQueues([sessionId])
     expect(launched).toHaveLength(2)
     expect(launched[1]).toMatchObject({ headless: true, userMessage: { id: receipt.id }, trustedNotifyChannels: [] })
+    expect(
+      vi
+        .mocked(manager.send)
+        .mock.calls.filter(([input]) => input.models.length)
+        .map(([input]) => input.privateConversationTurn)
+    ).toEqual([true, true])
     expect(launched[1].autoApproveHeadlessTools).not.toBe(true)
     expect(messages.getSessionMessage(sessionId, receipt.id).delivery?.status).toBe('delivering')
+  })
+
+  it('rolls back stale work selections with the input and reserved reply before launching a model', async () => {
+    await expect(
+      coordinatorService.submit(
+        { ...input('Edit the selected work'), workRef: 'missing', expectedRevision: 1 },
+        subscriber
+      )
+    ).rejects.toThrow()
+    expect(launched).toHaveLength(0)
+    expect(publications.conversation().entries).toHaveLength(0)
+    expect(messages.getPendingCoordinatorInput(sessionId)).toBeUndefined()
   })
 
   it('never grants an ordinary stream a coordinator turn or publishes a rejected input', async () => {
@@ -146,6 +169,7 @@ describe('coordinator admission through Main', () => {
         })
       ).rejects.toThrow()
       expect(seen).toEqual([])
+      expect(publications.conversation().entries).toEqual([])
       await coordinatorService.submit(input('hello'), subscriber)
       expect(seen).toEqual([launched[0].userMessage?.id])
       expect(messages.getSessionMessage(sessionId, seen[0]).data.parts).toEqual(parts('hello').parts)

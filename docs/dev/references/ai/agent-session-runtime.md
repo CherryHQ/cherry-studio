@@ -5,7 +5,18 @@ sources:
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/main/ai/agentSession/CoordinatorService.ts
   - src/main/ai/agentSession/coordinatorDispatch.ts
+  - src/main/ai/agentSession/coordinatorMaterialAccess.ts
+  - src/main/ai/agentSession/coordinatorPublication.ts
+  - src/main/data/services/AssistantPublicationService.ts
+  - src/main/data/services/coordinatedMessageVisibility.ts
+  - src/main/data/db/schemas/personalAssistant.ts
+  - src/shared/data/api/schemas/personalAssistant.ts
   - src/main/ai/mcp/servers/coordinatorTools.ts
+  - src/main/ai/messages/coordinatorAttachments.ts
+  - src/main/data/services/assistantMaterials.ts
+  - src/main/ai/runtime/piDurable/durableCoordinatorMcp.ts
+  - src/main/ai/runtime/piDurable/durableCoordinatorToolScope.ts
+  - src/main/ai/runtime/piDurable/durableRootToolAuthority.ts
   - src/main/ai/runtime/piDurable/durableCoordinatorTools.ts
   - src/main/data/services/AssistantWorkService.ts
   - src/main/ai/agentSession/recoverCoordinatorInput.ts
@@ -474,13 +485,13 @@ inputs are excluded from this fallback.
 ### Personal Assistant work requests
 
 Only the live Pi root of a bound coordinator receives `list_work`,
-`dispatch_work` and `cancel_work`. Main checks the native conversation, input,
+`dispatch_work`, `cancel_work` and `send_to_user`. Main checks the native conversation, input,
 tool call, pending reply and permission policy at execution. A model uses short
 references from the current turn to select an authorized target. A turn can
-contain multiple user messages. Each keeps its own request reference, so
-dispatching the first item for a second request cannot reuse the first
-request's receipt. A fork,
-a script or a guessed tool name cannot grant that access. The host rejects a
+contain multiple user messages. Each keeps its own request reference.
+Dispatch, cancellation and publication require that reference when several
+requests are active. A read-only listing can recover missing references.
+A fork, a script or a guessed tool name cannot grant access. The host rejects a
 call when its approval policy changes before execution. Work dispatch and
 cancellation require an interactive coordinator turn.
 
@@ -505,6 +516,74 @@ native input and preserves an already committed result. A paused native
 delivery waits for confirmation of the original outcome. Ordinary delivery
 queries omit managed requests and receipts. The local conversation can show
 handed-off instructions without publishing internal addresses.
+
+### Selected work materials
+
+The coordinator can enumerate the files attached to one request through
+`list_work`. Labels such as `f2` refer to positions in that input, including
+when two uploads share a name. `dispatch_work` accepts those labels and
+verbatim `source_excerpts`. When the target is a selected executor, linked
+conversation, or workspace, Main verifies the excerpts against the original
+user text. Selected excerpts replace free-form handoff text. File selection
+is part of the intent fingerprint. The transaction rechecks the actual
+delivery, source, destination grant and attachment references together.
+
+A managed Pi delivery presents file handles for `read_file` and `to_markdown`.
+The active root tool call must still own the delivery. The host verifies each
+handle against that input, without scanning older attachments. Uploaded files
+retain their stored bytes. A directly referenced workspace file is read at
+its authorized path at execution time without relying on cached text. A changed
+binding, escaping symlink,
+removed source or revoked grant prevents another authorized read. Saving a
+copy also rechecks the grant during publication. Main checks mounted readers
+and disabled tools at acceptance and again when the executor claims the input.
+
+The worker reports files explicitly through `report_artifacts`. Only files
+under its execution workspace can become retained snapshots. A successful
+completion carries the authorized last response and registered outputs.
+Working notes, tool arguments and other file parts stay with the worker.
+The registration survives reopening the database and removing the original
+workspace copy. Main verifies access before reading each output and discards
+unreferenced snapshots if registration fails. Revocation cannot retract bytes
+already read.
+
+### Public responses and work cards
+
+Main registers a user input in `assistant_publication` when it accepts the
+original message, including a queued Steer or Follow-up. Recovery reuses the
+same entry. A card selection pins a work reference and revision. Main checks
+the selection before accepting the input and again before dispatch,
+cancellation and publication. A request can publish progress on its own
+successor revision. A newer revision from another request requires a new
+selection. An internal delivery with a user role cannot create a public
+input.
+
+`send_to_user` publishes locally. The live request identifies the recipient.
+The publication and selected output references commit in a single write.
+A retry of the same input, intent and content returns the original ID.
+Changed content conflicts. A new user request can explicitly ask to resend.
+The local receipt says nothing about delivery to another application.
+
+`GET /pa/conversation` returns those public entries and current work cards.
+`GET /pa/works/:id` uses the stable work reference. The card reads the
+accepted delivery, executor and verified receipt. A missing authorization
+blocks the card and hides its files. The worker's tool trace and final
+private text stay in the execution history. After a commit, a DataApi change
+invites open windows to read the view again. Reopening after a lost event
+reads the committed entries directly.
+
+At a Pi yield, Main may claim one correction per unanswered user input or
+eligible work receipt. An accepted work card already covers the initial
+request. A queued input or a crash may prevent a claimed correction from
+running. If the reply settles without a valid outlet, the public view exposes
+a retry state. It never substitutes the model's private final text.
+
+A linked ordinary conversation keeps its local questions. Desktop history
+can show the authorized handoff in its original session. A copy in a fork
+does not authorize the attachment tools. External history, diagnostics and
+exports exclude private work. For a mixed session, Doctor retains ordinary
+user questions and status evidence but cannot send raw logs, provider
+errors, requests or the native transcript to its model.
 
 ### Follow-up admission
 

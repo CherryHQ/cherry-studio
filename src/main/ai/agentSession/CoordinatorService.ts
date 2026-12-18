@@ -10,6 +10,7 @@ import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { AiStreamOpenRequest } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
+import type { WorkSelection } from '@shared/data/api/schemas/personalAssistant'
 import type { WindowId } from '@shared/ipc/types'
 
 import { publishCoordinatorEvent } from './coordinatorEvents'
@@ -18,9 +19,13 @@ import { type Candidate, pickNext } from './coordinatorScheduler'
 type Input = Pick<
   Extract<AiStreamOpenRequest, { trigger: 'submit-message' }>,
   'userMessageParts' | 'reasoningEffort' | 'fastMode' | 'serviceTier' | 'followUp'
->
+> &
+  Partial<WorkSelection>
 export type CoordinatorAdmission = Readonly<
-  { sessionId: string; ref: string; readyAt: number } & ({ recover: false } | { recover: true; updatedAt: number })
+  { sessionId: string; ref: string; readyAt: number } & (
+    | { recover: false; selection?: WorkSelection }
+    | { recover: true; updatedAt: number }
+  )
 >
 
 // Only the relative deadlines matter. Scheduled inputs are not admitted in M1.
@@ -44,8 +49,13 @@ class CoordinatorService {
     const binding = pa.getGlobalBinding()
     if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant', 'global')
     const { mainSessionId } = binding
+    const { workRef, expectedRevision } = input
+    if ((workRef === undefined) !== (expectedRevision === undefined))
+      throw DataApiErrorFactory.notFound('Work selection')
+    const selection =
+      workRef !== undefined && expectedRevision !== undefined ? { workRef, expectedRevision } : undefined
     return this.dispatch(
-      { sessionId: mainSessionId, ref: uuidv7(), readyAt: Date.now(), recover: false },
+      { sessionId: mainSessionId, ref: uuidv7(), readyAt: Date.now(), recover: false, selection },
       input,
       subscriber,
       interactionWindowId

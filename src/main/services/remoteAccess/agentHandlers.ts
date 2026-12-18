@@ -17,6 +17,7 @@ import {
 import { RemoteRpcError, type RemoteRpcServer } from '@cherrystudio/remote-transport'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { hasCoordinatedNativeAncestorsTx } from '@data/services/coordinatedMessageVisibility'
 import { remoteCommandService, type RemoteCommandOutcome } from '@data/services/RemoteCommandService'
 import { loggerService } from '@logger'
 import { serializeError } from '@main/ai/utils/serializeError'
@@ -295,6 +296,9 @@ export function registerAgentMethods(
             params.text,
             summaryOf(params.sessionId).agentId,
             (tx, reservation) => {
+              // Check the reserved input's original parent even if the desktop selected a different branch.
+              if (hasCoordinatedNativeAncestorsTx(tx, params.sessionId, reservation.userMessageId))
+                throw new RemoteRpcError('TARGET_UNAVAILABLE', 'Conversation branch is unavailable')
               remoteCommandService.reserveExecutionTx(tx, { ...auth, commandId: params.commandId }, reservation)
             },
             () => {

@@ -219,6 +219,7 @@ export async function dispatchStreamRequest(
     siblingsGroupId: prepared.siblingsGroupId,
     liveExecutionChange,
     lifecycle: prepared.lifecycle,
+    ...(coordinatorInput && { privateConversationTurn: true }),
     isPersistentConversation: provider.isPersistentConversation
   })
 

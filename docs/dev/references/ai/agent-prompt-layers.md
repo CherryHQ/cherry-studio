@@ -42,7 +42,12 @@ does not establish a coordinator binding.
 
 Each real user input gets a short request reference in a separate reminder.
 When several inputs share a model turn, the coordinator selects the intended
-request for each work item. The reference carries no permission.
+request for each work item and each public response. Selecting a card adds
+its current assignment reference and revision to that reminder. References
+carry no permission. If a submitted request reaches the end of a turn with
+no public answer or work card, the host can request one correction. The
+continuation names only the outstanding references and leaves the prefix
+unchanged.
 
 The original work receipt stays in native history. Its input ID locates the
 receipt even when two messages have identical text. For each model request,

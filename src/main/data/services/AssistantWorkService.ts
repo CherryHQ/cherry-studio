@@ -95,6 +95,19 @@ class AssistantWorkService {
     return { ...target, purpose: target.purpose }
   }
 
+  isDefaultPrivateTargetTx(tx: DbOrTx, work: AssistantWorkRow) {
+    const target = this.targetTx(tx, work.sessionId)
+    return (
+      target?.purpose === 'worker' &&
+      target.configuration.builtin_role === BUILTIN_AGENT_ROLE.ASSISTANT &&
+      tx
+        .select({ type: agentWorkspaceTable.type })
+        .from(agentWorkspaceTable)
+        .where(eq(agentWorkspaceTable.id, work.workspaceId))
+        .get()?.type === 'system'
+    )
+  }
+
   resolveTargetTx(tx: DbOrTx, coordinatorId: string, sessionId: string, previous?: AssistantWorkRow) {
     const target = this.targetTx(tx, sessionId)
     if (!target || (previous && (!sameTarget(previous, target) || previous.sessionId !== sessionId)))
