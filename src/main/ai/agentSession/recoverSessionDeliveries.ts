@@ -37,7 +37,7 @@ export function recoverSessionDeliveries(): Set<string> {
       if (result) affectedSessionIds.add(result.sessionId)
       continue
     }
-    if (assistant.status === 'pending' && durableDeliveryTarget(message)) continue
+    if ((assistant.status === 'pending' || assistant.status === 'paused') && durableDeliveryTarget(message)) continue
     if (assistant.status === 'pending') {
       agentSessionMessageService.resolveCrashOrphanedMessages(
         [

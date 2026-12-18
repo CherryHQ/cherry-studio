@@ -13,7 +13,6 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { chunk } from 'es-toolkit'
 
-import { application } from '@application'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { jobScheduleTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
@@ -126,11 +125,9 @@ export class AgentTaskConversationService {
   }
 
   /** Whether any task binds the conversation, so its runs fork it and report into it. */
-  isBoundByAnyTask(sessionId: string): boolean {
+  isBoundByAnyTaskTx(tx: DbOrTx, sessionId: string): boolean {
     return Boolean(
-      application
-        .get('DbService')
-        .getDb()
+      tx
         .select({ taskId: agentTaskConversationTable.taskId })
         .from(agentTaskConversationTable)
         .where(and(eq(agentTaskConversationTable.sessionId, sessionId), eq(agentTaskConversationTable.isBound, true)))

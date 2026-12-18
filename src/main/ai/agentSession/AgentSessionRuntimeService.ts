@@ -227,6 +227,7 @@ import { readSessionHistory } from './sessionHistory'
 const logger = loggerService.withContext('AgentSessionRuntimeService')
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000
 const CONTEXT_USAGE_REFRESH_THROTTLE_MS = 3_000
+const NATIVE_STOP_TIMEOUT_MS = 20_000
 /** Stream abort reasons that mean the user stopped the work, as opposed to teardown. */
 const USER_STOP_REASONS: ReadonlySet<unknown> = new Set(['user-requested', 'remote-cancel'])
 type NativeInputState = Extract<AgentRuntimeEvent, { type: 'input-state' }>['input']
@@ -443,6 +444,7 @@ type AgentSessionRuntimeEntry = {
     connection: AgentRuntimeConnection
     confirmed: () => void
     settled: Promise<void>
+    delivery?: true
     input?: {
       ids: readonly string[]
       replyId: string
@@ -902,6 +904,12 @@ export class AgentSessionRuntimeService extends BaseService {
   getLiveAssistantMessageId(sessionId: string): string | undefined {
     const entry = this.entries.get(sessionId)
     return entry ? this.liveTurn(entry)?.runId : undefined
+  }
+
+  isDeliverySettlementPending(sessionId: string, turnRef: string): boolean {
+    return Iterator.from(this.allEntries()).some(
+      (entry) => entry.sessionId === sessionId && entry.stopping?.input?.replyId === turnRef
+    )
   }
 
   private currentTurn(entry: AgentSessionRuntimeEntry): AgentSessionRun | undefined {
@@ -2045,6 +2053,84 @@ export class AgentSessionRuntimeService extends BaseService {
   }
 
   /**
+   * Interrupt the exact delivery owned by the caller's topic lock. The connection stays reserved
+   * until native acknowledgement, so a late interrupt cannot hit a successor.
+   */
+  async interruptDelivery(sessionId: string, turnRef: string): Promise<boolean> {
+    const entry = this.entries.get(sessionId)
+    if (!entry || entry.closing || entry.stopping || this.isShuttingDown || this.isWriteQuiesced) return false
+    const state = entry.runtimeState
+    const turn = this.liveTurn(entry)
+    if (
+      !turn ||
+      turn.runId !== turnRef ||
+      !turn.headless ||
+      !turn.userMessage.delivery ||
+      turn.taskIds.length !== 1 ||
+      turn.taskIds[0] !== turn.userMessage.id ||
+      turn.continuedInBackground ||
+      state.execution.kind !== 'turn' ||
+      entry.pendingInputs?.size ||
+      entry.goal?.status.armed === true ||
+      hasAgentSessionRuntimeBackgroundWork(state) ||
+      isAgentSessionRuntimeCompacting(state)
+    )
+      return false
+    const connection = this.currentConnection(entry)
+    if (
+      !connection?.retainOnStop ||
+      !connection.interrupt ||
+      !connection.contextId ||
+      agentSessionMessageService.inputBinding(sessionId, turn.userMessage.id)?.contextId !== connection.contextId
+    )
+      return false
+
+    const confirmation = Promise.withResolvers<void>()
+    const stopping: NonNullable<AgentSessionRuntimeEntry['stopping']> = {
+      connection,
+      confirmed: confirmation.resolve,
+      settled: Promise.resolve(),
+      delivery: true,
+      input: { ids: turn.taskIds, replyId: turnRef, outcomes: (turn.inputOutcomes ??= new Map()) }
+    }
+    entry.stopping = stopping
+    this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'stopping', active: true })
+    const interrupt = connection.interrupt.bind(connection)
+    const nativeStop = (async () => {
+      try {
+        await interrupt()
+        await confirmation.promise
+        if (!this.isCurrentEntry(entry) || entry.closing || this.currentConnection(entry) !== connection) return false
+        await this.correctStoppedReply(entry, connection, stopping.input)
+        return true
+      } catch (error) {
+        logger.warn('Could not interrupt Session delivery', { sessionId, turnRef, error })
+        return false
+      } finally {
+        if (entry.stopping === stopping) delete entry.stopping
+        if (stopping.input?.terminal) this._onTurnTerminal.fire(stopping.input.terminal)
+        if (this.isCurrentEntry(entry) && this.currentConnection(entry) === connection) {
+          this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'stopping', active: false })
+          this.refreshIdleTimer(entry)
+          if (!this.isSessionBusy(sessionId)) this._onRuntimeIdle.fire({ sessionId })
+        }
+      }
+    })()
+    stopping.settled = nativeStop.then(() => {})
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([
+        nativeStop,
+        new Promise<false>((resolve) => {
+          timer = setTimeout(() => resolve(false), NATIVE_STOP_TIMEOUT_MS)
+        })
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /**
    * Ends a session's work after its stream aborts. User Stop on a `retainOnStop` connection only
    * interrupts and keeps the connection; other aborts close the session as before.
    */
@@ -2097,7 +2183,7 @@ export class AgentSessionRuntimeService extends BaseService {
     let timer: ReturnType<typeof setTimeout> | undefined
     // The bound includes the native interrupt itself, which awaits admission and child stops.
     const unconfirmed = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Agent runtime stop was not confirmed')), 20_000)
+      timer = setTimeout(() => reject(new Error('Agent runtime stop was not confirmed')), NATIVE_STOP_TIMEOUT_MS)
     })
     let interruptSettled = false
     const interrupted = connection.interrupt().finally(() => (interruptSettled = true))
@@ -3988,7 +4074,8 @@ export class AgentSessionRuntimeService extends BaseService {
       case 'stop-confirmed': {
         const stopping = entry.stopping
         if (!stopping || stopping.connection !== connection) break
-        this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'stopping', active: false })
+        if (!stopping.delivery)
+          this.applyRuntimeStateEvent(entry, { type: 'connection-occupancy', occupancy: 'stopping', active: false })
         stopping.confirmed()
         this.refreshIdleTimer(entry)
         if (!this.isSessionBusy(entry.sessionId)) this._onRuntimeIdle.fire({ sessionId: entry.sessionId })

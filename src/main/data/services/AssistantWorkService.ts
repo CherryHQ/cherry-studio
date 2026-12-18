@@ -1,0 +1,231 @@
+import { and, desc, eq, gt, isNull, notExists } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/sqlite-core'
+import { v4 as uuidv4 } from 'uuid'
+
+import { application } from '@application'
+import { agentTable as agents } from '@data/db/schemas/agent'
+import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
+import { agentSessionMessageTable as messages } from '@data/db/schemas/agentSessionMessage'
+import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
+import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
+import {
+  assistantLinkTable as links,
+  assistantWorkTable as works,
+  type AssistantWorkRow,
+  type InsertAssistantWorkRow
+} from '@data/db/schemas/personalAssistant'
+import type { DbOrTx } from '@data/db/types'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
+
+import { agentProviderService } from './AgentProviderService'
+import { getAgentSessionHead } from './agentSessionMessageTree'
+import { agentTaskConversationService } from './AgentTaskConversationService'
+import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
+
+const newer = alias(works, 'newer')
+
+function sameTarget(
+  a: Pick<AssistantWorkRow, 'agentId' | 'workspaceId' | 'environmentId'>,
+  b: { agentId: string | null; workspaceId: string; environmentId: string | null }
+) {
+  return a.agentId === b.agentId && a.workspaceId === b.workspaceId && a.environmentId === b.environmentId
+}
+
+class AssistantWorkService {
+  /** Called from an explicit user action. The model cannot grant itself a new conversation. */
+  linkTx(tx: DbOrTx, coordinatorId: string, sessionId: string) {
+    const target = this.targetTx(tx, sessionId)
+    const anchorId = getAgentSessionHead(tx, sessionId)
+    if (!target || target.purpose !== 'ordinary' || !anchorId) throw DataApiErrorFactory.notFound('Session')
+    const existing = this.linkedTx(tx, coordinatorId, sessionId)
+    if (existing && sameTarget(existing, target)) return existing
+    const { agentId, workspaceId, environmentId } = target
+    const link = { coordinatorId, sessionId, agentId, workspaceId, environmentId, grantId: uuidv4(), anchorId }
+    return tx.insert(links).values(link).onConflictDoUpdate({ target: links.sessionId, set: link }).returning().get()
+  }
+
+  unlinkTx(tx: DbOrTx, coordinatorId: string, sessionId: string) {
+    tx.delete(links)
+      .where(and(eq(links.coordinatorId, coordinatorId), eq(links.sessionId, sessionId)))
+      .run()
+  }
+
+  linkedTx(tx: DbOrTx, coordinatorId: string, sessionId: string) {
+    return tx
+      .select()
+      .from(links)
+      .where(and(eq(links.coordinatorId, coordinatorId), eq(links.sessionId, sessionId)))
+      .get()
+  }
+
+  targetTx(tx: DbOrTx, sessionId: string) {
+    const target = tx
+      .select({
+        sessionId: sessions.id,
+        agentId: agents.id,
+        agentType: agents.type,
+        name: sessions.name,
+        workspaceId: sessions.workspaceId,
+        environmentId: sessions.environmentId,
+        purpose: sessions.purpose,
+        configuration: agents.configuration
+      })
+      .from(sessions)
+      .innerJoin(agents, eq(sessions.agentId, agents.id))
+      .where(
+        and(
+          eq(sessions.id, sessionId),
+          eq(sessions.type, 'conversation'),
+          isNull(sessions.ownerSessionId),
+          isNull(sessions.deletedAt),
+          isNull(agents.deletedAt)
+        )
+      )
+      .get()
+    if (
+      !target ||
+      target.purpose === 'coordinator' ||
+      agentTaskConversationService.isBoundByAnyTaskTx(tx, sessionId) ||
+      target.configuration.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT ||
+      target.configuration.builtin_role === BUILTIN_AGENT_ROLE.DOCTOR ||
+      (target.agentType === 'local' && !agentProviderService.isEnabledTx(tx, target.agentId))
+    )
+      return undefined
+    return { ...target, purpose: target.purpose }
+  }
+
+  resolveTargetTx(tx: DbOrTx, coordinatorId: string, sessionId: string, previous?: AssistantWorkRow) {
+    const target = this.targetTx(tx, sessionId)
+    if (!target || (previous && (!sameTarget(previous, target) || previous.sessionId !== sessionId)))
+      throw DataApiErrorFactory.notFound('Work target')
+    const link = target.purpose === 'ordinary' ? this.linkedTx(tx, coordinatorId, sessionId) : undefined
+    if (
+      (target.purpose === 'ordinary' && (!link || !sameTarget(link, target))) ||
+      (previous && previous.grantId !== (link?.grantId ?? null))
+    )
+      throw DataApiErrorFactory.notFound('Work grant')
+    if (target.environmentId)
+      agentWorkspaceEnvironmentService.assertBindableTx(tx, target.environmentId, target.workspaceId, 'dispatch work')
+    return { ...target, grantId: link?.grantId ?? null, anchorId: link?.anchorId }
+  }
+
+  findIntentTx(tx: DbOrTx, owner: string, sourceId: string, item: number) {
+    return tx
+      .select()
+      .from(works)
+      .where(and(eq(works.ownerSessionId, owner), eq(works.sourceId, sourceId), eq(works.item, item)))
+      .get()
+  }
+
+  byDeliveryTx(tx: DbOrTx, deliveryId: string) {
+    return tx.select().from(works).where(eq(works.deliveryId, deliveryId)).get()
+  }
+
+  currentTx(tx: DbOrTx, workRef: string) {
+    return tx.select().from(works).where(eq(works.workRef, workRef)).orderBy(desc(works.revision)).limit(1).get()
+  }
+
+  recordTx(tx: DbOrTx, work: InsertAssistantWorkRow) {
+    return tx.insert(works).values(work).returning().get()
+  }
+
+  /** Check the original holder, target, grant and message link before a claim or reply. */
+  verifyTx(tx: DbOrTx, work: AssistantWorkRow, owner: string, sessionId: string, requireCurrent = true) {
+    if (
+      work.ownerSessionId !== owner ||
+      work.sessionId !== sessionId ||
+      (requireCurrent && this.currentTx(tx, work.workRef)?.deliveryId !== work.deliveryId)
+    )
+      throw DataApiErrorFactory.notFound('Work revision')
+    const target = this.resolveTargetTx(tx, owner, sessionId, work)
+    const request = tx
+      .select({
+        envelope: messages.delivery,
+        replyId: messages.replyId,
+        status: messages.deliveryStatus,
+        replyAnchor: messages.data,
+        sender: messages.deliverySenderSessionId
+      })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.id, work.deliveryId),
+          eq(messages.sessionId, sessionId),
+          eq(messages.role, 'user'),
+          isNull(messages.deliveryInReplyTo)
+        )
+      )
+      .get()
+    if (
+      !request?.envelope?.coordinated ||
+      request.sender !== owner ||
+      request.envelope.sender.sessionId !== owner ||
+      request.envelope.receiver.sessionId !== sessionId ||
+      request.envelope.receiver.agentId !== target.agentId ||
+      request.envelope.replyPolicy !== 'completion' ||
+      !request.replyAnchor.deliveryReplyAnchor ||
+      !tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.sessionId, owner),
+            eq(messages.id, work.sourceId),
+            eq(messages.replyId, request.replyAnchor.deliveryReplyAnchor)
+          )
+        )
+        .get()
+    )
+      throw DataApiErrorFactory.notFound('Work request')
+    return { ...request, envelope: request.envelope }
+  }
+
+  listCurrent(owner: string, db: DbOrTx = application.get('DbService').getDb()) {
+    return db
+      .select({ work: works, status: messages.deliveryStatus, delivery: messages.delivery })
+      .from(works)
+      .leftJoin(messages, and(eq(messages.id, works.deliveryId), eq(messages.sessionId, works.sessionId)))
+      .where(
+        and(
+          eq(works.ownerSessionId, owner),
+          notExists(
+            db
+              .select({ id: newer.deliveryId })
+              .from(newer)
+              .where(and(eq(newer.workRef, works.workRef), gt(newer.revision, works.revision)))
+          )
+        )
+      )
+      .orderBy(desc(works.createdAt), desc(works.deliveryId))
+      .all()
+  }
+
+  listLinked(owner: string) {
+    const db = application.get('DbService').getDb()
+    return db
+      .select({ id: links.sessionId, name: sessions.name, grantId: links.grantId })
+      .from(links)
+      .innerJoin(sessions, eq(sessions.id, links.sessionId))
+      .where(and(eq(links.coordinatorId, owner), eq(sessions.purpose, 'ordinary'), isNull(sessions.deletedAt)))
+      .all()
+  }
+
+  locations() {
+    const db = application.get('DbService').getDb()
+    const workspaces = db
+      .select({ id: agentWorkspaceTable.id, name: agentWorkspaceTable.name })
+      .from(agentWorkspaceTable)
+      .where(eq(agentWorkspaceTable.type, 'user'))
+      .all()
+    const active = db
+      .select({ id: environments.id, name: environments.name, workspaceId: environments.workspaceId })
+      .from(environments)
+      .innerJoin(agentWorkspaceTable, eq(agentWorkspaceTable.id, environments.workspaceId))
+      .where(and(eq(agentWorkspaceTable.type, 'user'), isNull(environments.releasedAt)))
+      .all()
+    return { workspaces, environments: active }
+  }
+}
+
+export const assistantWorkService = new AssistantWorkService()

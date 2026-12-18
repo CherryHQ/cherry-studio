@@ -95,6 +95,7 @@ const AGENT_LIST_TOOL_NAME = 'agent_list'
 
 /** Per-session agent context the autonomy tools act on behalf of. */
 export interface AutonomyToolsContext {
+  coordinator?: boolean
   agentId: string
   /** Trusted current Session identity injected by the runtime; never accepted from tool args. */
   sessionId: string
@@ -773,6 +774,7 @@ function listSessionDeliveries(
     .listSessionDeliveries({
       sessionId: ctx.sessionId,
       direction: args.direction ?? 'incoming',
+      ordinaryOnly: true,
       requestId: args.request_id?.trim(),
       status: args.status,
       limit: clampLimit(args.limit, 20)
@@ -1668,6 +1670,8 @@ export function registerAutonomyTools(
   ctx: AutonomyToolsContext,
   tasks?: TasksServerExtension
 ): void {
+  // Coordination tools resolve the live native caller and use scoped references instead.
+  if (ctx.coordinator) return
   server.registerTool(CRON_TOOL_NAME, { description: CRON_DESCRIPTION, inputSchema: CronInputSchema }, (args) =>
     runCron(ctx, args)
   )

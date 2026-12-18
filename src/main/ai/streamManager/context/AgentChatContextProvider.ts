@@ -144,6 +144,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
         if (purpose === 'coordinator') {
           assertCoordinatorReceipt(sessionId, req.agentDeliveryMessage.id)
           coordinatorReceipt = true
+        } else if (req.agentDeliveryMessage.delivery?.coordinated) {
+          personalAssistantService.assertWorkDeliveryTx(
+            application.get('DbService').getDb(),
+            sessionId,
+            req.agentDeliveryMessage.id
+          )
         } else if (purpose !== 'ordinary') {
           assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: req.agentDeliveryMessage.id })
         }
@@ -168,7 +174,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
       throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Agent not found for Session ${sessionId}`)
     }
 
-    const isHeadless = coordinatorReceipt || req.headless === true
+    const coordinated = req.agentDeliveryMessage?.delivery?.coordinated === true
+    const isHeadless = coordinatorReceipt || coordinated || req.headless === true
     const deliveryMessage = req.agentDeliveryMessage
     if (
       deliveryMessage &&
@@ -190,7 +197,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
     const deliveryModeOverride = deliveryMessage?.delivery?.permissionModeOverride
     const permissionModeOverride =
-      isHeadless && !coordinatorReceipt
+      isHeadless && !coordinatorReceipt && !coordinated
         ? (authority.permissionModeOverride ??
           (deliveryModeOverride && supportedModes.some((mode) => mode === deliveryModeOverride)
             ? deliveryModeOverride
@@ -200,6 +207,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     const autoApproveHeadlessTools =
       isHeadless &&
       !coordinatorReceipt &&
+      !coordinated &&
       (authority.autoApproveHeadlessTools === true ||
         (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
     const readonlyEventTurn =
@@ -285,9 +293,11 @@ export class AgentChatContextProvider implements ChatContextProvider {
       ...(coordinatorInput ? { coordinatorInput } : {}),
       ...(coordinatorReceipt
         ? { coordinatorReceipt: true, trustedNotifyChannels: [] }
-        : authority.trustedNotifyChannels !== undefined
-          ? { trustedNotifyChannels: authority.trustedNotifyChannels }
-          : {}),
+        : coordinated
+          ? { trustedNotifyChannels: [] }
+          : authority.trustedNotifyChannels !== undefined
+            ? { trustedNotifyChannels: authority.trustedNotifyChannels }
+            : {}),
       ...(authority.wakeupKind ? { wakeupKind: authority.wakeupKind } : {}),
       messageSnapshot: {
         id: agent.id,
@@ -323,6 +333,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (validated.coordinatorInput)
       coordinatorService.assertInputTx(tx, validated.sessionId, validated.coordinatorInput)
     if (validated.coordinatorReceipt) assertCoordinatorReceipt(validated.sessionId, validated.userMessageId, tx)
+    else if (validated.deliveryMessage?.delivery?.coordinated)
+      personalAssistantService.assertWorkDeliveryTx(tx, validated.sessionId, validated.userMessageId)
     if (intent === 'append') this.assertAppendable(validated, tx)
     if (validated.coordinatorInput?.recover)
       agentSessionMessageService.prepareCoordinatorReplayTx(tx, validated.sessionId, validated.userMessageId)

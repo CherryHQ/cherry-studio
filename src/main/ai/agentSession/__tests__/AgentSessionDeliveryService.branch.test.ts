@@ -1,6 +1,7 @@
 import { setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
 import { MockApplicationUtils } from '@test-mocks/main/application'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
@@ -10,6 +11,7 @@ import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { personalAssistantService as pa } from '@data/services/PersonalAssistantService'
 import { prepareDurableBranch, reserveDurableBranchTx } from '@main/ai/runtime/piDurable/durableContext'
 import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import type { AgentRuntimeEvent } from '@main/ai/runtime/types'
@@ -20,6 +22,7 @@ import { AsyncEventQueue, KeyedMutex } from '@shared/utils/async'
 
 import { AgentSessionDeliveryService } from '../AgentSessionDeliveryService'
 import { AgentSessionRuntimeService } from '../AgentSessionRuntimeService'
+import { dispatchWork } from '../coordinatorDispatch'
 
 const modelId = createUniqueModelId('branch-provider', 'branch-model')
 
@@ -137,13 +140,14 @@ describe('durable delivery native branch admission', () => {
 
   afterEach(async () => {
     closeBarrier = undefined
+    vi.restoreAllMocks()
     await runtime.closeSession('target')
     MockApplicationUtils.resetServices()
     runtimeDriverRegistry.clearForTest()
     BaseService.resetInstances()
   })
 
-  async function prepare() {
+  async function prepare(managed = false) {
     const root = messages.captureHead('target')
     const a = messages.saveMessage({
       sessionId: 'target',
@@ -166,17 +170,65 @@ describe('durable delivery native branch admission', () => {
       agentSessionContextService.activateContextTx(tx, ctxB.id, 'native-B', { supersedeSession: false })
     })
     messages.selectBranch('target', b.id)
-    const delivery = messages.acceptSessionDelivery({
-      senderAgentId: 'agent',
-      senderSessionId: 'source',
-      receiverSessionId: 'target',
-      content: 'Continue B'
-    })
+    const delivery = managed
+      ? await sendLinked(a.id)
+      : messages.acceptSessionDelivery({
+          senderAgentId: 'agent',
+          senderSessionId: 'source',
+          receiverSessionId: 'target',
+          content: 'Continue B'
+        })
     expect(messages.sharesBranch('target', b.id, delivery.id)).toBe(true)
     expect(messages.sharesBranch('target', a.id, delivery.id)).toBe(false)
     messages.selectBranch('target', a.id)
     return { delivery, b }
   }
+
+  async function sendLinked(otherBranch: string) {
+    const manager = application.get('AiStreamManager')
+    const host = seedCoordinatorTurn(dbh.db)
+    pa.setLinkedSession('target', true)
+    messages.selectBranch('target', otherBranch)
+    try {
+      const receipt = await dispatchWork(host.next('pa-turn'), { message: 'Continue B', target_session_id: 'target' })
+      return messages.getSessionMessage('target', receipt.deliveryId)
+    } finally {
+      MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+      MockApplicationUtils.setService('AiStreamManager', manager)
+    }
+  }
+
+  it('binds PA delivery to the user-selected branch and grants no implicit background tool approvals', async () => {
+    const { delivery, b } = await prepare(true)
+    const begin = vi.spyOn(runtime, 'beginTurn')
+    const service = new AgentSessionDeliveryService()
+    service.kick('target')
+    await service.drainSessionQueues(['target'])
+    expect(await completion).toBe('history:native-B')
+    expect(begin.mock.calls[0][0].autoApproveHeadlessTools).not.toBe(true)
+    expect(begin.mock.calls[0][0].trustedNotifyChannels).toEqual([])
+    const claimed = messages.getSessionMessage('target', delivery.id)
+    expect(messages.sharesBranch('target', b.id, claimed.delivery!.turnRef!)).toBe(true)
+  })
+
+  it('rechecks a user grant while claiming when the native branch switch raced with revocation', async () => {
+    const { delivery } = await prepare(true)
+    const closing = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    closeBarrier = async () => {
+      closing.resolve()
+      await release.promise
+    }
+    const service = new AgentSessionDeliveryService()
+    service.kick('target')
+    await closing.promise
+    pa.setLinkedSession('target', false)
+    release.resolve()
+    await service.drainSessionQueues(['target'])
+    expect(consumed).toEqual([])
+    expect(messages.getSessionMessage('target', delivery.id).delivery?.status).toBe('failed')
+    expect(messages.replyTo('target', delivery.id)).toBeFalsy()
+  })
 
   it('replaces an idle A connection with B history despite a later UI selection of A', async () => {
     const { delivery, b } = await prepare()

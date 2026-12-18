@@ -16,7 +16,7 @@ import {
   type AgentSessionDeliveryIdentity
 } from '@shared/ai/agentSessionDelivery'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { DataApiErrorFactory } from '@shared/data/api/errors'
+import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
 import type { PersonalAssistantBinding } from '@shared/data/api/schemas/personalAssistant'
 
@@ -24,6 +24,7 @@ import definition from '../../../../resources/builtin-agents/personal-assistant/
 import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 
 const inputMessages = agentSessionMessageTable
@@ -194,6 +195,31 @@ class PersonalAssistantService {
       .get()
   }
 
+  /** User-only command. A coordinator tool cannot grant itself access to a regular conversation. */
+  setLinkedSession(sessionId: string, linked: boolean) {
+    const db = application.get('DbService')
+    db.withWriteTx((tx) => {
+      const binding = this.getGlobalBindingTx(tx)
+      if (!binding) throw DataApiErrorFactory.notFound('Personal Assistant')
+      if (linked) works.linkTx(tx, binding.mainSessionId, sessionId)
+      else works.unlinkTx(tx, binding.mainSessionId, sessionId)
+    })
+  }
+
+  assertWorkDeliveryTx(tx: DbOrTx, sessionId: string, id: string) {
+    const work = works.byDeliveryTx(tx, id)
+    const binding = this.getGlobalBindingTx(tx)
+    if (!work || !binding) throw DataApiErrorFactory.notFound('Work')
+    const request = works.verifyTx(tx, work, binding.mainSessionId, sessionId)
+    if (
+      request.status !== 'accepted' ||
+      request.envelope.sender.agentId !== binding.agentId ||
+      request.envelope.delegation ||
+      hasOtherDeliveryAuthority(request.envelope)
+    )
+      throw DataApiErrorFactory.notFound('Delivery')
+  }
+
   readCoordinatorReceipt(sessionId: string, inputId: string, db: DbOrTx = application.get('DbService').getDb()) {
     const binding = this.readGlobalBinding(db, 'empty')
     if (binding?.mainSessionId !== sessionId) return undefined
@@ -212,7 +238,9 @@ class PersonalAssistantService {
     const { sender } = receipt.envelope
     const request = readDelivery(db, sender.sessionId, receipt.requestId)
     if (
-      request?.purpose !== 'worker' ||
+      !request ||
+      (request.purpose !== 'worker' && !(request.purpose === 'ordinary' && request.envelope.coordinated)) ||
+      request.envelope.coordinated !== receipt.envelope.coordinated ||
       request.agentId !== sender.agentId ||
       (request.status !== 'consumed' && request.status !== 'failed') ||
       request.requestId !== null ||
@@ -226,6 +254,16 @@ class PersonalAssistantService {
     )
       return undefined
 
+    const work = request.envelope.coordinated ? works.byDeliveryTx(db, receipt.requestId) : undefined
+    if (request.envelope.coordinated) {
+      if (!work) return undefined
+      try {
+        works.verifyTx(db, work, sessionId, sender.sessionId, receipt.status !== 'consumed')
+      } catch (error) {
+        if (isDataApiError(error)) return undefined
+        throw error
+      }
+    }
     // A historical receipt's outcome describes coordinator consumption after settlement.
     if (receipt.status !== 'consumed' && receipt.envelope.outcome !== request.envelope.outcome) return undefined
     const workerReplyId = receipt.envelope.sourceMessageId
@@ -246,10 +284,34 @@ class PersonalAssistantService {
 
     return {
       requestId: receipt.requestId,
-      outcome: request.envelope.outcome,
+      workRef: work?.workRef,
+      revision: work?.revision,
+      outcome: request.envelope.error?.code === 'CANCELLED' ? ('interrupted' as const) : request.envelope.outcome,
       status: receipt.status,
       turnRef: receipt.turnRef
     }
+  }
+
+  isCoordinatorUserInput(sessionId: string, id: string): boolean {
+    const db = application.get('DbService').getDb()
+    if (this.readGlobalBinding(db, 'empty')?.mainSessionId !== sessionId) return false
+    const row = db
+      .select({ data: inputMessages.data })
+      .from(inputMessages)
+      .where(
+        and(
+          eq(inputMessages.sessionId, sessionId),
+          eq(inputMessages.id, id),
+          eq(inputMessages.role, 'user'),
+          eq(inputMessages.status, 'success'),
+          isNull(inputMessages.delivery),
+          isNull(inputMessages.deliveryStatus),
+          isNull(inputMessages.deliveryInReplyTo),
+          isNull(inputMessages.deliverySenderSessionId)
+        )
+      )
+      .get()
+    return Boolean(row && !row.data.wakeupKind && !row.data.locallyHandled)
   }
 
   getPiTurnSource(identifiers: {

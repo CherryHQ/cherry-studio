@@ -33,6 +33,7 @@ import {
   assistantReply,
   createTestBinding,
   gate,
+  messageText,
   MODEL,
   respondingModel,
   scriptedModel,
@@ -66,6 +67,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
+import { assistantWorkTable } from '@data/db/schemas/personalAssistant'
 import { userModelTable } from '@data/db/schemas/userModel'
 import { userProviderTable } from '@data/db/schemas/userProvider'
 import { agentService } from '@data/services/AgentService'
@@ -94,6 +96,7 @@ import type * as PaAccess from '@main/ai/agentSession/paAccess'
 import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
 import { ThreadMessageProjection } from '@main/ai/agentSession/ThreadMessageProjection'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
+import type * as CoordinatorTools from '@main/ai/mcp/servers/coordinatorTools'
 import { getPiTraceContext, observabilitySinks } from '@main/ai/observability'
 import type { StartRuntimeTurnInput } from '@main/ai/streamManager/AiStreamManager'
 import { pipeMessageStream } from '@main/ai/streamManager/pipeMessageStream'
@@ -132,7 +135,7 @@ import { NativeContextUnavailableError } from '../types'
 import type { AgentRuntimeConnection, AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
 import { DurableBackend } from './DurableBackend'
 import { allocateDurableBackendTx, prepareDurableBranch, reserveDurableBranchTx } from './durableContext'
-import { prepareDurableDesktop } from './durableDesktop'
+import * as DurableDesktopModule from './durableDesktop'
 import { DurableForkCheckpointSchema } from './forkCheckpoint'
 import type * as GatewayBinding from './gatewayModelBinding'
 import { MCP_MANUAL_APPROVAL_UNATTENDED_DENIAL } from './piApprovalFacts'
@@ -157,6 +160,9 @@ const mocks = vi.hoisted(() => ({
   binding: vi.fn(),
   prompt: vi.fn(),
   coordinatorFacts: vi.fn<(sessionId: string, inputId: string) => readonly CoordinatorFact[]>(),
+  useActualCoordinatorTools: false,
+  coordinatorDispatch:
+    vi.fn<(origin: PaAccess.TrustedTurn, args: Record<string, unknown>) => Promise<{ output: string }>>(),
   mcpServers: vi.fn(),
   catalog: vi.fn(),
   interaction: vi.fn<() => ToolGuardInteractionState>(),
@@ -186,6 +192,7 @@ vi.mock('@application', async () => {
       })
     },
     AgentSessionRuntimeService: {
+      inspect: () => undefined,
       getInteractionState: mocks.interaction,
       adoptDurableConnection: mocks.adopt,
       getTurnTrustedNotifyChannels: () => undefined
@@ -228,6 +235,28 @@ vi.mock('@main/ai/runtime/agentMcpServers', async (importOriginal) => ({
   warmAgentMcpToolCatalogs: async () => {},
   buildAgentMcpServers: mocks.mcpServers
 }))
+vi.mock('@main/ai/mcp/servers/coordinatorTools', async (importOriginal) => {
+  const actual = await importOriginal<typeof CoordinatorTools>()
+  return {
+    ...actual,
+    createCoordinatorTools: () =>
+      mocks.useActualCoordinatorTools
+        ? actual.createCoordinatorTools()
+        : [
+            {
+              name: 'dispatch_work',
+              description: 'Dispatch work from the coordinator',
+              parameters: {
+                type: 'object',
+                properties: { message: { type: 'string' } },
+                required: ['message'],
+                additionalProperties: false
+              },
+              execute: mocks.coordinatorDispatch
+            }
+          ]
+  }
+})
 vi.mock('@main/utils/shellEnv', () => ({
   getShellEnv: vi.fn(async (): Promise<Record<string, string>> => ({})),
   getPathFromEnvironment: () => undefined
@@ -319,6 +348,8 @@ describe('desktop Pi Durable connection', () => {
     mocks.mcpServers.mockReset().mockReturnValue({})
     mocks.catalog.mockReset().mockReturnValue([])
     mocks.coordinatorFacts.mockReset().mockReturnValue([])
+    mocks.useActualCoordinatorTools = false
+    mocks.coordinatorDispatch.mockReset().mockResolvedValue({ output: 'Work accepted by the test handler' })
     mocks.prompt.mockReset().mockResolvedValue({ base: { kind: 'custom', content: 'You are Cherry.' }, blocks: [] })
     setScript([assistantReply('Hello world')])
     mocks.binding.mockImplementation(async () => createTestBinding({ model: MODEL, stream: script.model }))
@@ -350,11 +381,593 @@ describe('desktop Pi Durable connection', () => {
     mocks.prompt.mockImplementation(buildAgentPrompt)
   }
 
+  describe('coordinator tool authority', () => {
+    const dispatch = 'mcp__cherry_tools__dispatch_work'
+    const call = (id: string) =>
+      assistantReply([toolCallPart(id, dispatch, { message: 'Check the figures' })], 'toolUse')
+
+    async function mainTurn(
+      user: ReturnType<typeof message>,
+      permissionModeOverride: 'bypassPermissions' | 'default' | 'plan',
+      headless = false
+    ) {
+      BaseService.resetInstances()
+      const service = new AgentSessionRuntimeService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', service)
+      MockApplicationUtils.setService('AiStreamManager', {
+        hasLiveStream: () => false,
+        hasUnsettledTopicWork: () => false,
+        drainRuntimeReply: async () => {},
+        pauseRuntimeTurn: () => {},
+        retireToolApproval: () => {},
+        getInteractionWindow: () => undefined
+      })
+      onTestFinished(async () => {
+        await service._doDestroy()
+        MockApplicationUtils.resetServices()
+        BaseService.resetInstances()
+      })
+      await service._doInit()
+      sharedHosts()
+      const assistant = messages.saveMessage({
+        sessionId: input.sessionId,
+        parentId: user.id,
+        message: { role: 'assistant', status: 'pending', data: { parts: [] } }
+      })
+      if (headless && user.delivery) {
+        const claimed = dbh.db.transaction((tx) =>
+          messages.claimSessionDeliveryTx(tx, input.sessionId, user.id, assistant.id)
+        )
+        if (!claimed) throw new Error('The coordinator receipt was not claimed')
+        user = claimed
+      }
+      const run = service.beginTurn({
+        ...input,
+        agentType: 'pi-durable',
+        topicId: `agent-session:${input.sessionId}`,
+        assistantMessageId: assistant.id,
+        userMessage: user,
+        headless,
+        permissionModeOverride
+      })
+      const signal = run.abortController.signal
+      const source = service.openTurnStream({ sessionId: input.sessionId, turnId: run.turnId, signal })
+      const settled = pipeMessageStream(
+        source,
+        signal,
+        { id: assistant.id, role: 'assistant' },
+        () => {},
+        () => {},
+        () => {}
+      )
+      return { assistant, settled, service }
+    }
+
+    it('gives the handler the root original input, the live reply, and the real native call after its approval gate', async () => {
+      await useCoordinator()
+      setScript([call('provider-dispatch-call'), assistantReply('Finished')])
+      const user = message('Check the figures in a separate work session')
+      const { assistant, settled } = await mainTurn(user, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls[0].tools.map((tool) => tool.name)).toContain(dispatch)
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: false,
+          content: [{ type: 'text', text: 'Work accepted by the test handler' }]
+        })
+      )
+      const bound = messages.inputBinding(input.sessionId, user.id)
+      if (!bound?.contextId) throw new Error('The original input was not bound to its native context')
+      expect(mocks.coordinatorDispatch).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          agentId: input.agentId,
+          sessionId: input.sessionId,
+          contextId: bound.contextId,
+          nativeRoot: contexts.context(bound.contextId).nativeThreadId,
+          sourceRef: user.id,
+          turnRef: assistant.id,
+          permission: expect.objectContaining({ callId: 'provider-dispatch-call' })
+        }),
+        { message: 'Check the figures' },
+        expect.any(AbortSignal)
+      )
+    })
+
+    it('dispatches real work from the Pi model call and produces its completion receipt', async () => {
+      await useCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      const worker = uuid()
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: worker,
+          name: 'Cherry Assistant',
+          type: 'pi-durable',
+          instructions: '',
+          orderKey: 'a2',
+          configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+        })
+        .run()
+      const user = message('Write an independent figures report')
+      setScript([
+        assistantReply(
+          [
+            toolCallPart('dispatch-real-work', dispatch, {
+              message: 'Check the figures',
+              title: 'Figures report',
+              item: 1
+            })
+          ],
+          'toolUse'
+        ),
+        assistantReply('I assigned the figures report.')
+      ])
+      const { assistant, settled } = await mainTurn(user, 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      const toolResult = script.calls[1].messages.find(
+        (part) => part.role === 'toolResult' && part.toolName === dispatch
+      )
+      if (toolResult?.role !== 'toolResult' || toolResult.isError)
+        throw new Error('The Pi tool did not accept the work')
+      const output = toolResult.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('')
+      expect(JSON.parse(output)).toEqual({ accepted: true, work: expect.stringMatching(/^w[\w-]+$/) })
+      const work = dbh.db.select().from(assistantWorkTable).all()
+      expect(work).toMatchObject([{ ownerSessionId: input.sessionId, sourceId: user.id, agentId: worker, revision: 1 }])
+      const [{ sessionId, deliveryId, workRef }] = work
+      expect(kick.mock.calls).toEqual([[sessionId]])
+      expect(personalAssistantService.getPurpose(sessionId)).toBe('worker')
+      expect(messages.getSessionMessage(sessionId, deliveryId).delivery).toMatchObject({
+        status: 'accepted',
+        replyPolicy: 'completion',
+        coordinated: true,
+        sourceMessageId: null
+      })
+      const request = dbh.db
+        .select({ data: agentSessionMessageTable.data })
+        .from(agentSessionMessageTable)
+        .where(eq(agentSessionMessageTable.id, deliveryId))
+        .get()
+      expect(request?.data).toMatchObject({ deliveryReplyAnchor: assistant.id })
+      const answer = messages.saveMessage({
+        sessionId,
+        parentId: deliveryId,
+        message: { role: 'assistant', status: 'success', data: { parts: [{ type: 'text', text: 'Figures verified' }] } }
+      })
+      messages.linkReply(sessionId, [deliveryId], answer.id)
+      expect(
+        dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, deliveryId, answer.id))
+      ).toMatchObject({ delivery: { status: 'delivering' } })
+      const receipt = messages.finalizeSessionDelivery({
+        requestSessionId: sessionId,
+        requestMessageId: deliveryId,
+        assistantMessageId: answer.id,
+        outcome: 'success'
+      })
+      const { readCoordinatorFacts } = await vi.importActual<typeof PaAccess>('@main/ai/agentSession/paAccess')
+      if (!receipt) throw new Error('The completion receipt was not committed')
+      expect(receipt.sessionId).toBe(input.sessionId)
+      const facts = readCoordinatorFacts(input.sessionId, receipt.id)
+      expect(facts).toEqual([{ kind: 'result', ref: expect.stringMatching(/^w[\w-]{12}$/), status: 'completed' }])
+      expect(facts[0].ref).not.toBe(workRef)
+    })
+
+    it('gives a placed Steer its own work item and rejects missing or unplaced input references', async () => {
+      await useCoordinator()
+      mocks.useActualCoordinatorTools = true
+      const { readCoordinatorFacts, coordinatorInputRef } = await vi.importActual<typeof PaAccess>(
+        '@main/ai/agentSession/paAccess'
+      )
+      mocks.coordinatorFacts.mockImplementation(readCoordinatorFacts)
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      dbh.db
+        .insert(agentTable)
+        .values({
+          id: uuid(),
+          name: 'Cherry Assistant',
+          type: 'pi-durable',
+          instructions: '',
+          orderKey: 'a2',
+          configuration: { builtin_role: BUILTIN_AGENT_ROLE.ASSISTANT }
+        })
+        .run()
+      const held = gate()
+      const first = message('Make the figures report')
+      const unrelated = message('Keep this input out of the native run')
+      const steerText = 'New request: check the labels independently'
+      let request: string | undefined
+      const work = (id: string, title: string, selected?: string) =>
+        toolCallPart(id, dispatch, {
+          message: title,
+          title,
+          item: 1,
+          ...(selected && { request: selected })
+        })
+      script = respondingModel((modelRequest, index) => {
+        if (index === 1) return assistantReply([work('first-work', 'Figures report')], 'toolUse')
+        if (index === 2)
+          return held.wait(
+            assistantReply([toolCallPart('list-before-steer', 'mcp__cherry_tools__list_work')], 'toolUse')
+          )
+        if (index === 3) {
+          const steer = modelRequest.messages.find(
+            (part) => part.role === 'user' && messageText(part).includes(steerText)
+          )
+          request = steer && messageText(steer).match(/<request ref="([^"]+)"\s*\/>/)?.[1]
+          return assistantReply(
+            [
+              work('missing-ref', 'Unattributed report'),
+              work('unplaced-ref', 'Forged report', coordinatorInputRef(input.sessionId, unrelated.id)),
+              work('steer-work', 'Labels report', request),
+              toolCallPart('list-current-inputs', 'mcp__cherry_tools__list_work', request ? { request } : {})
+            ],
+            'toolUse'
+          )
+        }
+        if (index === 4) return assistantReply([work('steer-retry', 'Labels report', request)], 'toolUse')
+        return assistantReply('I assigned both reports.')
+      })
+      const { assistant, settled, service } = await mainTurn(first, 'bypassPermissions')
+      await held.reached
+      let steer: ReturnType<typeof message>
+      try {
+        const contextId = messages.inputBinding(input.sessionId, first.id)?.contextId
+        if (!contextId) throw new Error('The original input was not bound to a native root')
+        // Give the unplaced input the product reply binding so only native run membership excludes it.
+        bindNativeInput(input.sessionId, contextId, unrelated)
+        messages.linkReply(input.sessionId, [unrelated.id], assistant.id)
+        steer = messages.saveMessage({
+          sessionId: input.sessionId,
+          coordinatorInput: { followUp: false },
+          message: { id: uuid(), role: 'user', status: 'success', data: { parts: [{ type: 'text', text: steerText }] } }
+        })
+        service.enqueueUserMessage(input.sessionId, steer, { coordinatorInput: true })
+        await expect
+          .poll(() => lookupNativeInput(input.sessionId, contextId, steer.id), CHILD_WAIT)
+          .toMatchObject({ status: 'confirmed', value: { found: true } })
+      } finally {
+        held.open()
+      }
+      expect((await settled).threw).toBeUndefined()
+      const results = script.calls
+        .at(-1)
+        ?.messages.filter((part) => part.role === 'toolResult' && part.toolName === dispatch)
+      expect(results).toEqual([
+        expect.objectContaining({ toolCallId: 'first-work', isError: false }),
+        expect.objectContaining({ toolCallId: 'missing-ref', isError: true }),
+        expect.objectContaining({ toolCallId: 'unplaced-ref', isError: true }),
+        expect.objectContaining({ toolCallId: 'steer-work', isError: false }),
+        expect.objectContaining({ toolCallId: 'steer-retry', isError: false })
+      ])
+      expect(request).toBe(coordinatorInputRef(input.sessionId, steer.id))
+      expect(results?.[1]).toMatchObject({
+        content: [expect.objectContaining({ text: expect.stringContaining('Multiple requests are active') })]
+      })
+      expect(results?.[2]).toMatchObject({
+        content: [expect.objectContaining({ text: expect.stringContaining('request reference is unavailable') })]
+      })
+      expect(results?.[3]?.content).toEqual(results?.[4]?.content)
+      const listed = script.calls
+        .at(-1)
+        ?.messages.find((part) => part.role === 'toolResult' && part.toolCallId === 'list-current-inputs')
+      if (listed?.role !== 'toolResult' || listed.isError)
+        throw new Error('The current input references were not listed')
+      expect(JSON.parse(messageText(listed)).requests).toEqual([
+        coordinatorInputRef(input.sessionId, first.id),
+        request
+      ])
+      expect(messages.replyTo(input.sessionId, steer.id)?.id).toBe(assistant.id)
+      expect(dbh.db.select().from(assistantWorkTable).all()).toMatchObject([
+        { sourceId: first.id, item: 1, title: 'Figures report' },
+        { sourceId: steer.id, item: 1, title: 'Labels report' }
+      ])
+      expect(kick).toHaveBeenCalledTimes(2)
+    })
+
+    it('rechecks policy that tightened after the shared gate allowed the native call', async () => {
+      await useCoordinator()
+      const prepare = DurableDesktopModule.prepareDurableDesktop
+      const tighten = vi.fn()
+      vi.spyOn(DurableDesktopModule, 'prepareDurableDesktop').mockImplementation(async (...args) => {
+        const desktop = await prepare(...args)
+        const coordinator = desktop.registry
+          .snapshot()
+          .installed()
+          .find((extension) => extension.tools?.some((tool) => tool.name === dispatch))
+        if (coordinator)
+          desktop.registry.install({
+            ...coordinator,
+            tools: coordinator.tools?.map((tool) =>
+              tool.name === dispatch
+                ? {
+                    ...tool,
+                    async execute(...callArgs) {
+                      tighten(await desktop.reconcile({ ...args[0], permissionModeOverride: 'plan' }, true))
+                      return tool.execute(...callArgs)
+                    }
+                  }
+                : tool
+            )
+          })
+        return desktop
+      })
+      setScript([call('tightened-dispatch'), assistantReply('Finished')])
+      const { settled } = await mainTurn(message('Check the figures'), 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(tighten).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ permissionChanged: true }))
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: true
+        })
+      )
+      expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+    })
+
+    it('carries the native grant into the business authorization recheck before dispatch commits', async () => {
+      const worker = input.agentId
+      await useCoordinator()
+      const kick = vi.fn()
+      MockApplicationUtils.setService('AgentSessionDeliveryService', { kick })
+      const prepare = DurableDesktopModule.prepareDurableDesktop
+      let desktop: Awaited<ReturnType<typeof prepare>> | undefined
+      vi.spyOn(DurableDesktopModule, 'prepareDurableDesktop').mockImplementation(async (...args) => {
+        desktop = await prepare(...args)
+        return desktop
+      })
+      const { dispatchWork } = await import('@main/ai/agentSession/coordinatorDispatch')
+      mocks.coordinatorDispatch.mockImplementation(async (origin) => {
+        if (!desktop) throw new Error('The Pi desktop was not installed')
+        await desktop.reconcile({ ...input, permissionModeOverride: 'plan' }, true)
+        await dispatchWork(origin, { message: 'Check the figures', target_agent_id: worker })
+        return { output: 'Work accepted' }
+      })
+      setScript([call('tightened-before-commit'), assistantReply('Finished')])
+      const { settled } = await mainTurn(message('Check the figures'), 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(mocks.coordinatorDispatch).toHaveBeenCalledTimes(1)
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: true
+        })
+      )
+      expect(dbh.db.select().from(assistantWorkTable).all()).toHaveLength(0)
+      expect(kick).not.toHaveBeenCalled()
+    })
+
+    it('hides the tool from an inherited child even if the model attempts the exact root name', async () => {
+      await useCoordinator()
+      setScript([
+        assistantReply(
+          [
+            subagentCall('fork-review', {
+              description: 'review',
+              prompt: 'Check the figures',
+              background: false,
+              fork: true
+            })
+          ],
+          'toolUse'
+        ),
+        call('inherited-child-dispatch'),
+        assistantReply('Child finished'),
+        call('root-dispatch'),
+        assistantReply('Root finished')
+      ])
+      const { settled } = await mainTurn(message('Use a child to check the figures'), 'bypassPermissions')
+      const result = await settled
+      if (result.threw) throw result.threw.error
+      expect(script.calls[0].tools.map((tool) => tool.name)).toContain(dispatch)
+      expect(script.calls[1].tools.map((tool) => tool.name)).not.toContain(dispatch)
+      expect(script.calls[2].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: true
+        })
+      )
+      expect(mocks.coordinatorDispatch).toHaveBeenCalledTimes(1)
+      expect(mocks.coordinatorDispatch.mock.lastCall?.[0].permission).toMatchObject({ callId: 'root-dispatch' })
+    })
+
+    it('keeps the native coordinator tool out of Code Mode even for its authorized root', async () => {
+      await useCoordinator()
+      const code = `const visible = typeof (await describeTool('${dispatch}')) === 'string';
+let denied = false;
+try { await tools.${dispatch}({ message: 'Check the figures' }); } catch { denied = true; }
+console.log(JSON.stringify({ visible, denied }));`
+      setScript([
+        assistantReply([toolCallPart('scripted-dispatch', 'codemode', { code })], 'toolUse'),
+        assistantReply('Finished')
+      ])
+      const { settled } = await mainTurn(message('Check the figures'), 'bypassPermissions')
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls[0].tools.map((tool) => tool.name)).toContain(dispatch)
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: 'codemode',
+          isError: false,
+          content: expect.arrayContaining([
+            expect.objectContaining({ text: expect.stringContaining('{"visible":false,"denied":true}') })
+          ])
+        })
+      )
+      expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+    })
+
+    it('rejects ordinary session creation from a worker even with interactive bypass permissions', async () => {
+      dbh.db.update(agentSessionTable).set({ purpose: 'worker' }).where(eq(agentSessionTable.id, input.sessionId)).run()
+      snapshot.session = agentSessionService.getById(input.sessionId)
+      const { buildAgentMcpServers } = await vi.importActual<typeof AgentMcpServers>('../agentMcpServers')
+      mocks.mcpServers.mockImplementation((...args: Parameters<typeof buildAgentMcpServers>) => ({
+        'cherry-tools': buildAgentMcpServers(...args)['cherry-tools']
+      }))
+      const ordinaryCreate = 'mcp__cherry_tools__session_create'
+      setScript([
+        assistantReply(
+          [toolCallPart('find-session-create', 'tool_search', { query: ordinaryCreate, limit: 1 })],
+          'toolUse'
+        ),
+        assistantReply(
+          [toolCallPart('worker-session-create', ordinaryCreate, { message: 'Create another session' })],
+          'toolUse'
+        ),
+        assistantReply('Finished')
+      ])
+      const { connection, events } = await connect()
+      await connection.send({ message: message('Create another session') })
+      await done(events)
+      expect(script.calls[2].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: ordinaryCreate,
+          isError: true
+        })
+      )
+      expect(dbh.db.select({ id: agentSessionTable.id }).from(agentSessionTable).all()).toEqual([
+        { id: input.sessionId }
+      ])
+    })
+
+    it.each([false, true])(
+      'requires a user grant in default mode and rechecks its source after approval (revoked=%s)',
+      async (revoked) => {
+        await useCoordinator()
+        setScript([call('manual-dispatch'), assistantReply('Finished')])
+        const user = message('Check the figures')
+        const { settled } = await mainTurn(user, 'default')
+        const pending = () => toolApprovalRegistry.listForSession(input.sessionId)
+        await expect.poll(pending, APPROVAL_WAIT).toMatchObject([{ toolName: dispatch, toolCallId: 'manual-dispatch' }])
+        expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+        if (revoked) {
+          dbh.db
+            .update(agentSessionMessageTable)
+            .set({ replyId: null })
+            .where(eq(agentSessionMessageTable.id, user.id))
+            .run()
+        }
+        toolApprovalRegistry.dispatch(pending()[0].approvalId, { approved: true })
+        expect((await settled).threw).toBeUndefined()
+        expect(script.calls[1].messages).toContainEqual(
+          expect.objectContaining({
+            role: 'toolResult',
+            toolName: dispatch,
+            isError: revoked
+          })
+        )
+        expect(mocks.coordinatorDispatch).toHaveBeenCalledTimes(revoked ? 0 : 1)
+      }
+    )
+
+    it('denies delegation even during an authenticated headless coordinator receipt', async () => {
+      await useCoordinator()
+      const anchor = message('Check the figures')
+      const receipt = seedCoordinatorReceipt(dbh.db, input.sessionId, { anchor: anchor.id })
+      setScript([call('headless-dispatch'), assistantReply('Finished')])
+      const { settled } = await mainTurn(receipt, 'bypassPermissions', true)
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls[0].tools.map((tool) => tool.name)).toContain(dispatch)
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: true,
+          content: expect.arrayContaining([
+            expect.objectContaining({ text: expect.stringContaining('requires an interactive user turn') })
+          ])
+        })
+      )
+      expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+    })
+
+    it('blocks the native tool in plan mode through the shared approval gate', async () => {
+      await useCoordinator()
+      setScript([call('plan-dispatch'), assistantReply('Finished')])
+      const { settled } = await mainTurn(message('Check the figures'), 'plan')
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: true
+        })
+      )
+      expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+    })
+
+    it('denies a call if its original input loses the active reply after the model sees the tool', async () => {
+      await useCoordinator()
+      const held = gate()
+      script = respondingModel((_request, index) =>
+        index === 1 ? held.wait(call('stale-dispatch')) : assistantReply('Finished')
+      )
+      const user = message('Check the figures')
+      const { settled } = await mainTurn(user, 'bypassPermissions')
+      await held.reached
+      try {
+        expect(script.calls[0].tools.map((tool) => tool.name)).toContain(dispatch)
+        dbh.db
+          .update(agentSessionMessageTable)
+          .set({ replyId: null })
+          .where(eq(agentSessionMessageTable.id, user.id))
+          .run()
+      } finally {
+        held.open()
+      }
+      expect((await settled).threw).toBeUndefined()
+      expect(script.calls[1].messages).toContainEqual(
+        expect.objectContaining({
+          role: 'toolResult',
+          toolName: dispatch,
+          isError: true
+        })
+      )
+      expect(script.calls[1].tools.map((tool) => tool.name)).not.toContain(dispatch)
+      expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+    })
+
+    it.each(['ordinary', 'worker', 'stale'] as const)(
+      'denies discovery and attempted calls from the %s root',
+      async (role) => {
+        if (role === 'stale') await useCoordinator()
+        if (role === 'worker') {
+          dbh.db
+            .update(agentSessionTable)
+            .set({ purpose: 'worker' })
+            .where(eq(agentSessionTable.id, input.sessionId))
+            .run()
+          snapshot.session = agentSessionService.getById(input.sessionId)
+        }
+        setScript([call('untrusted-dispatch'), assistantReply('Finished')])
+        const { connection, events } = await connect()
+        await connection.send({ message: message('Check the figures') })
+        await done(events)
+        expect(script.calls[0].tools.map((tool) => tool.name)).not.toContain(dispatch)
+        expect(script.calls[1].messages).toContainEqual(
+          expect.objectContaining({
+            role: 'toolResult',
+            toolName: dispatch,
+            isError: true
+          })
+        )
+        expect(mocks.coordinatorDispatch).not.toHaveBeenCalled()
+      }
+    )
+  })
+
   it('keeps the serialized Pi coordinator prefix stable across a receipt and a cold reopen', async () => {
     await useCoordinator()
-    const { assertCoordinatorReceipt, readCoordinatorFacts } = await vi.importActual<typeof PaAccess>(
-      '@main/ai/agentSession/paAccess'
-    )
+    const { assertCoordinatorReceipt, coordinatorInputRef, readCoordinatorFacts } = await vi.importActual<
+      typeof PaAccess
+    >('@main/ai/agentSession/paAccess')
     mocks.coordinatorFacts.mockImplementation(readCoordinatorFacts)
     sharedHosts()
     const gateway = await vi.importActual<typeof GatewayBinding>('./gatewayModelBinding')
@@ -449,7 +1062,8 @@ describe('desktop Pi Durable connection', () => {
     await connection.close()
     driver = new PiDurableRuntimeDriver()
     const reopened = await connect()
-    await reopened.connection.send({ message: message('Which option should I choose?') })
+    const nextUser = message('Which option should I choose?')
+    await reopened.connection.send({ message: nextUser })
     await done(reopened.events)
 
     expect(requests).toHaveLength(3)
@@ -473,7 +1087,24 @@ describe('desktop Pi Durable connection', () => {
     })
     const resultBlock = receiptInput?.role === 'user' && Array.isArray(receiptInput.content) && receiptInput.content[0]
     if (!resultBlock || resultBlock.type !== 'text') throw new Error('The receipt body was not sent as text')
-    expect(JSON.stringify(followup.messages).match(/<system-reminder>/g)).toHaveLength(1)
+    const reminderFacts = (messages: Body['messages']) =>
+      messages.flatMap((entry) =>
+        entry.role === 'user' && Array.isArray(entry.content)
+          ? entry.content.flatMap((part) =>
+              part.type === 'text'
+                ? [...part.text.matchAll(/<(request|result) ref="([A-Za-z0-9_-]+)"/g)].map(([, kind, ref]) => ({
+                    kind,
+                    ref
+                  }))
+                : []
+            )
+          : []
+      )
+    expect(reminderFacts(followup.messages)).toEqual([
+      { kind: 'request', ref: coordinatorInputRef(sessionId, anchor.id) },
+      { kind: 'result', ref: 'review-4' },
+      { kind: 'request', ref: coordinatorInputRef(sessionId, nextUser.id) }
+    ])
     expect(JSON.stringify(followup.messages)).not.toContain('cherryInputId')
     expect(messages.getSessionMessage(sessionId, receipt.id).data.parts).toEqual(receipt.data.parts)
 
@@ -483,11 +1114,14 @@ describe('desktop Pi Durable connection', () => {
       .where(eq(agentSessionTable.id, receipt.delivery!.sender.sessionId))
       .run()
     reopened.events.length = 0
-    await reopened.connection.send({ message: message('What can I verify now?') })
+    const verifyAgain = message('What can I verify now?')
+    await reopened.connection.send({ message: verifyAgain })
     await done(reopened.events)
     expect(requests).toHaveLength(4)
     expect(requests[3].messages).toContainEqual({ role: 'user', content: resultBlock.text })
-    expect(JSON.stringify(requests[3].messages)).not.toContain('<system-reminder>')
+    expect(reminderFacts(requests[3].messages)).toEqual(
+      [anchor, nextUser, verifyAgain].map(({ id }) => ({ kind: 'request', ref: coordinatorInputRef(sessionId, id) }))
+    )
     expect(requests[3].messages[0]).toEqual(initial.messages[0])
   })
 
@@ -1224,7 +1858,7 @@ describe('desktop Pi Durable connection', () => {
       const servers = buildAgentMcpServers(...args)
       return { assistant: servers.assistant }
     })
-    const desktop = await prepareDurableDesktop(input, () => {})
+    const desktop = await DurableDesktopModule.prepareDurableDesktop(input, () => {})
     try {
       const tool = desktop.mcp.extension.tools!.find((tool) => tool.name === 'mcp__assistant__create_agent')!
       const result = await tool.execute(
@@ -4851,6 +5485,85 @@ describe('desktop Pi Durable connection', () => {
       MockApplicationUtils.resetServices()
     }
   })
+
+  it.each(['completed', 'aborted'] as const)(
+    'reconciles a paused delivery against its original %s native input after restart',
+    async (outcome) => {
+      const held = gate()
+      if (outcome === 'aborted') script = respondingModel(() => held.wait(assistantReply('must not complete')))
+      else setScript([assistantReply('Archived answer')])
+      const { connection, events } = await connect()
+      const { sessionId, agentId } = input
+      const sender = uuid()
+      dbh.db
+        .insert(agentSessionTable)
+        .values({ id: sender, agentId, workspaceId: snapshot.session.workspace.id, name: 'Sender', orderKey: 'a1' })
+        .run()
+      const request = messages.acceptSessionDelivery({
+        senderAgentId: agentId,
+        senderSessionId: sender,
+        receiverSessionId: sessionId,
+        replyPolicy: 'completion',
+        content: 'Work in progress'
+      })
+      const reply = messages.saveMessage({
+        sessionId,
+        parentId: request.id,
+        message: { role: 'assistant', status: 'paused', data: { parts: [{ type: 'text', text: 'Partial' }] } }
+      })
+      messages.linkReply(sessionId, [request.id], reply.id)
+      dbh.db.transaction((tx) => messages.claimSessionDeliveryTx(tx, sessionId, request.id, reply.id))
+      await connection.send({ message: request })
+      if (outcome === 'aborted') {
+        await held.reached
+        await connection.interrupt()
+      }
+      await done(events)
+      await connection.close()
+      setScript([assistantReply('must not repeat this delivery')])
+
+      BaseService.resetInstances()
+      const runtime = new AgentSessionRuntimeService()
+      const deliveries = new AgentSessionDeliveryService()
+      MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+      MockApplicationUtils.setService('AiStreamManager', {
+        hasLiveStream: (topicId: string) => topicId === `agent-session:${sender}`,
+        hasTerminalPersistenceInFlight: () => false,
+        hasUnsettledTopicWork: () => false,
+        whenTerminalDispatchSettled: async () => {},
+        withDispatchLock: (_topic: string, action: () => Promise<void>) => action()
+      })
+      const receipts = () =>
+        messages
+          .listSessionDeliveries({ sessionId: sender, requestId: request.id })
+          .filter(({ delivery }) => delivery?.inReplyTo === request.id)
+      try {
+        await deliveries._doInit()
+        expect(receipts()).toEqual([])
+        expect(messages.getSessionMessage(sessionId, request.id).delivery?.status).toBe('delivering')
+        deliveries.kick(sessionId)
+        await deliveries.drainSessionQueues([sessionId, sender])
+        deliveries.kick(sessionId)
+        await deliveries.drainSessionQueues([sessionId, sender])
+
+        const expected = outcome === 'completed' ? 'success' : 'interrupted'
+        expect(messages.getSessionMessage(sessionId, request.id).delivery).toMatchObject({
+          status: 'consumed',
+          outcome: expected
+        })
+        expect(receipts()).toMatchObject([{ delivery: { outcome: expected, sourceMessageId: reply.id } }])
+        expect(messages.getSessionMessage(sessionId, reply.id)).toMatchObject({
+          status: outcome === 'completed' ? 'success' : 'paused',
+          data: { parts: [{ type: 'text', text: outcome === 'completed' ? 'Archived answer' : 'Partial' }] }
+        })
+        expect(script.calls).toHaveLength(0)
+      } finally {
+        await deliveries._doStop()
+        await runtime._doDestroy()
+        MockApplicationUtils.resetServices()
+      }
+    }
+  )
 
   it('recovers a completed tool into its original part and stores the full result before publishing', async () => {
     const text = 'native tool output '.repeat(2050) + 'end of tool result'

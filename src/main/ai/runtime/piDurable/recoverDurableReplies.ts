@@ -171,6 +171,7 @@ export async function recoverDurableReplies(
                 runId,
                 contextId,
                 inputIds: rows.map((row) => row.inputId),
+                deliveryInputId: scope?.deliveryInputId,
                 placedInputIds: history?.placedInputIds ?? [],
                 timeline: liveTimeline?.(sessionId),
                 ...(history?.answerEntryId && {

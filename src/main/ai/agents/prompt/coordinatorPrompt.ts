@@ -1,6 +1,7 @@
 const RESULT_STATUSES = ['completed', 'failed', 'cancelled'] as const
 
 export type CoordinatorFact =
+  | { readonly kind: 'request'; readonly ref: string }
   | { readonly kind: 'assignment'; readonly ref: string; readonly revision: number }
   | { readonly kind: 'result'; readonly ref: string; readonly status: (typeof RESULT_STATUSES)[number] }
   | { readonly kind: 'pending'; readonly ref: string }
@@ -12,6 +13,9 @@ export function buildCoordinatorReminder(facts: readonly CoordinatorFact[]): str
     if (typeof fact.ref !== 'string' || !/^[A-Za-z0-9_-]+$/.test(fact.ref)) continue
 
     switch (fact.kind) {
+      case 'request':
+        lines.add(`  <request ref="${fact.ref}" />`)
+        break
       case 'assignment':
         if (Number.isSafeInteger(fact.revision) && fact.revision >= 0) {
           lines.add(`  <assignment ref="${fact.ref}" revision="${fact.revision}" />`)

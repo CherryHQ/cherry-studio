@@ -20,6 +20,7 @@ import { createSkillsServer } from '@main/ai/mcp/servers/skills'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
 import { type McpConnector, resolveMcpConnector } from '@shared/ai/tools/mcpConnector'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
@@ -143,6 +144,7 @@ export function buildAgentMcpServers(
       createCherryToolsServer({
         agentId: agent.id,
         agentDataPath,
+        ...(agent.configuration?.builtin_role === BUILTIN_AGENT_ROLE.PERSONAL_ASSISTANT && { coordinator: true }),
         sessionId: session.id,
         contextId,
         workspaceSource,

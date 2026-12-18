@@ -767,7 +767,7 @@ export class AgentSessionService {
     if (!row) throw DataApiErrorFactory.notFound('Session', id)
     return {
       ...rowToSession(row),
-      ...(includeTaskReuse && agentTaskConversationService.isBoundByAnyTask(id) && { isTaskReuseTarget: true })
+      ...(includeTaskReuse && agentTaskConversationService.isBoundByAnyTaskTx(db, id) && { isTaskReuseTarget: true })
     }
   }
 

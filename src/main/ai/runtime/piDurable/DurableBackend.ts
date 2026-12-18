@@ -76,7 +76,10 @@ export class DurableBackend {
   private stopping = false
   private nativeStopped = false
 
-  private constructor(private readonly registry: Registry) {}
+  private constructor(
+    private readonly registry: Registry,
+    private readonly storage: Storage
+  ) {}
 
   get isStopping(): boolean {
     return this.stopping
@@ -119,13 +122,13 @@ export class DurableBackend {
     ])
     const registry = createRegistry()
     registry.install(createDurableMediaTasksExtension())
-    const owner = new DurableBackend(registry)
     // Store preparation precedes all workspace access by the runtime.
     const root = await prepareDurableRoot(context.id).catch((error: unknown) => {
       input.onStartupReleased?.()
       throw error
     })
     if ('status' in root) return root
+    const owner = new DurableBackend(registry, root.storage)
     const closeFailedOpen = async () => {
       try {
         await owner.shutdown()
@@ -305,13 +308,15 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
+    let host: DurableRoot
     const desktop = await prepareDurableDesktop(input, (event) => this.roots.get(context.id)?.sink?.event(event), {
       contextId: context.id,
       namespace: randomUUID(),
       ...(context.parentContextId === null &&
         context.sessionId === input.sessionId && {
           getNativeRootThreadId: () =>
-            this.roots.get(context.id)?.context.nativeThreadId ?? context.nativeThreadId ?? undefined
+            host && this.roots.get(context.id) === host ? (host.context.nativeThreadId ?? undefined) : undefined,
+          readSubmission: (id, context) => this.storage.submission(id, context)
         })
     })
     try {
@@ -352,7 +357,7 @@ export class DurableBackend {
         usageSessionId: (thread) => this.usageSessionId(thread),
         toolCallIdentity: (call) => this.toolCallIdentity(context.durableStoreId!, call)
       })
-      const host: DurableRoot = {
+      host = {
         context,
         input,
         desktop,

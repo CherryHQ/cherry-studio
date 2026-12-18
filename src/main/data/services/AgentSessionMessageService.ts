@@ -561,6 +561,23 @@ function replaceAgentSessionMessageFileRefsTx(
   }
 }
 
+/** Every completion, including a deleted target's reply, keeps the request's privacy boundary. */
+function completionEnvelope(
+  request: AgentSessionDeliveryEnvelope,
+  terminal: Pick<AgentSessionDeliveryEnvelope, 'sourceMessageId' | 'outcome' | 'error' | 'statusAt'>
+): AgentSessionDeliveryEnvelope {
+  return {
+    version: 1,
+    ...(request.coordinated && { coordinated: true }),
+    sender: request.receiver,
+    receiver: request.sender,
+    senderSnapshot: request.receiverSnapshot,
+    receiverSnapshot: request.senderSnapshot,
+    replyPolicy: 'none',
+    ...terminal
+  }
+}
+
 function terminalResultData(
   message: SessionMessage | null,
   outcome: AgentSessionDeliveryOutcome,
@@ -1023,9 +1040,19 @@ export class AgentSessionMessageService {
       .get()
   }
 
-  /** The original bindings of all inputs that can still write a pending Run. */
-  pendingReplyInputs(scope: { sessionId?: string; contextId?: string; runId?: string; durableOnly?: boolean } = {}) {
-    return application.get('DbService').getDb().all<{
+  /** Original Run inputs, including a paused reply whose delivery still owns its exact turn. */
+  pendingReplyInputs(
+    scope: {
+      sessionId?: string
+      contextId?: string
+      runId?: string
+      durableOnly?: boolean
+      deliveryInputId?: string
+    } = {},
+    db: DbOrTx = application.get('DbService').getDb()
+  ) {
+    const deliveryInputId = scope.sessionId && scope.runId ? scope.deliveryInputId : undefined
+    return db.all<{
       sessionId: string
       contextId: string
       runId: string
@@ -1035,10 +1062,22 @@ export class AgentSessionMessageService {
       nativeInputId: string | null
     }>(sql`
       WITH pending AS MATERIALIZED (
-        SELECT id, session_id, parent_id FROM agent_session_message
-        WHERE role = 'assistant' AND status = 'pending'
-        ${scope.sessionId ? sql`AND session_id = ${scope.sessionId}` : sql``}
-        ${scope.runId ? sql`AND id = ${scope.runId}` : sql``}
+        SELECT run.id, run.session_id, run.parent_id FROM agent_session_message run
+        WHERE run.role = 'assistant'
+        ${
+          deliveryInputId
+            ? sql`AND run.status IN ('pending', 'paused')
+              AND EXISTS (
+                SELECT 1 FROM agent_session_message request
+                WHERE request.id = ${deliveryInputId} AND request.session_id = run.session_id
+                  AND request.role = 'user' AND request.delivery_status = 'delivering'
+                  AND request.delivery_turn_ref = run.id
+                  AND (request.reply_id = run.id OR (request.reply_id IS NULL AND request.id = run.parent_id))
+              )`
+            : sql`AND run.status = 'pending'`
+        }
+        ${scope.sessionId ? sql`AND run.session_id = ${scope.sessionId}` : sql``}
+        ${scope.runId ? sql`AND run.id = ${scope.runId}` : sql``}
       ), inputs AS (
         SELECT r.id AS run_id, u.id FROM pending r CROSS JOIN agent_session_message u
           ON u.session_id = r.session_id AND u.reply_id = r.id
@@ -1078,6 +1117,7 @@ export class AgentSessionMessageService {
       runId: string
       contextId: string
       inputIds: readonly string[]
+      deliveryInputId?: string
       placedInputIds: readonly string[]
       timeline?: { lastPos: number }
       forkAnchor?: RuntimeForkAnchor
@@ -1088,7 +1128,7 @@ export class AgentSessionMessageService {
   ): boolean {
     const { sessionId, runId, contextId, inputIds } = target
     const result = application.get('DbService').withWriteTx((tx) => {
-      const current = this.pendingReplyInputs({ sessionId, runId })
+      const current = this.pendingReplyInputs({ sessionId, runId, deliveryInputId: target.deliveryInputId }, tx)
       const ids = new Set(inputIds)
       if (current.length !== ids.size || current.some((row) => row.contextId !== contextId || !ids.has(row.inputId)))
         return
@@ -4116,6 +4156,32 @@ export class AgentSessionMessageService {
     return { session, message: persisted.message }
   }
 
+  /** Main has already checked the exact coordinator and recipient in this transaction. */
+  acceptCoordinatorDeliveryTx(
+    tx: DbOrTx,
+    input: {
+      senderAgentId: string
+      senderSessionId: string
+      senderMessageId: string
+      receiverSessionId: string
+      receiverPurpose: 'worker' | 'ordinary'
+      parentId?: string
+    } & DeliveryPayload
+  ) {
+    return this.acceptSessionDeliveryTx(
+      tx,
+      {
+        senderAgentId: input.senderAgentId,
+        senderSessionId: input.senderSessionId,
+        senderMessageId: input.senderMessageId,
+        receiverSessionId: input.receiverSessionId,
+        replyPolicy: 'completion',
+        parts: this.normalizeDeliveryParts(input)
+      },
+      { purpose: input.receiverPurpose, parentId: input.parentId }
+    )
+  }
+
   private acceptSessionDeliveryTx(
     tx: DbOrTx,
     input: {
@@ -4131,14 +4197,19 @@ export class AgentSessionMessageService {
       readonlyEventTurn?: boolean
       permissionModeOverride?: AgentSessionDeliveryEnvelope['permissionModeOverride']
       scheduledRun?: AgentSessionScheduledRun
-    }
+    },
+    coordinator?: { purpose: 'worker' | 'ordinary'; parentId?: string }
   ): AgentSessionMessageEntity {
     const [sender] = tx
       .select({ agentId: sessionTable.agentId, agentName: agentTable.name, sessionName: sessionTable.name })
       .from(sessionTable)
       .leftJoin(agentTable, and(eq(sessionTable.agentId, agentTable.id), isNull(agentTable.deletedAt)))
       .where(
-        and(eq(sessionTable.id, input.senderSessionId), ordinarySessionPurposeFilter, isNull(sessionTable.deletedAt))
+        and(
+          eq(sessionTable.id, input.senderSessionId),
+          coordinator ? eq(sessionTable.purpose, 'coordinator') : ordinarySessionPurposeFilter,
+          isNull(sessionTable.deletedAt)
+        )
       )
       .limit(1)
       .all()
@@ -4153,7 +4224,11 @@ export class AgentSessionMessageService {
       .select({ agentId: sessionTable.agentId, sessionName: sessionTable.name })
       .from(sessionTable)
       .where(
-        and(eq(sessionTable.id, input.receiverSessionId), ordinarySessionPurposeFilter, isNull(sessionTable.deletedAt))
+        and(
+          eq(sessionTable.id, input.receiverSessionId),
+          coordinator ? eq(sessionTable.purpose, coordinator.purpose) : ordinarySessionPurposeFilter,
+          isNull(sessionTable.deletedAt)
+        )
       )
       .limit(1)
       .all()
@@ -4190,6 +4265,7 @@ export class AgentSessionMessageService {
     }
     const delivery: AgentSessionDeliveryEnvelope = {
       version: 1,
+      ...(coordinator && { coordinated: true as const }),
       ...(input.delegation ? { delegation: true } : {}),
       ...(input.scheduledRun ? { scheduledRun: input.scheduledRun } : {}),
       sender: senderIdentity,
@@ -4226,6 +4302,7 @@ export class AgentSessionMessageService {
     const saved = this.saveMessageTx(tx, {
       sessionId: input.receiverSessionId,
       deliveryReplyAnchor: replyAnchor,
+      parentId: coordinator?.parentId,
       message: {
         id,
         role: 'user',
@@ -4433,6 +4510,7 @@ export class AgentSessionMessageService {
       | {
           sessionId: string
           direction?: 'incoming' | 'outgoing'
+          ordinaryOnly?: boolean
           requestId?: string
           status?: AgentSessionDeliveryStatus
           limit?: number
@@ -4441,6 +4519,7 @@ export class AgentSessionMessageService {
   ): AgentSessionMessageEntity[] {
     const query = typeof input === 'string' ? { sessionId: input, limit: legacyLimit } : input
     const filters = [isNotNull(sessionMessagesTable.delivery)]
+    if (query.ordinaryOnly) filters.push(sql`json_extract(${sessionMessagesTable.delivery}, '$.coordinated') IS NULL`)
     if (query.requestId) {
       filters.push(
         or(eq(sessionMessagesTable.id, query.requestId), eq(sessionMessagesTable.deliveryInReplyTo, query.requestId))!
@@ -4618,18 +4697,12 @@ export class AgentSessionMessageService {
             .run()
           return { requestId: request.id, result: null, scheduledRun: null }
         }
-        const resultEnvelope: AgentSessionDeliveryEnvelope = {
-          version: 1,
-          sender: request.delivery.receiver,
-          receiver: request.delivery.sender,
-          senderSnapshot: request.delivery.receiverSnapshot,
-          receiverSnapshot: request.delivery.senderSnapshot,
-          replyPolicy: 'none',
+        const resultEnvelope: AgentSessionDeliveryEnvelope = completionEnvelope(request.delivery, {
           sourceMessageId: assistant.id,
           outcome,
           error,
           statusAt: new Date().toISOString()
-        }
+        })
         result = this.saveMessageTx(tx, {
           sessionId: request.delivery.sender.sessionId,
           parentId: request.data.deliveryReplyAnchor
@@ -4639,7 +4712,10 @@ export class AgentSessionMessageService {
             id: uuidv7(),
             role: 'user',
             status: 'success',
-            data: terminalResultData(assistant, outcome, error ?? undefined),
+            data:
+              request.delivery.coordinated && outcome !== 'success'
+                ? terminalResultData(null, outcome)
+                : terminalResultData(assistant, outcome, error ?? undefined),
             delivery: resultEnvelope,
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
@@ -4684,6 +4760,13 @@ export class AgentSessionMessageService {
     const failed = application.get('DbService').withWriteTx((tx) => {
       const request = this.findExistingMessageRow(tx, message.sessionId, message.id)
       if (!request?.delivery || !request.deliveryStatus) return { requestId: null, result: null, scheduledRun: null }
+      if (
+        request.delivery.coordinated &&
+        (request.deliveryStatus !== message.delivery?.status ||
+          request.deliveryTurnRef !== message.delivery.turnRef ||
+          (request.deliveryStatus !== 'accepted' && request.deliveryStatus !== 'delivering'))
+      )
+        return { requestId: null, result: null, scheduledRun: null }
       const now = new Date().toISOString()
       let result: AgentSessionMessageEntity | null = null
       if (request.delivery.replyPolicy === 'completion') {
@@ -4714,19 +4797,15 @@ export class AgentSessionMessageService {
                   id: uuidv7(),
                   role: 'user',
                   status: 'success',
-                  data: terminalResultData(null, 'failed', error),
-                  delivery: {
-                    version: 1,
-                    sender: request.delivery.receiver,
-                    receiver: request.delivery.sender,
-                    senderSnapshot: request.delivery.receiverSnapshot,
-                    receiverSnapshot: request.delivery.senderSnapshot,
-                    replyPolicy: 'none',
+                  data: request.delivery.coordinated
+                    ? terminalResultData(null, error.code === 'CANCELLED' ? 'interrupted' : 'failed')
+                    : terminalResultData(null, 'failed', error),
+                  delivery: completionEnvelope(request.delivery, {
                     sourceMessageId: null,
                     outcome: 'failed',
                     error,
                     statusAt: now
-                  },
+                  }),
                   deliveryStatus: 'accepted',
                   deliveryInReplyTo: request.id,
                   deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4824,18 +4903,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Session was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: completionEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'failed',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId
@@ -4910,18 +4983,12 @@ export class AgentSessionMessageService {
             role: 'user',
             status: 'success',
             data: { parts: [{ type: 'text', text: 'Target Agent was deleted before completing the request.' }] },
-            delivery: {
-              version: 1,
-              sender: request.delivery.receiver,
-              receiver: request.delivery.sender,
-              senderSnapshot: request.delivery.receiverSnapshot,
-              receiverSnapshot: request.delivery.senderSnapshot,
-              replyPolicy: 'none',
+            delivery: completionEnvelope(request.delivery, {
               sourceMessageId: null,
               outcome: 'interrupted',
               error,
               statusAt: now
-            },
+            }),
             deliveryStatus: 'accepted',
             deliveryInReplyTo: request.id,
             deliverySenderSessionId: request.delivery.receiver.sessionId

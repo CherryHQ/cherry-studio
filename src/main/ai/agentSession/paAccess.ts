@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { application } from '@application'
 import type { DbOrTx } from '@data/db/types'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -60,15 +62,33 @@ export function assertCoordinatorReceipt(sessionId: string, inputId: string, tx?
     throw DataApiErrorFactory.notFound('Delivery', inputId)
 }
 
+export function coordinatorRef(type: string, sessionId: string, source: string, ...parts: unknown[]) {
+  const hash = createHash('sha256')
+    .update(JSON.stringify([sessionId, source, ...parts]))
+    .digest('base64url')
+  return type + hash.slice(0, 12)
+}
+
+export function coordinatorInputRef(sessionId: string, inputId: string) {
+  return coordinatorRef('i', sessionId, inputId)
+}
+
 /** Read validated result facts for a native prompt. Historical facts grant no claim or turn access. */
 export function readCoordinatorFacts(sessionId: string, inputId: string): readonly CoordinatorFact[] {
   const receipt = personalAssistantService.readCoordinatorReceipt(sessionId, inputId)
-  if (!receipt) return []
+  if (!receipt)
+    return personalAssistantService.isCoordinatorUserInput(sessionId, inputId)
+      ? [{ kind: 'request', ref: coordinatorInputRef(sessionId, inputId) }]
+      : []
   const statuses = { success: 'completed', failed: 'failed', interrupted: 'cancelled' } as const
-  return [{ kind: 'result', ref: receipt.requestId, status: statuses[receipt.outcome] }]
+  const ref = receipt.workRef
+    ? coordinatorRef('w', sessionId, inputId, receipt.workRef, receipt.revision)
+    : receipt.requestId
+  return [{ kind: 'result', ref, status: statuses[receipt.outcome] }]
 }
 
 const trustedTurnBrand = Symbol('trusted-turn')
+const issuedTurns = new WeakMap<object, boolean>()
 
 type TurnIdentity<Permission> = {
   agentId: string
@@ -77,6 +97,8 @@ type TurnIdentity<Permission> = {
   nativeRoot: string
   turnRef: string
   sourceRef: string
+  sourceRefs?: readonly string[]
+  checkPermission?: () => boolean
   permission: Permission
 }
 
@@ -89,6 +111,7 @@ export function createTrustedTurn<Permission extends object>(
   live: LiveTurn<Permission>
 ): TrustedTurn<Permission> | undefined {
   const { agentId, sessionId, contextId, nativeRoot, turnRef, sourceRef, permission, headless } = live
+  if (live.checkPermission && !live.checkPermission()) return undefined
   const runtime = application.getExisting('AgentSessionRuntimeService')
   const active = runtime?.inspect(sessionId)
   if (!runtime || active?.status !== 'active' || active.assistantMessageId !== turnRef) return undefined
@@ -127,14 +150,32 @@ export function createTrustedTurn<Permission extends object>(
     throw error
   }
 
-  return Object.freeze({
+  const turn = Object.freeze({
     agentId,
     sessionId,
     contextId,
     nativeRoot,
     turnRef,
     sourceRef,
+    ...(live.sourceRefs && { sourceRefs: Object.freeze([...live.sourceRefs]) }),
+    ...(live.checkPermission && { checkPermission: live.checkPermission }),
     permission,
     [trustedTurnBrand]: true as const
   })
+  issuedTurns.set(turn, headless)
+  return turn
+}
+
+/** Check the precise Main-issued object again after any asynchronous preparation. */
+export function assertCoordinatorTurn(turn: TrustedTurn, options?: { interactiveOnly?: boolean }): void {
+  const headless = issuedTurns.get(turn)
+  if (
+    headless === undefined ||
+    (options?.interactiveOnly && headless) ||
+    !turn.permission ||
+    typeof turn.permission !== 'object' ||
+    !createTrustedTurn({ ...turn, headless, permission: turn.permission }) ||
+    personalAssistantService.getGlobalBinding()?.mainSessionId !== turn.sessionId
+  )
+    throw DataApiErrorFactory.notFound('Coordinator turn')
 }

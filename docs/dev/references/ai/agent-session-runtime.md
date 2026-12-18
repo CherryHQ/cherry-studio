@@ -4,6 +4,10 @@ sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
   - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/main/ai/agentSession/CoordinatorService.ts
+  - src/main/ai/agentSession/coordinatorDispatch.ts
+  - src/main/ai/mcp/servers/coordinatorTools.ts
+  - src/main/ai/runtime/piDurable/durableCoordinatorTools.ts
+  - src/main/data/services/AssistantWorkService.ts
   - src/main/ai/agentSession/recoverCoordinatorInput.ts
   - src/main/ai/agentSession/coordinatorEvents.ts
   - src/main/ai/agentSession/coordinatorScheduler.ts
@@ -466,6 +470,41 @@ terminal input keeps its binding and native ID but no longer blocks the next
 message. An inconclusive check keeps later work waiting. Main rechecks the input version and links the
 reply placeholder in the same transaction as the claim. Paused or answered
 inputs are excluded from this fallback.
+
+### Personal Assistant work requests
+
+Only the live Pi root of a bound coordinator receives `list_work`,
+`dispatch_work` and `cancel_work`. Main checks the native conversation, input,
+tool call, pending reply and permission policy at execution. A model uses short
+references from the current turn to select an authorized target. A turn can
+contain multiple user messages. Each keeps its own request reference, so
+dispatching the first item for a second request cannot reuse the first
+request's receipt. A fork,
+a script or a guessed tool name cannot grant that access. The host rejects a
+call when its approval policy changes before execution. Work dispatch and
+cancellation require an interactive coordinator turn.
+
+Main keys each accepted item by coordinator, original input and position in
+that request. Repeating identical input returns its receipt. Conflicting
+parameters fail. Main creates a worker and its first `completion` delivery
+together with the work revision. The default executor is Cherry Assistant.
+An explicit workspace or worktree takes precedence over recent activity.
+An unscoped new worker receives a separate managed directory.
+
+Revisions retain the original branch, executor, workspace and environment.
+Linking an existing conversation records the user's selected anchor and a
+revocable grant. That conversation stays available through its usual entry.
+Main rechecks the grant and revision at claim time and when reading the
+completion. Relinking does not restore old grants. A work delivery grants
+neither unattended approval nor access to notification channels.
+
+Cancellation settles a queued request once. A running request needs a matching,
+independently interruptible turn. If ownership is unclear, Main leaves the
+turn alone and reports the unresolved request. Recovery checks the original
+native input and preserves an already committed result. A paused native
+delivery waits for confirmation of the original outcome. Ordinary delivery
+queries omit managed requests and receipts. The local conversation can show
+handed-off instructions without publishing internal addresses.
 
 ### Follow-up admission
 

@@ -45,6 +45,8 @@ export type AgentSessionScheduledRun = z.infer<typeof AgentSessionScheduledRunSc
 export const AgentSessionDeliveryEnvelopeSchema = z.strictObject({
   version: z.literal(1),
   delegation: z.literal(true).optional(),
+  /** Controls model-visible metadata. Main always rechecks the separate work record. */
+  coordinated: z.literal(true).optional(),
   scheduledRun: AgentSessionScheduledRunSchema.optional(),
   sender: AgentSessionDeliveryIdentitySchema,
   receiver: AgentSessionDeliveryIdentitySchema,

@@ -1,0 +1,272 @@
+import { createHash, randomBytes } from 'node:crypto'
+
+import { v4 as uuidv4 } from 'uuid'
+
+import { application } from '@application'
+import type { AssistantWorkRow } from '@data/db/schemas/personalAssistant'
+import type { DbOrTx } from '@data/db/types'
+import { agentService } from '@data/services/AgentService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { agentSessionService as sessions } from '@data/services/AgentSessionService'
+import { assistantWorkService as works } from '@data/services/AssistantWorkService'
+import { loadBuiltinAgentEnsureInput } from '@main/ai/agents/ensureBuiltinAgent'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
+import { DataApiErrorFactory, isDataApiError } from '@shared/data/api/errors'
+
+import { assertCoordinatorTurn, coordinatorInputRef, coordinatorRef, type TrustedTurn } from './paAccess'
+
+export type WorkInput = {
+  message: string
+  title?: string
+  item?: number
+  target_agent_id?: string
+  target_session_id?: string
+  workspace_id?: string
+  environment?: string
+  workRef?: string
+  expectedRevision?: number
+}
+
+export type WorkReceipt = Pick<AssistantWorkRow, 'workRef' | 'revision' | 'sessionId' | 'deliveryId'>
+
+function digest(parts: readonly unknown[]) {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('base64url')
+}
+
+function receipt({ workRef, revision, sessionId, deliveryId }: AssistantWorkRow): WorkReceipt {
+  return { workRef, revision, sessionId, deliveryId }
+}
+
+function conflict(): never {
+  throw DataApiErrorFactory.conflict('Refresh the work and retry the intended revision.', 'Work')
+}
+
+function assertAvailable(origin: TrustedTurn) {
+  assertCoordinatorTurn(origin, { interactiveOnly: true })
+  if (
+    application.get('AgentSessionDeliveryService').isWriteQuiesced ||
+    application.get('AiStreamManager').isWriteQuiesced
+  )
+    throw DataApiErrorFactory.resourceLocked('Coordinator', origin.sessionId, 'paused delivery')
+}
+
+function currentWork(tx: DbOrTx, owner: string, ref: string, revision?: number) {
+  const work = works.currentTx(tx, ref)
+  if (!work || work.ownerSessionId !== owner) throw DataApiErrorFactory.notFound('Work')
+  if (work.revision !== revision) conflict()
+  return work
+}
+
+export async function dispatchWork(origin: TrustedTurn, input: WorkInput, signal?: AbortSignal): Promise<WorkReceipt> {
+  assertAvailable(origin)
+  signal?.throwIfAborted()
+  const item = input.item ?? 1
+  const title = (input.title ?? input.message.slice(0, 140)).trim()
+  const message = input.message.trim()
+  if (
+    !message ||
+    !title ||
+    title.length > 140 ||
+    !Number.isSafeInteger(item) ||
+    item < 1 ||
+    item > 64 ||
+    (input.workRef === undefined) !== (input.expectedRevision === undefined) ||
+    (input.environment && !input.workspace_id && !input.workRef && !input.target_session_id)
+  )
+    conflict()
+  const fingerprint = digest([
+    message,
+    title,
+    input.target_agent_id,
+    input.target_session_id,
+    input.workspace_id,
+    input.environment,
+    input.workRef,
+    input.expectedRevision
+  ])
+  const db = application.get('DbService')
+  const defaults =
+    !input.workRef &&
+    !input.target_session_id &&
+    !input.target_agent_id &&
+    !agentService.findBuiltinAgentByRoleTx(db.getDb(), BUILTIN_AGENT_ROLE.ASSISTANT)
+      ? loadBuiltinAgentEnsureInput(BUILTIN_AGENT_ROLE.ASSISTANT)
+      : undefined
+
+  const result = db.withWriteTx((tx) => {
+    assertAvailable(origin)
+    const replay = works.findIntentTx(tx, origin.sessionId, origin.sourceRef, item)
+    if (replay) {
+      if (replay.fingerprint !== fingerprint) conflict()
+      works.verifyTx(tx, replay, origin.sessionId, replay.sessionId, false)
+      return { row: replay }
+    }
+    const previous = input.workRef
+      ? currentWork(tx, origin.sessionId, input.workRef, input.expectedRevision)
+      : undefined
+    const existingId = previous?.sessionId ?? input.target_session_id
+    const sessionId = existingId ?? uuidv4()
+    const seeded = defaults ? agentService.ensureBuiltinAgentTx(tx, defaults) : undefined
+    if (!existingId) {
+      const agentId =
+        input.target_agent_id ??
+        seeded?.agent.id ??
+        agentService.findBuiltinAgentByRoleTx(tx, BUILTIN_AGENT_ROLE.ASSISTANT)?.id
+      if (!agentId) throw DataApiErrorFactory.notFound('Agent')
+      sessions.createTx(
+        tx,
+        sessionId,
+        {
+          agentId,
+          name: title,
+          workspace: input.workspace_id ? { type: 'user', workspaceId: input.workspace_id } : { type: 'system' }
+        },
+        { type: 'conversation', purpose: 'worker' },
+        Date.now(),
+        null,
+        null,
+        input.environment ?? null
+      )
+    }
+    const target = works.resolveTargetTx(tx, origin.sessionId, sessionId, previous)
+    if (
+      (existingId && !previous && !target.grantId) ||
+      (input.target_session_id && input.target_session_id !== sessionId) ||
+      (input.target_agent_id && input.target_agent_id !== target.agentId) ||
+      (input.workspace_id && target.workspaceId !== input.workspace_id) ||
+      (input.environment && input.environment !== target.environmentId) ||
+      !runtimeDriverRegistry.getAgentSessionDriver(target.agentType)
+    )
+      conflict()
+
+    const prior = previous && works.verifyTx(tx, previous, origin.sessionId, sessionId)
+    const anchor = prior?.replyId ?? previous?.deliveryId ?? target.anchorId
+    const request = messages.acceptCoordinatorDeliveryTx(tx, {
+      senderAgentId: origin.agentId,
+      senderSessionId: origin.sessionId,
+      senderMessageId: origin.turnRef,
+      receiverSessionId: sessionId,
+      receiverPurpose: target.purpose,
+      parentId: anchor,
+      content: message
+    })
+    const row = works.recordTx(tx, {
+      deliveryId: request.id,
+      workRef: previous?.workRef ?? randomBytes(12).toString('base64url'),
+      revision: (previous?.revision ?? 0) + 1,
+      ownerSessionId: origin.sessionId,
+      sourceId: origin.sourceRef,
+      item,
+      fingerprint,
+      title,
+      sessionId,
+      agentId: target.agentId,
+      workspaceId: target.workspaceId,
+      environmentId: target.environmentId,
+      grantId: target.grantId
+    })
+    return { row, request, seeded }
+  })
+
+  if (result.request) {
+    if (result.seeded?.created || result.seeded?.restored) agentService.emitAgentCreated(result.seeded.agent)
+    messages.publishDeliveryChanges([result.request])
+    application.get('AgentSessionDeliveryService').kick(result.row.sessionId)
+  }
+  return receipt(result.row)
+}
+
+/** Stop only the original delivery while holding its recipient's topic lock. */
+export async function cancelWork(origin: TrustedTurn, deliveryId: string): Promise<void> {
+  assertAvailable(origin)
+  const db = application.get('DbService').getDb()
+  const work = works.byDeliveryTx(db, deliveryId)
+  if (!work || work.ownerSessionId !== origin.sessionId) throw DataApiErrorFactory.notFound('Work')
+  const { sessionId } = work
+  await application.get('AiStreamManager').withDispatchLock(buildAgentSessionTopicId(sessionId), async () => {
+    assertAvailable(origin)
+    works.verifyTx(db, work, origin.sessionId, sessionId)
+    const request = messages.getSessionMessage(sessionId, deliveryId)
+    const delivery = request.delivery
+    if (delivery?.status === 'accepted') {
+      const reply = messages.failSessionDelivery(request, { code: 'CANCELLED', message: 'Work cancelled before start' })
+      if (reply) application.get('AgentSessionDeliveryService').kick(reply.sessionId)
+      return
+    }
+    if (delivery?.status !== 'delivering') return
+    if (
+      !delivery.turnRef ||
+      !(await application.get('AgentSessionRuntimeService').interruptDelivery(sessionId, delivery.turnRef))
+    )
+      throw DataApiErrorFactory.resourceLocked('Work', work.workRef, 'unconfirmed turn ownership')
+  })
+}
+
+function resolve<T>(entries: Map<string, T>, ref?: string) {
+  if (ref === undefined) return undefined
+  const entry = entries.get(ref)
+  if (entry === undefined) throw DataApiErrorFactory.notFound('Current work reference')
+  return entry
+}
+
+/** References expire with this input and revision. They only select an entry, never authorize a write. */
+export function listWorkTargets(origin: TrustedTurn) {
+  assertCoordinatorTurn(origin)
+  const key = (type: string, ...parts: unknown[]) => coordinatorRef(type, origin.sessionId, origin.sourceRef, ...parts)
+  const current = new Map<string, AssistantWorkRow>()
+  const db = application.get('DbService').getDb()
+  const work = works.listCurrent(origin.sessionId).flatMap(({ work, status, delivery }) => {
+    try {
+      works.verifyTx(db, work, origin.sessionId, work.sessionId)
+    } catch (error) {
+      if (isDataApiError(error)) return []
+      throw error
+    }
+    const ref = key('w', work.workRef, work.revision)
+    current.set(ref, work)
+    return [{ ref, title: work.title, status, outcome: delivery?.outcome }]
+  })
+  const agents = new Map<string, string>()
+  const linked = new Map<string, string>()
+  const workspace = new Map<string, string>()
+  const env = new Map<string, string>()
+  function choice(map: Map<string, string>, kind: string, row: { id: string; name: string }, version?: string) {
+    const ref = key(kind, row.id, version)
+    map.set(ref, row.id)
+    return { ref, name: row.name }
+  }
+  const locations = works.locations()
+  const visible = {
+    requests: (origin.sourceRefs ?? [origin.sourceRef]).map((id) => coordinatorInputRef(origin.sessionId, id)),
+    work,
+    agents: agentService
+      .listAgents()
+      .agents.filter(
+        (a) => runtimeDriverRegistry.getAgentSessionDriver(a.type) && (a.type !== 'local' || a.localRuntime?.enabled)
+      )
+      .map((a) => choice(agents, 'a', a)),
+    sessions: works.listLinked(origin.sessionId).map((s) => choice(linked, 's', s, s.grantId)),
+    workspaces: locations.workspaces.map((w) => ({
+      ...choice(workspace, 'p', w),
+      environments: locations.environments.filter((e) => e.workspaceId === w.id).map((e) => choice(env, 'e', e))
+    }))
+  }
+  return {
+    visible,
+    work: (ref?: string, item?: number) => {
+      if (ref && item && !current.has(ref)) {
+        const replay = works.findIntentTx(db, origin.sessionId, origin.sourceRef, item)
+        if (replay && replay.revision > 1 && key('w', replay.workRef, replay.revision - 1) === ref)
+          return { ...replay, revision: replay.revision - 1 }
+      }
+      return resolve(current, ref)
+    },
+    agent: (ref?: string) => resolve(agents, ref),
+    session: (ref?: string) => resolve(linked, ref),
+    workspace: (ref?: string) => resolve(workspace, ref),
+    environment: (ref?: string) => resolve(env, ref),
+    referenceFor: (workRef: string) => Array.from(current).find(([, row]) => row.workRef === workRef)?.[0]
+  }
+}
