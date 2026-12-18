@@ -264,7 +264,12 @@ async function assistantBinding(page: Page) {
   return result.data as PersonalAssistantBinding
 }
 
-async function send(page: Page, text: string, files: { path: string; name: string }[] = []) {
+async function send(
+  page: Page,
+  text: string,
+  files: { path: string; name: string }[] = [],
+  turn: 'default' | 'next' = 'default'
+) {
   const input = composer(page)
   await expect(input).toHaveCount(1)
   await input.fill(text)
@@ -286,7 +291,8 @@ async function send(page: Page, text: string, files: { path: string; name: strin
     }
     for (const { name } of files) await expect(input.getByText(name, { exact: true })).toBeVisible()
   }
-  await surface(page).getByRole('button', { name: 'Send', exact: true }).click()
+  const name = turn === 'next' ? 'Send next turn' : 'Send'
+  await surface(page).getByRole('button', { name, exact: true }).click()
   await expect(input).toHaveText('')
 }
 

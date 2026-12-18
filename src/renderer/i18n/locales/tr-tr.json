@@ -4341,6 +4341,7 @@
   "personal_assistant.file_unavailable": "Bu dosya artık kullanılamıyor.",
   "personal_assistant.input.link_workspace_file": "Çalışma alanı dosyasını bağla",
   "personal_assistant.input.placeholder": "Bir soru sor veya bana bir görev ver",
+  "personal_assistant.input.send_next_turn": "Sonraki turda gönder",
   "personal_assistant.link.error": "Bu konuşma güncellenemedi.",
   "personal_assistant.link.help": "Kişisel asistanın çalışmaya devam edebilmesi için mevcut bir konuşmayı bağla. Bu konuşmayı “Çalışma” bölümünde kullanmaya devam edebilirsin.",
   "personal_assistant.link.link": "Bağla",

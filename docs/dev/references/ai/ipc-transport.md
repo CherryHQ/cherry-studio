@@ -67,6 +67,12 @@ workspace](./agent-session-runtime.md#project-configuration), use its DataApi ID
 
 The composer calls `ai.personal_assistant.submit` with text and current
 [upload IDs](../file/file-manager-architecture.md#personal-assistant-uploads).
+**Send** and the send shortcut allow the runtime to steer an eligible active turn.
+**Send next turn** sets `followUp: true` on that same command. A busy coordinator
+queues the full input, including attachments and any selected work reference.
+An idle coordinator can start it immediately. Both actions keep the draft until
+Main accepts the input.
+
 `ai.personal_assistant.workspace_file.select`
 can return one opaque file ID for the selected active project. The same window
 submits it as a `workspace-file` part. Main checks the project and original input

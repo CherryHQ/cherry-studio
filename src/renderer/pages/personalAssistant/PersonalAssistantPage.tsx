@@ -191,7 +191,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
     setWorkOpen(false)
     void navigate({ to: '/app/personal-assistant', search: ref ? { workRef: ref } : {}, replace: true })
   }
-  const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts) => {
+  const submit: PersonalAssistantComposerProps['onSubmit'] = async (userMessageParts, options) => {
     if (blocked || !agent?.model) return false
     const reportError = (text: string, blockedRevision?: number) =>
       setSubmissionError({
@@ -204,6 +204,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
     try {
       const result = await ipcApi.request('ai.personal_assistant.submit', {
         userMessageParts,
+        ...options,
         ...(workspaceId !== undefined && { workspaceId }),
         ...(selected && { workRef: selected.workRef, expectedRevision: selected.revision })
       })

@@ -4346,6 +4346,7 @@
   "personal_assistant.file_unavailable": "Acest fișier nu mai este disponibil.",
   "personal_assistant.input.link_workspace_file": "Leagă un fișier din spațiul de lucru",
   "personal_assistant.input.placeholder": "Pune o întrebare sau dă-mi o sarcină",
+  "personal_assistant.input.send_next_turn": "Trimite în tura următoare",
   "personal_assistant.link.error": "Nu s-a putut actualiza această conversație.",
   "personal_assistant.link.help": "Asociază o conversație existentă pentru ca Asistentul personal să poată continua lucrul acolo. O poți folosi în continuare în secțiunea „Muncă”.",
   "personal_assistant.link.link": "Asociază",

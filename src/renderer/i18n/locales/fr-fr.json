@@ -4341,6 +4341,7 @@
   "personal_assistant.file_unavailable": "Ce fichier n’est plus disponible.",
   "personal_assistant.input.link_workspace_file": "Lier un fichier de l’espace de travail",
   "personal_assistant.input.placeholder": "Posez une question ou confiez-moi une tâche",
+  "personal_assistant.input.send_next_turn": "Envoyer au prochain tour",
   "personal_assistant.link.error": "Impossible de mettre à jour cette conversation.",
   "personal_assistant.link.help": "Associez une conversation existante pour que l’Assistant personnel puisse y poursuivre le travail. Vous pouvez toujours l’utiliser dans « Travail ».",
   "personal_assistant.link.link": "Associer",

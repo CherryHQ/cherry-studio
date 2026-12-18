@@ -4413,6 +4413,7 @@
   "personal_assistant.file_unavailable": "Этот файл больше недоступен.",
   "personal_assistant.input.link_workspace_file": "Связать файл из рабочего пространства",
   "personal_assistant.input.placeholder": "Задайте вопрос или поручите мне задачу",
+  "personal_assistant.input.send_next_turn": "Отправить в следующем ходе",
   "personal_assistant.link.error": "Не удалось обновить этот чат.",
   "personal_assistant.link.help": "Свяжите существующий чат, чтобы личный помощник мог продолжить в нём работу. Чат по-прежнему доступен в разделе «Работа».",
   "personal_assistant.link.link": "Связать",
