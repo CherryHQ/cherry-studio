@@ -61,9 +61,16 @@ export type OfficialExtension = z.infer<typeof extension>
 export const extensionSchema = z.toJSONSchema(extension, { io: 'input' })
 export const rootSchema = upstream
 
-// The official profile tightens upstream fields without replacing their constraints.
-export const officialFields = z.object({
+const domainLabel = '[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+
+// Check every namespace before projecting the native extension, including unknown siblings.
+const officialFields = z.object({
   name: pluginName,
   version: releaseVersion,
-  extensions: z.object({ [namespace]: z.unknown().nonoptional() })
+  extensions: z.object({ [namespace]: z.unknown().nonoptional() }).meta({
+    propertyNames: { type: 'string', maxLength: 253, pattern: `^${domainLabel}(?:[.]${domainLabel})+$` }
+  })
 })
+
+export type OfficialFields = z.infer<typeof officialFields>
+export const officialFieldsSchema = z.toJSONSchema(officialFields, { io: 'input' })

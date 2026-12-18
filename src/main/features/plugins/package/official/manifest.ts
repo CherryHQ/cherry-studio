@@ -2,10 +2,18 @@ import { Ajv2020, type ErrorObject } from 'ajv/dist/2020'
 import { visit } from 'jsonc-parser'
 import semver from 'semver'
 
-import { extensionSchema, namespace, type OfficialExtension, officialFields, rootSchema } from './contracts'
+import {
+  extensionSchema,
+  namespace,
+  type OfficialExtension,
+  type OfficialFields,
+  officialFieldsSchema,
+  rootSchema
+} from './contracts'
 
 const ajv = new Ajv2020({ ownProperties: true, strictRequired: false })
 const validateRoot = ajv.compile(rootSchema)
+const validateFields = ajv.compile<OfficialFields>(officialFieldsSchema)
 const validateExtension = ajv.compile<OfficialExtension>(extensionSchema)
 const extensionPath = `/extensions/${namespace}`
 
@@ -30,8 +38,14 @@ function schemaError(stage: 'root' | 'extension', error: ErrorObject): ManifestE
   return new ManifestError(stage, key === undefined ? path : path + pointer([key]), error.message ?? error.keyword)
 }
 
-function readJson(text: string): unknown {
-  if (Buffer.byteLength(text) > 256 * 1024) throw new ManifestError('json', '', 'Manifest exceeds 256 KiB')
+function readJson(input: string | Uint8Array): unknown {
+  if (Buffer.byteLength(input) > 256 * 1024) throw new ManifestError('json', '', 'Manifest exceeds 256 KiB')
+  let text: string
+  try {
+    text = typeof input === 'string' ? input : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input)
+  } catch {
+    throw new ManifestError('json', '', 'Invalid UTF-8')
+  }
   let value: unknown
   try {
     value = JSON.parse(text)
@@ -68,15 +82,11 @@ export interface PluginTarget {
 }
 
 /** Parse untrusted data only. This cannot authorize a publisher or load a module. */
-export function parseOfficialManifest(text: string, target?: PluginTarget) {
+export function parseOfficialManifest(text: string | Uint8Array, target?: PluginTarget) {
   const root = readJson(text)
   if (!validateRoot(root)) throw schemaError('root', validateRoot.errors![0])
-  const fields = officialFields.safeParse(root)
-  if (!fields.success) {
-    const issue = fields.error.issues[0]
-    throw new ManifestError('root', pointer(issue.path), issue.message)
-  }
-  const { name, version, extensions } = fields.data
+  if (!validateFields(root)) throw schemaError('root', validateFields.errors![0])
+  const { name, version, extensions } = root
   if (semver.valid(version) !== version) throw new ManifestError('root', '/version', 'Expected a canonical version')
   const extension = extensions[namespace]
   if (!validateExtension(extension)) throw schemaError('extension', validateExtension.errors![0])

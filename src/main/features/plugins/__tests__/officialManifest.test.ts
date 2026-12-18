@@ -61,6 +61,22 @@ describe('official plugin manifest', () => {
     expect(() => parseOfficialManifest(' '.repeat(256 * 1024) + manifest({}))).toThrow('256 KiB')
   })
 
+  it('checks sibling namespace keys before projecting the native extension', () => {
+    const withSibling = (name: string) => JSON.stringify({ ...root, extensions: { ...root.extensions, [name]: {} } })
+    expect(parseOfficialManifest(withSibling('org.example.my-tool')).extension).toEqual(extension)
+    for (const bad of ['invalid/key', 'com..example', '__proto__', 'local', 'org.-example', 'org.example-']) {
+      expect(() => parseOfficialManifest(withSibling(bad))).toThrow(
+        expect.objectContaining({ stage: 'root', pointer: '/extensions/' + bad.replace('/', '~1') })
+      )
+    }
+  })
+
+  it('reports invalid UTF-8 at the JSON root before decoding replacement characters', () => {
+    const bytes = Buffer.from(JSON.stringify({ ...root, displayName: '!' }))
+    bytes[bytes.indexOf('!')] = 0xff
+    expect(() => parseOfficialManifest(bytes)).toThrow(expect.objectContaining({ stage: 'json', pointer: '' }))
+  })
+
   it('reports root failures without accepting another namespace, legacy format or reserved owner', () => {
     for (const [fields, pointer] of [
       [{ name: 'builtin.sample' }, '/name'],
