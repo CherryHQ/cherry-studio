@@ -5,6 +5,7 @@ import {
   extensionId,
   extensionSchema,
   namespace,
+  nativeEntries,
   officialFieldsSchema,
   pluginName,
   releaseVersion,
@@ -53,7 +54,7 @@ const catalog = z.strictObject({
 const baseExtension = {
   $schema: extensionId,
   engines: { sdk: '^1.0.0', cherry: '>=2.3.0 <3' },
-  native: { ui: `./${namespace}/ui/index.mjs` },
+  native: { ui: nativeEntries.ui },
   hostAccess: []
 }
 const sample = {
@@ -71,7 +72,7 @@ const github = {
     [namespace]: {
       ...baseExtension,
       contracts: { 'vcs.git': '^1.0.0' },
-      native: { ...baseExtension.native, server: `./${namespace}/server/index.mjs` },
+      native: { ...baseExtension.native, server: nativeEntries.server },
       hostAccess: [
         'agent.context.provide',
         'agent.conversation.embed',
