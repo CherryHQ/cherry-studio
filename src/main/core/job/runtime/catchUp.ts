@@ -121,17 +121,19 @@ export function countFiresBetween(trigger: Trigger, fromMs: number, toMs: number
 function countCronFires(trigger: CronTrigger, after: Date, toMs: number, limit: number): number {
   const rules = trigger.exprs.map((expr) => new Cron(expr, { timezone: trigger.timezone }))
   try {
+    // Each rule's next due time; only the rules due at a counted moment advance.
+    const dues = rules.map((rule) => rule.nextRun(after))
     let count = 0
-    let cursor = after
     while (count < limit) {
-      let next: Date | null = null
-      for (const rule of rules) {
-        const candidate = rule.nextRun(cursor)
-        if (candidate && (!next || candidate < next)) next = candidate
+      let moment: number | null = null
+      for (const due of dues) {
+        if (due && (moment === null || due.getTime() < moment)) moment = due.getTime()
       }
-      if (!next || next.getTime() > toMs) break
+      if (moment === null || moment > toMs) break
       count++
-      cursor = next
+      for (const [i, due] of dues.entries()) {
+        if (due?.getTime() === moment) dues[i] = rules[i].nextRun(due)
+      }
     }
     return count
   } finally {
