@@ -970,13 +970,13 @@ describe('AgentSessionMessageService', () => {
   })
 
   describe('history task plans', () => {
-    const createTask = (subject: string): CherryMessagePart => ({
+    const createTask = (subject: string, receipt = {}): CherryMessagePart => ({
       type: 'dynamic-tool',
       toolCallId: 'create',
       toolName: 'TaskCreate',
       state: 'output-available',
       input: { subject },
-      output: { task: { id: '24' } }
+      output: { task: { id: '24', ...receipt } }
     })
     const completeTask: CherryMessagePart = {
       type: 'dynamic-tool',
@@ -986,7 +986,7 @@ describe('AgentSessionMessageService', () => {
       input: { taskId: '24', status: 'completed' },
       output: { success: true }
     }
-    const taskPlan = (content: string, status: 'pending' | 'completed'): CherryMessagePart => ({
+    const taskPlan = (content: string, status: 'pending' | 'in_progress' | 'completed'): CherryMessagePart => ({
       type: 'data-agent-plan',
       id: 'task-plan',
       data: { entries: [{ id: '24', content, status }] }
@@ -1002,6 +1002,42 @@ describe('AgentSessionMessageService', () => {
         updatedAt: createdAt
       }
     }
+
+    it.each(['#24', '24'])('keeps the title across history pages when tools echo %s', (subject) => {
+      const title = 'Review pagination regressions'
+      const rows = [
+        assistant('create', 100, createTask(title, { subject, description: 'Receipt details' })),
+        assistant('list', 200, {
+          type: 'dynamic-tool',
+          toolCallId: 'list',
+          toolName: 'TaskList',
+          state: 'output-available',
+          input: {},
+          output: { tasks: [{ id: '24', subject, status: 'in_progress' }] }
+        }),
+        assistant('complete', 300, completeTask)
+      ]
+      insertAgentSessionMessages(
+        dbh.db,
+        rows.map((row) => ({ ...row, sessionId: SESSION_ID }))
+      )
+      linkSessionMessageChain(
+        dbh.db,
+        SESSION_ID,
+        rows.map((row) => row.id)
+      )
+
+      for (const deferToolOutputs of [false, true]) {
+        const { items } = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs })
+        expect(items.map((item) => item.data.parts?.at(-1))).toEqual([
+          taskPlan(title, 'completed'),
+          taskPlan(title, 'in_progress'),
+          taskPlan(title, 'pending')
+        ])
+        const page = agentSessionMessageService.listSessionMessages(SESSION_ID, { deferToolOutputs, limit: 1 })
+        expect(page.items.map((item) => item.data.parts?.at(-1))).toEqual([taskPlan(title, 'completed')])
+      }
+    })
 
     it.each(['Verify plan title order', '20261216'])('keeps "%s" despite inverted timestamps (#27831)', (subject) => {
       application.get('DbService').withWriteTx((tx) => {

@@ -433,7 +433,104 @@ describe('main taskPlanProjection', () => {
     expect(m1.parts).toEqual([unresolvedCreate, persistedPlan])
   })
 
-  it.each(['00024', '#420'])('preserves explicit numeric subject %s through historical completion', (subject) => {
+  describe('task ID echoes', () => {
+    const content = 'Review pagination regressions'
+    const create = (task: object) =>
+      toolPart(
+        'create',
+        'TaskCreate',
+        undefined,
+        'output-available',
+        { subject: content },
+        { task: { id: '24', ...task } }
+      )
+    const update = (fields: object) =>
+      toolPart(
+        'update',
+        'TaskUpdate',
+        undefined,
+        'output-available',
+        { taskId: '24', status: 'completed', ...fields },
+        { success: true }
+      )
+    const list = (fields: object) =>
+      toolPart(
+        'list',
+        'TaskList',
+        undefined,
+        'output-available',
+        {},
+        { tasks: [{ id: '24', status: 'completed', ...fields }] }
+      )
+
+    describe.each([
+      { subject: '#24' },
+      { subject: '24' },
+      { subject: '#24', description: 'Receipt details' },
+      { subject: '24', description: 'Receipt details' },
+      { task: { subject: '#24', description: 'Nested details' } }
+    ])('with %j', (echo) => {
+      it('keeps the creation input through completion', () => {
+        const projector = createTaskPlanProjector()
+        const created = projector.applyMessage('create', [create(echo)])
+        const completed = projector.applyMessage('complete', [update({})])
+        expect([created.entries, completed.entries]).toEqual([
+          [{ id: '24', content, status: 'pending' }],
+          [{ id: '24', content, status: 'completed' }]
+        ])
+      })
+
+      it.each([
+        ['TaskList', list],
+        ['TaskUpdate', update]
+      ] as const)('applies %s status without renaming', (_, change) => {
+        const projector = createTaskPlanProjector()
+        projector.applyMessage('create', [create({})])
+        expect(projector.applyMessage('complete', [change(echo)]).entries).toMatchObject([
+          { id: '24', content, status: 'completed' }
+        ])
+      })
+    })
+
+    it.each([{ subject: '#24' }, { subject: '24' }, { task: { subject: '#24' } }])(
+      'ignores unknown TaskList rows with only the echo %j',
+      (echo) => {
+        const result = createTaskPlanProjector().applyMessage('unknown', [list(echo)])
+        expect(result.entries ?? []).toEqual([])
+      }
+    )
+
+    it.each([{}, { subject: '#24' }, { subject: '24' }])(
+      'keeps an unknown TaskUpdate status until a description supplies the title with %j',
+      (fields) => {
+        const projector = createTaskPlanProjector()
+        expect(projector.applyMessage('unknown', [update(fields)]).entries).toEqual([
+          { id: '24', content: '24', status: 'completed' }
+        ])
+        const described = projector.applyMessage('describe', [
+          toolPart('describe', 'TaskUpdate', undefined, 'output-available', { taskId: '24', description: content })
+        ])
+        expect(described.entries).toMatchObject([{ id: '24', content, status: 'completed' }])
+      }
+    )
+
+    it.each(['#420', '00024'])('allows a numeric rename to %s', (subject) => {
+      const projector = createTaskPlanProjector()
+      projector.applyMessage('create', [create({})])
+      expect(projector.applyMessage('rename', [update({ subject })]).entries).toEqual([
+        { id: '24', content: subject, status: 'completed' }
+      ])
+    })
+  })
+
+  it.each([
+    ['00024', undefined],
+    ['#420', undefined],
+    ['00024', '#24'],
+    ['#420', '#24'],
+    ['#24', '24'],
+    ['24', '#24']
+  ])('preserves explicit numeric subject %s through historical completion with receipt %s', (subject, echo) => {
     const created = {
       id: 'create',
       role: 'assistant',
@@ -444,7 +541,7 @@ describe('main taskPlanProjection', () => {
           undefined,
           'output-available',
           { subject, description: 'Check source-order outcome' },
-          { task: { id: '24' } }
+          { task: { id: '24', ...(echo && { subject: echo, description: 'Receipt details' }) } }
         )
       ]
     }
