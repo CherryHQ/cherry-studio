@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 
+import { dataApiService } from '@renderer/data/DataApiService'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import type { AgentTaskRunAttention, ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
 import type { AgentTaskRunFilter } from '@shared/data/api/schemas/agentTaskRuns'
@@ -72,6 +73,18 @@ export function useTaskRunAttention(enabled = true) {
 export type TaskConversation = {
   task: ScheduledTaskEntity
   run?: AgentTaskRunAttention['running'][number]
+}
+
+/** Recheck the confirmed tasks before removing the session, which clears its bindings. */
+export async function resolveStillBoundTasks(
+  sessionId: string,
+  candidates: readonly Pick<ScheduledTaskEntity, 'id' | 'agentId'>[]
+): Promise<ScheduledTaskEntity[]> {
+  if (!candidates.length) return []
+  const candidateIds = new Set(candidates.map((task) => task.id))
+  const current = await dataApiService.get('/agent-task-conversations')
+  if (!Array.isArray(current)) return []
+  return current.filter((task) => task.reuseSessionId === sessionId && candidateIds.has(task.id))
 }
 
 /** The tasks bound to each conversation, keyed by conversation id; several tasks can bind one conversation. */

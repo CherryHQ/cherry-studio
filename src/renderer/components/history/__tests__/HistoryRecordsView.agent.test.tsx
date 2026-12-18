@@ -1242,11 +1242,57 @@ describe('HistoryRecordsView agent mode', () => {
     expect(onActiveRecordChange).toHaveBeenCalledWith('session-beta')
   })
 
+  it.each([false, true])('only deletes confirmed tasks still bound after rebind (permanent=%s)', async (permanent) => {
+    const original = { id: 'daily', agentId: 'agent-1', name: 'Daily' }
+    const staying = { ...original, id: 'weekly', name: 'Weekly' }
+    boundConversationMocks.boundTasks.set('session-alpha', [original, staying])
+    using get = vi
+      .spyOn(dataApiService, 'get')
+      .mockResolvedValue([original, staying].map((task) => ({ ...task, reuseSessionId: 'session-alpha' })))
+    const choice = Promise.withResolvers<{ deleteTask: boolean }>()
+    boundConversationMocks.archivePopup.show.mockReturnValue(choice.promise)
+    const user = userEvent.setup()
+    setupAgentHistory({ activeRecordId: 'session-alpha' })
+    if (permanent) {
+      await user.click(permanentDeleteButton('Alpha session'))
+    } else {
+      const menu = openRowMenu(screen.getByText('Alpha session'))
+      await user.click(
+        within(menu?.querySelector('[data-testid="context-menu-content"]') as HTMLElement).getByRole('button', {
+          name: 'Archive'
+        })
+      )
+    }
+    await act(flushCommandMenuAction)
+    await vi.waitFor(() =>
+      expect(permanent ? permanentDeletePopupMocks.show : boundConversationMocks.archivePopup.show).toHaveBeenCalled()
+    )
+    expect(get).not.toHaveBeenCalledWith('/agent-task-conversations')
+    get.mockResolvedValue([
+      { ...original, reuseSessionId: 'session-b' },
+      { ...staying, reuseSessionId: 'session-alpha' },
+      { ...original, id: 'new', reuseSessionId: 'session-alpha' }
+    ])
+    if (permanent) {
+      await act(async () => permanentDeletePopupMocks.show.mock.calls.at(-1)![0].action(true))
+    } else {
+      choice.resolve({ deleteTask: true })
+    }
+    await vi.waitFor(() =>
+      expect(boundConversationMocks.deleteTask).toHaveBeenCalledExactlyOnceWith('agent-1', 'weekly')
+    )
+    expect(get).toHaveBeenCalledWith('/agent-task-conversations')
+    expect(get).toHaveBeenCalledBefore(permanent ? hookMocks.deleteSessionWithOutcome : hookMocks.deleteSession)
+  })
+
   it.each([null, { deleteTask: false }, { deleteTask: true }])(
     'asks before archiving a conversation a task reports to (%o)',
     async (choice) => {
       const user = userEvent.setup()
       boundConversationMocks.boundTasks.set('session-alpha', [{ id: 'task-daily', agentId: 'agent-1', name: 'Daily' }])
+      using get = vi
+        .spyOn(dataApiService, 'get')
+        .mockResolvedValue([{ id: 'task-daily', agentId: 'agent-1', reuseSessionId: 'session-alpha' }])
       boundConversationMocks.archivePopup.show.mockResolvedValue(choice)
       setupAgentHistory({ activeRecordId: 'session-alpha' })
 
@@ -1263,6 +1309,7 @@ describe('HistoryRecordsView agent mode', () => {
           taskNames: ['Daily']
         })
       )
+      if (!choice?.deleteTask) expect(get).not.toHaveBeenCalledWith('/agent-task-conversations')
       if (choice === null) {
         expect(hookMocks.deleteSession).not.toHaveBeenCalled()
         return
