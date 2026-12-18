@@ -623,6 +623,40 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it.each(['@cherry/kling', '@cherry/kling-cn'])(
+    'opens the MCP editor for a JSON file with invalid %s transport and keeps the diagnostic',
+    async (name) => {
+      const user = userEvent.setup()
+      const jsonText = JSON.stringify({ mcpServers: { kling: { name, type: 'inMemory' } } })
+      const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+        text: async () => jsonText
+      })
+      const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+      act(() => result.current.openInstallPackage({ file }))
+
+      const dialog = await screen.findByTestId('add-custom-mcp-dialog')
+      expect(within(dialog).getByTestId('mock-code-editor')).toHaveValue(jsonText)
+      await user.click(within(dialog).getByRole('button', { name: 'Add' }))
+      expect(await within(dialog).findByText(/only supports the HTTP \(streamableHttp\) transport type/)).toBeVisible()
+      expect(mocks.importMcpServers).not.toHaveBeenCalled()
+    }
+  )
+
+  it.each(['{"mcpServers":', '{"name":"plugin"}', '42'])(
+    'keeps malformed or unrelated JSON in the installer: %s',
+    async (jsonText) => {
+      const file = Object.assign(new File([jsonText], 'mcp.json', { type: 'application/json' }), {
+        text: async () => jsonText
+      })
+      const { result } = renderHook(() => useExtensionsContext(), { wrapper: ExtensionsProvider })
+      act(() => result.current.openInstallPackage({ file }))
+
+      expect(await screen.findByText('Invalid input, please check JSON format')).toBeVisible()
+      expect(screen.queryByTestId('add-custom-mcp-dialog')).not.toBeInTheDocument()
+      expect(mocks.importMcpServers).not.toHaveBeenCalled()
+    }
+  )
+
   it.each([
     { manifestSource: 'SKILL.md', hasServer: false, title: 'Review skill' },
     { manifestSource: 'plugin.json', hasServer: false, title: 'Review Plugin' },
