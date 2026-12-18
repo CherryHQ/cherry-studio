@@ -44,6 +44,7 @@ describe('AgentTurnDiffBar', () => {
   it('renders file count, stats, clickable file chips (+ overflow), and review button', () => {
     const onReview = vi.fn()
     const summary: AgentTurnDiffSummary = {
+      partial: false,
       turnId: 'turn-1',
       turnNumber: 1,
       label: '#1',

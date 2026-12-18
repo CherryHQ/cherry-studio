@@ -695,7 +695,9 @@ function SessionDiffReviewPanel({
             <span className="min-w-0 flex-1 truncate font-mono font-medium text-foreground" title={selectedFile.path}>
               {selectedFile.previousPath ? `${selectedFile.previousPath} → ${selectedFile.path}` : selectedFile.path}
             </span>
-            {!selectedFile.binary ? (
+            {selectedFile.partial ? (
+              <span className="text-muted-foreground">{t('agent.diff.partial')}</span>
+            ) : !selectedFile.binary ? (
               <span className="flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
                 <span className="text-success">+{selectedFile.additions}</span>
                 <span className="text-destructive">-{selectedFile.deletions}</span>

@@ -2029,6 +2029,7 @@ function AgentChangesRightPanel({
 
   const labels = useMemo(
     () => ({
+      partial: t('agent.diff.partial'),
       sessionAll: t('agent.diff.all_session_changes'),
       turnLabel: (turnNumber: number, filesCount: number) =>
         t('agent.diff.turn_scope_label', { turn: turnNumber, count: filesCount }),

@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "Bu değişiklik için metin farkı içeriği yok.",
   "agent.diff.open_file": "Dosyayı düzenleyicide aç",
   "agent.diff.open_in_panel": "Fark panelinde aç",
+  "agent.diff.partial": "Kısmi değişiklikler",
   "agent.diff.refresh": "Değişiklikleri yenile",
   "agent.diff.scope_group.external": "Harici",
   "agent.diff.scope_group.history": "Geçmiş",

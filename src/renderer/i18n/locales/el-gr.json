@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "Δεν υπάρχει διαθέσιμο κείμενο diff για αυτή την αλλαγή.",
   "agent.diff.open_file": "Άνοιγμα αρχείου στον επεξεργαστή",
   "agent.diff.open_in_panel": "Άνοιγμα στον πίνακα diff",
+  "agent.diff.partial": "Μερικές αλλαγές",
   "agent.diff.refresh": "Ανανέωση αλλαγών",
   "agent.diff.scope_group.external": "Εξωτερικό",
   "agent.diff.scope_group.history": "Ιστορικό",

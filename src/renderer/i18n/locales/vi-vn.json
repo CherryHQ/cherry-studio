@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "Không có nội dung diff văn bản cho thay đổi này.",
   "agent.diff.open_file": "Mở tệp trong trình chỉnh sửa",
   "agent.diff.open_in_panel": "Mở trong bảng diff",
+  "agent.diff.partial": "Một phần thay đổi",
   "agent.diff.refresh": "Làm mới thay đổi",
   "agent.diff.scope_group.external": "Bên ngoài",
   "agent.diff.scope_group.history": "Lịch sử",

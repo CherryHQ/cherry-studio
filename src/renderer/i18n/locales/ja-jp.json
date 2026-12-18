@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "この変更には表示可能なテキスト差分がありません。",
   "agent.diff.open_file": "エディターでファイルを開く",
   "agent.diff.open_in_panel": "差分パネルで開く",
+  "agent.diff.partial": "一部の変更のみ",
   "agent.diff.refresh": "変更を更新",
   "agent.diff.scope_group.external": "外部",
   "agent.diff.scope_group.history": "履歴",

@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "Pro tuto změnu není dostupný žádný textový diff.",
   "agent.diff.open_file": "Otevřít soubor v editoru",
   "agent.diff.open_in_panel": "Otevřít v panelu diffu",
+  "agent.diff.partial": "Částečné změny",
   "agent.diff.refresh": "Obnovit změny",
   "agent.diff.scope_group.external": "Externí",
   "agent.diff.scope_group.history": "Historie",

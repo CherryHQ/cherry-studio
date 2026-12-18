@@ -11,11 +11,10 @@ import {
   isFileMutationToolName
 } from '@shared/ai/tools/cherryToolIdentity'
 import { isDeferredToolOutput, isPersistedToolOutput } from '@shared/ai/transport'
-import { isPlainRecord } from '@shared/utils/type'
 
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import { ToolRowFrame } from '../frame/ToolRowFrame'
-import { computeHunkLineStats, extractEditPayloads } from '../model/fileEdits'
+import { extractEditPayloads, getEditLineStats } from '../model/fileEdits'
 import type { ToolExecutionState } from '../model/toolCallView'
 import {
   AgentToolsType,
@@ -220,12 +219,7 @@ export function AgentToolCallCard({
   const isFile = fileMutation || presentation.key === AgentToolsType.Read
   const showPanel = !!toolCallId && !!actions?.openDiffReview && changes.length > 0
   const diffAction = (change: (typeof changes)[number]) => {
-    const replaceAll =
-      (canonicalTool?.kind === 'edit' && canonicalTool.replaceAll) ||
-      (isPlainRecord(input) && 'replace_all' in input && input.replace_all === true)
-    const stats = replaceAll ? [] : change.hunks.map((h) => computeHunkLineStats(h.oldString ?? '', h.newString ?? ''))
-    const added = stats.reduce((sum, d) => sum + d.additions, 0)
-    const removed = stats.reduce((sum, d) => sum + d.deletions, 0)
+    const { additions: added, deletions: removed } = getEditLineStats(change) ?? { additions: 0, deletions: 0 }
     return (
       <button
         type="button"

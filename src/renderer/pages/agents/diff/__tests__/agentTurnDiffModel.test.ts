@@ -186,6 +186,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     ]
     const model = buildAgentSessionTurnDiffModel(messages, {}, '/ws')
     const source = createBuiltInSessionDiffSource(model, {
+      partial: 'Partial',
       sessionAll: 'All session changes',
       turnLabel: (n, count) => `Turn ${n} (${count})`,
       emptyMessage: 'No changes'
@@ -271,6 +272,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
     expect(toolEntry?.files.map((f) => f.path)).toEqual(['src/updated.ts', 'src/added.ts'])
 
     const source = createBuiltInSessionDiffSource(model, {
+      partial: 'Partial',
       sessionAll: 'All changes',
       turnLabel: (n) => `Turn ${n}`,
       emptyMessage: 'Empty'
@@ -355,6 +357,69 @@ describe('buildAgentSessionTurnDiffModel', () => {
       { oldString: '', newString: 'added line', oldStartLine: 1, newStartLine: 1 },
       { oldString: 'a', newString: 'b', oldStartLine: 20, newStartLine: 21 }
     ])
+  })
+
+  it('marks scopes partial without counting a replace-all snippet or an unknown overwrite', async () => {
+    const edit = makeToolPart({
+      toolName: 'Edit',
+      toolCallId: 'edit',
+      input: { file_path: 'a.ts', old_string: 'a', new_string: 'b' }
+    })
+    const replace = makeToolPart({
+      toolName: 'Edit',
+      toolCallId: 'replace',
+      input: { file_path: 'b.ts', old_string: 'a', new_string: 'b', replace_all: true }
+    })
+    const write = makeToolPart({
+      toolName: 'Write',
+      toolCallId: 'write',
+      input: { file_path: 'c.ts', content: 'unknown' }
+    })
+    const model = buildAgentSessionTurnDiffModel([makeMessage('mixed', 'assistant', [edit, replace, write])], {})
+    expect(model.turns[0]).toMatchObject({ partial: true, totalAdditions: 1, totalDeletions: 1 })
+    expect(model.toolDiffById.get('replace')?.files).toMatchObject([
+      { path: 'b.ts', partial: true, additions: 0, deletions: 0 }
+    ])
+    expect(model.toolDiffById.get('replace')?.hunks).toHaveLength(1)
+    const source = createBuiltInSessionDiffSource(model, {
+      sessionAll: 'All',
+      turnLabel: () => 'Mixed',
+      emptyMessage: 'Empty',
+      partial: 'Partial'
+    })
+    const scopes = await source.listScopes({
+      scope: { sessionId: 's', workspaceId: 'w', workspacePath: '/ws', isStreaming: false },
+      signal: new AbortController().signal
+    })
+    expect(scopes.map((s) => s.badge)).toEqual(['Partial +1 -1', 'Partial +1 -1'])
+  })
+
+  it('keeps an unknown-only turn out of the diff list but marks the session incomplete', () => {
+    const edit = makeToolPart({
+      toolName: 'Edit',
+      toolCallId: 'patch',
+      input: {},
+      canonicalTool: {
+        kind: 'edit',
+        filePath: 'a.ts',
+        replaceAll: true,
+        hunks: [
+          { oldString: 'a', newString: 'b' },
+          { oldString: 'a', newString: 'b' }
+        ]
+      }
+    })
+    const write = makeToolPart({
+      toolName: 'Write',
+      toolCallId: 'write',
+      input: { file_path: 'b.ts', content: 'unknown' }
+    })
+    const model = buildAgentSessionTurnDiffModel(
+      [makeMessage('one', 'assistant', [edit]), makeMessage('two', 'assistant', [write])],
+      {}
+    )
+    expect(model.turns).toMatchObject([{ partial: false, totalAdditions: 2, totalDeletions: 2 }])
+    expect(model.partial).toBe(true)
   })
 
   it('does not unwind edits across an overwrite with an unknown baseline', () => {
@@ -576,7 +641,7 @@ describe('buildAgentSessionTurnDiffModel', () => {
 
     const source = createBuiltInSessionDiffSource(
       model,
-      { sessionAll: 'All', turnLabel: (n) => `Turn ${n}`, emptyMessage: 'Empty' },
+      { partial: 'Partial', sessionAll: 'All', turnLabel: (n) => `Turn ${n}`, emptyMessage: 'Empty' },
       {
         readWorkspaceFile: async (path) => (path === 'src/math.ts' ? finalMath : null)
       }

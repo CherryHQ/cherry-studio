@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "Nu există conținut diff textual disponibil pentru această modificare.",
   "agent.diff.open_file": "Deschide fișierul în editor",
   "agent.diff.open_in_panel": "Deschide în panoul de diff",
+  "agent.diff.partial": "Modificări parțiale",
   "agent.diff.refresh": "Reîmprospătează modificările",
   "agent.diff.scope_group.external": "Extern",
   "agent.diff.scope_group.history": "Istoric",

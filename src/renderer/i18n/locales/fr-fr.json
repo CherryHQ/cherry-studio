@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "Aucun contenu diff textuel disponible pour cette modification.",
   "agent.diff.open_file": "Ouvrir le fichier dans l’éditeur",
   "agent.diff.open_in_panel": "Ouvrir dans le panneau de diff",
+  "agent.diff.partial": "Modifications partielles",
   "agent.diff.refresh": "Actualiser les modifications",
   "agent.diff.scope_group.external": "Externe",
   "agent.diff.scope_group.history": "Historique",

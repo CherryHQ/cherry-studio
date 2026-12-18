@@ -171,6 +171,7 @@
   "agent.diff.no_patch_content": "Brak tekstowej zawartości diff dla tej zmiany.",
   "agent.diff.open_file": "Otwórz plik w edytorze",
   "agent.diff.open_in_panel": "Otwórz w panelu diff",
+  "agent.diff.partial": "Częściowe zmiany",
   "agent.diff.refresh": "Odśwież zmiany",
   "agent.diff.scope_group.external": "Zewnętrzne",
   "agent.diff.scope_group.history": "Historia",

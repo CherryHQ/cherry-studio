@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "ไม่มีเนื้อหา diff ข้อความสำหรับการเปลี่ยนแปลงนี้",
   "agent.diff.open_file": "เปิดไฟล์ในตัวแก้ไข",
   "agent.diff.open_in_panel": "เปิดในแผง diff",
+  "agent.diff.partial": "การเปลี่ยนแปลงบางส่วน",
   "agent.diff.refresh": "รีเฟรชการเปลี่ยนแปลง",
   "agent.diff.scope_group.external": "ภายนอก",
   "agent.diff.scope_group.history": "ประวัติ",

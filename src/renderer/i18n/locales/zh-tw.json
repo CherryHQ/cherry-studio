@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "此變更沒有可用的文字差異內容。",
   "agent.diff.open_file": "在編輯器中開啟檔案",
   "agent.diff.open_in_panel": "在差異面板中開啟",
+  "agent.diff.partial": "部分變更",
   "agent.diff.refresh": "重新整理變更",
   "agent.diff.scope_group.external": "外部",
   "agent.diff.scope_group.history": "歷史",

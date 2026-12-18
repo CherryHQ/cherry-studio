@@ -171,6 +171,7 @@
   "agent.diff.no_patch_content": "Для этого изменения нет текстового diff.",
   "agent.diff.open_file": "Открыть файл в редакторе",
   "agent.diff.open_in_panel": "Открыть на панели diff",
+  "agent.diff.partial": "Часть изменений",
   "agent.diff.refresh": "Обновить изменения",
   "agent.diff.scope_group.external": "Внешние",
   "agent.diff.scope_group.history": "История",

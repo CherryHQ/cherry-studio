@@ -81,6 +81,19 @@ interface ExtractedEditPayload {
   filePath: string
   changeKind: DiffFileChangeKind
   hunks: DiffFileHunk[]
+  partial?: boolean
+}
+
+export function getEditLineStats(change: ExtractedEditPayload) {
+  if (!change.hunks.length || change.partial) return null
+  let additions = 0
+  let deletions = 0
+  for (const hunk of change.hunks) {
+    const delta = computeHunkLineStats(hunk.oldString ?? '', hunk.newString ?? '')
+    additions += delta.additions
+    deletions += delta.deletions
+  }
+  return { additions, deletions }
 }
 
 function toDiffHunk(hunk: {
@@ -108,7 +121,7 @@ export function getCanonicalDiffBlocks(
   )
 }
 
-function collectLegacyEditsArray(edits: readonly unknown[]): DiffFileHunk[] {
+function collectLegacyEditsArray(edits: readonly unknown[], filePath: string): ExtractedEditPayload[] {
   const hunks: DiffFileHunk[] = []
   for (const item of edits) {
     if (!isPlainRecord(item)) continue
@@ -122,7 +135,8 @@ function collectLegacyEditsArray(edits: readonly unknown[]): DiffFileHunk[] {
       })
     )
   }
-  return hunks
+  const partial = edits.some((item) => isPlainRecord(item) && item.replace_all === true)
+  return hunks.length ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
 }
 
 export function extractEditPayloads(
@@ -153,7 +167,10 @@ export function extractEditPayloads(
               })
             ]
           : []
-      return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
+      // A replacement template describes one match. Explicit hunks describe the actual edits.
+      const partial =
+        !canonical.hunks?.length && (canonical.replaceAll ?? (isPlainRecord(input) && input.replace_all === true))
+      return hunks.length ? [{ filePath, changeKind: 'modified', hunks, partial }] : []
     }
     if (canonical.kind === 'multi_edit') {
       const filePath = canonical.filePath?.trim()
@@ -166,7 +183,9 @@ export function extractEditPayloads(
           newStartLine: entry.newStartLine
         })
       )
-      return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
+      return hunks.length
+        ? [{ filePath, changeKind: 'modified', hunks, partial: canonical.edits.some((entry) => entry.replaceAll) }]
+        : []
     }
     if (canonical.kind === 'write') {
       const filePath = canonical.filePath?.trim()
@@ -224,8 +243,7 @@ export function extractEditPayloads(
   if (lowerName === 'write') return [{ filePath, changeKind: 'modified', hunks: [] }]
   if (lowerName === 'edit') {
     if (Array.isArray(input.edits)) {
-      const hunks = collectLegacyEditsArray(input.edits)
-      return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
+      return collectLegacyEditsArray(input.edits, filePath)
     }
     const oldRaw = input.old_string ?? input.oldText
     const newRaw = input.new_string ?? input.newText
@@ -234,6 +252,7 @@ export function extractEditPayloads(
       {
         filePath,
         changeKind: 'modified',
+        partial: input.replace_all === true,
         hunks: [
           toDiffHunk({
             oldString: typeof oldRaw === 'string' ? oldRaw : undefined,
@@ -245,8 +264,7 @@ export function extractEditPayloads(
   }
   if (lowerName === 'multiedit' || lowerName === 'multi_edit') {
     if (!Array.isArray(input.edits)) return []
-    const hunks = collectLegacyEditsArray(input.edits)
-    return hunks.length ? [{ filePath, changeKind: 'modified', hunks }] : []
+    return collectLegacyEditsArray(input.edits, filePath)
   }
   return []
 }

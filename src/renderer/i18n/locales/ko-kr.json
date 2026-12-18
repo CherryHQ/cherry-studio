@@ -169,6 +169,7 @@
   "agent.diff.no_patch_content": "이 변경에 사용할 수 있는 텍스트 diff 내용이 없습니다.",
   "agent.diff.open_file": "편집기에서 파일 열기",
   "agent.diff.open_in_panel": "diff 패널에서 열기",
+  "agent.diff.partial": "일부 변경 사항",
   "agent.diff.refresh": "변경 사항 새로 고침",
   "agent.diff.scope_group.external": "외부",
   "agent.diff.scope_group.history": "기록",
