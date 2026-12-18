@@ -12,11 +12,12 @@ export async function openUsage(page: Page): Promise<void> {
 async function openExtensionSection(page: Page, section: 'MCP' | 'Skills'): Promise<Locator> {
   await openMarketplace(page)
   const extensions = page.locator('[data-ui~="extensions.view"]:visible')
+  const navigation = extensions.getByRole('complementary', { name: 'Extensions', exact: true })
+  const myExtensionsItems = navigation.locator(
+    ':text-is("My Extensions") ~ [data-slot="menu-item"]:not(:text-is("My Extensions") ~ [data-slot="menu-divider"] ~ *)'
+  )
   const buttonName = section === 'MCP' ? /^(ModelContextProtocol\s+)?MCP\s+\d+$/ : /^Skills \d+$/
-  await extensions
-    .getByRole('complementary', { name: 'Extensions', exact: true })
-    .getByRole('button', { name: buttonName })
-    .click()
+  await myExtensionsItems.and(navigation.getByRole('button', { name: buttonName })).click()
   await expect(extensions.getByRole('heading', { name: section, exact: true })).toBeVisible()
   await expect(extensions.getByRole('button', { name: 'Add', exact: true })).toBeVisible()
   return extensions

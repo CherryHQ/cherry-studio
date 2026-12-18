@@ -121,16 +121,14 @@ async function catalog(page: Page, name: string) {
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
   await openConversationListOptions(view)
   await page.getByRole('menuitem', { name: 'Manage Agents', exact: true }).click()
-  const card = view
-    .locator('[data-ui~="resource-catalog.card.button"]')
-    .and(view.getByRole('button', { name, exact: true }))
+  const card = page.locator('[data-ui~="extensions.view"]:visible').getByRole('button', { name, exact: true })
   await expect(card).toBeVisible()
   return card
 }
 
 async function openSession(page: Page, agentName: string, sessionName: string) {
+  await selectSidebarApp(page, 'Work')
   const view = page.locator('[data-ui~="agent.view"]').filter({ visible: true }).first()
-  await view.getByRole('button', { name: 'Back', exact: true }).click()
   const sessions = view.getByTestId('resource-list-session')
   const agentHeader = sessions.getByRole('button', { name: agentName, exact: true })
   await agentHeader.click()

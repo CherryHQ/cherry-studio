@@ -187,9 +187,9 @@ test('local skill import reports complete Chinese failures and installs valid ZI
     if (!(await listOptions.isVisible())) await showSidebar.click()
     await listOptions.click({ timeout: 15_000 })
     await page.getByRole('menuitem', { name: '管理智能体', exact: true }).click({ timeout: 15_000 })
-    await work
+    await page
+      .locator('[data-ui~="extensions.view"]:visible')
       .getByRole('button', { name: assistant.name, exact: true })
-      .and(work.locator('[data-ui~="resource-catalog.card.button"]'))
       .click({ timeout: 15_000 })
     await page
       .getByRole('dialog', { name: '编辑智能体', exact: true })
