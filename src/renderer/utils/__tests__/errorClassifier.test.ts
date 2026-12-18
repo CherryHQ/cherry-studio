@@ -62,6 +62,21 @@ function makeCopiedRetry(
 }
 
 describe('classifyError', () => {
+  it('offers size guidance without provider settings for encoded media budget errors', () => {
+    const message = 'media inputs exceed the remaining encoded media budget after processing'
+    const responseBody = JSON.stringify({ error: { message, code: 'validation_error' } })
+    for (const error of [
+      makeError({ message: `cherry-gateway/abc API error (400): ${responseBody}` }),
+      makeApiCallAttempt({ statusCode: 400, message: 'Bad Request', responseBody })
+    ]) {
+      expect(classifyError(error)).toMatchObject({
+        category: 'payload',
+        i18nKey: 'error.diagnosis.payload',
+        navTarget: null
+      })
+    }
+  })
+
   it('identifies only a 400 with the complete auto tool choice configuration error', () => {
     const message = "'AUTO' tool choice requires --enable-auto-tool-choice and --tool-call-parser to be set"
     const key = 'error.diagnosis.auto_tool_choice_unsupported'

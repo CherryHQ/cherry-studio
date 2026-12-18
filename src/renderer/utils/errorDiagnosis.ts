@@ -12,6 +12,7 @@ import {
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
+  isRequestPayloadTooLarge,
   parseInsufficientCreditMaxTokens
 } from '@shared/utils/errorCategory'
 
@@ -179,12 +180,7 @@ function buildContextHint(errorInfo: Record<string, unknown>, context?: Diagnosi
     return `## Context\nThe prompt exceeds the model's context window. Suggest clearing chat history, removing large attachments, or switching to a model with a larger context window. DO NOT suggest checking the API key.\n`
   }
 
-  if (
-    status === 413 ||
-    /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
-    msg.includes('request entity too large') ||
-    msg.includes('failed to buffer the request body: length limit exceeded')
-  ) {
+  if (status === 413 || isRequestPayloadTooLarge(msg)) {
     return `## Context\nThe request payload is too large for an intermediate proxy or provider. Suggest starting a new topic, removing large attachments, or summarize conversation history before retrying. DO NOT suggest changing the API key or billing.\n`
   }
 

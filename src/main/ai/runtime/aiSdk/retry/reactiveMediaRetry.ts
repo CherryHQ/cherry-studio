@@ -8,6 +8,7 @@ import {
   formatRejectedMediaPlaceholder,
   resolveProtectedMessageIndex
 } from '@main/ai/messages/outboundMediaBudget'
+import { isEncodedMediaBudgetError } from '@shared/utils/errorCategory'
 
 import { getTerminalModelError } from '../../../utils/retryError'
 import { isCloudGenerationConflict } from '../params/features/providerErrorBoundary'
@@ -25,7 +26,7 @@ const IMAGE_BUDGET_REJECTION_RE =
 const BAD_IMAGE_REJECTION_RE =
   /(?:could not process image|invalid image|corrupt(?:ed)? image|unsupported image|unable to decode image|image dimensions? .* (?:invalid|exceed|too large)|aspect ratio)/i
 
-type MediaRejectionKind = 'payload-budget' | 'image-budget' | 'bad-image'
+type MediaRejectionKind = 'encoded-media-budget' | 'payload-budget' | 'image-budget' | 'bad-image'
 
 function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined {
   if (isCloudGenerationConflict(error)) return undefined
@@ -34,6 +35,7 @@ function classifyMediaRejection(error: unknown): MediaRejectionKind | undefined 
   if (error.statusCode !== 400) return undefined
 
   const haystack = `${error.message}\n${(error.responseBody ?? '').slice(0, MAX_ERROR_LENGTH)}`
+  if (isEncodedMediaBudgetError(haystack)) return 'encoded-media-budget'
   if (IMAGE_BUDGET_REJECTION_RE.test(haystack)) return 'image-budget'
   if (PAYLOAD_BUDGET_REJECTION_RE.test(haystack)) return 'payload-budget'
   if (BAD_IMAGE_REJECTION_RE.test(haystack)) return 'bad-image'
@@ -171,13 +173,15 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
 
     const locations = collectPromptMediaLocations(current.options.prompt)
     const candidates =
-      rejectionKind === 'payload-budget' ? locations : locations.filter((loc) => loc.mediaType.startsWith('image/'))
+      rejectionKind === 'payload-budget' || rejectionKind === 'encoded-media-budget'
+        ? locations
+        : locations.filter((loc) => loc.mediaType.startsWith('image/'))
     if (candidates.length === 0) return
 
     const protectedIndex = resolveProtectedMessageIndex(current.options.prompt)
     const replacements = new Map<string, string>()
 
-    if (rejectionKind === 'payload-budget' || rejectionKind === 'image-budget') {
+    if (rejectionKind !== 'bad-image') {
       const historical = candidates.filter((loc) => loc.messageIndex < protectedIndex)
       if (historical.length > 0) {
         const removeCount = Math.max(1, Math.ceil(historical.length / 2))
@@ -192,6 +196,8 @@ export function reactiveMediaRetry(maxRetries: number): Retryable<LanguageModel>
           )
         }
       } else {
+        // Surface the gateway rejection instead of silently removing a current attachment.
+        if (rejectionKind === 'encoded-media-budget') return
         const largest = [...candidates].sort((a, b) => b.wireBytes - a.wireBytes)[0]
         replacements.set(
           largest.id,

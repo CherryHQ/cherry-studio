@@ -787,6 +787,32 @@ describe('credit-balance rejection classification', () => {
 })
 
 describe('request payload size rejection', () => {
+  it.each([undefined, 400, 413])('recognizes the gateway encoded media budget with status %s', (status) => {
+    const text =
+      'cherry-gateway/abc API error (400): {"error":{"message":"media inputs exceed the remaining encoded media budget after processing","type":"invalid_request_error","param":"","code":"validation_error"}}'
+    expect(classifyErrorCategory({ text, status })).toBe('payload')
+  })
+
+  it.each([
+    [401, 'auth'],
+    [403, 'permission'],
+    [429, 'rate_limit'],
+    [500, 'server']
+  ] as const)('keeps HTTP %s precedence over media budget wording', (status, category) => {
+    expect(
+      classifyErrorCategory({ status, text: 'media inputs exceed the remaining encoded media budget after processing' })
+    ).toBe(category)
+  })
+
+  it('keeps unrelated validation errors as bad requests', () => {
+    expect(
+      classifyErrorCategory({
+        status: 400,
+        text: '{"error":{"message":"Invalid temperature","type":"invalid_request_error","code":"validation_error"}}'
+      })
+    ).toBe('bad_request')
+  })
+
   it.each([undefined, 400, 413])('recognizes the reported wording with status %s', (status) => {
     expect(classifyErrorCategory({ text: 'Request payload is too large', status })).toBe('payload')
   })

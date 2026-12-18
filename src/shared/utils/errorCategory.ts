@@ -78,6 +78,21 @@ export function isIncompleteMaxOutputTokensError(error: unknown): error is { mes
   )
 }
 
+export function isEncodedMediaBudgetError(message: string): boolean {
+  return /\bmedia inputs? exceeds? the remaining encoded media budget\b/i.test(message)
+}
+
+export function isRequestPayloadTooLarge(message: string): boolean {
+  const msg = message.toLowerCase()
+  return (
+    isEncodedMediaBudgetError(msg) ||
+    /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
+    msg.includes('request entity too large') ||
+    /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||
+    msg.includes('failed to buffer the request body: length limit exceeded')
+  )
+}
+
 // Groq's entitlement response links to billing; the host confines this exception
 // so other providers keep the existing billing classification.
 export function isGroqServiceTierPermissionErrorMessage(message: string): boolean {
@@ -702,16 +717,7 @@ export function classifyErrorCategory({ text, codes, status, finishReason }: Err
     return 'context_length'
   }
 
-  // Payload too large (413)
-  if (
-    status === 413 ||
-    /(?<!\bresponse\s+(?:body\s+)?)\bpayload (?:is )?too large/.test(msg) ||
-    msg.includes('request entity too large') ||
-    /request decoded media exceeds vllm_max_media_request_decode_bytes[.=]/.test(msg) ||
-    msg.includes('failed to buffer the request body: length limit exceeded')
-  ) {
-    return 'payload'
-  }
+  if (status === 413 || isRequestPayloadTooLarge(msg)) return 'payload'
 
   // Content filter signals are provider-specific and do not consistently use HTTP 400.
   const codeLines = rawCodes

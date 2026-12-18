@@ -34,6 +34,7 @@ const HTTP_400_CONFLICTING_CATEGORIES: ReadonlySet<ErrorCategory> = new Set([
   'auth',
   'content',
   'context_length',
+  'payload',
   'quota',
   'rate_limit'
 ])

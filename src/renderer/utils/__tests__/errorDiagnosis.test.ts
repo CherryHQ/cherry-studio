@@ -46,20 +46,22 @@ describe('Error diagnosis', () => {
   })
 
   describe('diagnoseError', () => {
-    it.each(['Request payload is too large', '413 Failed to buffer the request body: length limit exceeded'])(
-      'selects request-size guidance for %s',
-      async (message) => {
-        respondWith(
-          JSON.stringify({ summary: 'Request too large', category: 'payload', explanation: 'Too large', steps: [] })
-        )
-        await diagnoseError(makeError({ message }), 'en')
-        const args = requestInput()
-        const context = args.system?.split('## Context\n')[1]?.split('\n')[0]
-        expect(context).toContain('request payload is too large')
-        expect(context).toContain('removing large attachments')
-        expect(JSON.parse(args.prompt as string).message).toBe(message)
-      }
-    )
+    it.each([
+      'media inputs exceed the remaining encoded media budget after processing',
+      'Request decoded media exceeds VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES.',
+      'Request payload is too large',
+      '413 Failed to buffer the request body: length limit exceeded'
+    ])('selects request-size guidance for %s', async (message) => {
+      respondWith(
+        JSON.stringify({ summary: 'Request too large', category: 'payload', explanation: 'Too large', steps: [] })
+      )
+      await diagnoseError(makeError({ message }), 'en')
+      const args = requestInput()
+      const context = args.system?.split('## Context\n')[1]?.split('\n')[0]
+      expect(context).toContain('request payload is too large')
+      expect(context).toContain('removing large attachments')
+      expect(JSON.parse(args.prompt as string).message).toBe(message)
+    })
 
     it.each([
       'Response payload is too large',
