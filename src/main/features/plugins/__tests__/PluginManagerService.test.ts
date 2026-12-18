@@ -466,6 +466,77 @@ describe('PluginManagerService (SQLite integration)', () => {
     }
   })
 
+  it('resumes only the enabled base on an expired checkpoint and postpones the approved trial', async () => {
+    const { id, restart, fetch, publish, preview, update } = await approvedUpdate()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    const versions: string[] = []
+    const prepare: PrepareOfficialPlugin = async (pkg) => {
+      versions.push(pkg.release.version)
+      return { publish: vi.fn(), dispose: vi.fn(async () => {}) }
+    }
+    await restart(prepare)
+    try {
+      expect(versions).toEqual(['1.0.0'])
+      expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('active')
+      expect(pluginInstallationService.getById(id)?.digest).toBe(preview.digest)
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      await expect(manager.previewOfficialInstall(id, '1.2.0', 'first')).rejects.toThrow('Expired catalog')
+      await publish(2)
+      await restart(prepare)
+      expect(versions).toEqual(['1.0.0', '1.1.0'])
+      expect(pluginInstallationService.getById(id)?.digest).toBe(update.digest)
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it('requires fresh admission to enable a disabled installation on an expired checkpoint', async () => {
+    const { id, restart, fetch } = await approvedUpdate(false)
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+    fetch.mockRejectedValueOnce(new Error('offline'))
+    const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+    await restart(prepare)
+    try {
+      await expect(manager.setEnabled(id, true)).rejects.toThrow('Expired catalog')
+      expect(prepare).not.toHaveBeenCalled()
+      expect(pluginInstallationService.getById(id)?.installState).toBe('installed-disabled')
+      expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+    } finally {
+      await manager._doStop()
+    }
+  })
+
+  it.each(['revoked', 'below floor', 'tampered archive', 'tampered signature'])(
+    'blocks unsafe recovery on an expired checkpoint (%s)',
+    async (reason) => {
+      const { id, root, restart, fetch, publish, preview, releases } = await approvedUpdate()
+      if (reason === 'tampered archive' || reason === 'tampered signature') {
+        const asset = reason === 'tampered archive' ? 'package.cherry' : 'package.cherry.jws'
+        fs.appendFileSync(path.join(root, preview.digest, asset), 'changed')
+      } else {
+        await publish(
+          2,
+          reason === 'revoked'
+            ? { revocations: [{ pluginId: id, sha256: releases[0].sha256 }] }
+            : { minimumSafeVersions: { [id]: '1.1.0' } }
+        )
+        await manager.refreshOfficialCatalog()
+      }
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 3_600_000)
+      fetch.mockRejectedValueOnce(new Error('offline'))
+      const prepare = vi.fn(async () => ({ publish: vi.fn(), dispose: vi.fn(async () => {}) }))
+      await restart(prepare)
+      try {
+        expect(prepare).not.toHaveBeenCalled()
+        expect(manager.listPlugins().find((item) => item.id === id)?.runtimeState).toBe('faulted')
+        expect(await manager.pendingOfficialVersion(id)).toBe('1.1.0')
+      } finally {
+        await manager._doStop()
+      }
+    }
+  )
+
   it('recovers an interrupted private trial offline using the committed base only', async () => {
     const { root, file, restart, preview, fetch } = await approvedUpdate()
     const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'))

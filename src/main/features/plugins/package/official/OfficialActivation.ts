@@ -105,17 +105,24 @@ export class OfficialActivation {
     if (!version || (change && (!row.version || !semver.gt(version, row.version) || row.digest !== change.base)))
       throw new Error('Invalid version transition')
     const payload = await readPayload(row.id, expected)
-    return this.client.withVerified(row.id, version, payload, (pkg) => {
-      if (
-        contentDigest(pkg) !== expected ||
-        pkg.archive.manifest.extension.contributes ||
-        (change
-          ? change.grant !== pkg.release.capabilityDigest
-          : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
-      )
-        throw new Error('Invalid installed content or grant')
-      return fn(pkg)
-    })
+    const use = !change && row.installState === 'installed-enabled' ? 'resume' : 'admission'
+    return this.client.withVerified(
+      row.id,
+      version,
+      payload,
+      (pkg) => {
+        if (
+          contentDigest(pkg) !== expected ||
+          pkg.archive.manifest.extension.contributes ||
+          (change
+            ? change.grant !== pkg.release.capabilityDigest
+            : row.sourceUrl !== pkg.release.assetUrl || row.commitSha !== pkg.release.sourceSha)
+        )
+          throw new Error('Invalid installed content or grant')
+        return fn(pkg)
+      },
+      use
+    )
   }
 
   async revalidate(row: PluginInstallationRow) {
@@ -136,7 +143,8 @@ export class OfficialActivation {
       if (!this.live.has(id)) throw new Error('Installed release unavailable')
       return row
     }
-    const change = this.deferred.get(id)
+    const pending = this.deferred.get(id)
+    const change = pending && (await this.client.canStartTrial()) ? pending : undefined
     if (change) {
       await writePending(id, { ...change, phase: 'trial' })
       this.deferred.delete(id)

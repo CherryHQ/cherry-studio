@@ -130,10 +130,14 @@ function checkProgress(current: Catalog, previous: Catalog) {
   }
 }
 
+export function isCatalogExpired(catalog: Catalog) {
+  return catalog.expiresAt <= Date.now() / 1000
+}
+
 export async function verifyCatalog(raw: Uint8Array, keys: ReleaseKeys, previous?: Uint8Array) {
   const current = await readCatalogCheckpoint(raw, keys)
   if (previous) checkProgress(current, await readCatalogCheckpoint(previous, keys))
-  if (current.expiresAt <= Date.now() / 1000) throw new Error('Expired catalog')
+  if (isCatalogExpired(current)) throw new Error('Expired catalog')
   return current
 }
 
@@ -154,17 +158,25 @@ export interface ReleaseRequest extends PluginTarget {
   platform: Exclude<Release['platform'], 'universal'>
 }
 
-/** Verify a candidate before preview. Only host configuration supplies the keys and prior checkpoint. */
-export async function verifyOfficialRelease(input: {
-  keys: ReleaseKeys
-  catalog: Uint8Array
-  previous?: Uint8Array
-  request: ReleaseRequest
-  bytes: Uint8Array
-  signature: Uint8Array
-}) {
+export type ReleaseUse = 'admission' | 'resume'
+
+/** Only the committed, enabled installation may resume from its authenticated local checkpoint. */
+export async function verifyOfficialRelease(
+  input: {
+    keys: ReleaseKeys
+    catalog: Uint8Array
+    previous?: Uint8Array
+    request: ReleaseRequest
+    bytes: Uint8Array
+    signature: Uint8Array
+  },
+  use: ReleaseUse = 'admission'
+) {
   const { keys, request, bytes, signature } = input
-  const current = await verifyCatalog(input.catalog, keys, input.previous)
+  const current =
+    use === 'resume' && !input.previous
+      ? await readCatalogCheckpoint(input.catalog, keys)
+      : await verifyCatalog(input.catalog, keys, input.previous)
   const release = selectRelease(current, request)
   if (bytes.byteLength !== release.length) throw new Error('Release length mismatch')
   const archive = inspectOfficialArchive(bytes, { sha256: release.sha256, target: request })
