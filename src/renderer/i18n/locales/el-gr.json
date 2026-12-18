@@ -587,6 +587,7 @@
   "agent.tasks.pause": "Παύση",
   "agent.tasks.prompt.label": "Προτροπή",
   "agent.tasks.prompt.placeholder": "Τι πρέπει να κάνει ο πράκτορας όταν εκτελείται αυτή η εργασία;",
+  "agent.tasks.prompt.reserved": "Αυτή η προτροπή προορίζεται για τον καταργημένο μηχανισμό heartbeat του Agent. Εισαγάγετε μια προτροπή που περιγράφει την εργασία του Agent.",
   "agent.tasks.resume": "Συνέχιση",
   "agent.tasks.reuseSession.pending": "Αναμονή για την πρώτη εκτέλεση",
   "agent.tasks.run": "Εκτέλεση",

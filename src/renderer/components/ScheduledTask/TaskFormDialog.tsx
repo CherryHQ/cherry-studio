@@ -52,6 +52,8 @@ import type { AgentSelectorSingleIdProps } from '@renderer/components/resourceCa
 import { WorkspaceSelector } from '@renderer/components/resourceCatalog/WorkspaceSelector'
 import { useDataChange, useQuery } from '@renderer/data/hooks/useDataApi'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
+import { toast } from '@renderer/services/toast'
+import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import type { AgentChannelEntity } from '@shared/data/api/schemas/agentChannels'
 import type { AgentType } from '@shared/data/api/schemas/agents'
@@ -613,6 +615,15 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
   const handleSave = useCallback(async () => {
     setSubmitted(true)
     if (!agentId || !name.trim() || !prompt.trim() || !resolvedTrigger) return
+    if (prompt.trim() === '__heartbeat__') {
+      toast.error(
+        formatErrorMessageWithPrefix(
+          new Error(t('agent.tasks.prompt.reserved')),
+          t(props.task ? 'agent.tasks.error.updateFailed' : 'agent.tasks.error.createFailed')
+        )
+      )
+      return
+    }
 
     setSaving(true)
     try {
@@ -670,7 +681,8 @@ export const TaskFormDialog: FC<TaskFormDialogProps> = (props) => {
     reuseSessionId,
     schedule,
     resolvedTrigger,
-    workspaceId
+    workspaceId,
+    t
   ])
 
   const agentTrigger = (

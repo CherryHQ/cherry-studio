@@ -587,6 +587,7 @@
   "agent.tasks.pause": "Pausieren",
   "agent.tasks.prompt.label": "Prompt",
   "agent.tasks.prompt.placeholder": "Was soll der Agent tun, wenn diese Aufgabe ausgeführt wird?",
+  "agent.tasks.prompt.reserved": "Dieser Prompt ist für den eingestellten Agent-Heartbeat reserviert. Gib einen Prompt ein, der die Aufgabe des Agents beschreibt.",
   "agent.tasks.resume": "Fortsetzen",
   "agent.tasks.reuseSession.pending": "Warten auf den ersten Lauf",
   "agent.tasks.run": "Ausführen",

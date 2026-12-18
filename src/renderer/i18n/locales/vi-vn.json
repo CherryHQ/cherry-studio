@@ -587,6 +587,7 @@
   "agent.tasks.pause": "Tạm dừng",
   "agent.tasks.prompt.label": "Lời nhắc",
   "agent.tasks.prompt.placeholder": "Agent nên làm gì khi tác vụ này chạy?",
+  "agent.tasks.prompt.reserved": "Lời nhắc này được dành riêng cho cơ chế heartbeat đã ngừng sử dụng của Agent. Hãy nhập lời nhắc mô tả nhiệm vụ của Agent.",
   "agent.tasks.resume": "Sơ yếu lý lịch",
   "agent.tasks.reuseSession.pending": "Đang chờ lần chạy đầu tiên",
   "agent.tasks.run": "Chạy",

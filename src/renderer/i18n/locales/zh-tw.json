@@ -587,6 +587,7 @@
   "agent.tasks.pause": "暫停",
   "agent.tasks.prompt.label": "提示詞",
   "agent.tasks.prompt.placeholder": "此任務執行時智能體應該做什麼？",
+  "agent.tasks.prompt.reserved": "此提示詞保留用於已停用的 Agent 心跳。請輸入描述 Agent 任務內容的提示詞。",
   "agent.tasks.resume": "繼續",
   "agent.tasks.reuseSession.pending": "等待首次執行",
   "agent.tasks.run": "執行",

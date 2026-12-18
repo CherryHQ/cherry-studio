@@ -587,6 +587,7 @@
   "agent.tasks.pause": "Pause",
   "agent.tasks.prompt.label": "Prompt",
   "agent.tasks.prompt.placeholder": "What should the agent do when this task runs?",
+  "agent.tasks.prompt.reserved": "This prompt is reserved for the retired Agent heartbeat. Enter a task prompt describing what the Agent should do.",
   "agent.tasks.resume": "Resume",
   "agent.tasks.reuseSession.pending": "Waiting for the first run",
   "agent.tasks.run": "Run",

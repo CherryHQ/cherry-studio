@@ -587,6 +587,7 @@
   "agent.tasks.pause": "Pause",
   "agent.tasks.prompt.label": "Invite",
   "agent.tasks.prompt.placeholder": "Que doit faire l'agent lors de l'exécution de cette tâche ?",
+  "agent.tasks.prompt.reserved": "Cette invite est réservée à l’ancien mécanisme de battement de cœur de l’Agent. Saisissez une invite décrivant la tâche de l’Agent.",
   "agent.tasks.resume": "Reprendre",
   "agent.tasks.reuseSession.pending": "En attente de la première exécution",
   "agent.tasks.run": "Exécuter",

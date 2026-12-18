@@ -587,6 +587,7 @@
   "agent.tasks.pause": "Pauză",
   "agent.tasks.prompt.label": "Prompt",
   "agent.tasks.prompt.placeholder": "Ce ar trebui să facă agentul când rulează această sarcină?",
+  "agent.tasks.prompt.reserved": "Acest prompt este rezervat pentru vechiul mecanism heartbeat al Agentului. Introduceți un prompt care descrie sarcina Agentului.",
   "agent.tasks.resume": "Reia",
   "agent.tasks.reuseSession.pending": "Așteptând prima rulare",
   "agent.tasks.run": "Rulează",

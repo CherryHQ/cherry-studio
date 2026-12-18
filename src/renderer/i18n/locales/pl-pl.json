@@ -609,6 +609,7 @@
   "agent.tasks.pause": "Wstrzymaj",
   "agent.tasks.prompt.label": "Prompt",
   "agent.tasks.prompt.placeholder": "Co powinien zrobić agent po uruchomieniu tego zadania?",
+  "agent.tasks.prompt.reserved": "Ten prompt jest zarezerwowany dla wycofanego mechanizmu heartbeat Agenta. Wpisz prompt opisujący zadanie Agenta.",
   "agent.tasks.resume": "Wznów",
   "agent.tasks.reuseSession.pending": "Oczekiwanie na pierwsze uruchomienie",
   "agent.tasks.run": "Uruchom",
