@@ -6185,6 +6185,7 @@
   "settings.mcp.resources.blobInvisible": "Blob invizibil",
   "settings.mcp.resources.mimeType": "Tip MIME",
   "settings.mcp.resources.noResourcesAvailable": "Nu există resurse disponibile",
+  "settings.mcp.resources.refreshFailed": "Previzualizarea nu a putut fi actualizată. Se afișează ultimul conținut încărcat.",
   "settings.mcp.resources.size": "Dimensiune",
   "settings.mcp.resources.text": "Text",
   "settings.mcp.runtimeStatus.authRequired": "Necesită autentificare",

@@ -9,7 +9,13 @@ import type { EventPayload } from '@shared/ipc/types'
 
 const logger = loggerService.withContext('McpResourcePreview')
 
-export default function McpResourcePreview({ serverId, uri }: { serverId: string; uri: string }) {
+type PreviewProps = { serverId: string; uri: string }
+
+export default function McpResourcePreview({ serverId, uri }: PreviewProps) {
+  return <ResourcePreview key={`${serverId}\0${uri}`} serverId={serverId} uri={uri} />
+}
+
+function ResourcePreview({ serverId, uri }: PreviewProps) {
   const { t } = useTranslation()
   const [preview, setPreview] = useState<OutputFor<'mcp.server.read_resource_preview'>>()
   const [failed, setFailed] = useState(false)
@@ -95,12 +101,13 @@ export default function McpResourcePreview({ serverId, uri }: { serverId: string
           {t('common.refresh')}
         </Button>
       </div>
-      {failed ? (
+      {failed && !preview ? (
         <Alert type="error" message={t('common.error')} />
       ) : !preview ? (
         <Spinner text={t('common.loading')} />
       ) : (
         <>
+          {failed ? <Alert type="warning" message={t('settings.mcp.resources.refreshFailed')} /> : null}
           {preview.isBinary ? (
             <p>{t('settings.mcp.resources.blobInvisible')}</p>
           ) : (

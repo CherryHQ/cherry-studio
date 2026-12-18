@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.blobInvisible": "Αόρατα δυαδικά δεδομένα",
   "settings.mcp.resources.mimeType": "Τύπος MIME",
   "settings.mcp.resources.noResourcesAvailable": "Δεν υπάρχουν διαθέσιμοι πόροι",
+  "settings.mcp.resources.refreshFailed": "Δεν ήταν δυνατή η ανανέωση της προεπισκόπησης. Εμφανίζεται το περιεχόμενο που φορτώθηκε την τελευταία φορά.",
   "settings.mcp.resources.size": "Μέγεθος",
   "settings.mcp.resources.text": "Κείμενο",
   "settings.mcp.runtimeStatus.authRequired": "Απαιτείται σύνδεση",

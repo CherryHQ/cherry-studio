@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.blobInvisible": "Dati binari non visualizzabili",
   "settings.mcp.resources.mimeType": "Tipo MIME",
   "settings.mcp.resources.noResourcesAvailable": "Nessuna risorsa disponibile",
+  "settings.mcp.resources.refreshFailed": "Impossibile aggiornare l’anteprima. Viene mostrato l’ultimo contenuto caricato.",
   "settings.mcp.resources.size": "Dimensioni",
   "settings.mcp.resources.text": "Testo",
   "settings.mcp.runtimeStatus.authRequired": "Accesso richiesto",

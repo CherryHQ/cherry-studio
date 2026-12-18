@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.blobInvisible": "Binärdaten ausblenden",
   "settings.mcp.resources.mimeType": "MIME-Typ",
   "settings.mcp.resources.noResourcesAvailable": "Keine Ressourcen verfügbar",
+  "settings.mcp.resources.refreshFailed": "Die Vorschau konnte nicht aktualisiert werden. Der zuletzt geladene Inhalt wird angezeigt.",
   "settings.mcp.resources.size": "Größe",
   "settings.mcp.resources.text": "Text",
   "settings.mcp.runtimeStatus.authRequired": "Anmeldung erforderlich",

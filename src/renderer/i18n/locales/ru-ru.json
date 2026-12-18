@@ -6280,6 +6280,7 @@
   "settings.mcp.resources.blobInvisible": "Скрытые двоичные данные",
   "settings.mcp.resources.mimeType": "MIME-тип",
   "settings.mcp.resources.noResourcesAvailable": "Нет доступных ресурсов",
+  "settings.mcp.resources.refreshFailed": "Не удалось обновить предпросмотр. Показано последнее загруженное содержимое.",
   "settings.mcp.resources.size": "Размер",
   "settings.mcp.resources.text": "Текст",
   "settings.mcp.runtimeStatus.authRequired": "Требуется вход",

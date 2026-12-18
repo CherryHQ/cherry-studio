@@ -6180,6 +6180,7 @@
   "settings.mcp.resources.blobInvisible": "バイナリデータを非表示",
   "settings.mcp.resources.mimeType": "MIMEタイプ",
   "settings.mcp.resources.noResourcesAvailable": "利用可能なリソースはありません",
+  "settings.mcp.resources.refreshFailed": "プレビューを更新できませんでした。前回読み込んだ内容を表示しています。",
   "settings.mcp.resources.size": "サイズ",
   "settings.mcp.resources.text": "テキスト",
   "settings.mcp.runtimeStatus.authRequired": "ログインが必要",
