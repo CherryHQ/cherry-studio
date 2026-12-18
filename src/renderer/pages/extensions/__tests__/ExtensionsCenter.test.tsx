@@ -606,6 +606,40 @@ describe('Modal A / Modal B handoffs and skill URL detection', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
+  it('keeps Cancel and Preview outside the scrollable batch diagnostics for mcp.json', async () => {
+    const user = userEvent.setup()
+    const onOpenChange = vi.fn()
+    const onHandoffMcpJson = vi.fn()
+    const aliases = Array.from({ length: 60 }, (_, index) => `kling-${index + 1}`)
+    const mcpServers = Object.fromEntries(aliases.map((alias) => [alias, { name: '@cherry/kling', type: 'inMemory' }]))
+    mocks.ipcRequest.mockResolvedValueOnce(JSON.stringify({ mcpServers }))
+    render(<InstallExtensionDialog open onOpenChange={onOpenChange} onHandoffMcpJson={onHandoffMcpJson} />)
+    const dialog = screen.getByTestId('install-extension-dialog')
+    await user.click(screen.getByRole('tab', { name: 'Archive / JSON' }))
+    await user.type(screen.getByRole('textbox', { name: i18next.t('extensions.install.source_file') }), '/tmp/mcp.json')
+    const preview = screen.getByRole('button', { name: 'Preview' })
+    await user.click(preview)
+
+    const error = await screen.findByText(/built-in MCP preset that only supports the HTTP/)
+    const [message, ...diagnostics] = error.textContent.split('\n')
+    expect(message).toContain(i18next.t('settings.mcp.addServer.importFrom.invalid'))
+    expect(diagnostics.map((line) => line.split(':')[0])).toEqual(aliases.map((alias) => `mcpServers.${alias}`))
+    expect(onHandoffMcpJson).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    // jsdom cannot measure clipping, so check the viewport bound and scroll boundary.
+    expect(dialog).toHaveClass('flex', 'flex-col', 'max-h-[calc(100dvh-2rem)]')
+    expect(error.closest('[data-slot="scroll-area-viewport"]')).not.toBeNull()
+    const footer = dialog.querySelector('[data-slot="dialog-footer"]')
+    expect(footer?.parentElement).toBe(dialog)
+    const cancel = screen.getByRole('button', { name: 'Cancel' })
+    expect(footer).toContainElement(cancel)
+    expect(footer).toContainElement(preview)
+    expect(preview).toBeEnabled()
+    await user.click(cancel)
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
   describe.each(['drop', 'picker', 'typed path'])('mcp.json via %s', (entry) => {
     async function importFile(jsonText: string) {
       const user = userEvent.setup()

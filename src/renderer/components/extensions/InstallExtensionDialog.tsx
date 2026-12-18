@@ -13,6 +13,7 @@ import {
   DialogTitle,
   Dropzone,
   Input,
+  ScrollArea,
   Tabs,
   TabsContent,
   TabsList,
@@ -361,6 +362,7 @@ export function InstallExtensionDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         size="lg"
+        className="flex max-h-[calc(100dvh-2rem)] flex-col"
         closeLabel={t('common.close')}
         closeOnOverlayClick={!installing && !loading}
         data-testid="install-extension-dialog">
@@ -387,7 +389,7 @@ export function InstallExtensionDialog({
         )}
 
         {!preview ? (
-          <div className="flex flex-col gap-4">
+          <ScrollArea className="-m-1 min-h-0" contentProps={{ className: 'flex flex-col gap-4 p-1 pr-3' }}>
             <Tabs variant="line" value={sourceTab} onValueChange={handleTabChange}>
               <TabsList className="w-full border-b border-border-subtle">
                 <TabsTrigger value="url" className="gap-1.5">
@@ -542,8 +544,10 @@ export function InstallExtensionDialog({
               </TabsContent>
             </Tabs>
 
-            {errorMessage && <Alert type="error" showIcon className="whitespace-pre-line" description={errorMessage} />}
-          </div>
+            {errorMessage && (
+              <Alert type="error" showIcon className="whitespace-pre-line wrap-anywhere" description={errorMessage} />
+            )}
+          </ScrollArea>
         ) : (
           <PluginInstallReviewContent preview={preview} errorMessage={errorMessage} />
         )}
