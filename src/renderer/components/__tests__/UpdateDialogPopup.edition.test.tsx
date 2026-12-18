@@ -69,7 +69,7 @@ describe('UpdateDialogPopup edition guidance', () => {
   })
 
   it.each([{ runtimeEdition: 'global' as const }, { runtimeEdition: 'cn' as const }])(
-    'stays on the installed Global package edition with a $runtimeEdition runtime region',
+    'stays on the installed Global edition with a $runtimeEdition runtime region',
     async ({ runtimeEdition }) => {
       await i18n.changeLanguage('en-US')
       await setRuntimeEdition(runtimeEdition)
@@ -88,10 +88,8 @@ describe('UpdateDialogPopup edition guidance', () => {
         })
       })
 
-      expect(
-        await screen.findByText(/This update stays on the installed Global edition package edition/)
-      ).toBeInTheDocument()
-      expect(screen.queryByText(/installed China edition package edition/)).not.toBeInTheDocument()
+      expect(await screen.findByText(/This update stays on the installed Global edition\./)).toBeInTheDocument()
+      expect(screen.queryByText(/installed China edition\./)).not.toBeInTheDocument()
       expect(screen.getByText(/Back up in Settings > Data/)).toBeInTheDocument()
 
       await user.click(screen.getByRole('button', { name: 'Compare editions' }))

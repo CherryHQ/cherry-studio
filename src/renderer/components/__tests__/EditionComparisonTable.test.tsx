@@ -25,12 +25,14 @@ describe('EditionComparisonTable', () => {
       expect(screen.getByRole('rowheader', { name: row })).toBeInTheDocument()
     }
 
+    // Preset seeding loads every registry provider without an edition
+    // filter, so both editions expose the same catalog; reachability is a
+    // network/region property, not an edition property.
     expect(
-      screen.getByText('Providers reachable from mainland China, including CherryIN; stored providers are preserved')
-    ).toBeInTheDocument()
-    expect(
-      screen.getByText('Full provider catalog; reachability varies by network, stored providers are preserved')
-    ).toBeInTheDocument()
+      screen.getAllByText(
+        'Full provider catalog in both editions, including CherryIN; stored providers are preserved, and reachability depends on your network and region'
+      )
+    ).toHaveLength(2)
     // China visibility is the full catalog minus international Coze (replaced by
     // Coze China); listing does not guarantee network reachability.
     expect(
