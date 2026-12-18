@@ -4,15 +4,13 @@
  *
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
- * Generated at: 2026-12-02T06:21:29.310Z
- * Total icons: 177
+ * Generated at: 2026-12-11T08:45:21.525Z
+ * Total icons: 178
  */
 import { type CompoundIcon } from '../types'
-import { type ProviderIconKey } from './meta-catalog'
-import { Ai302Icon } from './302ai'
 import { MinTop3Icon } from './3min-top'
+import { Ai302Icon } from './302ai'
 import { AbacusIcon } from './abacus'
-import { AcedatacloudIcon } from './acedatacloud/acedatacloud'
 import { AiOnlyIcon } from './ai-only'
 import { AiStudioIcon } from './ai-studio'
 import { Ai21Icon } from './ai21'
@@ -20,6 +18,7 @@ import { AihubmixIcon } from './aihubmix'
 import { AionlabsIcon } from './aionlabs'
 import { AlayanewIcon } from './alayanew'
 import { AllenaiIcon } from './allenai'
+import { AmdTokenlabIcon } from './amd-tokenlab'
 import { AntAfuIcon } from './ant-afu/ant-afu'
 import { AnthropicIcon } from './anthropic'
 import { ApplicationIcon } from './application'
@@ -39,6 +38,7 @@ import { BytedanceIcon } from './bytedance'
 import { CanvaIcon } from './canva/canva'
 import { CephalonIcon } from './cephalon'
 import { CerebrasIcon } from './cerebras'
+import { CherryIcon } from './cherry/cherry'
 import { CherryinIcon } from './cherryin'
 import { ClaudeCodeIcon } from './claude-code'
 import { CloudflareIcon } from './cloudflare'
@@ -105,6 +105,7 @@ import { MacosIcon } from './macos'
 import { McpIcon } from './mcp'
 import { McpsoIcon } from './mcpso'
 import { MetaIcon } from './meta'
+import { type ProviderIconKey } from './meta-catalog'
 import { MetasoIcon } from './metaso'
 import { MiaodaIcon } from './miaoda/miaoda'
 import { MineruIcon } from './mineru'
@@ -191,7 +192,6 @@ export const PROVIDER_ICON_CATALOG = {
   '302ai': Ai302Icon,
   '3min-top': MinTop3Icon,
   abacus: AbacusIcon,
-  acedatacloud: AcedatacloudIcon,
   'ai-only': AiOnlyIcon,
   'ai-studio': AiStudioIcon,
   ai21: Ai21Icon,
@@ -199,6 +199,7 @@ export const PROVIDER_ICON_CATALOG = {
   aionlabs: AionlabsIcon,
   alayanew: AlayanewIcon,
   allenai: AllenaiIcon,
+  'amd-tokenlab': AmdTokenlabIcon,
   'ant-afu': AntAfuIcon,
   anthropic: AnthropicIcon,
   application: ApplicationIcon,
@@ -218,6 +219,7 @@ export const PROVIDER_ICON_CATALOG = {
   canva: CanvaIcon,
   cephalon: CephalonIcon,
   cerebras: CerebrasIcon,
+  cherry: CherryIcon,
   cherryin: CherryinIcon,
   'claude-code': ClaudeCodeIcon,
   cloudflare: CloudflareIcon,

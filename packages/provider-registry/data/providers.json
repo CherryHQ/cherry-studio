@@ -769,6 +769,27 @@
       "name": "AMD GPU Cloud"
     },
     {
+      "availableInEditions": ["global"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "AMD GPU Cloud (Global) - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "baseUrl": "https://api.tokenlab.amd.com/v1"
+        }
+      },
+      "id": "amd-tokenlab",
+      "metadata": {
+        "website": {
+          "apiKey": "https://notebooks.amd.com/tokenlab",
+          "docs": "https://notebooks.amd.com/tokenlab",
+          "models": "https://notebooks.amd.com/tokenlab",
+          "official": "https://notebooks.amd.com/tokenlab"
+        }
+      },
+      "name": "AMD GPU Cloud (Global)"
+    },
+    {
       "availableInEditions": ["global", "cn"],
       "defaultChatEndpoint": "openai-chat-completions",
       "description": "TokenDance - AI model provider",
@@ -2939,7 +2960,14 @@
         }
       },
       "name": "zai",
-      "presetProviderId": "zhipu"
+      "presetProviderId": "zhipu",
+      "serverTools": [
+        {
+          "id": "web-search",
+          "modelScope": "model-dependent",
+          "vendors": ["zhipu"]
+        }
+      ]
     },
     {
       "availableInEditions": ["global"],
@@ -2998,46 +3026,7 @@
         }
       },
       "name": "Command Code"
-    },
-    {
-      "availableInEditions": ["global"],
-      "defaultChatEndpoint": "openai-chat-completions",
-      "description": "Ace Data Cloud - AI model provider",
-      "endpointConfigs": {
-        "anthropic-messages": {
-          "adapterFamily": "anthropic",
-          "baseUrl": "https://api.acedata.cloud"
-        },
-        "openai-chat-completions": {
-          "adapterFamily": "openai-compatible",
-          "baseUrl": "https://api.acedata.cloud/v1"
-        },
-        "openai-responses": {
-          "adapterFamily": "open-responses",
-          "baseUrl": "https://api.acedata.cloud/v1"
-        }
-      },
-      "id": "acedatacloud",
-      "metadata": {
-        "website": {
-          "apiKey": "https://platform.acedata.cloud/console/applications?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_api_key",
-          "docs": "https://platform.acedata.cloud/documents/openai-chat-completions?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_docs",
-          "models": "https://platform.acedata.cloud/models?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_models",
-          "official": "https://platform.acedata.cloud?utm_source=opensource&utm_medium=referral&utm_campaign=evergreen&utm_content=cherrystudio_provider_website"
-        }
-      },
-      "modelResolution": {
-        "defaults": {
-          "capabilities": [],
-          "endpointTypes": [],
-          "inputModalities": ["text"],
-          "outputModalities": ["text"],
-          "supportsStreaming": true
-        },
-        "source": "provider"
-      },
-      "name": "Ace Data Cloud"
     }
   ],
-  "version": "6ab92ea68ba73d21"
+  "version": "4a5c189a267b8c77"
 }
