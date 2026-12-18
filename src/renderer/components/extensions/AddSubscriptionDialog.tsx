@@ -33,11 +33,18 @@ export function AddSubscriptionDialog({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
+
+  const closeDialog = () => {
+    setUrl('')
+    setError('')
+    onClose()
+  }
+
   return (
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && !pending.current) onClose()
+        if (!nextOpen && !pending.current) closeDialog()
       }}>
       <DialogContent
         size="compact"
@@ -63,7 +70,7 @@ export function AddSubscriptionDialog({
             try {
               const source = await ipcApi.request('skill.subscription.add', { url })
               onAdded(source.id)
-              onClose()
+              closeDialog()
             } catch (cause) {
               const key =
                 cause instanceof IpcError && cause.code === skillErrorCodes.SUBSCRIPTION_EMPTY
@@ -103,7 +110,7 @@ export function AddSubscriptionDialog({
             ) : null}
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={onClose}>
+            <Button type="button" variant="outline" size="sm" className="h-8" disabled={busy} onClick={closeDialog}>
               {t('common.cancel')}
             </Button>
             <Button
