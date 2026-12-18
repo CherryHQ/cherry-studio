@@ -310,6 +310,8 @@ export interface MessageRenderConfig {
   keepIntermediateAssistantText: boolean
   mathEnableSingleDollar: boolean
   showMessageOutline: boolean
+  /** Off hides the header of bubble-style assistant messages; side-by-side replies and selection keep the model. */
+  showMessageHeader: boolean
   showEstimatedTokens: boolean
   multiModelMessageStyle: MultiModelMessageStyle
   multiModelFoldDisplayMode: MultiModelFoldDisplayMode
@@ -333,6 +335,7 @@ export const defaultMessageRenderConfig: MessageRenderConfig = {
   keepIntermediateAssistantText: false,
   mathEnableSingleDollar: false,
   showMessageOutline: false,
+  showMessageHeader: true,
   showEstimatedTokens: false,
   multiModelMessageStyle: 'horizontal',
   multiModelFoldDisplayMode: 'expanded',
