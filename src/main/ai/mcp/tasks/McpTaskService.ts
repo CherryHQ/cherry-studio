@@ -1,6 +1,15 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
-import type { CallToolResult, CreateMessageRequestParamsBase, Progress, Tool } from '@modelcontextprotocol/client'
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  SdkError,
+  SdkErrorCode,
+  type CallToolResult,
+  type CreateMessageRequestParamsBase,
+  type Progress,
+  type Tool
+} from '@modelcontextprotocol/client'
 import { CfWorkerJsonSchemaValidator } from '@modelcontextprotocol/client/validators/cf-worker'
 import {
   CallToolResultSchema,
@@ -19,15 +28,16 @@ import { loggerService } from '@logger'
 import { sanitizeChannelOutput } from '@main/ai/channels'
 import type { McpInteractionContext } from '@main/ai/mcp/connections/McpConnection'
 import {
-  DEFAULT_TASK_POLL_INTERVAL_MS,
   type CreateTaskResult,
   type DetailedTask,
   isTerminalTaskStatus,
   normalizePollIntervalMs,
+  TaskInputResponsesSchema,
   type TasksClientExtension
 } from '@main/ai/mcp/extensions/tasks'
 import type { McpToolAudience } from '@main/ai/mcp/mcpAppTool'
 import { getCherryBuiltinTaskStore } from '@main/ai/mcp/servers/cherryBuiltinTools'
+import { validateStructuredContent } from '@main/ai/mcp/toolResult'
 import { resolveLinkedNotifyChannel } from '@main/ai/runtime/linkedNotifyChannel'
 import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'
 import { JOB_PROGRESS_KEY_PREFIX } from '@main/core/job/types'
@@ -293,7 +303,7 @@ export class McpTaskService extends BaseService {
             record !== null && record.serverId === params.identity.id && record.serverKey === params.identity.serverKey
         )
         .map((record) => record.remoteTaskId)
-      void runtime.subscribeTaskNotifications?.(params.identity.id, activeIds)?.catch(() => undefined)
+      void runtime.subscribeTaskNotifications(params.identity.id, activeIds).catch(() => undefined)
     }
 
     const canDetach = Boolean(params.interactionContext?.sessionId)
@@ -315,10 +325,7 @@ export class McpTaskService extends BaseService {
       signal: params.signal
     })
 
-    const initialDelayMs =
-      params.initialTask.status !== 'working'
-        ? 0
-        : normalizePollIntervalMs(row.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+    const initialDelayMs = params.initialTask.status !== 'working' ? 0 : normalizePollIntervalMs(row.pollIntervalMs)
     this.startMonitorLoop(row.id, state, initialDelayMs)
 
     return waitPromise
@@ -563,7 +570,7 @@ export class McpTaskService extends BaseService {
           }
         }
         if (activeState.postInputNudgeTimer) clearTimeout(activeState.postInputNudgeTimer)
-        const minWaitMs = normalizePollIntervalMs(resumed.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+        const minWaitMs = normalizePollIntervalMs(resumed.pollIntervalMs)
         activeState.postInputNudgeTimer = setTimeout(() => {
           activeState.postInputNudgeTimer = undefined
           if (this.stopping || this.isWriteQuiesced) return
@@ -886,6 +893,15 @@ export class McpTaskService extends BaseService {
           await this.applyTaskUpdate(row.id, detailed)
         } catch (error) {
           if (signal.aborted || this.stopping || this.isWriteQuiesced) return
+          // Native TasksClientExtension validates the final tool output during get().
+          if (
+            (ProtocolError.isInstance(error) &&
+              (error.code === ProtocolErrorCode.InvalidParams || error.code === ProtocolErrorCode.InvalidRequest)) ||
+            (error instanceof SdkError && error.code === SdkErrorCode.InvalidResult)
+          ) {
+            this.markFailed(row.id, error.message)
+            return
+          }
           logger.warn('MCP task status poll failed; retrying after interval', {
             taskId: row.id,
             remoteTaskId: row.remoteTaskId,
@@ -897,7 +913,7 @@ export class McpTaskService extends BaseService {
       const latest = this.findTaskRow(taskId)
       if (!latest || isTerminalTaskStatus(latest.status)) return
 
-      const baseWaitMs = normalizePollIntervalMs(latest.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+      const baseWaitMs = normalizePollIntervalMs(latest.pollIntervalMs)
       const waitMs = latest.status === 'input_required' ? Math.max(5_000, baseWaitMs) : baseWaitMs
       await this.waitMonitorStep(state, waitMs)
     }
@@ -1067,28 +1083,11 @@ export class McpTaskService extends BaseService {
     if (result.isError) return result
     const inMemory = this.inMemoryClients.get(row.id)
     if (inMemory || row.inProcess) {
-      const definition = this.monitors.get(row.id)?.toolDefinition
-      if (definition?.outputSchema) {
-        if (result.structuredContent === undefined) {
-          throw new Error(`Tool ${row.toolName} did not return its declared structured content`)
-        }
-        const checked = new CfWorkerJsonSchemaValidator().getValidator(definition.outputSchema)(
-          result.structuredContent
-        )
-        if (!checked.valid) {
-          throw new Error(
-            checked.errorMessage || `Structured content for ${row.toolName} failed outputSchema validation`
-          )
-        }
-      }
+      validateStructuredContent(row.toolName, result, this.monitors.get(row.id)?.toolDefinition?.outputSchema)
       return result
     }
 
-    const runtime = application.get('McpRuntimeService')
-    if (typeof runtime.validateAndClampTaskToolResult === 'function') {
-      return runtime.validateAndClampTaskToolResult(row.serverId, row.toolName, result)
-    }
-    return runtime.clampTaskToolResult(row.serverId, row.toolName, result)
+    return application.get('McpRuntimeService').validateAndClampTaskToolResult(row.serverId, row.toolName, result)
   }
 
   private async handleInputRequiredUpdate(
@@ -1235,7 +1234,7 @@ export class McpTaskService extends BaseService {
           monitorState.fulfilledInputKeys.set(key, JSON.stringify(rawRequest))
         }
         if (monitorState.postInputNudgeTimer) clearTimeout(monitorState.postInputNudgeTimer)
-        const minWaitMs = normalizePollIntervalMs(row.pollIntervalMs ?? DEFAULT_TASK_POLL_INTERVAL_MS)
+        const minWaitMs = normalizePollIntervalMs(row.pollIntervalMs)
         monitorState.postInputNudgeTimer = setTimeout(() => {
           monitorState.postInputNudgeTimer = undefined
           if (this.stopping || this.isWriteQuiesced) return
@@ -1368,7 +1367,7 @@ export class McpTaskService extends BaseService {
     const resolved =
       context?.requestRoots || context?.sample
         ? baseContext
-        : (runtime.resolveTaskInteractionContext?.(row.serverId, baseContext) ?? baseContext)
+        : (runtime.resolveTaskInteractionContext(row.serverId, baseContext) ?? baseContext)
 
     const responses: Record<string, unknown> = {}
     for (const [key, rawRequest] of autoEntries) {
@@ -1404,7 +1403,7 @@ export class McpTaskService extends BaseService {
 
   private hasInProcessTask(remoteTaskId: string): boolean {
     try {
-      getCherryBuiltinTaskStore().get(remoteTaskId)
+      getCherryBuiltinTaskStore().handle(remoteTaskId)
       return true
     } catch {
       return false
@@ -1426,7 +1425,7 @@ export class McpTaskService extends BaseService {
     const inMemory = this.inMemoryClients.get(row.id)
     if (inMemory) {
       try {
-        return await inMemory.getTask(row.remoteTaskId, undefined, { signal })
+        return await inMemory.getTask(row.remoteTaskId, { signal })
       } catch (error) {
         if (row.inProcess && this.hasInProcessTask(row.remoteTaskId)) {
           this.inMemoryClients.delete(row.id)
@@ -1436,7 +1435,9 @@ export class McpTaskService extends BaseService {
       }
     }
     if (row.inProcess) {
-      return getCherryBuiltinTaskStore().get(row.remoteTaskId)
+      const task = await getCherryBuiltinTaskStore().get(row.remoteTaskId)
+      if (!task) throw new Error('Built-in task expired or unavailable')
+      return task
     }
     return application.get('McpRuntimeService').getTask(row.serverId, row.remoteTaskId, {
       signal,
@@ -1454,7 +1455,7 @@ export class McpTaskService extends BaseService {
     const inMemory = this.inMemoryClients.get(row.id)
     if (inMemory) {
       try {
-        await inMemory.updateTask(row.remoteTaskId, responses, undefined, { signal })
+        await inMemory.updateTask(row.remoteTaskId, responses, { signal })
         return
       } catch (error) {
         if (row.inProcess && this.hasInProcessTask(row.remoteTaskId)) {
@@ -1465,7 +1466,8 @@ export class McpTaskService extends BaseService {
       }
     }
     if (row.inProcess) {
-      getCherryBuiltinTaskStore().update(row.remoteTaskId, responses)
+      if (!(await getCherryBuiltinTaskStore().update(row.remoteTaskId, TaskInputResponsesSchema.parse(responses))))
+        throw new Error('Built-in task expired or unavailable')
       return
     }
     await application.get('McpRuntimeService').updateTask(row.serverId, row.remoteTaskId, responses, {
@@ -1479,7 +1481,7 @@ export class McpTaskService extends BaseService {
     const inMemory = this.inMemoryClients.get(row.id)
     if (inMemory) {
       try {
-        await inMemory.cancelTask(row.remoteTaskId, undefined, { signal })
+        await inMemory.cancel(row.remoteTaskId, { signal })
         return
       } catch (error) {
         if (row.inProcess && this.hasInProcessTask(row.remoteTaskId)) {
@@ -1490,7 +1492,7 @@ export class McpTaskService extends BaseService {
       }
     }
     if (row.inProcess) {
-      getCherryBuiltinTaskStore().cancel(row.remoteTaskId)
+      await getCherryBuiltinTaskStore().cancel(row.remoteTaskId)
       return
     }
     await application

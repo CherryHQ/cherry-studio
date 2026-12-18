@@ -291,3 +291,6 @@ minimumReleaseAgeExclude:
   - "@typescript/typescript-win32-x64@7.1.1-rc"
   - typescript@7.1.1-rc
   - "@cherryinternal/accounts-portal@0.3.1"
+  - "@modelcontextprotocol/client@2.6.0"
+  - "@modelcontextprotocol/core@2.6.0"
+  - "@modelcontextprotocol/server@2.6.0"

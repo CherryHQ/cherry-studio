@@ -414,8 +414,8 @@ return await tools.mcp__agent_memory__memory({ text: 'PRE_LOAD' });`
               'generate_image',
               { inputSchema: z.object({ prompt: z.string() }) },
               async (_args, ctx) => {
-                const { result } = tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
-                return result as never
+                const { result } = await tasks.createTask(ctx, { pollIntervalMs: 1_000, ttlMs: 30_000 })
+                return result
               }
             )
             return serveStdio(() => server, { transport, legacy: 'reject' })

@@ -1,9 +1,4 @@
-/**
- * Shared SEP-2243 `x-mcp-header` / `Mcp-Param-*` / `Mcp-Name` HTTP binding helpers
- * used by MCP Tasks (`tools/call` over `client.request`) and MCP Events (`events/poll`,
- * `events/stream`) on `2026-07-28` connections.
- */
-
+// The gateway uses a raw tools/call request to forward input_required to the downstream client.
 export const MCP_HEADER_MISMATCH_ERROR_CODE = -32020
 const MCP_PARAM_HEADER_PREFIX = 'Mcp-Param-'
 const X_MCP_HEADER_KEY = 'x-mcp-header'
@@ -35,13 +30,13 @@ const NON_REACHABLE_SUBSCHEMA_KEYWORDS = [
 
 const OBJECT_VALUED_SUBSCHEMA_KEYWORDS = new Set(['patternProperties', 'dependentSchemas', '$defs', 'definitions'])
 
-export interface XMcpHeaderDeclaration {
+interface XMcpHeaderDeclaration {
   path: string[]
   headerName: string
   type: 'string' | 'integer' | 'boolean'
 }
 
-export interface XMcpHeaderScanResult {
+interface XMcpHeaderScanResult {
   valid: boolean
   declarations: XMcpHeaderDeclaration[]
 }
@@ -50,7 +45,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function scanXMcpHeaderDeclarations(schemaRoot: unknown): XMcpHeaderScanResult {
+function scanXMcpHeaderDeclarations(schemaRoot: unknown): XMcpHeaderScanResult {
   const declarations: XMcpHeaderDeclaration[] = []
   const seenLower = new Set<string>()
   let hasNonNumberFault = false
@@ -135,7 +130,7 @@ function needsBase64(value: string): boolean {
   return false
 }
 
-export function encodeMcpParamValue(value: string): string {
+function encodeMcpParamValue(value: string): string {
   if (!needsBase64(value)) return value
   const encoded = Buffer.from(value, 'utf8').toString('base64')
   return `${BASE64_SENTINEL_PREFIX}${encoded}${BASE64_SENTINEL_SUFFIX}`
@@ -179,35 +174,4 @@ export function buildMcpParamHeadersForSchema(
     headers[`${MCP_PARAM_HEADER_PREFIX}${decl.headerName}`] = encodeMcpParamValue(stringValue)
   }
   return headers
-}
-
-/**
- * SDK 2.5.0 StreamableHTTPClientTransport strips caller-supplied `mcp-name` headers and
- * does not yet include `events/poll` or `events/stream` in `MCP_NAME_HEADER_SOURCE`.
- * Mirror `params.name` into `Mcp-Name` on outbound `2026-07-28` HTTP requests for those methods.
- */
-export function withMcpEventsHttpHeaders(baseFetch: typeof fetch): typeof fetch {
-  return async (input, init) => {
-    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
-    if (method === 'POST' && typeof init?.body === 'string') {
-      const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined))
-      if (headers.has('mcp-protocol-version') && !headers.has('mcp-name')) {
-        try {
-          const parsed = JSON.parse(init.body) as { method?: unknown; params?: { name?: unknown } } | null
-          if (
-            parsed &&
-            (parsed.method === 'events/poll' || parsed.method === 'events/stream') &&
-            typeof parsed.params?.name === 'string' &&
-            parsed.params.name.length > 0
-          ) {
-            headers.set('mcp-name', encodeMcpParamValue(parsed.params.name))
-            return baseFetch(input, { ...init, headers })
-          }
-        } catch {
-          // Leave malformed or non-JSON bodies untouched.
-        }
-      }
-    }
-    return baseFetch(input, init)
-  }
 }
