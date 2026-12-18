@@ -86,6 +86,23 @@ vi.mock('@renderer/hooks/useProvider', () => ({
 }))
 
 vi.mock('@renderer/hooks/useModel', () => ({
+  useResolvedProviderModel: (_providerId: string, id: string | null) => {
+    const catalog: Record<string, object> = {
+      'nvidia/nvclip': {
+        presetModelId: 'nvclip',
+        capabilities: ['embedding'],
+        inputModalities: ['text', 'image'],
+        outputModalities: ['vector']
+      },
+      'nvidia/embed-qa-4': { presetModelId: 'embed-qa-4', capabilities: ['embedding'], inputModalities: ['text'] },
+      paligemma: {
+        presetModelId: 'paligemma',
+        capabilities: ['image-recognition', 'file-input'],
+        inputModalities: ['text']
+      }
+    }
+    return { resolvedModel: id ? (catalog[id] ?? { capabilities: [] }) : null, isLoading: false }
+  },
   useModels: (...args: any[]) => useModelsMock(...args),
   useModelMutations: () => ({
     createModel: (...args: any[]) => createModelMock(...args),
@@ -158,17 +175,39 @@ describe('Model drawers', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['nvidia/nvclip', 'nvidia/embed-qa-4', 'nvidia/nvclip, nvidia/embed-qa-4'])(
-    'leaves catalog classification to the registry for manually typed %s',
-    async (input) => {
-      useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
-      render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+  function openClassification(input: string) {
+    useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
+    render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+    const field = screen.getByLabelText('settings.models.add.model_id.label')
+    fireEvent.change(field, { target: { value: input } })
+    fireEvent.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
+    return field
+  }
 
-      fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), { target: { value: input } })
-      await act(async () => {
-        fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
-      })
+  function option(name: string) {
+    return screen.getByRole('button', { name: `models.type.${name}` })
+  }
 
+  async function submitClassification() {
+    await act(async () => {
+      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
+    })
+    return createModelMock.mock.calls[0][0]
+  }
+
+  it.each([
+    { input: 'nvidia/nvclip', embedding: true, vision: true, text: false },
+    { input: 'nvidia/embed-qa-4', embedding: true, vision: false, text: false },
+    { input: 'my-custom-model', embedding: false, vision: false, text: true },
+    { input: 'nvidia/nvclip, nvidia/embed-qa-4', embedding: false, vision: false, text: false }
+  ])(
+    'previews classification without overriding registry defaults for $input',
+    async ({ input, embedding, vision, text }) => {
+      openClassification(input)
+      expect(option('embedding')).toHaveAttribute('aria-pressed', String(embedding))
+      expect(option('vision')).toHaveAttribute('aria-pressed', String(vision))
+      expect(option('text')).toHaveAttribute('aria-pressed', String(text))
+      await submitClassification()
       expect(createModelMock.mock.calls.map(([dto]) => dto.modelId)).toEqual(input.split(', '))
       for (const [dto] of createModelMock.mock.calls) {
         expect(dto).not.toHaveProperty('capabilities')
@@ -178,25 +217,51 @@ describe('Model drawers', () => {
     }
   )
 
+  it('refreshes untouched defaults when the typed ID changes', () => {
+    const field = openClassification(' nvidia/nvclip ')
+    expect(option('embedding')).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.change(field, { target: { value: 'my-custom-model' } })
+    expect(option('text')).toHaveAttribute('aria-pressed', 'true')
+    expect(option('vision')).toHaveAttribute('aria-pressed', 'false')
+  })
+
   it.each([
-    { action: 'selecting Text', choices: ['text'] },
-    { action: 'turning Reasoning on and off', choices: ['reasoning', 'reasoning'] }
-  ])('submits an explicit empty capability override after $action', async ({ choices }) => {
-    useProviderMock.mockReturnValue({ provider: { id: 'nvidia', name: 'NVIDIA' } })
-    render(<AddModelDrawer providerId="nvidia" open prefill={null} onClose={vi.fn()} />)
+    { input: 'nvidia/nvclip', choices: ['text'], expected: [] },
+    { input: 'nvidia/nvclip', choices: ['reasoning'], expected: ['embedding', 'reasoning'] },
+    { input: 'nvidia/nvclip', choices: ['reasoning', 'reasoning'], expected: ['embedding'] },
+    { input: 'my-custom-model', choices: ['reasoning', 'reasoning'], expected: [] }
+  ])('applies $choices to $input without overriding input modalities', async ({ input, choices, expected }) => {
+    openClassification(input)
+    for (const choice of choices) fireEvent.click(option(choice))
+    const dto = await submitClassification()
+    expect(dto.capabilities).toEqual(expected)
+    expect(dto).not.toHaveProperty('inputModalities')
+  })
 
-    fireEvent.change(screen.getByLabelText('settings.models.add.model_id.label'), {
-      target: { value: 'nvidia/nvclip' }
-    })
-    fireEvent.click(screen.getByRole('button', { name: 'settings.moresetting.label' }))
-    for (const choice of choices) {
-      fireEvent.click(screen.getByRole('button', { name: `models.type.${choice}` }))
-    }
-    await act(async () => {
-      fireEvent.submit(screen.getByTestId('provider-settings-model-add-drawer-content'))
-    })
+  it('turns off Vision while inheriting Embedding and retaining text input', async () => {
+    openClassification('nvidia/nvclip')
+    fireEvent.click(option('vision'))
+    const dto = await submitClassification()
+    expect(dto.inputModalities).toEqual(['text'])
+    expect(dto).not.toHaveProperty('capabilities')
+  })
 
-    expect(createModelMock.mock.calls[0][0]).toHaveProperty('capabilities', [])
+  it('removes legacy recognition when disabling Vision without losing unmanaged capabilities', async () => {
+    openClassification('paligemma')
+    fireEvent.click(option('vision'))
+    expect(await submitClassification()).toMatchObject({ capabilities: ['file-input'], inputModalities: ['text'] })
+  })
+
+  it('resets both overrides to inherited defaults', async () => {
+    openClassification('nvidia/nvclip')
+    fireEvent.click(option('text'))
+    fireEvent.click(option('vision'))
+    fireEvent.click(screen.getByRole('button', { name: 'common.reset' }))
+    expect(option('embedding')).toHaveAttribute('aria-pressed', 'true')
+    expect(option('vision')).toHaveAttribute('aria-pressed', 'true')
+    const dto = await submitClassification()
+    expect(dto).not.toHaveProperty('capabilities')
+    expect(dto).not.toHaveProperty('inputModalities')
   })
 
   it('marks only the model ID as required and blocks empty submission', () => {

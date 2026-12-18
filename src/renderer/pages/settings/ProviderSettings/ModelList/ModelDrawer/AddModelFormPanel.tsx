@@ -1,22 +1,23 @@
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import type { FormEvent } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
-import { useModelMutations, useModels } from '@renderer/hooks/useModel'
+import { useModelMutations, useModels, useResolvedProviderModel } from '@renderer/hooks/useModel'
 import { useProvider } from '@renderer/hooks/useProvider'
 import { getDefaultGroupName } from '@renderer/utils/naming'
 import { createUniqueModelId, ENDPOINT_TYPE, type EndpointType, type UniqueModelId } from '@shared/data/types/model'
 
 import ProviderActions from '../../primitives/ProviderActions'
 import ProviderSection from '../../primitives/ProviderSection'
-import { drawerClasses } from '../../primitives/ProviderSettingsPrimitives'
+import { drawerClasses, ProviderHelpText } from '../../primitives/ProviderSettingsPrimitives'
 import {
   buildModelCapabilities,
   buildModelInputModalities,
   getInitialAddModelFormState,
   getInitialModelClassification,
+  LEGACY_INPUT_MODALITY_CAPABILITIES,
   splitModelIds
 } from './helpers'
 import { ModelBasicFields } from './ModelBasicFields'
@@ -35,6 +36,7 @@ import type {
   AddModelDrawerPrefill,
   ModelBasicFormState,
   ModelCapabilityToggle,
+  ModelClassificationState,
   ModelDrawerMode,
   ModelInputModality,
   ModelPrimaryType
@@ -90,11 +92,13 @@ export default function AddModelFormPanel({
   const [purposeFields, setPurposeFields] = useState<ModelPurposeFields>(() =>
     getInitialPurposeFields(null, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
   )
-  const [classification, setClassification] = useState(() => getInitialModelClassification())
+  const [capabilityOverride, setCapabilityOverride] = useState<Omit<
+    ModelClassificationState,
+    'inputModalities'
+  > | null>(null)
+  const [inputOverride, setInputOverride] = useState<Set<ModelInputModality> | null>(null)
   const [modelIdTouched, setModelIdTouched] = useState(false)
   const [endpointTypeTouched, setEndpointTypeTouched] = useState(false)
-  const [capabilitiesTouched, setCapabilitiesTouched] = useState(false)
-  const [inputModalitiesTouched, setInputModalitiesTouched] = useState(false)
   const [showMoreSettings, setShowMoreSettings] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -107,14 +111,32 @@ export default function AddModelFormPanel({
   const modelPurpose = inferModelPurpose(purposeFields)
   const chatEndpointType = getInitialChatEndpointType(purposeFields, defaultChatEndpoint)
 
+  const normalizedId = formState.modelId.trim().replaceAll('，', ',')
+  const isBatchInput = normalizedId.includes(',')
+  const { resolvedModel, isLoading } = useResolvedProviderModel(providerId, isBatchInput ? null : normalizedId, {
+    enabled: !!provider && !prefill?.model
+  })
+  const sourceModel = prefill?.model ?? resolvedModel
+  const capabilitiesTouched = capabilityOverride !== null
+  const inputModalitiesTouched = inputOverride !== null
+  const classification = useMemo(() => {
+    const defaults = getInitialModelClassification(sourceModel)
+    return {
+      ...(capabilityOverride ?? {
+        primaryType: isBatchInput || isLoading ? null : defaults.primaryType,
+        capabilities: defaults.capabilities
+      }),
+      inputModalities: inputOverride ?? defaults.inputModalities
+    }
+  }, [sourceModel, isBatchInput, isLoading, capabilityOverride, inputOverride])
+
   useEffect(() => {
     setFormState(getInitialAddModelFormState(prefill, defaultChatEndpoint))
     setPurposeFields(getInitialPurposeFields(prefill, defaultChatEndpoint))
-    setClassification(getInitialModelClassification(prefill?.model))
+    setCapabilityOverride(null)
+    setInputOverride(null)
     setModelIdTouched(false)
     setEndpointTypeTouched(false)
-    setCapabilitiesTouched(false)
-    setInputModalitiesTouched(false)
     setShowMoreSettings(false)
     setSubmitError(null)
   }, [defaultChatEndpoint, prefill])
@@ -152,8 +174,12 @@ export default function AddModelFormPanel({
         return null
       }
 
-      const classifiedCapabilities = buildModelCapabilities(prefill?.model?.capabilities ?? [], classification)
-      const classifiedInputModalities = buildModelInputModalities(prefill?.model?.inputModalities ?? [], classification)
+      const classifiedCapabilities = buildModelCapabilities(
+        sourceModel?.capabilities ?? [],
+        classification,
+        !inputModalitiesTouched
+      )
+      const classifiedInputModalities = buildModelInputModalities(sourceModel?.inputModalities ?? [], classification)
       const submittedPurposeFields =
         mode === 'purpose'
           ? applyModelPurpose(
@@ -170,13 +196,20 @@ export default function AddModelFormPanel({
             )
           : null
       const submittedCapabilities = submittedPurposeFields?.capabilities ?? classifiedCapabilities
+      // Omitted fields inherit registry metadata. Previewing a default must never freeze it as an override.
+      const stripLegacyInputs =
+        inputModalitiesTouched &&
+        LEGACY_INPUT_MODALITY_CAPABILITIES.some((capability) => sourceModel?.capabilities.includes(capability))
       const shouldSubmitCapabilities =
-        capabilitiesTouched || prefill?.model?.capabilities !== undefined || submittedCapabilities.length > 0
+        capabilitiesTouched ||
+        prefill?.model?.capabilities !== undefined ||
+        stripLegacyInputs ||
+        (mode === 'purpose' && modelPurpose !== 'chat')
       const submittedInputModalities = submittedPurposeFields?.inputModalities ?? classifiedInputModalities
       const shouldSubmitInputModalities =
         inputModalitiesTouched ||
         prefill?.model?.inputModalities !== undefined ||
-        (submittedInputModalities?.length ?? 0) > 0
+        (mode === 'purpose' && modelPurpose === 'image-edit')
 
       await createModel({
         providerId,
@@ -214,6 +247,7 @@ export default function AddModelFormPanel({
       provider,
       providerId,
       purposeFields,
+      sourceModel,
       t
     ]
   )
@@ -223,7 +257,6 @@ export default function AddModelFormPanel({
       return
     }
 
-    const normalizedId = formState.modelId.trim().replaceAll('，', ',')
     if (!normalizedId) {
       setModelIdTouched(true)
       modelIdInputRef.current?.focus()
@@ -240,7 +273,7 @@ export default function AddModelFormPanel({
     setSubmitError(null)
 
     try {
-      if (normalizedId.includes(',')) {
+      if (isBatchInput) {
         const addedModelIds: UniqueModelId[] = []
         for (const singleId of splitModelIds(normalizedId)) {
           const addedModelId = await addSingleModel({
@@ -277,38 +310,25 @@ export default function AddModelFormPanel({
       submitInFlightRef.current = false
       setIsSubmitting(false)
     }
-  }, [addSingleModel, formState, mode, onSuccess, t])
+  }, [addSingleModel, formState, isBatchInput, mode, normalizedId, onSuccess, t])
 
-  const handlePrimaryTypeChange = useCallback((primaryType: ModelPrimaryType) => {
-    setCapabilitiesTouched(true)
-    setClassification((current) => ({ ...current, primaryType }))
-  }, [])
+  function handlePrimaryTypeChange(primaryType: ModelPrimaryType) {
+    setCapabilityOverride({ primaryType, capabilities: classification.capabilities })
+  }
 
-  const handleCapabilityToggle = useCallback((capability: ModelCapabilityToggle) => {
-    setCapabilitiesTouched(true)
-    setClassification((current) => {
-      const capabilities = new Set(current.capabilities)
-      if (capabilities.has(capability)) {
-        capabilities.delete(capability)
-      } else {
-        capabilities.add(capability)
-      }
-      return { ...current, capabilities }
-    })
-  }, [])
+  function handleCapabilityToggle(capability: ModelCapabilityToggle) {
+    const capabilities = new Set(classification.capabilities)
+    if (capabilities.has(capability)) capabilities.delete(capability)
+    else capabilities.add(capability)
+    setCapabilityOverride({ primaryType: classification.primaryType, capabilities })
+  }
 
-  const handleInputModalityToggle = useCallback((modality: ModelInputModality) => {
-    setInputModalitiesTouched(true)
-    setClassification((current) => {
-      const inputModalities = new Set(current.inputModalities)
-      if (inputModalities.has(modality)) {
-        inputModalities.delete(modality)
-      } else {
-        inputModalities.add(modality)
-      }
-      return { ...current, inputModalities }
-    })
-  }, [])
+  function handleInputModalityToggle(modality: ModelInputModality) {
+    const inputModalities = new Set(classification.inputModalities)
+    if (inputModalities.has(modality)) inputModalities.delete(modality)
+    else inputModalities.add(modality)
+    setInputOverride(inputModalities)
+  }
 
   const handleFormSubmit = useCallback(
     async (event: FormEvent<HTMLFormElement>) => {
@@ -389,12 +409,13 @@ export default function AddModelFormPanel({
               chatEndpointType={chatEndpointType}
               chatEndpointTypes={providerChatEndpointTypes}
               onPurposeChange={(nextPurpose) => {
-                setCapabilitiesTouched(true)
-                setClassification((current) => ({
-                  ...current,
-                  primaryType:
-                    nextPurpose === 'chat' ? (current.primaryType === 'image' ? 'text' : current.primaryType) : 'image'
-                }))
+                handlePrimaryTypeChange(
+                  nextPurpose === 'chat'
+                    ? classification.primaryType === 'image'
+                      ? 'text'
+                      : (classification.primaryType ?? 'text')
+                    : 'image'
+                )
                 setPurposeFields((current) =>
                   applyModelPurpose(current, nextPurpose, {
                     previousPurpose: inferModelPurpose(current),
@@ -440,10 +461,21 @@ export default function AddModelFormPanel({
             <div className={drawerClasses.sectionCard}>
               <ModelClassificationControls
                 value={classification}
+                hasChanges={capabilitiesTouched || inputModalitiesTouched}
+                onReset={() => {
+                  setCapabilityOverride(null)
+                  setInputOverride(null)
+                  if (mode === 'purpose' && modelPurpose !== 'chat') {
+                    setPurposeFields(getInitialPurposeFields(prefill, defaultChatEndpoint))
+                  }
+                }}
                 onPrimaryTypeChange={handlePrimaryTypeChange}
                 onCapabilityToggle={handleCapabilityToggle}
                 onInputModalityToggle={handleInputModalityToggle}
               />
+              {(isBatchInput || resolvedModel?.presetModelId) && (
+                <ProviderHelpText className="mt-2">{t('settings.models.add.catalog_defaults')}</ProviderHelpText>
+              )}
             </div>
 
             <div className={drawerClasses.sectionCard}>
