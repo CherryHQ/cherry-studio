@@ -301,6 +301,45 @@ it('matches duplicate attachment positions to the files a user can preview', asy
   expect(within(files).getAllByText('Report.pdf', { exact: true })).toHaveLength(2)
 })
 
+it.each([
+  ['new-worktree', 'Create an isolated Git worktree from this workspace and assign “Figures” to Reports there.'],
+  ['coordinate-project', 'Let project “Reports” coordinate “Figures” and assign work within this workspace.'],
+  ['transfer', 'Transfer “Figures” from version 2 to the selected conversation with Reports.']
+] as const)('makes the effect of %s explicit in the approval', async (effect, text) => {
+  await openPage({
+    approval: {
+      kind: 'dispatch-work',
+      effect,
+      scope: effect === 'transfer' ? 'linked' : 'workspace',
+      agentName: 'Reports',
+      workTitle: 'Figures',
+      revision: 2,
+      excerpts: [],
+      attachments: []
+    }
+  })
+  expect(await screen.findByText(text)).toBeInTheDocument()
+})
+
+it('shows both project coordination and the source revision on a continued project decision', async () => {
+  await openPage({
+    approval: {
+      kind: 'dispatch-work',
+      effect: 'coordinate-project',
+      scope: 'workspace',
+      workTitle: 'Keep branches',
+      workRef: 'old-item',
+      agentName: 'Accounting',
+      revision: 15,
+      excerpts: ['Review previous work'],
+      attachments: []
+    }
+  })
+  const panel = await screen.findByRole('region', { name: 'Approval required' })
+  expect(within(panel).getByText(/Let project “Accounting” coordinate/)).toBeInTheDocument()
+  expect(panel).toHaveTextContent('Version 15')
+})
+
 it.each([undefined, 'Quarterly updates'])(
   'uses the same conversation marker on the approval and the conversation picker (%s)',
   async (conversationName) => {

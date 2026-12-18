@@ -146,7 +146,7 @@ export function describeProjectAssignment(origin: TrustedTurn, input: Coordinate
   const workspace = workspaces.getById(record.workspaceId)
   const preview: Extract<PersonalAssistantApprovalPreview, { kind: 'dispatch-work' }> = {
     kind: 'dispatch-work',
-    effect: prior ? 'revise' : 'create',
+    effect: 'coordinate-project',
     scope: 'workspace',
     agentName: record.scope.name,
     workTitle: entry.title,

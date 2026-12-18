@@ -18,6 +18,9 @@ const shellScopeKeys = {
 } as const
 const effectKeys = {
   create: 'personal_assistant.approval.work_effect.create',
+  'coordinate-project': 'personal_assistant.approval.work_effect.coordinate-project',
+  transfer: 'personal_assistant.approval.work_effect.transfer',
+  'new-worktree': 'personal_assistant.approval.work_effect.new-worktree',
   revise: 'personal_assistant.approval.work_effect.revise',
   'linked-conversation': 'personal_assistant.approval.work_effect.linked-conversation'
 } as const
@@ -58,6 +61,11 @@ function Preview({ preview, onPreviewWork }: PreviewProps) {
           revision: preview.revision
         })}
       </p>
+      {preview.effect === 'coordinate-project' && preview.revision !== undefined ? (
+        <p className="text-xs text-muted-foreground">
+          {t('personal_assistant.work.revision', { revision: preview.revision })}
+        </p>
+      ) : null}
       <p className="text-xs text-muted-foreground">{t(workScopeKeys[preview.scope])}</p>
       {preview.conversationName || preview.conversationLabel ? (
         <p className="flex flex-wrap items-baseline gap-x-2 break-all">

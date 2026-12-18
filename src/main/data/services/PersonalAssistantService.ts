@@ -37,6 +37,7 @@ import definition from '../../../../resources/builtin-agents/personal-assistant/
 import { agentService } from './AgentService'
 import { readAgentSessionAncestry } from './agentSessionMessageTree'
 import { agentSessionService } from './AgentSessionService'
+import { agentWorkspaceEnvironmentService } from './AgentWorkspaceEnvironmentService'
 import { agentWorkspaceService as workspaces } from './AgentWorkspaceService'
 import { advanceProjectRevisionTx, assertProjectClaimTx, readAssignmentTx } from './assistantAssignments'
 import { assertProjectWorkAllowedTx } from './assistantProjects'
@@ -376,11 +377,11 @@ class PersonalAssistantService {
     return active?.mode === 'active' ? active.parent : undefined
   }
 
-  assertWorkDeliveryTx(tx: DbOrTx, sessionId: string, id: string) {
+  assertWorkDeliveryTx(tx: DbOrTx, sessionId: string, id: string, phase: 'accepted' | 'delivering' = 'accepted') {
     const work = works.byDeliveryTx(tx, id)
     const binding = work && this.getCoordinatorBindingTx(tx, work.ownerSessionId)
     if (!work || !binding || readAssignmentTx(tx, id)) throw DataApiErrorFactory.notFound('Work')
-    assertProjectClaimTx(tx, work)
+    if (phase === 'accepted') assertProjectClaimTx(tx, work)
     if (binding.workspaceId) {
       const parent = work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)
       if (!parent || parent.outcome || work.workspaceId !== binding.workspaceId)
@@ -388,7 +389,13 @@ class PersonalAssistantService {
     }
     const request = works.verifyTx(tx, work, binding.mainSessionId, sessionId)
     if (
-      request.status !== 'accepted' ||
+      work.environmentId &&
+      agentWorkspaceEnvironmentService.checkoutIdentityTx(tx, work.environmentId, work.workspaceId) !==
+        request.envelope.checkoutIdentity
+    )
+      throw DataApiErrorFactory.notFound('Selected worktree')
+    if (
+      request.status !== phase ||
       request.envelope.sender.agentId !== binding.agentId ||
       request.envelope.delegation ||
       hasOtherDeliveryAuthority(request.envelope)

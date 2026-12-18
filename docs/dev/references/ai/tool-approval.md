@@ -319,7 +319,9 @@ delegation for both `dispatch_work` and `coordinate_project`.
 Main shows the authorized destination, selected material and work
 revision. Linked conversations have a matching short label in the picker
 and preview. File numbers refer to the original input, even when only
-one of several files is selected. Main checks the native call, current
+one of several files is selected. The preview distinguishes project
+coordination, a transfer from a specific revision, and creation of an
+isolated Git checkout. Main checks the native call, current
 input, policy and recipient again when a decision arrives. A changed directory or replaced grant
 invalidates the old preview. Unsupported requests permit denial only.
 
