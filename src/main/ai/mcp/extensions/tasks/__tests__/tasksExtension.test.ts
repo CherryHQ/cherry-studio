@@ -132,6 +132,20 @@ describe('2026-07-28 Tasks extension', () => {
     expect(normalizePollIntervalMs(2_500)).toBe(2_500)
   })
 
+  it('returns the timestamp of the initial status message in the task receipt', async () => {
+    let now = Date.parse('2026-12-18T22:29:48.980Z')
+    const store = new InMemoryTaskStore({ now: () => now++ })
+    const { clientTasks } = await setupPair({ store })
+
+    const outcome = await clientTasks.callTool({ name: 'slow_report', arguments: { mode: 'cancel-wait' } })
+    if (outcome.kind !== 'task') throw new Error('Expected task outcome')
+
+    const stored = await store.get(outcome.task.taskId)
+    expect(stored?.statusMessage).toBe('Queued')
+    expect(outcome.task.statusMessage).toBe('Queued')
+    expect(outcome.task.lastUpdatedAt).toBe(stored?.lastUpdatedAt)
+  })
+
   it('creates a task on tools/call even when tool has outputSchema and completes via tasks/get', async () => {
     const { clientTasks } = await setupPair()
     expect(clientTasks.supported).toBe(true)
