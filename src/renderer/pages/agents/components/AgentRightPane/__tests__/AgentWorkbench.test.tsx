@@ -8,12 +8,8 @@ import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncE
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  type PluginHostActions,
-  type PluginUiHostBridge,
-  PluginUiHostProvider,
-  defineUiPlugin
-} from '@cherrystudio/plugin-sdk/ui'
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
+import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
 import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
@@ -414,18 +410,7 @@ function WebviewFocusProbe({ focused }: { focused: boolean }) {
   return null
 }
 
-const testPluginHostActions: PluginHostActions = {
-  apiVersion: 1,
-  has: () => false,
-  notify: () => {},
-  openExternalUrl: async () => {},
-  saveFile: async () => {},
-  sendMessage: async () => {},
-  updateResource: async () => {}
-}
-
 const testPluginHostBridge: PluginUiHostBridge = {
-  useHostActions: () => testPluginHostActions,
   invokeRpc: async () => null,
   subscribeEvent: () => () => {},
   usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
@@ -592,6 +577,12 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
 
     // Opening Workbench opens launcher grid listing localized names
     await user.click(screen.getByTestId('agent-workbench-toggle'))
+    const header = screen.getByTestId('agent-resource-header')
+    expect(within(toolbar).queryByTestId('agent-workbench-toggle')).toBeNull()
+    expect(within(toolbar).queryByTestId('agent-workbench-bottom-toggle')).toBeNull()
+    expect(within(toolbar).getByRole('button', { name: enUs['agent.right_pane.tabs.details'] })).toBeVisible()
+    expect(within(header).getByTestId('agent-workbench-bottom-toggle')).toBeVisible()
+    expect(within(header).getByRole('button', { name: enUs['common.close_sidebar'] })).toBeVisible()
     expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
     expect(screen.getByTestId('workbench-tool-tile-files')).toHaveTextContent(enUs['agent.right_pane.tabs.files'])
     expect(screen.getByTestId('workbench-tool-tile-browser')).toHaveTextContent(enUs['agent.right_pane.tabs.browser'])
@@ -744,6 +735,60 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(hints.hasMovedDock).toBe(true)
   })
 
+  it('hands focus to New tab and replaces it with Browser on B despite inactive overlays', async ({
+    onTestFinished
+  }) => {
+    onTestFinished(() => browserRuntime.close('session-wb'))
+    terminalState.resources = []
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        extraChildren={
+          <>
+            <div role="dialog" data-state="closed" hidden inert />
+            <div role="menu" data-state="closed" />
+            <div style={{ display: 'none' }}>
+              <div role="dialog" />
+            </div>
+            <div role="dialog" data-onboarding-guide="test" />
+          </>
+        }
+      />
+    )
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+    await openLauncherViaPlus(user)
+
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(/^files,new-tab:right$/)
+    expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus()
+    await user.keyboard('b')
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(/^files,browser:[^,]+$/)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent(/^browser:/)
+  })
+
+  it.each(['dialog', 'alertdialog', 'menu'])('keeps focus in an open %s when New tab is requested', async (role) => {
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness extraChildren={<div role={role} data-state="open" tabIndex={-1} />} />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+
+    const overlay = screen.getByRole(role)
+    overlay.focus()
+    fireEvent.click(screen.getByTestId('agent-resources-plus'))
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+    expect(overlay).toHaveFocus()
+  })
+
+  it('hands focus to New tab when leaving the terminal dock hint', async () => {
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    expect(await screen.findByTestId('workbench-terminal-dock-hint')).toBeInTheDocument()
+    await openLauncherViaPlus(user)
+    expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus()
+  })
+
   it('AC4: progressive discovery hints show once anchored to the terminal tab without stealing focus, stop after dismissal/use/opt-out, and tab tooltip describes drag & menus', async () => {
     const user = userEvent.setup()
     const view = render(<TestWorkbenchHarness />)
@@ -755,7 +800,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     // First launcher visit shows footer hint without stealing focus from toggle
     const launcherHint = screen.getByTestId('workbench-launcher-hint')
     expect(launcherHint).toHaveTextContent(enUs['agent.workbench.launcher_hint'])
-    expect(document.activeElement).toBe(toggle)
+    await waitFor(() => expect(screen.getByTestId('agent-workbench-toggle')).toHaveFocus())
 
     // Opening Terminal manually on right replaces launcher hint with terminal-tab-anchored dock popover without stealing focus
     const terminalTile = screen.getByTestId('workbench-tool-tile-terminal')
@@ -979,13 +1024,13 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const user = userEvent.setup()
     terminalState.resources = []
     render(<TestWorkbenchHarness />)
-    const bottom = screen.getByTestId('agent-workbench-bottom-toggle')
-    const right = screen.getByTestId('agent-workbench-toggle')
-    await user.click(bottom)
-    expect(bottom).toHaveAttribute('aria-pressed', 'true')
-    expect(right).toHaveAttribute('aria-pressed', 'false')
+    const bottom = () => screen.getByTestId('agent-workbench-bottom-toggle')
+    const right = () => screen.getByTestId('agent-workbench-toggle')
+    await user.click(bottom())
+    expect(bottom()).toHaveAttribute('aria-pressed', 'true')
+    expect(right()).toHaveAttribute('aria-pressed', 'false')
     await user.click(within(screen.getByTestId('bottom-pane')).getByTestId('workbench-tool-tile-files'))
-    await user.click(right)
+    await user.click(right())
     act(() => {
       prefStore.setPref('shortcut.agent.workbench.toggle_bottom', {
         binding: ['CommandOrControl', 'Shift', 'J'],
@@ -993,10 +1038,13 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       })
     })
     fireEvent.keyDown(window, { key: 'j', code: 'KeyJ', shiftKey: true, metaKey: isMac, ctrlKey: !isMac })
-    expect(bottom).toHaveAttribute('aria-pressed', 'false')
-    expect(right).toHaveAttribute('aria-pressed', 'true')
-    await user.click(right)
-    await user.click(bottom)
+    expect(bottom()).toHaveAttribute('aria-pressed', 'false')
+    expect(right()).toHaveAttribute('aria-pressed', 'true')
+    await user.click(right())
+    const toolbar = screen.getByTestId('agent-workbench-toolbar')
+    expect(toolbar).toContainElement(right())
+    expect(toolbar).toContainElement(bottom())
+    await user.click(bottom())
     expect(screen.getByTestId('probe-bottom-active')).toHaveTextContent('files')
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
@@ -1017,21 +1065,21 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('probe-right-keys')).toBeEmptyDOMElement()
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
-    const toggle = screen.getByTestId('agent-workbench-toggle')
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    const toggle = () => screen.getByTestId('agent-workbench-toggle')
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false')
 
     // Clicking the Workbench toggle opens the Right Launcher while preserving Bottom
-    await user.click(toggle)
+    await user.click(toggle())
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'true')
     expect(screen.getByTestId('agent-workbench-launcher')).toBeVisible()
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
-    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(toggle()).toHaveAttribute('aria-pressed', 'true')
 
     // Toggling again collapses only Right and keeps Bottom open
-    await user.click(toggle)
+    await user.click(toggle())
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('preserves built-in profile and session state across switches and reopening', async () => {
@@ -1126,17 +1174,18 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       })
     )
     render(<TestWorkbenchHarness />)
-    const toggle = screen.getByTestId(group === 'bottom' ? 'agent-workbench-bottom-toggle' : 'agent-workbench-toggle')
-    await user.click(toggle)
+    const toggle = () =>
+      screen.getByTestId(group === 'bottom' ? 'agent-workbench-bottom-toggle' : 'agent-workbench-toggle')
+    await user.click(toggle())
     await user.click(screen.getByTestId('workbench-tool-tile-draft'))
     const draft = screen.getByRole('textbox', { name: 'Draft' })
     await user.type(draft, 'local edits')
-    await user.click(toggle)
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    await user.click(toggle())
+    expect(toggle()).toHaveAttribute('aria-pressed', 'false')
     expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull()
-    await user.click(toggle)
+    await user.click(toggle())
     expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('local edits')
-    await user.click(toggle)
+    await user.click(toggle())
     act(() => uiPluginRegistry.disablePlugin('plugin.draft'))
     expect(draft).not.toBeInTheDocument()
   })
@@ -2086,7 +2135,7 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
       await user.click(screen.getByTestId('workbench-more-button'))
       await user.click(screen.getByTestId('workbench-move-tab-bottom'))
       await user.click(screen.getByTestId('workbench-bottom-close-button'))
-      await user.click(screen.getByTestId('workbench-close-button'))
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
 
       const reactSetStateWarnings = errorSpy.mock.calls.filter((args) =>
         args.some((arg) => typeof arg === 'string' && arg.includes('Cannot update a component'))

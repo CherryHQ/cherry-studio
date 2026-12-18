@@ -152,6 +152,11 @@ export class DbService extends BaseService {
     this.configurePragmas()
     await this.migrateDb()
     new SeedRunner(this.db).runAll(seeders)
+    try {
+      this.sqlite.pragma('optimize = 0x10002')
+    } catch (error) {
+      logger.debug('Skipped startup PRAGMA optimize', { error })
+    }
   }
 
   /**
@@ -160,6 +165,11 @@ export class DbService extends BaseService {
    */
   protected onDestroy(): void {
     if (this.sqlite.open) {
+      try {
+        this.sqlite.pragma('optimize')
+      } catch (error) {
+        logger.debug('Skipped shutdown PRAGMA optimize', { error })
+      }
       this.sqlite.close()
       logger.info('Database connection closed')
     }
@@ -185,9 +195,14 @@ export class DbService extends BaseService {
       this.sqlite.pragma('synchronous = NORMAL')
       this.sqlite.pragma('foreign_keys = ON')
       this.sqlite.pragma('busy_timeout = 5000')
+      this.sqlite.pragma('cache_size = -64000')
+      this.sqlite.pragma('temp_store = MEMORY')
+      this.sqlite.pragma('mmap_size = 268435456')
 
       this.pragmasConfigured = true
-      logger.info('Database PRAGMAs configured (WAL, synchronous, foreign_keys, busy_timeout)')
+      logger.info(
+        'Database PRAGMAs configured (WAL, synchronous, foreign_keys, busy_timeout, cache_size, temp_store, mmap_size)'
+      )
     } catch (error) {
       logFailure(
         logger,

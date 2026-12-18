@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { McpServer } from '@shared/data/types/mcpServer'
 
-export type PreviewServer = Pick<McpServer, 'baseUrl' | 'command' | 'args' | 'env' | 'headers'>
+export type PreviewServer = Pick<McpServer, 'baseUrl' | 'command' | 'args' | 'cwd' | 'env' | 'headers'>
 
 export const getCommandPreview = (server: Pick<McpServer, 'command' | 'args'>): string => {
   return [server.command, ...(server.args ?? [])]
@@ -27,10 +27,12 @@ export const McpServerConfigPreview = ({ server }: { server: PreviewServer }) =>
   const { t } = useTranslation()
   const baseUrl = server.baseUrl?.trim() || ''
   const connectionPreview = baseUrl || getCommandPreview(server)
+  const workingDirectory = !baseUrl && server.cwd?.trim() ? server.cwd : ''
 
   return (
     <div className="space-y-3">
       <PreviewField label={baseUrl ? t('settings.mcp.url') : t('settings.mcp.command')} value={connectionPreview} />
+      <PreviewField label={t('settings.mcp.workingDirectory')} value={workingDirectory} />
       <PreviewField label={t('settings.mcp.env')} value={formatKeyValues(server.env, '=')} />
       <PreviewField label={t('settings.mcp.headers')} value={formatKeyValues(server.headers, ': ')} />
     </div>

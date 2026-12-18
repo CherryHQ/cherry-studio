@@ -467,6 +467,22 @@ describe('response processing diagnostics', () => {
       ],
       ['{"error":{"message":"Invalid parameter"}}', 'Invalid parameter', 'bad_request'],
       ['data: {"error":{"message":"Invalid parameter: timeout"}}\r\n\r\ndata: [DONE]', 'Bad Request', 'bad_request'],
+      [
+        `data: ${JSON.stringify({
+          error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+          previousAttempt: { code }
+        })}\r\n\r\ndata: [DONE]`,
+        'Bad Request',
+        'bad_request'
+      ],
+      [
+        `data: ${JSON.stringify({
+          error: { code: 'invalid_parameter', message: 'Invalid parameter: timeout' },
+          previousAttempt: { message: sentence }
+        })}`,
+        'Bad Request',
+        'bad_request'
+      ],
       ['data: {"error":{"message":"Invalid parameter: timeout"}}', 'Bad Request', 'bad_request']
     ])('preserves the diagnosis and safe message for %s', (responseBody, message, providerErrorCategory) => {
       const error = wrapper({ message: 'Bad Request', statusCode: 400, responseBody })

@@ -20,9 +20,6 @@ export {
 export { ComposerPanelSymbol } from './symbols'
 export {
   type ComposerUnifiedPanelControl,
-  type ComposerUnifiedPanelResourceContext,
-  type ComposerUnifiedPanelResourceProvider,
-  type ComposerUnifiedPanelSection,
   type ComposerUnifiedPanelSelectHandler,
   createUnifiedPanelSubmenuItems,
   createUnifiedQuickPanelOpenOptions,

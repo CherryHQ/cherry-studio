@@ -74,6 +74,15 @@ Service names that origin. The accounts-portal SDK accepts only HTTPS Cloud API
 origins, so signing in against a local HTTP backend needs a TLS proxy in front
 of it.
 
+## Token refresh
+
+A refresh rotates both tokens on the server. If its answer is lost, the server
+returns the same result for 60 seconds to the old refresh token under a new
+request ID, then refuses it and the user has to sign in again. `requestRefresh`
+therefore retries a dropped, timed-out or replayed (`409 REQUEST_REPLAYED`)
+refresh with backoff, signing each attempt anew, and stops while the old token is
+still accepted. A device that is already offline fails at once.
+
 ## AMD entry
 
 `openAmdEntry` signs in when required, then sends `POST` to the model's

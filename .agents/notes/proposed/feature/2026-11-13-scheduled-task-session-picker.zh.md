@@ -4,7 +4,7 @@ Status: proposed
 
 [English](2026-11-13-scheduled-task-session-picker.md) | 中文
 
-部分被[定时任务后台运行](2026-12-05-scheduled-task-background-runs.md)取代，后者实现了选择器：绑定丢失时由下一次运行替换，而不是让触发失败；上下文增长警告随之去掉，因为运行不再把过程写进对话；一个会话也可以被多个任务绑定。
+部分被[定时任务后台运行](../../implemented/feature/2026-12-05-scheduled-task-background-runs.md)取代，后者实现了选择器：绑定丢失时由下一次运行替换，而不是让触发失败；上下文增长警告随之去掉，因为运行不再把过程写进对话；一个会话也可以被多个任务绑定。
 
 ## Problem
 

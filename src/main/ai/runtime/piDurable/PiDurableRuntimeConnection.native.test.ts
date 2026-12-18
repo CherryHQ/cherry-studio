@@ -2801,7 +2801,7 @@ describe('desktop Pi Durable connection', () => {
               isError: true,
               content: [
                 expect.objectContaining({
-                  text: expect.stringContaining('cannot create, update, or remove scheduled tasks')
+                  text: expect.stringContaining('cannot create, update, pause, resume, or remove scheduled tasks')
                 })
               ]
             })
@@ -3232,7 +3232,7 @@ describe('desktop Pi Durable connection', () => {
     await connection.send({ message: message('Turn 1') })
     await done(events)
     expect(script.calls[0].systemPrompt).not.toContain('## Workspace Context from Plugins')
-    expect(script.calls[0].systemPrompt).toContain('</cwd>\n\n<instructions>')
+    expect(script.calls[0].systemPrompt).toContain('</cwd>\n\n<current_date>')
     expect(script.calls[0].messages.filter((m) => m.role === 'system')).toHaveLength(1)
 
     branch = 'feat/branch-b'
@@ -3250,7 +3250,7 @@ describe('desktop Pi Durable connection', () => {
     await done(events)
     expect(script.calls[2].systemPrompt).not.toContain('feat/branch-b')
     expect(script.calls[2].systemPrompt).not.toContain('## Workspace Context from Plugins')
-    expect(script.calls[2].systemPrompt).toContain('</cwd>\n\n<instructions>')
+    expect(script.calls[2].systemPrompt).toContain('</cwd>\n\n<current_date>')
     const sys3 = script.calls[2].messages.filter((m) => m.role === 'system')
     expect(sys3).toHaveLength(3)
     expect(Object.keys(sys3[2].sections ?? {})).toEqual(['plugin_context'])

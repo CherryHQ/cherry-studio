@@ -2,6 +2,7 @@
 description: Host/driver split for agent sessions — turn lifecycle, follow-up queue, resume tokens, and shared prompt materializer
 sources:
   - src/main/ai/agentSession/AgentSessionRuntimeService.ts
+  - src/main/ai/agents/prompt/pluginTurnHooks.ts
   - src/renderer/pages/agents/messages
   - src/main/ai/agentSession/sessionHistory.ts
   - src/main/ai/agentSession/import
@@ -152,7 +153,7 @@ Agents have no heartbeat. At startup, before JobManager's recovery,
 reserved `__heartbeat__` prompt into an ordinary task in place:
 
 - The Agent's `heartbeat.md` checklist, without HTML comments, becomes the prompt.
-- The task is named `Heartbeat · <Agent name>`, made unique, and runs from one
+- The task is named `<Agent name> heartbeat`, made unique, and runs from one
   bound conversation in the system workspace.
 - Its id, interval, timeout, enabled state and pause metadata are kept.
 
@@ -174,7 +175,7 @@ to Main and is not a renderer-controlled visibility flag.
 
 `taskRunSession.ts` opens each run's session. A new-session task starts from empty
 context in the task's workspace. An existing-session task (`reuseSession`) forks its
-bound conversation, the task's `isTaskReuseTarget` session, at the newest successful
+bound conversation, the one its `agent_task_conversation` link flags as bound, at the newest successful
 reply with a fork checkpoint. The fork is a background session of the task that
 references the bound conversation's workspace and environment instead of copying
 them. When the runtime has no desktop fork, the conversation has no forkable reply,
@@ -184,10 +185,13 @@ records `fork`, and other runs record no context source. A lost bound
 conversation is replaced and bound as before.
 
 The bound conversation is the Agent's conversation chosen in the task form
-(`reuseSessionId`), or the conversation where the Agent created the task with
-`cron add` and `reuse_session`. Without one, the first run creates and binds it.
-A conversation serves at most one task, and a task bound to a chosen
-conversation uses that conversation's workspace.
+(`reuseSessionId`), or one the Agent binds through the `cron` tool. `add` binds the
+calling conversation unless `reuse_session` is false, `update` with `reuse_session`
+binds it, and `session_id` names another conversation of the same Agent instead.
+Several tasks can bind the same conversation, and each task receives its own relay
+turn when reporting into it; another Agent's conversation and background sessions
+are refused. Without a bound conversation, the first run creates and binds it.
+A task bound to a chosen conversation uses that conversation's workspace.
 
 A run of a task does not start while another run of that task is running: the start
 write in `agent_task_run` marks it `coalesced` instead, in the same transaction
@@ -195,8 +199,10 @@ that checks for a running record whose job still runs. The job output stays
 `skipped` with reason code `run-in-progress` for older readers.
 
 A run ends with a JSON result, `{summary, report}` (`taskRunResult.ts`). The summary
-is one sentence for the user and is stored in the audit row; the report is text for
-the Agent in the receiving conversation, or null. A run session's runtime enforces
+is one sentence for the user that states the result, and is stored in the audit row;
+the report is text for the Agent in the receiving conversation, or null. The run
+prompt (`scheduledTriggerFraming.ts`) tells a manual or catch-up run that it does not
+start at the scheduled time. A run session's runtime enforces
 the schema: Claude Code through `outputFormat`, Codex through `outputSchema` on
 prompt turns, and Pi Durable through a root-only `onYield` hook that asks once more.
 A final reply that is still not a valid result keeps its text as the report and
@@ -249,17 +255,22 @@ does not own is refused. `cron list` adds `pauseReason` to paused and missed tas
 (`user`, `circuit-breaker`, `owner-unavailable` or `missed`), which `taskPauseReason`
 derives from the schedule. `session_read` reads background sessions like any other, so
 the Agent can open a retained run session through the run's `runSessionId`.
+`cron pause` and `cron resume` call `AgentJobsService.pauseTask` and `resumeTask`, the
+same commands as the task card and the Scheduled Tasks page; `resume` refuses a completed
+one-time task and a missed task.
 
-`AgentSessionService.listByCursor` also requires an internal `ordinary` or
-`all-conversations` scope. Desktop DataApi chooses ordinary discovery, which admits
-conversations without a task and a task's bound conversation (`isTaskReuseTarget`) and
-leaves out per-run task conversations. Unbinding a conversation clears its `taskId` with
-the flag, so it stays ordinary. Remote session lists include scheduled-task conversations
-so their saved results remain reachable. Both scopes retain background exclusion and pin ordering. Public request
-schemas do not expose this internal choice.
+Conversations link to scheduled tasks through `agent_task_conversation`, owned by
+`AgentTaskConversationService`. A task links a conversation while it is bound
+(`isBound`) or after the task has delivered output or run directly inside it
+(`hasDelivered`), and keeps the link after unbinding only when `hasDelivered` is
+set so never-used bindings leave no stale relation behind; binding is a flag on
+the link, so several tasks can bind one conversation. `agent_session.task_id` marks only
+a task's background run sessions. Session lists tell conversations apart by type alone,
+so desktop DataApi and remote lists show every conversation, task-linked or not, with
+background exclusion and pin ordering.
 
 Remote session discovery also accepts an optional `taskId`. The task owner checks
-visibility and Agent ownership before querying the existing session-to-task relation.
+visibility and Agent ownership before querying the task's conversation links.
 Pinned and unpinned pages use the same filter; retained conversations remain discoverable
 after their execution records are cleaned up. Desktop DataApi request fields are unchanged.
 
@@ -363,6 +374,22 @@ Selecting a Cherry-managed model from the desktop conversation composer updates 
    building a generic `Agent`.
 8. `openTurnStream()` ensures there is a runtime connection and admits
    the turn by calling `connection.send({ message })`.
+
+### Plugin turn observers
+
+Fresh submissions and queued replies that require a host send share the
+`admitTurn()` boundary. Before sending, Main gives `agent.turn.before`
+observers up to three seconds in parallel, then rechecks the active turn and
+connection. Cancellation ends the wait. Observer failures and timeouts leave
+the turn free to proceed. A runtime that already started work can only report
+its start after the fact. The hook distinguishes `timing: 'before-send'` from
+`timing: 'already-running'`. Only the first permits a pre-edit baseline.
+
+Only a terminal event with `boundary === 'turn'` dispatches `agent.turn.after`.
+The event identifies the session, assistant message, workspace and outcome.
+Neither hook carries prompt text. Observers that publish derived data should
+notify their own consumers once the write completes. Stream completion alone
+does not establish that the data is ready.
 
 ## Live follow-up
 
@@ -920,7 +947,7 @@ failed, `agent_session_context.native_thread_id` still records that token so the
 connection can recover from the newest driver-known state.
 
 User rows do not need a resume token. Branch resolution walks `parentId` ancestors
-along `agent_session_message.context_id` (via `resolvePreTurnBranchHeadTx` and
+along `agent_session_message.context_id` (via `inspectTurnBranchTx` and
 `resolveBranchContextTx`), rather than relying on the globally newest assistant row or
 duplicated message-level runtime tokens. An edited Pi input carries its intended
 native identity and resolves through its branch binding in `agent_session_context`,
@@ -1482,7 +1509,7 @@ existing migration below.
 `AgentSessionRuntimeService` supplies a selected product-history prefix as model-only
 `AgentRuntimeCommand.context` when a branch has a pending handoff or no previous native
 input (`handoffStatus === 'pending'` with `handoffCutoffMessageId` populated by
-`resolvePreTurnBranchHeadTx` and `resolveExecutionTransition`). The generic
+`inspectTurnBranchTx` and `resolveExecutionTransition`). The generic
 `readSessionHistory` reader walks `beforeMessageId`, clamps slices strictly to
 `Math.min(cutoffIndex + 1, before + Number(includeBoundary))`, excludes the current
 input and unfinished deliveries, and retains role labels, reasoning, tool names,
