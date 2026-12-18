@@ -189,6 +189,36 @@ beforeEach(() => {
 })
 
 describe('desktop facts and approvals through the shared behavior gate', () => {
+  it('allows a live root to read its own run status without opening a denial-only approval', async () => {
+    const tool = 'schedule_run_status'
+    const { context, handler, emitted } = buildGate()
+    context.canReadScheduleStatus = (name) => name === tool
+    await expect(readPiApprovalFacts(context, tool, {})).resolves.toMatchObject({ autoApproved: true })
+    await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toBeUndefined()
+    expect(emitted).toHaveLength(0)
+
+    await expect(readPiApprovalFacts(context, tool, {}, { fromSubagent: true })).resolves.toMatchObject({
+      autoApproved: false
+    })
+    await expect(readPiApprovalFacts(context, 'mcp__external__schedule_run_status', {})).resolves.toMatchObject({
+      autoApproved: false
+    })
+    await expect(
+      readPiApprovalFacts({ ...context, getExternalMcpApproval: () => 'prompt' }, tool, {})
+    ).resolves.toMatchObject({
+      approvalRequired: true,
+      autoApproved: false
+    })
+    await expect(readPiApprovalFacts(buildGate().context, tool, {})).resolves.toMatchObject({ autoApproved: false })
+    context.isDisabled = () => true
+    await expect(handler(toolEvent(tool, {}), extCtx)).resolves.toMatchObject({ block: true })
+    context.isDisabled = () => false
+    context.getInteractionState = () => ({ currentTurn: 'headless', userResponse: 'unavailable' })
+    await expect(readPiApprovalFacts(context, tool, {})).resolves.toMatchObject({ autoApproved: false })
+    context.getInteractionState = () => ({ currentTurn: 'interactive', userResponse: 'unavailable' })
+    await expect(readPiApprovalFacts(context, tool, {})).resolves.toMatchObject({ autoApproved: false })
+  })
+
   // Catch session-wide shell grants bypassing each invocation or role constraints on a child.
   it('asks again for each risky call despite a saved shell grant', async () => {
     const { handler, emitted } = buildGate({ getPermissionMode: () => 'auto', autoApprovedTools: new Set(['bash']) })

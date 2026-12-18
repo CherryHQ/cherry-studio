@@ -15,6 +15,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import {
   type AssistantWorkRow,
   assistantProjectTable as projects,
+  assistantPublicationTable as publications,
   personalAssistantTable
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
@@ -51,8 +52,14 @@ import {
   currentChildWorkTx,
   readAssignmentTx
 } from './assistantAssignments'
-import { assertProjectWorkAllowedTx } from './assistantProjects'
-import { findProjectTx, listProjectsTx, readProjectTx, projectForSessionTx } from './assistantProjects'
+import {
+  assertProjectWorkAllowedTx,
+  findProjectTx,
+  listActiveProjectCoordinatorIdsTx,
+  listProjectsTx,
+  projectForSessionTx,
+  readProjectTx
+} from './assistantProjects'
 import { assistantWorkService as works } from './AssistantWorkService'
 import { buildBuiltinAgentEnsureInput, parseBuiltinAgentDefaults } from './builtinAgentDefaults'
 import { jobScheduleService } from './JobScheduleService'
@@ -196,10 +203,6 @@ class PersonalAssistantService {
     return this.getGlobalBindingTx(application.get('DbService').getDb())
   }
 
-  getGlobalBindingTx(tx: DbOrTx): PersonalAssistantBinding | undefined {
-    return this.readGlobalBinding(tx)
-  }
-
   getCoordinatorBinding(
     sessionId: string,
     tx: DbOrTx = application.get('DbService').getDb()
@@ -208,11 +211,25 @@ class PersonalAssistantService {
   }
 
   getCoordinatorBindingTx(tx: DbOrTx, sessionId: string): CoordinatorBinding | undefined {
-    const global = this.readGlobalBinding(tx, 'empty')
+    const global = this.getGlobalBindingTx(tx, 'empty')
     if (global?.mainSessionId === sessionId) return global
     const project = projectForSessionTx(tx, sessionId)
     if (!project || project.scope.binding !== 'bound' || !project.agentId || !project.mainSessionId) return
     return { agentId: project.agentId, mainSessionId: project.mainSessionId, workspaceId: project.workspaceId }
+  }
+
+  getScopeBindingTx(tx: DbOrTx, workspaceId?: string): CoordinatorBinding | undefined {
+    if (workspaceId === undefined) return this.getGlobalBindingTx(tx)
+    const project = findProjectTx(tx, workspaceId)
+    if (project?.scope.binding !== 'bound' || !project.agentId || !project.mainSessionId) return
+    return { agentId: project.agentId, mainSessionId: project.mainSessionId, workspaceId }
+  }
+
+  listCoordinatorSessionIds(): string[] {
+    const tx = application.get('DbService').getDb()
+    const global = this.getGlobalBindingTx(tx, 'empty')
+    const active = listActiveProjectCoordinatorIdsTx(tx)
+    return global ? [global.mainSessionId, ...active] : active
   }
 
   ensureGlobal(): PersonalAssistantBinding {
@@ -252,7 +269,7 @@ class PersonalAssistantService {
         return { binding: { agentId: project.agentId, mainSessionId: project.mainSessionId } }
       if (project.state !== 'active') throw DataApiErrorFactory.resourceLocked('Project', workspaceId, project.state)
       workspaces.assertWorkspaceCanEnableProject(workspaceId)
-      const global = this.readGlobalBinding(tx, 'empty')
+      const global = this.getGlobalBindingTx(tx, 'empty')
       if (global) {
         const selected = tx
           .select({ model: agentTable.model })
@@ -297,7 +314,7 @@ class PersonalAssistantService {
       notifyDataApiDataChange([{ endpoint: '/pa/scopes', kind: 'projection', entityIds: [workspaceId] }])
   }
 
-  private readGlobalBinding(db: DbOrTx, invalid: 'error' | 'empty' = 'error'): PersonalAssistantBinding | undefined {
+  getGlobalBindingTx(db: DbOrTx, invalid: 'error' | 'empty' = 'error'): PersonalAssistantBinding | undefined {
     const existing = db
       .select({
         binding: personalAssistantTable,
@@ -550,8 +567,13 @@ class PersonalAssistantService {
     const scheduled = this.assertScheduledWorkTx(tx, work)
     if (phase === 'accepted') assertProjectClaimTx(tx, work)
     if (binding.workspaceId) {
-      const parent = work.parentDeliveryId && readAssignmentTx(tx, work.parentDeliveryId)
-      if (work.workspaceId !== binding.workspaceId || (work.parentDeliveryId ? !parent || parent.outcome : !scheduled))
+      const parent = work.parentDeliveryId ? readAssignmentTx(tx, work.parentDeliveryId) : undefined
+      if (
+        work.workspaceId !== binding.workspaceId ||
+        (work.parentDeliveryId
+          ? !parent || !!parent.outcome
+          : !scheduled && !this.isProjectUserInputTx(tx, binding, work.sourceId))
+      )
         throw DataApiErrorFactory.notFound('Project assignment')
     }
     const request = works.verifyTx(tx, work, binding.mainSessionId, sessionId)
@@ -655,7 +677,7 @@ class PersonalAssistantService {
       const work = works.byDeliveryTx(db, startId)
       const assignment = readAssignmentTx(db, startId)
       if (!work || !assignment || receipt.requestId !== (kind === 'final' ? startId : null)) return
-      const global = this.readGlobalBinding(db, 'empty')
+      const global = this.getGlobalBindingTx(db, 'empty')
       const project = this.getCoordinatorBindingTx(db, work.sessionId)
       if (
         !global ||
@@ -735,11 +757,13 @@ class PersonalAssistantService {
 
     const work = request.envelope.coordinated ? works.byDeliveryTx(db, receipt.requestId) : undefined
     if (request.envelope.coordinated) {
-      if (!work || (binding.workspaceId && binding.workspaceId !== work.workspaceId)) return undefined
       if (
-        binding.workspaceId &&
-        !work.parentDeliveryId &&
-        !this.scheduledSourceTx(db, work.ownerSessionId, work.sourceId)?.data.managedScheduleRunId
+        !work ||
+        (binding.workspaceId &&
+          (binding.workspaceId !== work.workspaceId ||
+            (!work.parentDeliveryId &&
+              !this.scheduledSourceTx(db, work.ownerSessionId, work.sourceId)?.data.managedScheduleRunId &&
+              !this.isProjectUserInputTx(db, binding, work.sourceId))))
       )
         return undefined
       try {
@@ -772,7 +796,7 @@ class PersonalAssistantService {
   }
 
   isCoordinatorUserInput(sessionId: string, id: string, db: DbOrTx = application.get('DbService').getDb()): boolean {
-    if (this.readGlobalBinding(db, 'empty')?.mainSessionId !== sessionId) return false
+    if (!this.getCoordinatorBindingTx(db, sessionId)) return false
     const row = db
       .select({ data: inputMessages.data })
       .from(inputMessages)
@@ -789,7 +813,25 @@ class PersonalAssistantService {
         )
       )
       .get()
-    return Boolean(row && !row.data.wakeupKind && !row.data.locallyHandled)
+    return Boolean(row && !row.data.managedScheduleRunId && !row.data.wakeupKind && !row.data.locallyHandled)
+  }
+
+  /** The public input record is written only by Main's interactive admission. */
+  isProjectUserInputTx(tx: DbOrTx, binding: CoordinatorBinding, sourceId: string): boolean {
+    if (binding.workspaceId === undefined || !this.isCoordinatorUserInput(binding.mainSessionId, sourceId, tx))
+      return false
+    const marker = tx
+      .select({ project: publications.project })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.sessionId, binding.mainSessionId),
+          eq(publications.sourceId, sourceId),
+          eq(publications.kind, 'input')
+        )
+      )
+      .get()
+    return marker?.project?.workspaceId === binding.workspaceId
   }
 
   getPiTurnSource(identifiers: {

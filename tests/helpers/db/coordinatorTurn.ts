@@ -65,7 +65,11 @@ export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
         throw new Error('unexpected runtime connection')
       }
     })
-  function next(sourceRef: string, text = 'Write a report') {
+  function next(
+    sourceRef: string,
+    text = 'Write a report',
+    beforeTrust?: (sessionId: string, sourceRef: string) => void
+  ) {
     headless = false
     const turnRef = sourceRef + '-reply'
     if (active) db.update(messages).set({ status: 'success' }).where(eq(messages.id, active)).run()
@@ -90,6 +94,7 @@ export function seedCoordinatorTurn(db: DbType, workspaceId?: string) {
       }
     ])
     active = turnRef
+    beforeTrust?.(sessionId, sourceRef)
     const turn = createTrustedTurn({
       sessionId,
       agentId,

@@ -24,6 +24,7 @@ import { Route as AppLocalAgentsRouteImport } from './routes/app/local-agents'
 import { Route as AppMarketplaceRouteImport } from './routes/app/marketplace'
 import { Route as AppNotesRouteImport } from './routes/app/notes'
 import { Route as AppPersonalAssistantRouteImport } from './routes/app/personal-assistant'
+import { Route as AppProjectsRouteImport } from './routes/app/projects'
 import { Route as AppReleaseNotesRouteImport } from './routes/app/release-notes'
 import { Route as AppScheduledTasksRouteImport } from './routes/app/scheduled-tasks'
 import { Route as AppTranslateRouteImport } from './routes/app/translate'
@@ -169,6 +170,11 @@ const AppNotesRoute = AppNotesRouteImport.update({
 const AppPersonalAssistantRoute = AppPersonalAssistantRouteImport.update({
   id: '/personal-assistant',
   path: '/personal-assistant',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppProjectsRoute = AppProjectsRouteImport.update({
+  id: '/projects',
+  path: '/projects',
   getParentRoute: () => AppRoute,
 } as any)
 const AppReleaseNotesRoute = AppReleaseNotesRouteImport.update({
@@ -554,6 +560,7 @@ export interface FileRoutesByFullPath {
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
+  '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -640,6 +647,7 @@ export interface FileRoutesByTo {
   '/app/local-agents': typeof AppLocalAgentsRoute
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
+  '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -725,6 +733,7 @@ export interface FileRoutesById {
   '/app/marketplace': typeof AppMarketplaceRouteWithChildren
   '/app/notes': typeof AppNotesRoute
   '/app/personal-assistant': typeof AppPersonalAssistantRoute
+  '/app/projects': typeof AppProjectsRoute
   '/app/release-notes': typeof AppReleaseNotesRoute
   '/app/scheduled-tasks': typeof AppScheduledTasksRoute
   '/app/translate': typeof AppTranslateRoute
@@ -815,6 +824,7 @@ export interface FileRouteTypes {
     | '/app/marketplace'
     | '/app/notes'
     | '/app/personal-assistant'
+    | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -901,6 +911,7 @@ export interface FileRouteTypes {
     | '/app/local-agents'
     | '/app/notes'
     | '/app/personal-assistant'
+    | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -985,6 +996,7 @@ export interface FileRouteTypes {
     | '/app/marketplace'
     | '/app/notes'
     | '/app/personal-assistant'
+    | '/app/projects'
     | '/app/release-notes'
     | '/app/scheduled-tasks'
     | '/app/translate'
@@ -1168,6 +1180,13 @@ declare module '@tanstack/react-router' {
       path: '/personal-assistant'
       fullPath: '/app/personal-assistant'
       preLoaderRoute: typeof AppPersonalAssistantRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/projects': {
+      id: '/app/projects'
+      path: '/projects'
+      fullPath: '/app/projects'
+      preLoaderRoute: typeof AppProjectsRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/release-notes': {
@@ -1714,6 +1733,7 @@ interface AppRouteChildren {
   AppMarketplaceRoute: typeof AppMarketplaceRouteWithChildren
   AppNotesRoute: typeof AppNotesRoute
   AppPersonalAssistantRoute: typeof AppPersonalAssistantRoute
+  AppProjectsRoute: typeof AppProjectsRoute
   AppReleaseNotesRoute: typeof AppReleaseNotesRoute
   AppScheduledTasksRoute: typeof AppScheduledTasksRoute
   AppTranslateRoute: typeof AppTranslateRoute
@@ -1739,6 +1759,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppMarketplaceRoute: AppMarketplaceRouteWithChildren,
   AppNotesRoute: AppNotesRoute,
   AppPersonalAssistantRoute: AppPersonalAssistantRoute,
+  AppProjectsRoute: AppProjectsRoute,
   AppReleaseNotesRoute: AppReleaseNotesRoute,
   AppScheduledTasksRoute: AppScheduledTasksRoute,
   AppTranslateRoute: AppTranslateRoute,

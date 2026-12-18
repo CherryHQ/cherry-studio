@@ -112,7 +112,15 @@ function readOwnerInputPlanTx(tx: DbOrTx, plan: PaPlan, input: OwnerInput) {
   )
     return false
   const binding = pa.getCoordinatorBindingTx(tx, input.sessionId)
-  if (binding?.workspaceId) return Boolean(pa.projectTurnTx(tx, input.sessionId, input.inputId, row.replyId))
+  if (binding?.workspaceId) {
+    if (!input.interactive) return Boolean(pa.projectTurnTx(tx, input.sessionId, input.inputId, row.replyId))
+    const active = application.getExisting('AgentSessionRuntimeService')?.inspect(input.sessionId)
+    return (
+      active?.status === 'active' &&
+      active.assistantMessageId === row.replyId &&
+      pa.isProjectUserInputTx(tx, binding, input.inputId)
+    )
+  }
   if (binding) {
     return (
       input.interactive &&

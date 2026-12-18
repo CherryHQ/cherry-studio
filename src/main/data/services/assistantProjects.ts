@@ -1,4 +1,4 @@
-import { and, asc, eq, or } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, or } from 'drizzle-orm'
 
 import { agentTable as agents } from '@data/db/schemas/agent'
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -68,6 +68,15 @@ function describeProject({ project, name, agent, session, globalOwner }: Project
 
 export function listProjectsTx(tx: DbOrTx): ProjectScope[] {
   return queryProjects(tx).orderBy(asc(workspaces.orderKey), asc(workspaces.id)).all().map(describeProject)
+}
+
+export function listActiveProjectCoordinatorIdsTx(tx: DbOrTx): string[] {
+  return queryProjects(tx)
+    .where(and(eq(projects.state, 'active'), isNotNull(projects.mainSessionId)))
+    .all()
+    .flatMap((row) =>
+      row.project.mainSessionId && describeProject(row).binding === 'bound' ? [row.project.mainSessionId] : []
+    )
 }
 
 export function findProjectTx(tx: DbOrTx, workspaceId: string) {

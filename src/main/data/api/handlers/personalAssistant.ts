@@ -3,6 +3,7 @@ import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import {
+  CoordinatorQuerySchema,
   EnableProjectSchema,
   ProjectQuerySchema,
   UpdateProjectSchema,
@@ -11,8 +12,17 @@ import {
 } from '@shared/data/api/schemas/personalAssistant'
 import type { DataApiDataChangeEffect, HandlersFor } from '@shared/data/api/types'
 
+function scheduleAvailability() {
+  return application.getExisting('AgentJobsService') ? { schedulingEnabled: true as const } : {}
+}
+
 export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = {
-  '/pa/scopes': { GET: async () => personalAssistantService.listProjects() },
+  '/pa/scopes': {
+    GET: async () => {
+      const availability = scheduleAvailability()
+      return personalAssistantService.listProjects().map((project) => ({ ...project, ...availability }))
+    }
+  },
   '/pa/projects': { POST: async ({ body }) => personalAssistantService.enableProject(EnableProjectSchema.parse(body)) },
   '/pa/projects/:workspaceId': {
     PUT: async ({ params, body }) =>
@@ -27,9 +37,9 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
     }
   },
   '/pa/conversation': {
-    GET: async () => ({
-      ...publications.conversation(),
-      ...(application.getExisting('AgentJobsService') && { schedulingEnabled: true as const })
+    GET: async ({ query }) => ({
+      ...publications.conversation(CoordinatorQuerySchema.parse(query ?? {}).coordinatorWorkspaceId),
+      ...scheduleAvailability()
     })
   },
   '/pa/works': { GET: async ({ query }) => publications.works(ProjectQuerySchema.parse(query ?? {}).workspaceId) },

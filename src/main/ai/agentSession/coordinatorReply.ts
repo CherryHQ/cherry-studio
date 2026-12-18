@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto'
 import { and, eq, isNull, or, sql } from 'drizzle-orm'
 
 import { application } from '@application'
-import { agentSessionMessageTable as inputs } from '@data/db/schemas/agentSessionMessage'
+import {
+  agentSessionMessageTable as inputs,
+  type CoordinatorArtifactRegistration
+} from '@data/db/schemas/agentSessionMessage'
 import {
   assistantAssignmentTable as assignments,
   assistantWorkTable as works,
@@ -12,7 +15,7 @@ import {
 } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
-import { readAssignmentTx, readJointWorkTx } from '@data/services/assistantAssignments'
+import { currentChildWorkTx, readAssignmentTx, readJointWorkTx } from '@data/services/assistantAssignments'
 import {
   coordinatorResultFilePartsTx,
   hasMaterialFileRefTx,
@@ -46,9 +49,10 @@ function ref(origin: TrustedTurn, work: AssistantWorkRow) {
 function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
   const binding = pa.getCoordinatorBindingTx(tx, origin.sessionId)
   if (!binding?.workspaceId) return []
-  const global = pa.getGlobalBindingTx(tx)
   const source = pa.projectTurnTx(tx, origin.sessionId, origin.sourceRef, origin.turnRef)
-  if (!global || !source) return []
+  if (!source) return []
+  const global = pa.getGlobalBindingTx(tx)
+  if (!global) return []
   const publicSource = workService.isPublicTx(tx, source.parent)
   return tx
     .select({ work: works, obligation: assignments })
@@ -96,7 +100,7 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
           acceptance: obligation.acceptance,
           revision: work.revision
         }
-        return [{ work, obligation, choice, status: start.status }]
+        return [{ work, obligation, choice, status: start.status, publicSource }]
       } catch (error) {
         if (isDataApiError(error)) return []
         throw error
@@ -106,7 +110,13 @@ function candidatesTx(tx: DbOrTx, origin: TrustedTurn, closed = false) {
 
 export function listParentAssignments(origin: TrustedTurn) {
   assertCoordinatorTurn(origin)
-  return candidatesTx(application.get('DbService').getDb(), origin).map((entry) => entry.choice)
+  const tx = application.get('DbService').getDb()
+  return candidatesTx(tx, origin).map(({ work, choice, status, publicSource }) => {
+    if (!publicSource || status === 'accepted') return choice
+    // A sibling may receive its own report without becoming a dispatch or cancellation target.
+    const results = Array.from(assignmentFilesTx(tx, origin, work), ([ref, { name }]) => ({ ref, name }))
+    return results.length ? { ...choice, results } : choice
+  })
 }
 
 export class AssignmentChoiceRequired extends Error {
@@ -126,35 +136,36 @@ export class AssignmentNotReady extends Error {
   }
 }
 
-function returnFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow, labels: readonly string[]) {
-  if (!labels.length) return []
-  if (new Set(labels).size !== labels.length) unavailable()
-  const candidates = new Map<string, { fileEntryId: string; mediaType: string; url: string; path: string }>()
-  for (const row of tx.select().from(works).where(eq(works.parentDeliveryId, parent.deliveryId)).all()) {
-    if (
-      row.ownerSessionId !== origin.sessionId ||
-      workService.currentTx(tx, row.workRef)?.deliveryId !== row.deliveryId
-    )
-      continue
+function assignmentFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow) {
+  const candidates = new Map<string, { name: string; artifact: CoordinatorArtifactRegistration }>()
+  for (const row of currentChildWorkTx(tx, parent.deliveryId)) {
+    if (row.ownerSessionId !== origin.sessionId) continue
     const receipt = tx
       .select({ id: inputs.id })
       .from(inputs)
       .where(and(eq(inputs.sessionId, origin.sessionId), eq(inputs.deliveryInReplyTo, row.deliveryId)))
       .get()
-    if (!receipt || pa.readCoordinatorReceipt(origin.sessionId, receipt.id, tx)?.outcome !== 'success') continue
+    if (!receipt) continue
+    const result = pa.readCoordinatorReceipt(origin.sessionId, receipt.id, tx)
+    if (result?.outcome !== 'success' || (result.status !== 'consumed' && receipt.id !== origin.sourceRef)) continue
     for (const file of coordinatorResultFilePartsTx(tx, row.deliveryId)) {
       const fileEntryId = readCherryMeta(file)?.fileEntryId
       if (!fileEntryId || !hasMaterialFileRefTx(tx, receipt.id, fileEntryId)) continue
       const key = coordinatorRef('r', origin.sessionId, origin.sourceRef, row.workRef, row.revision, fileEntryId)
       candidates.set(key, {
-        fileEntryId,
-        mediaType: file.mediaType,
-        url: file.url,
-        path: row.workRef + '/' + fileEntryId
+        name: file.filename || 'file',
+        artifact: { fileEntryId, mediaType: file.mediaType, url: file.url, path: row.workRef + '/' + fileEntryId }
       })
     }
   }
-  const selected = labels.map((label) => candidates.get(label) ?? unavailable())
+  return candidates
+}
+
+function returnFilesTx(tx: DbOrTx, origin: TrustedTurn, parent: AssistantWorkRow, labels: readonly string[]) {
+  if (!labels.length) return []
+  if (new Set(labels).size !== labels.length) unavailable()
+  const candidates = assignmentFilesTx(tx, origin, parent)
+  const selected = labels.map((label) => candidates.get(label)?.artifact ?? unavailable())
   const start = tx
     .select({ id: inputs.id, data: inputs.data })
     .from(inputs)

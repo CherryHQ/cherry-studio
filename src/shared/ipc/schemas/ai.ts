@@ -62,7 +62,11 @@ import {
 } from '@shared/data/api/schemas/agentWorkspaces'
 import { JobScheduleNameAtomSchema, TimeTriggerSchema } from '@shared/data/api/schemas/jobs'
 import { type PlanCardData, PlanChangeInputSchema } from '@shared/data/api/schemas/paSchedules'
-import { CreateManagedProjectSchema, type ProjectScope } from '@shared/data/api/schemas/personalAssistant'
+import {
+  CoordinatorQuerySchema,
+  CreateManagedProjectSchema,
+  type ProjectScope
+} from '@shared/data/api/schemas/personalAssistant'
 import { CreateTopicSchema } from '@shared/data/api/schemas/topics'
 import { CleanupPolicySchema, type FileEntry, FileEntryIdSchema, FileEntrySchema } from '@shared/data/types/file'
 import type { CherryMessagePart } from '@shared/data/types/message'
@@ -249,6 +253,7 @@ const personalAssistantSubmitInputSchema = z
     followUp: z.literal(true).optional(),
     workRef: z.string().min(1).optional(),
     workspaceId: z.string().min(1).optional(),
+    ...CoordinatorQuerySchema.shape,
     expectedRevision: z.int().positive().optional()
   })
   .refine((value) => (value.workRef === undefined) === (value.expectedRevision === undefined), {
@@ -548,14 +553,15 @@ export const aiRequestSchemas = {
     ])
   }),
   'ai.personal_assistant.approvals.list': defineRoute({
-    input: z.void(),
+    input: CoordinatorQuerySchema.optional(),
     output: z.array(z.strictObject({ approvalId: z.string(), preview: personalAssistantApprovalPreviewSchema }))
   }),
   'ai.personal_assistant.approvals.respond': defineRoute({
     input: z.strictObject({
       approvalId: z.string().min(1),
       approved: z.boolean(),
-      reason: z.string().optional()
+      reason: z.string().optional(),
+      ...CoordinatorQuerySchema.shape
     }),
     output: z.custom<AiToolApprovalRespondResponse>()
   }),

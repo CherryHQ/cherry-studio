@@ -15,6 +15,7 @@ import { runtimeId } from '@cherrystudio/agent-runtime'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentSessionMessageFileRefTable } from '@data/db/schemas/fileRelations'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
+import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantPublicationService } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { AgentWorkspaceStorageService } from '@main/ai/agents/AgentWorkspaceStorageService'
@@ -31,7 +32,7 @@ import { aiHandlers } from '@main/ipc/handlers/ai'
 import { fileHandlers } from '@main/ipc/handlers/file'
 import { IpcRouter } from '@main/ipc/IpcRouter'
 import { FileManager, openPersonalAssistantWorkspaceFile } from '@main/services/file'
-import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
+import { buildAgentSessionTopicId, extractAgentSessionId } from '@shared/ai/agentSessionTopic'
 import { readCherryMeta } from '@shared/data/types/uiParts'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 import { fileRequestSchemas } from '@shared/ipc/schemas/file'
@@ -188,6 +189,58 @@ describe('Personal Assistant command and approval boundaries', () => {
       recover: false,
       selection: { workRef: 'approved-work', expectedRevision: 3 }
     })
+  })
+
+  async function project(name: string) {
+    const path = join(directory, name)
+    await mkdir(path)
+    const workspaceId = agentWorkspaceService.findOrCreateByPath(path).id
+    personalAssistantService.enableProject({ workspaceId })
+    return workspaceId
+  }
+
+  it('admits trusted project input only to the fixed binding and publishes its scoped history', async () => {
+    const a = await project('A')
+    const b = await project('B')
+    const first = personalAssistantService.ensureProjectCoordinator(a)
+    const send = (fields: object, sender: { senderId: string | null } = window) =>
+      router.dispatch('ai.personal_assistant.submit', { userMessageParts: text, ...fields }, sender)
+    const dispatch = vi.fn(
+      async (_subscriber: StreamListener, request: MainDispatchRequest, admission: CoordinatorAdmission) => {
+        if (admission.recover || request.trigger !== 'submit-message') throw new Error('Expected fresh input')
+        const sessionId = extractAgentSessionId(request.topicId)
+        application.get('DbService').withWriteTx((tx) => {
+          coordinatorService.assertInputTx(tx, sessionId, admission)
+          const input = agentSessionMessageService.saveMessage(
+            { sessionId, message: { role: 'user', status: 'success', data: { parts: request.userMessageParts } } },
+            { db: tx }
+          )
+          assistantPublicationService.recordInputTx(tx, sessionId, input.id, admission.selection, admission.workspaceId)
+        })
+        return { mode: 'started' }
+      }
+    )
+    MockApplicationUtils.setService('AiStreamManager', { dispatch })
+    await expect(send({ coordinatorWorkspaceId: a }, { senderId: null })).rejects.toMatchObject({
+      code: 'FORBIDDEN_SENDER'
+    })
+    await expect(send({ coordinatorWorkspaceId: b })).resolves.toEqual({
+      mode: 'blocked',
+      reason: 'binding-unavailable'
+    })
+    await expect(send({ coordinatorWorkspaceId: a, workspaceId: b })).resolves.toEqual({
+      mode: 'blocked',
+      reason: 'binding-unavailable'
+    })
+    expect(personalAssistantService.resolveProject(b).binding).toBe('unbound')
+    expect(dispatch).not.toHaveBeenCalled()
+    await expect(send({ coordinatorWorkspaceId: a })).resolves.toEqual({ mode: 'accepted' })
+    expect(dispatch.mock.calls[0][1].topicId).toBe(buildAgentSessionTopicId(first.mainSessionId))
+    expect(assistantPublicationService.conversation(a).entries).toMatchObject([{ kind: 'input', workspaceId: a }])
+    expect(assistantPublicationService.conversation().entries).toEqual([])
+    personalAssistantService.updateProject(a, { expectedRevision: 1, state: 'paused' })
+    await expect(send({ coordinatorWorkspaceId: a })).resolves.toEqual({ mode: 'blocked', reason: 'paused' })
+    expect(dispatch).toHaveBeenCalledTimes(1)
   })
 
   const cleanupPolicy = 'delete_when_unreferenced'
@@ -542,6 +595,36 @@ describe('Personal Assistant command and approval boundaries', () => {
       [WindowType.Main, 'ai.personal_assistant.approvals.changed', undefined],
       [WindowType.SubWindow, 'ai.personal_assistant.approvals.changed', undefined]
     ])
+  })
+
+  it('lists and resolves a live project approval only from that project scope', async () => {
+    const a = await project('A')
+    const b = await project('B')
+    binding = personalAssistantService.ensureProjectCoordinator(a)
+    personalAssistantService.ensureProjectCoordinator(b)
+    const { ask, ready } = prepareApproval()
+    const result = ask('bash', { command: 'printf scoped' })
+    const approvalId = await ready
+    const listProject = (coordinatorWorkspaceId: string) =>
+      router.dispatch('ai.personal_assistant.approvals.list', { coordinatorWorkspaceId }, window)
+    await expect(list()).resolves.toEqual([])
+    await expect(listProject(b)).resolves.toEqual([])
+    await expect(listProject(a)).resolves.toMatchObject([{ approvalId, preview: { kind: 'shell' } }])
+    const decision = { approvalId, approved: true }
+    await expect(respond(decision)).resolves.toEqual({ ok: false, reason: 'rejected' })
+    await expect(respond({ ...decision, coordinatorWorkspaceId: b })).resolves.toEqual({
+      ok: false,
+      reason: 'rejected'
+    })
+    const paused = personalAssistantService.updateProject(a, { expectedRevision: 1, state: 'paused' })
+    await expect(listProject(a)).resolves.toEqual([])
+    await expect(respond({ ...decision, coordinatorWorkspaceId: a })).resolves.toEqual({
+      ok: false,
+      reason: 'rejected'
+    })
+    personalAssistantService.updateProject(a, { expectedRevision: paused.revision, state: 'active' })
+    await expect(respond({ ...decision, coordinatorWorkspaceId: a })).resolves.toEqual({ ok: true })
+    await expect(result).resolves.toEqual({ kind: 'granted' })
   })
 
   it('permits only denial when effective arguments cannot be presented', async () => {

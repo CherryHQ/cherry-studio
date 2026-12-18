@@ -61,6 +61,7 @@ const APP_ICON_SOURCES: Record<SidebarAppId, string | undefined> = {
   assistants: assistantsIcon,
   agents: agentsIcon,
   personal_assistant: undefined,
+  projects: undefined,
   scheduled_tasks: scheduledTasksIcon,
   paintings: paintingsIcon,
   marketplace: marketplaceIcon,

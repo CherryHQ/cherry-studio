@@ -239,7 +239,12 @@ function selectMaterials<T extends SourceFile>(
 
 export function coordinatorMaterialSource(tx: DbOrTx, origin: TrustedTurn): MaterialSourceIdentity {
   const { sessionId, sourceRef } = origin
-  if (origin.scheduledRun || !personalAssistantService.getCoordinatorBindingTx(tx, sessionId)?.workspaceId)
+  const binding = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
+  if (
+    origin.scheduledRun ||
+    !binding?.workspaceId ||
+    personalAssistantService.isProjectUserInputTx(tx, binding, sourceRef)
+  )
     return { sessionId, sourceRef }
   const assignment = personalAssistantService.readProjectHandoffTx(tx, sessionId, sourceRef)
   if (!assignment) throw unavailableMaterial()

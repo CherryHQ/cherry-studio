@@ -105,19 +105,32 @@ function Preview({ preview, onPreviewWork }: PreviewProps) {
   )
 }
 
-export function PersonalAssistantApprovals({ onPreviewWork }: Pick<PreviewProps, 'onPreviewWork'>) {
+export function PersonalAssistantApprovals({
+  onPreviewWork,
+  coordinatorWorkspaceId
+}: Pick<PreviewProps, 'onPreviewWork'> & { coordinatorWorkspaceId?: string }) {
   const { t } = useTranslation()
   const [pending, setPending] = useState<string>()
   const { data, error, mutate } = useSWR(
-    'ai.personal_assistant.approvals.list',
-    () => ipcApi.request('ai.personal_assistant.approvals.list'),
-    { dedupingInterval: 0 }
+    coordinatorWorkspaceId === undefined
+      ? 'ai.personal_assistant.approvals.list'
+      : ['ai.personal_assistant.approvals.list', coordinatorWorkspaceId],
+    () =>
+      ipcApi.request(
+        'ai.personal_assistant.approvals.list',
+        coordinatorWorkspaceId === undefined ? undefined : { coordinatorWorkspaceId }
+      ),
+    { dedupingInterval: 0, keepPreviousData: false }
   )
   useIpcOn('ai.personal_assistant.approvals.changed', () => void mutate())
   const respond = async (approvalId: string, approved: boolean) => {
     setPending(approvalId)
     try {
-      const result = await ipcApi.request('ai.personal_assistant.approvals.respond', { approvalId, approved })
+      const result = await ipcApi.request('ai.personal_assistant.approvals.respond', {
+        approvalId,
+        approved,
+        ...(coordinatorWorkspaceId !== undefined && { coordinatorWorkspaceId })
+      })
       if (!result.ok || (approved && result.approved === false))
         toast.error(t('personal_assistant.approval.unavailable'))
     } catch {

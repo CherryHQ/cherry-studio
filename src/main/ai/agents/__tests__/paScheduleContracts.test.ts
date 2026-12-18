@@ -232,6 +232,20 @@ describe('PA schedule contracts', () => {
     expect(listPaPlans()).toMatchObject([{ id: plan.id, revision: plan.revision, state: 'active' }])
   })
 
+  it('advertises plans on project overviews only with the jobs service and creates no coordinator', async () => {
+    const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-overview')
+    personalAssistantService.enableProject({ workspaceId: workspace.id })
+    const list = () => personalAssistantHandlers['/pa/scopes'].GET({})
+    await expect(list()).resolves.toMatchObject([
+      { workspaceId: workspace.id, binding: 'unbound', schedulingEnabled: true }
+    ])
+    MockApplicationUtils.setService('AgentJobsService', undefined)
+    const disabled = await list()
+    expect(disabled[0]).not.toHaveProperty('schedulingEnabled')
+    expect(personalAssistantService.resolveProject(workspace.id).binding).toBe('unbound')
+    expect(personalAssistantService.getGlobalBinding()).toBeUndefined()
+  })
+
   it('creates the selected project identity only when its authorized plan commits', async () => {
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-project')
     const scope = personalAssistantService.enableProject({ workspaceId: workspace.id })
@@ -601,8 +615,19 @@ describe('PA schedule contracts', () => {
     }
   })
 
-  it('filters native schedule-management declarations while preserving ordinary tools', async () => {
-    const origin = seedCoordinatorTurn(fixture.db).next('native-schedule-request', instruction)
+  it.each(['global', 'project'] as const)('limits native schedule tools to global turns (%s)', async (scope) => {
+    const workspaceId =
+      scope === 'project'
+        ? personalAssistantService.enableProject({
+            workspaceId: agentWorkspaceService.findOrCreateByPath('/tmp/pa-contract-native-project').id
+          }).workspaceId
+        : undefined
+    const origin = seedCoordinatorTurn(fixture.db, workspaceId).next(
+      'native-schedule-request',
+      instruction,
+      (sessionId, sourceId) =>
+        assistantPublicationService.recordInputTx(fixture.db, sessionId, sourceId, undefined, workspaceId)
+    )
     const hooks: Record<string, unknown>[] = []
     const native = {
       LiveDoc: Symbol('live-doc'),
@@ -662,6 +687,18 @@ describe('PA schedule contracts', () => {
       context: unknown
     ) => Promise<typeof state | undefined>
     const mainContext = { abortSignal: signal }
+    if (workspaceId !== undefined) {
+      const send = { name: coordinatorToolRuntimeName('send_to_user') }
+      const reply = { name: coordinatorToolRuntimeName('reply') }
+      const projectState = { messages: [{ role: 'system', toolsAdded: [...added, send, reply] }] }
+      await expect(beforeRequest(projectState, api, mainContext)).resolves.toEqual({
+        messages: [{ role: 'system', toolsAdded: [added[0], send] }]
+      })
+      await expect(scheduleTool('list_schedule_plans').execute(origin, {}, signal)).resolves.toMatchObject({
+        isError: true
+      })
+      return
+    }
     await expect(beforeRequest(state, api, mainContext)).resolves.toBeUndefined()
 
     interactive = false

@@ -1,10 +1,9 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import PersonalAssistantPage from '@renderer/pages/personalAssistant/PersonalAssistantPage'
+import { readWorkReferenceSearch } from '@renderer/pages/personalAssistant/projectRouteSearch'
 
 export const Route = createFileRoute('/app/personal-assistant')({
-  validateSearch: (search: Record<string, unknown>): { workRef?: string } => {
-    return typeof search.workRef === 'string' && search.workRef.trim() ? { workRef: search.workRef } : {}
-  },
+  validateSearch: readWorkReferenceSearch,
   component: PersonalAssistantPage
 })

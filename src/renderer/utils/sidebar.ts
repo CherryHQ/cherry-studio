@@ -106,7 +106,8 @@ const SIDEBAR_APP_DEFINITIONS = [
   },
   { id: 'api_gateway', routePrefix: '/app/api-gateway' },
   { id: 'usage', routePrefix: '/app/usage' },
-  { id: 'personal_assistant', routePrefix: '/app/personal-assistant' }
+  { id: 'personal_assistant', routePrefix: '/app/personal-assistant' },
+  { id: 'projects', routePrefix: '/app/projects' }
 ] as const satisfies readonly SidebarAppDefinition[]
 
 export type SidebarAppId = (typeof SIDEBAR_APP_DEFINITIONS)[number]['id']
@@ -311,8 +312,8 @@ export function getSidebarDefaultLandingUrl(
   values: readonly unknown[] | undefined,
   defaultPaintingProvider: string
 ): string {
-  // A PA shortcut seeded into a resource-only sidebar must keep the Launchpad fallback.
-  const firstApp = getVisibleSidebarAppIds(values).find((id) => id !== 'personal_assistant')
+  // Coordinator shortcuts preserve the existing startup route and Launchpad fallback.
+  const firstApp = getVisibleSidebarAppIds(values).find((id) => id !== 'personal_assistant' && id !== 'projects')
   return firstApp ? getSidebarMenuPath(firstApp, defaultPaintingProvider) : ''
 }
 

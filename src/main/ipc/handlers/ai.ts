@@ -114,10 +114,21 @@ const personalAssistantSubscriber: StreamListener = {
   isAlive: () => false
 }
 
-function currentPersonalAssistantApproval(approvalId: string) {
-  const binding = personalAssistantService.getGlobalBinding()
+function personalAssistantApprovalSession(coordinatorWorkspaceId?: string) {
+  const tx = application.get('DbService').getDb()
+  const binding = personalAssistantService.getScopeBindingTx(tx, coordinatorWorkspaceId)
+  if (
+    coordinatorWorkspaceId !== undefined &&
+    binding &&
+    personalAssistantService.resolveProject(coordinatorWorkspaceId).state !== 'active'
+  )
+    return
+  return binding?.mainSessionId
+}
+
+function currentPersonalAssistantApproval(approvalId: string, sessionId: string) {
   const pending = toolApprovalRegistry.peekCoordinatorApproval(approvalId)
-  if (!pending || binding?.mainSessionId !== pending.sessionId) return
+  if (!pending || sessionId !== pending.sessionId) return
   const runtime = application.get('AgentSessionRuntimeService')
   const interaction = runtime.getInteractionState(pending.sessionId, pending.contextId)
   if (
@@ -378,7 +389,11 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         const ids = userMessageParts.flatMap((part) => (part.type === 'workspace-file' ? [part.id] : []))
         if (ids.length) {
           if (selection.workRef) return { mode: 'blocked', reason: 'attachment-unavailable' }
-          workspaceFiles = claimPersonalAssistantWorkspaceFiles(windowId, selection.workspaceId, ids)
+          workspaceFiles = claimPersonalAssistantWorkspaceFiles(
+            windowId,
+            selection.coordinatorWorkspaceId ?? selection.workspaceId,
+            ids
+          )
         }
       } catch {
         return { mode: 'blocked', reason: 'attachment-unavailable' }
@@ -419,18 +434,22 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       for (const hold of retention) hold.dispose()
     }
   },
-  'ai.personal_assistant.approvals.list': async (_, { senderId }) => {
+  'ai.personal_assistant.approvals.list': async (input, { senderId }) => {
     requirePersonalAssistantSender(senderId)
-    const binding = personalAssistantService.getGlobalBinding()
-    if (!binding) return []
-    return toolApprovalRegistry.listCoordinatorApprovalIds(binding.mainSessionId).flatMap((approvalId) => {
-      const pending = currentPersonalAssistantApproval(approvalId)
+    const sessionId = personalAssistantApprovalSession(input?.coordinatorWorkspaceId)
+    if (!sessionId) return []
+    return toolApprovalRegistry.listCoordinatorApprovalIds(sessionId).flatMap((approvalId) => {
+      const pending = currentPersonalAssistantApproval(approvalId, sessionId)
       return pending ? [{ approvalId, preview: pending.preview }] : []
     })
   },
-  'ai.personal_assistant.approvals.respond': async ({ approvalId, approved, reason }, { senderId }) => {
+  'ai.personal_assistant.approvals.respond': async (
+    { approvalId, approved, reason, coordinatorWorkspaceId },
+    { senderId }
+  ) => {
     requirePersonalAssistantSender(senderId)
-    const pending = currentPersonalAssistantApproval(approvalId)
+    const sessionId = personalAssistantApprovalSession(coordinatorWorkspaceId)
+    const pending = sessionId && currentPersonalAssistantApproval(approvalId, sessionId)
     if (!pending || (approved && !pending.canApprove())) return { ok: false, reason: 'rejected' }
     return application.get('AgentSessionRuntimeService').respondToolApproval(approvalId, { approved, reason })
   },

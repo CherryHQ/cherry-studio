@@ -96,7 +96,6 @@ export class AgentSessionDeliveryService extends BaseService {
   private readonly inFlight = new Map<Promise<void>, string>()
   private readonly suppressedSessionIds = new Set<string>()
   private isShuttingDown = false
-  private coordinatorId?: string
   private recoveryReady = false
 
   protected override onInit(): void {
@@ -119,14 +118,14 @@ export class AgentSessionDeliveryService extends BaseService {
           this.kick()
           return
         }
-        if (event.kind === 'input') this.coordinatorId = event.sessionId
         if (event.kind === 'idle') publications.notify()
         this.kick(event.sessionId)
       })
     )
     this.registerDisposable(
       runtime.onRuntimeIdle(({ sessionId }) => {
-        if (sessionId === this.coordinatorId) publishCoordinatorEvent({ kind: 'idle', sessionId })
+        if (personalAssistantService.getCoordinatorBinding(sessionId))
+          publishCoordinatorEvent({ kind: 'idle', sessionId })
         else this.kick(sessionId)
       })
     )
@@ -136,11 +135,6 @@ export class AgentSessionDeliveryService extends BaseService {
   protected override async onAllReady(): Promise<void> {
     await application.get('AgentSessionRuntimeService').whenStartupRecoverySettles()
     if (this.isShuttingDown) return
-    try {
-      this.coordinatorId = personalAssistantService.getGlobalBinding()?.mainSessionId
-    } catch (error) {
-      logger.warn('Coordinator binding unavailable during recovery', { error })
-    }
     this.recoveryReady = true
     await this.sweepAssignments()
     this.registerInterval(() => this.track('reconcile-assignments', this.sweepAssignments()), DELIVERY_RETRY_SWEEP_MS)
@@ -192,6 +186,8 @@ export class AgentSessionDeliveryService extends BaseService {
         for (const message of agentSessionMessageService.listRecoverableSessionDeliveries()) {
           this.suppressedSessionIds.add(message.sessionId)
         }
+        for (const coordinator of personalAssistantService.listCoordinatorSessionIds())
+          this.suppressedSessionIds.add(coordinator)
       }
       return
     }
@@ -200,7 +196,7 @@ export class AgentSessionDeliveryService extends BaseService {
       const targets = new Set(
         agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
       )
-      if (this.coordinatorId) targets.add(this.coordinatorId)
+      for (const coordinator of personalAssistantService.listCoordinatorSessionIds()) targets.add(coordinator)
       const db = application.get('DbService').getDb()
       for (const target of agentTaskRunService.listManagedRunTargetsTx(db)) targets.add(target)
       for (const target of agentTaskRunService.pendingManagedReportTargetsTx(db)) targets.add(target)
@@ -324,7 +320,7 @@ export class AgentSessionDeliveryService extends BaseService {
         if (await reconcileManagedScheduleTurn(sessionId, subscriber, canReplay)) return
         if (await reconcileOwnerScheduleWake(sessionId, subscriber, canReplay)) return
       }
-      if (sessionId === this.coordinatorId && (await coordinatorService.recover(sessionId, subscriber))) return
+      if (await coordinatorService.recover(sessionId, subscriber)) return
       const db = application.get('DbService').getDb()
       const next = this.nextAcceptedDeliveryTx(db, sessionId)
       const choice = coordinatorService.nextBackgroundInputTx(db, sessionId, next)
@@ -365,10 +361,8 @@ export class AgentSessionDeliveryService extends BaseService {
 
   private nextAcceptedDeliveryTx(tx: DbOrTx, sessionId: string) {
     const accepted = agentSessionMessageService.listAcceptedSessionDeliveriesTx(tx, sessionId)
-    const coordinated =
-      sessionId === this.coordinatorId ||
-      (accepted.some((row) => row.delivery?.coordinated) &&
-        !!personalAssistantService.getCoordinatorBindingTx(tx, sessionId))
+    if (!accepted.length) return
+    const coordinated = personalAssistantService.getCoordinatorBindingTx(tx, sessionId)
     return coordinated ? coordinatorService.nextReceiptTx(tx, sessionId, accepted) : accepted[0]
   }
 
