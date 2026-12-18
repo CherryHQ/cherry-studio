@@ -20,6 +20,7 @@ import { MarketplaceMcp } from './MarketplaceMcp'
 import { MarketplaceSkills } from './MarketplaceSkills'
 import { buildMarketplaceTemplates } from './marketplaceTemplateCatalog'
 import { MarketplaceTemplates } from './MarketplaceTemplates'
+import { SKILL_REGISTRY_SOURCES } from './registrySkills'
 import { RegistrySkillsCatalog } from './RegistrySkillsCatalog'
 import { SkillSubscriptionBar } from './SkillSubscriptionBar'
 import { useMarketplace } from './useMarketplace'
@@ -69,10 +70,7 @@ export default function MarketplacePage() {
   const query = queries[resourceType]
   const deferredQuery = useDeferredValue(query)
   const skillSourceId = resourceType === 'skill' ? sourceId : null
-  const registrySource =
-    skillSourceId === 'skills.sh' || skillSourceId === 'claude-plugins.dev' || skillSourceId === 'clawhub.ai'
-      ? skillSourceId
-      : null
+  const registrySource = SKILL_REGISTRY_SOURCES.find((source) => source === skillSourceId) ?? null
   const skills = useMarketplace(registrySource ? null : skillSourceId, !registrySource && resourceType === 'skill')
   const agents = useAgentCatalogPresets({ enabled: resourceType === 'agent' })
   const skillCategories = useMemo(
