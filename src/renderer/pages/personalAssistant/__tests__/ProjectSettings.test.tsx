@@ -155,6 +155,23 @@ it('retries an unconfirmed creation with the same operation key across reopening
   expect(dataCalls('POST')).toEqual([])
 })
 
+it('offers a workspace registered in another view when the picker reopens', async () => {
+  const { user, reads } = setup()
+  const openPicker = async () => {
+    await user.click(await screen.findByRole('button', { name: 'Use an existing workspace' }))
+    return screen.findByRole('combobox', { name: 'Select work directory' })
+  }
+  expect(await openPicker()).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  reads['/agent-workspaces'] = [workspace('reports', '/tmp/registered/Reports')]
+  await user.click(screen.getByRole('button', { name: 'Open settings' }))
+  const picker = await openPicker()
+  await waitFor(() => expect(picker).toBeEnabled())
+  await user.click(picker)
+  expect(await screen.findByRole('option', { name: /Reports/ })).toBeVisible()
+  expect(dataCalls('POST')).toEqual([])
+})
+
 it('registers only a folder returned by the picker and enables it by workspace id after explicit confirmation', async () => {
   const registered = workspace('external-folder', '/tmp/financial/Reports')
   const other = workspace('other', '/tmp/production/Reports')

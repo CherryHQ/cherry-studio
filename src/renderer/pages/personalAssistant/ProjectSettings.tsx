@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactElement, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactElement, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -292,7 +292,18 @@ type ProjectActionProps = {
 
 function EnableProject({ projects, busy, run, onSaved }: ProjectActionProps & { projects: ProjectScope[] }) {
   const { t } = useTranslation()
-  const { data: workspaces, error: loadError, isLoading, refetch } = useQuery('/agent-workspaces')
+  const {
+    data: workspaces,
+    error: loadError,
+    isLoading,
+    refetch
+  } = useQuery('/agent-workspaces', {
+    swrOptions: { revalidateOnMount: false }
+  })
+  // Another window can register a workspace while this picker has no subscription.
+  useEffect(() => {
+    void refetch()
+  }, [refetch])
   useDataChange('/agent-workspaces', () => void refetch())
   const { trigger } = useMutation('POST', '/pa/projects')
   const [selectedId, setSelectedId] = useState<string>()
