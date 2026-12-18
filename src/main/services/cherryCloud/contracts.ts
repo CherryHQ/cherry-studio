@@ -113,11 +113,12 @@ export const cloudModelListSchema = z.looseObject({
 })
 
 // Fields of cloud-api `docs/protocol/auto-model-policy.md`. Only the envelope is read until Auto is known to be enabled.
+// Only `schema_version` is required: a later schema may reshape every other envelope field.
 export const autoModelPolicyEnvelopeSchema = z.looseObject({
   schema_version: z.number(),
-  enabled: z.boolean(),
-  router_mode: z.string().nullish(),
-  refresh_interval_seconds: z.number().int().positive().nullish()
+  enabled: z.boolean().nullish().catch(null),
+  router_mode: z.string().nullish().catch(null),
+  refresh_interval_seconds: z.number().int().positive().nullish().catch(null)
 })
 
 const autoModelCandidateSchema = z.looseObject({

@@ -68,9 +68,9 @@ export function parseAutoModelPolicy(body: unknown): ParsedAutoModelPolicy {
   const envelope = autoModelPolicyEnvelopeSchema.parse(body)
   const refreshMs = (envelope.refresh_interval_seconds ?? DEFAULT_AUTO_POLICY_REFRESH_MS / 1_000) * 1_000
   if (
-    !envelope.enabled ||
     envelope.schema_version !== SUPPORTED_SCHEMA_VERSION ||
-    envelope.router_mode !== SUPPORTED_ROUTER_MODE
+    envelope.router_mode !== SUPPORTED_ROUTER_MODE ||
+    envelope.enabled !== true
   ) {
     return { policy: null, refreshMs }
   }
@@ -111,13 +111,16 @@ export function parseAutoModelPolicy(body: unknown): ParsedAutoModelPolicy {
   }
 }
 
-const MAX_RETRY_AFTER_MS = 10 * 60_000
+/** Policies are equal when they describe the same record and content; `policy_hash` changes with any content. */
+export function sameAutoPolicy(a: CherryCloudAutoPolicy | null, b: CherryCloudAutoPolicy | null): boolean {
+  return a === b || (a !== null && b !== null && a.version === b.version && a.policyHash === b.policyHash)
+}
 
-/** The `Retry-After` delay of a refused read, in seconds or an HTTP date, capped so a bad header cannot stall Auto. */
+/** The `Retry-After` delay of a refused read, in seconds or an HTTP date. */
 export function retryAfterMs(response: Response): number {
   const header = response.headers.get('Retry-After')
   if (!header) return 0
   const seconds = Number(header)
   const ms = Number.isFinite(seconds) ? seconds * 1_000 : Date.parse(header) - Date.now()
-  return Number.isFinite(ms) ? Math.min(Math.max(ms, 0), MAX_RETRY_AFTER_MS) : 0
+  return Number.isFinite(ms) ? Math.max(ms, 0) : 0
 }

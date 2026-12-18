@@ -730,6 +730,8 @@ describe('Cherry Cloud notification credential rotation', () => {
     networkReply(streamPath, stream.response)
     await cloud._doInit()
     await cloud.syncEntitledModelsIfStale()
+    // The Auto policy is read beside the sync; settle it so its request does not interleave with the stream's.
+    await cloud['autoPolicyRead']?.promise
     const service = await start()
     await flush()
     expect(notificationPaths()).toEqual([streamPath])
@@ -820,9 +822,16 @@ describe('Cherry Cloud notification credential rotation', () => {
 
   it('keeps a successful ready connection when rotation still leaves the token inside the skew', async () => {
     const stream = eventStream()
-    const service = await connect(stream, credentials('A', 30), credentials('T', 30), credentials('U', 30))
+    // Every request inside the skew rotates the token, including the Auto policy read after the first sync.
+    const service = await connect(
+      stream,
+      credentials('A', 30),
+      credentials('P', 30),
+      credentials('T', 30),
+      credentials('U', 30)
+    )
     await ready(stream, service, 'c1')
-    expect(callsFor(refreshPath)).toHaveLength(3)
+    expect(callsFor(refreshPath)).toHaveLength(4)
     expect(authorizationOf(callsFor(accountPath).at(-1)?.[1])).toBe(`Bearer ${token('U')}`)
 
     await vi.advanceTimersByTimeAsync(5_000)
