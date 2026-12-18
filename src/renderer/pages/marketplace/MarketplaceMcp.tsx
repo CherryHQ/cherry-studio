@@ -197,25 +197,29 @@ export function MarketplaceMcp({
   }
   const action = (preset: McpServerPreset, installed: ReturnType<typeof catalog.findInstalled>, full = false) => {
     const adding = catalog.adding.has(preset.name)
-    const label = t(installed ? 'marketplace.configure' : 'common.add')
-    const Action = full ? Button : MarketplaceCardAction
-    return (
-      <Action
-        size={full ? 'sm' : 'icon-sm'}
-        aria-busy={adding}
-        aria-label={label + ': ' + preset.name}
-        title={label}
-        disabled={catalog.isLoading || Boolean(catalog.error) || adding}
-        onClick={() => void add(preset)}>
-        {adding ? (
-          <Loader2 className="size-4 animate-spin" />
-        ) : installed ? (
-          <Settings2 className="size-4" />
-        ) : (
-          <Plus className="size-4" />
-        )}
-        {full ? label : null}
-      </Action>
+    const label = t(installed ? 'marketplace.configure' : full ? 'common.add' : 'settings.skills.install')
+    const icon = adding ? (
+      <Loader2 className="size-4 animate-spin" />
+    ) : installed ? (
+      <Settings2 className="size-4" />
+    ) : full ? (
+      <Plus className="size-4" />
+    ) : null
+    const props = {
+      'aria-busy': adding,
+      'aria-label': label + ': ' + preset.name,
+      disabled: catalog.isLoading || Boolean(catalog.error) || adding,
+      onClick: () => void add(preset)
+    }
+    return full ? (
+      <Button size="sm" {...props}>
+        {icon}
+        {label}
+      </Button>
+    ) : (
+      <MarketplaceCardAction label={label} {...props}>
+        {icon}
+      </MarketplaceCardAction>
     )
   }
   if (moreSources) {

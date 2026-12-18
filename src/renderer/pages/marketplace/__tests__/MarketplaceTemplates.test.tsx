@@ -145,8 +145,6 @@ describe('MarketplaceTemplates create', () => {
 })
 
 describe('MarketplaceTemplates description', () => {
-  const copyName = 'marketplace.copy_description: Product manager'
-
   it('leaves the description selectable outside the details button', async () => {
     const user = userEvent.setup()
     renderCard()
@@ -157,16 +155,26 @@ describe('MarketplaceTemplates description', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('copies the full description with feedback without opening details or creation', async () => {
+  async function openDetails(user: ReturnType<typeof userEvent.setup>, name = template.name) {
+    await user.click(screen.getByText(name))
+    return within(screen.getByRole('dialog'))
+  }
+
+  it('keeps the card to a single add action', () => {
+    renderCard()
+    expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toHaveTextContent('common.add')
+    expect(screen.queryByRole('button', { name: /copy_(description|instructions)/ })).not.toBeInTheDocument()
+  })
+
+  it('copies the full description from details with feedback without starting creation', async () => {
     const user = userEvent.setup()
     const description = 'Plan products and coordinate releases. '.repeat(12) + '\n  Include the final milestone.'
     renderCard({ ...template, description })
-    const copy = screen.getByRole('button', { name: copyName })
-    await user.click(copy)
+    const dialog = await openDetails(user)
+    await user.click(dialog.getByRole('button', { name: 'marketplace.copy_description' }))
     expect(await navigator.clipboard.readText()).toBe(description)
     expect(toast.success).toHaveBeenCalledWith('message.copy.success')
-    expect(copy).toHaveAttribute('title', 'common.copied')
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(dialog.getByRole('button', { name: 'common.copied' })).toBeVisible()
     expect(screen.queryByTestId('create-wizard')).not.toBeInTheDocument()
   })
 
@@ -175,11 +183,11 @@ describe('MarketplaceTemplates description', () => {
     const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'))
     try {
       renderCard()
-      const copy = screen.getByRole('button', { name: copyName })
-      await user.click(copy)
+      const dialog = await openDetails(user)
+      await user.click(dialog.getByRole('button', { name: 'marketplace.copy_description' }))
       expect(toast.error).toHaveBeenCalledWith('common.copy_failed')
       expect(toast.success).not.toHaveBeenCalled()
-      expect(copy).toHaveAttribute('title', 'marketplace.copy_description')
+      expect(dialog.getByRole('button', { name: 'marketplace.copy_description' })).toBeVisible()
     } finally {
       write.mockRestore()
     }
@@ -189,14 +197,17 @@ describe('MarketplaceTemplates description', () => {
     const user = userEvent.setup()
     const prompt = 'Plan products.\n\n  Review releases.'
     renderCard({ ...template, description, prompt })
-    await user.click(screen.getByRole('button', { name: 'marketplace.copy_instructions: Product manager' }))
+    const dialog = await openDetails(user)
+    await user.click(dialog.getByRole('button', { name: 'marketplace.copy_instructions' }))
     expect(await navigator.clipboard.readText()).toBe(prompt)
   })
 
-  it('omits copy when both fields are empty', () => {
+  it('omits copy when both fields are empty', async () => {
+    const user = userEvent.setup()
     renderCard({ ...template, description: '', prompt: '' })
-    expect(screen.getByRole('button', { name: 'common.add: Product manager' })).toBeEnabled()
-    expect(screen.queryByRole('button', { name: copyName })).not.toBeInTheDocument()
+    const dialog = await openDetails(user)
+    expect(dialog.getByRole('button', { name: 'common.add' })).toBeEnabled()
+    expect(dialog.queryByRole('button', { name: /copy_(description|instructions)/ })).not.toBeInTheDocument()
   })
 
   it('allows selection and copying in details and restores focus before adding', async () => {

@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Loader2, Plus, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Download, Loader2, Trash2 } from 'lucide-react'
 import { memo, type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -60,6 +60,7 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
   uninstallDisabled,
   language,
   installLabel,
+  installedLabel,
   uninstallLabel,
   onOpen,
   onInstall,
@@ -73,6 +74,7 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
   uninstallDisabled: boolean
   language: string
   installLabel: string
+  installedLabel: string
   uninstallLabel: string
   onOpen: (skill: MarketplaceSkill, event: MouseEvent<HTMLButtonElement>) => void
   onInstall: (skill: MarketplaceSkill) => void
@@ -86,14 +88,15 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
     <MarketplaceCard
       name={name}
       description={description}
-      icon={<MarketplaceSkillIcon skill={skill} />}
+      icon={<MarketplaceSkillIcon skill={skill} name={name} />}
       onOpen={(event) => onOpen(skill, event)}
       action={
         <>
           <MarketplaceCardAction
-            className={complete ? 'hover:bg-destructive/10 hover:text-destructive' : undefined}
+            label={complete ? installedLabel : installLabel}
+            done={complete}
+            doneHoverLabel={uninstallLabel}
             aria-label={(complete ? uninstallLabel : installLabel) + ': ' + name}
-            title={complete ? uninstallLabel : installLabel}
             disabled={installDisabled}
             aria-busy={busy}
             onClick={(event) => {
@@ -101,13 +104,7 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
               else if (!skill.subscription && skill.isCollection) onOpen(skill, event)
               else onInstall(skill)
             }}>
-            {busy ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : complete ? (
-              <Check className="size-4" />
-            ) : (
-              <Plus className="size-4" />
-            )}
+            {busy ? <Loader2 className="animate-spin" /> : complete ? <Check /> : null}
           </MarketplaceCardAction>
           {count > 0 && !complete ? (
             <MarketplaceCardAction
@@ -128,7 +125,13 @@ const MarketplaceSkillCard = memo(function MarketplaceSkillCard({
             total: skill.membersKnown ? skill.members.length : '—'
           })}
         </span>
-      ) : null}
+      ) : (
+        <span className="mt-1 flex min-w-0 items-center gap-1 text-xs font-normal text-foreground-tertiary">
+          {skill.author ? <span className="mr-2.5 truncate">{skill.author}</span> : null}
+          <Download className="size-3 shrink-0" aria-hidden />
+          {(skill.downloads ?? 0).toLocaleString(language)}
+        </span>
+      )}
     </MarketplaceCard>
   )
 })
@@ -137,12 +140,18 @@ export function MarketplaceSkills({
   market,
   query,
   category = '',
+  categoryOf = (domain) => domain,
+  categoryOrder,
   preview = false,
   active
 }: {
   market: ReturnType<typeof useMarketplace>
   query: string
   category?: string
+  /** Maps a skill domain to the category it is listed under. */
+  categoryOf?: (domain: string) => string
+  /** Section order; sections follow the catalog order when omitted. */
+  categoryOrder?: readonly string[]
   preview?: boolean
   active: boolean
 }) {
@@ -314,24 +323,30 @@ export function MarketplaceSkills({
     return preparedSkills
       .filter(
         ({ skill, haystack }) =>
-          (preview || !category || skill.domain === category) && (!search || haystack.includes(search))
+          (preview || !category || categoryOf(skill.domain) === category) && (!search || haystack.includes(search))
       )
       .map(({ skill }) => skill)
-  }, [preparedSkills, query, category, preview])
+  }, [preparedSkills, query, category, categoryOf, preview])
   const sections = useMemo(() => {
     if (preview) return [{ key: '', title: undefined, items: filtered.slice(0, 6) }]
-    const grouped = new Map<string, MarketplaceSkill[]>()
+    // The selected category pill already names the list, so it needs no heading.
+    if (category) return [{ key: category, title: undefined, items: filtered }]
+    const grouped = new Map<string, MarketplaceSkill[]>(categoryOrder?.map((key) => [key, []]))
     for (const skill of filtered) {
-      const group = grouped.get(skill.domain) ?? []
+      const key = categoryOf(skill.domain)
+      const group = grouped.get(key) ?? []
       group.push(skill)
-      grouped.set(skill.domain, group)
+      grouped.set(key, group)
     }
-    return [...grouped].map(([domain, skills]) => ({
-      key: domain,
-      title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
-      items: groupPackages(skills)
-    }))
-  }, [filtered, preview, t])
+    return [...grouped]
+      .filter(([, skills]) => skills.length > 0)
+      .map(([domain, skills]) => ({
+        key: domain,
+        title: domain ? (MARKETPLACE_CATEGORY_KEYS[domain] ? t(MARKETPLACE_CATEGORY_KEYS[domain]) : domain) : undefined,
+        count: skills.length,
+        items: groupPackages(skills)
+      }))
+  }, [category, categoryOf, categoryOrder, filtered, preview, t])
   const group = groupId
     ? sections.flatMap((s) => s.items).find((s): s is CuratedGroup => 'packages' in s && s.id === groupId)
     : undefined
@@ -371,6 +386,7 @@ export function MarketplaceSkills({
   const uninstallStandaloneSkills = uninstallTarget?.plan.standaloneSkills ?? []
   const pluginReviewBusy = previewingSkillId !== null || pendingPluginReview !== null || confirmingPluginReview
   const installLabel = t('settings.skills.install')
+  const installedLabel = t('settings.skills.installed')
   const uninstallLabel = t('library.action.uninstall')
 
   const handleOpen = useCallback((skill: MarketplaceSkill, event: MouseEvent<HTMLButtonElement>) => {
@@ -419,6 +435,7 @@ export function MarketplaceSkills({
           uninstallDisabled={uninstallDisabled}
           language={i18n.language}
           installLabel={installLabel}
+          installedLabel={installedLabel}
           uninstallLabel={uninstallLabel}
           onOpen={handleOpen}
           onInstall={handleInstallCard}
@@ -433,6 +450,7 @@ export function MarketplaceSkills({
       handleRequestUninstall,
       i18n.language,
       installLabel,
+      installedLabel,
       installedCount,
       installedUnavailable,
       isGithubPluginPackage,
