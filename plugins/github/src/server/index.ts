@@ -2,16 +2,17 @@ import { type CallContext, defineServerPlugin, implement } from '@cherrystudio/p
 import { agentContextProviderHook } from '@cherrystudio/plugin-sdk/server/agent'
 import { gitProviderId, vcsProviderToken } from '@cherrystudio/plugin-vcs/contract'
 
+import { pluginIdentity } from '../identity'
 import { createGitHubAgentContextProvider } from './agentContext'
 import { createGhCliRunner } from './cli'
 import { createGhCliGitHubAdapter } from './githubAdapter'
 import { githubRpcContract } from './rpcContract'
 import { readGitHubSettings } from './settings'
 
-export const GITHUB_PLUGIN_ID = 'builtin.github'
+export const GITHUB_PLUGIN_ID = pluginIdentity.id
 
 export const githubServerPlugin = defineServerPlugin({
-  id: GITHUB_PLUGIN_ID,
+  ...pluginIdentity,
   hooks: [{ id: agentContextProviderHook.id, onError: 'pass' }],
   setup(ctx) {
     const getSettings = () => readGitHubSettings(ctx.storage)
@@ -312,3 +313,5 @@ export const githubServerPlugin = defineServerPlugin({
     ctx.hooks.tap(agentContextProviderHook, createGitHubAgentContextProvider(adapter, { getSettings }))
   }
 })
+
+export default githubServerPlugin

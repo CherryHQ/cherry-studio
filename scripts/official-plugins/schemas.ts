@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import * as z from 'zod'
 
 import {
@@ -64,28 +67,6 @@ const sample = {
   extensions: { [namespace]: baseExtension }
 }
 
-const github = {
-  ...sample,
-  name: 'cherry.github',
-  displayName: 'GitHub',
-  extensions: {
-    [namespace]: {
-      ...baseExtension,
-      contracts: { 'vcs.git': '^1.0.0' },
-      native: { ...baseExtension.native, server: nativeEntries.server },
-      hostAccess: [
-        'agent.context.provide',
-        'agent.conversation.embed',
-        'agent.sessions.create',
-        'agent.turns.submit',
-        'agent.sessions.archive',
-        'workspace.register'
-      ],
-      contributes: { mcpServers: { review: { kind: 'hosted' } } }
-    }
-  }
-}
-
 export function generateSchemas(): Map<string, string> {
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
   const embedded = { ...extensionSchema }
@@ -106,12 +87,13 @@ export function generateSchemas(): Map<string, string> {
     'extension.schema.json': extensionSchema,
     'plugin.schema.json': plugin,
     'catalog.schema.json': { ...z.toJSONSchema(catalog, { io: 'input' }), $id: `${schemaBase}/catalog.schema.json` },
-    'examples/minimal.json': sample,
-    'examples/github.json': github
+    'examples/minimal.json': sample
   }
   const contents = Object.entries(files).map(([path, value]) => [path, JSON.stringify(value, null, 2) + '\n'] as const)
-  for (const [path, text] of contents) {
-    if (path.startsWith('examples/')) parseOfficialManifest(text)
-  }
-  return new Map(contents)
+  const artifacts = new Map<string, string>(contents)
+  const github = readFileSync(resolve(__dirname, '../../plugins/github/plugin.json'))
+  parseOfficialManifest(github)
+  parseOfficialManifest(artifacts.get('examples/minimal.json')!)
+  artifacts.set('examples/github.json', github.toString('utf8'))
+  return artifacts
 }
