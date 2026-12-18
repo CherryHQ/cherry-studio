@@ -8,8 +8,8 @@ import { useMcpServers } from '@renderer/hooks/useMcpServer'
 import { useSkillLauncher } from '@renderer/hooks/useSkillLauncher'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
+import { createMcpServersSequentially } from '@renderer/utils/mcpServerDraft'
 import type { CreateMcpServerDto } from '@shared/data/api/schemas/mcpServers'
-import type { McpServer } from '@shared/data/types/mcpServer'
 import type { PluginCatalogItem } from '@shared/ipc/schemas/plugin'
 import { isBrowserMcpServer } from '@shared/utils/mcp'
 import { isPluginManagedSkill, isStandaloneSkillWrapperPlugin, isTruePlugin } from '@shared/utils/pluginClassification'
@@ -34,11 +34,18 @@ export interface ExtensionsCustomMcpOptions {
   json?: string
 }
 
+export interface ExtensionsAddSourceOptions {
+  returnFocusTo?: HTMLElement | null
+  fallbackFocusTo?: HTMLElement | null
+}
+
 export interface RecentExtensionItem {
   id: string
   entityId: string
   kind: 'plugin' | 'skill' | 'mcp'
   name: string
+  /** Where a skill was installed from; drives the repository avatar. */
+  sourceUrl?: string | null
   timestamp: number
 }
 
@@ -55,6 +62,7 @@ export interface ExtensionsContextValue {
   counts: {
     plugins: number
     skills: number
+    agents: number
     mcp: number
   }
   recentInstalls: readonly RecentExtensionItem[]
@@ -62,7 +70,7 @@ export interface ExtensionsContextValue {
   openAddCustomMcp: (opts?: ExtensionsCustomMcpOptions) => void
   openCreateSkill: () => void
   openLocalScan: () => void
-  openAddSource: () => void
+  openAddSource: (opts?: ExtensionsAddSourceOptions) => void
   openSkillMarketplaceDialog: () => void
 }
 
@@ -73,7 +81,8 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   const navigate = useNavigate()
   const launchSkill = useSkillLauncher()
   const { data: skills = [], refetch: refetchSkills } = useQuery('/skills')
-  const { mcpServers, addMcpServer } = useMcpServers()
+  const { data: agentsPage } = useQuery('/agents', { query: { limit: 1 } })
+  const { mcpServers, addMcpServer, importMcpServers } = useMcpServers()
 
   const [pluginsCatalog, setPluginsCatalog] = useState<readonly PluginCatalogItem[]>([])
   const [pluginsCatalogStatus, setPluginsCatalogStatus] = useState<PluginsCatalogStatus>('loading')
@@ -89,6 +98,12 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
 
   const [skillMarketplaceOpen, setSkillMarketplaceOpen] = useState(false)
   const [addSourceOpen, setAddSourceOpen] = useState(false)
+
+  const addSourceFocusRef = useRef<{
+    primary: HTMLElement | null
+    fallback: HTMLElement | null
+    added: boolean
+  } | null>(null)
 
   const refreshPluginsCatalog = useCallback(async () => {
     const requestId = ++catalogRequestIdRef.current
@@ -157,9 +172,10 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     () => ({
       plugins: truePlugins.length,
       skills: skills.length,
+      agents: agentsPage?.total ?? 0,
       mcp: nonBrowserMcpServers.length
     }),
-    [truePlugins.length, skills.length, nonBrowserMcpServers.length]
+    [truePlugins.length, skills.length, agentsPage?.total, nonBrowserMcpServers.length]
   )
 
   const recentInstalls = useMemo<RecentExtensionItem[]>(() => {
@@ -191,6 +207,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         entityId: skill.id,
         kind: 'skill',
         name: skill.name,
+        sourceUrl: skill.sourceUrl,
         timestamp
       })
     }
@@ -234,8 +251,30 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
     void navigate({ to: '/app/marketplace/scan' })
   }, [navigate])
 
-  const openAddSource = useCallback(() => {
+  const openAddSource = useCallback(({ returnFocusTo, fallbackFocusTo }: ExtensionsAddSourceOptions = {}) => {
+    const active = document.activeElement
+    addSourceFocusRef.current = {
+      primary:
+        returnFocusTo instanceof HTMLElement
+          ? returnFocusTo
+          : active instanceof HTMLElement && active !== document.body
+            ? active
+            : null,
+      fallback: fallbackFocusTo instanceof HTMLElement ? fallbackFocusTo : null,
+      added: false
+    }
     setAddSourceOpen(true)
+  }, [])
+
+  const returnAddSourceFocus = useCallback(() => {
+    const focus = addSourceFocusRef.current
+    addSourceFocusRef.current = null
+    if (!focus) return
+
+    // The empty-state action can disappear after the dialog has already closed.
+    const { primary, fallback, added } = focus
+    if (fallback?.isConnected && (added || !primary?.isConnected)) fallback.focus()
+    else if (primary?.isConnected) primary.focus()
   }, [])
 
   const openSkillMarketplaceDialog = useCallback(() => {
@@ -243,13 +282,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
   }, [])
 
   const handleCreateMcpServers = useCallback(
-    async (dtos: CreateMcpServerDto[]): Promise<McpServer[]> => {
-      const created: McpServer[] = []
-      for (const dto of dtos) {
-        created.push(await addMcpServer(dto))
-      }
-      return created
-    },
+    (dtos: CreateMcpServerDto[]) => createMcpServersSequentially(dtos, addMcpServer),
     [addMcpServer]
   )
 
@@ -318,6 +351,7 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         initialTab={mcpDialogOpts.tab}
         initialJson={mcpDialogOpts.json}
         onCreateServers={handleCreateMcpServers}
+        onImportServers={importMcpServers}
         onCreated={(servers, opts) => {
           const first = servers[0]
           if (opts?.openDetail && first) {
@@ -335,10 +369,11 @@ export function ExtensionsProvider({ children }: PropsWithChildren) {
         open={addSourceOpen}
         onClose={() => setAddSourceOpen(false)}
         onAdded={() => {
+          if (addSourceFocusRef.current) addSourceFocusRef.current.added = true
           setAddSourceOpen(false)
           toast.success(t('extensions.sources.added_success'))
         }}
-        onReturnFocus={() => {}}
+        onReturnFocus={returnAddSourceFocus}
       />
     </ExtensionsContext>
   )

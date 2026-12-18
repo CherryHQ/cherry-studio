@@ -86,8 +86,9 @@ unchanged. A tool with an unresolved or external reference reached by the Google
 notification names it while the request continues with the remaining tools. A forced
 choice of an omitted tool is reset to automatic selection. The same omission rule
 applies when promotion would lose a nested resource scope or shared references
-exceed the local expansion limits. These limits do not reproduce the adapter's
-full serialized-size accounting.
+exceed the Google adapter's node, size, or depth budgets. The preflight accounts
+for both raw schema metadata and repeated reference expansion after enum and
+`anyOf.required` normalization.
 For native Gemini, the middleware also normalizes reachable `anyOf[*].required`
 constraints and reports the tool name and branch location before sending the
 request if a constraint cannot be safely normalized.
@@ -291,6 +292,13 @@ is not subtracted. An undefined raw limit remains omitted, so unknown
 Anthropic-compatible non-Claude models can defer to the endpoint instead of
 inheriting an SDK fallback; unrecognized Claude aliases retain the SDK's Claude
 fallback because Anthropic requires `max_tokens`.
+
+For LM Studio's Anthropic Messages endpoint, its transport wrapper
+(`src/main/ai/provider/lmstudio/`) resolves the active context window from
+`/api/v1/models` when an outgoing `/v1/messages` request omits `max_tokens`, injects
+an 80% output budget (falling back to the configured `contextWindow` and finally
+`8192` only when no window is known), and bypasses the lookup whenever an explicit
+or catalog `max_tokens` is already present.
 
 Flat provider params and request-body service tier values are collected as data
 until sampling filtering finishes. Only then is a request-local fetch wrapper

@@ -371,6 +371,28 @@ describe('Artboard', () => {
   })
 
   describe('prompt bar', () => {
+    it.each([
+      ['2.5K', '2.5K → 2560×2560'],
+      [undefined, '2560×2560']
+    ])('shows only the saved FLUX resolution (%s) alongside returned pixels', (requestedSize, label) => {
+      const outputModel = { providerId: 'openrouter', model: 'black-forest-labs/flux-3-1-image' }
+      const painting = makePainting({ ...outputModel, requestedSize, params: { resolution: '2.5K' } })
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: null, sizeLabel: '2.5K' })
+      const { rerender } = render(<Artboard painting={painting} isLoading={false} outputModel={outputModel} />)
+      loadDisplayedImage(2560, 2560)
+      expect(screen.getByText(outputModel.model + ' · ' + label)).toBeVisible()
+      mockUsePaintingSizeInfo.mockReturnValue({ ratio: null, sizeLabel: '4K' })
+      rerender(
+        <Artboard
+          painting={{ ...painting, params: { resolution: '4K' } }}
+          isLoading={false}
+          outputModel={outputModel}
+        />
+      )
+      expect(screen.getByText(outputModel.model + ' · ' + label)).toBeVisible()
+      if (!requestedSize) expect(screen.queryByText(/→/)).toBeNull()
+    })
+
     it('keeps 1792×1024 after switching away and back twice without submitting', () => {
       const outputModel = { providerId: 'openai', model: 'dall-e-3' }
       const painting = makePainting({ ...outputModel, requestedSize: '1792x1024' })

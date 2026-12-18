@@ -334,21 +334,19 @@ export function useModelSelectorData({
       displayGroupsById.get(groupId)?.actions.push(action)
     }
     const displayGroups = [...displayGroupsById.values()]
+    // Favorites and all providers share one list, so matching names need labels across sections.
+    const duplicateModelNames = getDuplicateModelNames([...tagFilteredModelsByProvider.values()].flat())
 
     if (searchText.length === 0 && showPinnedModels && pinnedIdSet.size > 0) {
-      const pinnedModels = pinnedIds.flatMap((modelId) => {
+      const pinnedItems = pinnedIds.flatMap((modelId) => {
         const model = selectableModelsById.get(modelId)
         const provider = model ? providerById.get(model.providerId) : undefined
         if (!model || !provider || !finalModelFilter(model)) {
           return []
         }
 
-        return [{ model, provider }]
+        return [createModelItem(model, provider, 'pinned', true, duplicateModelNames.has(model.name))]
       })
-      const pinnedDuplicateNames = getDuplicateModelNames(pinnedModels.map(({ model }) => model))
-      const pinnedItems = pinnedModels.map(({ model, provider }) =>
-        createModelItem(model, provider, 'pinned', true, pinnedDuplicateNames.has(model.name))
-      )
 
       if (pinnedItems.length > 0) {
         items.push({
@@ -364,14 +362,13 @@ export function useModelSelectorData({
       const visibleModels = group.models.filter(
         ({ model }) => !showPinnedModels || searchText.length > 0 || !pinnedIdSet.has(model.id)
       )
-      const groupDuplicateNames = getDuplicateModelNames(visibleModels.map(({ model }) => model))
       const modelRows = visibleModels.map(({ model, provider }) =>
         createModelItem(
           model,
           provider,
           'provider',
           showPinnedModels && pinnedIdSet.has(model.id),
-          groupDuplicateNames.has(model.name)
+          duplicateModelNames.has(model.name)
         )
       )
       const rows: ModelSelectorNavigableItem[] = [...modelRows, ...group.actions]

@@ -21,6 +21,14 @@
     "./ui/right-panel": {
       "types": "./src/ui/rightPanel.ts",
       "default": "./src/ui/rightPanel.ts"
+    },
+    "./domain/command-target": {
+      "types": "./src/domain/commandTarget.ts",
+      "default": "./src/domain/commandTarget.ts"
+    },
+    "./ui/menu": {
+      "types": "./src/ui/menu.ts",
+      "default": "./src/ui/menu.ts"
     }
   },
   "scripts": {
@@ -28,7 +36,8 @@
     "typecheck": "pnpm --workspace-root exec tsrs --noEmit -p packages/protocol/tsconfig.json"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
+    "@typescript/native": "npm:typescript@7.1.1-rc",
+    "typescript": "7.1.1-rc",
     "vitest": "^5.1.2"
   }
 }

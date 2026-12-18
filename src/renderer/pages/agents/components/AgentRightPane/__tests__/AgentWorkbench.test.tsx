@@ -8,8 +8,9 @@ import { type PropsWithChildren, type ReactNode, StrictMode, useEffect, useSyncE
 import { SWRConfig } from 'swr'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { type PluginUiHostBridge, PluginUiHostProvider } from '@cherrystudio/plugin-sdk/host'
 import { defineUiPlugin } from '@cherrystudio/plugin-sdk/ui'
-import { agentRightPanelSlot } from '@cherrystudio/plugin-sdk/ui/agent'
+import { agentRightPanelSlot, type AgentRightPanelSlotContribution } from '@cherrystudio/plugin-sdk/ui/agent'
 import type * as CherryUi from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { useRightPanelActions, useRightPanelState } from '@renderer/components/chat/panes/Shell'
@@ -264,6 +265,11 @@ vi.mock('@renderer/components/chat/shell/RightPaneHost', () => ({
   }
 }))
 
+vi.mock('@renderer/components/chat/panes/profile', () => ({
+  PROFILE_PANE_ID: 'profile',
+  AgentProfilePane: () => <input aria-label="Profile selection" />
+}))
+
 vi.mock('@renderer/components/chat/shell/BottomPaneHost', () => ({
   BottomPaneHost: ({
     children,
@@ -404,6 +410,14 @@ function WebviewFocusProbe({ focused }: { focused: boolean }) {
   return null
 }
 
+const testPluginHostBridge: PluginUiHostBridge = {
+  invokeRpc: async () => null,
+  subscribeEvent: () => () => {},
+  usePersistCache: (_pluginId, _key, initialValue) => [initialValue, () => {}] as const,
+  useContextKey: () => {},
+  useTranslation: () => ({ t: (key) => key })
+}
+
 function TestWorkbenchHarness({
   sessionId = 'session-wb',
   workspacePath = '/tmp/workbench-ws',
@@ -411,6 +425,7 @@ function TestWorkbenchHarness({
   routeActive = true,
   activeTabId = 'tab-agent',
   webviewFocused = false,
+  sessionList,
   extraChildren
 }: {
   sessionId?: string | null
@@ -419,46 +434,50 @@ function TestWorkbenchHarness({
   routeActive?: boolean
   activeTabId?: string
   webviewFocused?: boolean
+  sessionList?: ReactNode
   extraChildren?: ReactNode
 }) {
   return (
-    <CommandContextKeyProvider>
-      <CommandProvider>
-        <WebviewFocusProbe focused={webviewFocused} />
-        <TabsContext
-          value={
-            {
-              tabs: [{ id: 'tab-agent', type: 'route', url: '/agents', title: 'Agent' }],
-              activeTabId
-            } as TabsContextValue
-          }>
-          <TabIdContext value="tab-agent">
-            <TabRouteActiveContext value={routeActive}>
-              <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
-                <FileEditSessionProvider>
-                  <div data-chat-app-shell-main-region style={{ width: '1200px', height: '800px' }}>
-                    <AgentRightPane.Scope
-                      sessionId={sessionId ?? undefined}
-                      agentId="agent-1"
-                      workspacePath={workspacePath ?? undefined}
-                      workspaceType="user"
-                      browserEnabled={browserEnabled}
-                      messages={[]}
-                      partsByMessageId={{}}>
-                      <ToolbarHost browserEnabled={browserEnabled} />
-                      <PanelStateProbe />
-                      {extraChildren}
-                      <AgentRightPane.BottomViewport />
-                      <AgentRightPane.Viewport />
-                    </AgentRightPane.Scope>
-                  </div>
-                </FileEditSessionProvider>
-              </SWRConfig>
-            </TabRouteActiveContext>
-          </TabIdContext>
-        </TabsContext>
-      </CommandProvider>
-    </CommandContextKeyProvider>
+    <PluginUiHostProvider bridge={testPluginHostBridge}>
+      <CommandContextKeyProvider>
+        <CommandProvider>
+          <WebviewFocusProbe focused={webviewFocused} />
+          <TabsContext
+            value={
+              {
+                tabs: [{ id: 'tab-agent', type: 'route', url: '/agents', title: 'Agent' }],
+                activeTabId
+              } as TabsContextValue
+            }>
+            <TabIdContext value="tab-agent">
+              <TabRouteActiveContext value={routeActive}>
+                <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryCount: 0 }}>
+                  <FileEditSessionProvider>
+                    <div data-chat-app-shell-main-region style={{ width: '1200px', height: '800px' }}>
+                      <AgentRightPane.Scope
+                        resourcePane={sessionList ? { label: 'Sessions', node: sessionList } : null}
+                        sessionId={sessionId ?? undefined}
+                        agentId="agent-1"
+                        workspacePath={workspacePath ?? undefined}
+                        workspaceType="user"
+                        browserEnabled={browserEnabled}
+                        messages={[]}
+                        partsByMessageId={{}}>
+                        <ToolbarHost browserEnabled={browserEnabled} />
+                        <PanelStateProbe />
+                        {extraChildren}
+                        <AgentRightPane.BottomViewport />
+                        <AgentRightPane.Viewport />
+                      </AgentRightPane.Scope>
+                    </div>
+                  </FileEditSessionProvider>
+                </SWRConfig>
+              </TabRouteActiveContext>
+            </TabIdContext>
+          </TabsContext>
+        </CommandProvider>
+      </CommandContextKeyProvider>
+    </PluginUiHostProvider>
   )
 }
 
@@ -708,6 +727,60 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     const hints = prefStore.getPref('agent.workbench.hints') as AgentWorkbenchHintsConfig
     expect(hints.launcherHintDismissed).toBe(true)
     expect(hints.hasMovedDock).toBe(true)
+  })
+
+  it('hands focus to New tab and replaces it with Browser on B despite inactive overlays', async ({
+    onTestFinished
+  }) => {
+    onTestFinished(() => browserRuntime.close('session-wb'))
+    terminalState.resources = []
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        extraChildren={
+          <>
+            <div role="dialog" data-state="closed" hidden inert />
+            <div role="menu" data-state="closed" />
+            <div style={{ display: 'none' }}>
+              <div role="dialog" />
+            </div>
+            <div role="dialog" data-onboarding-guide="test" />
+          </>
+        }
+      />
+    )
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+    await openLauncherViaPlus(user)
+
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(/^files,new-tab:right$/)
+    expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus()
+    await user.keyboard('b')
+    expect(screen.getByTestId('probe-right-keys')).toHaveTextContent(/^files,browser:[^,]+$/)
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent(/^browser:/)
+  })
+
+  it.each(['dialog', 'alertdialog', 'menu'])('keeps focus in an open %s when New tab is requested', async (role) => {
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness extraChildren={<div role={role} data-state="open" tabIndex={-1} />} />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-files'))
+
+    const overlay = screen.getByRole(role)
+    overlay.focus()
+    fireEvent.click(screen.getByTestId('agent-resources-plus'))
+    expect(screen.getByTestId('probe-right-active')).toHaveTextContent('new-tab:right')
+    expect(overlay).toHaveFocus()
+  })
+
+  it('hands focus to New tab when leaving the terminal dock hint', async () => {
+    const user = userEvent.setup()
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-terminal'))
+    expect(await screen.findByTestId('workbench-terminal-dock-hint')).toBeInTheDocument()
+    await openLauncherViaPlus(user)
+    expect(screen.getByTestId('agent-workbench-launcher')).toHaveFocus()
   })
 
   it('AC4: progressive discovery hints show once anchored to the terminal tab without stealing focus, stop after dismissal/use/opt-out, and tab tooltip describes drag & menus', async () => {
@@ -998,6 +1071,184 @@ describe('AgentWorkbench (AC1–AC4, AC7, AC9–AC11)', () => {
     expect(screen.getByTestId('right-pane')).toHaveAttribute('data-open', 'false')
     expect(screen.getByTestId('bottom-pane')).toHaveAttribute('data-open', 'true')
     expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('preserves built-in profile and session state across switches and reopening', async () => {
+    function ClosePanel() {
+      const actions = useRightPanelActions()
+      return (
+        <button type="button" onClick={actions.close}>
+          Close profile
+        </button>
+      )
+    }
+    const user = userEvent.setup()
+    render(
+      <TestWorkbenchHarness
+        sessionList={<input aria-label="Session search" />}
+        extraChildren={
+          <>
+            <ExplicitPluginTrigger panelId="resources" />
+            <ExplicitPluginTrigger panelId="profile" />
+            <ClosePanel />
+          </>
+        }
+      />
+    )
+    const sessions = screen.getByTestId('open-explicit-resources')
+    await user.click(sessions)
+    await user.type(screen.getByRole('textbox', { name: 'Session search' }), 'alpha')
+    const open = screen.getByTestId('open-explicit-profile')
+    await user.click(open)
+    await user.type(screen.getByRole('textbox', { name: 'Profile selection' }), 'Outputs')
+    await user.click(screen.getByRole('button', { name: 'Close profile' }))
+    expect(screen.queryByRole('textbox', { name: 'Profile selection' })).toBeNull()
+    await user.click(open)
+    expect(screen.getByRole('textbox', { name: 'Profile selection' })).toHaveValue('Outputs')
+    await user.click(sessions)
+    expect(screen.getByRole('textbox', { name: 'Session search' })).toHaveValue('alpha')
+  })
+
+  it.each(['keep', 'close'] as const)(
+    'gives the workbench sole ownership of %s panels behind the agent profile',
+    async (selected) => {
+      const user = userEvent.setup()
+      registerCustomPlugin(
+        defineUiPlugin({
+          id: 'plugin.profile-test',
+          setup(ctx) {
+            for (const whenHidden of ['keep', 'close'] as const) {
+              ctx.slots.register(agentRightPanelSlot, {
+                id: 'draft-' + whenHidden,
+                icon: Puzzle,
+                whenHidden,
+                resolve: (scope) => ({ instanceKey: scope.sessionId, title: whenHidden, readiness: 'ready' }),
+                component: () => <input aria-label={'Draft ' + whenHidden} />
+              })
+            }
+          }
+        })
+      )
+      render(<TestWorkbenchHarness extraChildren={<ExplicitPluginTrigger panelId="profile" />} />)
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      await user.click(screen.getByTestId('workbench-tool-tile-draft-keep'))
+      const draft = screen.getByLabelText('Draft keep')
+      await user.type(draft, 'saved')
+      if (selected === 'close') {
+        await openLauncherViaPlus(user)
+        await user.click(screen.getByTestId('workbench-tool-tile-draft-close'))
+        expect(screen.getByLabelText('Draft close')).toBeVisible()
+      }
+      await user.click(screen.getByTestId('open-explicit-profile'))
+      expect(screen.getByTestId('probe-panel-id')).toHaveTextContent('profile')
+      expect(screen.queryByLabelText('Draft close')).toBeNull()
+      expect(screen.getAllByLabelText('Draft keep')).toHaveLength(1)
+      expect(draft).toHaveValue('saved')
+      expect(draft).not.toBeVisible()
+    }
+  )
+
+  it.each(['bottom', 'right'] as const)('retains plugin state while the %s dock is collapsed', async (group) => {
+    const user = userEvent.setup()
+    registerCustomPlugin(
+      defineUiPlugin({
+        id: 'plugin.draft',
+        setup(ctx) {
+          ctx.slots.register(agentRightPanelSlot, {
+            id: 'draft',
+            icon: Puzzle,
+            whenHidden: 'keep',
+            resolve: (scope) => ({ instanceKey: scope.sessionId, title: 'Draft', readiness: 'ready' }),
+            component: () => <input aria-label="Draft" />
+          })
+        }
+      })
+    )
+    render(<TestWorkbenchHarness />)
+    const toggle = screen.getByTestId(group === 'bottom' ? 'agent-workbench-bottom-toggle' : 'agent-workbench-toggle')
+    await user.click(toggle)
+    await user.click(screen.getByTestId('workbench-tool-tile-draft'))
+    const draft = screen.getByRole('textbox', { name: 'Draft' })
+    await user.type(draft, 'local edits')
+    await user.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByRole('textbox', { name: 'Draft' })).toBeNull()
+    await user.click(toggle)
+    expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('local edits')
+    await user.click(toggle)
+    act(() => uiPluginRegistry.disablePlugin('plugin.draft'))
+    expect(draft).not.toBeInTheDocument()
+  })
+
+  it.each(['keep', 'close'] as const)(
+    'honors plugin whenHidden=%s across tab switches and releases disabled panels',
+    async (whenHidden) => {
+      const user = userEvent.setup()
+      const panel: AgentRightPanelSlotContribution = {
+        id: 'inspector',
+        icon: Puzzle,
+        whenHidden,
+        resolve: (scope) => ({ instanceKey: scope.sessionId, title: 'Inspector', readiness: 'ready' }),
+        component: () => <input aria-label="Draft" />
+      }
+      registerCustomPlugin(
+        defineUiPlugin({
+          id: 'plugin.inspector',
+          setup(ctx) {
+            ctx.slots.register(agentRightPanelSlot, panel)
+          }
+        })
+      )
+      render(<TestWorkbenchHarness />)
+      await user.click(screen.getByTestId('agent-workbench-toggle'))
+      await user.click(screen.getByTestId('workbench-tool-tile-inspector'))
+      const draft = screen.getByRole('textbox', { name: 'Draft' })
+      await user.type(draft, 'local edits')
+      await openLauncherViaPlus(user)
+      if (whenHidden === 'keep') {
+        expect(draft).toBeInTheDocument()
+        expect(draft).not.toBeVisible()
+      } else {
+        expect(draft).not.toBeInTheDocument()
+      }
+      act(() => registerCustomPlugin(defineUiPlugin({ id: 'plugin.unrelated', setup() {} })))
+      await user.click(screen.getByRole('tab', { name: 'Inspector' }))
+      expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue(whenHidden === 'keep' ? 'local edits' : '')
+      act(() => {
+        uiPluginRegistry.disablePlugin('plugin.inspector')
+        uiPluginRegistry.enablePlugin('plugin.inspector')
+      })
+      const fresh = screen.getByRole('textbox', { name: 'Draft' })
+      expect(fresh).toHaveValue('')
+      await openLauncherViaPlus(user)
+      act(() => uiPluginRegistry.disablePlugin('plugin.inspector'))
+      expect(fresh).not.toBeInTheDocument()
+    }
+  )
+
+  it('retains the same sandboxed frame while its workbench tab is hidden', async () => {
+    const user = userEvent.setup()
+    customPluginDisposables.push(
+      uiPluginRegistry.registerManifest({
+        id: 'fixture.web',
+        engines: { cherry: 1 },
+        execution: 'sandboxed-ui',
+        contributes: {
+          panels: [
+            { id: 'preview', title: 'Preview', view: { mode: 'webview', entry: '<p>Preview</p>', whenHidden: 'keep' } }
+          ]
+        }
+      })
+    )
+    render(<TestWorkbenchHarness />)
+    await user.click(screen.getByTestId('agent-workbench-toggle'))
+    await user.click(screen.getByTestId('workbench-tool-tile-plugin.fixture.web.preview'))
+    const frame = screen.getByTitle('plugin.fixture.web.preview')
+    await openLauncherViaPlus(user)
+    expect(frame).not.toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Preview' }))
+    expect(screen.getByTitle('plugin.fixture.web.preview')).toBe(frame)
+    expect(frame).toBeVisible()
   })
 
   it('AC7: opted-in plugin appears with one-visit New badge when installed dynamically; unlisted plugin stays explicit-only; disabling active plugin closes cleanly', async () => {

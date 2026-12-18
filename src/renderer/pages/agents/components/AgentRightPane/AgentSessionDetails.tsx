@@ -5,15 +5,18 @@ import { useTranslation } from 'react-i18next'
 import { Button, Popover, PopoverContent, PopoverTrigger, ScrollArea, Tooltip } from '@cherrystudio/ui'
 import { cn } from '@renderer/utils/style'
 
+import { useOptionalSessionMcpActivity } from './SessionMcpConnectorsSection'
 import { AgentSessionDetailsContext, useAgentSessionDetails } from './useAgentSessionDetails'
 
 export function AgentSessionDetailsProvider({
   sessionId,
   available,
+  indicator = null,
   children
 }: {
   sessionId?: string
   available: boolean
+  indicator?: 'warning' | 'active' | null
   children: ReactNode
 }) {
   const [presentation, setPresentation] = useState({ sessionId, available, popupOpen: false })
@@ -39,13 +42,14 @@ export function AgentSessionDetailsProvider({
     () => ({
       available,
       popupOpen: available && presentation.popupOpen,
+      indicator,
       triggerRef,
       suppressCloseFocusRef,
       setOpen,
       openDetails,
       dismissPopup
     }),
-    [presentation.popupOpen, available, setOpen, openDetails, dismissPopup]
+    [presentation.popupOpen, available, indicator, setOpen, openDetails, dismissPopup]
   )
   return (
     <AgentSessionDetailsContext value={state}>
@@ -58,13 +62,22 @@ export function AgentSessionDetailsProvider({
 
 export function AgentSessionDetailsToggle({
   children,
-  buttonClassName
+  buttonClassName,
+  indicator
 }: {
   children: ReactNode
   buttonClassName?: string
+  indicator?: 'warning' | 'active' | null
 }) {
   const { t } = useTranslation()
   const state = useAgentSessionDetails()
+  const sessionMcpActivity = useOptionalSessionMcpActivity()
+  const candidates = [indicator, state.indicator, sessionMcpActivity?.indicator]
+  const effectiveIndicator: 'warning' | 'active' | null = candidates.includes('warning')
+    ? 'warning'
+    : candidates.includes('active')
+      ? 'active'
+      : null
   if (!state.available) return null
   const label = t('agent.right_pane.tabs.details')
   const button = (
@@ -73,8 +86,18 @@ export function AgentSessionDetailsToggle({
       size="icon-sm"
       variant="ghost"
       aria-label={label}
-      className={cn('text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground', buttonClassName)}>
+      className={cn(
+        'relative text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground',
+        buttonClassName
+      )}>
       <ListCollapse className="size-3.5" />
+      {effectiveIndicator && (
+        <span
+          aria-hidden="true"
+          data-testid="agent-details-indicator"
+          className={`absolute top-1 right-1 size-1.5 rounded-full ${effectiveIndicator === 'warning' ? 'bg-warning' : 'bg-primary'}`}
+        />
+      )}
     </Button>
   )
   return (

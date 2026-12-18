@@ -55,6 +55,20 @@
       "description": "Stable native application identities explicitly allowed for Computer Use on this installation"
     },
     {
+      "targetKey": "app.computer_use.agent_control.pointer_activity",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Observe pointer clicks and scrolling in controlled macOS applications"
+    },
+    {
+      "targetKey": "app.computer_use.agent_control.locked_use",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Require the signed Locked Use components for macOS desktop control tasks"
+    },
+    {
       "targetKey": "app.computer_use.agent_control.global_input",
       "type": "boolean",
       "defaultValue": false,
@@ -433,6 +447,13 @@
       "description": "Left sidebar shortcuts, an ordered list of generic resource targets with provider-owned activation"
     },
     {
+      "targetKey": "ui.tabs.connected",
+      "type": "boolean",
+      "defaultValue": false,
+      "status": "classified",
+      "description": "Visually connect the active tab to the content area"
+    },
+    {
       "targetKey": "ui.launchpad.app_order",
       "type": "PreferenceTypes.SidebarFavorite[]",
       "defaultValue": [],
@@ -487,6 +508,13 @@
       "defaultValue": true,
       "status": "classified",
       "description": "Exponential backoff between retry attempts (v2 新增，非迁移)"
+    },
+    {
+      "targetKey": "image.retry.max_attempts",
+      "type": "number",
+      "defaultValue": 2,
+      "status": "classified",
+      "description": "Max direct image-generation retries for transient errors; 0 disables retries (v2 新增，非迁移)"
     },
     {
       "targetKey": "chat.context_settings.enabled",
@@ -1699,6 +1727,14 @@
         },
         {
           "id": "desktop_control",
+          "visible": true
+        },
+        {
+          "id": "mcp_servers",
+          "visible": true
+        },
+        {
+          "id": "automations",
           "visible": true
         },
         {

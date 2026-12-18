@@ -442,6 +442,7 @@ function GenericToolBlockView({
         </ScrollArea>
       )
     case 'diff':
+      if (block.changeKind === 'unknown') return <ClickableFilePath path={block.path} />
       return (
         <div className="space-y-1.5">
           <ClickableFilePath path={block.path} />

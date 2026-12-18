@@ -85,6 +85,7 @@ export const ToolContentBlockSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('diff'),
     path: z.string(),
+    changeKind: z.enum(['added', 'deleted', 'unknown']).optional(),
     oldText: z.string().nullish(),
     newText: z.string(),
     oldStartLine: z.number().int().positive().optional(),
@@ -160,6 +161,8 @@ export const CanonicalCoreToolCallSchema = z.discriminatedUnion('kind', [
   }),
   z.object({
     kind: z.literal('write'),
+    /** Only set when the driver reports an explicit file creation. */
+    created: z.literal(true).optional(),
     filePath: z.string().optional(),
     content: z.string().optional(),
     ...commonToolFields

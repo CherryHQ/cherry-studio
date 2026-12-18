@@ -84,7 +84,7 @@ src/main/ai/
 │   ├── nativeSubmission.ts       ← input-to-context admission and outcome state transitions
 │   ├── fork/                     ← independent fork publication & edit/fork action resolution
 │   └── persistence/              ← AgentSessionMessageBackend (reply + checkpoint writes)
-├── agents/                       ← AgentLifecycleService, AgentJobsService, runAgentTask, prompt, heartbeat, builtin/
+├── agents/                       ← AgentLifecycleService, AgentJobsService, runAgentTask, prompt, builtin/
 ├── channels/                     ← ChannelManager + IM adapters (discord/feishu/qq/slack/telegram/wechat/wecom) + security/
 ├── streamManager/                ← AiStreamManager + listeners + persistence backends
 │   ├── AiStreamManager.ts        ← active-stream registry and dispatch owner
