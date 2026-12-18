@@ -119,7 +119,6 @@ import {
   ComposerPanelSymbol,
   type ComposerSuggestionSource,
   type ComposerUnifiedPanelControl,
-  type ComposerUnifiedPanelResourceProvider,
   type ComposerUnifiedPanelSelectHandler,
   createComposerSuggestionQuickPanelItem,
   createUnifiedPanelSubmenuItems,
@@ -390,7 +389,6 @@ export interface ComposerSurfaceProps {
   resolveKnowledgeBaseMarker?: (marker: string) => ComposerDraftToken | null | undefined
   suggestionSources?: readonly ComposerSuggestionSource[]
   agentSlashCommands?: readonly SlashCompletionCommand[]
-  resourceProvider?: ComposerUnifiedPanelResourceProvider
   queueContent?: React.ReactNode
   rootPanelLeadingItems?: readonly QuickPanelListItem[]
   rootPanelAdditionalItems?: readonly QuickPanelListItem[]
@@ -519,26 +517,6 @@ function hasComposerTokenBeforeSelection(editor: Editor) {
   if (!selection.empty) return false
 
   return selection.$from.nodeBefore?.type.name === COMPOSER_TOKEN_NODE_NAME
-}
-
-function getComposerUnifiedPanelSearchText(
-  inputAdapter: QuickPanelInputAdapter | undefined,
-  queryAnchor: number | undefined,
-  triggerInfo: QuickPanelTriggerInfo | undefined
-) {
-  if (!inputAdapter || queryAnchor === undefined) return ''
-
-  const text = inputAdapter.getText()
-  const cursorOffset = inputAdapter.getCursorOffset?.() ?? text.length
-  if (cursorOffset <= queryAnchor) return ''
-
-  const rawSearchText = text.slice(queryAnchor, cursorOffset)
-  const triggerSymbol = triggerInfo?.type === 'input' ? triggerInfo.originalText?.slice(0, 1) : undefined
-
-  if (triggerSymbol && rawSearchText.startsWith(triggerSymbol)) {
-    return rawSearchText.slice(triggerSymbol.length)
-  }
-  return rawSearchText
 }
 
 const getTokenIds = (tokens: readonly ComposerDraftToken[]) => new Set(tokens.map((token) => token.id))
@@ -746,7 +724,6 @@ export default function ComposerSurfaceRuntime({
   resolveKnowledgeBaseMarker,
   suggestionSources = EMPTY_SUGGESTION_SOURCES,
   agentSlashCommands,
-  resourceProvider,
   queueContent,
   rootPanelLeadingItems,
   rootPanelAdditionalItems,
@@ -1214,7 +1191,6 @@ export default function ComposerSurfaceRuntime({
   ])
 
   const rootPanelOpenRefreshRequestedRef = useRef(false)
-  const unifiedResourceRequestRef = useRef(0)
   const unifiedPanelListRefreshKeyRef = useRef<
     | {
         signature: string
@@ -1223,7 +1199,6 @@ export default function ComposerSurfaceRuntime({
       }
     | undefined
   >(undefined)
-  const [unifiedResourceItems, setUnifiedResourceItems] = useState<QuickPanelListItem[]>()
   // Per-pluginKey record of the last generation the source itself was active at.
   // Read by onExit so a stale exit cannot borrow another source's active generation
   // (e.g. when two root sources' onActiveChange/onExit interleave across microtasks).
@@ -1239,7 +1214,6 @@ export default function ComposerSurfaceRuntime({
     getToolLaunchers,
     onRootPanelOpen,
     onToolLauncherSelect,
-    resourceProvider,
     rootPanelLeadingItems,
     rootPanelAdditionalItems,
     pinnedLauncherIdSet
@@ -1254,14 +1228,12 @@ export default function ComposerSurfaceRuntime({
       initialSearchText,
       inputAdapter,
       queryAnchor,
-      resourceItems,
       triggerInfo,
       includePinnedLaunchers = false
     }: {
       initialSearchText?: string
       inputAdapter?: QuickPanelInputAdapter
       queryAnchor?: number
-      resourceItems?: readonly QuickPanelListItem[]
       triggerInfo?: QuickPanelTriggerInfo
       includePinnedLaunchers?: boolean
     }): QuickPanelOpenOptions => {
@@ -1282,7 +1254,6 @@ export default function ComposerSurfaceRuntime({
         title: t('settings.quickPanel.title'),
         leadingItems: rootPanelLeadingItems,
         additionalItems: rootPanelAdditionalItems,
-        resourceItems,
         queryAnchor,
         triggerInfo,
         initialSearchText,
@@ -1290,81 +1261,6 @@ export default function ComposerSurfaceRuntime({
       })
     },
     [getQuickPanel, rootSuggestionStateRef, t]
-  )
-
-  const loadUnifiedResourceItems = useCallback(
-    async ({
-      inputAdapter,
-      queryAnchor,
-      searchText,
-      triggerInfo
-    }: {
-      inputAdapter?: QuickPanelInputAdapter
-      queryAnchor?: number
-      searchText: string
-      triggerInfo?: QuickPanelTriggerInfo
-    }) => {
-      const trimmedQuery = searchText.trim()
-      const requestId = ++unifiedResourceRequestRef.current
-      const { resourceProvider } = rootSuggestionStateRef.current
-      const quickPanel = getQuickPanel()
-      const panelGeneration = quickPanel.getPanelGeneration()
-
-      if (!resourceProvider || trimmedQuery.length === 0) {
-        setUnifiedResourceItems(undefined)
-        return
-      }
-
-      let resourceItems: QuickPanelListItem[]
-      try {
-        resourceItems = await resourceProvider(trimmedQuery, {
-          inputAdapter,
-          quickPanel,
-          queryAnchor,
-          searchText: trimmedQuery,
-          triggerInfo
-        })
-      } catch {
-        if (requestId !== unifiedResourceRequestRef.current) return
-        if (
-          quickPanel.getPanelGeneration() !== panelGeneration ||
-          !quickPanel.isVisible ||
-          quickPanel.symbol !== ComposerPanelSymbol.Root
-        ) {
-          return
-        }
-
-        setUnifiedResourceItems(undefined)
-        quickPanel.updateList(
-          createUnifiedPanelOptions({
-            inputAdapter,
-            queryAnchor,
-            resourceItems: [],
-            triggerInfo
-          }).list
-        )
-        return
-      }
-      if (requestId !== unifiedResourceRequestRef.current) return
-      if (
-        quickPanel.getPanelGeneration() !== panelGeneration ||
-        !quickPanel.isVisible ||
-        quickPanel.symbol !== ComposerPanelSymbol.Root
-      ) {
-        return
-      }
-
-      setUnifiedResourceItems(resourceItems.length ? resourceItems : undefined)
-      quickPanel.updateList(
-        createUnifiedPanelOptions({
-          inputAdapter,
-          queryAnchor,
-          resourceItems,
-          triggerInfo
-        }).list
-      )
-    },
-    [createUnifiedPanelOptions, getQuickPanel, rootSuggestionStateRef]
   )
 
   const openUnifiedComposerPanel = useCallback(
@@ -1383,12 +1279,10 @@ export default function ComposerSurfaceRuntime({
     }) => {
       const { onRootPanelOpen } = rootSuggestionStateRef.current
       if (triggerInfo.type === 'button' && onRootPanelOpen) startTransition(onRootPanelOpen)
-      setUnifiedResourceItems(undefined)
       const options = createUnifiedPanelOptions({
         initialSearchText,
         inputAdapter,
         queryAnchor,
-        resourceItems: [],
         triggerInfo
       })
       getQuickPanel().open({ ...options, onClose, footerActions: getFooterActions(options.symbol) })
@@ -1417,7 +1311,6 @@ export default function ComposerSurfaceRuntime({
         initialSearchText: searchText,
         inputAdapter,
         queryAnchor,
-        resourceItems: [],
         triggerInfo,
         includePinnedLaunchers: true
       })
@@ -2393,7 +2286,6 @@ export default function ComposerSurfaceRuntime({
     const currentQuickPanel = getQuickPanel()
     const nextList = createUnifiedPanelOptions({
       inputAdapter,
-      resourceItems: unifiedResourceItems,
       initialSearchText: rootQuickPanelInitialSearchText,
       queryAnchor: rootQuickPanelQueryAnchor,
       triggerInfo: rootQuickPanelTriggerInfo
@@ -2431,44 +2323,7 @@ export default function ComposerSurfaceRuntime({
     rootPanelAdditionalItems,
     rootPanelLeadingItems,
     pinnedLauncherIdSet,
-    toolLaunchersVersion,
-    unifiedResourceItems
-  ])
-
-  useEffect(() => {
-    if (!isRootQuickPanelVisible || !inputAdapter) return
-
-    if (!resourceProvider) {
-      unifiedResourceRequestRef.current += 1
-      setUnifiedResourceItems(undefined)
-      return
-    }
-
-    const syncResourceItems = () => {
-      void loadUnifiedResourceItems({
-        inputAdapter,
-        queryAnchor: rootQuickPanelQueryAnchor,
-        searchText: getComposerUnifiedPanelSearchText(
-          inputAdapter,
-          rootQuickPanelQueryAnchor,
-          rootQuickPanelTriggerInfo
-        ),
-        triggerInfo: rootQuickPanelTriggerInfo
-      })
-    }
-
-    syncResourceItems()
-    return inputAdapter.subscribeInput?.((event) => {
-      if (event?.isComposing) return
-      syncResourceItems()
-    })
-  }, [
-    inputAdapter,
-    isRootQuickPanelVisible,
-    loadUnifiedResourceItems,
-    resourceProvider,
-    rootQuickPanelQueryAnchor,
-    rootQuickPanelTriggerInfo
+    toolLaunchersVersion
   ])
 
   useEffect(() => {
