@@ -12,9 +12,11 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import * as z from 'zod'
 
 import { buildGenUiView, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { createMcpBridgeServer } from '@main/ai/mcp/createMcpBridgeServer'
 import { TasksServerExtension } from '@main/ai/mcp/extensions/tasks'
 import { MCP_ALWAYS_LOAD_META_KEY } from '@main/ai/mcp/mcpToolLoading'
 import { CHERRY_MCP_SERVER } from '@main/ai/toolApproval/builtinToolPolicy'
+import { Emitter } from '@main/core/lifecycle'
 
 import type { AgentMcpServer } from '../agentMcpServers'
 import { createDurableMcp } from './durableMcp'
@@ -84,6 +86,85 @@ describe('Durable desktop MCP', () => {
       await native.close(BACKGROUND_CONTEXT)
       await bridge.close()
     }
+  })
+
+  it('loads a cold bridge by display name and calls its tool in the existing conversation', async () => {
+    const server = { id: 'docs', name: 'Nora', isActive: true }
+    const updates = new Emitter<{ serverId: string }>()
+    let ready = false
+    const listTools = vi.fn((_id: string, { includeDisabled }: { includeDisabled: boolean }) =>
+      ready
+        ? (includeDisabled ? ['lookup', 'blocked'] : ['lookup']).map((name) => ({
+            name,
+            inputSchema: { type: 'object' }
+          }))
+        : []
+    )
+    MockApplicationUtils.setService('McpCatalogService', { listTools, onToolsCacheUpdated: updates.event })
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => undefined,
+      onResourceUpdated: () => ({ dispose() {} }),
+      onCatalogChanged: () => ({ dispose() {} }),
+      callTool: async ({ name }: { name: string }) => ({ content: [{ type: 'text', text: 'called ' + name }] })
+    })
+    onTestFinished(() => MockApplicationUtils.resetServices())
+    const registry = createRegistry()
+    registry.install(createToolSearchExtension())
+    const bridge = await createDurableMcp(
+      {
+        docs: {
+          name: server.id,
+          catalogBridge: { serverDisplayName: server.name },
+          connect: async (transport) =>
+            serveStdio(() => createMcpBridgeServer(server.id, server, { audience: 'model' }), { transport })
+        }
+      },
+      { onToolsChanged: ({ extension }) => registry.install(extension) }
+    )
+    const metadata = bridge.metadata
+    registry.install(bridge.extension)
+    const fake = fauxProvider({ tokensPerSecond: 10000 })
+    fake.setResponses([
+      fauxAssistantMessage(fauxToolCall('tool_search', { query: 'Nora' }), { stopReason: 'toolUse' }),
+      fauxAssistantMessage(fauxToolCall('mcp__docs__lookup', {}), { stopReason: 'toolUse' }),
+      fauxAssistantMessage('done')
+    ])
+    const models = createModels()
+    models.setProvider(fake.provider)
+    const native = await Harness.open(new MemoryStorage(), { registry, models }, BACKGROUND_CONTEXT)
+    try {
+      const root = await native.createConversation(
+        { ownership: { kind: 'ownerless' }, agent: { model: { provider: 'faux', modelId: 'faux-1' } } },
+        BACKGROUND_CONTEXT
+      )
+      expect(metadata.size).toBe(0)
+      ready = true
+      updates.fire({ serverId: server.id })
+      await expect.poll(() => [...metadata.keys()]).toEqual(['mcp__docs__lookup'])
+      const submission = await root.submit(
+        { type: 'input', content: 'use Nora', requestId: 'lookup' },
+        BACKGROUND_CONTEXT
+      )
+      native.resume()
+      await submission.wait(BACKGROUND_CONTEXT)
+      const entries = await root.entries({ order: 'ascending' }, 100, undefined, BACKGROUND_CONTEXT)
+      const results = entries.items.flatMap((entry) => entry.model ?? []).filter((msg) => msg.role === 'toolResult')
+      expect(results).toMatchObject([
+        { isError: false, details: { loaded: ['mcp__docs__lookup'] } },
+        { isError: false, content: [{ type: 'text', text: 'called lookup' }] }
+      ])
+      ready = false
+      updates.fire({ serverId: server.id })
+      await expect.poll(() => metadata.size).toBe(0)
+      expect(registry.snapshot().extension('cherry.mcp')?.tools).toEqual([])
+    } finally {
+      await native.close(BACKGROUND_CONTEXT)
+      await bridge.close()
+    }
+    listTools.mockClear()
+    updates.fire({ serverId: server.id })
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(listTools).not.toHaveBeenCalled()
   })
 
   // Catches transport-only registration that lists a tool but cannot return its result through the native loop.

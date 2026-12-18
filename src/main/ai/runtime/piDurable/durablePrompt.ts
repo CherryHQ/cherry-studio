@@ -125,7 +125,15 @@ export async function buildDurablePrompt(pi: PiSdk, options: DurablePromptOption
     {
       key: 'mcp_instructions',
       render: () =>
-        options.mcpInstructions ? { text: options.mcpInstructions, source: { kind: 'mcp-instructions' } } : undefined
+        options.mcpInstructions
+          ? {
+              text: [
+                'MCP tools load on demand. Use tool_search with the server name or tool name to load them before calling them, or use searchTools in codemode.',
+                options.mcpInstructions
+              ].join('\n\n'),
+              source: { kind: 'mcp-instructions' }
+            }
+          : undefined
     },
     { key: 'cwd', render: () => cwd.replaceAll('\\', '/') },
     {

@@ -359,6 +359,19 @@ describe('DurableBackend retired resource reclamation', () => {
     return { primaryId, primary, siblingId, siblingInput, sibling, owner, primaryContext }
   }
 
+  it('accepts MCP replacements only from the current root', async () => {
+    const { primary, owner } = await openSiblingPair()
+    const options = vi.mocked(durableDesktopModule.prepareDurableDesktop).mock.calls[0][2]!
+    const name = `${options.namespace}/cherry.mcp`
+    const update = defineExtension({ name, tools: [] })
+    options.onExtensionUpdated?.(update)
+    expect(owner['registry'].snapshot().extension(name)?.tools).toEqual([])
+    await primary.connection.close()
+    await connectFor({ ...input, reasoningEffort: 'low' })
+    options.onExtensionUpdated?.(update)
+    expect(owner['registry'].snapshot().extension(name)).toBeUndefined()
+  })
+
   it('reclaims retired desktops and extensions across repeated rebuilds while sibling root tools keep working', async () => {
     const { primaryId, primary, siblingId, sibling, owner } = await openSiblingPair()
     const registry = owner['registry']

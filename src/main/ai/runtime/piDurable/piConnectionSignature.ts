@@ -97,7 +97,9 @@ export async function capturePiConnectionSnapshot(
     mcpServers.flatMap((server) => ('id' in server ? [server.id] : []))
   )
   const mcpTools = mcpServers.flatMap((server) =>
-    'id' in server ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false }) }] : []
+    'id' in server
+      ? [{ serverId: server.id, tools: catalog.listTools(server.id, { includeDisabled: false, audience: 'model' }) }]
+      : []
   )
   const notificationContext = resolveAgentNotificationContext(sessionId, agent.id, linkedChannel)
   const apiKeys = providerService.getApiKeys(parsed.providerId, { enabled: true })

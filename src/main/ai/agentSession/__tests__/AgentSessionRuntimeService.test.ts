@@ -36,6 +36,7 @@ import type {
 import type { StreamDoneResult, StreamErrorResult, StreamPausedResult } from '@main/ai/streamManager'
 import { AiStreamManager } from '@main/ai/streamManager/AiStreamManager'
 import { MessageRuntimeTimingCollector } from '@main/ai/streamManager/MessageRuntimeTimingCollector'
+import { Emitter } from '@main/core/lifecycle'
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { t } from '@main/i18n'
 import { MessagePartBody } from '@main/utils/MessagePartBody'
@@ -217,6 +218,7 @@ vi.mock('@application', async () => {
   return result
 })
 
+const catalogUpdates = new Emitter<{ serverId: string }>()
 const realFs = await vi.importActual<typeof FsPromises>('node:fs/promises')
 const { AgentSessionForkOperations } = await import('../fork')
 const { AgentSessionRuntimeService } = await import('../AgentSessionRuntimeService')
@@ -708,6 +710,7 @@ describe('AgentSessionRuntimeService', () => {
           terminateHeldTopicStream: mocks.terminateHeldTopicStream
         }
       }
+      if (name === 'McpCatalogService') return { onToolsCacheUpdated: catalogUpdates.event }
       if (name === 'PreferenceService') return defaultServiceInstances.PreferenceService
       if (name === 'CacheService')
         return {
@@ -3240,6 +3243,21 @@ describe('AgentSessionRuntimeService', () => {
     expect(connect).not.toHaveBeenCalled()
     expect(connection.close).not.toHaveBeenCalled()
     expect(getEntry(service).connection).toBe(connection)
+  })
+
+  it('reconciles only mounted Pi catalogs and keeps a running turn alive', async () => {
+    const service = new AgentSessionRuntimeService()
+    await service['onInit']()
+    service.beginTurn({ ...baseTurnInput, agentType: 'pi-durable' })
+    mocks.getAgent.mockReturnValue({ id: 'agent-1', type: 'pi-durable', model: baseTurnInput.modelId, mcps: ['docs'] })
+    const connection = { reconcile: vi.fn().mockResolvedValue('rebuild'), close: vi.fn() }
+    getEntry(service).connection = connection
+    catalogUpdates.fire({ serverId: 'other' })
+    expect(connection.reconcile).not.toHaveBeenCalled()
+    catalogUpdates.fire({ serverId: 'docs' })
+    await Promise.resolve()
+    expect(connection.reconcile).toHaveBeenCalledOnce()
+    expect(connection.close).not.toHaveBeenCalled()
   })
 
   it('reconciles the connection on any agent update without closing a current one', async () => {

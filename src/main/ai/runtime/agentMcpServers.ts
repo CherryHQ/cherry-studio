@@ -36,6 +36,7 @@ export interface AgentMcpServer {
   connector?: McpConnector
   id?: string
   name: string
+  catalogBridge?: { serverDisplayName: string }
   /** Serves this server over `transport`; closing the transport ends it. */
   connect(transport: Transport): Promise<unknown>
 }
@@ -119,6 +120,7 @@ export function buildAgentMcpServers(
       servers[mcpId] = {
         id: legacyServer.id,
         name: mcpId,
+        catalogBridge: { serverDisplayName: legacyServer.name },
         connector: resolveMcpConnector(legacyServer),
         connect: serveAgentMcpServer(() =>
           createMcpBridgeServer(mcpId, legacyServer, { interactionContext, audience: 'model' })

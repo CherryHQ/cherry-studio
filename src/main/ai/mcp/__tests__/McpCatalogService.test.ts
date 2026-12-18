@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BaseService } from '@main/core/lifecycle'
+import { BaseService, Emitter } from '@main/core/lifecycle'
 
 const { loggerDebug, loggerWarn } = vi.hoisted(() => ({ loggerDebug: vi.fn(), loggerWarn: vi.fn() }))
+const changes = new Emitter<{ serverId: string; kind: 'updated' }>()
 const getById = vi.fn()
 const listServers = vi.fn()
 const listTools = vi.fn()
@@ -35,7 +36,7 @@ const cacheService = {
 }
 
 const runtimeService = {
-  getServerKey: vi.fn((server: { id: string }) => `server:${server.id}`),
+  getServerKey: vi.fn((server: { id: string; baseUrl?: string }) => `server:${server.id}:${server.baseUrl}`),
   listTools,
   listToolsWithContext,
   setServerStatus: vi.fn(),
@@ -53,7 +54,7 @@ vi.mock('@application', async () => {
 })
 
 vi.mock('@data/services/McpServerService', () => ({
-  mcpServerService: { getById, list: listServers }
+  mcpServerService: { onChanged: changes.event, getById, list: listServers }
 }))
 
 vi.mock('@logger', () => ({
@@ -249,6 +250,30 @@ describe('McpCatalogService', () => {
     expect(cacheService.setShared).toHaveBeenCalledWith('mcp.tools.server-1', [])
     expect(runtimeService.setServerStatus).toHaveBeenCalledWith('server-1', 'disabled')
     expect(runtimeService.setServerStatus).not.toHaveBeenCalledWith('server-1', 'error', expect.anything())
+  })
+
+  it('retries a corrected URL immediately and keeps raw tools across policy edits', async () => {
+    const service = new McpCatalogService()
+    await service['onInit']()
+    const id = 'server-1'
+    getById.mockReturnValue(server({ baseUrl: 'http://localhost/bad' }))
+    listTools.mockRejectedValueOnce(new Error('404')).mockResolvedValue([sdkTool('search')])
+    await service.warmToolsCache(id)
+    await service.warmToolsCache(id)
+    expect(service.listTools(id)).toEqual([])
+    expect(listTools).toHaveBeenCalledTimes(1)
+    getById.mockReturnValue(server({ baseUrl: 'http://localhost/mcp' }))
+    changes.fire({ serverId: id, kind: 'updated' })
+    await service.warmToolsCache(id)
+    expect(service.listTools(id).map((tool) => tool.name)).toEqual(['search'])
+    getById.mockReturnValue(server({ baseUrl: 'http://localhost/mcp', disabledTools: ['search'] }))
+    changes.fire({ serverId: id, kind: 'updated' })
+    expect(service.listTools(id)).toEqual([])
+    expect(service.listTools(id, { includeDisabled: true })).toHaveLength(1)
+    expect(listTools).toHaveBeenCalledTimes(2)
+    getById.mockReturnValue(server({ baseUrl: 'http://localhost/other' }))
+    changes.fire({ serverId: id, kind: 'updated' })
+    expect(service.listTools(id, { includeDisabled: true })).toEqual([])
   })
 
   it('prewarms active server tools into shared cache', async () => {

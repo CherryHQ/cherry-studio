@@ -28,6 +28,7 @@ import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { assistantDataService } from '@data/services/AssistantService'
 import { mcpServerService } from '@data/services/McpServerService'
+import { McpCatalogService } from '@main/ai/mcp/McpCatalogService'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { t } from '@main/i18n'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
@@ -109,6 +110,67 @@ describe('Pi Durable desktop tools of a user Agent', () => {
     fs.rmSync(root, { recursive: true, force: true })
     MockApplicationUtils.resetServices()
     vi.restoreAllMocks()
+  })
+
+  it('recovers a namespaced desktop after backoff and enforces disabled tools on late arrivals', async () => {
+    const server = mcpServerService.create({ name: 'Nora', isActive: true, disabledTools: ['blocked'] })
+    const catalog = new McpCatalogService()
+    const listTools = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(['lookup', 'blocked', 'restricted'].map((name) => ({ name, inputSchema: { type: 'object' } })))
+    MockApplicationUtils.setService('McpCatalogService', catalog)
+    MockApplicationUtils.setService('McpRuntimeService', {
+      getConnectedServerInstructions: () => ({ serverName: server.name, text: 'Use Nora' }),
+      onCatalogChanged: () => ({ dispose() {} }),
+      onResourceUpdated: () => ({ dispose() {} }),
+      getServerKey: () => server.id,
+      setServerStatus: vi.fn(),
+      listTools
+    })
+    const restricted = buildPiMcpToolName(server.id, 'restricted')
+    const agent = agentService.createAgentWithId('late-agent', {
+      type: 'pi-durable',
+      name: 'Late',
+      model: MODEL,
+      mcps: [server.id],
+      disabledTools: [restricted]
+    })
+    const workspace = agentWorkspaceService.findOrCreateByPath(root)
+    const session = agentSessionService.create({
+      agentId: agent.id,
+      name: 'Session',
+      workspace: { type: 'user', workspaceId: workspace.id }
+    })
+    const input = { sessionId: session.id, agentId: agent.id, modelId: MODEL } as const
+    const desktop = await prepareDurableDesktop(input, () => {}, { contextId: 'test', namespace: 'root' })
+    try {
+      const guidance = desktop.registry
+        .snapshot()
+        .extension('root/cherry.desktop')
+        ?.sections?.find((section) => section.key === 'mcp_instructions')
+      expect(await guidance?.render({} as never, BACKGROUND_CONTEXT)).toMatchObject({
+        text: expect.stringMatching(/tool_search.*server name[\s\S]*Use Nora/)
+      })
+      const lookup = buildPiMcpToolName(server.id, 'lookup')
+      expect(desktop.mcp.metadata.has(lookup)).toBe(false)
+      await desktop.reconcile(input, true)
+      expect(listTools).toHaveBeenCalledTimes(1)
+      const now = Date.now()
+      vi.spyOn(Date, 'now').mockImplementation(() => now + 31000)
+      await desktop.reconcile(input, true)
+      await expect.poll(() => desktop.mcp.metadata.has(lookup)).toBe(true)
+      expect(desktop.mcp.metadata.has(buildPiMcpToolName(server.id, 'blocked'))).toBe(false)
+      expect(desktop.approval.isDisabled(restricted)).toBe(true)
+      expect(
+        desktop.registry
+          .snapshot()
+          .extension('root/cherry.mcp')
+          ?.tools?.find((tool) => tool.name === lookup)?.description
+      ).toContain('Nora')
+    } finally {
+      await desktop.close()
+    }
   })
 
   it('reads updated MCP Auto Approve rules without rebuilding the desktop', async () => {

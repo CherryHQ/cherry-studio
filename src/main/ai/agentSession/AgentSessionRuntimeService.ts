@@ -15,6 +15,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
+import { mcpServerService } from '@data/services/McpServerService'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
@@ -529,6 +530,7 @@ class AgentSessionRuntimeTerminalListener implements StreamListener {
 @ServicePhase(Phase.WhenReady)
 // Process and prewarm owners must outlive this runtime's shutdown barriers.
 @DependsOn([
+  'McpCatalogService',
   'ClaudeCodeProcessManager',
   'ClaudeCodeWarmQueryManager',
   'AutomationReplService',
@@ -742,6 +744,20 @@ export class AgentSessionRuntimeService extends BaseService {
     this.registerDisposable(
       application.get('WindowManager').onWindowDestroyed(({ id }) => this.releaseLocalSessionInterest(id))
     )
+    const reconcileMcp = ({ serverId }: { serverId: string }) => {
+      const agents = new Map<string, AgentEntity | null>()
+      for (const entry of this.entries.values()) {
+        if (entry.agentType !== 'pi-durable' || !this.currentConnection(entry)) continue
+        if (!agents.has(entry.agentId)) agents.set(entry.agentId, agentService.getAgent(entry.agentId))
+        const agent = agents.get(entry.agentId)
+        if (!agent?.mcps?.includes(serverId)) continue
+        void this.reconcileEntryConnection(entry, agent).catch((error) =>
+          logger.warn('MCP reconcile failed', { serverId, error })
+        )
+      }
+    }
+    this.registerDisposable(application.get('McpCatalogService').onToolsCacheUpdated(reconcileMcp))
+    this.registerDisposable(mcpServerService.onChanged(reconcileMcp))
     this.registerDisposable(
       agentService.onAgentUpdated(({ agentId, updates, agent }) => {
         void this.handleAgentUpdated(agentId, updates, agent).catch((error) => {

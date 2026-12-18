@@ -34,6 +34,7 @@ export class McpCatalogService extends BaseService {
   /** Single-flights `warmToolsCache` refreshes per serverId so concurrent sessions warming
    *  the same server at once don't each open a connection to it. */
   private readonly warmRefreshInFlight = new Map<string, Promise<void>>()
+  private readonly serverKeys = new Map<string, string>()
   private readonly projectionRevisions = new Map<string, number>()
 
   /**
@@ -56,10 +57,24 @@ export class McpCatalogService extends BaseService {
   protected async onInit(): Promise<void> {
     this.prewarmCancelled = false
     this.registerDisposable(
+      mcpServerService.onChanged(({ serverId, kind }) => {
+        if (kind === 'projected' || !this.serverKeys.has(serverId)) return
+        const server = kind === 'deleted' ? undefined : this.getServerById(serverId)
+        if (!server?.isActive || this.serverKeys.get(serverId) !== this.runtimeService().getServerKey(server)) {
+          this.clearSharedToolsCache(serverId)
+        } else {
+          application.get('CacheService').delete(failedToolsBackoffKey(serverId))
+        }
+      })
+    )
+    this.registerDisposable(
       application.get('McpRuntimeService').onToolListChanged(({ serverId, tools }) => {
         try {
           const server = this.getServerById(serverId)
-          if (server.isActive) this.writeToolsCache(serverId, this.projectTools(server, tools))
+          if (server.isActive) {
+            this.serverKeys.set(serverId, this.runtimeService().getServerKey(server))
+            this.writeToolsCache(serverId, this.projectTools(server, tools))
+          }
         } catch (error) {
           logger.warn('Failed to project changed tools', { serverId, error })
         }
@@ -118,6 +133,7 @@ export class McpCatalogService extends BaseService {
   }
 
   public clearSharedToolsCache(serverId: string): void {
+    this.serverKeys.delete(serverId)
     this.warmRefreshInFlight.delete(serverId)
     this.writeToolsCache(serverId, [])
   }
@@ -163,6 +179,7 @@ export class McpCatalogService extends BaseService {
       return []
     }
 
+    this.serverKeys.set(server.id, this.runtimeService().getServerKey(server))
     const listFunc = (server: McpServer) => this.listToolsImpl(server, options.cacheMode ?? 'use')
     const revision = this.projectionRevisions.get(server.id)
 
