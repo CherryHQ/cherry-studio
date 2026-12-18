@@ -71,8 +71,10 @@ export function buildAgentMcpServers(
   selectedKnowledgeBaseIds: readonly string[] = [],
   notificationContext = resolveAgentNotificationContext(session.id, agent.id, linkedChannelSnapshot),
   effectiveModelId?: UniqueModelId | null,
-  contextId?: string
+  contextId?: string,
+  managedScheduleInitialization = false
 ): Record<string, AgentMcpServer> {
+  if (managedScheduleInitialization) return {}
   const workingDirectory = getSessionWorkingDirectory(session)
   const modelId = effectiveModelId ?? session.model ?? agent.model ?? undefined
   const interactionContext = {

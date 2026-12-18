@@ -15,10 +15,15 @@ import type { ProvisionedForkEnvironment } from '@data/services/AgentSessionFork
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { getAgentSessionHead, readAgentSessionAncestry } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import type { SourceSnapshot } from '@data/services/AiUsageRecordService'
 import { hasRunningCoordinatedDeliveryTx, isManagedSessionTx } from '@data/services/coordinatedMessageVisibility'
+import { requireManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
 import { loggerService } from '@logger'
+import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
+import { assertOwnerScheduleWakeTx, ownerScheduleWakeRunIdTx } from '@main/ai/agents/paScheduleAwareness'
+import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { AgentSessionForkOperations, readHistoryActions, type SessionForkArgs } from '@main/ai/agentSession/fork'
 import {
   externalizePersistedAgentSessionToolMedia,
@@ -299,6 +304,9 @@ export interface BeginAgentSessionTurnInput {
   fastMode?: boolean
   assistantMessageId: string
   userMessage?: AgentSessionMessageEntity
+  managedScheduleRunId?: string
+  managedScheduleInitialization?: boolean
+  managedScheduleWake?: boolean
   headless?: boolean
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
@@ -346,6 +354,9 @@ export interface AgentSessionInteractionState {
 
 type AgentSessionRun = {
   coordinatorInput?: true
+  managedScheduleRunId?: string
+  managedScheduleInitialization?: boolean
+  managedScheduleWake?: boolean
   localTurnUsage?: LocalAgentTurnUsage
   taskIds: readonly string[]
   inputOutcomes?: Map<string, NativeInputState>
@@ -367,7 +378,8 @@ type AgentSessionRun = {
   knowledgeBaseIds: readonly string[]
   fastMode: boolean
   abortController: AbortController
-  controller?: Pick<ReadableStreamDefaultController<AgentControlChunk>, 'enqueue' | 'error' | 'close'> & {
+  controller?: Pick<ReadableStreamDefaultController<AgentControlChunk>, 'error' | 'close'> & {
+    enqueue(chunk: AgentControlChunk): void
     message: (entries: readonly ExecutionPart[]) => void
     part: (change: AgentPartChange) => void
   }
@@ -413,6 +425,9 @@ type AgentSessionConnectionTarget = AgentSessionRuntimeConnectionTarget & {
   fastMode: boolean
   headless?: boolean
   useAgentDefaultModel?: boolean
+  managedSchedule?: AgentRuntimeConnectInput['managedSchedule']
+  managedScheduleInitialization?: boolean
+  managedScheduleWake?: boolean
   permissionModeOverride?: AgentPermissionMode
 }
 
@@ -983,6 +998,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const turn = getAgentSessionRuntimeCurrentTurn(entry.runtimeState)
     if (
       !turn ||
+      connection?.managedSchedule ||
       !connection?.predictPrompt ||
       !supportsPromptSuggestion(this.promptSuggestionCapability(entry, connection)) ||
       entry.prediction?.replyId === turn.runId
@@ -1195,7 +1211,11 @@ export class AgentSessionRuntimeService extends BaseService {
     const userMessage = input.userMessage ?? createSyntheticUserMessage(input.sessionId)
     // oxlint-disable-next-line no-restricted-globals -- Capture per-turn model/settings metadata before asynchronous native dispatch.
     const messageSnapshot = input.messageSnapshot ? structuredClone(input.messageSnapshot) : undefined
-    const existing = this.selectRecoveredRoot(input.sessionId, input.assistantMessageId)
+    // A private Turn occupies the session lock but never selects its hidden reply as the public branch.
+    const head = input.managedScheduleRunId
+      ? agentSessionMessageService.captureHead(input.sessionId)
+      : input.assistantMessageId
+    const existing = this.selectRecoveredRoot(input.sessionId, head)
     if (existing && this.runtimeStatus(existing) === 'active') throw new AgentSessionEditError('busy')
     if (existing && (existing.agentId !== input.agentId || existing.agentType !== input.agentType)) {
       existing.lastResumeToken = undefined
@@ -1208,6 +1228,9 @@ export class AgentSessionRuntimeService extends BaseService {
       taskIds: input.userMessage ? [input.userMessage.id] : [],
       runId: input.assistantMessageId,
       userMessage,
+      managedScheduleRunId: input.managedScheduleRunId,
+      managedScheduleInitialization: input.managedScheduleInitialization,
+      managedScheduleWake: input.managedScheduleWake,
       modelId: input.modelId,
       messageSnapshot,
       shouldAutoName: input.shouldAutoName === true,
@@ -1232,7 +1255,7 @@ export class AgentSessionRuntimeService extends BaseService {
       existing &&
       this.runtimeStatus(existing) === 'idle' &&
       existing.branchHead &&
-      agentSessionMessageService.sharesBranch(input.sessionId, existing.branchHead, input.assistantMessageId)
+      agentSessionMessageService.sharesBranch(input.sessionId, existing.branchHead, head)
     ) {
       this.clearIdleTimer(existing)
       existing.topicId = input.topicId
@@ -1243,7 +1266,7 @@ export class AgentSessionRuntimeService extends BaseService {
       existing.modelId = input.modelId
       existing.interactionWindowId = undefined
       existing.messageSnapshot = messageSnapshot
-      existing.branchHead = input.assistantMessageId
+      existing.branchHead = head
       this.applyRuntimeStateEvent(existing, { type: 'begin-turn', turn, clearQueue: true })
 
       return {
@@ -1261,7 +1284,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
     const entry: AgentSessionRuntimeEntry = {
       sessionId: input.sessionId,
-      branchHead: input.assistantMessageId,
+      branchHead: head,
       topicId: input.topicId,
       sessionTraceId: input.traceId,
       agentId: input.agentId,
@@ -1298,19 +1321,20 @@ export class AgentSessionRuntimeService extends BaseService {
     const attribution = (entry.usageAttribution ??= new AgentSessionUsageAttribution())
     const correlation = responseId ?? turn?.turnId
     if (turn && correlation && !responseId) this.bindUsage(entry, correlation, turn)
+    const privateRun = turn?.managedScheduleRunId || this.currentConnection(entry)?.managedSchedule
     return {
       agentSessionId: sessionId,
-      traceContext: this.sessionTraceContext(entry, turn?.modelId),
-      ...(turn
-        ? {
-            assistantMessageId: turn.runId,
-            providerExchangeAttempt: beginProviderExchangeAttempt(
-              buildAgentSessionTopicId(sessionId),
-              turn.runId,
-              turn.turnId
-            )
-          }
-        : {}),
+      ...(!privateRun && { traceContext: this.sessionTraceContext(entry, turn?.modelId) }),
+      ...(turn && {
+        assistantMessageId: turn.runId,
+        ...(!privateRun && {
+          providerExchangeAttempt: beginProviderExchangeAttempt(
+            buildAgentSessionTopicId(sessionId),
+            turn.runId,
+            turn.turnId
+          )
+        })
+      }),
       source:
         sourceSnapshotFromMessageSnapshot(turn?.messageSnapshot ?? entry.messageSnapshot) ??
         (entry.messageSnapshot ? null : this.captureUsageSource(entry.agentId)),
@@ -1646,6 +1670,12 @@ export class AgentSessionRuntimeService extends BaseService {
     this.assertSessionWritable(sessionId)
     if (this.isWriteQuiesced || this.isShuttingDown) throw new Error('Session writes are paused')
     const selected = this.entries.get(sessionId)
+    if (
+      selected &&
+      this.runtimeStatus(selected) === 'active' &&
+      (this.currentTurn(selected)?.managedScheduleRunId || this.currentConnection(selected)?.managedSchedule)
+    )
+      return
     const head = selected?.branchHead ?? agentSessionMessageService.captureHead(sessionId)
     const offBranch =
       root &&
@@ -1964,7 +1994,9 @@ export class AgentSessionRuntimeService extends BaseService {
       entry.runtimeState.execution.reply.delivery.kind === 'open' &&
       this.isTurnLive(entry, turn)
     const nativeEligible =
-      !opts.coordinatorInput || (!entry.runtimeState.queue.length && !this.hasCoordinatorNativeInput(entry))
+      !turn?.managedScheduleRunId &&
+      !connection?.managedSchedule &&
+      (!opts.coordinatorInput || (!entry.runtimeState.queue.length && !this.hasCoordinatorNativeInput(entry)))
     const native =
       canSteer && nativeEligible
         ? connection?.threadInput?.steer?.submit
@@ -2529,6 +2561,89 @@ export class AgentSessionRuntimeService extends BaseService {
     }
   }
 
+  async releaseUnacceptedScheduleInput(sessionId: string, inputId: string, replyId: string): Promise<boolean> {
+    if (!this.canReconcileCoordinatorInput(sessionId)) return false
+    const binding = agentSessionMessageService.inputBinding(sessionId, inputId)
+    if (!binding?.contextId || binding.nativeInputId) return false
+    const context = childContexts.context(binding.contextId)
+    if (context.sessionId !== sessionId) return false
+    const result = await readDurableCoordinatorInputResult(context, inputId)
+    if (result?.kind !== 'absent') return false
+
+    return withCoordinatorAdmission(sessionId, async () => {
+      if (
+        !this.canReconcileCoordinatorInput(sessionId) ||
+        application.get('AiStreamManager').hasUnsettledTopicWork(buildAgentSessionTopicId(sessionId)) ||
+        application.get('AiStreamManager').hasPendingSessionUser(buildAgentSessionTopicId(sessionId))
+      )
+        return false
+      return application.get('DbService').withWriteTx((tx) => {
+        const wake = ownerScheduleWakeRunIdTx(tx, sessionId, inputId, replyId)
+        const runId = wake ?? agentTaskRunService.getManagedTurnRunTx(tx, sessionId, replyId)?.id
+        if (!runId) return false
+        const assertReservation = wake ? assertOwnerScheduleWakeTx : assertScheduledReservationTx
+        assertReservation(tx, sessionId, runId, { inputMessageId: inputId, assistantMessageId: replyId })
+        const scope = requireScheduledScopeTx(tx, sessionId, runId)
+        if (requireManagedScheduleContextTx(tx, sessionId, scope, inputId, replyId).id !== context.id) return false
+        const current = childContexts.contextTx(tx, context.id)
+        if (
+          current.updatedAt !== context.updatedAt ||
+          current.nativeThreadId !== context.nativeThreadId ||
+          current.durableStoreId !== context.durableStoreId ||
+          current.status !== context.status
+        )
+          return false
+        return agentSessionMessageService.releaseInputBindingTx(tx, sessionId, inputId, context.id)
+      })
+    })
+  }
+
+  /** Reopen a placed input on its original Pi store after a suspended startup. Never submit a new input. */
+  async resumeBoundScheduleInput(sessionId: string, inputId: string, replyId: string): Promise<boolean> {
+    const topic = buildAgentSessionTopicId(sessionId)
+    const manager = application.get('AiStreamManager')
+    const available = () =>
+      !this.isSessionBusyForArchive(sessionId) &&
+      !manager.hasPendingSessionUser(topic) &&
+      !manager.hasUnsettledTopicWork(topic) &&
+      !this.isWriteQuiesced &&
+      !this.isShuttingDown &&
+      !manager.isWriteQuiesced
+    return withCoordinatorAdmission(sessionId, async () => {
+      const binding = agentSessionMessageService.inputBinding(sessionId, inputId)
+      if (
+        !binding?.contextId ||
+        !available() ||
+        agentSessionMessageService.getSessionMessage(sessionId, replyId).status !== 'pending'
+      )
+        return false
+      const root = childContexts.context(binding.contextId)
+      const storeId = root.durableStoreId
+      if (!storeId || !root.projectionState?.managedSchedule || root.sessionId !== sessionId || !root.nativeThreadId)
+        return false
+      if (!childContexts.durableStore(storeId).needsRecoveryCheck) return false
+      if (!(await this.closeIdleSessions([sessionId]))) return false
+      const canWrite = () => available() && this.canReconcileCoordinatorInput(sessionId)
+      if (!canWrite()) return false
+      const tx = application.get('DbService').getDb()
+      const wake = ownerScheduleWakeRunIdTx(tx, sessionId, inputId, replyId)
+      const runId = wake ?? agentTaskRunService.getManagedTurnRunTx(tx, sessionId, replyId)?.id
+      if (!runId) return false
+      const check = wake ? assertOwnerScheduleWakeTx : assertScheduledReservationTx
+      check(tx, sessionId, runId, { inputMessageId: inputId, assistantMessageId: replyId })
+      if (
+        requireManagedScheduleContextTx(tx, sessionId, requireScheduledScopeTx(tx, sessionId, runId), inputId, replyId)
+          .id !== root.id
+      )
+        return false
+      await runtimeDriverRegistry
+        .getAgentSessionDriver('pi-durable')
+        ?.recoverWork?.(this.blockedRecovery, canWrite, storeId)
+      const entry = this.entries.get(sessionId)
+      return !!entry && this.currentConnection(entry)?.managedSchedule?.runId === runId
+    })
+  }
+
   private canReconcileCoordinatorInput(sessionId: string): boolean {
     if (
       this.isShuttingDown ||
@@ -3063,12 +3178,23 @@ export class AgentSessionRuntimeService extends BaseService {
     const secondary = this.secondaryRoots.get(context.id)
     const selected = this.entries.get(input.sessionId)
     const head = selected?.branchHead ?? agentSessionMessageService.captureHead(input.sessionId)
+    if (
+      input.managedSchedule &&
+      (secondary ||
+        (selected &&
+          (selected.closing ||
+            this.connectionAttempts.has(selected) ||
+            this.currentConnection(selected) ||
+            this.runtimeStatus(selected) !== 'idle')))
+    )
+      throw new AgentSessionEditError('busy')
     const foreground =
-      !secondary &&
-      ((selected && this.currentConnection(selected)?.contextId === context.id) ||
-        (head &&
-          childContexts.resolveBranchContextTx(application.get('DbService').getDb(), input.sessionId, head)
-            .branchContext?.row.id === context.id))
+      !!input.managedSchedule ||
+      (!secondary &&
+        ((selected && this.currentConnection(selected)?.contextId === context.id) ||
+          (head &&
+            childContexts.resolveBranchContextTx(application.get('DbService').getDb(), input.sessionId, head)
+              .branchContext?.row.id === context.id)))
     const owner = secondary ?? (foreground ? selected : undefined)
     if (owner && (owner.closing || this.connectionAttempts.has(owner) || this.currentConnection(owner))) return
     const entry: AgentSessionRuntimeEntry = owner ?? {
@@ -3132,7 +3258,16 @@ export class AgentSessionRuntimeService extends BaseService {
           knowledgeBaseIds: turn.knowledgeBaseIds,
           fastMode: turn.fastMode,
           headless: turn.headless === true,
-          useAgentDefaultModel: turn.headless === true && !turn.userMessage.delivery,
+          useAgentDefaultModel: turn.headless === true && !turn.userMessage.delivery && !turn.managedScheduleRunId,
+          ...(turn.managedScheduleRunId && {
+            managedSchedule: {
+              runId: turn.managedScheduleRunId,
+              inputMessageId: turn.userMessage.id,
+              assistantMessageId: turn.runId
+            }
+          }),
+          managedScheduleInitialization: turn.managedScheduleInitialization,
+          managedScheduleWake: turn.managedScheduleWake,
           ...(turn.permissionModeOverride ? { permissionModeOverride: turn.permissionModeOverride } : {}),
           trustedNotifyChannels: turn.trustedNotifyChannels
         }
@@ -3161,6 +3296,9 @@ export class AgentSessionRuntimeService extends BaseService {
       current.fastMode === target.fastMode &&
       (current.headless === true) === (target.headless === true) &&
       (current.useAgentDefaultModel === true) === (target.useAgentDefaultModel === true) &&
+      current.managedSchedule?.inputMessageId === target.managedSchedule?.inputMessageId &&
+      (current.managedScheduleInitialization === true) === (target.managedScheduleInitialization === true) &&
+      (current.managedScheduleWake === true) === (target.managedScheduleWake === true) &&
       current.permissionModeOverride === target.permissionModeOverride &&
       knowledgeScopeEquals(
         resolveKnowledgeBaseScope(configuredKnowledgeBaseIds, current.knowledgeBaseIds),
@@ -3340,11 +3478,16 @@ export class AgentSessionRuntimeService extends BaseService {
       fastMode: target.fastMode,
       headless: target.headless,
       useAgentDefaultModel: target.useAgentDefaultModel,
+      managedSchedule: target.managedSchedule,
+      managedScheduleInitialization: target.managedScheduleInitialization,
+      managedScheduleWake: target.managedScheduleWake,
       ...(target.localPermissionMode ? { localPermissionMode: target.localPermissionMode } : {}),
       ...(target.permissionModeOverride ? { permissionModeOverride: target.permissionModeOverride } : {}),
-      resumeToken: entry.lastResumeToken,
-      trace: this.sessionTraceContext(entry, target.modelId),
-      nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead),
+      ...(!target.managedSchedule && {
+        resumeToken: entry.lastResumeToken,
+        nativeSessionId: agentSessionMessageService.getNativeSessionId(entry.sessionId, entry.branchHead)
+      }),
+      trace: target.managedSchedule ? undefined : this.sessionTraceContext(entry, target.modelId),
       branchHead: entry.branchHead,
       ...this.inputCallbacks(entry, attemptId),
       retryClose: (connection, sessionId) => this.retryConnectionClose(connection, sessionId)
@@ -3683,6 +3826,24 @@ export class AgentSessionRuntimeService extends BaseService {
     event: AgentRuntimeEvent,
     connection = this.currentConnection(entry)
   ): void | Promise<void> {
+    if (connection?.managedSchedule) {
+      switch (event.type) {
+        case 'resume-token':
+        case 'session-title':
+        case 'session-info':
+        case 'notice':
+        case 'session-cost':
+        case 'context-usage':
+        case 'supported-commands':
+        case 'goal-status':
+        case 'followup-queue':
+        case 'run-checkpoint':
+        case 'background-tasks':
+        case 'background-task-event':
+        case 'api-retry':
+          return
+      }
+    }
     switch (event.type) {
       case 'message.text-open':
       case 'message.text-append':
@@ -4013,11 +4174,38 @@ export class AgentSessionRuntimeService extends BaseService {
         )
           break
         const recoveredInput = event.recoveredInputId
+        const scheduled =
+          recoveredInput && assistantMessageId
+            ? agentTaskRunService.getManagedTurnRunTx(
+                application.get('DbService').getDb(),
+                entry.sessionId,
+                assistantMessageId
+              )
+            : null
+        const managed = scheduled?.inputMessageId === recoveredInput ? scheduled : null
+        const scheduleWake =
+          recoveredInput && assistantMessageId
+            ? ownerScheduleWakeRunIdTx(
+                application.get('DbService').getDb(),
+                entry.sessionId,
+                recoveredInput,
+                assistantMessageId
+              )
+            : undefined
+        if (
+          (managed?.id ?? scheduleWake) !== connection?.managedSchedule?.runId ||
+          (connection?.managedSchedule &&
+            (connection.managedSchedule.inputMessageId !== recoveredInput ||
+              connection.managedSchedule.assistantMessageId !== assistantMessageId))
+        )
+          throw new Error('Invalid autonomous turn on private connection')
         const interactiveGoal =
           event.origin.kind === 'goal-round' &&
           entry.interactionWindowId &&
           application.get('WindowManager').getWindow(entry.interactionWindowId)
         const headless =
+          !!managed ||
+          !!scheduleWake ||
           !!entry.secondaryContextId ||
           (recoveredInput
             ? entry.recoveryHeadless !== false
@@ -4031,6 +4219,18 @@ export class AgentSessionRuntimeService extends BaseService {
         const modelId = saved?.modelId ? UniqueModelIdSchema.parse(saved.modelId) : (source?.modelId ?? entry.modelId)
         const turn = createSessionRun({
           ...this.connectionTarget(entry),
+          ...(scheduleWake && {
+            managedScheduleRunId: scheduleWake,
+            managedScheduleWake: true,
+            readonlyEventTurn: true,
+            trustedNotifyChannels: []
+          }),
+          ...(managed && {
+            managedScheduleRunId: managed.id,
+            managedScheduleInitialization: managed.operationKind === 'initialize',
+            ...(managed.operationKind === 'initialize' && { readonlyEventTurn: true }),
+            trustedNotifyChannels: []
+          }),
           modelId: background ? modelId : entry.modelId,
           taskIds: recoveredInput ? [recoveredInput] : [],
           userMessage: recoveredInput
@@ -4042,7 +4242,7 @@ export class AgentSessionRuntimeService extends BaseService {
             : entry.messageSnapshot,
           headless,
           origin: event.origin,
-          ...(background ? { runId: assistantMessageId } : {})
+          ...(background || connection?.managedSchedule ? { runId: assistantMessageId } : {})
         })
         if (background) turn.projection = projection
         this.clearIdleTimer(entry)
@@ -4500,7 +4700,7 @@ export class AgentSessionRuntimeService extends BaseService {
     const promptSuggestion = this.promptSuggestionCapability(entry, connection)
     application.get('CacheService').setShared(
       AGENT_SESSION_RUNTIME_CONTROLS_CACHE_KEY(entry.sessionId),
-      connection && generation
+      connection && !connection.managedSchedule && generation
         ? {
             generation,
             compact: !!compact,
@@ -4717,7 +4917,7 @@ export class AgentSessionRuntimeService extends BaseService {
     connection = this.currentConnection(entry),
     read = connection?.getContextUsage
   ): void {
-    if (!connection || !read) return
+    if (!connection || connection.managedSchedule || !read) return
     if (entry.contextUsageRefresh?.connection === connection) {
       entry.contextUsageRefresh.pending = true
       return
@@ -5154,7 +5354,11 @@ export class AgentSessionRuntimeService extends BaseService {
     if (entry.stopping || !this.isTurnLive(entry, turn)) return
     const connection = this.currentConnection(entry)
     if (!connection) throw new Error('Agent runtime connection unavailable')
-    const context = await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
+    if (turn.managedScheduleRunId !== connection.managedSchedule?.runId)
+      throw new Error('Scheduled turn is not on its private connection')
+    const context = turn.managedScheduleRunId
+      ? undefined
+      : await readSessionHistory(entry.sessionId, turn.userMessage.id, connection.contextId)
     if (before) await before
     if (
       !this.isCurrentEntry(entry) ||
@@ -5164,6 +5368,21 @@ export class AgentSessionRuntimeService extends BaseService {
       this.currentConnection(entry) !== connection
     )
       return
+    if (turn.managedScheduleRunId && turn.managedScheduleWake) {
+      assertOwnerScheduleWakeTx(application.get('DbService').getDb(), entry.sessionId, turn.managedScheduleRunId, {
+        inputMessageId: turn.userMessage.id,
+        assistantMessageId: turn.runId
+      })
+    } else if (turn.managedScheduleRunId) {
+      const runId = turn.managedScheduleRunId
+      application.get('DbService').withWriteTx((tx) => {
+        assertScheduledReservationTx(tx, entry.sessionId, runId, {
+          inputMessageId: turn.userMessage.id,
+          assistantMessageId: turn.runId
+        })
+        agentTaskRunService.markManagedExecutionStartedTx(tx, runId, Date.now())
+      })
+    }
     await connection.send({
       message: turn.userMessage,
       systemReminder: turn.systemReminder === true,
@@ -5497,6 +5716,7 @@ export class AgentSessionRuntimeService extends BaseService {
 
   private async refreshTurnTraceContext(entry: AgentSessionRuntimeEntry, turn: AgentSessionRun): Promise<void> {
     if (!this.isCurrentEntry(entry) || this.currentTurn(entry) !== turn || !this.isTurnLive(entry, turn)) return
+    if (turn.managedScheduleRunId) return
     const traceContext = this.sessionTraceContext(entry, turn.modelId)
     if (traceContext) await this.currentConnection(entry)?.refreshTraceContext?.(traceContext)
   }
@@ -5714,9 +5934,13 @@ export class AgentSessionRuntimeService extends BaseService {
     let rootSpan: Span | undefined
     try {
       const reply = getAgentSessionRuntimeReply(entry.runtimeState, turn)
-      if (reply?.delivery.kind === 'reserved') this.saveReply(entry, turn)
+      if (reply?.delivery.kind === 'reserved') {
+        // A recovered private input already owns its reserved assistant row.
+        if (turn.managedScheduleRunId) this.applyRuntimeStateEvent(entry, { type: 'turn-prepared', turn })
+        else this.saveReply(entry, turn)
+      }
       if (getAgentSessionRuntimeReply(entry.runtimeState, turn)?.delivery.kind !== 'unopened') return
-      rootSpan = this.startRuntimeRootSpan(entry, turn.modelId)
+      if (!turn.managedScheduleRunId) rootSpan = this.startRuntimeRootSpan(entry, turn.modelId)
       await this.refreshTurnTraceContext(entry, turn)
       if (
         !this.isCurrentEntry(entry) ||
@@ -5738,6 +5962,7 @@ export class AgentSessionRuntimeService extends BaseService {
       this.applyRuntimeStateEvent(entry, { type: 'turn-stream-attaching', turn })
       const db = application.get('DbService').getDb()
       const privateConversationTurn =
+        turn.managedScheduleRunId ||
         turn.coordinatorInput ||
         isManagedSessionTx(db, entry.sessionId) ||
         hasRunningCoordinatedDeliveryTx(db, entry.sessionId)
@@ -5752,6 +5977,7 @@ export class AgentSessionRuntimeService extends BaseService {
           trigger: 'submit-message',
           messageId: turn.runId,
           messages,
+          ...(turn.managedScheduleRunId && { requestOptions: { privateDiagnostics: true } }),
           reasoningEffort: turn.reasoningEffort,
           serviceTier: turn.serviceTier,
           ...(turn.fastMode ? { fastMode: true } : {}),

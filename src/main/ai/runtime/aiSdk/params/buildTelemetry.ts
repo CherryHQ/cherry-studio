@@ -5,6 +5,7 @@ import { AdapterTracer, TRACER_NAME } from '../../../observability'
 import type { RequestScope } from './scope'
 
 export function buildTelemetry(scope: RequestScope): TelemetrySettings | undefined {
+  if (scope.privateDiagnostics) return undefined
   const topicId = scope.traceContext?.topicId ?? scope.requestContext.topicId
   if (!topicId) return undefined
 

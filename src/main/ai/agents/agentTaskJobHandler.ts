@@ -25,12 +25,16 @@ import { agentTaskService, writeCircuitBreakerPaused } from '@data/services/Agen
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import type { JobHandler, JobMissEvent } from '@main/core/job/types'
 import { AGENT_TASK_RUN_COALESCED_REASON } from '@shared/data/api/schemas/agentTaskRuns'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isPaPlanMetadata } from '@shared/data/api/schemas/paSchedules'
 
+import { publishCoordinatorEvent } from '../agentSession/coordinatorEvents'
 import { publishScheduledTaskResult } from './agentTaskNotification'
+import { handoffRun } from './paScheduleAdmission'
+import { accountBlockedPaFire, recoverPaSchedule } from './paScheduleRecovery'
 import { isPaScheduleJobInput, type PaScheduleJobInput, registerDuePaRun } from './paScheduleRuns'
 import { type AgentTaskInput, runAgentTask } from './runAgentTask'
 
@@ -135,9 +139,12 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
     return isPaPlanMetadata(schedule.metadata)
   },
 
+  recoverSchedule: (schedule, now) => isPaSchedulingEnabled() && recoverPaSchedule(schedule, now),
+
   tryRegisterFire(schedule, now) {
     if (!isPaPlanMetadata(schedule.metadata)) return false
-    registerDuePaRun(schedule, now)
+    if (!isPaSchedulingEnabled()) return true
+    if (!registerDuePaRun(schedule, now)) accountBlockedPaFire(schedule, now)
     return true
   },
 
@@ -153,9 +160,14 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
     // The row is already `running` here; publish so open task lists leave the
     // previous run's state. JobContext carries no scheduleId — resolve the row.
     const job = jobService.getById(ctx.jobId)
-    if (isPaScheduleJobInput(ctx.input) || isManagedScheduleId(job?.scheduleId)) {
-      throw new Error('Managed schedule job has no handoff handler')
+    if (isPaScheduleJobInput(ctx.input)) {
+      if (!isPaSchedulingEnabled()) throw new Error('Managed schedules are unavailable in this profile')
+      if (typeof ctx.input.paPlanId !== 'string' || ctx.input.paPlanId !== job?.scheduleId)
+        throw new Error('Managed schedule job has a mismatched plan')
+      await handoffRun(ctx.jobId)
+      return
     }
+    if (isManagedScheduleId(job?.scheduleId)) throw new Error('Managed schedule job has no plan reference')
     const start = job ? recordRunStarted(job) : 'started'
     const scheduleId = job?.scheduleId
     if (scheduleId) {
@@ -178,7 +190,13 @@ export const agentTaskJobHandler: JobHandler<AgentTaskInput | PaScheduleJobInput
   },
 
   async onSettled(event) {
-    if (isPaScheduleJobInput(event.input) || isManagedScheduleId(event.scheduleId)) return
+    if (isPaScheduleJobInput(event.input) || isManagedScheduleId(event.scheduleId)) {
+      if (!isPaSchedulingEnabled()) return
+      const run = agentTaskRunService.getManagedRunTx(application.get('DbService').getDb(), event.jobId)
+      if (run?.handoffAt !== null && run?.targetSessionId)
+        publishCoordinatorEvent({ kind: 'schedule', sessionId: run.targetSessionId, ref: run.id })
+      return
+    }
     recordRunSettled(event.jobId)
     if (event.status === 'completed' && event.scheduleId) {
       application

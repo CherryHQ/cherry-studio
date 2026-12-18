@@ -2,7 +2,7 @@ import { Emitter } from '@main/core/lifecycle'
 
 export type CoordinatorEvent =
   | { kind: 'resumed' }
-  | { kind: 'input' | 'receipt'; sessionId: string; ref: string }
+  | { kind: 'input' | 'receipt' | 'schedule'; sessionId: string; ref: string }
   | { kind: 'idle' | 'released'; sessionId: string }
 
 const events = new Emitter<CoordinatorEvent>()

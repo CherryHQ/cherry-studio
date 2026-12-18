@@ -1,5 +1,5 @@
 import { isToolUIPart } from 'ai'
-import { and, asc, eq, getTableColumns, inArray, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, getTableColumns, inArray, lt, or, sql } from 'drizzle-orm'
 import * as z from 'zod'
 
 import { agentSessionTable as sessions } from '@data/db/schemas/agentSession'
@@ -587,12 +587,31 @@ export function orderAgentSessionPath<T extends { id: string; parentId: string |
   return path.reverse()
 }
 
-export function validateAgentSessionParent(db: DbOrTx, sessionId: string, parentId: string): void {
+export function validateAgentSessionParent(
+  db: DbOrTx,
+  sessionId: string,
+  parentId: string,
+  privateContextId?: string
+): void {
   if (
     !db
       .select({ id: messages.id })
       .from(messages)
-      .where(and(eq(messages.sessionId, sessionId), eq(messages.id, parentId)))
+      .where(
+        and(
+          eq(messages.sessionId, sessionId),
+          eq(messages.id, parentId),
+          privateContextId
+            ? or(
+                eq(messages.role, 'root'),
+                and(
+                  eq(messages.contextId, privateContextId),
+                  sql`json_type(${messages.data}, '$.managedScheduleRunId') = 'text'`
+                )
+              )
+            : sql`json_type(${messages.data}, '$.managedScheduleRunId') IS NULL`
+        )
+      )
       .get()
   ) {
     throw DataApiErrorFactory.notFound('Message parent', parentId)

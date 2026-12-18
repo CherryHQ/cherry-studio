@@ -20,8 +20,12 @@ import {
 import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
+import { requireManagedScheduleContextTx, reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
 import { modelService } from '@data/services/ModelService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
+import { assertScheduledReservationTx } from '@main/ai/agents/paScheduleAdmission'
+import { assertOwnerScheduleWakeTx } from '@main/ai/agents/paScheduleAwareness'
+import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
 import { publishCoordinatorEvent } from '@main/ai/agentSession/coordinatorEvents'
 import { assertMaterialReader } from '@main/ai/agentSession/coordinatorMaterialAccess'
 import { type CoordinatorAdmission, coordinatorService } from '@main/ai/agentSession/CoordinatorService'
@@ -66,7 +70,13 @@ function toReservedAgentUIMessage(row: AgentSessionMessageEntity): CherryUIMessa
   }
 }
 
+export type ManagedScheduleReplay = { inputMessageId: string; assistantMessageId: string }
+
 export type ValidatedAgentDispatch = {
+  managedScheduleRunId?: string
+  managedScheduleWake?: boolean
+  managedScheduleInitialization?: boolean
+  managedScheduleReplay?: ManagedScheduleReplay
   coordinatorInput?: CoordinatorAdmission
   coordinatorReceipt?: true
   sessionId: string
@@ -107,6 +117,9 @@ export type PersistedAgentDispatch = {
 }
 
 export interface AgentSessionTurnAuthority {
+  managedScheduleRunId?: string
+  managedScheduleWake?: boolean
+  managedScheduleReplay?: ManagedScheduleReplay
   coordinatorInput?: CoordinatorAdmission
   autoApproveHeadlessTools?: boolean
   readonlyEventTurn?: boolean
@@ -133,11 +146,29 @@ export class AgentChatContextProvider implements ChatContextProvider {
     }
 
     const sessionId = extractAgentSessionId(req.topicId)
-    const { coordinatorInput } = authority
+    const { coordinatorInput, managedScheduleRunId, managedScheduleReplay, managedScheduleWake } = authority
+    let managedScheduleInitialization = false
     let coordinatorReceipt = false
     let session
     try {
-      if (coordinatorInput) {
+      if (managedScheduleRunId) {
+        if (
+          coordinatorInput ||
+          req.trigger !== 'submit-message' ||
+          !req.headless ||
+          req.agentDeliveryMessage ||
+          req.resendUnsentMessageId
+        )
+          throw DataApiErrorFactory.notFound('Schedule run')
+        const assertReservation = managedScheduleWake ? assertOwnerScheduleWakeTx : assertScheduledReservationTx
+        const { run } = assertReservation(
+          application.get('DbService').getDb(),
+          sessionId,
+          managedScheduleRunId,
+          managedScheduleReplay
+        )
+        managedScheduleInitialization = !managedScheduleWake && run.operationKind === 'initialize'
+      } else if (coordinatorInput) {
         if (req.trigger !== 'submit-message' || req.agentDeliveryMessage || req.headless || req.resendUnsentMessageId)
           throw DataApiErrorFactory.notFound('Session', sessionId)
         coordinatorService.assertInput(sessionId, coordinatorInput)
@@ -156,9 +187,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
           assertSessionAccess(sessionId, { kind: 'authorized-delivery', deliveryId: req.agentDeliveryMessage.id })
         }
       }
-      session = agentSessionService.getById(sessionId, { ordinaryOnly: !req.agentDeliveryMessage && !coordinatorInput })
+      session = agentSessionService.getById(sessionId, {
+        ordinaryOnly: !req.agentDeliveryMessage && !coordinatorInput && !managedScheduleRunId,
+        includeTaskReuse: !!managedScheduleRunId
+      })
     } catch (error) {
-      if (isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
+      if (!managedScheduleRunId && isDataApiError(error) && error.code === ErrorCode.NOT_FOUND) {
         throw new AgentSessionDeliveryRoutingError('TARGET_UNAVAILABLE', `Target Session is unavailable: ${sessionId}`)
       }
       throw error
@@ -213,8 +247,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
       (authority.autoApproveHeadlessTools === true ||
         (deliveryMessage !== undefined && deliveryMessage.delivery?.autoApproveHeadlessTools !== false))
     const readonlyEventTurn =
-      isHeadless && (authority.readonlyEventTurn === true || deliveryMessage?.delivery?.readonlyEventTurn === true)
-    const useAgentDefaultModel = isHeadless && !deliveryMessage
+      isHeadless &&
+      (managedScheduleInitialization ||
+        managedScheduleWake ||
+        authority.readonlyEventTurn === true ||
+        deliveryMessage?.delivery?.readonlyEventTurn === true)
+    const useAgentDefaultModel = isHeadless && !deliveryMessage && !managedScheduleRunId
     const candidate =
       agent.type === 'local' ? null : useAgentDefaultModel ? agent.model : (session.model ?? agent.model)
     let providerUniqueModelId: UniqueModelId | null = null
@@ -293,6 +331,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
       ...(readonlyEventTurn ? { readonlyEventTurn: true } : {}),
       ...(permissionModeOverride ? { permissionModeOverride } : {}),
       ...(coordinatorInput ? { coordinatorInput } : {}),
+      ...(managedScheduleRunId && {
+        managedScheduleRunId,
+        managedScheduleReplay,
+        managedScheduleInitialization,
+        managedScheduleWake
+      }),
       ...(coordinatorReceipt
         ? { coordinatorReceipt: true, trustedNotifyChannels: [] }
         : coordinated
@@ -317,11 +361,12 @@ export class AgentChatContextProvider implements ChatContextProvider {
             }
           : { nativeModel: { runtime: localRuntime ? getLocalAgentProtocol(localRuntime.presetId) : 'local' } })
       },
-      userMessageId: coordinatorInput?.ref ?? deliveryMessage?.id ?? uuidv7(),
+      userMessageId: managedScheduleReplay?.inputMessageId ?? coordinatorInput?.ref ?? deliveryMessage?.id ?? uuidv7(),
       userMessageParts,
       ...(deliveryMessage ? { deliveryMessage } : {}),
       ...(unsent && { resendUnsent: { id: unsent.id, updatedAt: unsent.updatedAt } }),
-      shouldAutoNameInitialTurn: !coordinatorInput && !coordinatorReceipt && !coordinated && shouldAutoNameInitialTurn
+      shouldAutoNameInitialTurn:
+        !managedScheduleRunId && !coordinatorInput && !coordinatorReceipt && !coordinated && shouldAutoNameInitialTurn
     }
   }
 
@@ -343,6 +388,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
     if (intent === 'append') this.assertAppendable(validated, tx)
     if (validated.coordinatorInput?.recover)
       agentSessionMessageService.prepareCoordinatorReplayTx(tx, validated.sessionId, validated.userMessageId)
+    const managed = validated.managedScheduleRunId
+    const reservation = managed
+      ? reserveManagedScheduleContextTx(
+          tx,
+          validated.sessionId,
+          requireScheduledScopeTx(tx, validated.sessionId, managed)
+        )
+      : undefined
     const assistantMessageId = uuidv7()
     const savedMessages = agentSessionMessageService.saveMessagesTx(
       tx,
@@ -350,6 +403,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
         sessionId: validated.sessionId,
         parentId: validated.parentMessageId,
         ...(contextId ? { contextId } : {}),
+        ...(reservation && { ...reservation, managedScheduleRunId: managed }),
         messages: [
           {
             id: validated.userMessageId,
@@ -378,7 +432,8 @@ export class AgentChatContextProvider implements ChatContextProvider {
         validated.sessionId,
         validated.userMessageId,
         validated.coordinatorInput.selection,
-        validated.coordinatorInput.workspaceId
+        validated.coordinatorInput.workspaceId,
+        validated.coordinatorInput.workspaceFiles?.map(({ source }) => source)
       )
     if (validated.coordinatorInput?.recover)
       agentSessionMessageService.claimCoordinatorInputTx(
@@ -451,6 +506,9 @@ export class AgentChatContextProvider implements ChatContextProvider {
         fastMode: validated.fastMode,
         assistantMessageId,
         userMessage,
+        managedScheduleRunId: validated.managedScheduleRunId,
+        managedScheduleInitialization: validated.managedScheduleInitialization,
+        managedScheduleWake: validated.managedScheduleWake,
         headless: validated.headless,
         ...(validated.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
         ...(validated.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
@@ -565,6 +623,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       return this.activateDispatch(persisted, subscriber)
     }
 
+    const replay = validated.managedScheduleReplay
     await runtime.prepareBranch(validated.sessionId, validated.deliveryMessage?.id ?? validated.parentMessageId)
     if (runtime.isSlashCommandPending(validated.sessionId))
       throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'a pending slash command')
@@ -583,7 +642,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
       !runtime.hasPendingCoordinatorInput(validated.sessionId) &&
       !!agentSessionMessageService.getCoordinatorInputOwner(validated.sessionId)
     if (waitingForRecovery || runtime.isSessionBusy(validated.sessionId)) {
-      if (ctx?.requireIdle) {
+      if (ctx?.requireIdle || validated.managedScheduleRunId) {
         throw DataApiErrorFactory.resourceLocked('Agent session', validated.sessionId, 'an active turn')
       }
       this.assertAppendable(validated)
@@ -615,7 +674,14 @@ export class AgentChatContextProvider implements ChatContextProvider {
               if (input) coordinatorService.assertInputTx(tx, validated.sessionId, input)
               const saved = agentSessionMessageService.saveMessage(params, { db: tx })
               if (input && !input.recover)
-                publications.recordInputTx(tx, validated.sessionId, saved.id, input.selection, input.workspaceId)
+                publications.recordInputTx(
+                  tx,
+                  validated.sessionId,
+                  saved.id,
+                  input.selection,
+                  input.workspaceId,
+                  input.workspaceFiles?.map(({ source }) => source)
+                )
               if (resendUnsent)
                 agentSessionMessageService.removeResentUnsentMessageTx(tx, validated.sessionId, resendUnsent)
               return saved
@@ -647,6 +713,38 @@ export class AgentChatContextProvider implements ChatContextProvider {
       }
     }
 
+    if (replay && validated.managedScheduleRunId) {
+      const runId = validated.managedScheduleRunId
+      const userMessage = agentSessionMessageService.getSessionMessage(validated.sessionId, replay.inputMessageId)
+      const assistant = agentSessionMessageService.getSessionMessage(validated.sessionId, replay.assistantMessageId)
+      const alreadyBound = agentSessionMessageService.inputBinding(validated.sessionId, replay.inputMessageId)
+      const persisted = application.get('DbService').withWriteTx((tx) => {
+        ctx?.beforePersist?.(tx)
+        requireManagedScheduleContextTx(
+          tx,
+          validated.sessionId,
+          requireScheduledScopeTx(tx, validated.sessionId, runId),
+          replay.inputMessageId,
+          replay.assistantMessageId
+        )
+        if (
+          alreadyBound ||
+          userMessage.role !== 'user' ||
+          assistant.role !== 'assistant' ||
+          assistant.status !== 'pending'
+        )
+          throw DataApiErrorFactory.resourceLocked('Schedule run', runId, 'a changed input')
+        return {
+          validated: { ...validated, userMessageParts: userMessage.data.parts ?? [] },
+          assistantMessageId: assistant.id,
+          traceId: agentSessionService.ensureTraceIdTx(tx, validated.sessionId),
+          userMessage,
+          savedMessages: []
+        }
+      })
+      return this.activateDispatch(persisted, subscriber)
+    }
+
     const persisted = application.get('DbService').withWriteTx((tx) => {
       ctx?.beforePersist?.(tx)
       const reserved = this.persistDispatchTx(tx, validated, ctx?.expectedAgentId)
@@ -663,6 +761,7 @@ export class AgentChatContextProvider implements ChatContextProvider {
     validated,
     savedMessages
   }: Pick<PersistedAgentDispatch, 'validated' | 'savedMessages'>): void {
+    if (validated.managedScheduleRunId) return
     if (validated.coordinatorInput) return publications.notify()
     notifyDataApiDataChange([
       {

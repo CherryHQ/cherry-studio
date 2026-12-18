@@ -1,5 +1,5 @@
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { BotMessageSquare, FolderCog, Link2, ListChecks, X } from 'lucide-react'
+import { BotMessageSquare, FileSymlink, FolderCog, Link2, ListChecks, X } from 'lucide-react'
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import useSWR from 'swr'
@@ -45,6 +45,12 @@ const PublicMessage = memo(function PublicMessage({ entry }: { entry: AssistantE
         )
       ) : null}
       {entry.attachments.length ? <AttachmentButtons source={entry} /> : null}
+      {entry.workspaceFiles?.map((filename, index) => (
+        <span key={index} className="flex items-center gap-1.5 text-sm text-muted-foreground">
+          <FileSymlink aria-hidden className="size-4" />
+          {filename}
+        </span>
+      ))}
       {entry.state ? (
         <span className="text-xs text-muted-foreground" role="status">
           {t(entry.state === 'retry' ? 'personal_assistant.retry_hint' : 'personal_assistant.working')}
@@ -343,6 +349,7 @@ function AssistantConversationView({ agentId }: { agentId: string }) {
           leftControls={selectModel}
           disabled={!agent.model || !!blocked}
           focusKey={selected ? selected.workRef + selected.revision : undefined}
+          workspaceId={data?.schedulingEnabled && !selected && !blocked ? workspaceId : undefined}
           topContent={
             selected ? (
               <div className="mx-3 mt-2 flex items-center gap-2">

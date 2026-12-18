@@ -140,6 +140,7 @@ export type AgentSessionMessageStoredData = Omit<MessageData, 'parts'> & {
   /** Main-registered results on the work request, kept outside public message data. */
   coordinatorArtifacts?: readonly CoordinatorArtifactRegistration[]
   coordinatedWork?: true
+  managedScheduleRunId?: string
 } & ForbiddenHarnessFields
 
 export type AgentSessionMessageRow = typeof agentSessionMessageTable.$inferSelect

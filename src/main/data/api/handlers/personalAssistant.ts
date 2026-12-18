@@ -1,3 +1,4 @@
+import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
@@ -25,7 +26,12 @@ export const personalAssistantHandlers: HandlersFor<PersonalAssistantSchemas> = 
         : personalAssistantService.ensureProjectCoordinator(workspaceId)
     }
   },
-  '/pa/conversation': { GET: async () => publications.conversation() },
+  '/pa/conversation': {
+    GET: async () => ({
+      ...publications.conversation(),
+      ...(application.getExisting('AgentJobsService')?.isPaSchedulingEnabled() && { schedulingEnabled: true as const })
+    })
+  },
   '/pa/works': { GET: async ({ query }) => publications.works(ProjectQuerySchema.parse(query ?? {}).workspaceId) },
   '/pa/works/:id': {
     GET: async ({ params, query }) => publications.work(params.id, ProjectQuerySchema.parse(query ?? {}).workspaceId)

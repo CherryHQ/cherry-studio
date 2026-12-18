@@ -1,0 +1,419 @@
+import { randomUUID } from 'node:crypto'
+
+import { seedSessionRoot, setupTestDatabase } from '@test-helpers/db'
+import { seedCoordinatorTurn } from '@test-helpers/db/coordinatorTurn'
+import { MockApplicationUtils } from '@test-mocks/main/application'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { application } from '@application'
+import { agentTable } from '@data/db/schemas/agent'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
+import { agentSessionContextService as contexts } from '@data/services/AgentSessionContextService'
+import { agentSessionMessageService as messages } from '@data/services/AgentSessionMessageService'
+import { getAgentSessionHead } from '@data/services/agentSessionMessageTree'
+import { agentTaskRunService as runs } from '@data/services/AgentTaskRunService'
+import { jobScheduleService as schedules } from '@data/services/JobScheduleService'
+import { reserveManagedScheduleContextTx } from '@data/services/managedScheduleContext'
+import { assertScheduledReservationTx, reconcileManagedScheduleTurn } from '@main/ai/agents/paScheduleAdmission'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import {
+  assertOwnerScheduleWakeTx,
+  claimOwnerScheduleWakeTx,
+  eligibleOwnerScheduleWakeTx,
+  pendingOwnerScheduleWakesTx,
+  readOwnerScheduleAwareness
+} from '@main/ai/agents/paScheduleAwareness'
+import { changePaScheduleTx } from '@main/ai/agents/paScheduleRecovery'
+import { requireScheduledScopeTx } from '@main/ai/agents/paScheduleRuns'
+import { reconcileOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
+import { AgentSessionRuntimeService } from '@main/ai/agentSession/AgentSessionRuntimeService'
+import { dispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
+import { readSessionHistory } from '@main/ai/agentSession/sessionHistory'
+import { prepareDurableBranch } from '@main/ai/runtime/piDurable/durableContext'
+import { assertRecordedScheduleReply, requireScheduleRoot } from '@main/ai/runtime/piDurable/managedScheduleRoot'
+import { PiDurableRuntimeDriver } from '@main/ai/runtime/piDurable/PiDurableRuntimeDriver'
+import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
+import { BaseService } from '@main/core/lifecycle/BaseService'
+import type { PaPlan } from '@shared/data/api/schemas/paSchedules'
+
+vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
+
+describe('private scheduled execution and work-owner wake', () => {
+  const dbh = setupTestDatabase()
+  const now = Date.parse('2026-12-18T01:00:00Z')
+  const runId = 'scheduled-run'
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.mocked(isPaSchedulingEnabled).mockReset()
+    BaseService.resetInstances()
+    runtimeDriverRegistry.clearForTest()
+    MockApplicationUtils.resetServices()
+  })
+
+  async function seed() {
+    const executor = seedCoordinatorTurn(dbh.db)
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'worker', type: 'pi-durable', name: 'Worker', instructions: '', orderKey: 'a0' })
+      .run()
+    const origin = executor.next('assign', 'Prepare the weekly report.')
+    const work = await dispatchWork(origin, {
+      target_agent_id: 'worker',
+      message: 'Prepare the weekly report.',
+      item: 1
+    })
+    const plan: PaPlan = {
+      revision: 1,
+      owner: 'work',
+      ownerWorkRef: work.workRef,
+      ownerSessionId: work.sessionId,
+      reportSessionId: executor.sessionId,
+      targetAuthoritySessionId: executor.sessionId,
+      originSessionId: executor.sessionId,
+      originSourceRef: origin.sourceRef,
+      operationKey: 'save',
+      intentDigest: 'digest',
+      execution: 'coordinate',
+      targetAgentId: executor.agentId,
+      targetSessionId: executor.sessionId,
+      awareness: 'wake',
+      delivery: 'silent',
+      instruction: 'Private coordinator instruction',
+      timezone: 'UTC',
+      sources: [],
+      observeOnCreate: false
+    }
+    const task = schedules.create({
+      type: 'agent.task',
+      trigger: { kind: 'interval', ms: 60_000 },
+      jobInputTemplate: {},
+      metadata: { paPlan: plan },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        id: runId,
+        taskId: task.id,
+        agentId: executor.agentId,
+        targetSessionId: executor.sessionId,
+        planRevision: 1,
+        trigger: 'schedule',
+        status: 'queued',
+        scheduledAt: now,
+        handoffAt: now
+      })
+      .run()
+    return { executor, work, task, plan }
+  }
+
+  function reserve(sessionId: string, wake = false, occurrenceId = runId) {
+    return application.get('DbService').withWriteTx((tx) => {
+      const scope = requireScheduledScopeTx(tx, sessionId, occurrenceId)
+      const branch = reserveManagedScheduleContextTx(tx, sessionId, scope)
+      const inputMessageId = randomUUID()
+      const assistantMessageId = randomUUID()
+      messages.saveMessagesTx(tx, {
+        sessionId,
+        ...branch,
+        managedScheduleRunId: occurrenceId,
+        messages: [
+          {
+            id: inputMessageId,
+            role: 'user',
+            status: 'success',
+            data: { parts: [{ type: 'text', text: 'Private input' }] }
+          },
+          { id: assistantMessageId, role: 'assistant', status: 'pending', data: { parts: [] } }
+        ]
+      })
+      const refs = { userMessageId: inputMessageId, assistantMessageId }
+      if (wake) claimOwnerScheduleWakeTx(tx, sessionId, occurrenceId, refs)
+      else {
+        const { run } = assertScheduledReservationTx(tx, sessionId, occurrenceId)
+        expect(runs.claimManagedRunTx(tx, run, refs, now)).toBe(true)
+        messages.linkReplyTx(tx, sessionId, [inputMessageId], assistantMessageId)
+      }
+      return {
+        sessionId,
+        headless: true,
+        managedScheduleWake: wake,
+        managedSchedule: { runId: occurrenceId, inputMessageId, assistantMessageId }
+      }
+    })
+  }
+
+  function bind(request: ReturnType<typeof reserve>) {
+    const root = requireScheduleRoot(request)
+    const current = contexts.bindContext(root.id, '1')
+    messages.bindInputContextTx(dbh.db, request.sessionId, request.managedSchedule.inputMessageId, root.id)
+    return current
+  }
+
+  function finish(request: ReturnType<typeof reserve>) {
+    const { run } = assertScheduledReservationTx(dbh.db, request.sessionId, runId, request.managedSchedule)
+    runs.markManagedExecutionStartedTx(dbh.db, run.id, now)
+    messages.saveMessage({
+      sessionId: request.sessionId,
+      message: {
+        id: request.managedSchedule.assistantMessageId,
+        role: 'assistant',
+        status: 'success',
+        data: { parts: [{ type: 'text', text: 'Private result' }] }
+      }
+    })
+    expect(runs.finishManagedRunTx(dbh.db, run, 'completed')).toBe(true)
+  }
+
+  function idleRuntime() {
+    const runtime = {
+      isSessionBusy: () => false,
+      isDeliverySettlementPending: () => false,
+      recoverPendingReplies: vi.fn(async () => {}),
+      releaseUnacceptedScheduleInput: vi.fn(async () => false),
+      resumeBoundScheduleInput: vi.fn(async () => true)
+    }
+    MockApplicationUtils.setService('AgentSessionRuntimeService', runtime)
+    return runtime
+  }
+  const listener = {
+    id: 'test',
+    onChunk: vi.fn(),
+    onDone: vi.fn(),
+    onError: vi.fn(),
+    onPaused: vi.fn(),
+    isAlive: () => true
+  }
+
+  it.each(['removed', 'revised'] as const)('retires a %s reservation without wedging the next input', async (state) => {
+    const { executor, task, plan } = await seed()
+    const sessionId = executor.sessionId
+    const request = reserve(sessionId)
+    const bound = state === 'removed' ? bind(request) : undefined
+    const runtime = idleRuntime()
+    if (state === 'removed') {
+      dbh.db.transaction((tx) =>
+        changePaScheduleTx(tx, { id: task.id, expectedRevision: 1, action: 'remove' }, () => true, now)
+      )
+    } else {
+      schedules.update(task.id, { metadata: { paPlan: { ...plan, revision: 2 } } })
+    }
+    if (bound) {
+      expect(() => requireScheduleRoot(request, bound, true)).toThrow()
+      expect(() => assertRecordedScheduleReply(request, bound)).not.toThrow()
+      expect(() => assertRecordedScheduleReply(request, { ...bound, durableStoreId: randomUUID() })).toThrow()
+    }
+    expect(await reconcileManagedScheduleTurn(sessionId, listener)).toBe(false)
+    expect(runs.hasRunningManagedPlanTx(dbh.db, task.id)).toBe(false)
+    expect(messages.getSessionMessage(sessionId, request.managedSchedule.assistantMessageId).status).toBe('paused')
+    expect(runs.getManagedRunTx(dbh.db, runId)).toMatchObject({
+      status: state === 'removed' ? 'interrupted' : 'cancelled',
+      report: 'none'
+    })
+    expect(runtime.recoverPendingReplies).toHaveBeenCalledTimes(state === 'removed' ? 1 : 0)
+    expect(runtime.resumeBoundScheduleInput).not.toHaveBeenCalled()
+    expect(runtime.releaseUnacceptedScheduleInput).not.toHaveBeenCalled()
+  })
+
+  it('keeps a paused reservation and reopens only its bound store when resumed', async () => {
+    const { executor, task } = await seed()
+    const sessionId = executor.sessionId
+    const request = reserve(sessionId)
+    bind(request)
+    const runtime = idleRuntime()
+    schedules.setEnabled(task.id, false)
+    expect(await reconcileManagedScheduleTurn(sessionId, listener)).toBe(false)
+    expect(runtime.resumeBoundScheduleInput).not.toHaveBeenCalled()
+    expect(runs.hasRunningManagedPlanTx(dbh.db, task.id)).toBe(true)
+    schedules.setEnabled(task.id, true)
+    expect(await reconcileManagedScheduleTurn(sessionId, listener)).toBe(true)
+    expect(runtime.resumeBoundScheduleInput).toHaveBeenCalledExactlyOnceWith(
+      sessionId,
+      request.managedSchedule.inputMessageId,
+      request.managedSchedule.assistantMessageId
+    )
+    expect(runs.getManagedRunTx(dbh.db, runId)).toMatchObject({
+      status: 'running',
+      inputMessageId: request.managedSchedule.inputMessageId,
+      assistantMessageId: request.managedSchedule.assistantMessageId
+    })
+  })
+
+  it('resumes only the reserved native store behind a ready user input', async () => {
+    BaseService.resetInstances()
+    const { executor } = await seed()
+    const sessionId = executor.sessionId
+    const request = reserve(sessionId)
+    const root = bind(request)
+    const driver = new PiDurableRuntimeDriver()
+    const recover = vi.spyOn(driver, 'recoverBackend').mockResolvedValue()
+    const submit = vi.spyOn(driver, 'connect')
+    runtimeDriverRegistry.register(driver)
+    const runtime = new AgentSessionRuntimeService()
+    const foreground = vi.fn(() => true)
+    MockApplicationUtils.setService('AiStreamManager', {
+      withDispatchLock: async (_id: string, operation: () => Promise<unknown>) => operation(),
+      whenTerminalDispatchSettled: async () => {},
+      hasPendingSessionUser: foreground,
+      hasUnsettledTopicWork: () => false
+    })
+    contexts.markDurableStoreRecoveryCheck(root.durableStoreId!, true)
+    const another = contexts.createDurableStoreTx(dbh.db, randomUUID() + '.sqlite', 'creating')
+    contexts.markDurableStoreRecoveryCheck(another.id, true)
+    const resume = () =>
+      runtime.resumeBoundScheduleInput(
+        sessionId,
+        request.managedSchedule.inputMessageId,
+        request.managedSchedule.assistantMessageId
+      )
+    await resume()
+    expect(recover).not.toHaveBeenCalled()
+    foreground.mockReturnValue(false)
+    await resume()
+    expect(recover.mock.calls.map(([store]) => store.id)).toEqual([root.durableStoreId])
+    expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('recovers a prior wake even while a newer reservation is paused on the same owner', async () => {
+    const { executor, task, work, plan } = await seed()
+    const exec = reserve(executor.sessionId)
+    bind(exec)
+    finish(exec)
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const first = reserve(work.sessionId, true)
+    bind(first)
+    schedules.setEnabled(task.id, false)
+    const other = schedules.create({
+      type: 'agent.task',
+      name: 'second-plan',
+      trigger: { kind: 'interval', ms: 60000 },
+      jobInputTemplate: {},
+      metadata: { paPlan: { ...plan, operationKey: 'other' } },
+      catchUpPolicy: { kind: 'skip-missed' }
+    })
+    dbh.db
+      .insert(agentTaskRunTable)
+      .values({
+        id: 'other',
+        taskId: other.id,
+        agentId: executor.agentId,
+        targetSessionId: executor.sessionId,
+        planRevision: 1,
+        trigger: 'schedule',
+        status: 'completed',
+        scheduledAt: now + 1,
+        handoffAt: now + 1,
+        executionStartedAt: now + 1,
+        finishedAt: now + 2
+      })
+      .run()
+    clock.mockReturnValue(now + 3)
+    const second = reserve(work.sessionId, true, 'other')
+    schedules.setEnabled(other.id, false)
+    schedules.setEnabled(task.id, true)
+    const runtime = idleRuntime()
+    expect(await reconcileOwnerScheduleWake(work.sessionId, listener)).toBe(true)
+    expect(runtime.resumeBoundScheduleInput).toHaveBeenCalledExactlyOnceWith(
+      work.sessionId,
+      first.managedSchedule.inputMessageId,
+      first.managedSchedule.assistantMessageId
+    )
+    expect(messages.getSessionMessage(work.sessionId, second.managedSchedule.assistantMessageId).status).toBe('pending')
+    schedules.setEnabled(task.id, false)
+    schedules.setEnabled(other.id, true)
+    bind(second)
+    runtime.resumeBoundScheduleInput.mockClear()
+    expect(await reconcileOwnerScheduleWake(work.sessionId, listener)).toBe(true)
+    expect(runtime.resumeBoundScheduleInput).toHaveBeenCalledExactlyOnceWith(
+      work.sessionId,
+      second.managedSchedule.inputMessageId,
+      second.managedSchedule.assistantMessageId
+    )
+  })
+
+  it('holds an unsubmitted owner wake on pause and retains the exact reservation', async () => {
+    const { executor, work, task } = await seed()
+    const request = reserve(executor.sessionId)
+    bind(request)
+    finish(request)
+    const wake = reserve(work.sessionId, true)
+    idleRuntime()
+    schedules.setEnabled(task.id, false)
+    expect(await reconcileOwnerScheduleWake(work.sessionId, listener)).toBe(false)
+    expect(pendingOwnerScheduleWakesTx(dbh.db, work.sessionId)).toEqual([wake.managedSchedule])
+    schedules.setEnabled(task.id, true)
+    expect(requireScheduleRoot(wake).sessionId).toBe(work.sessionId)
+  })
+
+  it('keeps a retry on the original input and rejects that execution after handoff to the owner', async () => {
+    const { executor, work } = await seed()
+    expect(() => requireScheduledScopeTx(dbh.db, work.sessionId, runId)).toThrow()
+    const request = reserve(executor.sessionId)
+    const root = bind(request)
+    const replay = () => requireScheduleRoot(request, root, true)
+    expect(replay().id).toBe(root.id)
+    expect(() => reserve(executor.sessionId)).toThrow()
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(false)
+    expect(replay).toThrow(/not found/i)
+    vi.mocked(isPaSchedulingEnabled).mockReturnValue(true)
+    expect(() => requireScheduleRoot(request, { ...root, durableStoreId: randomUUID() }, true)).toThrow(
+      /different native root/i
+    )
+    expect(() =>
+      requireScheduleRoot(
+        { ...request, managedSchedule: { ...request.managedSchedule, assistantMessageId: randomUUID() } },
+        root,
+        true
+      )
+    ).toThrow()
+    expect(replay().id).toBe(root.id)
+    finish(request)
+    expect(replay).toThrow()
+    expect(() => requireScheduledScopeTx(dbh.db, executor.sessionId, runId)).toThrow()
+    const wake = reserve(work.sessionId, true)
+    const owner = bind(wake)
+    expect(owner.durableStoreId).not.toBe(root.durableStoreId)
+    expect(() => requireScheduleRoot(wake, root, true)).toThrow()
+    expect(requireScheduleRoot(wake, owner, true).id).toBe(owner.id)
+    expect(eligibleOwnerScheduleWakeTx(dbh.db, work.sessionId)).toBeUndefined()
+  })
+
+  it('authorizes a private wake against the selected work branch and revokes both status and replay on a sibling', async () => {
+    const { work, executor } = await seed()
+    const { sessionId, deliveryId } = work
+    const execution = reserve(executor.sessionId)
+    bind(execution)
+    finish(execution)
+    const request = reserve(sessionId, true)
+    const root = bind(request)
+    const ref = request.managedSchedule
+    const retry = () => assertOwnerScheduleWakeTx(dbh.db, sessionId, runId, ref)
+    const status = () => readOwnerScheduleAwareness(sessionId, ref.inputMessageId, root.id)
+    expect(retry().run.id).toBe(runId)
+    expect(getAgentSessionHead(dbh.db, sessionId)).toBe(deliveryId)
+    expect(status()).toMatchObject([{ status: 'completed' }])
+    const sibling = messages.saveMessage({
+      sessionId,
+      parentId: seedSessionRoot(dbh.db, sessionId),
+      message: { role: 'user', status: 'success', data: { parts: [{ type: 'text', text: 'Ordinary message' }] } }
+    })
+    messages.selectBranch(sessionId, sibling.id)
+    expect(status()).toEqual([])
+    expect(() => requireScheduledScopeTx(dbh.db, sessionId, runId)).toThrow(/not found/i)
+    expect(retry).toThrow()
+    expect(() => requireScheduleRoot(request, root, true)).toThrow()
+    const publicRoot = prepareDurableBranch(sessionId, sibling.id)
+    expect(publicRoot.durableStoreId).not.toBe(root.durableStoreId)
+    const history = await readSessionHistory(sessionId, sibling.id, publicRoot.id, true)
+    expect(JSON.stringify(history)).toContain('Ordinary message')
+    expect(JSON.stringify(history)).not.toContain('Private input')
+    expect(await readSessionHistory(sessionId, ref.assistantMessageId, publicRoot.id, true)).toBeUndefined()
+    expect(readOwnerScheduleAwareness(sessionId, ref.inputMessageId, publicRoot.id)).toEqual([])
+    messages.selectBranch(sessionId, deliveryId)
+    expect(pendingOwnerScheduleWakesTx(dbh.db, sessionId)).toEqual([ref])
+    expect(retry().run.id).toBe(runId)
+    expect(requireScheduleRoot(request, root, true).id).toBe(root.id)
+    expect(status()).toMatchObject([{ status: 'completed' }])
+  })
+})

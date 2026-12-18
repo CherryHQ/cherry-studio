@@ -1,5 +1,5 @@
-import { Paperclip } from 'lucide-react'
-import { type ReactNode, useCallback, useMemo, useRef, useState } from 'react'
+import { FileSymlink, Paperclip } from 'lucide-react'
+import { type ReactNode, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, NormalTooltip } from '@cherrystudio/ui'
@@ -7,7 +7,11 @@ import { usePreference } from '@data/hooks/usePreference'
 import { trimTextBoundaryBlankLines } from '@renderer/components/composer/composerDraft'
 import ComposerSurface, { type ComposerSurfaceActions } from '@renderer/components/composer/ComposerSurface'
 import ConversationComposerSlot from '@renderer/components/composer/ConversationComposerSlot'
-import type { ComposerSerializedDraft, ComposerSerializedToken } from '@renderer/components/composer/tokens'
+import type {
+  ComposerDraftToken,
+  ComposerSerializedDraft,
+  ComposerSerializedToken
+} from '@renderer/components/composer/tokens'
 import {
   ComposerToolProvider,
   useComposerToolProviderDispatch,
@@ -19,14 +23,20 @@ import {
   getComposerTokenIds
 } from '@renderer/components/composer/variants/shared/composerTokens'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
+import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import { anyFileExt } from '@renderer/utils/file'
 import { buildFilePartsForAttachments } from '@renderer/utils/file/buildFileParts'
 import { type ComposerAttachment, toComposerAttachments } from '@renderer/utils/message/composerAttachment'
 import { readCherryMeta } from '@shared/data/types/uiParts'
-import type { InputFor } from '@shared/ipc/types'
+import type { InputFor, OutputFor } from '@shared/ipc/types'
 
 type PersonalAssistantParts = InputFor<'ai.personal_assistant.submit'>['userMessageParts']
+type WorkspaceFile = NonNullable<OutputFor<'ai.personal_assistant.workspace_file.select'>>
+
+function workspaceFileToken(file: WorkspaceFile): ComposerDraftToken {
+  return { id: composerFileTokenId({ fileTokenSourceId: file.id }), kind: 'file', label: file.filename }
+}
 
 export interface PersonalAssistantComposerProps {
   onSubmit: (parts: PersonalAssistantParts) => Promise<boolean>
@@ -34,6 +44,7 @@ export interface PersonalAssistantComposerProps {
   leftControls?: ReactNode
   disabled?: boolean
   focusKey?: string
+  workspaceId?: string
 }
 
 const FILE_TOKEN_KINDS = ['file'] as const
@@ -61,12 +72,21 @@ function PersonalAssistantComposerSurface({
   topContent,
   leftControls,
   disabled = false,
-  focusKey
+  focusKey,
+  workspaceId
 }: PersonalAssistantComposerProps) {
   const { t } = useTranslation()
   const [enableSpellCheck] = usePreference('app.spell_check.enabled')
   const [fontSize] = usePreference('chat.message.font_size')
   const [text, setText] = useState('')
+  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([])
+  const workspaceScope = useRef({})
+  useLayoutEffect(() => {
+    setWorkspaceFiles([])
+    return () => {
+      workspaceScope.current = {}
+    }
+  }, [workspaceId])
   const [selecting, setSelecting] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -75,8 +95,12 @@ function PersonalAssistantComposerSurface({
   const actions = useRef<ComposerSurfaceActions>(undefined)
   const { files, isExpanded } = useComposerToolProviderState()
   const { setFiles, setIsExpanded } = useComposerToolProviderDispatch()
-  const tokens = useMemo(() => files.map(fileToComposerToken), [files])
+  const tokens = useMemo(
+    () => [...files.map(fileToComposerToken), ...workspaceFiles.map(workspaceFileToken)],
+    [files, workspaceFiles]
+  )
   const attachmentLabel = t('chat.input.upload.attachment')
+  const workspaceFileLabel = t('personal_assistant.input.link_workspace_file')
   const inputLabel = t('personal_assistant.input.placeholder')
   const editable = !disabled && !submitting
 
@@ -99,6 +123,10 @@ function PersonalAssistantComposerSurface({
   const handleTokensChange = useCallback(
     (draftTokens: readonly ComposerSerializedToken[]) => {
       const fileTokenIds = getComposerTokenIds(draftTokens, 'file')
+      setWorkspaceFiles((current) => {
+        const remaining = current.filter((file) => fileTokenIds.has(workspaceFileToken(file).id))
+        return remaining.length === current.length ? current : remaining
+      })
       setFiles((current) => {
         const remaining = current.filter((file) => fileTokenIds.has(composerFileTokenId(file)))
         return remaining.length === current.length ? current : remaining
@@ -121,13 +149,35 @@ function PersonalAssistantComposerSurface({
     }
   }
 
+  const selectWorkspaceFile = async () => {
+    if (!workspaceId || !editable || selecting) return
+    const scope = workspaceScope.current
+    setSelecting(true)
+    try {
+      const selected = await ipcApi.request('ai.personal_assistant.workspace_file.select', { workspaceId })
+      if (selected && scope === workspaceScope.current) setWorkspaceFiles([selected])
+    } catch {
+      if (scope === workspaceScope.current) toast.error(t('personal_assistant.file_unavailable'))
+    } finally {
+      setSelecting(false)
+      focusTarget.current?.()
+    }
+  }
+
   const sendDraft = async (draft: ComposerSerializedDraft) => {
     if (disabled || selecting || submittingRef.current) return
 
     const message = trimTextBoundaryBlankLines(draft.text)
     const fileTokenIds = getComposerTokenIds(draft.tokens, 'file')
     const attachments = files.filter((file) => fileTokenIds.has(composerFileTokenId(file)))
-    if (attachments.length !== files.length || (!message && !attachments.length)) return
+    const links = workspaceFiles.filter((file) => fileTokenIds.has(workspaceFileToken(file).id))
+    if (
+      attachments.length !== files.length ||
+      links.length !== workspaceFiles.length ||
+      (!message && !attachments.length && !links.length)
+    )
+      return
+    const scope = workspaceScope.current
 
     submittingRef.current = true
     setSubmitting(true)
@@ -136,11 +186,13 @@ function PersonalAssistantComposerSurface({
         toast.error(t('chat.input.file_error'))
         return undefined
       })
-      if (!parts) return
+      if (!parts || (links.length && scope !== workspaceScope.current)) return
+      parts.push(...links.map(({ id }) => ({ type: 'workspace-file' as const, id })))
       if (!(await onSubmit(parts))) return
 
       actions.current?.replaceDraft(EMPTY_DRAFT, { emitUpdate: false, resetHistory: true })
       setText('')
+      setWorkspaceFiles([])
       setFiles((current) => current.filter((file) => !fileTokenIds.has(composerFileTokenId(file))))
     } catch {
       toast.error(t('chat.input.send_failed'))
@@ -160,13 +212,13 @@ function PersonalAssistantComposerSurface({
       placeholder={inputLabel}
       inputAriaLabel={inputLabel}
       editable={editable}
-      sendDisabled={!editable || selecting || (!text.trim() && files.length === 0)}
+      sendDisabled={!editable || selecting || (!text.trim() && files.length === 0 && workspaceFiles.length === 0)}
       isLoading={false}
       onSendDraft={sendDraft}
       onPause={noop}
       supportedExts={SUPPORTED_EXTENSIONS}
       setFiles={setFiles}
-      filesCount={files.length}
+      filesCount={tokens.length}
       isExpanded={isExpanded}
       onExpandedChange={setIsExpanded}
       quickPanelEnabled={false}
@@ -192,6 +244,20 @@ function PersonalAssistantComposerSurface({
               <Paperclip aria-hidden />
             </Button>
           </NormalTooltip>
+          {workspaceId ? (
+            <NormalTooltip content={workspaceFileLabel}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="shrink-0 rounded-full text-muted-foreground"
+                aria-label={workspaceFileLabel}
+                disabled={!editable || selecting}
+                onClick={selectWorkspaceFile}>
+                <FileSymlink aria-hidden />
+              </Button>
+            </NormalTooltip>
+          ) : null}
           {leftControls}
         </div>
       )}

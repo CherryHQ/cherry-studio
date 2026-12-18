@@ -17,6 +17,7 @@ import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
 import { createManagedProject } from '@main/ai/agentSession/coordinatorProjects'
 import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
@@ -27,7 +28,13 @@ import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
 import { AiStreamAdmissionError, type MainDispatchRequest, type StreamListener } from '@main/ai/streamManager'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { assertPersonalAssistantUploadTx, openRequestPath, requirePersonalAssistantSender } from '@main/services/file'
+import {
+  assertPersonalAssistantUploadTx,
+  openRequestPath,
+  requirePersonalAssistantSender,
+  claimPersonalAssistantWorkspaceFiles,
+  selectPersonalAssistantWorkspaceFile
+} from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
@@ -312,11 +319,20 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     requirePersonalAssistantSender(senderId)
     return createManagedProject(input)
   },
+  'ai.personal_assistant.workspace_file.select': async ({ workspaceId }, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    if (!isPaSchedulingEnabled()) throw new IpcError(IpcErrorCode.INTERNAL)
+    return selectPersonalAssistantWorkspaceFile(workspaceId, senderId).catch(() => {
+      throw new IpcError(IpcErrorCode.INTERNAL)
+    })
+  },
   'ai.personal_assistant.submit': async ({ userMessageParts, ...selection }, { senderId }) => {
     const { windowId } = requirePersonalAssistantSender(senderId)
     const files = application.get('FileManager')
     const parts: CherryMessagePart[] = []
     const retention: ReturnType<typeof files.retainTemporaryEntry>[] = []
+    let workspaceFiles: ReturnType<typeof claimPersonalAssistantWorkspaceFiles> | undefined
+    let accepted = false
     try {
       try {
         for (const part of userMessageParts) {
@@ -324,6 +340,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
             parts.push(part)
             continue
           }
+          if (part.type === 'workspace-file') continue
           const id = part.fileEntryId
           const file = assertPersonalAssistantUploadTx(application.get('DbService').getDb(), windowId, id)
           retention.push(files.retainTemporaryEntry(id))
@@ -341,14 +358,27 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
             )
           )
         }
+        const ids = userMessageParts.flatMap((part) => (part.type === 'workspace-file' ? [part.id] : []))
+        if (ids.length) {
+          if (!isPaSchedulingEnabled() || selection.workRef)
+            return { mode: 'blocked', reason: 'attachment-unavailable' }
+          workspaceFiles = claimPersonalAssistantWorkspaceFiles(windowId, selection.workspaceId, ids)
+        }
       } catch {
         return { mode: 'blocked', reason: 'attachment-unavailable' }
       }
       requirePersonalAssistantSender(windowId)
       const result = await exposeAiStreamAdmission(() =>
-        coordinatorService.submit({ userMessageParts: parts, ...selection }, personalAssistantSubscriber, windowId)
+        coordinatorService.submit(
+          { userMessageParts: parts, ...selection, ...(workspaceFiles && { workspaceFiles: workspaceFiles.files }) },
+          personalAssistantSubscriber,
+          windowId
+        )
       ).catch((error: unknown) => {
-        if (isDataApiResourceNotFoundError(error, 'Personal Assistant upload'))
+        if (
+          isDataApiResourceNotFoundError(error, 'Personal Assistant upload') ||
+          isDataApiResourceNotFoundError(error, 'Personal Assistant workspace file')
+        )
           return { mode: 'blocked', reason: 'attachment-unavailable' } as const
         if (
           selection.workRef &&
@@ -366,8 +396,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
         logger.warn('Personal Assistant submission failed', { error })
         throw new IpcError(IpcErrorCode.INTERNAL)
       })
+      accepted = result.mode !== 'blocked'
       return result.mode === 'blocked' ? { mode: result.mode, reason: result.reason } : { mode: 'accepted' }
     } finally {
+      workspaceFiles?.finish(accepted)
       for (const hold of retention) hold.dispose()
     }
   },

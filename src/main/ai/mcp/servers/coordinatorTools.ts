@@ -9,7 +9,7 @@ import {
   listWorkTargets
 } from '@main/ai/agentSession/coordinatorDispatch'
 import { AttachmentCapabilityError } from '@main/ai/agentSession/coordinatorMaterialAccess'
-import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
+import { publishToUser, requestPlanDelivery } from '@main/ai/agentSession/coordinatorPublication'
 import { AssignmentChoiceRequired, replyToParent } from '@main/ai/agentSession/coordinatorReply'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 
@@ -235,7 +235,11 @@ export function createCoordinatorTools(): CoordinatorTool[] {
         work: ref.optional(),
         attachments: z.array(ref).min(1).optional()
       }),
-      (origin, args) => publishToUser(origin, args)
+      async (origin, args) => {
+        if (!origin.scheduledRun) return publishToUser(origin, args)
+        await requestPlanDelivery(origin, args)
+        return { queued: true }
+      }
     ),
     tool(
       'cancel_work',

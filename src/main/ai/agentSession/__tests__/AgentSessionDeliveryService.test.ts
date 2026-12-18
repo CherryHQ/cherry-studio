@@ -85,7 +85,7 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
     inputTarget: () => undefined,
     markAssistantMessageTerminalError: mocks.markTerminalError,
     publishDispatchChanges: mocks.publishDispatchChanges,
-    listAcceptedSessionDeliveries: mocks.listAccepted,
+    listAcceptedSessionDeliveriesTx: (_tx: unknown, sessionId?: string) => mocks.listAccepted(sessionId),
     listRecoverableSessionDeliveries: mocks.listRecoverable,
     listRuntimeResumeTokensBySession: mocks.listRuntimeResumeTokensBySession,
     resolveCrashOrphanedMessages: mocks.resolveCrash

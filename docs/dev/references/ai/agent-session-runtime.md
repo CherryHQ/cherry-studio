@@ -382,6 +382,12 @@ execution sessions from user-managed conversation membership is tracked in
 [issue #20635](https://github.com/CherryHQ/cherry-studio/issues/20635); background-session retention and a dedicated activity UI
 also require their own lifecycle and product decisions.
 
+## Personal Assistant managed plans
+
+A [Personal Assistant plan](../job-and-scheduler/overview.md#handler-owned-schedules) hands off a durable occurrence to its verified target. Foreground user input (P0) wins at the next selection boundary. A ready scheduled occurrence (P2) competes with other background inputs by ready time and its waiting allowance. The accepted run's terminal turn determines the execution outcome. Publication settles separately. Missed occurrences are recorded without running them.
+
+Managed Pi Durable execution and recovery use private contexts. Public and remote history, forks and reference-history handoff exclude their inputs and replies. Model diagnostics suppress request tracing and AI SDK DevTools and redact provider errors. Plan creation and management remain internal. A scheduled occurrence gives no authority for another cross-session dispatch.
+
 ## System prompt ownership
 
 `src/main/ai/agents/prompt/buildAgentPrompt.ts` assembles the shared Agent prompt. Each Cherry-managed prompt runtime supplies the Agent, workspace, agent-data path, and references to tools the session can call, then maps `{ base, append }` into its SDK.

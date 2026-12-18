@@ -10,16 +10,31 @@ import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { agentWorkspaceEnvironmentTable as environments } from '@data/db/schemas/agentWorkspaceEnvironment'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { agentSessionMessageFileRefTable as refs } from '@data/db/schemas/fileRelations'
-import type { AssistantWorkRow } from '@data/db/schemas/personalAssistant'
+import type { AssistantWorkspaceFile, AssistantWorkRow } from '@data/db/schemas/personalAssistant'
 import type { DbOrTx } from '@data/db/types'
 import { DataApiErrorFactory, ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { CherryMessagePart, FileUIPart } from '@shared/data/types/message'
-import { withCherryMeta } from '@shared/data/types/uiParts'
+import { readCherryMeta, withCherryMeta } from '@shared/data/types/uiParts'
 import { AbsoluteFilePathSchema, type AbsoluteFilePath } from '@shared/types/file'
 
 import { readAssignmentTx } from './assistantAssignments'
 import { assistantWorkService } from './AssistantWorkService'
 import { personalAssistantService } from './PersonalAssistantService'
+
+export function workspaceFileUrl(id: string) {
+  return `cherry-pa-workspace:${id}`
+}
+
+export function matchesWorkspaceFilePart(part: FileUIPart, source: AssistantWorkspaceFile) {
+  const meta = readCherryMeta(part)
+  return (
+    meta?.fileTokenSourceId === source.id &&
+    !meta.fileEntryId &&
+    !meta.originalPath &&
+    part.url === workspaceFileUrl(source.id) &&
+    part.filename === source.filename
+  )
+}
 
 export interface MaterialSourceIdentity {
   sessionId: string

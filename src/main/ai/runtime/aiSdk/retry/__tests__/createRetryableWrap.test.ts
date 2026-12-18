@@ -1,3 +1,5 @@
+import { inspect } from 'node:util'
+
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import type { LanguageModelV3, LanguageModelV3CallOptions } from '@ai-sdk/provider'
@@ -986,6 +988,55 @@ describe('createRetryableWrap', () => {
       statusCode: 400
     })
     expect(generate).toHaveBeenCalledTimes(1)
+  })
+
+  it('schedule privacy keeps provider echoes out of retry events and terminal logs', async () => {
+    vi.useFakeTimers()
+    const marker = 'Synthetic provider echo from scheduled source'
+    try {
+      for (const privateDiagnostics of [true, undefined] as const) {
+        mockMainLoggerService.info.mockClear()
+        mockMainLoggerService.error.mockClear()
+        const onRetryEvent = vi.fn()
+        const providerError = new APICallError({
+          message: marker,
+          url: 'https://fixture.test/v1',
+          requestBodyValues: { messages: [{ role: 'user', content: marker }] },
+          responseBody: JSON.stringify({ error: { message: marker } }),
+          statusCode: 503,
+          isRetryable: true
+        })
+        const doGenerate = vi.fn().mockRejectedValue(providerError)
+        const wrapped = createRetryableWrap({
+          fallbacks: [],
+          onRetryEvent,
+          privateDiagnostics,
+          retryPolicy: policy({ maxAttempts: 1 })
+        })!(makeFakeLanguageModel('fixture', doGenerate))
+        const failed = expect(wrapped.doGenerate({ prompt: [] })).rejects.toMatchObject({
+          lastError: { statusCode: 503, message: marker }
+        })
+        await vi.advanceTimersByTimeAsync(2_000)
+        await failed
+
+        expect(doGenerate).toHaveBeenCalledTimes(2)
+        expect(onRetryEvent).toHaveBeenNthCalledWith(1, expect.objectContaining({ state: 'retrying', attempt: 2 }))
+        expect(onRetryEvent).toHaveBeenLastCalledWith({ state: 'settled' })
+        const retryText = inspect(onRetryEvent.mock.calls)
+        const logs = inspect([...mockMainLoggerService.info.mock.calls, ...mockMainLoggerService.error.mock.calls], {
+          depth: null
+        })
+        if (privateDiagnostics) {
+          expect(retryText.includes(marker)).toBe(false)
+          expect(logs.includes(marker)).toBe(false)
+        } else {
+          expect(retryText.includes(marker)).toBe(true)
+          expect(logs.includes(marker)).toBe(true)
+        }
+      }
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('retries the same model on transient errors and emits retry events', async () => {

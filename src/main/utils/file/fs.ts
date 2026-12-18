@@ -345,11 +345,15 @@ export interface ReadableFileSnapshot {
  * stream reads through the already-open handle and never follows a later path
  * replacement.
  */
-export async function openReadableFileSnapshot(target: AbsoluteFilePath): Promise<ReadableFileSnapshot> {
+export async function openReadableFileSnapshot(
+  target: AbsoluteFilePath,
+  { noFollow = false }: { noFollow?: boolean } = {}
+): Promise<ReadableFileSnapshot> {
   const pathStat = await fsLstat(target, { bigint: true })
   if (!pathStat.isFile()) throw new Error('Snapshot source is not a regular file')
 
-  const handle: FileHandle = await fsOpen(target, 'r')
+  const flags = noFollow ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) : 'r'
+  const handle: FileHandle = await fsOpen(target, flags)
   try {
     const handleStat = await handle.stat({ bigint: true })
     if (!handleStat.isFile() || pathStat.dev !== handleStat.dev || pathStat.ino !== handleStat.ino) {

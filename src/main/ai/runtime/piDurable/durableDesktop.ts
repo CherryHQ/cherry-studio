@@ -8,6 +8,8 @@ import { personalAssistantService } from '@data/services/PersonalAssistantServic
 import { providerService } from '@data/services/ProviderService'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
 import { resolveAgentCapabilities, resolveMountedMcpServers } from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import { PA_SCHEDULE_DELIVERY_TOOL } from '@main/ai/agents/paScheduleSettlement'
 import { buildMcpToolWireId } from '@main/ai/mcp/mcpToolId'
 import { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
 import { outboundMediaBudgetFor, upstreamBodyLimit } from '@main/ai/messages/outboundMediaBudget'
@@ -43,6 +45,18 @@ import type { DurableToolPolicy } from './durableRootToolAuthority'
 import { type DurableSandbox, prepareDurableSandbox } from './durableSandbox'
 import { withDurableShellTimeout } from './durableShellTimeout'
 import { guardWorkspaceFileTools, isWorkspaceFileTool } from './durableWorkspaceWrites'
+import {
+  createPaObservationTools,
+  currentPaScheduleObservationAllowed,
+  PA_OBSERVATION_EXTENSION,
+  PA_OBSERVATION_INSTRUCTIONS
+} from './paObservationTools'
+import {
+  createPaScheduleDeliveryTools,
+  currentPaScheduleNoticeAllowed,
+  PA_SCHEDULE_DELIVERY_EXTENSION
+} from './paScheduleDeliveryTools'
+import { createPaScheduleStatusTool, PA_SCHEDULE_STATUS_EXTENSION } from './paScheduleStatusTool'
 import { capturePiConnectionSnapshot } from './piConnectionSignature'
 import { buildPiMcpToolName, isPiToolDisabled, resolvePiDisabledTools } from './piMcpExtension'
 import { loadPiSdk } from './piSdk'
@@ -60,6 +74,12 @@ export async function prepareDurableDesktop(
   }
 ) {
   const namespace = root?.namespace
+  const initializing = input.managedScheduleInitialization === true
+  const waking = input.managedScheduleWake === true
+  const restricted = initializing || waking
+  const schedules = isPaSchedulingEnabled()
+  if ((restricted || input.managedSchedule) && !schedules)
+    throw new Error('Managed schedules are unavailable in this profile')
   if (!isUniqueModelId(input.modelId)) throw new Error('Provider model required')
   const discovery = await capturePiConnectionSnapshot(
     input.sessionId,
@@ -67,7 +87,7 @@ export async function prepareDurableDesktop(
     input.modelId,
     input.knowledgeBaseIds
   )
-  await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
+  if (!restricted) await warmAgentMcpToolCatalogs(discovery.agent.mcps ?? [])
   const snapshot = await capturePiConnectionSnapshot(
     input.sessionId,
     input.agentId,
@@ -76,9 +96,11 @@ export async function prepareDurableDesktop(
   )
   const { session, agent } = snapshot
   const getCoordinatorRootThreadId =
-    root?.getNativeRootThreadId && isCoordinatorSession(agent, session.id) ? root.getNativeRootThreadId : undefined
+    !restricted && root?.getNativeRootThreadId && isCoordinatorSession(agent, session.id)
+      ? root.getNativeRootThreadId
+      : undefined
   const cwd = getSessionWorkingDirectory(session)
-  await prepareAgentSessionWorkspaceDirectory(session)
+  if (!restricted) await prepareAgentSessionWorkspaceDirectory(session)
   let permissionMode = input.permissionModeOverride ?? agent.configuration?.permission_mode ?? 'default'
   const disabledNames = (owner: typeof agent) => {
     const configured = owner.disabledTools ?? []
@@ -87,7 +109,9 @@ export async function prepareDurableDesktop(
       : configured
   }
   let disabled = new Set(disabledNames(agent).map(normalizePiDisabledToolId))
-  const agentDataPath = await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
+  const agentDataPath = restricted
+    ? cwd
+    : await ensureAgentDataDirectory(application.getPath('feature.agents.data'), agent.id)
   const mountedServers = resolveMountedMcpServers(agent, {
     browserEnabled: application.get('PreferenceService').get('app.browser.agent_control.enabled'),
     computerUseEnabled: application.get('PreferenceService').get('app.computer_use.agent_control.enabled'),
@@ -129,21 +153,23 @@ export async function prepareDurableDesktop(
     loadPiSdk(),
     getShellEnv()
   ])
-  const prompt = await buildDurablePrompt(pi, {
-    agent,
-    coordinatorRoot: Boolean(getCoordinatorRootThreadId),
-    cwd,
-    workspaceType: session.workspace?.type,
-    agentDataPath,
-    effectiveLanguage: snapshot.effectiveLanguage,
-    modelName: snapshot.model.name ?? snapshot.model.id,
-    channelLinked: snapshot.linkedChannel !== null,
-    genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
-    disabledTools: disabled,
-    knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
-    skillPaths: snapshot.additionalSkillPaths,
-    mcpInstructions: snapshot.mcpInstructions
-  })
+  const prompt = restricted
+    ? { sections: [], childSections: [], skillPaths: [], instructions: null, inheritedInstructions: null }
+    : await buildDurablePrompt(pi, {
+        agent,
+        coordinatorRoot: Boolean(getCoordinatorRootThreadId),
+        cwd,
+        workspaceType: session.workspace?.type,
+        agentDataPath,
+        effectiveLanguage: snapshot.effectiveLanguage,
+        modelName: snapshot.model.name ?? snapshot.model.id,
+        channelLinked: snapshot.linkedChannel !== null,
+        genUiEnabled: application.get('PreferenceService').get('chat.gen_ui.enabled'),
+        disabledTools: disabled,
+        knowledgeBaseScope: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, input.knowledgeBaseIds),
+        skillPaths: snapshot.additionalSkillPaths,
+        mcpInstructions: snapshot.mcpInstructions
+      })
   const toolPolicy: DurableToolPolicy = {
     getInteractionState: () =>
       application.get('AgentSessionRuntimeService').getInteractionState(input.sessionId, root?.contextId),
@@ -171,7 +197,8 @@ export async function prepareDurableDesktop(
       input.knowledgeBaseIds,
       undefined,
       input.modelId,
-      root?.contextId
+      root?.contextId,
+      restricted
     ),
     {
       reservedToolNames: coordinatorToolNames,
@@ -188,13 +215,14 @@ export async function prepareDurableDesktop(
   let sandbox: DurableSandbox | undefined
   try {
     disabled = resolvePiDisabledTools(disabledNames(agent), mcp.metadata)
-    sandbox = await prepareDurableSandbox({
-      overlay: resolveAgentCapabilities(agent).sandbox,
-      sessionId: input.sessionId,
-      cwd,
-      agentDataPath,
-      shellEnv
-    })
+    if (!restricted)
+      sandbox = await prepareDurableSandbox({
+        overlay: resolveAgentCapabilities(agent).sandbox,
+        sessionId: input.sessionId,
+        cwd,
+        agentDataPath,
+        shellEnv
+      })
     const { isDisabled } = toolPolicy
     const getExternalMcpApproval = (toolName: string): 'auto' | 'prompt' | undefined => {
       const meta = mcp.metadata.get(toolName)
@@ -215,6 +243,7 @@ export async function prepareDurableDesktop(
         ? 'prompt'
         : 'auto'
     }
+    const scheduledNoticeScope = projectRoot ? 'project' : getCoordinatorRootThreadId ? 'global' : 'work'
     const approval = {
       sessionId: input.sessionId,
       workspacePath: cwd,
@@ -223,12 +252,21 @@ export async function prepareDurableDesktop(
       ...toolPolicy,
       builtinRole: agent.configuration?.builtin_role,
       sandboxed: sandbox !== undefined,
+      managedScheduleInitialization: initializing,
+      managedScheduleWake: waking,
       getExternalMcpApproval,
       additionalReadOnlyRoots: [...prompt.skillPaths, application.getPath('feature.agents.outputs')],
       autoApprovedTools: policies('auto'),
       approvalRequiredTools: policies('required'),
       nonBypassableApprovalTools: policies('required', true),
       delegationTools: policies('delegation'),
+      ...(!restricted &&
+        durableRoot && { canUseScheduleObservation: () => currentPaScheduleObservationAllowed(durableRoot) }),
+      ...(!restricted &&
+        durableRoot && {
+          canStageScheduleNotice: (name: string) =>
+            name === PA_SCHEDULE_DELIVERY_TOOL && currentPaScheduleNoticeAllowed(scheduledNoticeScope, session.id)
+        }),
       ...(projectRoot && {
         canDispatchProjectWork: (name: string) => {
           if (name !== coordinatorToolRuntimeName('dispatch_work')) return false
@@ -240,66 +278,76 @@ export async function prepareDurableDesktop(
       })
     }
     const registry = native.createRegistry()
-    const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
-    const workspaceAuthority =
-      durableRoot &&
-      !getCoordinatorRootThreadId &&
-      createDurableCoordinatorMcpAuthority(native, { root: durableRoot, policy: toolPolicy })
-    const guardWorkspaceTool = workspaceAuthority
-      ? guardWorkspaceFileTools(
-          cwd,
-          application.getPath('app.temp'),
-          workspaceAuthority.scope,
-          assertOutsideManagedStorageMutation
-        )
-      : undefined
-    const loginPath = getPathFromEnvironment(env)
-    // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
-    const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
-    const bash = sandbox
-      ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
-      : terminalTools.bindDurable(
-          withDurableShellTimeout(
-            tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+    if (initializing) {
+      if (!durableRoot) throw new Error('A scheduled observation requires a bound native root.')
+      registry.install(createPaObservationTools(native, durableRoot, approval, true))
+    } else if (!waking) {
+      const coding = tools.createCodingTools({ images: await images.createNodePhotonImages() })
+      const workspaceAuthority =
+        durableRoot &&
+        !getCoordinatorRootThreadId &&
+        createDurableCoordinatorMcpAuthority(native, { root: durableRoot, policy: toolPolicy })
+      const guardWorkspaceTool = workspaceAuthority
+        ? guardWorkspaceFileTools(
+            cwd,
+            application.getPath('app.temp'),
+            workspaceAuthority.scope,
+            assertOutsideManagedStorageMutation
           )
-        )
-    registry.install(
-      native.defineExtension({
-        ...coding,
-        ...(workspaceAuthority && {
-          hooks: [
-            ...(coding.hooks ?? []),
-            native.hook(native.ToolTask, {
-              beforeTool: (call, api, context) =>
-                isWorkspaceFileTool(call.name) ? workspaceAuthority.beforeTool(call, api, context) : undefined
-            })
+        : undefined
+      const loginPath = getPathFromEnvironment(env)
+      // The prefix appends the login PATH inside the command, past the sandbox's own PATH.
+      const commandPrefix = buildPiLoginPathPrefix(sandbox ? await sandbox.trustedPath(loginPath) : loginPath)
+      const bash = sandbox
+        ? sandbox.wrapBash(withDurableShellTimeout(tools.createBashTool({ commandPrefix })))
+        : terminalTools.bindDurable(
+            withDurableShellTimeout(
+              tools.createBashTool({ commandPrefix, background: terminalTools.durableBackground() })
+            )
+          )
+      registry.install(
+        native.defineExtension({
+          ...coding,
+          ...(workspaceAuthority && {
+            hooks: [
+              ...(coding.hooks ?? []),
+              native.hook(native.ToolTask, {
+                beforeTool: (call, api, context) =>
+                  isWorkspaceFileTool(call.name) ? workspaceAuthority.beforeTool(call, api, context) : undefined
+              })
+            ]
+          }),
+          tools: [
+            ...(coding.tools ?? [])
+              .filter((tool) => tool.name !== 'bash')
+              .map((tool) => (guardWorkspaceTool ? guardWorkspaceTool(tool) : tool)),
+            bash,
+            ...(process.platform === 'win32'
+              ? [
+                  sandbox
+                    ? withDurableShellTimeout(tools.createPowerShellTool())
+                    : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
+                ]
+              : []),
+            ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
           ]
-        }),
-        tools: [
-          ...(coding.tools ?? [])
-            .filter((tool) => tool.name !== 'bash')
-            .map((tool) => (guardWorkspaceTool ? guardWorkspaceTool(tool) : tool)),
-          bash,
-          ...(process.platform === 'win32'
-            ? [
-                sandbox
-                  ? withDurableShellTimeout(tools.createPowerShellTool())
-                  : terminalTools.bindDurable(withDurableShellTimeout(tools.createPowerShellTool()))
-              ]
-            : []),
-          ...(sandbox || resolveAgentCapabilities(agent).hostTools?.doctor ? [] : await terminalTools.durableTools())
-        ]
-      })
-    )
-    registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
-    registry.install(createToolSearchExtension())
-    registry.install(mcp.extension)
-    if (durableRoot && getCoordinatorRootThreadId) {
-      // Reserve the entire namespace, but expose only the directions this fixed root can use.
-      const available = coordinatorTools.filter((tool) =>
-        projectRoot ? ['list_work', 'dispatch_work', 'reply'].includes(tool.name) : tool.name !== 'reply'
+        })
       )
-      registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))
+      registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox(), models: false }))
+      registry.install(createToolSearchExtension())
+      registry.install(mcp.extension)
+      if (schedules && durableRoot) {
+        registry.install(createPaObservationTools(native, durableRoot, approval, false))
+        registry.install(createPaScheduleDeliveryTools(native, durableRoot, approval, scheduledNoticeScope))
+        registry.install(createPaScheduleStatusTool(native, durableRoot))
+      }
+      if (durableRoot && getCoordinatorRootThreadId) {
+        // Reserve the entire namespace, but expose only the directions this fixed root can use.
+        const available = coordinatorTools.filter((tool) =>
+          projectRoot ? ['list_work', 'dispatch_work', 'reply'].includes(tool.name) : tool.name !== 'reply'
+        )
+        registry.install(createDurableCoordinatorTools(native, durableRoot, approval, available, workApprovals))
+      }
     }
     const desktopExtensionName = 'cherry.desktop'
     const childDesktopExtensionName = 'cherry.desktop-child'
@@ -337,18 +385,26 @@ export async function prepareDurableDesktop(
         }
       })
     )
-    registry.install(
-      native.defineExtension({
-        name: desktopExtensionName,
-        sections: prompt.sections,
-        ...(getCoordinatorRootThreadId && {
-          hooks: [native.hook(native.GenerationTask, coordinatorReminderHooks(session.id, getCoordinatorRootThreadId))]
+    if (!initializing) {
+      registry.install(
+        native.defineExtension({
+          name: desktopExtensionName,
+          sections: prompt.sections,
+          ...(root?.getNativeRootThreadId && {
+            hooks: [
+              native.hook(
+                native.GenerationTask,
+                coordinatorReminderHooks(session.id, root.getNativeRootThreadId, root.contextId)
+              )
+            ]
+          })
         })
-      })
-    )
-    registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
+      )
+    }
+    if (!restricted)
+      registry.install(native.defineExtension({ name: childDesktopExtensionName, sections: prompt.childSections }))
     const taskResultExtensionName = 'cherry.task-result'
-    if (snapshot.taskRunResult) {
+    if (!restricted && snapshot.taskRunResult) {
       registry.install(
         native.defineExtension({
           name: taskResultExtensionName,
@@ -367,6 +423,20 @@ export async function prepareDurableDesktop(
     const childDesktopName = namespace ? `${namespace}/${childDesktopExtensionName}` : childDesktopExtensionName
     const coordinatorToolsName = namespace ? `${namespace}/${COORDINATOR_TOOLS_EXTENSION}` : COORDINATOR_TOOLS_EXTENSION
     const taskResultName = namespace ? `${namespace}/${taskResultExtensionName}` : taskResultExtensionName
+    const scheduleObservationName = namespace ? `${namespace}/${PA_OBSERVATION_EXTENSION}` : PA_OBSERVATION_EXTENSION
+    const scheduleDeliveryName = namespace
+      ? `${namespace}/${PA_SCHEDULE_DELIVERY_EXTENSION}`
+      : PA_SCHEDULE_DELIVERY_EXTENSION
+    const statusExtensionName = namespace
+      ? `${namespace}/${PA_SCHEDULE_STATUS_EXTENSION}`
+      : PA_SCHEDULE_STATUS_EXTENSION
+    const rootOnlyExtensions = new Set([
+      taskResultName,
+      coordinatorToolsName,
+      scheduleDeliveryName,
+      scheduleObservationName,
+      statusExtensionName
+    ])
     const disabledTools = installed
       .flatMap((extension) => extension.tools ?? [])
       .filter((tool) => isDisabled(tool.name))
@@ -379,17 +449,20 @@ export async function prepareDurableDesktop(
     const rootExtensions = installed.filter((extension) => extension.name !== childDesktopName)
     const agentConfig: AgentChange = {
       extensions: rootExtensions,
-      tools: { remove: disabledTools },
+      tools: restricted ? rootExtensions.flatMap((extension) => extension.tools ?? []) : { remove: disabledTools },
+      ...(restricted && { compaction: { enabled: false } }),
       cwd,
-      instructions: prompt.instructions
+      instructions: initializing
+        ? PA_OBSERVATION_INSTRUCTIONS
+        : waking
+          ? 'Read the internal scheduled run status. Reply with Acknowledged. Keep the status in this root.'
+          : prompt.instructions
     }
     // A child that inherits the parent's context answers its parent, not the task run.
     const inheritAgentConfig: AgentChange = {
       ...agentConfig,
       instructions: prompt.inheritedInstructions,
-      extensions: rootExtensions.filter(
-        (extension) => extension.name !== taskResultName && extension.name !== coordinatorToolsName
-      )
+      extensions: rootExtensions.filter((extension) => !rootOnlyExtensions.has(extension.name))
     }
     const isGenUiTool = (name: string) => {
       const tool = mcp.metadata.get(name)
@@ -399,10 +472,7 @@ export async function prepareDurableDesktop(
     // the parent's config keeps the tool, and piApprovalFacts denies its call instead.
     const childAgentConfig: AgentChange = {
       extensions: installed.filter(
-        (extension) =>
-          extension.name !== rootDesktopName &&
-          extension.name !== taskResultName &&
-          extension.name !== coordinatorToolsName
+        (extension) => extension.name !== rootDesktopName && !rootOnlyExtensions.has(extension.name)
       ),
       tools: {
         remove: installed

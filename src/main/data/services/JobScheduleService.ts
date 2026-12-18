@@ -18,7 +18,7 @@ import {
   TriggerSchema,
   type UpdateJobScheduleDto
 } from '@shared/data/api/schemas/jobs'
-import { PA_PLAN_METADATA_KEY } from '@shared/data/api/schemas/paSchedules'
+import { isPaPlanMetadata, PA_PLAN_METADATA_KEY } from '@shared/data/api/schemas/paSchedules'
 
 const logger = loggerService.withContext('JobScheduleService')
 
@@ -357,7 +357,9 @@ export class JobScheduleService {
       trigger: this.validateTrigger(row.id, row.trigger),
       jobInputTemplate: row.jobInputTemplate,
       enabled: row.enabled,
-      nextRun: row.enabled && row.nextRun != null ? timestampToISO(row.nextRun) : null,
+      // A paused managed plan keeps its original cursor to account for missed occurrences on resume.
+      nextRun:
+        (row.enabled || isPaPlanMetadata(row.metadata)) && row.nextRun != null ? timestampToISO(row.nextRun) : null,
       lastRun: row.lastRun != null ? timestampToISO(row.lastRun) : null,
       catchUpPolicy: this.validateCatchUpPolicy(row.id, row.catchUpPolicy),
       metadata: row.metadata,

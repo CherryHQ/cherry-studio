@@ -40,7 +40,8 @@ function currentWork(tx: DbOrTx, ref: string, authority: string, workspaceId?: s
 }
 
 function workspaceFor(tx: DbOrTx, actualWorkspace: string): string | undefined {
-  return findProjectTx(tx, actualWorkspace) ? activeProject(tx, actualWorkspace).workspaceId : undefined
+  assertProjectWorkAllowedTx(tx, actualWorkspace)
+  return findProjectTx(tx, actualWorkspace)?.workspaceId
 }
 
 function branchContains(tx: DbOrTx, sessionId: string, anchor: string): boolean {
@@ -122,8 +123,9 @@ export function resolveOwnersTx(tx: DbOrTx, origin: TrustedTurn, input: PlanInpu
     (authority.workspaceId && authority.workspaceId !== workspaceId)
   )
     unavailable()
-  const reportSessionId = workspaceId ? activeProject(tx, workspaceId).mainSessionId : global.mainSessionId
-  return { workspaceId, ownerSessionId: ownerWork?.sessionId ?? reportSessionId, reportSessionId }
+  const ownerSessionId =
+    ownerWork?.sessionId ?? (workspaceId ? activeProject(tx, workspaceId).mainSessionId : global.mainSessionId)
+  return { workspaceId, ownerSessionId, reportSessionId: origin.sessionId }
 }
 
 export function planTargetTx(
@@ -134,7 +136,8 @@ export function planTargetTx(
 ) {
   if (input.target && input.target.kind !== 'coordinator')
     return workTarget(tx, origin.sessionId, input.target, owners.workspaceId)
-  if (input.execution === 'coordinate') return coordinatorTarget(tx, owners.reportSessionId, input.target?.workspaceId)
+  if (input.execution === 'coordinate')
+    return coordinatorTarget(tx, owners.reportSessionId, input.target?.workspaceId ?? owners.workspaceId)
   return undefined
 }
 
@@ -142,20 +145,28 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
   const global = pa.getGlobalBindingTx(tx)
   const authority = pa.getCoordinatorBindingTx(tx, plan.targetAuthoritySessionId)
   const report = pa.getCoordinatorBindingTx(tx, plan.reportSessionId)
-  if (!global || !authority || !report || report.workspaceId !== plan.workspaceId || plan.removed) unavailable()
+  if (
+    !global ||
+    !authority ||
+    !report ||
+    plan.removed ||
+    plan.reportSessionId !== plan.originSessionId ||
+    (report.workspaceId && report.workspaceId !== plan.workspaceId) ||
+    (authority.workspaceId && authority.workspaceId !== plan.workspaceId)
+  )
+    unavailable()
   if (plan.execution === 'remind' && plan.delivery === 'conditional') unavailable()
   if (plan.observeOnCreate && !plan.sources.length) unavailable()
-  if (authority.workspaceId && authority.workspaceId !== plan.workspaceId) unavailable()
-  if (plan.workspaceId) {
-    if (activeProject(tx, plan.workspaceId).mainSessionId !== plan.reportSessionId) unavailable()
-  } else if (global.mainSessionId !== plan.reportSessionId) {
-    unavailable()
-  }
+  if (plan.workspaceId) assertProjectWorkAllowedTx(tx, plan.workspaceId)
   if (plan.ownerWorkRef) {
     const work = currentWork(tx, plan.ownerWorkRef, plan.targetAuthoritySessionId, plan.workspaceId)
     if (work.sessionId !== plan.ownerSessionId) unavailable()
-  } else if (plan.ownerSessionId !== plan.reportSessionId) {
-    unavailable()
+    const needsOwnerInput =
+      plan.awareness !== 'lookup' && (plan.execution === 'remind' || plan.targetSessionId !== plan.ownerSessionId)
+    if (needsOwnerInput && works.targetTx(tx, work.sessionId)?.agentType !== 'pi-durable') unavailable()
+  } else {
+    const coordinator = plan.workspaceId ? activeProject(tx, plan.workspaceId).mainSessionId : global.mainSessionId
+    if (plan.ownerSessionId !== coordinator) unavailable()
   }
 
   if (plan.execution === 'work') {
@@ -187,7 +198,7 @@ export function assertPaPlanScopeTx(tx: DbOrTx, plan: PaPlan): void {
   }
 
   for (const source of plan.sources) {
-    const current = readPaPlanSourceTx(tx, source.sessionId, source.sourceRef, source.ref)
+    const current = readPaPlanSourceTx(tx, source.sessionId, source.sourceRef, source.ref, plan.workspaceId)
     if (!isDeepStrictEqual(source, current)) unavailable()
   }
 }

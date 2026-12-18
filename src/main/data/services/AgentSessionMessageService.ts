@@ -36,7 +36,8 @@ import {
 import {
   type AgentSessionContextRow,
   type AgentSessionContextRuntimeKind,
-  agentSessionContextTable
+  agentSessionContextTable,
+  isManagedScheduleContext
 } from '@data/db/schemas/agentSessionContext'
 import {
   type AgentSessionMessageRow,
@@ -400,6 +401,7 @@ type SaveAgentSessionMessageBaseParams = {
   sessionId: string
   parentId?: string
   contextId?: string
+  managedScheduleRunId?: string
   stageFollowup?: true
   coordinatorInput?: CoordinatorInputOptions
   deliveryReplyAnchor?: string
@@ -478,6 +480,7 @@ type SaveAgentSessionMessageOptions = {
 } & ({ db: DbOrTx; publishDataChange?: never } | { db?: undefined; publishDataChange?: boolean })
 
 type SavedAgentSessionMessage = {
+  managedSchedule?: boolean
   entity: AgentSessionMessageEntity
   dataChange: 'membership' | 'projection'
   activityTimestamp: number | null
@@ -687,7 +690,9 @@ function publicMessageData(data: AgentSessionMessageData): AgentSessionMessageEn
   delete result.stagedFollowup
   delete result.coordinatorInput
   delete result.coordinatorArtifacts
+  delete result.managedScheduleRunId
   delete result.coordinatedWork
+  delete result.paScheduleWake
   return result
 }
 
@@ -966,12 +971,10 @@ export class AgentSessionMessageService {
     )
   }
 
-  /** Records the reply Main opened for each input; a regenerated reply replaces the previous one. */
-  linkReply(sessionId: string, inputIds: readonly string[], replyId: string): void {
-    if (!inputIds.length) return
-    const changed = application
-      .get('DbService')
-      .getDb()
+  /** Associate the native input owner with its original reply before any model activation. */
+  linkReplyTx(tx: DbOrTx, sessionId: string, inputIds: readonly string[], replyId: string): { id: string }[] {
+    if (!inputIds.length) return []
+    return tx
       .update(sessionMessagesTable)
       .set({ replyId })
       .where(
@@ -984,6 +987,11 @@ export class AgentSessionMessageService {
       )
       .returning({ id: sessionMessagesTable.id })
       .all()
+  }
+
+  /** Records the reply Main opened for each input; a regenerated reply replaces the previous one. */
+  linkReply(sessionId: string, inputIds: readonly string[], replyId: string): void {
+    const changed = this.linkReplyTx(application.get('DbService').getDb(), sessionId, inputIds, replyId)
     if (changed.length)
       notifyDataApiDataChange([
         {
@@ -1675,6 +1683,17 @@ export class AgentSessionMessageService {
     const context = tx.select().from(agentSessionContextTable).where(eq(agentSessionContextTable.id, contextId)).get()
     if (!context || context.status === 'reclaimable' || context.sessionId !== sessionId)
       throw new Error('Input context is unavailable for this session')
+    if (isManagedScheduleContext(context) || row.data.managedScheduleRunId) {
+      const marker = context.projectionState?.managedSchedule
+      if (
+        !row.data.managedScheduleRunId ||
+        !row.data.coordinatedWork ||
+        row.contextId !== contextId ||
+        marker?.v !== 1 ||
+        marker.retired !== undefined
+      )
+        throw DataApiErrorFactory.notFound('Scheduled input')
+    }
     let previous: AgentSessionContextRow | undefined
     if (row.inputContextId) {
       previous = tx
@@ -1769,13 +1788,13 @@ export class AgentSessionMessageService {
     const [leaf] = db.all<{ id: string }>(sql`
       WITH RECURSIVE branch(id, depth) AS (
         SELECT id, 0 FROM agent_session_message WHERE session_id = ${sessionId} AND id = ${messageId}
-          AND json_extract(data, '$.stagedFollowup') IS NULL
+          AND json_extract(data, '$.stagedFollowup') IS NULL AND json_type(data, '$.managedScheduleRunId') IS NULL
         UNION ALL
         SELECT child.id, branch.depth + 1 FROM branch
         JOIN agent_session_message child ON child.id = (
           SELECT id FROM agent_session_message
           WHERE session_id = ${sessionId} AND parent_id = branch.id
-            AND json_extract(data, '$.stagedFollowup') IS NULL
+            AND json_extract(data, '$.stagedFollowup') IS NULL AND json_type(data, '$.managedScheduleRunId') IS NULL
           ${
             contextId
               ? sql`AND (agent_session_message.context_id IS NULL OR agent_session_message.context_id = ${contextId})
@@ -1930,6 +1949,7 @@ export class AgentSessionMessageService {
             eq(agentSessionContextTable.sessionId, sessionId),
             contextId ? eq(agentSessionContextTable.id, contextId) : undefined,
             eq(agentSessionContextTable.status, 'active'),
+            sql`json_type(${agentSessionContextTable.projectionState}, '$.managedSchedule') IS NULL`,
             eq(agentSessionContextTable.nativeThreadId, resumeToken)
           )
         )
@@ -1999,7 +2019,8 @@ export class AgentSessionMessageService {
         .where(
           and(
             eq(sessionMessagesTable.sessionId, sessionId),
-            inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head))
+            inArray(sessionMessagesTable.id, agentSessionPathIds(sessionId, head)),
+            sql`json_type(${sessionMessagesTable.data}, '$.managedScheduleRunId') IS NULL`
           )
         )
         .all()
@@ -2781,6 +2802,7 @@ export class AgentSessionMessageService {
             and(
               eq(sessionMessagesTable.sessionId, sessionId),
               inArray(sessionMessagesTable.parentId, parents),
+              sql`json_type(${sessionMessagesTable.data}, '$.managedScheduleRunId') IS NULL`,
               sql`json_extract(${sessionMessagesTable.data}, '$.stagedFollowup') IS NULL`
             )
           )
@@ -3179,7 +3201,7 @@ export class AgentSessionMessageService {
     const message = application.get('DbService').withWriteTx((tx) => {
       this.assertActiveSession(tx, sessionId)
       const existing = this.findExistingMessageRow(tx, sessionId, messageId, false, visibility)
-      if (!existing) throw DataApiErrorFactory.notFound('Message', messageId)
+      if (!existing || existing.data.managedScheduleRunId) throw DataApiErrorFactory.notFound('Message', messageId)
       if (AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES.some((status) => status === existing.deliveryStatus))
         throw DataApiErrorFactory.resourceLocked('Message', messageId, 'an in-flight Session delivery')
       if (existing.inputContextId || existing.data.stagedFollowup || existing.role === 'root')
@@ -3242,6 +3264,7 @@ export class AgentSessionMessageService {
         parentId: sessionMessagesTable.parentId,
         inputContextId: sessionMessagesTable.inputContextId,
         deliveryStatus: sessionMessagesTable.deliveryStatus,
+        managedSchedule: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.managedScheduleRunId')`,
         localTurnUsageType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localTurnUsage')`,
         localSessionCostType: sql<string | null>`json_type(${sessionMessagesTable.data}, '$.localSessionCost')`
       })
@@ -3251,6 +3274,7 @@ export class AgentSessionMessageService {
     if (AGENT_SESSION_DELIVERY_RECOVERABLE_STATUSES.some((status) => status === existing?.deliveryStatus)) {
       throw DataApiErrorFactory.resourceLocked('Message', messageId, 'an in-flight Session delivery')
     }
+    if (existing?.managedSchedule) throw DataApiErrorFactory.notFound('Message', messageId)
     if (existing?.role === 'root')
       throw DataApiErrorFactory.resourceLocked('Message', messageId, 'the conversation root')
     const ownsPendingReply = tx
@@ -3321,10 +3345,25 @@ export class AgentSessionMessageService {
             where json_extract(part.payload, '$.state') = 'approval-requested'
           )`,
           canRepairAfterCrash(nativeKinds),
+          sql`json_type(${sessionMessagesTable.data}, '$.managedScheduleRunId') IS NULL`,
           sql`NOT EXISTS (
             SELECT 1 FROM agent_session_message AS delivery_message
             WHERE delivery_message.delivery_status = 'delivering'
               AND delivery_message.delivery_turn_ref = ${sessionMessagesTable.id}
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM agent_task_run AS scheduled
+            WHERE scheduled.assistant_message_id = ${sessionMessagesTable.id}
+              AND scheduled.target_session_id = ${sessionMessagesTable.sessionId}
+              AND scheduled.status = 'running' AND scheduled.plan_revision IS NOT NULL
+          )`,
+          sql`NOT EXISTS (
+            SELECT 1 FROM agent_session_message AS awareness_input
+            JOIN agent_task_run AS awareness_run ON awareness_run.owner_awareness_input_id = awareness_input.id
+            WHERE awareness_input.session_id = ${sessionMessagesTable.sessionId}
+              AND awareness_input.reply_id = ${sessionMessagesTable.id}
+              AND awareness_input.data ->> '$.paScheduleWake' = awareness_run.id
+              AND awareness_run.plan_revision IS NOT NULL
           )`
         )
       )
@@ -3368,6 +3407,7 @@ export class AgentSessionMessageService {
         const stored = splitAgentSessionMessageData(message.data)
         delete stored.data.coordinatorArtifacts
         stored.data.coordinatedWork = existing.data.coordinatedWork
+        stored.data.managedScheduleRunId = existing.data.managedScheduleRunId
         tx.update(sessionMessagesTable)
           .set({ status: 'error', data: stored.data, updatedAt })
           .where(and(eq(sessionMessagesTable.id, message.id), eq(sessionMessagesTable.role, 'assistant')))
@@ -3396,6 +3436,7 @@ export class AgentSessionMessageService {
               and(
                 inArray(agentSessionContextTable.sessionId, idChunk),
                 ne(agentSessionContextTable.status, 'reclaimable'),
+                sql`json_type(${agentSessionContextTable.projectionState}, '$.managedSchedule') IS NULL`,
                 sql`NOT EXISTS (
                   SELECT 1 FROM agent_session_message AS m
                   WHERE m.session_id = ${agentSessionContextTable.sessionId}
@@ -3724,10 +3765,22 @@ export class AgentSessionMessageService {
     if (params.deliveryReplyAnchor) data.deliveryReplyAnchor = params.deliveryReplyAnchor
     if (message.delivery?.coordinated || existingRow?.data.coordinatedWork) data.coordinatedWork = true
 
+    const managedScheduleRunId = existingRow?.data.managedScheduleRunId ?? params.managedScheduleRunId
+    if (managedScheduleRunId) {
+      data.coordinatedWork = true
+      data.managedScheduleRunId = managedScheduleRunId
+    }
     const resolvedContextId =
       existingRow?.contextId ??
       ((message.role as string) === 'root' ? null : (params.contextId ?? params.nativeContextId ?? null))
 
+    if (
+      managedScheduleRunId &&
+      (!resolvedContextId ||
+        (params.nativeContextId && params.nativeContextId !== resolvedContextId) ||
+        (params.contextId && params.contextId !== resolvedContextId))
+    )
+      throw DataApiErrorFactory.notFound('Scheduled reply')
     const incomingBody =
       params.partBody ??
       MessagePartBody.fromParallel(data.parts ?? [], params.partIds, params.positions, { sessionId, messageId })
@@ -3841,12 +3894,18 @@ export class AgentSessionMessageService {
           updatedAt: updatedAtMs
         }),
         dataChange: 'projection',
-        activityTimestamp
+        managedSchedule: !!managedScheduleRunId,
+        activityTimestamp: managedScheduleRunId ? null : activityTimestamp
       }
     }
 
     const parentId = params.parentId ?? getAgentSessionHead(db, sessionId) ?? ensureAgentSessionRootTx(db, sessionId)
-    validateAgentSessionParent(db, sessionId, parentId)
+    validateAgentSessionParent(
+      db,
+      sessionId,
+      parentId,
+      managedScheduleRunId ? (resolvedContextId ?? undefined) : undefined
+    )
     const { storedBody, offloaded, retainedArchiveKeys, hasDeferredInput } = this.extractMessageToolOutputs(
       sessionId,
       messageId,
@@ -3885,14 +3944,16 @@ export class AgentSessionMessageService {
     })
     syncMessageToolOutputsTx(db, sessionId, saved.id, offloaded, retainedArchiveKeys, false, timestampMs)
     replaceAgentSessionMessageFileRefsTx(db, saved.id, data)
-    if (!params.stageFollowup) advanceAgentSessionHeadTx(db, sessionId, parentId, saved.id)
+    if (!params.stageFollowup && !managedScheduleRunId) advanceAgentSessionHeadTx(db, sessionId, parentId, saved.id)
     return {
       entity: this.rowToEntity({
         ...saved,
         data: hasDeferredInput ? hydrateAgentSessionMessageDataTx(db, saved.id, data, incomingBody.partIds()) : data
       }),
       dataChange: 'membership',
-      activityTimestamp: !params.stageFollowup && isConversationActivityRole(message.role) ? timestampMs : null
+      managedSchedule: !!managedScheduleRunId,
+      activityTimestamp:
+        !managedScheduleRunId && !params.stageFollowup && isConversationActivityRole(message.role) ? timestampMs : null
     }
   }
 
@@ -3912,7 +3973,7 @@ export class AgentSessionMessageService {
         params.nativeThreadId
       ).superseded
     }
-    agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
+    if (!result.managedSchedule) agentSessionService.touchUpdatedAtTx(db, params.sessionId, timestampMs)
     if (result.activityTimestamp !== null) {
       agentSessionService.advanceLastActivityAtTx(db, params.sessionId, result.activityTimestamp)
     }
@@ -3944,6 +4005,7 @@ export class AgentSessionMessageService {
         { publishDataChange: !publishDataChange }
       )
     }
+    if (result.managedSchedule) return
     if (result.activityTimestamp !== null && !publishDataChange) {
       agentSessionService.notifyReadModelChange([sessionId], 'projection')
     }
@@ -4030,6 +4092,7 @@ export class AgentSessionMessageService {
     params: CreateAgentSessionMessagesDto & {
       parentId?: string
       contextId?: string
+      managedScheduleRunId?: string
       unchangedToolCallIds?: ReadonlyMap<string, ReadonlySet<string>>
       partIdsByMessage?: ReadonlyMap<string, readonly string[]>
     },
@@ -4039,12 +4102,29 @@ export class AgentSessionMessageService {
     this.assertExpectedAgentTx(tx, sessionId, expectedAgent)
     const timestampMs = Date.now()
     let parentId = params.parentId
+    if (params.managedScheduleRunId) {
+      const context = params.contextId ? agentSessionContextService.contextTx(tx, params.contextId) : undefined
+      const marker = context?.projectionState?.managedSchedule
+      if (
+        !context ||
+        context.sessionId !== sessionId ||
+        context.status === 'reclaimable' ||
+        marker?.v !== 1 ||
+        marker.retired !== undefined ||
+        !parentId ||
+        messages.length !== 2 ||
+        messages[0].role !== 'user' ||
+        messages[1].role !== 'assistant'
+      )
+        throw DataApiErrorFactory.notFound('Scheduled input')
+    }
     const saved = messages.map((message, index) => {
       const result = this.upsertMessage(
         tx,
         {
           sessionId,
           contextId: params.contextId,
+          managedScheduleRunId: params.managedScheduleRunId,
           message,
           parentId,
           unchangedToolCallIds: message.id ? params.unchangedToolCallIds?.get(message.id) : undefined,
@@ -4052,7 +4132,8 @@ export class AgentSessionMessageService {
         },
         timestampMs
       )
-      if (index < messages.length - 1) parentId = this.branchTip(sessionId, result.entity.id, tx)
+      if (index < messages.length - 1)
+        parentId = params.managedScheduleRunId ? result.entity.id : this.branchTip(sessionId, result.entity.id, tx)
       return result
     })
     const activityTimestamp = saved.reduce<number | null>(
@@ -4064,7 +4145,7 @@ export class AgentSessionMessageService {
             : Math.max(latest, result.activityTimestamp),
       null
     )
-    agentSessionService.touchUpdatedAtTx(tx, sessionId, timestampMs)
+    if (!params.managedScheduleRunId) agentSessionService.touchUpdatedAtTx(tx, sessionId, timestampMs)
     if (activityTimestamp !== null) {
       agentSessionService.advanceLastActivityAtTx(tx, sessionId, activityTimestamp)
     }
@@ -4671,16 +4752,19 @@ export class AgentSessionMessageService {
   }
 
   listAcceptedSessionDeliveries(sessionId?: string): AgentSessionMessageEntity[] {
-    const db = application.get('DbService').getDb()
+    return this.listAcceptedSessionDeliveriesTx(application.get('DbService').getDb(), sessionId)
+  }
+
+  listAcceptedSessionDeliveriesTx(tx: DbOrTx, sessionId?: string): AgentSessionMessageEntity[] {
     const filters = [eq(sessionMessagesTable.deliveryStatus, 'accepted')]
     if (sessionId) filters.push(eq(sessionMessagesTable.sessionId, sessionId))
-    const rows = db
+    const rows = tx
       .select({ ...getTableColumns(sessionMessagesTable), provenance: messageProvenanceSql() })
       .from(sessionMessagesTable)
       .where(and(...filters))
       .orderBy(sessionMessagesTable.createdAt, sessionMessagesTable.id)
       .all()
-    return attachAgentSessionMessagePartsTx(db, rows).map((row) => this.rowToEntity(row))
+    return attachAgentSessionMessagePartsTx(tx, rows).map((row) => this.rowToEntity(row))
   }
 
   findDeliveringSessionDeliveryByTurnRef(turnRef: string): AgentSessionMessageEntity | null {

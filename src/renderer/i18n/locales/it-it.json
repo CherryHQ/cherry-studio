@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Allegati",
   "personal_assistant.conversation": "Conversazione",
   "personal_assistant.file_unavailable": "Questo file non è più disponibile.",
+  "personal_assistant.input.link_workspace_file": "Collega un file dell’area di lavoro",
   "personal_assistant.input.placeholder": "Fai una domanda o affidami un’attività",
   "personal_assistant.link.error": "Impossibile aggiornare questa conversazione.",
   "personal_assistant.link.help": "Collega una conversazione esistente per consentire all’Assistente personale di continuare a lavorarci. Puoi continuare a usarla in «Lavoro».",

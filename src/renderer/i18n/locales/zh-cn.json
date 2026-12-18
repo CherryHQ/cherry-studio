@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "附件",
   "personal_assistant.conversation": "对话",
   "personal_assistant.file_unavailable": "文件已不可用。",
+  "personal_assistant.input.link_workspace_file": "关联工作区文件",
   "personal_assistant.input.placeholder": "提问或交代一项任务",
   "personal_assistant.link.error": "无法更新会话关联。",
   "personal_assistant.link.help": "关联已有会话，让个人助理接着处理其中的工作。你仍可在「工作」中继续聊天。",

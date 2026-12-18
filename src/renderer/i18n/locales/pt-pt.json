@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Anexos",
   "personal_assistant.conversation": "Conversa",
   "personal_assistant.file_unavailable": "Este ficheiro já não está disponível.",
+  "personal_assistant.input.link_workspace_file": "Associar ficheiro do espaço de trabalho",
   "personal_assistant.input.placeholder": "Faz uma pergunta ou dá-me uma tarefa",
   "personal_assistant.link.error": "Não foi possível atualizar esta conversa.",
   "personal_assistant.link.help": "Associa uma conversa existente para que o Assistente pessoal possa continuar a trabalhar nela. Podes continuar a usá-la em «Trabalho».",

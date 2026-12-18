@@ -238,10 +238,11 @@ const personalAssistantSubmitInputSchema = z
             type: z.literal('file'),
             fileEntryId: FileEntryIdSchema,
             composerFileKind: z.literal('pasted-text').optional()
-          })
+          }),
+          z.strictObject({ type: z.literal('workspace-file'), id: z.uuid() })
         ])
       )
-      .refine((parts) => parts.some((part) => part.type === 'file' || part.text.trim()), {
+      .refine((parts) => parts.some((part) => part.type !== 'text' || part.text.trim()), {
         message: 'Expected text or an attachment'
       }),
     workRef: z.string().min(1).optional(),
@@ -519,6 +520,10 @@ export const aiRequestSchemas = {
   'ai.personal_assistant.projects.create': defineRoute({
     input: CreateManagedProjectSchema,
     output: z.custom<ProjectScope>()
+  }),
+  'ai.personal_assistant.workspace_file.select': defineRoute({
+    input: z.strictObject({ workspaceId: z.string().min(1) }),
+    output: z.strictObject({ id: z.uuid(), filename: z.string().min(1) }).nullable()
   }),
   'ai.personal_assistant.submit': defineRoute({
     input: personalAssistantSubmitInputSchema,

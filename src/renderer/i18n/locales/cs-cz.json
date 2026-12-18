@@ -4344,6 +4344,7 @@
   "personal_assistant.attachments": "Přílohy",
   "personal_assistant.conversation": "Konverzace",
   "personal_assistant.file_unavailable": "Tento soubor už není k dispozici.",
+  "personal_assistant.input.link_workspace_file": "Připojit soubor z pracovního prostoru",
   "personal_assistant.input.placeholder": "Položte otázku nebo mi zadejte úkol",
   "personal_assistant.link.error": "Tuto konverzaci se nepodařilo aktualizovat.",
   "personal_assistant.link.help": "Propojte existující konverzaci, aby v ní osobní asistent mohl pokračovat v práci. Konverzaci můžete dál používat v sekci Práce.",

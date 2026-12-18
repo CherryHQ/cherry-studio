@@ -20,6 +20,7 @@ import { isExternalCliProvider, resolveEndpointDialect } from '@shared/utils/pro
 import { resolveEffectiveEndpoint } from '../../provider/endpoint'
 import { resolveReplayRouteId } from '../../provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../replay/routePolicy'
+import { privateModelRequestError } from '../../utils/privateModelRequestError'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import type { AgentRuntimeConnectInput } from '../types'
 import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
@@ -55,6 +56,7 @@ export async function createPiGatewayModelBinding(
   sharedModels?: ModelRuntime,
   onRetry?: (event: RetryPartData, nativeSessionId: string) => void,
   bindingOptions?: {
+    privateDiagnostics?: true
     nativeProviders?: readonly [string, ...string[]]
     transportFailures?: WeakMap<AssistantMessage, RecoverableModelTransportFailure>
   }
@@ -79,7 +81,7 @@ export async function createPiGatewayModelBinding(
   const adapterFamily = endpointType ? provider.endpointConfigs?.[endpointType]?.adapterFamily : undefined
   const api = mapEndpointToPiApi(endpointType, adapterFamily) ?? 'openai-completions'
   const gateway = application.get('ApiGatewayService')
-  const { nativeProviders, transportFailures } = bindingOptions ?? {}
+  const { nativeProviders, transportFailures, privateDiagnostics } = bindingOptions ?? {}
   const modelId = formatGatewayModelId(provider.id, getRawModelId(model))
   const modalities: ('text' | 'image')[] = ['text']
   if (
@@ -157,7 +159,7 @@ export async function createPiGatewayModelBinding(
               undefined,
               modelRuntime,
               onRetry,
-              transportFailures ? { transportFailures } : undefined
+              { transportFailures, privateDiagnostics }
             )
             const stream = binding.modelRuntime.streamSimple(binding.model, context, options)
             for await (const event of stream) output.push(event)
@@ -182,7 +184,8 @@ export async function createPiGatewayModelBinding(
                 omitGeminiSignaturesFor: getForeignPiToolOrdinals(context, routeId)
               }),
               headers: options?.headers,
-              traceContext: getPiTraceContext(options?.telemetry),
+              privateDiagnostics,
+              traceContext: privateDiagnostics ? undefined : getPiTraceContext(options?.telemetry),
               onRetryEvent: (event) => {
                 if (options?.sessionId && !options.readOnlyFork) onRetry?.(event, options.sessionId)
               },
@@ -204,9 +207,13 @@ export async function createPiGatewayModelBinding(
               if (needsPlainToolReasoning(endpoint.endpointType, current.model))
                 message.cherryRequiresToolReasoning = true
             }
+            if (privateDiagnostics && event.type === 'error')
+              event.error.errorMessage = privateModelRequestError().message
             output.push(event)
           }
           const result = await stream.result()
+          if (privateDiagnostics && result.stopReason === 'error')
+            result.errorMessage = privateModelRequestError().message
           if (transportFailure && !options?.signal?.aborted && result.stopReason === 'error') {
             transportFailures?.set(result, transportFailure)
           }
@@ -229,7 +236,11 @@ export async function createPiGatewayModelBinding(
             },
             timestamp: Date.now(),
             stopReason: reason,
-            errorMessage: cause instanceof Error ? cause.message : String(cause)
+            errorMessage: privateDiagnostics
+              ? privateModelRequestError().message
+              : cause instanceof Error
+                ? cause.message
+                : String(cause)
           }
           if (transportFailure && reason === 'error') transportFailures?.set(error, transportFailure)
           output.push({ type: 'error', reason, error })
@@ -242,7 +253,9 @@ export async function createPiGatewayModelBinding(
           if (!options?.readOnlyFork) onUsage?.(message.usage, options?.sessionId, message.responseId)
         })
         .catch((error) => {
-          loggerService.withContext('PiGatewayModelBinding').error('Failed to observe native model response', { error })
+          loggerService.withContext('PiGatewayModelBinding').error('Failed to observe native model response', {
+            error: privateDiagnostics ? privateModelRequestError(error) : error
+          })
         })
       return output
     }

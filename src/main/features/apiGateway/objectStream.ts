@@ -6,6 +6,7 @@ import type { ObjectTransportResponse, ObjectTransports } from '@earendil-works/
 import { application } from '@application'
 import { loggerService } from '@logger'
 import type { StreamListener } from '@main/ai/streamManager'
+import { privateModelRequestError } from '@main/ai/utils/privateModelRequestError'
 import { serializeError } from '@main/ai/utils/serializeError'
 import { RetryPartDataSchema } from '@shared/data/types/uiParts'
 
@@ -138,8 +139,12 @@ export function createGatewayObjectTransports(config: {
           functionality: 'Gemini object transport configuration',
           message: `Unsupported Gemini config: ${unsupported.map(([key]) => key).join(', ')}`
         })
-        logger.warn('Gateway object request failed', { agentSessionId: config.agentContext.agentSessionId, error })
-        throw error
+        const diagnosticError = config.agentContext.privateDiagnostics ? privateModelRequestError(error) : error
+        logger.warn('Gateway object request failed', {
+          agentSessionId: config.agentContext.agentSessionId,
+          error: diagnosticError
+        })
+        throw diagnosticError
       }
       const { GenerateContentResponse } = await import('@google/genai')
       const response = await processObjectMessage(
@@ -189,10 +194,15 @@ async function openObjectMessage<T>(
   createAdapter: (options: StreamAdapterOptions) => IStreamAdapter<T>
 ): Promise<ObjectTransportResponse<T>> {
   config.signal?.throwIfAborted()
+  const privateDiagnostics = config.agentContext?.privateDiagnostics
   const request = await prepareGatewayMessage({ ...config, streaming: true }).catch((error: unknown) => {
     if (config.signal?.aborted) throw error
-    logger.warn('Gateway object request failed', { agentSessionId: config.agentContext?.agentSessionId, error })
-    throw objectGatewayError(error, serializeError(error), config.outputFormat ?? 'anthropic')
+    const diagnosticError = privateDiagnostics ? privateModelRequestError(error) : error
+    logger.warn('Gateway object request failed', {
+      agentSessionId: config.agentContext?.agentSessionId,
+      error: diagnosticError
+    })
+    throw objectGatewayError(diagnosticError, serializeError(diagnosticError), config.outputFormat ?? 'anthropic')
   })
   config.signal?.throwIfAborted()
   const adapter = createAdapter(request.adapterOptions)
@@ -230,7 +240,11 @@ async function openObjectMessage<T>(
   const fail = (error: unknown) => {
     if (closed) return
     if (!config.signal?.aborted || config.signal.reason?.name === 'TimeoutError') {
-      logger.warn('Gateway object stream failed', { ...request.logContext, streamId, error })
+      logger.warn('Gateway object stream failed', {
+        ...request.logContext,
+        streamId,
+        error: privateDiagnostics ? privateModelRequestError(error) : error
+      })
     }
     if (!started) rejectStart(error)
     else controller.enqueue({ kind: 'error', error })
@@ -301,6 +315,7 @@ async function openObjectMessage<T>(
     manager.streamPrompt({
       ...gatewayPromptOptions(request, usageContext, config.timeoutMs),
       maxRetries: 3,
+      privateDiagnostics,
       onModelTransportFailure: config.agentContext?.onModelTransportFailure,
       streamId,
       listener

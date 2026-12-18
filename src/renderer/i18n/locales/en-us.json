@@ -4339,6 +4339,7 @@
   "personal_assistant.attachments": "Attachments",
   "personal_assistant.conversation": "Conversation",
   "personal_assistant.file_unavailable": "This file is no longer available.",
+  "personal_assistant.input.link_workspace_file": "Link workspace file",
   "personal_assistant.input.placeholder": "Ask a question or give me a task",
   "personal_assistant.link.error": "Couldn’t update this conversation.",
   "personal_assistant.link.help": "Link an existing chat to let Personal Assistant continue work there. You can still use it in Work.",

@@ -3,9 +3,20 @@ import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { AgentSessionDeliveryRoutingError, agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import type { CreateAgentSessionInput } from '@data/services/AgentSessionService'
+import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { loggerService } from '@logger'
+import {
+  finishManagedScheduleTurn,
+  reconcileManagedScheduleTurn,
+  registerDueForScheduleTarget,
+  startManagedScheduleTurn
+} from '@main/ai/agents/paScheduleAdmission'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
+import { ownerScheduleWakeTargetsTx } from '@main/ai/agents/paScheduleAwareness'
+import { flushScheduledPublications, settleReadyPaReminder } from '@main/ai/agents/paScheduleSettlement'
+import { reconcileOwnerScheduleWake, startOwnerScheduleWake } from '@main/ai/agents/paScheduleWake'
 import { isAgentSessionWorkspaceError } from '@main/ai/runtime/agentSessionWorkspace'
 import { BaseService, DependsOn, type Disposable, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { AgentSessionScheduledRun, DeliveryPayload } from '@shared/ai/agentSessionDelivery'
@@ -91,17 +102,22 @@ export class AgentSessionDeliveryService extends BaseService {
 
   protected override onInit(): void {
     this.isShuttingDown = false
+    this.recoveryReady = false
     const runtime = application.get('AgentSessionRuntimeService')
     this.registerDisposable(
       runtime.onTurnTerminal((event) => {
         if (event.boundary === 'row-roll') return
+        if (isPaSchedulingEnabled() && finishManagedScheduleTurn(event)) {
+          this.kick(event.sessionId)
+          return
+        }
         this.track(`terminal:${event.assistantMessageId}`, this.handleTurnTerminal(event))
       })
     )
     this.registerDisposable(
       onCoordinatorEvent((event) => {
         if (event.kind === 'resumed') {
-          if (this.coordinatorId) this.kick(this.coordinatorId)
+          this.kick()
           return
         }
         if (event.kind === 'input') this.coordinatorId = event.sessionId
@@ -186,6 +202,12 @@ export class AgentSessionDeliveryService extends BaseService {
         agentSessionMessageService.listRecoverableSessionDeliveries().map((message) => message.sessionId)
       )
       if (this.coordinatorId) targets.add(this.coordinatorId)
+      if (isPaSchedulingEnabled()) {
+        const db = application.get('DbService').getDb()
+        for (const target of agentTaskRunService.listManagedRunTargetsTx(db)) targets.add(target)
+        for (const target of agentTaskRunService.pendingManagedReportTargetsTx(db)) targets.add(target)
+        for (const target of ownerScheduleWakeTargetsTx(db)) targets.add(target)
+      }
       for (const targetSessionId of targets) this.kick(targetSessionId)
       return
     }
@@ -280,18 +302,48 @@ export class AgentSessionDeliveryService extends BaseService {
   private async runSessionQueue(sessionId: string): Promise<void> {
     let revalidatedRequestId: string | undefined
     while (!this.isShuttingDown && !this.isWriteQuiesced) {
-      if (await this.reconcileCompletedDelivery(sessionId)) return
-      if (
-        sessionId === this.coordinatorId &&
-        (await coordinatorService.recover(sessionId, new AgentSessionDeliverySubscriber(sessionId)))
-      )
+      const manager = application.get('AiStreamManager')
+      const runtime = application.get('AgentSessionRuntimeService')
+      if (manager.isWriteQuiesced) {
+        this.suppressedSessionIds.add(sessionId)
         return
-      const accepted = agentSessionMessageService.listAcceptedSessionDeliveries(sessionId)
-      const coordinated =
-        sessionId === this.coordinatorId ||
-        (accepted.some((m) => m.delivery?.coordinated) && !!personalAssistantService.getCoordinatorBinding(sessionId))
-      const next = coordinated ? coordinatorService.nextReceipt(sessionId, accepted) : accepted[0]
-      if (!next) return
+      }
+      const schedulesReady = this.recoveryReady && isPaSchedulingEnabled()
+      if (schedulesReady) {
+        if (!runtime.isSessionBusy(sessionId) && !manager.hasLiveStream(buildAgentSessionTopicId(sessionId))) {
+          await registerDueForScheduleTarget(sessionId)
+        }
+        settleReadyPaReminder(sessionId)
+        flushScheduledPublications(sessionId)
+      }
+      if (await this.reconcileCompletedDelivery(sessionId)) return
+      const subscriber = new AgentSessionDeliverySubscriber(sessionId)
+      if (schedulesReady && (await reconcileManagedScheduleTurn(sessionId, subscriber))) return
+      if (schedulesReady && (await reconcileOwnerScheduleWake(sessionId, subscriber))) return
+      if (sessionId === this.coordinatorId && (await coordinatorService.recover(sessionId, subscriber))) return
+      const db = application.get('DbService').getDb()
+      const next = this.nextAcceptedDeliveryTx(db, sessionId)
+      const choice = coordinatorService.nextBackgroundInputTx(db, sessionId, next)
+      if (choice?.source === 'schedule') {
+        if (!schedulesReady) return
+        const start = choice.wake ? startOwnerScheduleWake : startManagedScheduleTurn
+        await start({
+          sessionId,
+          runId: choice.ref,
+          subscriber: new AgentSessionDeliverySubscriber(choice.ref),
+          stillNext: (tx) => {
+            if (this.isShuttingDown || this.isWriteQuiesced || manager.isWriteQuiesced) return false
+            const current = coordinatorService.nextBackgroundInputTx(
+              tx,
+              sessionId,
+              this.nextAcceptedDeliveryTx(tx, sessionId)
+            )
+            return current?.source === 'schedule' && current.ref === choice.ref && current.wake === choice.wake
+          }
+        })
+        return
+      }
+      if (!next || choice?.source === 'user') return
       const outcome = await this.dispatchOne(next)
       if (outcome === 'settled') {
         revalidatedRequestId = undefined
@@ -305,6 +357,15 @@ export class AgentSessionDeliveryService extends BaseService {
       }
       return
     }
+  }
+
+  private nextAcceptedDeliveryTx(tx: DbOrTx, sessionId: string) {
+    const accepted = agentSessionMessageService.listAcceptedSessionDeliveriesTx(tx, sessionId)
+    const coordinated =
+      sessionId === this.coordinatorId ||
+      (accepted.some((row) => row.delivery?.coordinated) &&
+        !!personalAssistantService.getCoordinatorBindingTx(tx, sessionId))
+    return coordinated ? coordinatorService.nextReceiptTx(tx, sessionId, accepted) : accepted[0]
   }
 
   private async dispatchOne(
@@ -419,6 +480,11 @@ export class AgentSessionDeliveryService extends BaseService {
       let persisted
       try {
         persisted = application.get('DbService').withWriteTx((tx) => {
+          const selected = coordinatorService.nextBackgroundInputTx(tx, current.sessionId, current)
+          if (selected && selected.source !== 'user_work') {
+            if (selected.source === 'schedule') this.pendingKicks.add(current.sessionId)
+            throw new DeliveryClaimLostError('Another input has priority')
+          }
           const prepared = agentChatContextProvider.persistDispatchTx(tx, validated, {
             id: validated.agentId,
             updatedAt: validated.agentUpdatedAt,
@@ -514,7 +580,7 @@ export class AgentSessionDeliveryService extends BaseService {
    *  relay turn, so a queued follow-up that inherits it sends nothing. */
   private relayChannelListeners(message: AgentSessionMessageEntity): StreamListener[] {
     const run = message.delivery?.scheduledRun
-    if (!run) return []
+    if (!run || agentTaskRunService.getManagedRunTx(application.get('DbService').getDb(), run.runId)) return []
     const channels = agentChannelService
       .getSubscribedChannels(run.taskId)
       .filter((channel) => channel.agentId === message.delivery?.receiver.agentId)

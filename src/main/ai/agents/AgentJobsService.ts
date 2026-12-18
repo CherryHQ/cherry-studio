@@ -18,6 +18,7 @@ import {
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { jobService } from '@data/services/JobService'
 import { loggerService } from '@logger'
+import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { createInFlightWorkTracker } from '@main/core/concurrency/inFlightWork'
 import { BaseService, DependsOn, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import type { ScheduledTaskEntity } from '@shared/data/api/schemas/agents'
@@ -41,6 +42,7 @@ import {
 } from './agentTaskRunRetentionJobHandler'
 import { convertHeartbeatSchedules, isRetiredHeartbeatPrompt } from './heartbeatConversion'
 import { savePaPlan } from './paSchedulePlans'
+import { recoverPaPlans, syncRecoveredProjectPlans, updateProjectPlanTimersTx } from './paScheduleRecovery'
 
 const logger = loggerService.withContext('AgentJobsService')
 
@@ -135,8 +137,34 @@ export class AgentJobsService extends BaseService {
   }
 
   protected override onAllReady(): void {
+    if (isPaSchedulingEnabled()) this.watchManagedPlans()
     this.reconcileRunAudit()
     this.registerRunRetention()
+  }
+
+  private watchManagedPlans(): void {
+    const power = application.getExisting('PowerService')
+    if (power?.onSuspend)
+      this.registerDisposable(power.onSuspend(() => application.get('JobManager').setOwnedSchedulePowerSuspended(true)))
+    if (power?.onResume)
+      this.registerDisposable(
+        power.onResume(() => {
+          application.get('JobManager').setOwnedSchedulePowerSuspended(false)
+          this.recoverManagedPlans()
+        })
+      )
+    const recovered = setInterval(() => this.recoverManagedPlans(), 60_000)
+    recovered.unref()
+    this.registerDisposable(() => clearInterval(recovered))
+  }
+
+  private recoverManagedPlans(): void {
+    if (this.isShuttingDown || application.get('JobManager').isOwnedScheduleRecoverySuspended) return
+    try {
+      recoverPaPlans()
+    } catch (error) {
+      logger.warn('Managed plan recovery deferred to the next pass', error as Error)
+    }
   }
 
   /** Repair audit records whose writes were lost to a crash, and backfill runs from before the audit. */
@@ -182,6 +210,10 @@ export class AgentJobsService extends BaseService {
     const settled = await this.inFlightWork.drain()
     if (!settled) logger.warn('Stopped with schedule work still in flight past the drain deadline')
   }
+
+  readonly isPaSchedulingEnabled = isPaSchedulingEnabled
+  readonly updateProjectPlanTimersTx = updateProjectPlanTimersTx
+  readonly syncRecoveredProjectPlans = syncRecoveredProjectPlans
 
   savePlan(origin: TrustedTurn, input: PlanInput): PlanCardData {
     if (this.isShuttingDown || application.get('JobManager').isQuiesced)

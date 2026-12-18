@@ -67,6 +67,11 @@ workspace](./agent-session-runtime.md#project-configuration), use its DataApi ID
 
 The composer calls `ai.personal_assistant.submit` with text and current
 [upload IDs](../file/file-manager-architecture.md#personal-assistant-uploads).
+In an explicitly isolated development profile, `ai.personal_assistant.workspace_file.select`
+can return one opaque file ID for the selected active project. The same window
+submits it as a `workspace-file` part. Main checks the project and original input
+before a scheduled read of the current contents. Ordinary uploads use saved bytes.
+
 An optional `workspaceId` limits this input to one project. The global
 session stays open. Main checks the project and work selection together,
 then returns a small admission result. Accepted inputs, replies and work cards update through

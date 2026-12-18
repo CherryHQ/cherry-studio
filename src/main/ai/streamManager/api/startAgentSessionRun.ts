@@ -7,7 +7,7 @@ import { ErrorCode, isDataApiError } from '@shared/data/api/errors'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { CherryMessagePart } from '@shared/data/types/message'
 
-import { agentChatContextProvider } from '../context/AgentChatContextProvider'
+import { agentChatContextProvider, type ManagedScheduleReplay } from '../context/AgentChatContextProvider'
 import type { StreamListener } from '../types'
 
 /**
@@ -34,6 +34,10 @@ export async function startAgentSessionRun(input: {
   trustedNotifyChannels?: readonly NotifyChannel[]
   wakeupKind?: 'mcp-task' | 'mcp-events'
   requireIdle?: { expectedAgentId: string }
+  /** Main-only. The saved run determines the permitted session and turn type. */
+  managedScheduleRunId?: string
+  managedScheduleWake?: boolean
+  managedScheduleReplay?: ManagedScheduleReplay
   /** Synchronously assert admission after preparation, inside the message-write transaction. */
   beforePersist?: (tx?: DbOrTx) => void
   /** Commit caller-owned durable admission alongside the reserved messages, before activation. */
@@ -94,6 +98,9 @@ export async function startAgentSessionRun(input: {
         },
         {
           trustedNotifyChannels: input.trustedNotifyChannels,
+          managedScheduleRunId: input.managedScheduleRunId,
+          managedScheduleWake: input.managedScheduleWake,
+          managedScheduleReplay: input.managedScheduleReplay,
           ...(input.wakeupKind ? { wakeupKind: input.wakeupKind } : {}),
           ...(input.autoApproveHeadlessTools ? { autoApproveHeadlessTools: true } : {}),
           ...(input.readonlyEventTurn ? { readonlyEventTurn: true } : {}),
@@ -126,7 +133,8 @@ export async function startAgentSessionRun(input: {
         ? [primary, ...extras, ...prepared.listeners.filter((listener) => listener.id !== primary.id)]
         : [...prepared.listeners, ...extras],
       siblingsGroupId: prepared.siblingsGroupId,
-      lifecycle: prepared.lifecycle
+      lifecycle: prepared.lifecycle,
+      ...(input.managedScheduleRunId && { privateConversationTurn: true })
     })
     result = { mode: 'started' }
   })
