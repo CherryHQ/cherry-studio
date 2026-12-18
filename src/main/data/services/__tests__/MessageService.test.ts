@@ -27,6 +27,7 @@ vi.mock('@data/dataApiDataChange', () => ({
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import { CreateMessageSchema } from '@shared/data/api/schemas/messages'
 import {
+  type CherryMessagePart,
   type MessageData,
   type MessageRole,
   toContentRole,
@@ -4538,6 +4539,53 @@ describe('MessageService', () => {
       searchable_text: string
     }
     expect(row.searchable_text).toBe('alpha omega code123')
+  })
+
+  it.each([
+    'QA BEFORE\u0000QA AFTER visible text',
+    '\n  \u0000QA AFTER visible text \u3000',
+    'a'.repeat(49) + '\u0000',
+    'a'.repeat(50) + '\u0000after',
+    '\u0000' + '中'.repeat(70),
+    'a\u0000' + '😀'.repeat(52)
+  ])('preserves NUL and applies the tree preview limit to %j', async (text) => {
+    const topicId = 'tree-nul'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', data: mainText(text) })
+
+    const trimmed = text.trim()
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe(
+      trimmed.length > 50 ? trimmed.slice(0, 50) + '...' : trimmed
+    )
+  })
+
+  it.each<CherryMessagePart>([
+    { type: 'text', text: 'first\u0000visible' },
+    { type: 'data-code', data: { content: 'first\u0000visible', language: 'ts' } },
+    { type: 'data-translation', data: { content: 'first\u0000visible', targetLanguage: 'en' } },
+    { type: 'data-compact', data: { content: 'first\u0000visible', compactedContent: 'secondary' } },
+    { type: 'data-compact', data: { compactedContent: 'first\u0000visible' } } as CherryMessagePart,
+    { type: 'data-error', data: { message: 'first\u0000visible' } }
+  ])('preserves NUL in the first nonblank $type preview ($#)', async (part) => {
+    const topicId = 'tree-fallback'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, {
+      role: 'assistant',
+      data: { parts: [{ type: 'text', text: '\n\t' }, part, { type: 'text', text: 'later' }] }
+    })
+
+    expect(messageService.getTree(topicId).nodes[0].preview).toBe('first\u0000visible')
+  })
+
+  it.each([
+    { data: mainText(' \t\n'), awaiting: undefined },
+    { data: { parts: [] }, awaiting: true }
+  ])('keeps empty previews with awaiting input set to $awaiting', async ({ data, awaiting }) => {
+    const topicId = 'tree-empty'
+    await seedTopicWithRoot(topicId)
+    messageService.create(topicId, { role: 'user', status: 'success', data })
+
+    expect(messageService.getTree(topicId).nodes[0]).toMatchObject({ preview: '', isAwaitingInput: awaiting })
   })
 
   it('skips JS whitespace-only parts when computing getTree previews', async () => {
