@@ -66,7 +66,7 @@ function getTaskTitle(record: Record<string, unknown>): string | undefined {
     }
     const title = asTaskString(value)
     if (!title) continue
-    if (key === 'subject' && typeof value === 'string' && /^\d+$/.test(title)) return title
+    if (key === 'subject' && typeof value === 'string') return title
     if (!isOrdinalTaskTitle(title)) return title
   }
   return undefined
