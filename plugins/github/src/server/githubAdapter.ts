@@ -2333,11 +2333,43 @@ export function createGhCliGitHubAdapter(
   }
 
   function createManagedCacheNamespace<T>(namespace: string, maxEntries: number): ManagedCacheNamespace<T> {
+    interface FlightToken {
+      readonly seq: number
+      invalidated: boolean
+    }
+
+    interface InFlightEntry {
+      readonly promise: Promise<T>
+      readonly seq: number
+    }
+
     const prefix = `${namespace}\0`
     const keys = new Set<string>()
-    const inFlight = new Map<string, Promise<T>>()
+    const inFlight = new Map<string, InFlightEntry>()
+    const activeFlights = new Map<string, Set<FlightToken>>()
+    let namespaceGeneration = 0
+    let flightSeq = 0
+
+    const invalidateKeyFlights = (key: string, beforeSeq?: number): void => {
+      const flights = activeFlights.get(key)
+      if (!flights) return
+      for (const token of flights) {
+        if (beforeSeq === undefined || token.seq < beforeSeq) {
+          token.invalidated = true
+        }
+      }
+    }
+
+    const invalidateAllFlights = (): void => {
+      for (const flights of activeFlights.values()) {
+        for (const token of flights) token.invalidated = true
+      }
+      activeFlights.clear()
+    }
 
     namespaceCleanups.push(() => {
+      namespaceGeneration += 1
+      invalidateAllFlights()
       keys.clear()
       inFlight.clear()
     })
@@ -2357,7 +2389,7 @@ export function createGhCliGitHubAdapter(
       return boxed.value
     }
 
-    const setEntry = (key: string, value: T, ttlMs: number): void => {
+    const writeEntry = (key: string, value: T, ttlMs: number): void => {
       const fullKey = fullKeyOf(key)
       if (keys.has(fullKey)) {
         keys.delete(fullKey)
@@ -2373,13 +2405,23 @@ export function createGhCliGitHubAdapter(
       memoryCache.set(fullKey, { value }, { ttlMs })
     }
 
+    const setEntry = (key: string, value: T, ttlMs: number): void => {
+      invalidateKeyFlights(key)
+      inFlight.delete(key)
+      writeEntry(key, value, ttlMs)
+    }
+
     const deleteKey = (key: string): void => {
       const fullKey = fullKeyOf(key)
       keys.delete(fullKey)
       memoryCache.delete(fullKey)
+      inFlight.delete(key)
+      invalidateKeyFlights(key)
     }
 
     const clear = (): void => {
+      namespaceGeneration += 1
+      invalidateAllFlights()
       for (const fullKey of keys) {
         memoryCache.delete(fullKey)
       }
@@ -2406,28 +2448,63 @@ export function createGhCliGitHubAdapter(
           return boxed.value
         }
         keys.delete(fullKey)
-        const existingFlight = inFlight.get(`${epoch}\0${key}`)
+        const existingFlight = inFlight.get(key)
         if (existingFlight) {
-          return withAbortSignal(existingFlight, signal)
+          return withAbortSignal(existingFlight.promise, signal)
         }
       }
 
-      const flightKey = `${epoch}\0${key}`
-      const pending = loader(force ? signal : undefined)
+      const flightNsGen = namespaceGeneration
+      const token: FlightToken = { seq: ++flightSeq, invalidated: false }
+      let flights = activeFlights.get(key)
+      if (!flights) {
+        flights = new Set()
+        activeFlights.set(key, flights)
+      }
+      flights.add(token)
+
+      const releaseToken = (): void => {
+        const keyFlights = activeFlights.get(key)
+        if (!keyFlights) return
+        keyFlights.delete(token)
+        if (keyFlights.size === 0) activeFlights.delete(key)
+      }
+
+      let rawPending: Promise<T>
+      try {
+        rawPending = loader(force ? signal : undefined)
+      } catch (err) {
+        releaseToken()
+        throw err
+      }
+
+      const pending = rawPending
         .then((value) => {
-          if (memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && (readOpts?.shouldCache?.(value) ?? true)) {
-            setEntry(key, value, ttlMs)
+          if (
+            memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch &&
+            namespaceGeneration === flightNsGen &&
+            !token.invalidated &&
+            (readOpts?.shouldCache?.(value) ?? true)
+          ) {
+            // Fence older in-flight loads so a stale response cannot overwrite a newer forced reload.
+            invalidateKeyFlights(key, token.seq)
+            const currentFlight = inFlight.get(key)
+            if (currentFlight && currentFlight.seq < token.seq) {
+              inFlight.delete(key)
+            }
+            writeEntry(key, value, ttlMs)
           }
           return value
         })
         .finally(() => {
-          if (inFlight.get(flightKey) === pending) {
-            inFlight.delete(flightKey)
+          releaseToken()
+          if (inFlight.get(key)?.promise === pending) {
+            inFlight.delete(key)
           }
         })
 
       if (!force) {
-        inFlight.set(flightKey, pending)
+        inFlight.set(key, { promise: pending, seq: token.seq })
       }
       return withAbortSignal(pending, signal)
     }
