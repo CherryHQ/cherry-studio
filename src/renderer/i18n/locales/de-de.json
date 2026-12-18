@@ -5149,7 +5149,7 @@
   "settings.computerUse.globalInput": "Globale Eingabe",
   "settings.computerUse.globalInputHelp": "Erlaubt Agents, den gemeinsamen Mauszeiger und die Systemtastatur zu steuern, z. B. zum Klicken, Ziehen, Scrollen und Tippen. Erforderlich für Maus- und Tastatureingaben unter Linux; bei Deaktivierung können Agents Apps weiterhin beobachten und ihre Bedienelemente über die Barrierefreiheit nutzen.",
   "settings.computerUse.lockedUse": "Steuerung bei gesperrtem Mac",
-  "settings.computerUse.lockedUseHelp": "Erlaubt die Steuerung bei gesperrtem Mac. Signierte Locked Use-Komponenten sind erforderlich. Änderungen stoppen laufende Aufgaben.",
+  "settings.computerUse.lockedUseHelp": "Erlaubt die Steuerung bei gesperrtem Mac. Erfordert signierte Komponenten für die Steuerung bei gesperrtem Mac. Änderungen stoppen laufende Aufgaben.",
   "settings.computerUse.noPermissions": "Diese Laufzeit bietet keine Abfrage von Systemberechtigungen. Die Desktop-Funktionen hängen weiterhin von Ihrer Umgebung ab.",
   "settings.computerUse.permissions": "Systemberechtigungen",
   "settings.computerUse.pointerActivity": "Zeigeraktivität überwachen",
