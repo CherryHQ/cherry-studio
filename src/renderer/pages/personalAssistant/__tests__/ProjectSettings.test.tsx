@@ -159,7 +159,7 @@ it('offers a workspace registered in another view when the picker reopens', asyn
   const { user, reads } = setup()
   const openPicker = async () => {
     await user.click(await screen.findByRole('button', { name: 'Use an existing workspace' }))
-    return screen.findByRole('combobox', { name: 'Select work directory' })
+    return screen.findByRole('combobox', { name: 'Select project' })
   }
   expect(await openPicker()).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Close' }))
