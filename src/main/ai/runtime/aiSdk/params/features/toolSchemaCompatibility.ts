@@ -450,7 +450,9 @@ function normalizeGeminiReferences(root: JSONSchema7): JSONSchema7 {
   return result.$defs === root.$defs && result.definitions === root.definitions ? rewriteRoot : result
 }
 
-function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget = true): boolean {
+type GeminiSchemaIssue = 'reference' | 'limit'
+
+function getGeminiSchemaIssue(root: JSONSchema7, checkConversionBudget = true): GeminiSchemaIssue | undefined {
   // Google charges repeated expansions too. Memoizing only the pointer would miss sibling overrides.
   let remaining = 10_000
   let remainingSize = 1_000_000
@@ -467,7 +469,7 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
     return false
   }
   // The SDK bounds the raw input separately from its expanded output.
-  if (checkConversionBudget && consume(root)) return true
+  if (checkConversionBudget && consume(root)) return 'limit'
   remaining = 10_000
   remainingSize = 1_000_000
   const visit = (
@@ -475,15 +477,15 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
     references = new Set<string>(),
     depth = 0,
     nested = false
-  ): boolean | 'recursive' => {
+  ): GeminiSchemaIssue | 'recursive' | undefined => {
     // Before final enum normalization, bound traversal without charging metadata that may be removed.
     remaining--
     if (checkConversionBudget) remainingSize -= 128
     else if (typeof schema === 'object' && schema !== null) {
       remaining -= 1 + Number(schema.type !== undefined) + Number(schema.$ref !== undefined)
     }
-    if (exceedsBudget(depth)) return true
-    if (typeof schema !== 'object' || schema === null) return false
+    if (exceedsBudget(depth)) return 'limit'
+    if (typeof schema !== 'object' || schema === null) return undefined
     if (
       checkConversionBudget &&
       consume([
@@ -497,12 +499,12 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
         schema.minLength
       ])
     )
-      return true
+      return 'limit'
     const scoped = nested || (depth > 0 && hasSchemaResourceId(schema))
     if (typeof schema.$ref === 'string') {
       const { $ref, ...siblings } = schema
       const target = resolveLocalPointer(root, $ref)
-      if (scoped || !parseGeminiDefinitionReference($ref) || target === undefined) return true
+      if (scoped || !parseGeminiDefinitionReference($ref) || target === undefined) return 'reference'
       const referenceKey = decodeURIComponent($ref).replace(/~1/g, '/').replace(/~0/g, '~')
       if (references.has(referenceKey)) return 'recursive'
       const nextReferences = new Set(references).add(referenceKey)
@@ -513,11 +515,11 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
       return visit(resolved, nextReferences, depth + 1, scoped)
     }
     if (isEmptyGeminiObject(schema)) {
-      return false
+      return undefined
     }
     // Match the Google converter's schema paths, including its nullable-union filtering.
     for (const [key, child] of Object.entries(schema.properties ?? {})) {
-      if (checkConversionBudget && consume(key)) return true
+      if (checkConversionBudget && consume(key)) return 'limit'
       const result = visit(child, references, depth + 1, scoped)
       if (result) return result
     }
@@ -531,9 +533,10 @@ function hasUnsupportedGeminiReference(root: JSONSchema7, checkConversionBudget 
       const result = visit(child, references, depth + 1, scoped)
       if (result) return result
     }
-    return false
+    return undefined
   }
-  return visit(root) === true
+  const issue = visit(root)
+  return issue === 'recursive' ? undefined : issue
 }
 
 function normalizeReachableGeminiAnyOf(root: JSONSchema7, toolName: string): JSONSchema7 {
@@ -720,7 +723,7 @@ function normalizeCherryInToolMaxLength(schema: JSONSchema7Definition, toolName:
 function normalizeToolSchemas(
   params: LanguageModelV3CallOptions,
   scope: RequestScope,
-  droppedReferenceTools: string[]
+  schemaIssues: Map<string, GeminiSchemaIssue>
 ): LanguageModelV3CallOptions {
   const tools = params.tools
   if (!tools) return params
@@ -747,14 +750,13 @@ function normalizeToolSchemas(
       continue
     }
     const source = isGeminiEndpoint ? normalizeGeminiReferences(tool.inputSchema) : tool.inputSchema
-    if (
-      isGeminiEndpoint &&
-      source.$ref &&
-      hasUnsupportedGeminiReference(stripKeywords(source, GEMINI_UNSUPPORTED) as JSONSchema7, false)
-    ) {
-      changed = true
-      droppedReferenceTools.push(tool.name)
-      continue
+    if (isGeminiEndpoint && source.$ref) {
+      const issue = getGeminiSchemaIssue(stripKeywords(source, GEMINI_UNSUPPORTED) as JSONSchema7, false)
+      if (issue) {
+        changed = true
+        schemaIssues.set(tool.name, issue)
+        continue
+      }
     }
     let inputSchema: JSONSchema7Definition = normalizeRootObjectSchema(source)
     if (isGeminiEndpoint && hasIncompatibleGeminiArray(inputSchema)) {
@@ -775,14 +777,13 @@ function normalizeToolSchemas(
     }
     if (isGeminiEndpoint) {
       const schema = inputSchema as JSONSchema7
-      const normalized = hasUnsupportedGeminiReference(schema, false)
-        ? undefined
-        : normalizeReachableGeminiAnyOf(schema, tool.name)
-      if (!normalized) {
+      const issue = getGeminiSchemaIssue(schema, false)
+      if (issue) {
         changed = true
-        droppedReferenceTools.push(tool.name)
+        schemaIssues.set(tool.name, issue)
         continue
       }
+      const normalized = normalizeReachableGeminiAnyOf(schema, tool.name)
       let described = false
       inputSchema = mapSchemas(normalized, (node) => {
         const stripped = stripNonStringEnums(node)
@@ -790,9 +791,10 @@ function normalizeToolSchemas(
         described = true
         return describeEnum(stripped)
       })
-      if (hasUnsupportedGeminiReference(inputSchema as JSONSchema7)) {
+      const conversionIssue = getGeminiSchemaIssue(inputSchema as JSONSchema7)
+      if (conversionIssue) {
         changed = true
-        droppedReferenceTools.push(tool.name)
+        schemaIssues.set(tool.name, conversionIssue)
         continue
       }
       if (described) describedTools.push(tool.name)
@@ -825,8 +827,8 @@ function normalizeToolSchemas(
 
   const toolChoice = params.toolChoice
   const resetToolChoice =
-    droppedReferenceTools.length > 0 &&
-    ((toolChoice?.type === 'tool' && droppedReferenceTools.includes(toolChoice.toolName)) ||
+    schemaIssues.size > 0 &&
+    ((toolChoice?.type === 'tool' && schemaIssues.has(toolChoice.toolName)) ||
       (toolChoice?.type === 'required' && transformedTools.length === 0))
   return changed
     ? {
@@ -841,26 +843,36 @@ function createToolSchemaCompatibilityMiddleware(scope: RequestScope): LanguageM
   return {
     specificationVersion: 'v3',
     transformParams: async ({ params }) => {
-      const droppedReferenceTools: string[] = []
-      const normalized = normalizeToolSchemas(params, scope, droppedReferenceTools)
-      if (droppedReferenceTools.length > 0) {
-        logger.warn('Dropped tools with unsupported Gemini schema references', { toolNames: droppedReferenceTools })
+      const schemaIssues = new Map<string, GeminiSchemaIssue>()
+      const normalized = normalizeToolSchemas(params, scope, schemaIssues)
+      if (schemaIssues.size > 0) {
+        const toolNames = [...schemaIssues.keys()]
+        logger.warn('Dropped incompatible Gemini tool schemas', { toolNames })
         try {
-          const displayNames = droppedReferenceTools.map((name) => {
+          const names: Record<GeminiSchemaIssue, string[]> = { reference: [], limit: [] }
+          for (const [name, issue] of schemaIssues) {
             const metadata = scope.registry.getByName(name)?.tool.metadata
             const cherry = isPlainRecord(metadata?.cherry) ? metadata.cherry : undefined
             const tool = isPlainRecord(cherry?.tool) ? cherry.tool : undefined
-            return tool?.type === 'mcp' && typeof tool.name === 'string' && typeof tool.serverName === 'string'
-              ? `${tool.serverName}: ${tool.name}`
-              : name
-          })
+            const displayName =
+              tool?.type === 'mcp' && typeof tool.name === 'string' && typeof tool.serverName === 'string'
+                ? `${tool.serverName}: ${tool.name}`
+                : name
+            names[issue].push(displayName)
+          }
+          const message = [
+            names.limit.length && t('ai.tool_schema.limit_message', { tools: names.limit.join(', ') }),
+            names.reference.length && t('ai.tool_schema.skipped_message', { tools: names.reference.join(', ') })
+          ]
+            .filter(Boolean)
+            .join(' ')
           await application.get('NotificationService').publish(
             {
-              eventKey: `gemini-schema:${scope.requestContext.requestId}:${droppedReferenceTools.join(',')}`,
+              eventKey: `gemini-schema:${scope.requestContext.requestId}:${toolNames.join(',')}`,
               category: 'system',
               kind: 'tool-schema-warning',
               title: t('ai.tool_schema.skipped_title'),
-              message: t('ai.tool_schema.skipped_message', { tools: displayNames.join(', ') }),
+              message,
               createdAt: Date.now()
             },
             { source: 'assistant' }

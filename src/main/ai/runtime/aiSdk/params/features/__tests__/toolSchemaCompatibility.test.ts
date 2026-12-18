@@ -1902,7 +1902,13 @@ describe('toolSchemaCompatibilityFeature', () => {
           toolName: 'missing_lookup',
           schema: { $ref: '#/$defs/absent' }
         },
-        { serverId: 'server-a', serverName: 'Schema All', toolName: 'working_lookup', schema: { type: 'object' } }
+        { serverId: 'server-a', serverName: 'Schema All', toolName: 'working_lookup', schema: { type: 'object' } },
+        {
+          serverId: 'server-a',
+          serverName: 'Schema All',
+          toolName: 'large_lookup',
+          schema: { type: 'object', properties: { query: { type: 'string', description: 'x'.repeat(170_000) } } }
+        }
       ] as const
       for (const entry of entries) {
         const name = buildMcpToolWireId(entry)
@@ -1934,7 +1940,8 @@ describe('toolSchemaCompatibilityFeature', () => {
       ])
       expect(mockNotificationService.publish.mock.calls).toHaveLength(1)
       const notification = mockNotificationService.publish.mock.calls[0][0]
-      expect(notification.message).toBe(
+      expect(notification.message).toContain(t('ai.tool_schema.limit_message', { tools: 'Schema All: large_lookup' }))
+      expect(notification.message).toContain(
         t('ai.tool_schema.skipped_message', {
           tools: 'Schema All: missing_lookup, Schema 二: missing_lookup, builtin_lookup'
         })
@@ -2455,7 +2462,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       if (count === 250) {
         expect(mockNotificationService.publish).toHaveBeenCalledTimes(2)
         expect(mockNotificationService.publish).toHaveBeenCalledWith(
-          expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'shared' }) }),
+          expect.objectContaining({ message: t('ai.tool_schema.limit_message', { tools: 'shared' }) }),
           { source: 'assistant' }
         )
       } else {
@@ -2483,7 +2490,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(requests).toHaveLength(1)
       expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
       expect(mockNotificationService.publish).toHaveBeenCalledWith(
-        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'constant' }) }),
+        expect.objectContaining({ message: t('ai.tool_schema.limit_message', { tools: 'constant' }) }),
         { source: 'assistant' }
       )
     })
@@ -2508,7 +2515,7 @@ describe('toolSchemaCompatibilityFeature', () => {
       expect(requests).toHaveLength(1)
       expect(requests[0].tools[0].functionDeclarations?.map(({ name }) => name)).toEqual(['working'])
       expect(mockNotificationService.publish).toHaveBeenCalledWith(
-        expect.objectContaining({ message: t('ai.tool_schema.skipped_message', { tools: 'large' }) }),
+        expect.objectContaining({ message: t('ai.tool_schema.limit_message', { tools: 'large' }) }),
         { source: 'assistant' }
       )
     })
