@@ -236,12 +236,12 @@ export function ExtensionsSettingsPopover() {
 
       <Dialog open={depsDialogOpen} onOpenChange={setDepsDialogOpen}>
         <DialogContent size="xl" className="flex max-h-[82vh] flex-col gap-0 overflow-hidden p-0">
-          <DialogHeader className="shrink-0 border-b border-border-subtle px-6 py-4 text-left">
+          <DialogHeader className="shrink-0 px-6 pt-5 pb-2 text-left">
             <DialogTitle>{t('settings.dependencies.title')}</DialogTitle>
             <DialogDescription>{t('settings.dependencies.description')}</DialogDescription>
           </DialogHeader>
           <ScrollArea className="min-h-0 flex-1" contentProps={{ className: 'py-4 px-2 sm:px-4' }}>
-            <EnvironmentDependencies layout="list" headerMode="toolbar-only" />
+            <EnvironmentDependencies layout="rows" headerMode="toolbar-only" />
           </ScrollArea>
         </DialogContent>
       </Dialog>

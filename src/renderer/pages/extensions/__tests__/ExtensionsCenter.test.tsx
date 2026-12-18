@@ -414,7 +414,7 @@ describe('ExtensionsLayout and ExtensionsSettingsPopover', () => {
     await user.click(screen.getByRole('button', { name: 'Manage dependencies' }))
     const depsDialogContent = await screen.findByTestId('env-deps-grid')
     expect(depsDialogContent).toBeVisible()
-    expect(depsDialogContent).toHaveAttribute('data-layout', 'list')
+    expect(depsDialogContent).toHaveAttribute('data-layout', 'rows')
     expect(depsDialogContent).toHaveAttribute('data-header-mode', 'toolbar-only')
   })
 })
