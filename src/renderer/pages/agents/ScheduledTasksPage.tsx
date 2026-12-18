@@ -13,11 +13,13 @@ import { usePreference } from '@renderer/data/hooks/usePreference'
 import { useTaskRunAttention, useTaskRuns } from '@renderer/hooks/agent/useTaskRuns'
 import { TASKS_PAGE_LIMIT, useAllTasks, useCreateTask, useTask } from '@renderer/hooks/agent/useTasks'
 import { useCommandHandler } from '@renderer/hooks/command'
-import { useIsActiveTab } from '@renderer/hooks/tab'
+import { useCurrentTabId, useIsActiveTab, useOptionalTabsContext } from '@renderer/hooks/tab'
+import { requestConversationLocate } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
+import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage } from '@renderer/utils/error'
 import { isEmoji } from '@renderer/utils/naming'
 import { cn } from '@renderer/utils/style'
@@ -108,6 +110,8 @@ export default function ScheduledTasksPage() {
     ? ([...recent.runs, ...taskRuns.runs].find((run) => run.id === clickedProcessRun.id) ?? clickedProcessRun)
     : null
   const isActiveTab = useIsActiveTab()
+  const currentTabId = useCurrentTabId()
+  const tabsContext = useOptionalTabsContext()
   const [paneOpen, setPaneOpen] = usePreference('topic.tab.show')
   const shell = useConversationShellPaneState({ persistedPaneOpen: paneOpen, setPersistedPaneOpen: setPaneOpen })
   useCommandHandler('app.sidebar.toggle', shell.toggleShellPane, { enabled: isActiveTab })
@@ -130,13 +134,30 @@ export default function ScheduledTasksPage() {
   const selectTask = (id: string) =>
     void navigate({ to: '/app/scheduled-tasks', search: { taskId: id }, replace: true })
   const openConversation = (conversationId: string, title: string, messageId?: string | null) => {
-    void ipcApi
-      .request('navigation.focus_or_open_conversation', {
-        target: { conversationType: 'agent', conversationId },
-        title,
-        ...(messageId ? { messageId } : {})
-      })
-      .catch((error) => toast.error(formatErrorMessage(error)))
+    const target = { conversationType: 'agent' as const, conversationId }
+    if (tabsContext) {
+      const existingTab = findConversationTab(tabsContext.tabs, target)
+      if (existingTab) {
+        if (messageId) requestConversationLocate(existingTab.id, conversationId, messageId)
+        tabsContext.setActiveTab(existingTab.id)
+        return
+      }
+
+      const currentTab = tabsContext.tabs.find((tab) => tab.id === currentTabId)
+      if (currentTab?.isPinned) {
+        void ipcApi
+          .request('navigation.focus_or_open_conversation', {
+            target,
+            title,
+            ...(messageId ? { messageId } : {})
+          })
+          .catch((error) => toast.error(formatErrorMessage(error)))
+        return
+      }
+    }
+
+    if (currentTabId && messageId) requestConversationLocate(currentTabId, conversationId, messageId)
+    void navigate({ to: '/app/agents', search: { sessionId: conversationId } })
   }
   const viewConversation = (run: AgentTaskRunListItem, conversationId: string) =>
     openConversation(conversationId, run.taskName, conversationId === run.reportSessionId ? run.reportMessageId : null)
