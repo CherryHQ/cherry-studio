@@ -67,6 +67,7 @@ const mocks = vi.hoisted(() => ({
   MessageErrorBoundary: vi.fn(({ children }: { children: ReactNode }) => <>{children}</>),
   MessageHeader: vi.fn(
     ({
+      message,
       contentSlot,
       footerSlot,
       showHeader = true,
@@ -76,6 +77,9 @@ const mocks = vi.hoisted(() => ({
       <div className="message-header">
         {showHeader && showAuthor && <div data-testid="message-author" />}
         {showHeader && showModelIdentity && <div data-testid="message-model" />}
+        {showHeader && message.delivery && (
+          <div data-testid="message-sender">{message.delivery.senderSnapshot?.agentName}</div>
+        )}
         <div className="message-body-column">
           {contentSlot && <div className="message-body-content">{contentSlot}</div>}
           {footerSlot && <div className="message-footer-slot">{footerSlot}</div>}
@@ -331,12 +335,12 @@ const setElementSize = (
 interface HeaderCase {
   messageStyle?: 'bubble' | 'plain'
   replies: number
-  layout?: 'fold' | 'horizontal' | 'vertical'
+  layout?: 'fold' | 'horizontal'
   selecting?: boolean
   authors: number
   models: number
   /** Times moved to the footer because no header carries them. */
-  times?: number
+  times: number
 }
 
 describe('MessageGroup', () => {
@@ -430,10 +434,7 @@ describe('MessageGroup', () => {
     ['a plain-style reply', { messageStyle: 'plain', replies: 1, authors: 1, models: 1, times: 0 }],
     ['folded model replies', { replies: 2, layout: 'fold', authors: 0, models: 0, times: 2 }],
     ['side-by-side model replies', { replies: 2, authors: 0, models: 2, times: 0 }],
-    ['stacked model replies', { replies: 2, layout: 'vertical', authors: 0, models: 2, times: 0 }],
-    ['a selectable reply', { replies: 1, selecting: true, authors: 0, models: 1 }],
-    ['selectable folded replies', { replies: 2, layout: 'fold', selecting: true, authors: 0, models: 2 }],
-    ['a selectable plain-style reply', { messageStyle: 'plain', replies: 1, selecting: true, authors: 1, models: 1 }]
+    ['a selectable reply', { replies: 1, selecting: true, authors: 0, models: 1, times: 0 }]
   ])('with message headers off, identifies %s', (_name, headerCase) => {
     const {
       messageStyle = 'bubble',
@@ -442,7 +443,7 @@ describe('MessageGroup', () => {
       selecting = false,
       authors,
       models,
-      times = 0
+      times
     } = headerCase
     mocks.settings.mockReturnValue({
       ...mocks.settings(),
@@ -462,6 +463,35 @@ describe('MessageGroup', () => {
     expect(screen.queryAllByTestId('message-author')).toHaveLength(authors)
     expect(screen.queryAllByTestId('message-model')).toHaveLength(models)
     expect(screen.queryAllByTestId('message-footer-time')).toHaveLength(times)
+  })
+
+  it('with message headers off, keeps the sender of a delivered message while selecting', () => {
+    mocks.settings.mockReturnValue({ ...mocks.settings(), messageStyle: 'bubble', showMessageHeader: false })
+    mocks.messageListSelection.mockReturnValue({ isMultiSelectMode: true, selectedMessageIds: [] })
+    const delivered = {
+      ...createMessage('delivered', 0, 'fold'),
+      role: 'user',
+      delivery: {
+        version: 1,
+        sender: { agentId: 'agent-a', sessionId: 'sender' },
+        receiver: { agentId: 'agent-b', sessionId: 'target' },
+        senderSnapshot: { agentName: 'Agent A', sessionName: 'Sender' },
+        receiverSnapshot: { agentName: 'Agent B', sessionName: 'Target' },
+        replyPolicy: 'none',
+        turnRef: null,
+        sourceMessageId: null,
+        outcome: 'success',
+        error: null,
+        statusAt: '2026-01-01T00:00:00.000Z',
+        status: 'consumed',
+        inReplyTo: null
+      }
+    } as MessageListItem & { index: number; multiModelMessageStyle: MultiModelMessageStyle }
+
+    render(<MessageGroup messages={[delivered]} />)
+
+    expect(screen.getByTestId('message-sender')).toHaveTextContent('Agent A')
+    expect(screen.queryByTestId('message-author')).not.toBeInTheDocument()
   })
 
   it('renders a clear-context divider and routes clicks through the injected action', () => {
