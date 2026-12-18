@@ -13,9 +13,7 @@ function run([command, path, ...rest]: string[]) {
       writeFileSync(dest, source)
     }
   } else if (command === 'validate') {
-    const { pluginId, version } = parseOfficialManifest(
-      new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path))
-    )
+    const { pluginId, version } = parseOfficialManifest(readFileSync(path))
     console.log(`Valid manifest for ${pluginId}@${version}`)
   } else {
     throw new Error('Unknown plugin command')

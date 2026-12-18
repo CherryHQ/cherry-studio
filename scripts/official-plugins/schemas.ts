@@ -5,7 +5,7 @@ import {
   extensionId,
   extensionSchema,
   namespace,
-  officialFields,
+  officialFieldsSchema,
   pluginName,
   releaseVersion,
   rootSchema,
@@ -88,13 +88,16 @@ const github = {
 export function generateSchemas(): Map<string, string> {
   // Inline both contracts so the editor can validate a manifest without fetching nested schema URLs.
   const embedded = { ...extensionSchema }
+  const fields = { ...officialFieldsSchema }
+  delete fields.$schema
+  delete embedded.$schema
   delete embedded.$id
   const plugin = {
     ...rootSchema,
     $id: `${schemaBase}/plugin.schema.json`,
     title: 'Cherry Studio official plugin',
     allOf: [
-      z.toJSONSchema(officialFields, { io: 'input' }),
+      fields,
       { type: 'object', properties: { extensions: { type: 'object', properties: { [namespace]: embedded } } } }
     ]
   }
