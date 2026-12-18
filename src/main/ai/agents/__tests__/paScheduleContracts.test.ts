@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { paScheduleHandlers } from '@data/api/handlers/paSchedules'
 import { personalAssistantHandlers } from '@data/api/handlers/personalAssistant'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
 import { jobTable } from '@data/db/schemas/job'
 import type { DbOrTx } from '@data/db/types'
 import { agentSessionService } from '@data/services/AgentSessionService'
@@ -26,13 +27,13 @@ import { runtimeDriverRegistry } from '@main/ai/runtime/registry'
 import { WindowType } from '@main/core/window/types'
 import { aiHandlers } from '@main/ipc/handlers/ai'
 import type { CreateJobScheduleDto, UpdateJobScheduleDto } from '@shared/data/api/schemas/jobs'
-import { PlanChangeInputSchema, readPaPlan } from '@shared/data/api/schemas/paSchedules'
+import { PlanChangeInputSchema, type PlanEditPatch, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import { IpcChannel } from '@shared/IpcChannel'
 
 import { listPaPlans } from '../paScheduleManagement'
 import { savePaPlan } from '../paSchedulePlans'
-import { recoverPaSchedule } from '../paScheduleRecovery'
+import { expireUnacceptedOnceTx, recoverPaSchedule } from '../paScheduleRecovery'
 import { registerDuePaRun, registerRunTx } from '../paScheduleRuns'
 
 vi.mock('@main/ai/agents/paScheduleAvailability', () => ({ isPaSchedulingEnabled: vi.fn(() => true) }))
@@ -178,7 +179,7 @@ describe('PA schedule contracts', () => {
     const db = fixture.db
     const now = Date.now()
     const run = db.transaction((tx) => {
-      const id = agentTaskRunService.findManagedRunIdTx(tx, plan.id, { operationId: 'claim-run' })!
+      const { id } = agentTaskRunService.findManagedRunTx(tx, plan.id, { operationId: 'claim-run' })!
       agentTaskRunService.acceptManagedHandoffTx(tx, id, now)
       const run = agentTaskRunService.getManagedRunTx(tx, id)!
       expect(
@@ -331,6 +332,85 @@ describe('PA schedule contracts', () => {
       targetSessionId: globalPlan.ownerSessionId
     })
   })
+
+  it.each(['cursor', 'manual', 'initialize', 'ordinary', 'miss-marker'] as const)(
+    'leaves an exhausted once unconfirmed when only %s evidence exists',
+    async (evidence) => {
+      const at = Date.now()
+      const origin = seedCoordinatorTurn(fixture.db).next('once-request', instruction)
+      const { id } = savePaPlan(origin, { ...input, execution: 'coordinate', trigger: { kind: 'once', at } })
+      if (evidence === 'ordinary' || evidence === 'manual' || evidence === 'initialize')
+        fixture.db
+          .insert(agentTaskRunTable)
+          .values({
+            taskId: id,
+            agentId: origin.agentId,
+            scheduledAt: at,
+            status: 'completed',
+            ...(evidence === 'ordinary'
+              ? { trigger: 'schedule' as const }
+              : { trigger: 'manual' as const, planRevision: 1, operationKind: evidence, operationId: evidence })
+          })
+          .run()
+      if (evidence === 'miss-marker') {
+        const { metadata } = jobScheduleService.getById(id)!
+        jobScheduleService.update(id, { metadata: { ...metadata, paMissedOnceAt: at } })
+      }
+
+      jobScheduleService.markFired(id, at, null)
+      const jobs = fixture.db.select().from(jobTable).all()
+      for (let pass = 0; pass < 2; pass++) {
+        recoverPaSchedule(jobScheduleService.getById(id)!, at + 1)
+        await expect(paScheduleHandlers['/pa/schedules'].GET({})).resolves.toMatchObject([
+          { id, state: 'blocked', blocker: 'unavailable', missedCount: 0, nextRun: null }
+        ])
+      }
+      expect(fixture.db.select().from(jobTable).all()).toEqual(jobs)
+    }
+  )
+
+  it.each(['completed', 'failed', 'missed', 'expired'] as const)(
+    'keeps the %s once across time zone edits but never reuses it after rescheduling',
+    async (outcome) => {
+      const at = Date.now() + 60_000
+      const host = seedCoordinatorTurn(fixture.db)
+      const once = { ...input, trigger: { kind: 'once', at } } as const
+      const { id } = savePaPlan(host.next('once', instruction), once)
+      using clock = vi.spyOn(Date, 'now').mockReturnValue(at + 1)
+      const due = jobScheduleService.getById(id)!
+      if (outcome === 'missed') recoverPaSchedule(due, Date.now())
+      else {
+        const runId = registerDuePaRun(due, Date.now())!
+        const run = agentTaskRunService.getManagedRunTx(fixture.db, runId)!
+        expect(listPaPlans()).toMatchObject([{ state: 'active', queuedCount: 1, nextRun: null }])
+        if (outcome === 'expired') {
+          expect(fixture.db.transaction((tx) => expireUnacceptedOnceTx(tx, run, at + 1))).toBe(true)
+        } else {
+          expect(fixture.db.transaction((tx) => agentTaskRunService.finishManagedRunTx(tx, run, outcome))).toBe(true)
+        }
+      }
+      const state = outcome === 'completed' ? 'completed' : outcome === 'failed' ? 'blocked' : 'missed'
+      const missedCount = state === 'missed' ? 1 : 0
+      expect(listPaPlans()).toMatchObject([{ state, missedCount, queuedCount: 0 }])
+
+      const edit = (expectedRevision: number, patch: PlanEditPatch) =>
+        invokeChange({ id, expectedRevision, action: 'edit', patch }, { senderId: 'live-pa' })
+      await expect(edit(1, { timezone: 'UTC' })).resolves.toMatchObject({ state, missedCount, nextRun: null })
+      const revised = savePaPlan(host.next('zone', instruction), {
+        ...once,
+        id,
+        expectedRevision: 2,
+        timezone: 'Europe/Paris'
+      })
+      expect(revised).toMatchObject({ state, missedCount, nextRun: null })
+      await expect(edit(3, { trigger: { kind: 'once', at: at + 60_000 } })).resolves.toMatchObject({ state: 'active' })
+      clock.mockReturnValue(at - 1)
+      await expect(edit(4, { trigger: once.trigger })).resolves.toMatchObject({ state: 'active' })
+      clock.mockReturnValue(at + 1)
+      jobScheduleService.markFired(id, at, null)
+      expect(listPaPlans()).toMatchObject([{ state: 'blocked', blocker: 'unavailable', missedCount }])
+    }
+  )
 
   it.each(['card', 'writer'] as const)('retains the remaining cron budget across a timing edit via %s', async (via) => {
     const start = Date.UTC(2026, 11, 18, 0, 0)

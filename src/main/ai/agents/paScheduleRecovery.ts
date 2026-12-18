@@ -96,7 +96,6 @@ function recordMissesTx(
     .run()
 
   schedules.setNextRunTx(tx, schedule.id, next)
-  if (trigger.kind === 'once') schedules.setMetadataTx(tx, schedule.id, { ...schedule.metadata, paMissedOnceAt: start })
   return true
 }
 
@@ -332,7 +331,7 @@ export function expireUnacceptedOnceTx(
   if (run.status !== 'queued' || run.operationId || run.handoffAt !== null || run.scheduledAt >= bootAt) return false
   const row = protectedSchedule(tx, run.taskId)
   if (row?.trigger.kind !== 'once') return false
-  const missed =
+  return (
     tx
       .update(runs)
       .set({
@@ -343,9 +342,7 @@ export function expireUnacceptedOnceTx(
       })
       .where(and(eq(runs.id, run.id), eq(runs.status, 'queued'), isNotNull(runs.planRevision)))
       .run().changes === 1
-  if (missed && row.trigger.at === run.scheduledAt)
-    schedules.setMetadataTx(tx, row.schedule.id, { ...row.schedule.metadata, paMissedOnceAt: run.scheduledAt })
-  return missed
+  )
 }
 
 type PlanOperation = 'pause' | 'resume' | 'remove' | 'run'

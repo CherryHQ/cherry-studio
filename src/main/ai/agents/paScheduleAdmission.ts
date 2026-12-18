@@ -47,8 +47,8 @@ export async function registerDueForScheduleTarget(sessionId: string, now = Date
       !application.get('JobManager').tryRegisterOwnedScheduleFireById(schedule.id, now)
     )
       continue
-    const runId = runs.findManagedRunIdTx(db, schedule.id, { revision: plan.revision, scheduledAt: schedule.nextRun })
-    if (runId) await handoffRun(runId)
+    const run = runs.findManagedRunTx(db, schedule.id, { revision: plan.revision, scheduledAt: schedule.nextRun })
+    if (run) await handoffRun(run.id)
   }
 }
 

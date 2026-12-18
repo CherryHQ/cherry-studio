@@ -7,16 +7,10 @@ import { personalAssistantService as pa } from '@data/services/PersonalAssistant
 import { isPaSchedulingEnabled } from '@main/ai/agents/paScheduleAvailability'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { type JobScheduleSnapshot, triggersEqual } from '@shared/data/api/schemas/jobs'
-import {
-  PA_PLAN_METADATA_KEY,
-  type PaPlan,
-  type PlanCardData,
-  type PlanChangeInput,
-  readPaPlan
-} from '@shared/data/api/schemas/paSchedules'
+import { type PaPlan, type PlanCardData, type PlanChangeInput, readPaPlan } from '@shared/data/api/schemas/paSchedules'
 
 import { notifyPaPlanCards } from './paScheduleNotifications'
-import { paPlanActions, rearmPaPlanTx, toPlanCard, updatePaTimingMetadata } from './paSchedulePlans'
+import { paPlanActions, paPlanMetadata, rearmPaPlanTx, toPlanCard } from './paSchedulePlans'
 import { verifyPaPlanTx } from './paSchedulePolicy'
 import { changePaScheduleTx, recoverPlan } from './paScheduleRecovery'
 
@@ -66,8 +60,7 @@ function editPlanTx(
   const rearm = !triggersEqual(schedule.trigger, trigger)
   if (!rearm && timezone === plan.timezone) return { changed: false, rearm: false }
   const current = { ...plan, timezone, revision: plan.revision + 1 }
-  const metadata: Record<string, unknown> = { ...schedule.metadata, [PA_PLAN_METADATA_KEY]: current }
-  if (rearm) updatePaTimingMetadata(metadata, schedule.trigger, trigger)
+  const metadata = paPlanMetadata(schedule, current, trigger, rearm)
   delete metadata.paExecutionFailures
   const saved = application.get('JobManager').updateJobScheduleTx(tx, schedule.id, {
     metadata,
@@ -99,10 +92,9 @@ export function applyPaPlanChange(
       throw DataApiErrorFactory.notFound('Plan', input.id)
 
     if (input.action === 'run') {
-      const id = agentTaskRunService.findManagedRunIdTx(tx, input.id, { operationId: input.operationId })
-      if (id) {
-        const receipt = agentTaskRunService.getManagedRunTx(tx, id)
-        if (receipt?.operationKind !== 'manual' || receipt.planRevision !== input.expectedRevision) stale()
+      const receipt = agentTaskRunService.findManagedRunTx(tx, input.id, { operationId: input.operationId })
+      if (receipt) {
+        if (receipt.operationKind !== 'manual' || receipt.planRevision !== input.expectedRevision) stale()
         return { changed: false, rearm: false }
       }
     }

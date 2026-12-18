@@ -126,11 +126,9 @@ export function registerRunTx(tx: DbOrTx, planId: string, revision: number, fire
   if (!natural && fire.operationId.length === 0) return null
   const scheduledAt = natural ? fire.scheduledForUtc : now
   const key = natural ? { revision, scheduledAt } : { operationId: fire.operationId }
-  const replay = agentTaskRunService.findManagedRunIdTx(tx, planId, key)
+  const replay = agentTaskRunService.findManagedRunTx(tx, planId, key)
   if (replay) {
-    if (natural) return replay
-    const prior = agentTaskRunService.getManagedRunTx(tx, replay)
-    return prior?.operationKind === fire.kind && prior.planRevision === revision ? replay : null
+    return natural || (replay.operationKind === fire.kind && replay.planRevision === revision) ? replay.id : null
   }
 
   const schedule = jobScheduleService.getByIdTx(tx, planId)
