@@ -1,4 +1,9 @@
 import { InMemoryTransport, ProtocolError, ProtocolErrorCode } from '@modelcontextprotocol/client'
+import {
+  EventsError,
+  NoCompatibleDeliveryModeError,
+  type EventSubscription
+} from '@modelcontextprotocol/client/ext/events'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
 import { setupTestDatabase } from '@test-helpers/db'
@@ -35,12 +40,7 @@ import { BaseService, Emitter } from '@main/core/lifecycle'
 
 import { ClientMcpConnection } from '../../connections/ClientMcpConnection'
 import type { McpConnectionEvents } from '../../connections/McpConnection'
-import {
-  classifyDesktopEventSupport,
-  EventsServerExtension,
-  InMemoryEventBus,
-  type McpEventStreamNotification
-} from '../../extensions/events'
+import { classifyDesktopEventSupport, EventsServerExtension, InMemoryEventBus } from '../../extensions/events'
 import { CHERRY_INTERNAL_EVENTS_SERVER_ID } from '../../servers/cherryInternalEvents'
 import { internalEventRegistry } from '../internalEventRegistry'
 import { MCP_EVENTS_CIRCUIT_BREAKER_LIMIT, McpEventSubscriptionService } from '../McpEventSubscriptionService'
@@ -56,12 +56,10 @@ declare module '@main/ai/mcp/events/internalEventRegistry' {
 const dbh = setupTestDatabase()
 
 function setupHarness(options?: { maxBufferPerEvent?: number }) {
-  const notifEmitter = new Emitter<{ serverId: string; notification: McpEventStreamNotification }>()
   const bus = new InMemoryEventBus(options?.maxBufferPerEvent ?? 200)
   bus.registerEvent({
     name: 'push.item',
     delivery: ['push', 'poll'],
-    heartbeatMs: 250,
     defaultPollIntervalMs: 1_000
   })
   bus.registerEvent({
@@ -84,7 +82,6 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
     resourceUpdated: vi.fn(),
     taskUpdated: vi.fn(),
     eventsChanged: vi.fn(),
-    eventStreamNotification: (notification) => notifEmitter.fire({ serverId: 'srv-ext', notification }),
     log: vi.fn()
   }
 
@@ -106,21 +103,14 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
   }> = []
   let serverKey = 'key-ext-1'
 
-  const pollEventsSpy = vi.fn(
-    (_serverId: string, params: Parameters<ClientMcpConnection['pollEvents']>[0], signal?: AbortSignal) =>
-      connection.pollEvents(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
-  )
-  const openEventStreamSpy = vi.fn(
-    (_serverId: string, params: Parameters<ClientMcpConnection['openEventStream']>[0], signal?: AbortSignal) =>
-      connection.openEventStream(params, { signal: signal ?? new AbortController().signal, timeoutMs: 10_000 })
+  const subscribeEvents = vi.fn((_serverId: string, params: Parameters<ClientMcpConnection['subscribeEvents']>[0]) =>
+    connection.subscribeEvents(params)
   )
 
   MockApplicationUtils.setService('McpRuntimeService', {
-    onEventStreamNotification: notifEmitter.event,
     getTaskServerIdentity: (id: string) =>
       id === 'srv-ext' ? { id: 'srv-ext', name: 'External Events MCP', serverKey } : null,
-    pollEvents: pollEventsSpy,
-    openEventStream: openEventStreamSpy
+    subscribeEvents
   })
 
   MockApplicationUtils.setService('McpCatalogService', {
@@ -156,7 +146,6 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
   onTestFinished(async () => {
     await service._doStop()
     interactiveTurnEmitter.dispose()
-    notifEmitter.dispose()
     await connection.close().catch(() => undefined)
     serverExt.close()
     await serverHandle.close().catch(() => undefined)
@@ -175,8 +164,7 @@ function setupHarness(options?: { maxBufferPerEvent?: number }) {
     bus,
     deliveries,
     interactiveTurnEmitter,
-    pollEventsSpy,
-    openEventStreamSpy,
+    subscribeEvents,
     setServerKey: (next: string) => {
       serverKey = next
     },
@@ -299,6 +287,15 @@ describe('McpEventSubscriptionService', () => {
     await vi.waitFor(() => expect(h.deliveries).toHaveLength(1), { timeout: 4_000 })
     expect(h.deliveries[0].content).toContain('WARNING: truncated=true')
     expect(h.deliveries[0].content).toContain('count=60')
+    // Poll pages have a resume cursor even when individual occurrences omit it.
+    const delivered = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
+    expect(delivered?.metadata).toMatchObject({ cursor: '65' })
+    expect(h.service.pauseSubscription(sub.id)).toBe(true)
+    h.bus.emit('poll.only', { item: 66 }, { eventId: 'after-pause' })
+    expect(h.service.resumeSubscription(sub.id)).toBe(true)
+    await vi.waitFor(() => expect(h.deliveries).toHaveLength(2), { timeout: 4000 })
+    expect(h.deliveries[1].content).toContain('after-pause')
+    expect(h.deliveries[1].content).toContain('count=1')
   })
 
   it('opens circuit breaker after 15 consecutive unattended fires and resets on resume', async () => {
@@ -328,7 +325,9 @@ describe('McpEventSubscriptionService', () => {
       .where(eq(jobScheduleTable.id, sub.id))
       .run()
 
-    h.service.ingestOccurrences(sub.id, [{ eventId: 'trip-1', name: 'push.item', timestamp: '2026-12-16T00:00:00Z' }])
+    h.service.ingestOccurrences(sub.id, [
+      { eventId: 'trip-1', data: {}, name: 'push.item', timestamp: '2026-12-16T00:00:00Z' }
+    ])
     await h.service.flushBatch(sub.id)
 
     expect(h.deliveries).toHaveLength(0)
@@ -395,8 +394,7 @@ describe('McpEventSubscriptionService', () => {
   it('dispatches persistent cherry-events triggers through startAgentSessionRun with readonly_notify default', async () => {
     const publisher = internalEventRegistry.registerEvent({
       name: 'test.internal_signal',
-      delivery: ['push', 'poll'],
-      heartbeatMs: 30_000
+      delivery: ['push', 'poll']
     })
     onTestFinished(() => publisher.dispose())
 
@@ -436,8 +434,7 @@ describe('McpEventSubscriptionService', () => {
     const sourceDisp = internalEventRegistry.registerEventSource(
       {
         name: 'test.demand_source',
-        delivery: ['push'],
-        heartbeatMs: 30_000
+        delivery: ['push']
       },
       {
         validateArguments: (args) => {
@@ -514,8 +511,7 @@ describe('McpEventSubscriptionService', () => {
 
     const latePub = internalEventRegistry.registerEvent({
       name: 'test.late_provider',
-      delivery: ['push'],
-      heartbeatMs: 30_000
+      delivery: ['push']
     })
     onTestFinished(() => latePub.dispose())
 
@@ -568,7 +564,7 @@ describe('McpEventSubscriptionService', () => {
     expect(dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.type, 'mcp.event')).all()).toHaveLength(0)
   })
 
-  it('pauses poll subscriptions immediately on permanent JSON-RPC errors and clamps TTL sleep to expiresAt', async () => {
+  it('pauses poll subscriptions immediately on permanent JSON-RPC errors and cancels active subscriptions at expiresAt', async () => {
     const h = setupHarness()
     h.bus.registerEvent({
       name: 'poll.only',
@@ -578,7 +574,7 @@ describe('McpEventSubscriptionService', () => {
     await h.start()
 
     const pollSpy = vi
-      .spyOn(application.get('McpRuntimeService'), 'pollEvents')
+      .spyOn(application.get('McpRuntimeService'), 'subscribeEvents')
       .mockRejectedValueOnce(
         new ProtocolError(ProtocolErrorCode.InvalidParams, 'Invalid arguments for component.updated')
       )
@@ -603,14 +599,6 @@ describe('McpEventSubscriptionService', () => {
     )
     expect(pollSpy).toHaveBeenCalledTimes(1)
 
-    pollSpy.mockResolvedValue({
-      events: [],
-      cursor: 'seq:20',
-      truncated: false,
-      hasMore: false,
-      nextPollMs: 900_000
-    })
-
     const ttlSub = await h.service.createSubscription({
       scope: 'session',
       agentId: 'agent-1',
@@ -619,7 +607,7 @@ describe('McpEventSubscriptionService', () => {
       eventName: 'poll.only',
       lifecycle: 'ttl',
       ttlMs: 120,
-      instruction: 'Expire promptly despite 15m nextPollMs'
+      instruction: 'Expire promptly before the next poll'
     })
 
     await vi.waitFor(
@@ -634,8 +622,7 @@ describe('McpEventSubscriptionService', () => {
   it('passes real listener and skips fire counting when busy, enforces readonly permissions, persists pendingBatchJson, enforces TTL timers, and trips circuit on 15th fire unless reset by human turn', async () => {
     const pub = internalEventRegistry.registerEvent({
       name: 'test.internal_signal',
-      delivery: ['push', 'poll'],
-      heartbeatMs: 30_000
+      delivery: ['push', 'poll']
     })
     onTestFinished(() => pub.dispose())
 
@@ -992,8 +979,7 @@ describe('McpEventSubscriptionService', () => {
   it('serializes overlapping standing flushBatch calls so each batch is delivered at most once', async () => {
     const publisher = internalEventRegistry.registerEvent({
       name: 'test.internal_signal',
-      delivery: ['push'],
-      heartbeatMs: 30_000
+      delivery: ['push']
     })
     onTestFinished(() => publisher.dispose())
 
@@ -1119,11 +1105,122 @@ describe('McpEventSubscriptionService', () => {
     expect(afterMeta.pendingBatch).toBeNull()
   })
 
+  const externalWatch = {
+    scope: 'session',
+    agentId: 'agent-1',
+    sessionId: 'sess-1',
+    serverId: 'srv-ext',
+    eventName: 'push.item',
+    lifecycle: 'persistent',
+    instruction: 'Watch changes'
+  } as const
+
+  it.each(['forbidden', 'resourceExhausted', 'notFound', 'incompatible'] as const)(
+    'pauses %s without rewriting push delivery',
+    async (kind) => {
+      const h = setupHarness()
+      await h.start()
+      h.subscribeEvents.mockRejectedValue(
+        kind === 'incompatible'
+          ? new NoCompatibleDeliveryModeError('push.item', ['webhook'], ['push', 'poll'])
+          : new EventsError(kind, 'refused')
+      )
+      await h.service.createSubscription(externalWatch)
+      await vi.waitFor(() =>
+        expect(h.service.listSubscriptions({ agentId: 'agent-1' })[0]).toMatchObject({
+          status: 'paused',
+          deliveryMode: 'push'
+        })
+      )
+      expect(h.subscribeEvents).toHaveBeenCalledTimes(1)
+    }
+  )
+
+  it('drains before a stalled handshake resolves and cancels a late subscription', async () => {
+    const h = setupHarness()
+    await h.start()
+    const opening = Promise.withResolvers<EventSubscription>()
+    h.subscribeEvents.mockReturnValueOnce(opening.promise)
+    await h.service.createSubscription(externalWatch)
+    await vi.waitFor(() => expect(h.subscribeEvents).toHaveBeenCalled())
+    h.service.pause()
+    const drain = await h.service.drainInFlight({ timeoutMs: 150 })
+    const cancel = vi.fn(async () => {})
+    opening.resolve({
+      deliveryMode: 'push',
+      cursor: null,
+      cancel,
+      [Symbol.asyncIterator]() {
+        throw new Error('late delivery')
+      }
+    })
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledTimes(1))
+    expect(drain.settled).toBe(true)
+  })
+
+  it('waits for an active stream to close before reporting a settled drain', async () => {
+    const h = setupHarness()
+    await h.start()
+    const pending = Promise.withResolvers<IteratorResult<never>>()
+    const closing = Promise.withResolvers<void>()
+    const next = vi.fn(() => pending.promise)
+    const cancel = vi.fn(() => {
+      pending.resolve({ done: true, value: undefined })
+      return closing.promise
+    })
+    h.subscribeEvents.mockResolvedValueOnce({
+      deliveryMode: 'push',
+      cursor: null,
+      cancel,
+      [Symbol.asyncIterator]: () => ({ next })
+    })
+    await h.service.createSubscription(externalWatch)
+    await vi.waitFor(() => expect(next).toHaveBeenCalled())
+    h.service.pause()
+    const drain = await h.service.drainInFlight({ timeoutMs: 20 })
+    closing.resolve()
+    expect(drain.settled).toBe(false)
+    expect(await h.service.drainInFlight({ timeoutMs: 500 })).toEqual({ settled: true })
+    expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists only consumed cursors across a gap, reset and idle disconnect', async () => {
+    const h = setupHarness()
+    await h.start()
+    const pending = Promise.withResolvers<IteratorResult<never>>()
+    const next = vi.fn(() => pending.promise)
+    const sub = {
+      deliveryMode: 'push' as const,
+      cursor: 'start' as string | null,
+      cancel: vi.fn(async () => {
+        pending.resolve({ done: true, value: undefined })
+      }),
+      [Symbol.asyncIterator]: () => ({ next })
+    }
+    h.subscribeEvents.mockResolvedValueOnce(sub)
+    const watch = await h.service.createSubscription(externalWatch)
+    const cursor = () =>
+      dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, watch.id)).get()?.metadata?.cursor
+    await vi.waitFor(() => expect(next).toHaveBeenCalled())
+    const gap = h.subscribeEvents.mock.calls[0][1].onGap!
+    gap('page-end')
+    await Promise.resolve()
+    expect(cursor()).toBe('start')
+    gap(null)
+    sub.cursor = null
+    await vi.waitFor(() => expect(cursor()).toBeNull(), { timeout: 2500 })
+    sub.cursor = 'heartbeat'
+    await vi.waitFor(() => expect(cursor()).toBe('heartbeat'), { timeout: 2500 })
+    sub.cursor = 'last'
+    pending.reject(new Error('connection closed'))
+    await vi.waitFor(() => expect(cursor()).toBe('last'))
+  })
+
   it('falls back dual-mode push/poll subscriptions to poll on permanent push error and delivers polled events', async () => {
     const h = setupHarness()
     await h.start()
 
-    h.openEventStreamSpy.mockImplementationOnce(async () => {
+    h.subscribeEvents.mockImplementationOnce(async () => {
       h.bus.emit('push.item', { seq: 99 }, { eventId: 'polled-fallback-ev' })
       throw new ProtocolError(ProtocolErrorCode.MethodNotFound, 'events/stream disabled')
     })
@@ -1144,9 +1241,8 @@ describe('McpEventSubscriptionService', () => {
       () => {
         const updated = dbh.db.select().from(jobScheduleTable).where(eq(jobScheduleTable.id, sub.id)).get()
         const trigger = updated?.trigger as { kind?: string; driver?: string; config?: { deliveryMode?: string } }
-        const meta = updated?.metadata as { cursor?: string | null } | undefined
         expect(trigger.config?.deliveryMode).toBe('poll')
-        expect(meta?.cursor).toBeTruthy()
+        expect((updated?.metadata as { cursor?: string } | undefined)?.cursor).toBeTruthy()
       },
       { timeout: 3_000 }
     )
@@ -1159,8 +1255,7 @@ describe('McpEventSubscriptionService', () => {
   it('binds reuseSession subscriptions via agentSession FK and rebinds cleanly when deleted', async () => {
     const publisher = internalEventRegistry.registerEvent({
       name: 'test.internal_signal',
-      delivery: ['push'],
-      heartbeatMs: 30_000
+      delivery: ['push']
     })
     onTestFinished(() => publisher.dispose())
 
@@ -1216,8 +1311,7 @@ describe('McpEventSubscriptionService', () => {
   it('pauses event ingestion/flushes and drains in-flight work during backup/restore quiescence', async () => {
     const publisher = internalEventRegistry.registerEvent({
       name: 'test.internal_signal',
-      delivery: ['push'],
-      heartbeatMs: 30_000
+      delivery: ['push']
     })
     onTestFinished(() => publisher.dispose())
 
