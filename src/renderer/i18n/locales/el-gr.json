@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "Αναζήτηση έργων",
   "agent.session.workspace_selector.select_failed": "Αποτυχία επιλογής φακέλου.",
   "agent.session.workspace_status.inaccessible": "Η διαδρομή του χώρου εργασίας δεν είναι προσβάσιμη: {{path}}",
+  "agent.session_delivery.execution_failed": "Η εκτέλεση απέτυχε",
+  "agent.session_delivery.execution_interrupted": "Η εκτέλεση διακόπηκε",
   "agent.session_delivery.from": "Από {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "Προγραμματισμένη εργασία",
   "agent.session_delivery.scheduled_run.open": "Προβολή εκτέλεσης",

@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "Cerca progetti",
   "agent.session.workspace_selector.select_failed": "Impossibile selezionare la cartella.",
   "agent.session.workspace_status.inaccessible": "Il percorso dell'area di lavoro non è accessibile: {{path}}",
+  "agent.session_delivery.execution_failed": "Esecuzione non riuscita",
+  "agent.session_delivery.execution_interrupted": "Esecuzione interrotta",
   "agent.session_delivery.from": "Da {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "Attività pianificata",
   "agent.session_delivery.scheduled_run.open": "Visualizza esecuzione",

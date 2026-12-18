@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "ค้นหาโปรเจกต์",
   "agent.session.workspace_selector.select_failed": "ไม่สามารถเลือกโฟลเดอร์ได้",
   "agent.session.workspace_status.inaccessible": "ไม่สามารถเข้าถึงเส้นทางเวิร์กสเปซ: {{path}}",
+  "agent.session_delivery.execution_failed": "ดำเนินการไม่สำเร็จ",
+  "agent.session_delivery.execution_interrupted": "การดำเนินการถูกขัดจังหวะ",
   "agent.session_delivery.from": "จาก {{agent}} / {{session}}",
   "agent.session_delivery.scheduled_run.label": "งานที่ตั้งเวลาไว้",
   "agent.session_delivery.scheduled_run.open": "ดูการทำงาน",

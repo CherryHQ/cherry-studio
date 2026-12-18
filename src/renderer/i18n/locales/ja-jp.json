@@ -497,6 +497,8 @@
   "agent.session.workspace_selector.search_placeholder": "プロジェクトを検索",
   "agent.session.workspace_selector.select_failed": "フォルダーを選択できませんでした。",
   "agent.session.workspace_status.inaccessible": "ワークスペースパスにアクセスできません: {{path}}",
+  "agent.session_delivery.execution_failed": "実行失敗",
+  "agent.session_delivery.execution_interrupted": "実行中断",
   "agent.session_delivery.from": "{{agent}} / {{session}} から",
   "agent.session_delivery.scheduled_run.label": "スケジュールタスク",
   "agent.session_delivery.scheduled_run.open": "実行を表示",
