@@ -190,11 +190,7 @@ async function prepareFile(
   }
 }
 
-export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelection): Promise<PreparedMaterial[]> {
-  assertCoordinatorTurn(origin)
-  const db = application.get('DbService').getDb()
-  const source = { sessionId: origin.sessionId, sourceRef: origin.sourceRef }
-  const body = readMaterialSourcePartsTx(db, source)
+function selectMaterials(body: readonly CherryMessagePart[], input: MaterialSelection) {
   const excerpts = [...new Set(input.source_excerpts)]
   for (const text of excerpts) if (!containsExcerpt(body, text)) throw unavailableMaterial()
 
@@ -204,6 +200,34 @@ export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelec
     if (!filePart) throw unavailableMaterial()
     return { id, filePart }
   })
+  return { excerpts, selected }
+}
+
+export function describeSelectedMaterials(origin: TrustedTurn, input: MaterialSelection) {
+  assertCoordinatorTurn(origin)
+  const db = application.get('DbService').getDb()
+  const body = readMaterialSourcePartsTx(db, { sessionId: origin.sessionId, sourceRef: origin.sourceRef })
+  const { excerpts, selected } = selectMaterials(body, input)
+  const multiple = body.filter((part) => part.type === 'file').length > 1
+  return {
+    excerpts: excerpts.map((text) => text.trim()),
+    attachments: selected.map(({ id, filePart }) => ({
+      name: filePart.filename ?? 'file',
+      ...(multiple && { position: Number(id.slice(1)) })
+    })),
+    materialIdentity: selected.map(({ filePart }) => [
+      filePart.filename,
+      readCherryMeta(filePart)?.fileEntryId ?? workspacePartPath(filePart)
+    ])
+  }
+}
+
+export async function prepareMaterials(origin: TrustedTurn, input: MaterialSelection): Promise<PreparedMaterial[]> {
+  assertCoordinatorTurn(origin)
+  const db = application.get('DbService').getDb()
+  const source = { sessionId: origin.sessionId, sourceRef: origin.sourceRef }
+  const body = readMaterialSourcePartsTx(db, source)
+  const { excerpts, selected } = selectMaterials(body, input)
   const files = await Promise.all(selected.map(({ id, filePart }) => prepareFile(db, source, id, filePart)))
   assertCoordinatorTurn(origin)
   return [...excerpts.map((text): PreparedMaterial => ({ source, part: { type: 'text', text } })), ...files]

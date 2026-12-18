@@ -370,7 +370,7 @@ function DeferredComposerSurface(props: ComposerSurfaceProps) {
             dir="auto"
             ref={textareaRef}
             data-voice-target-id={voiceTargetId}
-            aria-label={props.placeholder}
+            aria-label={props.inputAriaLabel ?? props.placeholder}
             value={props.text}
             placeholder={props.promptSuggestion && !isComposing ? '' : props.placeholder}
             rows={1}

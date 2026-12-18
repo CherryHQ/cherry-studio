@@ -116,6 +116,16 @@ describe('sidebar shortcut storage transforms', () => {
     expect(getSidebarShortcutResourceIds(stored, 'core.topic')).toEqual(new Set(['topic-1', 'topic-3']))
   })
 
+  it('preserves ordinary startup destinations when Personal Assistant is pinned', () => {
+    const assistant = shortcut('core.app', 'personal_assistant')
+    const resource = shortcut('core.agent', 'research-agent')
+
+    expect(getSidebarDefaultLandingUrl([resource, assistant], 'openai')).toBe('')
+    expect(getSidebarDefaultLandingUrl([assistant, resource, shortcut('core.app', 'paintings')], 'openai')).toBe(
+      '/app/paintings/openai'
+    )
+  })
+
   it('uses the first built-in app shortcut as the startup destination', () => {
     const stored = [
       shortcut('core.mini-app', 'mini-1'),

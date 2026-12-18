@@ -517,6 +517,11 @@ delivery waits for confirmation of the original outcome. Ordinary delivery
 queries omit managed requests and receipts. The local conversation can show
 handed-off instructions without publishing internal addresses.
 
+If Pi places an input before Main records its acknowledgement, the first
+active snapshot identifies the unfinished input on reopen. Main confirms
+the pending root only when the stored input binding, store and thread all
+match. The resumed worker must still pass the live tool and material checks.
+
 ### Selected work materials
 
 The coordinator can enumerate the files attached to one request through

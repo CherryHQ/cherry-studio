@@ -9,20 +9,29 @@ import type { JsonValue, ThreadId, Thread } from '@cherrystudio/agent-runtime'
 import { modelService } from '@data/services/ModelService'
 import { providerService } from '@data/services/ProviderService'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
+import { WindowType } from '@main/core/window/types'
+import { getPermissionRiskEffects } from '@shared/ai/permissionRisk'
 import { isPiCompatibleModel } from '@shared/ai/piModelCompatibility'
 import { MODEL_CAPABILITY, type Model } from '@shared/data/types/model'
+import type { PersonalAssistantApprovalPreview } from '@shared/ipc/schemas/ai'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { formatGatewayModelId } from '@shared/utils/apiGateway'
 import { getRawModelId } from '@shared/utils/model'
 
 import type { AgentRuntimeConnectInput, AgentRuntimeEvent } from '../types'
+import { coordinatorToolRuntimeName, type CoordinatorWorkApproval } from './durableCoordinatorTools'
+import { durableToolPolicySnapshot } from './durableRootToolAuthority'
 import { createPiGatewayModelBinding } from './gatewayModelBinding'
 import { readPiApprovalFacts, type PiApprovalContext } from './piApprovalFacts'
 import { PI_TRANSPORT, projectPiCanonicalToolCall } from './PiMessageMetadata'
+import { PI_SHELL_TIMEOUT_SECONDS } from './piShellTimeout'
 import { matchPiSubagentModel } from './piSubagentModelMatch'
 
 type Binding = Awaited<ReturnType<typeof createPiGatewayModelBinding>>
 type HostOptions = {
   contextId?: string
+  coordinatorRoot?: boolean
+  workApprovals?: ReadonlyMap<string, CoordinatorWorkApproval>
   input: AgentRuntimeConnectInput
   root(): ThreadId
   binding: Binding
@@ -168,8 +177,49 @@ async function readCurrentPiApprovalFacts(approval: PiApprovalContext, name: str
   }
 }
 
+const shellApprovalInput = z.strictObject({
+  command: z
+    .string()
+    .refine((command) => !!command.trim() && /^[^\p{Cc}\p{Cf}]*$/u.test(command.replace(/[\n\t]/g, ''))),
+  timeout: z.number().positive().optional(),
+  dangerouslyDisableSandbox: z.boolean().optional(),
+  run_in_background: z.literal(false).optional()
+})
+
+function coordinatorApprovalPreview(
+  name: string,
+  args: Record<string, JsonValue>,
+  approval: PiApprovalContext
+): PersonalAssistantApprovalPreview {
+  if (name === 'bash' || name === 'powershell') {
+    const shell = shellApprovalInput.safeParse(args).data
+    const cwd = AbsoluteFilePathSchema.safeParse(approval.workspacePath).data
+    if (shell && cwd) {
+      return {
+        kind: 'shell',
+        shell: name,
+        command: shell.command,
+        cwd,
+        scope: name === 'bash' && approval.sandboxed && !shell.dangerouslyDisableSandbox ? 'sandbox' : 'host',
+        timeoutSeconds: shell.timeout ?? PI_SHELL_TIMEOUT_SECONDS,
+        risks: getPermissionRiskEffects('Bash', { command: shell.command })
+      }
+    }
+  }
+  return { kind: 'preview-unavailable' }
+}
+
+function invalidateCoordinatorApprovals(): void {
+  const ipc = application.getExisting('IpcApiService')
+  ipc?.broadcastToType(WindowType.Main, 'ai.personal_assistant.approvals.changed', undefined)
+  ipc?.broadcastToType(WindowType.SubWindow, 'ai.personal_assistant.approvals.changed', undefined)
+}
+
 export function createPiInteractionPorts(
-  options: Pick<HostOptions, 'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId'>
+  options: Pick<
+    HostOptions,
+    'input' | 'root' | 'approval' | 'emit' | 'toolCallIdentity' | 'contextId' | 'coordinatorRoot' | 'workApprovals'
+  >
 ): Pick<HostPorts, 'approvals' | 'questions'> {
   const { input, approval } = options
   async function ask(
@@ -192,6 +242,39 @@ export function createPiInteractionPorts(
     }
     const presentation = approval.getInteractionState().userResponse
     if (presentation === 'unavailable') return undefined
+    let coordinator: Parameters<typeof toolApprovalRegistry.register>[0]['coordinator']
+    if (options.coordinatorRoot) {
+      const runtime = application.get('AgentSessionRuntimeService')
+      const turnRef = runtime.getLiveAssistantMessageId(input.sessionId)
+      const contextId = options.contextId
+      if (
+        !turnRef ||
+        !contextId ||
+        presentation !== 'stream' ||
+        approval.getInteractionState().currentTurn !== 'interactive'
+      )
+        return undefined
+      const root = options.root()
+      const work = name === coordinatorToolRuntimeName('dispatch_work') && options.workApprovals?.get(call.key)
+      const preview =
+        call.thread === root
+          ? (work && work.view.preview) || coordinatorApprovalPreview(name, args, approval)
+          : ({ kind: 'preview-unavailable' } as const)
+      // Only a verified, already accepted request can return a receipt without a second prompt.
+      if (preview.kind === 'work-receipt') return work && work.canApprove() ? { approved: true } : undefined
+      const policy = durableToolPolicySnapshot(approval, name)
+      coordinator = {
+        contextId,
+        turnRef,
+        preview,
+        canApprove: () =>
+          !signal.aborted &&
+          preview.kind !== 'preview-unavailable' &&
+          root === options.root() &&
+          (!work || work.canApprove()) &&
+          durableToolPolicySnapshot(approval, name) === policy
+      }
+    }
     const id = approvalId()
     const decision = await new Promise<DispatchDecision>((resolve) => {
       const pending = toolApprovalRegistry.register({
@@ -202,11 +285,12 @@ export function createPiInteractionPorts(
         toolName: name,
         originalInput: args,
         presentation,
+        ...(coordinator && { coordinator }),
         ...(modeReevaluation ? { reevaluate: modeReevaluation.reevaluate } : {}),
         signal,
         resolve
       })
-      if (pending)
+      if (pending) {
         options.emit({
           type: 'tool-approval-request',
           request: {
@@ -226,7 +310,10 @@ export function createPiInteractionPorts(
             }
           }
         })
+        if (coordinator) invalidateCoordinatorApprovals()
+      }
     })
+    if (coordinator) invalidateCoordinatorApprovals()
     signal.throwIfAborted()
     return decision
   }
@@ -271,6 +358,7 @@ export function createPiInteractionPorts(
     },
     questions: {
       async ask({ call, questions }, signal) {
+        if (options.coordinatorRoot) return { status: 'unavailable' }
         const decision = await ask(call, 'AskUserQuestion', recordSchema.parse({ questions }), signal)
         if (!decision) return { status: 'unavailable' }
         if (!decision.approved)

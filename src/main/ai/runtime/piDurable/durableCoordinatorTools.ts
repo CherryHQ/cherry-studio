@@ -4,6 +4,7 @@ import type * as PiDurableNative from '@earendil-works/pi-durable'
 import type { LiveState } from '@earendil-works/pi-durable'
 
 import { loggerService } from '@logger'
+import type { describeDispatchWork } from '@main/ai/agentSession/coordinatorDispatch'
 import { claimMissingResponses } from '@main/ai/agentSession/coordinatorPublication'
 import { coordinatorInputRef, createTrustedTurn } from '@main/ai/agentSession/paAccess'
 import type { createCoordinatorTools } from '@main/ai/mcp/servers/coordinatorTools'
@@ -25,6 +26,11 @@ const REQUEST_REQUIRED = 'Multiple requests are active. Supply a current request
 const REQUEST_UNAVAILABLE = 'That request reference is unavailable. Choose a current request reference from list_work.'
 const POLICY_CHANGED = 'Tool permissions changed. Review the current permissions before retrying.'
 const APPROVAL_MEMO = 'cherry.coordinator.approval-policy'
+const APPROVED_WORK_MEMO = 'cherry.coordinator.approved-work'
+export type CoordinatorWorkApproval = {
+  view: ReturnType<typeof describeDispatchWork>
+  canApprove: () => boolean
+}
 export const COORDINATOR_TOOLS_EXTENSION = 'cherry.coordinator-tools'
 export const coordinatorToolRuntimeName = (name: string) => buildPiMcpToolName(CHERRY_MCP_SERVER.CHERRY_TOOLS, name)
 
@@ -33,7 +39,8 @@ export function createDurableCoordinatorTools(
   native: typeof PiDurableNative,
   root: DurableToolRoot,
   approval: PiApprovalContext,
-  tools: ReturnType<typeof createCoordinatorTools>
+  tools: ReturnType<typeof createCoordinatorTools>,
+  workApprovals: Map<string, CoordinatorWorkApproval> = new Map()
 ) {
   const toolsByName = new Map(tools.map((tool) => [coordinatorToolRuntimeName(tool.name), tool]))
 
@@ -105,7 +112,13 @@ export function createDurableCoordinatorTools(
           if (!checkPermission()) throw new Error(POLICY_CHANGED)
           if (!origin || facts.disabled || facts.mandatoryBlock) throw new Error(UNAVAILABLE)
           if (typeof origin === 'string') throw new Error(origin)
-          const result = await tool.execute(origin, args, context.abortSignal ?? new AbortController().signal)
+          const approvedWork = await api.memo<string>(APPROVED_WORK_MEMO, context)
+          if (approvedWork && tool.describeApproval?.(origin, args).identity !== approvedWork)
+            throw new Error(POLICY_CHANGED)
+          const signal = context.abortSignal ?? new AbortController().signal
+          const result = approvedWork
+            ? await tool.execute(origin, args, signal, approvedWork)
+            : await tool.execute(origin, args, signal)
           return { output: [{ type: 'text', text: result.output }], isError: result.isError === true }
         }
       })
@@ -178,6 +191,32 @@ export function createDurableCoordinatorTools(
           // The memo belongs to this native tool task and Durable clears it when the task settles.
           const policy = await api.memo(APPROVAL_MEMO, durableToolPolicySnapshot(approval, call.name), context)
           if (policy !== durableToolPolicySnapshot(approval, call.name)) return { block: POLICY_CHANGED }
+          const permission = approval.getPermissionMode() ?? 'default'
+          const describe = tool.describeApproval
+          if (describe && (permission === 'default' || permission === 'acceptEdits')) {
+            const read = () => describe(origin, call.arguments)
+            try {
+              const view = read()
+              const reserved = await api.memo(APPROVED_WORK_MEMO, view.identity, context)
+              if (reserved !== view.identity) return { block: POLICY_CHANGED }
+              workApprovals.set(String(api.taskId), {
+                view,
+                canApprove: () => {
+                  try {
+                    return read().identity === view.identity
+                  } catch {
+                    return false
+                  }
+                }
+              })
+            } catch {
+              // An unreviewable call still enters the existing approval gate as deny-only.
+            }
+          }
+          return undefined
+        },
+        afterTool(_call, _result, api) {
+          workApprovals.delete(String(api.taskId))
           return undefined
         }
       })

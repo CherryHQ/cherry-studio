@@ -345,6 +345,8 @@ export class DurableBackend {
       this.models = binding.modelRuntime
       const behavior = await createPiBehaviorHost({
         contextId: context.id,
+        coordinatorRoot: desktop.coordinatorRoot,
+        workApprovals: desktop.workApprovals,
         input,
         root: () => runtimeId(this.roots.get(context.id)?.context.nativeThreadId ?? context.nativeThreadId ?? '0'),
         binding,

@@ -250,6 +250,7 @@ describe('sidebar conversation navigation', () => {
   )
 
   it.each([
+    ['core.app', 'personal_assistant', 'Personal Assistant', '/app/personal-assistant'],
     ['core.knowledge-base', 'base-1', 'Handbook', '/app/knowledge?baseId=base-1'],
     ['core.code-cli', 'pi', 'Pi', '/app/local-agents?tool=pi'],
     ['core.local-agent', 'cursor', 'Cursor', '/app/local-agents?id=cursor']
@@ -283,6 +284,19 @@ describe('sidebar conversation navigation', () => {
     } finally {
       request.mockRestore()
     }
+  })
+
+  it('focuses the existing Personal Assistant tab and preserves its work card and the Work tab', async () => {
+    const initial: Tab[] = [
+      { id: 'work', type: 'route', url: '/app/agents?sessionId=ordinary-session', title: 'Work' },
+      { id: 'pa', type: 'route', url: '/app/personal-assistant?workRef=public-card', title: 'Personal Assistant' }
+    ]
+    const { context, state } = statefulTabContext(initial)
+
+    await activateShortcut(context, 'core.app', 'personal_assistant')
+
+    expect(state.activeTabId).toBe('pa')
+    expect(state.tabs).toEqual(initial)
   })
 
   it('repurposes the active tab for an app shortcut instead of focusing another tab of that app', async () => {

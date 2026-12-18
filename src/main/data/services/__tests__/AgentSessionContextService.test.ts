@@ -81,6 +81,26 @@ describe('native association transactions', () => {
     ).toThrow()
   })
 
+  it('confirms recovered placement only for the original input binding, thread and store', () => {
+    const store = contexts.createDurableStoreTx(dbh.db, 'pending.sqlite', 'bound')
+    const root = contexts.reserveBranchTx(dbh.db, {
+      sessionId: 'session',
+      runtimeKind: 'pi-durable',
+      durableStoreId: store.id,
+      nativeThreadId: '4'
+    })
+    const user = messages.saveMessage({ sessionId: 'session', message: { role: 'user', data: { parts: [] } } })
+    const placement = { inputId: user.id, threadId: '4', storeId: store.id }
+    expect(contexts.confirmNativeAdmission(root.id, placement)).toBeUndefined()
+    messages.bindInputContextTx(dbh.db, 'session', user.id, root.id)
+    for (const mismatch of [{ inputId: 'unknown' }, { threadId: '6' }, { storeId: 'other-store' }]) {
+      expect(contexts.confirmNativeAdmission(root.id, { ...placement, ...mismatch })).toBeUndefined()
+    }
+    expect(contexts.context(root.id).status).toBe('pending')
+    expect(contexts.confirmNativeAdmission(root.id, placement)?.activated.status).toBe('active')
+    expect(contexts.confirmNativeAdmission(root.id, placement)).toBeUndefined()
+  })
+
   // Native numeric IDs are local to each store; publishing one edit cannot rebind an older context.
   it('publishes only the selected context when another store has the same native ID', () => {
     const oldStore = contexts.createDurableStoreTx(dbh.db, 'old.sqlite', 'bound')

@@ -88,6 +88,16 @@ describe('command shortcut preferences', () => {
     }
   })
 
+  it('keeps an existing customized command ahead of the new Personal Assistant default', () => {
+    const binding = ['CommandOrControl', 'Shift', 'P'] as const
+    const options = { binding, context: {}, platform: 'win32', scope: 'renderer' } as const
+
+    expect(resolveCommandByKeybinding(options)).toBe('app.personal_assistant.open')
+    expect(
+      resolveCommandByKeybinding({ ...options, preferences: { 'topic.create': { binding, enabled: true } } })
+    ).toBe('topic.create')
+  })
+
   it('merges user values with command defaults', () => {
     expect(resolveCommandShortcutPreference('chat.message.search', { binding: [], enabled: true })?.binding).toEqual([])
     expect(resolveCommandShortcutPreference('chat.message.search', { binding: ['Alt', 'L'], enabled: false })).toEqual({

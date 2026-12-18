@@ -1,0 +1,303 @@
+import assert from 'node:assert/strict'
+import { EventEmitter, once } from 'node:events'
+
+import * as z from 'zod'
+
+import { type MockChatRequest, startMockChatServer } from '../../../helpers/http/mockChatServer'
+
+export const paTools = {
+  list: 'mcp__cherry_tools__list_work',
+  dispatch: 'mcp__cherry_tools__dispatch_work',
+  publish: 'mcp__cherry_tools__send_to_user',
+  read: 'mcp__assistant_files__read_file',
+  write: 'write',
+  report: 'mcp__cherry_tools__report_artifacts',
+  search: 'tool_search'
+} as const
+
+const modelMessage = z.looseObject({
+  role: z.string(),
+  content: z.unknown().optional(),
+  tool_call_id: z.string().optional()
+})
+const contentBlock = z.object({ text: z.string() })
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .flatMap((part: unknown) => {
+      const block = contentBlock.safeParse(part)
+      return block.success ? [block.data.text] : []
+    })
+    .join('\n')
+}
+
+export function inspectRequest(request: MockChatRequest) {
+  const messages = request.body.messages.map((message) => modelMessage.parse(message))
+  const latest = messages.findLast(({ role }) => role === 'user' || role === 'tool' || role === 'assistant')
+  return {
+    latestRole: latest?.role,
+    latestText: textOf(latest?.content),
+    latestToolCall: latest?.tool_call_id,
+    currentUserText: textOf(messages.findLast(({ role }) => role === 'user')?.content),
+    containsUserText: (marker: string) =>
+      messages.some(({ role, content }) => role === 'user' && textOf(content).includes(marker)),
+    containsText: (marker: string) => messages.some(({ content }) => textOf(content).includes(marker))
+  }
+}
+
+export function toolText(request: MockChatRequest, expectedCall: string): string {
+  const tail = inspectRequest(request)
+  if (tail.latestRole !== 'tool' || tail.latestToolCall !== expectedCall)
+    throw new Error(`Expected the tool result for ${expectedCall}`)
+  return tail.latestText
+}
+
+export function toolJson<T>(request: MockChatRequest, expectedCall: string, schema: z.ZodType<T>): T {
+  const text = toolText(request, expectedCall)
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch {
+    throw new Error(`Invalid JSON returned for ${expectedCall}`)
+  }
+  const result = schema.safeParse(raw)
+  if (!result.success) throw new Error(`Unexpected response shape for ${expectedCall}`)
+  return result.data
+}
+
+const shortRef = z.string().regex(/^[irw][A-Za-z0-9_-]{12}$/)
+const workRef = shortRef.refine((value) => value.startsWith('w'))
+const resultRef = shortRef.refine((value) => value.startsWith('r'))
+export const workListShape = z.object({
+  materials: z.array(z.string()),
+  work: z.array(
+    z.object({
+      ref: workRef,
+      title: z.string(),
+      status: z.string(),
+      results: z.array(z.object({ ref: resultRef, name: z.string() })).optional()
+    })
+  )
+})
+export const acceptedShape = z.object({ accepted: z.literal(true), work: workRef })
+export const publicationShape = z.object({ messageId: z.uuid() })
+
+export function inputMaterialLabel(materials: string[], filename: string): string {
+  const matches = materials.flatMap((material) => {
+    const match = /^(f[1-9][0-9]*) (.+)$/.exec(material)
+    return match && match[2] === JSON.stringify(filename) ? [match[1]] : []
+  })
+  if (matches.length !== 1) throw new Error('Expected one selected input label for the fixture filename')
+  return matches[0]
+}
+
+export function completedArtifact(work: z.output<typeof workListShape>['work'], ref: string, filename: string) {
+  const entry = work.find((item) => item.ref === ref && item.status === 'consumed')
+  const artifact = entry?.results?.filter(({ name }) => name === filename)
+  if (artifact?.length !== 1) throw new Error('Expected one result file for the receipted work reference')
+  return artifact[0].ref
+}
+
+export function modelReference(text: string, kind: 'request' | 'assignment' | 'result') {
+  const prefix = kind === 'request' ? 'i' : 'w'
+  const matches = [...text.matchAll(new RegExp(`<${kind} ref="(${prefix}[A-Za-z0-9_-]{12})"`, 'g'))]
+  if (matches.length !== 1) throw new Error(`Expected one current ${kind} reference`)
+  return matches[0][1]
+}
+
+type Evidence =
+  | { event: 'provider request'; ordinal: number }
+  | { event: 'unclaimed request closed'; ordinal: number }
+  | { event: 'request'; step: string }
+  | { event: 'tool call'; step: string; id: string; name: string }
+  | { event: 'tool result'; step: string; id: string; outcome: 'returned' | 'rejected' }
+  | { event: 'answer'; step: string }
+
+export async function startPersonalAssistantModel() {
+  const server = await startMockChatServer()
+  const events = new EventEmitter()
+  const pending = new Set<MockChatRequest>()
+  const evidence: Evidence[] = []
+  let closed = false
+  let nextId = 0
+  let received = 0
+  let unclaimedClosed = 0
+  let listenerError: unknown
+  const receive = (async () => {
+    for (;;) {
+      if (closed) return
+      try {
+        const request = await server.nextRequest(1_000)
+        const ordinal = ++received
+        pending.add(request)
+        evidence.push({ event: 'provider request', ordinal })
+        void request.closed.then(() => {
+          if (!pending.delete(request)) return
+          unclaimedClosed++
+          evidence.push({ event: 'unclaimed request closed', ordinal })
+        })
+        events.emit('changed')
+      } catch (error) {
+        if (closed) return
+        if (error instanceof Error && error.message.startsWith('Timed out waiting for a mock chat request')) continue
+        listenerError = error
+        events.emit('changed')
+        return
+      }
+    }
+  })()
+
+  async function next(
+    step: string,
+    matches: (message: ReturnType<typeof inspectRequest>) => boolean,
+    timeout = 45_000
+  ) {
+    const signal = AbortSignal.timeout(timeout)
+    for (;;) {
+      if (closed) throw new Error('The local model is already closed')
+      if (listenerError) throw listenerError
+      const request = Array.from(pending).find((incoming) => matches(inspectRequest(incoming)))
+      if (request) {
+        pending.delete(request)
+        evidence.push({ event: 'request', step })
+        return request
+      }
+      try {
+        await once(events, 'changed', { signal })
+      } catch (error) {
+        if (!signal.aborted) throw error
+        throw new Error(`No scripted provider request for ${step}`, { cause: error })
+      }
+    }
+  }
+
+  return {
+    baseUrl: server.baseUrl,
+    modelId: server.modelId,
+    evidence,
+    next,
+    user(step: string, marker: string) {
+      return next(step, ({ latestRole, latestText }) => latestRole === 'user' && latestText.includes(marker))
+    },
+    async follow(step: string, call: string) {
+      const request = await next(
+        step,
+        ({ latestRole, latestToolCall }) => latestRole === 'tool' && latestToolCall === call
+      )
+      const output = toolText(request, call)
+      const rejected = /unavailable|denied|declined|could not be confirmed/i.test(output)
+      evidence.push({ event: 'tool result', step, id: call, outcome: rejected ? 'rejected' : 'returned' })
+      return request
+    },
+    call(request: MockChatRequest, step: string, name: string, args: Record<string, unknown>) {
+      const id = `pa-smoke-${++nextId}`
+      request.completeToolCall({ id, name, arguments: args })
+      evidence.push({ event: 'tool call', step, id, name })
+      return id
+    },
+    answer(request: MockChatRequest, step: string, text: string) {
+      request.complete(text)
+      evidence.push({ event: 'answer', step })
+    },
+    unexpectedRequests: () => pending.size + unclaimedClosed,
+    async close() {
+      closed = true
+      events.emit('changed')
+      await server.close()
+      await receive
+    }
+  }
+}
+
+export type PersonalAssistantModel = Awaited<ReturnType<typeof startPersonalAssistantModel>>
+
+export async function callTool(
+  model: PersonalAssistantModel,
+  request: MockChatRequest,
+  step: string,
+  name: string,
+  args: Record<string, unknown>
+) {
+  const call = model.call(request, step, name, args)
+  return { request: await model.follow(step, call), call }
+}
+
+export function workerRequest(model: PersonalAssistantModel, prompt: string) {
+  return model.next(
+    'worker received delivery',
+    ({ latestRole, latestText }) =>
+      latestRole === 'user' &&
+      latestText.includes(prompt) &&
+      latestText.includes('"schema":"cherry.work.v1","kind":"request"')
+  )
+}
+
+export const isCompletion = ({ latestRole, latestText }: ReturnType<typeof inspectRequest>) =>
+  latestRole === 'user' && /<result ref="w[A-Za-z0-9_-]{12}" status="completed"/.test(latestText)
+
+export async function receiptResult(
+  model: PersonalAssistantModel,
+  filename: string,
+  message: string,
+  continuation?: MockChatRequest
+) {
+  const receipt = continuation ?? (await model.next('receive work completion', isCompletion))
+  const work = modelReference(inspectRequest(receipt).currentUserText, 'result')
+  const list = await callTool(model, receipt, 'inspect receipted work', paTools.list, {})
+  const listed = toolJson(list.request, list.call, workListShape)
+  return {
+    ...list,
+    args: { message, work, attachments: [completedArtifact(listed.work, work, filename)] }
+  }
+}
+
+export type ScriptFile = { name: string; visible: string }
+export type SourceFile = { name: string; marker: string; value: number }
+
+export async function writeResult(
+  model: PersonalAssistantModel,
+  request: MockChatRequest,
+  artifact: ScriptFile,
+  source?: SourceFile,
+  forbidden?: { handle: string; file: SourceFile }
+) {
+  if (source) {
+    const input = inspectRequest(request)
+    const handles = [...new Set(input.currentUserText.match(/\bfile_[0-9a-f]{16}\b/g) ?? [])]
+    assert.equal(handles.length, 1, 'Worker should receive only the authorized attachment handle')
+    assert.ok(input.currentUserText.includes(source.name), 'Worker did not receive the selected CSV')
+    const reader = await callTool(model, request, 'discover reader', paTools.search, { query: paTools.read, limit: 1 })
+    request = reader.request
+    if (forbidden) {
+      assert.ok(!input.containsText(forbidden.file.marker), 'Worker prompt exposed unselected attachment bytes')
+      assert.ok(!input.currentUserText.includes(forbidden.handle), 'Worker received an unselected attachment handle')
+      const denied = await callTool(model, request, 'probe unselected attachment', paTools.read, {
+        filename: forbidden.handle
+      })
+      const output = toolText(denied.request, denied.call)
+      assert.ok(output.includes('Attachment is unavailable'), 'Unselected attachment read must be denied')
+      assert.ok(!output.includes(forbidden.file.marker), 'Attachment denial exposed unselected bytes')
+      request = denied.request
+    }
+    const read = await callTool(model, request, 'read selected attachment', paTools.read, { filename: handles[0] })
+    const result = toolText(read.request, read.call)
+    assert.ok(result.includes(`${source.marker},${source.value}`), 'Worker could not read the selected CSV')
+    request = read.request
+  }
+  const written = await callTool(model, request, 'write workspace result', paTools.write, {
+    path: artifact.name,
+    content: `${artifact.visible}\n`
+  })
+  assert.ok(/successfully wrote/i.test(toolText(written.request, written.call)), 'Worker could not write the report')
+  const discover = await callTool(model, written.request, 'discover report registration', paTools.search, {
+    query: paTools.report,
+    limit: 1
+  })
+  const registered = await callTool(model, discover.request, 'register report', paTools.report, {
+    artifacts: [{ path: artifact.name }]
+  })
+  assert.equal(toolText(registered.request, registered.call), 'Recorded 1 artifact(s).')
+  model.answer(registered.request, 'finish worker', 'Managed report produced.')
+}

@@ -2,6 +2,10 @@ import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 
+export function resolveAgentEntryDestination(sessionId: string) {
+  return dataApiService.get(`/pa/entry/${encodeURIComponent(sessionId)}`)
+}
+
 /**
  * Entry-target resolution for the conversation routes (`/app/chat`, `/app/agents`),
  * called from their `beforeLoad` interceptors on a bare entry (no explicit

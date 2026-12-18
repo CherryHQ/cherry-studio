@@ -311,10 +311,33 @@ and `dangerouslyDisableSandbox` runs the unwrapped tool on the host after `sandb
 `sandboxed`, which `decideApproval` allows outside plan mode unless a rule or the command policy
 requires approval.
 
+## Personal Assistant approvals
+
+The existing Pi policy decides whether a call needs a decision. Under
+the default policy, `dispatch_work` waits for a reviewed delegation.
+Main shows the authorized destination, selected material and work
+revision. Linked conversations have a matching short label in the picker
+and preview. File numbers refer to the original input, even when only
+one of several files is selected. Main checks the native call, current
+input, policy and recipient again when a decision arrives. A changed directory or replaced grant
+invalidates the old preview. Unsupported requests permit denial only.
+
+An exact replay of previously accepted work reads its receipt without
+asking again. Main checks the original sender, input, item, argument
+fingerprint and current grant before returning it. A changed request
+cannot reuse the receipt.
+
+The local publication tool `send_to_user` cannot address an external
+recipient. It does not satisfy a separate tool's approval requirement.
+The Personal Assistant composer remains available while approval is
+pending. An explicit question can be published through the conversation.
+
 ## Pi Durable headless tool approval
 
-Scheduled tasks (including Heartbeat) and validated cross-session deliveries grant
-`autoApproveHeadlessTools` for their active headless turn. Pi can run native file
+Ordinary scheduled tasks (including Heartbeat) and ordinary validated
+cross-session deliveries grant `autoApproveHeadlessTools` for their active
+headless turn. Managed Personal Assistant work and its completion receipts
+do not acquire that grant. Pi can run native file
 tools within their allowed roots without a card. The same applies to mounted
 external MCP tools with Auto Approve enabled. Tools in `disabledAutoApproveTools`
 require manual approval (`prompt`). Unattended turns block these calls both

@@ -8,6 +8,7 @@ import { agentService } from '@data/services/AgentService'
 import { AgentSessionEditError } from '@data/services/AgentSessionEditError'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { agentSessionService } from '@data/services/AgentSessionService'
+import { personalAssistantService } from '@data/services/PersonalAssistantService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { loggerService } from '@logger'
 import { previewAgentConfigChange } from '@main/ai/agents/agentConfigTool'
@@ -17,14 +18,15 @@ import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssi
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
 import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
 import { childTimelines } from '@main/ai/agentSession/childTimelines'
+import { coordinatorService } from '@main/ai/agentSession/CoordinatorService'
 import { assertOrdinarySessionTopic, assertSessionAccess, ordinarySessionAccess } from '@main/ai/agentSession/paAccess'
 import { readToolResult } from '@main/ai/messages/toolResultRead'
 import { generateProfileStarters } from '@main/ai/profileStarters'
 import { AgentSessionForkError } from '@main/ai/runtime/fork'
 import { checkLocalAgent, listLocalAgentModels, readLocalAgentAccount } from '@main/ai/runtime/LocalRuntimeDriver'
-import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/streamManager'
+import { AiStreamAdmissionError, type MainDispatchRequest, type StreamListener } from '@main/ai/streamManager'
 import { toolApprovalRegistry } from '@main/ai/toolApproval/ToolApprovalRegistry'
-import { openRequestPath } from '@main/services/file'
+import { assertPersonalAssistantUploadTx, openRequestPath, requirePersonalAssistantSender } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
@@ -34,8 +36,10 @@ import type { ProjectionNotification } from '@shared/ai/messageProjection'
 import { ErrorCode, isDataApiError, isDataApiResourceNotFoundError } from '@shared/data/api/errors'
 import { getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import { JOB_ERROR_CODES } from '@shared/data/api/schemas/jobs'
+import type { CherryMessagePart } from '@shared/data/types/message'
+import { withCherryMeta } from '@shared/data/types/uiParts'
 import { aiErrorCodes } from '@shared/ipc/errors/ai'
-import { IpcError } from '@shared/ipc/errors/IpcError'
+import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 import type { IpcHandlersFor, WindowId } from '@shared/ipc/types'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
@@ -91,6 +95,30 @@ function assertOrdinarySession(sessionId: string): void {
 function senderWebContents(senderId: WindowId | null): Electron.WebContents | undefined {
   if (senderId == null) return undefined
   return application.get('WindowManager').getWindow(senderId)?.webContents
+}
+
+const personalAssistantSubscriber: StreamListener = {
+  id: 'personal-assistant',
+  onChunk() {},
+  onDone() {},
+  onPaused() {},
+  onError() {},
+  isAlive: () => false
+}
+
+function currentPersonalAssistantApproval(approvalId: string) {
+  const binding = personalAssistantService.getGlobalBinding()
+  const pending = toolApprovalRegistry.peekCoordinatorApproval(approvalId)
+  if (!pending || binding?.mainSessionId !== pending.sessionId) return
+  const runtime = application.get('AgentSessionRuntimeService')
+  const interaction = runtime.getInteractionState(pending.sessionId, pending.contextId)
+  if (
+    interaction.currentTurn !== 'interactive' ||
+    interaction.userResponse !== 'stream' ||
+    runtime.getLiveAssistantMessageId(pending.sessionId) !== pending.turnRef
+  )
+    return
+  return pending
 }
 
 const followupEditors = new WeakMap<Electron.WebContents, { id?: string }>()
@@ -279,6 +307,80 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     exposeAiError('ai.provider.model.check', () => application.get('AiService').checkModel(request)),
 
   // ── Streaming chat — delegate to AiStreamManager, which owns the stream registry. ──
+  'ai.personal_assistant.submit': async ({ userMessageParts, ...selection }, { senderId }) => {
+    const { windowId } = requirePersonalAssistantSender(senderId)
+    const files = application.get('FileManager')
+    const parts: CherryMessagePart[] = []
+    const retention: ReturnType<typeof files.retainTemporaryEntry>[] = []
+    try {
+      try {
+        for (const part of userMessageParts) {
+          if (part.type === 'text') {
+            parts.push(part)
+            continue
+          }
+          const id = part.fileEntryId
+          const file = assertPersonalAssistantUploadTx(application.get('DbService').getDb(), windowId, id)
+          retention.push(files.retainTemporaryEntry(id))
+          const metadata = await files.getMetadata(id)
+          if (metadata.kind !== 'file') return { mode: 'blocked', reason: 'attachment-unavailable' }
+          parts.push(
+            withCherryMeta(
+              {
+                type: 'file',
+                url: files.getUrl(id),
+                mediaType: metadata.mime,
+                filename: file.ext ? `${file.name}.${file.ext}` : file.name
+              },
+              { fileEntryId: id, ...(part.composerFileKind && { composerFileKind: part.composerFileKind }) }
+            )
+          )
+        }
+      } catch {
+        return { mode: 'blocked', reason: 'attachment-unavailable' }
+      }
+      requirePersonalAssistantSender(windowId)
+      const result = await exposeAiStreamAdmission(() =>
+        coordinatorService.submit({ userMessageParts: parts, ...selection }, personalAssistantSubscriber, windowId)
+      ).catch((error: unknown) => {
+        if (isDataApiResourceNotFoundError(error, 'Personal Assistant upload'))
+          return { mode: 'blocked', reason: 'attachment-unavailable' } as const
+        if (
+          selection.workRef &&
+          ['Assistant request', 'Work', 'Work revision', 'Work selection'].some((resource) =>
+            isDataApiResourceNotFoundError(error, resource)
+          )
+        ) {
+          return { mode: 'blocked', reason: 'work-unavailable' } as const
+        }
+        if (isDataApiError(error) && error.code === ErrorCode.RESOURCE_LOCKED)
+          return { mode: 'blocked', reason: 'paused' } as const
+        if (isDataApiError(error) && (error.code === ErrorCode.NOT_FOUND || error.code === ErrorCode.CONFLICT))
+          return { mode: 'blocked', reason: 'binding-unavailable' } as const
+        if (error instanceof IpcError) throw error
+        logger.warn('Personal Assistant submission failed', { error })
+        throw new IpcError(IpcErrorCode.INTERNAL)
+      })
+      return result.mode === 'blocked' ? { mode: result.mode, reason: result.reason } : { mode: 'accepted' }
+    } finally {
+      for (const hold of retention) hold.dispose()
+    }
+  },
+  'ai.personal_assistant.approvals.list': async (_, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    const binding = personalAssistantService.getGlobalBinding()
+    if (!binding) return []
+    return toolApprovalRegistry.listCoordinatorApprovalIds(binding.mainSessionId).flatMap((approvalId) => {
+      const pending = currentPersonalAssistantApproval(approvalId)
+      return pending ? [{ approvalId, preview: pending.preview }] : []
+    })
+  },
+  'ai.personal_assistant.approvals.respond': async ({ approvalId, approved, reason }, { senderId }) => {
+    requirePersonalAssistantSender(senderId)
+    const pending = currentPersonalAssistantApproval(approvalId)
+    if (!pending || (approved && !pending.canApprove())) return { ok: false, reason: 'rejected' }
+    return application.get('AgentSessionRuntimeService').respondToolApproval(approvalId, { approved, reason })
+  },
   'ai.stream.open': async (request, { senderId }) => {
     if (!senderId) throw new Error('ai.stream.open requires a managed window')
     const wc = senderWebContents(senderId)

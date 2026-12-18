@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { mkdirSync, renameSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -29,7 +30,7 @@ import { agentSessionService as sessions } from '@data/services/AgentSessionServ
 import { coordinatorResultFilePartsTx } from '@data/services/assistantMaterials'
 import { assistantPublicationService as publications } from '@data/services/AssistantPublicationService'
 import { assistantWorkService } from '@data/services/AssistantWorkService'
-import { dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
+import { describeDispatchWork, dispatchWork, listWorkTargets } from '@main/ai/agentSession/coordinatorDispatch'
 import { publishToUser } from '@main/ai/agentSession/coordinatorPublication'
 import type { TrustedTurn } from '@main/ai/agentSession/paAccess'
 import { createAssistantFileToolsServer } from '@main/ai/mcp/servers/AssistantFileToolsServer'
@@ -241,6 +242,20 @@ describe('coordinator attachment delivery', () => {
       ['normal-input']
     )
     expect(listAgentSessionAttachments(fork.id).map((a) => a.displayName)).toEqual(['ordinary.csv'])
+  })
+
+  it('invalidates the approval when the working directory changes during file preparation', async () => {
+    const origin = host.next('dir-check', 'Compare prices')
+    const file = await managed('prices', 'current')
+    setSource(origin, [{ type: 'text', text: 'Compare prices' }, file], [readCherryMeta(file)!.fileEntryId!])
+    const args = { message: 'Compare prices', workspace_id: 'target', attachments: ['f1'] }
+    const approved = describeDispatchWork(origin, args)
+    const pending = dispatchWork(origin, args, undefined, approved.identity)
+    renameSync(target, target + '-moved')
+    mkdirSync(target)
+    await expect(pending).rejects.toThrow()
+    expect(describeDispatchWork(origin, args).identity).not.toBe(approved.identity)
+    expect(db.db.select().from(assistantWorkTable).all()).toEqual([])
   })
 
   it('needs a mounted and enabled reader before accepting an attached file for a custom Pi agent', async () => {
@@ -654,6 +669,14 @@ describe('coordinator attachment delivery', () => {
       source_excerpts: ['Write the report'],
       attachments: ['f2']
     }
+    publications.recordInputTx(db.db, turn.sessionId, turn.sourceRef)
+    const display = (label: string) => dispatch.describeApproval!(turn, { ...args, attachments: [label] }).preview
+    expect(display('f1')).toMatchObject({ attachments: [{ name: 'weekly.csv', position: 1 }] })
+    expect(display('f2')).toMatchObject({ attachments: [{ name: 'weekly.csv', position: 2 }] })
+    expect(publications.conversation().entries[0].attachments).toMatchObject([
+      { position: 1, fileEntryId: firstId },
+      { position: 2, fileEntryId: secondId }
+    ])
     const accepted = await dispatch.execute(turn, args, signal)
     expect(accepted.isError).toBeFalsy()
     expect(await dispatch.execute(turn, args, signal)).toEqual(accepted)
