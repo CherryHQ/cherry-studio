@@ -1468,6 +1468,19 @@ export class AiStreamManager extends BaseService {
     return changed
   }
 
+  recordComputerOperation(
+    topicId: string,
+    assistantMessageId: string,
+    attributes: Record<string, string | number>
+  ): void {
+    const stream = this.activeStreams.get(topicId)
+    if (!stream) return
+    const execution = [...stream.executions.values()].find(
+      (candidate) => candidate.anchorMessageId === assistantMessageId
+    )
+    execution?.rootSpan?.addEvent('computer.operation', attributes)
+  }
+
   addCompletedRuntimeSpan(topicId: string, assistantMessageId: string, span: MessageRuntimeSpan): boolean {
     const stream = this.activeStreams.get(topicId)
     if (!stream) return false

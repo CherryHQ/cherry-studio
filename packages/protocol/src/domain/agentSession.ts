@@ -20,6 +20,9 @@ export interface WorkspaceEnvironmentReleaseOption {
 
 export interface WorkspaceEnvironmentProgress {
   readonly stageKey: string
+  /** A sanitized diagnostic line for display only. Never include raw command arguments or credentials. */
+  readonly logLine?: string
+  readonly warningKey?: string
   readonly completed?: number
   readonly total?: number
 }

@@ -10,7 +10,7 @@ import type { CallContext } from '@cherrystudio/plugin-sdk/server'
 
 import { gitWorktreeHeadMoved } from '../../contract'
 import { createGitContextProvider } from '../agentContext'
-import { createGit, GitCommandError, normalizeGitStderr } from '../git'
+import { createGit, type Git, GitCommandError, normalizeGitStderr } from '../git'
 import { DEFAULT_VCS_SETTINGS } from '../settings'
 import { createGitVcsProvider } from '../vcsProvider'
 import {
@@ -92,6 +92,33 @@ describe('worktree provisioner', () => {
     const result = await provisioner().provision({ parentPath: repo, options, onProgress: () => {} }, call())
     return result as typeof result & { state: WorktreeState }
   }
+
+  it('keeps measured checkout updates and omits credentials, paths and remote text', async () => {
+    const events: Array<{ logLine?: string; completed?: number; total?: number }> = []
+    const instrumented: Git = {
+      ...git,
+      run: async (args, options) => {
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          options.onOutputLine?.('Updating files:  42% (42/100)')
+          options.onOutputLine?.('remote: secret-token')
+          options.onOutputLine?.("error: external filter 'secret-token' failed 1")
+          options.onOutputLine?.('fatal: fixture.txt: smudge filter secret-token failed')
+          options.onOutputLine?.('fatal: Authentication failed for https://name:secret-token@example.com')
+        }
+        return git.run(args, options)
+      }
+    }
+    await createWorktreeProvisioner({ git: instrumented, worktreesRoot: root, logger }).provision(
+      { parentPath: repo, options: {}, onProgress: (event) => events.push(event) },
+      call()
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({ completed: 42, total: 100, logLine: 'Updating files: 42% (42/100)' })
+    )
+    expect(events).toContainEqual(expect.objectContaining({ logLine: 'Git: Authentication failed' }))
+    expect(events.filter((event) => event.logLine === 'Git: checkout filter failed')).toHaveLength(1)
+    expect(JSON.stringify(events)).not.toContain('secret-token')
+  })
 
   it('applies only to repositories that have a commit', async () => {
     const empty = path.join(tmp, 'empty')
@@ -287,11 +314,12 @@ describe('worktree provisioner', () => {
     sh(repo, 'remote', 'add', 'team', remote)
     sh(repo, 'push', '-u', 'team', 'main:release')
     const local = sh(repo, 'rev-parse', 'main')
-    sh(repo, 'checkout', '-b', 'publish')
-    sh(repo, 'commit', '--allow-empty', '-m', 'remote update')
-    const latest = sh(repo, 'rev-parse', 'HEAD')
-    sh(repo, 'push', remote, 'HEAD:refs/heads/release')
-    sh(repo, 'checkout', 'main')
+    // A push from the source repository can update its own remote-tracking ref.
+    const publisher = path.join(tmp, 'publisher')
+    sh(tmp, 'clone', '--branch', 'release', remote, publisher)
+    sh(publisher, 'commit', '--allow-empty', '-m', 'remote update')
+    const latest = sh(publisher, 'rev-parse', 'HEAD')
+    sh(publisher, 'push', 'origin', 'release')
     expect(sh(repo, 'rev-parse', 'team/release')).toBe(local)
     const created = await provision({ baseRef: 'refs/heads/main', fetchRemote: 'team', fetchRef: 'refs/heads/release' })
     expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(latest)
@@ -731,11 +759,20 @@ describe('createWorktreeProvisioner with settings', () => {
       worktreesRoot,
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
+    const logs: string[] = []
     const created = (await p.provision(
-      { parentPath: repo, options: { branch: 'feat/submodules' }, onProgress: () => {} },
+      {
+        parentPath: repo,
+        options: { branch: 'feat/submodules' },
+        onProgress: ({ logLine }) => {
+          if (logLine) logs.push(logLine)
+        }
+      },
       call()
     )) as { path: string; state: WorktreeState }
 
+    expect(logs).toContain('Submodules: 1, uninitialized: 1, mismatched: 0, conflicts: 0')
+    expect(sh(created.path, 'submodule', 'status')).toMatch(/^-/)
     sh(created.path, '-c', 'protocol.file.allow=always', 'submodule', 'update', '--init')
 
     const cleanInspect = await p.inspectRelease({ path: created.path, state: created.state }, call())
@@ -1093,16 +1130,23 @@ describe('createWorktreeProvisioner with settings', () => {
       logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     })
     const stages: string[] = []
+    const logs: string[] = []
     const created = (await p.provision(
       {
         parentPath: repo,
         options: { branch: 'pr/42', fetchRemote: 'origin', fetchRef: 'refs/pull/42/head' },
-        onProgress: (prog) => stages.push(prog.stageKey)
+        onProgress: (prog) => {
+          if (stages.at(-1) !== prog.stageKey) stages.push(prog.stageKey)
+          if (prog.logLine) logs.push(prog.logLine)
+        }
       },
       call()
     )) as { path: string; state: WorktreeState }
 
-    expect(stages).toEqual(['worktree.progress.fetching', 'worktree.progress.creating'])
+    expect(logs).toContain('Preparing worktree')
+    expect(logs).toContainEqual(expect.stringMatching(/^HEAD is now at [a-f0-9]+$/))
+    expect(logs.join(' ')).not.toContain(repo)
+    expect(stages).toEqual(['worktree.progress.preparing', 'worktree.progress.fetching', 'worktree.progress.creating'])
     expect(created.state.branch).toBe('pr/42')
     expect(created.state.branchCreatedByCherry).toBe(true)
     expect(sh(created.path, 'rev-parse', 'HEAD')).toBe(prSha)
