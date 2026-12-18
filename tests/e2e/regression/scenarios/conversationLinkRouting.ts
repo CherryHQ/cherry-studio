@@ -237,6 +237,39 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
     )
     expect(topic.status).toBe(201)
     const createdTopic = TopicSchema.parse(topic.data)
+    // One search answer fits the CI viewport, so earlier turns give the list a scroll range
+    // above the answer; the shared model mock has no filler prompt, so they are seeded directly.
+    const earlierTurns: Array<{ role: 'user' | 'assistant'; text: string }> = Array.from(
+      { length: 3 },
+      (_, turn): Array<{ role: 'user' | 'assistant'; text: string }> => [
+        { role: 'user', text: `Summarize harbor log ${turn + 1} for the pier office.` },
+        {
+          role: 'assistant',
+          text: Array.from(
+            { length: 8 },
+            (_, index) =>
+              `MP-124 earlier turn ${turn + 1}, entry ${index + 1}: the ferry dock, the east pier walkway and the lower landing stay open while this paragraph keeps the conversation scrolling.`
+          ).join('\n\n')
+        }
+      ]
+    ).flat()
+    const seeded = await page.evaluate(
+      async ({ topicId, turns }) => {
+        const statuses: number[] = []
+        for (const [index, { role, text }] of turns.entries()) {
+          const response = await window.api.dataApi.request({
+            id: `mp124-history-${index}`,
+            method: 'POST',
+            path: `/topics/${topicId}/messages`,
+            body: { role, status: 'success', data: { parts: [{ type: 'text', text, state: 'done' }] } }
+          })
+          statuses.push(response.status)
+        }
+        return statuses
+      },
+      { topicId: createdTopic.id, turns: earlierTurns }
+    )
+    expect(seeded).toEqual(earlierTurns.map(() => 201))
 
     await page.reload()
     await selectSidebarApp(page, 'Chat')
@@ -300,17 +333,65 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
       page.evaluate(
         () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
       )
-    // Park the anchor near the top of the viewport so the reading position is neither top nor bottom.
+    // Resolves once the list offset and the anchor position stopped changing (the virtualizer
+    // debounce that settles a scroll lasts 150 ms).
+    const waitReadingPositionIdle = (anchor: Locator) =>
+      anchor.evaluate(
+        (element, quietMs) =>
+          new Promise<void>((resolve) => {
+            const list = element.closest<HTMLElement>('[data-message-virtual-list-scroller]')
+            if (!list) throw new Error('Message list scroller was not found')
+            const startedAt = performance.now()
+            let last = ''
+            let changedAt = startedAt
+            const tick = () => {
+              const state = `${list.scrollTop}:${element.getBoundingClientRect().top}`
+              const now = performance.now()
+              if (state !== last) {
+                last = state
+                changedAt = now
+              }
+              if (now - changedAt >= quietMs || now - startedAt >= 10_000) resolve()
+              else requestAnimationFrame(tick)
+            }
+            tick()
+          }),
+        350
+      )
+    // The runtime snaps programmatic offsets back to the bottom or the frozen anchor, so real wheel
+    // input lands in the left padding: the right edge hosts the anchor rail's own scroll strip.
+    const wheelList = async (deltaY: number) => {
+      const box = await scroller().boundingBox()
+      if (!box) throw new Error('Message list scroller is not laid out')
+      await page.mouse.move(box.x + 12, box.y + box.height / 2)
+      await page.mouse.wheel(0, deltaY)
+    }
+    // Wheel delta that parks the anchor 24 px below the viewport top, unless the content below
+    // it cannot keep 80 px under the fold; then it parks as high as that margin allows.
+    const wheelDeltaToPark = (anchor: Locator) =>
+      anchor.evaluate(
+        (element, { parkTop, margin }) => {
+          const list = element.closest<HTMLElement>('[data-message-virtual-list-scroller]')
+          if (!list) throw new Error('Message list scroller was not found')
+          const anchorTop = element.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+          const anchorHeight = element.getBoundingClientRect().height
+          const park = Math.min(
+            Math.max(parkTop, list.clientHeight - (list.scrollHeight - anchorTop) + margin),
+            list.clientHeight - anchorHeight - 4
+          )
+          return Math.round(anchorTop - park - list.scrollTop)
+        },
+        { parkTop: 24, margin: 80 }
+      )
+    // Park the anchor so the reading position is neither the top nor the bottom of the list.
     const revealAnchor = async (anchor: Locator): Promise<ScrollSnapshot> => {
-      await anchor.evaluate((element) => {
-        const list = element.closest('[data-message-virtual-list-scroller]')
-        if (!list) throw new Error('Message list scroller was not found')
-        list.scrollTop = Math.max(
-          0,
-          element.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - 24
-        )
-      })
-      await settle()
+      await waitReadingPositionIdle(anchor)
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        const delta = await wheelDeltaToPark(anchor)
+        if (Math.abs(delta) <= 1) break
+        await wheelList(delta)
+        await waitReadingPositionIdle(anchor)
+      }
       await expect(anchor).toBeInViewport()
       const scrollTop = await scroller().evaluate((element) => element.scrollTop)
       const remaining = await scroller().evaluate(
@@ -438,6 +519,11 @@ export async function conversationLinkRouting(app: RegressionApp, page: Page, te
 
     await test.step('The HTML artifact external-open button hands the artifact file to the OS', async () => {
       await page.evaluate(() => window.api.preference.set('app.browser.open_links_in_browser', true))
+      // The link steps leave a user-owned reading position; the artifact step needs the live edge back.
+      await wheelList(100_000)
+      await expect
+        .poll(() => scroller().evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop))
+        .toBeLessThanOrEqual(2)
       const rendered = await send('MP124_HTML_ARTIFACT: show the pier notice as a complete HTML page.')
       expect(rendered.message.status).toBe('success')
       const artifact = rendered.response.getByTestId('html-artifact-view')

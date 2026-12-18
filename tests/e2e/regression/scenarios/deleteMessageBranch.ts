@@ -356,7 +356,7 @@ export async function deleteMessageBranch(app: RegressionApp, mainWindow: Page, 
       await expect(messages.getByText(c.answer, { exact: true })).toHaveCount(0)
       await expect(page.getByText('2 branches', { exact: true })).toBeVisible()
       await expect(page.getByText('6 nodes', { exact: true })).toBeVisible()
-      await attachScreenshot('MP-160 other branches and the 1/2 badge kept after deletion')
+      await attachScreenshot('MP-160 other branches and the 1 of 2 badge kept after deletion')
     })
 
     await test.step('5) A middle node with two child branches offers no Delete branch', async () => {

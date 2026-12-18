@@ -21,6 +21,9 @@ import type { RegressionApp } from '../RegressionApp'
 const SAVE_TO_NOTES = 'Save to Notes'
 
 type Point = { x: number; y: number }
+type Rect = { top: number; bottom: number; left: number; right: number }
+
+const MESSAGE_LIST_SCROLLER = '[data-message-virtual-list-scroller]'
 
 interface SelectionPoints {
   from: Point
@@ -28,9 +31,134 @@ interface SelectionPoints {
   text: string
 }
 
+interface ScopeGeometry {
+  rect: Rect
+  /** On-screen part of the nearest vertical scroll container; the viewport itself when nothing scrolls. */
+  clip: Rect
+  scrollTop: number | null
+  /** A point inside the scroll container whose wheel input reaches the container instead of a nested one. */
+  wheelPoint: Point | null
+  /** Whether the element (or a descendant) is the top-most hit at its own center. */
+  uncovered: boolean
+}
+
+const scopeGeometry = (scope: Locator): Promise<ScopeGeometry> =>
+  scope.evaluate((element, scrollerSelector) => {
+    const toRect = (domRect: DOMRect): Rect => ({
+      top: domRect.top,
+      bottom: domRect.bottom,
+      left: domRect.left,
+      right: domRect.right
+    })
+    const scrolls = (node: Element | null): boolean =>
+      node instanceof HTMLElement &&
+      node.scrollHeight > node.clientHeight + 1 &&
+      /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)
+    const list = element.closest<HTMLElement>(scrollerSelector)
+    const findScroller = (): HTMLElement | null => {
+      if (list && scrolls(list)) return list
+      let node = element.parentElement
+      while (node) {
+        if (scrolls(node)) return node
+        node = node.parentElement
+      }
+      return null
+    }
+    const scroller = findScroller()
+    const rect = toRect(element.getBoundingClientRect())
+    const scrollerRect = scroller ? toRect(scroller.getBoundingClientRect()) : null
+    const clip: Rect = scrollerRect
+      ? {
+          top: Math.max(scrollerRect.top, 0),
+          bottom: Math.min(scrollerRect.bottom, window.innerHeight),
+          left: Math.max(scrollerRect.left, 0),
+          right: Math.min(scrollerRect.right, window.innerWidth)
+        }
+      : { top: 0, bottom: window.innerHeight, left: 0, right: window.innerWidth }
+    const hit = document.elementsFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
+    const reachesScroller = (point: Point) => {
+      const target = document.elementFromPoint(point.x, point.y)
+      if (!target || !scroller?.contains(target)) return false
+      for (let node: Element | null = target; node && node !== scroller; node = node.parentElement) {
+        if (scrolls(node)) return false
+      }
+      return true
+    }
+    let wheelPoint: Point | null = null
+    for (const x of [clip.left + 8, (clip.left + clip.right) / 2]) {
+      for (const share of [0.5, 0.3, 0.7]) {
+        const point = { x, y: clip.top + (clip.bottom - clip.top) * share }
+        if (reachesScroller(point)) {
+          wheelPoint = point
+          break
+        }
+      }
+      if (wheelPoint) break
+    }
+    return {
+      rect,
+      clip,
+      scrollTop: scroller?.scrollTop ?? null,
+      wheelPoint,
+      uncovered: hit.some((node) => node === element || element.contains(node))
+    }
+  }, MESSAGE_LIST_SCROLLER)
+
+const contains = (outer: Rect, inner: Rect) =>
+  inner.top >= outer.top && inner.bottom <= outer.bottom && inner.left >= outer.left && inner.right <= outer.right
+
+/** Waits until `scope` has stopped moving: wheel scrolling is animated and the virtualizer re-measures rows. */
+async function settleScope(page: Page, scope: Locator): Promise<void> {
+  let previous = await scopeGeometry(scope)
+  let still = 0
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    await page.waitForTimeout(120)
+    const current = await scopeGeometry(scope)
+    still = current.rect.top === previous.rect.top && current.scrollTop === previous.scrollTop ? still + 1 : 0
+    if (still >= 2) return
+    previous = current
+  }
+  throw new Error('MP-149 target kept moving after the wheel input')
+}
+
+/**
+ * Moves `scope` to the middle of the visible list with real wheel input before its text is measured.
+ * The message list undoes a programmatic `scrollIntoView` while it follows the newest reply
+ * (`chatVirtualizerRuntime` re-asserts the live edge on scrolls without preceding user input), so the
+ * drag coordinates would otherwise describe whatever the list snapped back to.
+ */
+async function wheelScopeIntoView(page: Page, scope: Locator): Promise<void> {
+  const onScreen = (geometry: ScopeGeometry) => contains(geometry.clip, geometry.rect)
+  const covered = (geometry: ScopeGeometry) =>
+    new Error(`MP-149 target is covered by another element: ${JSON.stringify(geometry)}`)
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const geometry = await scopeGeometry(scope)
+    if (onScreen(geometry) && geometry.uncovered) return
+    if (!geometry.wheelPoint || geometry.scrollTop === null) {
+      // An on-screen scope under the scroll-to-bottom button can only be freed by scrolling it to the centre.
+      throw onScreen(geometry)
+        ? covered(geometry)
+        : new Error(`MP-149 target is off-screen without a scroll container: ${JSON.stringify(geometry)}`)
+    }
+    await page.mouse.move(geometry.wheelPoint.x, geometry.wheelPoint.y)
+    const center = (rect: Rect) => (rect.top + rect.bottom) / 2
+    await page.mouse.wheel(0, center(geometry.rect) - center(geometry.clip))
+    await settleScope(page, scope)
+    const settled = await scopeGeometry(scope)
+    if (onScreen(settled) && settled.uncovered) return
+    if (settled.scrollTop === geometry.scrollTop) {
+      // Nothing scrolled: the list is at its end or the scope already sits at the clip centre.
+      throw onScreen(settled)
+        ? covered(settled)
+        : new Error(`MP-149 wheel input did not move the list: ${JSON.stringify(settled)}`)
+    }
+  }
+  throw new Error('MP-149 target did not come into view')
+}
+
 /** Resolves drag endpoints that select `text.slice(start, end)` inside the first text node of `scope` holding it. */
 async function selectionPoints(scope: Locator, text: string, start: number, end: number): Promise<SelectionPoints> {
-  await scope.scrollIntoViewIfNeeded()
+  await wheelScopeIntoView(scope.page(), scope)
   return scope.evaluate(
     (root, { text, start, end }) => {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)

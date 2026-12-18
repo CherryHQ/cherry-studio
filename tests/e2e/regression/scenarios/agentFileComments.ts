@@ -143,7 +143,12 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
   await startNewAgentTask(page, agentName)
   await selectAgentWorkspace(app, page)
   const pane = await openAgentFiles(page)
-  await expect(pane.getByTestId('artifact-pane-header')).toBeVisible()
+  // The workbench owns the pane header; the file browser is its selected "Files" tab.
+  const header = pane.getByTestId('agent-resource-header')
+  const filesTab = header.getByRole('tab', { name: 'Files', exact: true })
+  await expect(header).toBeVisible()
+  await expect(filesTab).toBeVisible()
+  await expect(filesTab).toHaveAttribute('aria-selected', 'true')
   const treeError = pane.getByText("Couldn't load workspace files", { exact: true })
   await expect(treeError.or(pane.getByRole('treeitem').first())).toBeVisible()
   await expect(treeError).toHaveCount(0)
@@ -154,6 +159,14 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
   const overlay = pane.getByTestId('artifact-file-preview-overlay')
   const references = composer.locator('[data-composer-token-kind="reference"]')
   const treeItem = (name: string) => pane.getByRole('treeitem', { name, exact: true })
+  const treeToggle = header.getByRole('button', { name: 'Toggle file tree', exact: true })
+  // A narrow file tab covers the tree with the preview; its header toggle reveals the tree again.
+  const revealFileTree = async () => {
+    if (!(await overlay.count())) return
+    await expect(treeToggle).toBeVisible()
+    if ((await treeToggle.getAttribute('aria-pressed')) !== 'true') await treeToggle.click()
+    await expect(treeToggle).toHaveAttribute('aria-pressed', 'true')
+  }
   const chipWithLabel = (fileName: string, label: string) =>
     references.filter({ has: page.getByText(`${fileName} · ${label}`, { exact: true }) })
   const line = (editor: Locator, number: number) => editor.locator(`[data-line="${number}"]`)
@@ -331,6 +344,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await clearComposer()
 
     // 5. A read-only file (attached as context, opened from its chip) is commentable without being changed.
+    await revealFileTree()
     await treeItem(readOnlyName).click({ button: 'right' })
     await page.getByRole('menuitem', { name: 'Attach as context', exact: true }).click()
     const fileChip = composer.locator('[data-composer-token-kind="file"]').filter({ hasText: readOnlyName })
@@ -360,6 +374,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
       await expect(picker).toHaveAttribute('aria-pressed', 'true')
       await expect(region).toHaveAttribute('data-picker', 'true')
     }
+    await revealFileTree()
     await treeItem(docxName).click()
     const docxRegion = overlay.getByRole('region', { name: docxName, exact: true })
     const paragraph = docxRegion.locator(`p[data-docx-part="body"][data-docx-index="${pickedParagraph}"]`)
@@ -394,6 +409,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     })
     await clearComposer()
 
+    await revealFileTree()
     await treeItem(pdfName).click()
     const pdfRegion = overlay.getByTestId('pdfjs-viewer-container')
     const firstPage = pdfRegion.locator('.page[data-page-number="1"]')
@@ -414,6 +430,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
 
     // 7. Typing then cancelling, by Escape and by clicking away, leaves no chip and no draft.
     // Switching files drops the captured selection, so the paragraph is picked again first.
+    await revealFileTree()
     await treeItem(docxName).click()
     await expect(paragraph).toBeVisible()
     await pickRegion(docxRegion.getByTestId('docx-preview-content'))
@@ -438,6 +455,7 @@ export async function agentFileComments(app: RegressionApp, page: Page, testInfo
     await expect(optionalBox).toHaveCount(0)
 
     // 8. Editing app.ts while a comment is open: insert a line above, then delete the commented code.
+    await revealFileTree()
     await treeItem(codeName).click()
     await expect(editor).toBeEditable()
     await openLineComment(editor, target)
