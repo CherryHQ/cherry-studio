@@ -595,9 +595,9 @@ export class MainWindowService extends BaseService {
         presentation === 'hidden' &&
         !application.startupPanel
       ) {
-        // #26960: explicit restore must not wait indefinitely for a missing
-        // startup signal — `mounted` proves the page committed while `painted`
-        // may never arrive (e.g. throttled rAF in a hidden window).
+        // Explicit restore must not wait indefinitely for a missing startup
+        // signal — `mounted` proves the page committed while `painted` may
+        // never arrive (see #26960).
         logger.warn('Showing main window on explicit restore without waiting for first paint')
         show()
         stop()

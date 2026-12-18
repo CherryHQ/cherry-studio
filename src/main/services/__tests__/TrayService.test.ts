@@ -225,22 +225,33 @@ describe('TrayService', () => {
     expect(click).toBeDefined()
     expect(doubleClick).toBeDefined()
 
-    // Default preferences: tray click restores the main window.
-    mocks.preferenceGet.mockImplementation(() => false)
-    mocks.showMainWindow.mockClear()
-    mocks.showQuickAssistant.mockClear()
-    click!()
-    expect(mocks.showMainWindow).toHaveBeenCalledTimes(1)
-    expect(mocks.showQuickAssistant).not.toHaveBeenCalled()
+    const handlers = [
+      ['click', click!],
+      ['double-click', doubleClick!]
+    ] as const
 
-    // Quick Assistant routing: tray click opens the assistant instead.
+    // Default preferences: BOTH callbacks restore the main window. Exercising
+    // each callback separately fails if either registration is disconnected
+    // or routed elsewhere (e.g. double-click exclusively to Quick Assistant).
+    mocks.preferenceGet.mockImplementation(() => false)
+    for (const [, handler] of handlers) {
+      mocks.showMainWindow.mockClear()
+      mocks.showQuickAssistant.mockClear()
+      handler()
+      expect(mocks.showMainWindow).toHaveBeenCalledTimes(1)
+      expect(mocks.showQuickAssistant).not.toHaveBeenCalled()
+    }
+
+    // Quick Assistant routing: BOTH callbacks open the assistant instead.
     mocks.preferenceGet.mockImplementation((key: string) =>
       key === 'feature.quick_assistant.enabled' || key === 'feature.quick_assistant.click_tray_to_show' ? true : false
     )
-    mocks.showMainWindow.mockClear()
-    mocks.showQuickAssistant.mockClear()
-    doubleClick!()
-    expect(mocks.showQuickAssistant).toHaveBeenCalledTimes(1)
-    expect(mocks.showMainWindow).not.toHaveBeenCalled()
+    for (const [, handler] of handlers) {
+      mocks.showMainWindow.mockClear()
+      mocks.showQuickAssistant.mockClear()
+      handler()
+      expect(mocks.showQuickAssistant).toHaveBeenCalledTimes(1)
+      expect(mocks.showMainWindow).not.toHaveBeenCalled()
+    }
   })
 })
