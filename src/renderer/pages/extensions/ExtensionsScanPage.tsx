@@ -179,7 +179,7 @@ function ScanCandidateRow({
   return (
     <div
       role="listitem"
-      className="-mx-3 flex min-w-0 items-center gap-4 rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent">
+      className="group -mx-3 flex min-w-0 items-center gap-4 rounded-[14px] px-3 py-2.5 transition-colors hover:bg-accent">
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <div className="mt-0.5 shrink-0">{icon}</div>
         <div className="min-w-0 flex-1">
@@ -199,7 +199,7 @@ function ScanCandidateRow({
           <span
             role="img"
             aria-label={t('library.system_skill.imported')}
-            className="flex size-7 shrink-0 items-center justify-center text-foreground-tertiary">
+            className="flex size-7 shrink-0 items-center justify-center text-foreground/25 transition-colors group-hover:text-foreground/60">
             <Check className="size-4" aria-hidden />
           </span>
         </Tooltip>
