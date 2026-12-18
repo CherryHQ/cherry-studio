@@ -326,6 +326,7 @@ export async function deriveConnectionConfig(
   fastMode = false,
   selectedKnowledgeBaseIds: readonly string[] = [],
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
+  channelContext?: string,
   headless = false,
   permissionModeOverride?: AgentPermissionMode,
   useAgentDefaultModel = false
@@ -353,6 +354,7 @@ export async function deriveConnectionConfig(
         selectedKnowledgeBaseIds,
         undefined,
         serviceTier,
+        channelContext,
         connectionModelId,
         headless,
         useAgentDefaultModel
@@ -395,6 +397,7 @@ async function deriveConnectionConfigFromSnapshot(
   selectedKnowledgeBaseIds: readonly string[] = [],
   materialized?: ConnectionMaterializationFacts,
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
+  channelContext?: string,
   connectionModelId?: UniqueModelId,
   headless = false,
   useAgentDefaultModel = false
@@ -479,6 +482,9 @@ async function deriveConnectionConfigFromSnapshot(
     disabledTools: [...(agent.disabledTools ?? [])].sort(),
     hideFileWriteTools: agent.configuration?.permission_mode === 'plan',
     knowledgeBaseIds: resolveKnowledgeBaseScope(agent.knowledgeBaseIds, selectedKnowledgeBaseIds),
+    // Baked into the system prompt at spawn: a changed or newly-present source chat identity must
+    // rebuild the subprocess, never ride a warm one missing it.
+    channelContext: channelContext ?? null,
     mcp: materialized?.mcp ?? deriveMcpDefinitionFacts(agent.mcps),
     notificationContext
   }
@@ -546,6 +552,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
   /** Composer knowledge selection frozen when the turn was submitted. */
   selectedKnowledgeBaseIds: readonly string[] = [],
   serviceTier: AgentRuntimeConnectInput['serviceTier'] = 'standard',
+  channelContext?: string,
   headless = false,
   permissionModeOverride?: AgentPermissionMode,
   useAgentDefaultModel = false
@@ -620,6 +627,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
         linkedChannelSnapshot,
         notificationContext,
         knowledgeBaseIds: selectedKnowledgeBaseIds,
+        channelContext,
         supportsImages: Array.isArray(model.capabilities) && isVisionModel(model),
         thinkingOptions:
           route.branch === 'external-cli' ? resolveClaudeCodeThinkingOptions(model, reasoningEffort) : undefined,
@@ -661,6 +669,7 @@ export async function buildClaudeCodeQueryRequestForAgentSession(
       promptModelName
     },
     serviceTier,
+    channelContext,
     connectionModelId,
     headless,
     useAgentDefaultModel
@@ -1005,6 +1014,7 @@ export async function buildClaudeCodeWarmQueryRequestForAgentSession(
     false,
     [],
     'standard',
+    undefined,
     false
   )
   if (!request) return undefined
